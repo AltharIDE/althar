@@ -138,13 +138,9 @@ pub fn set_up(profile: &Path, cx: &mut App) {
         if let Some(dir) = installer(&data).and_then(|installer| installer.installed()) {
             web.set_cef(dir);
         }
-        let old = installer(&data);
-        std::thread::spawn(move || {
-            althar_web::frames::sweep();
-            if let Some(installer) = old {
-                installer.sweep();
-            }
-        });
+        if let Some(old) = installer(&data) {
+            std::thread::spawn(move || old.sweep());
+        }
         let beside = overlay().map(|overlay| Beside::new(web.clone(), overlay));
         if let Some(beside) = &beside {
             beside.on_change(Arc::new(|owner: &str, page| {

@@ -41,10 +41,60 @@ pub fn folder(run: &str) -> PathBuf {
     {
         let shm = Path::new("/dev/shm");
         if shm.is_dir() {
-            return shm.join(format!("althar-web-{run}"));
+            return shm.join(format!("{FOLDER}{run}"));
         }
     }
-    std::env::temp_dir().join(format!("althar-web-{run}"))
+    std::env::temp_dir().join(format!("{FOLDER}{run}"))
+}
+
+/// What each run's folder starts with.
+const FOLDER: &str = "althar-web-";
+/// In a run's folder, the file it holds locked for as long as it runs: the system lets go of it however the run ends.
+const HELD: &str = "held";
+
+/// Makes a run's folder, the person's alone, and holds it for as long as what is given back is kept. A page's pictures are
+/// what the page shows, so no one else on the computer may read them.
+pub fn hold(folder: &Path) -> io::Result<File> {
+    // Another run may be clearing what it found of an earlier one of this name.
+    for _ in 0..5 {
+        if let Some(all) = folder.parent() {
+            std::fs::create_dir_all(all)?;
+        }
+        own_folder(folder)?;
+        let held = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(folder.join(HELD));
+        if let Ok(held) = held
+            && held.try_lock().is_ok()
+            && folder.join(HELD).exists()
+        {
+            return Ok(held);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Err(io::Error::other("another run holds the folder"))
+}
+
+/// Removes the folders of runs that ended without doing it, as one that crashed or was killed: what their pages showed
+/// would stay, in memory on Linux, until the computer starts again. One still held is left.
+pub fn sweep(beside: &Path) {
+    let folders = beside.parent().and_then(|all| std::fs::read_dir(all).ok());
+    for folder in folders.into_iter().flatten().flatten() {
+        let (name, path) = (folder.file_name(), folder.path());
+        if !name.to_string_lossy().starts_with(FOLDER) || path == beside {
+            continue;
+        }
+        let Ok(held) = OpenOptions::new().write(true).open(path.join(HELD)) else {
+            continue;
+        };
+        if held.try_lock().is_ok() {
+            // Let go first: Windows removes no file that is open.
+            drop(held);
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
 }
 
 /// Makes a folder only the person's own programs may look in, `/dev/shm` and `/tmp` being every user's; one that is there
@@ -78,31 +128,6 @@ pub fn own_folder(folder: &Path) -> io::Result<()> {
     #[cfg(not(unix))]
     std::fs::create_dir_all(folder)
 }
-
-/// Removes the frames an Althar that didn't end well left in memory, which nothing else would before the computer
-/// restarts.
-#[cfg(target_os = "linux")]
-pub fn sweep() {
-    let Ok(there) = std::fs::read_dir("/dev/shm") else {
-        return;
-    };
-    for one in there.flatten() {
-        let name = one.file_name();
-        let run = name
-            .to_str()
-            .and_then(|name| name.strip_prefix("althar-web-"));
-        // A run is named by its process's number.
-        if let Some(run) = run.filter(|run| run.parse::<u32>().is_ok())
-            && !Path::new("/proc").join(run).exists()
-        {
-            // Another user's isn't this one's to remove, and stays.
-            let _ = std::fs::remove_dir_all(one.path());
-        }
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn sweep() {}
 
 /// A page's mapping, as either end holds it.
 pub struct Frames {
@@ -351,6 +376,34 @@ mod tests {
         blend(&mut base, (2, 2), &top, (3, 1), (-2, -1));
         blend(&mut base, (2, 2), &top, (3, 1), (-2, 0));
         assert_eq!(base[..4], [255, 0, 0, 255], "cut on the left");
+    }
+
+    #[test]
+    fn a_run_clears_what_those_that_ended_left_and_nothing_of_one_that_runs() {
+        let all = std::env::temp_dir().join(format!("althar-runs-{}", std::process::id()));
+        let named = |name: &str| all.join(name);
+        let mine = named("althar-web-1");
+        let _mine = hold(&mine).unwrap();
+        assert!(hold(&mine).is_err(), "held twice");
+        let runs = hold(&named("althar-web-2")).unwrap();
+        // One that crashed, its page's pictures still there, and a folder that is no run's.
+        drop(hold(&named("althar-web-3")).unwrap());
+        std::fs::write(named("althar-web-3").join("page-1-0"), "what it showed").unwrap();
+        std::fs::create_dir_all(named("althar-web-other")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&mine).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "the person's alone");
+        }
+        sweep(&mine);
+        let left = |name: &str| named(name).exists();
+        assert!(left("althar-web-1") && left("althar-web-2") && left("althar-web-other"));
+        assert!(!left("althar-web-3"));
+        // Taken up again by a run of the same name.
+        drop(runs);
+        assert!(hold(&named("althar-web-2")).is_ok());
+        let _ = std::fs::remove_dir_all(all);
     }
 
     #[test]
