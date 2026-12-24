@@ -7,7 +7,7 @@
 mod chat_list;
 mod edge_sheet;
 #[cfg(test)]
-mod harness;
+use althar_kit::harness;
 mod ideas;
 mod island;
 mod need_line;

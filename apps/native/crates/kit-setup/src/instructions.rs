@@ -312,7 +312,6 @@ mod tests {
     #[test]
     fn escape_takes_back_what_was_typed_and_stays_in_the_field() {
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let value = Rc::new(RefCell::new(SharedString::from(KEPT)));
         let held = value.clone();
         let cx = open(&mut app, move |_, _| {

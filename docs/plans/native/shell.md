@@ -128,7 +128,7 @@ of its own. One published without them leaves its people on Electron, told of no
 | Tells a computer the native app can't open on of the last Electron version's patches | `orPatches` in `src/main/updates/channel.ts`, `left` in `updater.ts`; `tests/scripts/releaseFeeds.test.ts` | 7686de91c |
 | Tries a version before it is put in place | `src/main/updates/trial.ts`, `updater.ts`, `left` in `updates.ts`, what `main.ts` gives `updates.start`; `cantOpen` in `src/main/diagnostics/crashReports.ts`; `tests/main/updates/trial.test.ts` | 103f9abd6, 948195f54 |
 | Quits as its session ends, though its runtime went first: not needed for the move, a fault of its own | `src/main/quit/quit.ts`; `tests/main/quit/quit.test.ts` | 706afd33a, which applies to main by itself |
-| Every migration of the native app's store | `packages/persistence-sqlite/src/migrations`; main has them | none |
+| Every migration of the native app's store | `packages/persistence-sqlite/src/migrations`; main has them to 0129, the branch 0130 too | none |
 
 **The move, tried whole**: `ALTHAR_PACKAGED_MOVE=1 bunx playwright test e2e/updatesToNative.spec.ts --trace off` in `apps/desktop`,
 with `ALTHAR_E2E_APP=native`, once both apps are packaged (`bun run package` in `apps/desktop`; `bun run package --unsigned` in
@@ -207,7 +207,7 @@ reading and by tests on Linux: nothing here was run on a Mac or on Windows.
 | Pages' cookies | not encrypted (its fuse was off); the folder the person's alone | not encrypted on a Mac (Chromium's stand-in for the Keychain). Mended: on Linux the folder, and the window's own, could be looked in by other users | instance.rs |
 | Sockets and pipes | the runtime's API socket and tokens | same runtime. Its channel is an unnamed socket, on Windows a pipe with one end and no remote; nothing else open crosses to it | launch.rs |
 | Secrets in arguments, logs, reports | none; masked | same masks; a crash leaves a marker, no memory | mask.rs |
-| Updates | from GitHub over https, SHA-512; never older; a Mac's signature | same. Mended: a Mac's is checked again as it goes in, as Squirrel did | updater.rs, install.rs |
+| Updates | from GitHub over https, SHA-512; never older; a Mac's signature | same. Mended: a Mac's is checked again as it goes in, as Squirrel did; an app that is not the account's own goes in by an administrator's password, asked for at a restart and never at a quit (Squirrel asked as soon as it was down) | updater.rs, install.rs |
 | Secrets sealed | Keychain, DPAPI, keyring; refused with none | same | sealing.rs |
 | A Mac's entitlements | hardened; the app JIT and microphone | hardened; the app the microphone alone. The web helper loads any library, as CEF is fetched (its SHA-256 pinned) | mac.ts, by reading |
 | Windows' installer | the scheme's keys, for the person | same, and a trial before it takes the Electron app away | installer.nsh, by reading |
@@ -357,7 +357,7 @@ the first signed release.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Mac menu: About, Check for Updates… (packaged), Services, Hide, Quit; Computers, Close; Help › Report a Problem… (mac) | yes | Speech and Substitutions left out: they act on AppKit's text views, which Althar's fields aren't. Force Reload, in a build from source, has no page | shell/src/windows/menu.rs:150-227; app/src/menus.rs | menu.rs edits_as_a_macs_apps_do…; e2e macMenus (mac) | compiled for a Mac; runs there in native-ci |
+| Mac menu: About, Check for Updates… (packaged), Services, Hide, Quit; Computers, Close; Help › Report a Problem… (mac) | yes | Substitutions act on Althar's fields through AppKit's checker, not in a page; Speech reads what is selected or the field in use, never the whole window's words, as Chromium read the page's. Force Reload, in a build from source, has no page | shell/src/windows/menu.rs:150-227; app/src/menus.rs | menu.rs edits_as_a_macs_apps_do…; kit/editing.rs; shell/words.rs; e2e macMenus, macEdit (mac) | compiled for a Mac; runs there in native-ci |
 
 ### windows/appearance.ts
 

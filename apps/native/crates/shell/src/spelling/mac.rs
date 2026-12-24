@@ -54,7 +54,7 @@ pub fn asking(answers: Answers) -> impl Fn(Ask) {
 }
 
 /// A range of UTF-16 units in `text`, as bytes.
-fn utf8(text: &str, range: Range<usize>) -> Range<usize> {
+pub(crate) fn utf8(text: &str, range: Range<usize>) -> Range<usize> {
     let at = |unit: usize| {
         let mut units = 0;
         for (byte, c) in text.char_indices() {

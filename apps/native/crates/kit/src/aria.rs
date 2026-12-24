@@ -222,7 +222,7 @@ mod tests {
 
     use crate::{
         css::El,
-        primitives::harness::{app, frame, open},
+        harness::{app, frame, open},
     };
 
     use super::*;

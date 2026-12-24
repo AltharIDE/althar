@@ -271,6 +271,9 @@ pub struct X11WindowState {
     pub(crate) last_sync_counter: Option<sync::Int64>,
     bounds: Bounds<Pixels>,
     scale_factor: f32,
+    /// The smallest it may be, and the largest its GPU draws, in the screen's own pixels.
+    min_size: Option<Size<Pixels>>,
+    max_texture_size: u32,
     /// Taken when the window is dropped. Its GPU objects use the X connection, so they mustn't
     /// outlive the window, which a display mode switch relies on.
     renderer: Option<WgpuRenderer>,
@@ -416,6 +419,26 @@ where
 /// Clearing when the flag isn't set is skipped: writing it back would create a
 /// WM_HINTS property on windows that never requested attention, and would add an
 /// X round trip to every window state change.
+/// Says how small and how large the window may be, in the screen's own pixels.
+fn set_size_hints(
+    xcb: &XCBConnection,
+    x_window: xproto::Window,
+    min_size: Option<Size<Pixels>>,
+    max_texture_size: u32,
+    scale_factor: f32,
+) -> anyhow::Result<()> {
+    let mut size_hints = WmSizeHints::new();
+    size_hints.min_size = min_size.map(|size| {
+        let size = size.to_device_pixels(scale_factor);
+        (size.width.0, size.height.0)
+    });
+    size_hints.max_size = Some((max_texture_size as i32, max_texture_size as i32));
+    check_reply(
+        || format!("X11 change of WM_SIZE_HINTS failed. max_size: {max_texture_size:?}"),
+        size_hints.set_normal_hints(xcb, x_window),
+    )
+}
+
 fn set_wm_hints_urgency(xcb: &XCBConnection, x_window: xproto::Window, urgent: bool) {
     let mut hints = WmHints::new();
     match WmHints::get(xcb, x_window) {
@@ -793,20 +816,12 @@ impl X11WindowState {
             // Set max window size hints based on the GPU's maximum texture dimension.
             // This prevents the window from being resized larger than what the GPU can render.
             let max_texture_size = renderer.max_texture_size();
-            let mut size_hints = WmSizeHints::new();
-            if let Some(size) = params.window_min_size {
-                size_hints.min_size =
-                    Some((f32::from(size.width) as i32, f32::from(size.height) as i32));
-            }
-            size_hints.max_size = Some((max_texture_size as i32, max_texture_size as i32));
-            check_reply(
-                || {
-                    format!(
-                        "X11 change of WM_SIZE_HINTS failed. max_size: {:?}",
-                        max_texture_size
-                    )
-                },
-                size_hints.set_normal_hints(xcb, x_window),
+            set_size_hints(
+                xcb,
+                x_window,
+                params.window_min_size,
+                max_texture_size,
+                scale_factor,
             )?;
 
             if let Some(image) = params.icon {
@@ -846,6 +861,8 @@ impl X11WindowState {
                 visual_id: visual.id,
                 bounds: bounds.to_pixels(scale_factor),
                 scale_factor,
+                min_size: params.window_min_size,
+                max_texture_size,
                 renderer: Some(renderer),
                 atoms: *atoms,
                 input_handler: None,
@@ -1362,6 +1379,27 @@ impl X11WindowStatePtr {
             fun();
         }
 
+        Ok(())
+    }
+
+    /// Draws the window at another scale, where it is and in as many of the screen's pixels, as Chromium does: there is room
+    /// in it for more or less.
+    pub fn rescale(&self, scale_factor: f32) -> anyhow::Result<()> {
+        {
+            let mut state = self.state.borrow_mut();
+            let by = state.scale_factor / scale_factor;
+            state.scale_factor = scale_factor;
+            state.bounds = state.bounds.map(|at| at * by);
+            set_size_hints(
+                &self.xcb,
+                self.x_window,
+                state.min_size,
+                state.max_texture_size,
+                scale_factor,
+            )?;
+        }
+        xcb_flush(&self.xcb);
+        self.notify_resize();
         Ok(())
     }
 
