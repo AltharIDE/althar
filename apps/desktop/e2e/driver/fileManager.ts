@@ -219,7 +219,9 @@ switch ($ask.does) {
     $x, $y = $points[0]
     [void]$user::SetCursorPos($x, $y); $user::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 200
     $user::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 300
-    foreach ($to in ($points | Select-Object -Skip 1)) {
+    # By their places: a list of one point, skipped to, is unrolled into its two numbers.
+    for ($next = 1; $next -lt $points.Count; $next++) {
+      $to = $points[$next]
       for ($step = 1; $step -le 20; $step++) {
         [void]$user::SetCursorPos($x + ($to[0] - $x) * $step / 20, $y + ($to[1] - $y) * $step / 20)
         # A move of the hardware's too: an app that drags hears no pointer only put elsewhere.

@@ -33,7 +33,8 @@ const opens = async (app: App, press: () => Promise<void>, picture: string) => {
 
 test('the system’s picker opens for a folder and for files, does nothing when it is called off, and gives what is chosen', async () => {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'althar-e2e-')))
-  mkdirSync(join(home, 'Projects'))
+  // Windows' picker opens on the person's Desktop, and puts a box over itself where they have none.
+  for (const folder of ['Projects', 'Desktop', 'Documents']) mkdirSync(join(home, folder))
   const checkout = repository(join(home, 'Projects'))
   const log = join(home, 'refunds.log')
   writeFileSync(log, 'error: refund timed out after 30 s\n')
