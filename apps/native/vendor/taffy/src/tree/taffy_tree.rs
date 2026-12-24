@@ -1055,10 +1055,15 @@ impl<NodeContext> TaffyTree<NodeContext> {
             if child.style.display == Display::None || (floats && !out_of_flow) {
                 continue;
             }
-            let after = if floats { Rect::ZERO } else { layout.margin + padding };
             let (shown, at) = (self.shown_to((*id).into()), self.shown_at((*id).into()));
-            end.width = end.width.max(at.x - border.left + shown.width.max(layout.size.width + after.right));
-            end.height = end.height.max(at.y - border.top + shown.height.max(layout.size.height + after.bottom));
+            end.width = end.width.max(at.x - border.left + shown.width);
+            end.height = end.height.max(at.y - border.top + shown.height);
+            // What it takes up in the flow is held where it was laid out, whatever moves it.
+            if !floats {
+                let after = layout.margin + padding;
+                end.width = end.width.max(layout.location.x - border.left + layout.size.width + after.right);
+                end.height = end.height.max(layout.location.y - border.top + layout.size.height + after.bottom);
+            }
         }
         Size {
             width: (end.width - inside.width + gutter(style.overflow.y)).max(0.0),
@@ -1818,7 +1823,7 @@ mod tests {
     }
 
     /// A box is scrolled to where its transform shows it: one as wide as its room, begun at the middle and moved back by half
-    /// of itself, overflows nothing, itself or through what holds it.
+    /// of itself, overflows nothing through what holds it.
     #[test]
     fn what_a_transform_moves_is_scrolled_to_where_it_is_shown() {
         for (moved, over) in [((-0.5, 0.0), 0.0), ((0.0, 0.0), 45.0), ((0.0, -30.0), 15.0)] {
@@ -1838,7 +1843,35 @@ mod tests {
             let scroller = taffy.new_with_children(sized(100.0), &[column]).unwrap();
             taffy.compute_layout(scroller, Size::MAX_CONTENT).unwrap();
             assert_eq!(taffy.scroll_range(scroller).width, over, "{moved:?}");
-            assert_eq!(taffy.scroll_range(column).width, over, "{moved:?}");
+            // Scrolled by what holds it itself, the room it takes there stays.
+            assert_eq!(taffy.scroll_range(column).width, 45.0, "{moved:?}");
+        }
+    }
+
+    /// What a box takes up in the flow of what scrolls stays, with the space after it, where a transform moves it back; moved on,
+    /// it is scrolled to where it is shown, with none.
+    #[test]
+    fn what_scrolls_keeps_the_room_of_a_box_moved_in_it() {
+        for (moved, after, over) in
+            [(0.0, 0.0, 50.0), (-30.0, 0.0, 50.0), (-30.0, 20.0, 70.0), (30.0, 0.0, 80.0), (30.0, 20.0, 80.0)]
+        {
+            let mut taffy: TaffyTree<()> = TaffyTree::new();
+            let tall = Style {
+                size: Size { width: length(10.0), height: length(150.0) },
+                moved: Point { x: (0.0, 0.0), y: (0.0, moved) },
+                ..Default::default()
+            };
+            let tall = taffy.new_leaf(tall).unwrap();
+            let scroller = Style {
+                display: Display::Block,
+                size: Size { width: length(100.0), height: length(100.0) },
+                padding: Rect { left: length(0.0), right: length(0.0), top: length(0.0), bottom: length(after) },
+                overflow: Point { x: Overflow::Hidden, y: Overflow::Hidden },
+                ..Default::default()
+            };
+            let scroller = taffy.new_with_children(scroller, &[tall]).unwrap();
+            taffy.compute_layout(scroller, Size::MAX_CONTENT).unwrap();
+            assert_eq!(taffy.scroll_range(scroller).height, over, "{moved} with {after} after");
         }
     }
 

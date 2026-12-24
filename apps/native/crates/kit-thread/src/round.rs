@@ -4,7 +4,7 @@
 //! round to be hovered or reached by keyboard. Words selected in what it said can be quoted (`SelectedWords`).
 
 use althar_kit::{
-    css::{El, Module, State, el},
+    css::{self, El, Module, State, el},
     forced::{self, Kind},
     primitives::{CopyButton, CopyText, Model, ModelInfo},
 };
@@ -131,11 +131,16 @@ impl IntoEl for Round {
         let mut round = holding(round.child(head), self.children);
         if let Some(copy) = self.copy.filter(|copy| !copy.is_empty()) {
             // Copy, and beside it the live region the web says its result through: empty, and an item of the row.
-            round = round.child(
-                el(&STYLES, "actions")
-                    .attr("data-turn-actions", "")
-                    .element(CopyButton::new((id, "copy"), copy).text(CopyText::default()))
-                    .child(El::new().tag("span")),
+            // Drawn alone as they come and go with the pointer over the round, and not all it says with them.
+            let actions = || el(&STYLES, "actions").attr("data-turn-actions", "");
+            round = round.element_like(
+                actions(),
+                css::kept((id.clone(), "actions-kept"), copy.clone(), move |_, _| {
+                    let copy = CopyButton::new((id.clone(), "copy"), copy.clone());
+                    actions()
+                        .element(copy.text(CopyText::default()))
+                        .child(El::new().tag("span"))
+                }),
             );
         }
         round
