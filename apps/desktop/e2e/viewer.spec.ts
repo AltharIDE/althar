@@ -275,7 +275,10 @@ test('a file beside a thread is found in by its key, and opens in its own app wh
     await card('broken.docx').getByRole('button', { name: 'View' }).click()
     const broken = await files.shownIn(page.getByRole('complementary', { name: 'broken.docx' }))
     await expect(broken.getByRole('button', { name: 'Try again' })).toBeVisible()
-    await broken.locator('[class*="failed"]').getByRole('button', { name: 'Open in its app' }).click()
+    const own = broken.locator('[class*="failed"]').getByRole('button', { name: 'Open in its app' })
+    // Not there, the viewer is an older build than the app: `bun run viewer` in apps/native.
+    await expect(own).toBeVisible()
+    await own.click()
     await expect.poll(async () => (await opened()).join(' ')).toContain('broken.docx')
 
     // The find key is the file's as its panel opens and once its page is pressed, and nobody's from the composer.
