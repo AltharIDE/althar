@@ -43,7 +43,6 @@ Automations are left out, as they are being moved to main's newer ones.
 
 ## Settings and setting up
 
-- New project can be changed while it is being made; and after Add on a repository found here, the keys go nowhere.
 - Connect a workspace: one page takes another's place at once, where Electron's morphs.
 - In a window on another computer's workspace, a project's repositories say "this Mac".
 - Push to… is offered where an older workspace can't publish.

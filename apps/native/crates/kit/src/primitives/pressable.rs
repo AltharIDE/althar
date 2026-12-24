@@ -64,7 +64,7 @@ impl Pressable {
     pub fn build(self, window: &mut Window, cx: &mut App) -> (Stateful<Div>, Pointer) {
         let id = self.id;
         let forced = self.forced.or(crate::forced::on_control(&id));
-        let disabled = self.disabled;
+        let disabled = self.disabled || crate::control::fieldset_disabled(cx);
         let slot = self.slot;
         let focus = slot
             .focus
