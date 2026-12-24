@@ -14,12 +14,12 @@ at all, and macOS and Wayland only files.
  .../src/linux/wayland/client.rs               |  57 ++--
  gpui_platform_linux/src/linux/x11.rs          |   1 +
  gpui_platform_linux/src/linux/x11/client.rs   |  17 +
- gpui_platform_linux/src/linux/x11/drag_out.rs | 297 ++++++++++++++++++
+ gpui_platform_linux/src/linux/x11/drag_out.rs | 295 ++++++++++++++++++
  gpui_platform_linux/src/linux/x11/window.rs   |  11 +
  gpui_platform_macos/src/window.rs             | 113 ++++++-
  gpui_platform_windows/src/clipboard.rs        |  68 +++-
  gpui_platform_windows/src/window.rs           | 177 +++++++++--
- 12 files changed, 781 insertions(+), 84 deletions(-)
+ 12 files changed, 779 insertions(+), 84 deletions(-)
  create mode 100644 gpui_platform_linux/src/linux/x11/drag_out.rs
 
 diff --git a/gpui/src/interactive.rs b/gpui/src/interactive.rs
@@ -82,10 +82,10 @@ index 11e4a57..2d765a2 100644
          state.start_external_drag_result
      }
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 1bec6e7..47e3860 100644
+index 346b195..fb7ee37 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -8767,6 +8767,14 @@ impl Window {
+@@ -8771,6 +8771,14 @@ impl Window {
          })
      }
  
@@ -415,10 +415,10 @@ index b76ec7d..2337521 100644
                  let mut state = self.0.borrow_mut();
 diff --git a/gpui_platform_linux/src/linux/x11/drag_out.rs b/gpui_platform_linux/src/linux/x11/drag_out.rs
 new file mode 100644
-index 0000000..ed832be
+index 0000000..e154eda
 --- /dev/null
 +++ b/gpui_platform_linux/src/linux/x11/drag_out.rs
-@@ -0,0 +1,297 @@
+@@ -0,0 +1,295 @@
 +//! A drag out of the app on X11, for other apps to take (XDND, version 5, as its source): the window with the button down
 +//! goes on hearing the pointer wherever it is, tells the window under it what is dragged, and hands it over as it is let
 +//! go there.
@@ -453,7 +453,6 @@ index 0000000..ed832be
 +/// The window under the pointer that takes drags.
 +struct Over {
 +    window: xproto::Window,
-+    version: u32,
 +    /// Whether it would take it, as it last said.
 +    takes: bool,
 +    /// It was told where the pointer is and hasn't answered: where the pointer went since waits.
@@ -537,7 +536,6 @@ index 0000000..ed832be
 +                speaks.say(window, state.atoms.XdndEnter, says);
 +                Over {
 +                    window,
-+                    version,
 +                    takes: false,
 +                    asked: false,
 +                    moved: None,

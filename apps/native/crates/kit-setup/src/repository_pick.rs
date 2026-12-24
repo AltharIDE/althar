@@ -814,11 +814,15 @@ mod plays {
             halyard.node.toggled(),
             Some(gpui_kit::accesskit::Toggled::True)
         );
-        let kestrel = harness::node(
-            cx,
-            Role::CheckBox,
-            "kestrel ~/Projects/kestrel main · 2 h ago",
-        );
+        // Named by its path as it is drawn, which says where a folder gave way: these faces leave it short of room.
+        let kestrel = harness::nodes(cx)
+            .into_iter()
+            .find(|node| {
+                let name = node.node.label().unwrap_or_default().replace("/ ", "/");
+                node.node.role() == Role::CheckBox
+                    && name == "kestrel ~/Projects/kestrel main · 2 h ago"
+            })
+            .expect("kestrel's box");
         let bounds = kestrel.bounds;
         let _ = point(px(0.), px(0.));
         harness::click(

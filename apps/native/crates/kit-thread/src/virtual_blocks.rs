@@ -185,6 +185,13 @@ impl Blocks {
         *kept = blocks;
     }
 
+    /// What the block at `at` is now, by the same key: what it says to the navigator moved, and nothing else of the thread.
+    pub fn set_one(&self, at: usize, block: Block) {
+        let mut kept = self.0.blocks.borrow_mut();
+        debug_assert_eq!(kept[at].key, block.key);
+        kept[at] = block;
+    }
+
     /// Has the blocks beyond the view that aren't drawn from what they were measured from measured again, those alone: the
     /// list takes the height of what it doesn't show as it was, so a card that came to say more out of sight left the
     /// scrollbar as if it said less. The web's `ResizeObserver` hears of it.
