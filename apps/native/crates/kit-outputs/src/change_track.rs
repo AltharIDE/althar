@@ -186,7 +186,7 @@ fn node_of(stop: &TrackStop, parted: bool) -> &'static str {
         _ if stopped(stop, parted) => "stop stopped",
         TrackStanding::Draft => "stop draft",
         TrackStanding::Waiting => "stop waiting",
-        _ => "stop open",
+        _ => "stop",
     }
 }
 
