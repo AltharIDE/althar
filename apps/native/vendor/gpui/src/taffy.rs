@@ -946,6 +946,7 @@ layout_style! {
     scrollbar_width: AbsoluteLength,
     scrollbar_gutter: Option<crate::ScrollbarGutter>,
     contain_inline_size: bool,
+    moved: Option<(Point<f32>, Point<Pixels>)>,
     position: crate::Position,
     box_sizing: crate::BoxSizing,
     inset: Edges<Length>,
@@ -1111,6 +1112,13 @@ impl LayoutStyle {
             contain: match self.contain_inline_size {
                 true => taffy::style::Contain::INLINE_SIZE,
                 false => taffy::style::Contain::NONE,
+            },
+            moved: match self.moved {
+                Some((share, by)) => taffy::Point {
+                    x: (share.x, f32::from(by.x) * scale_factor),
+                    y: (share.y, f32::from(by.y) * scale_factor),
+                },
+                None => Default::default(),
             },
             position: self.position.into(),
             box_sizing: self.box_sizing.into(),

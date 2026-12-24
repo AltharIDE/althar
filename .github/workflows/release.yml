@@ -153,14 +153,15 @@ jobs:
           python3 .github/scripts/wait-for-runs.py post-merge.yml --error \
             "post-merge hasn't passed on ${GITHUB_SHA::8}. Wait for its run, or start one (gh workflow run post-merge.yml --ref $GITHUB_REF_NAME), then re-run this."
       # The native app's own, which post-merge has none of: its checks and specs, its packages installed, updated and moved to
-      # from Electron, and its web content, on each system. All of each: any may be run in part, and passes.
+      # from Electron, its web content, and its memory beside Electron's, on each system. All of each: the first three may be run
+      # in part, and pass.
       - name: The native app's suites and packages passed on this commit
         if: ${{ steps.what.outputs.native == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 .github/scripts/wait-for-runs.py 'native.yml#The native suites, whole' \
-            'native-package.yml#The native packages, whole' 'native-web.yml#The web content, whole' --error \
+            'native-package.yml#The native packages, whole' 'native-web.yml#The web content, whole' native-budget.yml --error \
             "{workflow} hasn't passed on ${GITHUB_SHA::8}. Start one (gh workflow run {workflow} --ref $GITHUB_REF_NAME), then re-run this."
       # The order the native app's functions are laid out in, as recorded from this commit when its packages were tried
       # (native-package.yml), so it can't be old. Without it the packages take the repository's, and say so where that is.
@@ -171,9 +172,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run="$(gh run list --workflow native-package.yml --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
-          gh run download "$run" --name native-functions-order --dir "$RUNNER_TEMP/order"
-          echo "path=$RUNNER_TEMP/order/functions.txt" >> "$GITHUB_OUTPUT"
+          # A run of the move alone passes too, and recorded none.
+          for run in $(gh run list --workflow native-package.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$run" --name native-functions-order --dir "$RUNNER_TEMP/order"; then
+              echo "path=$RUNNER_TEMP/order/functions.txt" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          exit 1
       - uses: actions/upload-artifact@v6
         if: ${{ steps.order.outputs.path != '' }}
         with:
