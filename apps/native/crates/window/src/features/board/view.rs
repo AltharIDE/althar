@@ -793,7 +793,7 @@ impl Rows {
     }
 
     /// One row of Up next at its place: what it waits for, and what it continues with.
-    fn row(&self, work: &BoardTask, index: usize) -> AnyElement {
+    fn row(&self, work: &Task, index: usize) -> AnyElement {
         let t = text();
         let starts_at = work
             .plan
@@ -864,25 +864,66 @@ impl Rows {
         } else {
             Wait::You
         };
+        let props = NextRowProps {
+            place: (index + 1) as u32,
+            task: work.slug.clone().into(),
+            kind: kind.map(SharedString::from),
+            continues: goes_on.then(|| {
+                if work.kind == althar_contract::TaskKind::Change {
+                    step_word_of(work).into()
+                } else {
+                    SharedString::default()
+                }
+            }),
+            title: self.draw.title(work),
+            wait,
+            reason: after.unwrap_or(reason).into(),
+            current: self.draw.is_current(&work.thread_id),
+        };
+        let team = self.team.as_ref().map(|teams| Team {
+            line: teams.lines.get(&work.task_id).cloned(),
+            starting: (work.plan.as_ref()).is_some_and(|plan| teams.starting.contains(&plan.id)),
+        });
+        let says = (work.clone(), props.clone(), team.clone(), held);
+        let row = Row {
+            draw: self.draw.clone(),
+            work: work.clone(),
+            props,
+            team,
+            held,
+        };
+        kept(format!("kept-next-{}", work.task_id), says, move || {
+            row.kit()
+        })
+    }
+}
+
+/// What a row of Up next offers of its plan's team.
+#[derive(Clone, PartialEq)]
+struct Team {
+    line: Option<String>,
+    /// Its plan is starting or being held: it offers neither until it has.
+    starting: bool,
+}
+
+/// One row of Up next, as it is drawn: with what it says alone, as it is kept while the rest of the line changes.
+struct Row {
+    draw: Draw,
+    work: Task,
+    props: NextRowProps,
+    team: Option<Team>,
+    /// Held back for now, it can be started anyway.
+    held: bool,
+}
+
+impl Row {
+    fn kit(&self) -> AnyElement {
+        let t = text();
+        let work = &self.work;
         let base = format!("row-{}", work.task_id);
         let mut row = NextRow::new(
             ElementId::from(SharedString::from(base.clone())),
-            NextRowProps {
-                place: (index + 1) as u32,
-                task: work.slug.clone().into(),
-                kind: kind.map(SharedString::from),
-                continues: goes_on.then(|| {
-                    if work.kind == althar_contract::TaskKind::Change {
-                        step_word_of(work).into()
-                    } else {
-                        SharedString::default()
-                    }
-                }),
-                title: self.draw.title(work),
-                wait,
-                reason: after.unwrap_or(reason).into(),
-                current: self.draw.is_current(&work.thread_id),
-            },
+            self.props.clone(),
         )
         // A card names its task by its title alone: its slug says the same again, in code.
         .task_words(|_| String::new())
@@ -897,7 +938,7 @@ impl Rows {
         row = self.team(row, work, &base);
         // Held back, it starts now as the person's own start, whatever is free: in its line's place, as Start is for a
         // plan.
-        if held {
+        if self.held {
             row = self
                 .team(row, work, &base)
                 .start_words(t.start_anyway)
@@ -913,12 +954,12 @@ impl Rows {
     /// A plan that hasn't begun starts, is held, or changes who does it, from its row; one starting or holding offers
     /// neither until it has.
     fn team(&self, mut row: NextRow, work: &BoardTask, base: &str) -> NextRow {
-        let (Some(teams), Some(plan), Some(change)) =
+        let (Some(team), Some(plan), Some(change)) =
             (&self.team, work.plan.as_ref(), team_change_of(work))
         else {
             return row;
         };
-        let free = !teams.starting.contains(&plan.id);
+        let free = !team.starting;
         let start = (change == How::Starts && free).then(|| BoardIntent::StartPlan {
             plan_id: plan.id.clone(),
         });
@@ -943,7 +984,7 @@ impl Rows {
         row.menu(team_menu(
             base,
             RowTeam {
-                line: teams.lines.get(&work.task_id).cloned(),
+                line: team.line.clone(),
                 start: start.map(does),
                 hold: hold.map(does),
                 change: does(BoardIntent::ChangeTeam {
