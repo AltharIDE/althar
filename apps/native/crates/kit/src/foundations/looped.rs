@@ -77,6 +77,27 @@ impl Moving {
         Some(Self { motion, by })
     }
 
+    /// What moves once and rests: `pose` gives it at each share of `length`, from `first`. It is written each time the
+    /// display shows a frame, or 20 times a second where the processor draws them. Whoever draws it draws it again, at
+    /// rest and without this, once `length` is over and before as long again is.
+    pub fn once(
+        by: &ByScene,
+        first: Instant,
+        length: Duration,
+        pose: impl Fn(f32) -> LoopPose + 'static,
+        window: &Window,
+    ) -> Self {
+        let motion = LoopMotion::new(length * 2, first, move |share| pose((share * 2.).min(1.)));
+        let every = match super::loops::software(window) {
+            true => Duration::from_millis(50),
+            false => Duration::ZERO,
+        };
+        Self {
+            motion: motion.every(every),
+            by: by.clone(),
+        }
+    }
+
     /// A frame at most `every` so long.
     pub(super) fn every(self, every: Duration) -> Self {
         Self {

@@ -232,7 +232,8 @@ impl Recorder {
     /// sampled of the node it was is the part's.
     fn left(&mut self, published: &Published, drawn: &[(Key, Row)]) {
         let here: HashSet<&Key> = drawn.iter().map(|(key, _)| key).collect();
-        for (part, key) in published.parts.iter().zip(part_keys(published)) {
+        let keys = part_keys(published);
+        for (at, (part, key)) in published.parts.iter().zip(keys.iter().cloned()).enumerate() {
             if !part.left || self.seen.contains(&key) {
                 continue;
             }
@@ -248,14 +249,31 @@ impl Recorder {
             let Some(was) = was.map(|(node, _)| node.clone()) else {
                 continue;
             };
-            for (_, read) in &mut self.samples {
-                if let Some(row) = read.remove(&was) {
-                    read.insert(key.clone(), row);
+            // What it held is the same as well, each part by its name and its order there (a project's arc).
+            let mut held: Vec<Key> = (self.seen.iter())
+                .filter(|one| matches!(one, Key::Part(_)) && !here.contains(one))
+                .filter(|one| last.contains_key(one) && self.within(one, &was))
+                .cloned()
+                .collect();
+            let mut becomes = vec![(was, key)];
+            for (part, key) in published.parts.iter().zip(&keys) {
+                let same = |one: &Key| self.names.get(one) == Some(&part.name);
+                if part.above == Some(observe::Above::Part(at))
+                    && let Some(at) = held.iter().position(same)
+                {
+                    becomes.push((held.remove(at), key.clone()));
                 }
             }
-            for seen in &mut self.seen {
-                if *seen == was {
-                    *seen = key.clone();
+            for (was, key) in becomes {
+                for (_, read) in &mut self.samples {
+                    if let Some(row) = read.remove(&was) {
+                        read.insert(key.clone(), row);
+                    }
+                }
+                for seen in &mut self.seen {
+                    if *seen == was {
+                        *seen = key.clone();
+                    }
                 }
             }
         }
@@ -264,6 +282,13 @@ impl Recorder {
                 self.leaving.insert(key);
             }
         }
+    }
+
+    /// Whether a part was last drawn somewhere in a node.
+    fn within(&self, part: &Key, node: &Key) -> bool {
+        std::iter::successors(self.parents.get(part), |above| self.parents.get(above))
+            .take(64)
+            .any(|above| above == node)
     }
 
     /// A node or a part that went and is drawn again (a menu closed and opened once more) is another, as the web's element made

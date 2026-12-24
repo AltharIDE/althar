@@ -73,8 +73,14 @@ impl Metrics {
         let advance = text
             .advance(id, size, '0')
             .map_or(TYPE_SIZE * 0.6, |advance| f32::from(advance.width));
-        let tall = f32::from(text.ascent(id, size)) + f32::from(text.descent(id, size)).abs();
-        Metrics::on_screen(advance, tall, scale)
+        let (ascent, descent) = (text.ascent(id, size), text.descent(id, size));
+        Metrics::on_screen(advance, Metrics::tall(ascent.into(), descent.into()), scale)
+    }
+
+    /// How tall the letters are, as xterm.js reads it off a canvas (`fontBoundingBoxAscent` and `Descent`): each in
+    /// whole CSS px, whatever the screen's scale.
+    fn tall(ascent: f32, descent: f32) -> f32 {
+        ascent.round() + descent.abs().round()
     }
 
     fn on_screen(advance: f32, tall: f32, scale: f32) -> Metrics {
@@ -730,11 +736,12 @@ mod tests {
 
     #[test]
     fn a_cell_is_whole_pixels_of_the_screen() {
-        // JetBrains Mono at 12.5: 7.5 wide, 16.5 tall.
-        let one = Metrics::on_screen(7.5, 16.5, 1.0);
+        // JetBrains Mono at 12.5: 7.5 wide, 12.75 over its baseline and 3.75 under it.
+        let tall = Metrics::tall(12.75, 3.75);
+        let one = Metrics::on_screen(7.5, tall, 1.0);
         assert_eq!((one.width, one.height), (7.0, 20.0));
-        let two = Metrics::on_screen(7.5, 16.5, 2.0);
-        assert_eq!((two.width, two.height), (7.5, 19.5));
+        let two = Metrics::on_screen(7.5, tall, 2.0);
+        assert_eq!((two.width, two.height), (7.5, 20.0));
     }
 
     #[test]
