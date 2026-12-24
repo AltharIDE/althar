@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { repository } from '../tests/repository'
@@ -24,6 +24,7 @@ export const movingEnv = (home: string): Record<string, string> => {
  */
 export const written = (home: string, words: string) => {
   const kept = join(home, 'profile', 'window', 'Local Storage', 'leveldb')
+  if (!existsSync(kept)) return false
   return readdirSync(kept).some((name) => {
     try {
       return readFileSync(join(kept, name)).includes(words)
