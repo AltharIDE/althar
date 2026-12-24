@@ -727,18 +727,18 @@ export function ProjectView({
   // The agent what the person says goes to, and whether it takes images.
   const receiver = { name: agentName(picking?.agentId ?? null), takes: takesImages(models, picking?.agentId ?? null) }
   const clearing = useClearChat(model)
-  /** The person's first words in a new aside, sent to it, which opens; the words come back where they couldn't go. */
+  /** The person's first words in a new aside, sent to it, which opens; the words come back where they couldn't go, after any written since. */
   const startAside = (body: string) => {
     if (body.trim() === '') return
     draftSent(draftOf)
     // Its picks as the aside's agent names them; what comes back is as the person wrote it.
     void asides.say(composing.saidAs(body)).then(
       (went) => {
-        if (!went) setDraft((current) => (current === '' ? body : current))
+        if (!went) setDraft((current) => withQueued(current, body))
       },
       (error: unknown) => {
         // The words come back, and the line over the composer says why.
-        setDraft((current) => (current === '' ? body : current))
+        setDraft((current) => withQueued(current, body))
         asideMoves.startFailed(error)
       },
     )
