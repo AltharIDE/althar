@@ -10,7 +10,15 @@ name: native-web
 # it), and every week on main until the native app ships: what it stands on moves there too.
 # Each push gets a run of its own: several agents push to one branch, and a run cancelled by the next push shows nothing.
 on:
+  # By hand, on any branch: all of it; or, given `rounds`, two live tests over and over on Windows alone, four runners at once,
+  # until the helper hangs, which it does now and then there; then what each of its threads was doing:
+  #   gh api -X POST repos/{owner}/{repo}/actions/workflows/native-web.yml/dispatches -f ref=<branch> -f 'inputs[rounds]=100'
   workflow_dispatch:
+    inputs:
+      rounds:
+        description: How many times each runner runs the two tests that hang, and nothing else.
+        type: string
+        default: ''
   schedule:
     - cron: '20 5 * * 0'
   push:
@@ -32,6 +40,7 @@ permissions:
 jobs:
   web:
     name: Web content (${{ matrix.os }})
+    if: ${{ !inputs.rounds }}
     strategy:
       fail-fast: false
       matrix:
@@ -266,3 +275,133 @@ jobs:
           ${on[@]+"${on[@]}"} $RAN the_specs_reach_a_page_on_their_port -- \
             cargo test --locked --release -p althar-web-helper --features test-hooks --test live -- \
             --exact the_specs_reach_a_page_on_their_port --nocapture
+
+  # Whether a run was all of it, and passed: what release.yml asks for by this job's name, as a hunt for a hang passes too.
+  whole:
+    name: The web content, whole
+    needs: web
+    if: ${{ !inputs.rounds }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo 'Web content passed on every system.'
+
+  hunt:
+    name: Until the helper hangs (${{ matrix.runner }})
+    if: ${{ inputs.rounds }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3, 4]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+      ALTHAR_WEB_DEBUG: '1'
+      ALTHAR_WEB_SANDBOX: '1'
+      # Kept as it hangs, to be looked into.
+      ALTHAR_WEB_STAYS: '1'
+    steps:
+      - uses: actions/checkout@v5
+      - run: command -v ninja || choco install ninja -y --no-progress
+      - run: rustup show
+      - id: cef
+        run: |
+          data="${RUNNER_TEMP//\\//}/althar-data"
+          version=$(sed -n 's/^pub const CEF_VERSION: &str = "\([^+"]*\).*/\1/p' crates/web/src/install.rs)
+          echo "data=$data" >> "$GITHUB_OUTPUT"
+          echo "dir=$data/web/cef-$version-windows64" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/native/target
+            !apps/native/target/release/libcef.so
+            !apps/native/target/release/libcef.dll
+          key: native-web-built-windows-2025-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: native-web-built-windows-2025-
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.cef.outputs.data }}/web
+          key: native-web-cef-windows64-${{ hashFiles('apps/native/crates/web/src/install.rs') }}
+      - run: cargo build --locked --release -p althar-web -p althar-web-helper
+      - run: cargo run --locked --release -p althar-web --example install_cef -- "${{ steps.cef.outputs.data }}"
+      - run: cargo test --locked --release -p althar-web-helper --test live --no-run
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - working-directory: apps/desktop
+        run: bun run vp build --config vite.overlay.config.ts && bun run vp build --config vite.ground.config.ts
+      - name: Over and over
+        env:
+          ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
+          ROUNDS: ${{ inputs.rounds }}
+        run: |
+          packaged="${RUNNER_TEMP//\\//}/packaged"
+          bun scripts/package/windowsHelper.ts "$packaged"
+          export ALTHAR_WEB_HELPER="$packaged/althar-web-helper.exe"
+          mkdir -p hunt
+          for round in $(seq "$ROUNDS"); do
+            # To a file, not a pipe: a helper that stays would hold the pipe open.
+            timeout 120 cargo test --locked --release -p althar-web-helper --test live -- --nocapture --test-threads=2 --exact \
+              a_page_beside_the_conversation_goes_only_where_the_guards_let_it \
+              a_canvas_and_a_board_of_it_download_as_each_format > hunt/round.log 2>&1 &&
+              grep -q ' 2 passed' hunt/round.log && continue
+            echo "Round $round of $ROUNDS failed"
+            tail -60 hunt/round.log
+            exit 1
+          done
+          echo "Not once in $ROUNDS"
+      - name: What each of its threads does
+        if: ${{ failure() }}
+        shell: pwsh
+        run: |
+          $all = Get-CimInstance Win32_Process -Filter "Name = 'althar-web-helper.exe'"
+          $all | ForEach-Object { "$($_.ProcessId) <- $($_.ParentProcessId) $($_.CommandLine.Substring(0, [Math]::Min(200, $_.CommandLine.Length)))" }
+          # A box of the system's it stands behind, and what the box says.
+          $user = Add-Type -PassThru -Name Boxes -Namespace Althar -MemberDefinition @'
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title);
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, System.Text.StringBuilder title, int room);
+          [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+          '@
+          $none = [NullString]::Value
+          $box = [IntPtr]::Zero
+          while (($box = $user::FindWindowEx([IntPtr]::Zero, $box, '#32770', $none)) -ne [IntPtr]::Zero) {
+            $process = [uint32]0; [void]$user::GetWindowThreadProcessId($box, [ref]$process)
+            if ($process -notin $all.ProcessId) { continue }
+            $said = New-Object System.Text.StringBuilder 2000
+            [void]$user::GetWindowText($box, $said, 2000); "BOX of ${process}: $said"
+            $part = [IntPtr]::Zero
+            while (($part = $user::FindWindowEx($box, $part, $none, $none)) -ne [IntPtr]::Zero) {
+              [void]$user::GetWindowText($part, $said, 2000); "BOX says: $said"
+            }
+          }
+          $cdb = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe' -ErrorAction SilentlyContinue
+          if (-not $cdb) {
+            Invoke-WebRequest https://go.microsoft.com/fwlink/?linkid=2272610 -OutFile sdk.exe
+            Start-Process -Wait ./sdk.exe -ArgumentList '/features OptionId.WindowsDesktopDebuggers /quiet /norestart'
+            $cdb = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          }
+          $symbols = "srv*$env:RUNNER_TEMP\symbols*https://msdl.microsoft.com/download/symbols;$pwd\target\release"
+          foreach ($one in $all) {
+            "==== $($one.ProcessId)"
+            & $cdb -p $one.ProcessId -y $symbols -c '.lines -e; ~*kn 40; lm m libcef; qd' 2>&1 | Tee-Object "hunt/$($one.ProcessId).txt" | Select-Object -First 700
+          }
+      - if: ${{ failure() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-web-hang-${{ matrix.runner }}
+          path: apps/native/hunt
+          retention-days: 7

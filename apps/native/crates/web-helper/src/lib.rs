@@ -63,6 +63,9 @@ wrap_app! {
                 "use-mock-keychain",
                 "no-first-run",
                 "no-default-browser-check",
+                // Nor puts a box of the system's up for a fault of its own, as Chrome does: no one sees it behind Althar, and on
+                // Windows every page waits for it to be answered.
+                "noerrdialogs",
                 "disable-component-update",
                 // Chrome's own extensions, whose hidden pages each took a process and nothing here uses.
                 "disable-component-extensions-with-background-pages",
@@ -298,11 +301,45 @@ pub fn run(sandbox: *mut c_void) -> i32 {
         }
         // The window went: nothing is left to draw for.
         pages::post(ToHelper::Quit);
+        // Told so on CEF's thread, which a helper that hangs never hears; and whoever would end it from outside has gone.
+        std::thread::sleep(OUTLIVES);
+        if std::env::var_os("ALTHAR_WEB_STAYS").is_none() {
+            eprintln!("althar-web-helper: it didn't end once its window had gone, and is ended");
+            ends_at_once();
+        }
     });
 
     run_message_loop();
     shutdown();
     0
+}
+
+/// How long a helper whose window went may take to end: its pages' cookies' three seconds (`pages::ENDS`), and as long again for
+/// CEF to stop. One that hangs is kept for whoever looks into it by `ALTHAR_WEB_STAYS`.
+const OUTLIVES: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Ends this process with nothing run on the way out, where a thread that hangs may hold what that needs.
+fn ends_at_once() -> ! {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn TerminateProcess(process: *mut std::ffi::c_void, code: u32) -> i32;
+        }
+        // SAFETY: this process's own handle, which needs no closing.
+        unsafe { TerminateProcess(GetCurrentProcess(), 3) };
+    }
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn _exit(code: i32) -> !;
+        }
+        // SAFETY: it takes a number and doesn't come back.
+        unsafe { _exit(3) }
+    }
+    #[cfg(not(unix))]
+    std::process::abort()
 }
 
 /// What CEF's starter program calls on Windows (`bootstrap.exe`, shipped as `althar-web-helper.exe` beside this library):

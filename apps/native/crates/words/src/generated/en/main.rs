@@ -365,6 +365,7 @@ pub(crate) const MAIN: Main = Main {
             session_changed: "The graphical session changed.",
             layout_changed: "The screen layout changed.",
             stopped_by_you: "Computer access stopped by you.",
+            stop_key: "Stop computer use",
             opening: crate::generated::en::main::processes::computer_opening,
             opened: crate::generated::en::main::processes::computer_opened,
             observed: crate::generated::en::main::processes::computer_observed,

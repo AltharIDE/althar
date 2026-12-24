@@ -20,7 +20,7 @@ import { basename, join } from 'node:path'
 
 import { macBuild } from '../../../desktop/scripts/archs.ts'
 import { agentProgramsIn } from '../../../desktop/scripts/binaries.ts'
-import { signApp, signer } from './mac.ts'
+import { OPENS, signApp, signer } from './mac.ts'
 import { productName, version } from './stage.ts'
 
 /*
@@ -120,7 +120,7 @@ const installWindows = async (): Promise<Installed> => {
   }
 }
 
-const installMac = (): Installed => {
+const installMac = async (): Promise<Installed> => {
   const applications = join(home, 'Applications')
   mkdirSync(applications)
   execFileSync('ditto', ['-x', '-k', join(dist, macBuild(productName, version, arch).zip), applications])
@@ -131,6 +131,22 @@ const installMac = (): Installed => {
   })
   const scheme = execFileSync('plutil', ['-extract', 'CFBundleURLTypes.0.CFBundleURLSchemes.0', 'raw', join(app, 'Contents', 'Info.plist')])
   check('althar:// links open Althar', scheme.toString().trim() === 'althar')
+  // By an app that only says it was opened: Althar itself would open on the profile of whoever runs this.
+  const other = join(home, 'Opened.app')
+  const opened = join(home, 'opened')
+  mkdirSync(join(other, 'Contents', 'MacOS'), { recursive: true })
+  writeFileSync(join(other, 'Contents', 'MacOS', 'Opened'), `#!/bin/sh\ntouch '${opened}'\n`, { mode: 0o755 })
+  writeFileSync(
+    join(other, 'Contents', 'Info.plist'),
+    '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Opened</string>' +
+      '<key>CFBundleIdentifier</key><string>dev.althar.smoke.opened</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>',
+  )
+  const { status, stderr, error } = spawnSync(join(app, OPENS), ['launch', other], { encoding: 'utf8' })
+  check(
+    'an Electron Althar that updated itself into it opens it, as its updater does',
+    status === 0 && (await until(() => existsSync(opened), 30)),
+    `${error?.message ?? ''}${stderr ?? ''}`,
+  )
   return { program: join(app, 'Contents', 'MacOS', 'Althar'), resources: join(app, 'Contents', 'Resources'), remove: async () => {} }
 }
 
@@ -254,7 +270,7 @@ const serve = async () => {
   return { url: `http://127.0.0.1:${address.port}/feed/`, name, close: () => server.close() }
 }
 
-const installed = windows ? await installWindows() : mac ? installMac() : installLinux()
+const installed = windows ? await installWindows() : mac ? await installMac() : installLinux()
 const { resources } = installed
 const node = join(resources, 'node', 'bin', windows ? 'node.exe' : 'node')
 const modules = join(resources, 'node_modules')

@@ -626,8 +626,8 @@ A native release then, on a tag or by hand as any release is:
   jobs over some hours, most of them on Macs, which every night until there is a release to make would spend for nothing. Once
   `firstNative` names a version, all of them belong in the night: a daily `schedule` in each, and `schedule` beside
   `workflow_dispatch` in the `if` of `native.yml`'s jobs that want one.
-- **A run in part counts for nothing.** `native.yml` and `native-package.yml` can each run a few specs, an older build or the move
-  alone, and pass; `release.yml` asks for the job that only a whole run has (`The native suites, whole`, `The native packages, whole`).
+- **A run in part counts for nothing.** Each can be run for a few specs, an older build, the move or a hang alone, and pass; `release.yml`
+  asks for the job that only a whole run has (`The native suites, whole`, `The native packages, whole`, `The web content, whole`).
 - **A patch on a release branch** has no schedule of its own: all three are run by hand on the branch, once its fix has landed.
 
 What only the owner can settle, none of it needing a new secret:
@@ -673,8 +673,26 @@ Found while porting, and a change to the product apart from the port: each is pr
   three through its voice processing unit (`kAudioUnitSubType_VoiceProcessingIO`), which `cpal` doesn't open; on Windows a stream
   said to be for communications (`AudioCategory_Communications`) gets what the driver has, often nothing on a desktop computer;
   Linux has only what PipeWire is set up with. The same everywhere is WebRTC's own module (`webrtc-audio-processing`, C++, built
-  with each app), given what the speakers play too, for the echo. How much worse it hears without isn't measured: try the model
-  on the same words said over music first.
+  with each app), given what the speakers play too, for the echo.
+  **Measured on 24 December:** only the echo matters. 666 English words read by 31 people (LibriSpeech), mixed with a made-up
+  fan and with other voices as a loudspeaker in a room gives them back, through Althar's model (Parakeet v3, int8). Words
+  wrong, of a hundred, by what the microphone gives, by Chromium's `getUserMedia` as Electron's recorder asks for it (headless
+  Chromium, told what is played), and by `sonora` 0.3.0, WebRTC's module in Rust, with its echo canceller alone:
+
+  | Heard with the words | As it is | Chromium | `sonora` |
+  |---|---|---|---|
+  | Nothing | 1.5 | 2.3 | 2.3 |
+  | A voice 28 dB quieter | 2.7 | 1.8 | – |
+  | A fan, 10, 5 and 0 dB under the voice | 3.5, 5.6, 14.7 | 3.0, 5.0, 18.3 | – |
+  | A loudspeaker talking, 20 and 15 dB under | 15.2, 17.4 | 6.3, 7.5 | 4.1, 6.6 |
+  | The same, 10, 5 and 0 dB under | 26.4, 39.2, 59.2 | 13.2, 36.9, 61.4 | 17.4, 46.7, 67.7 |
+
+  With a loudspeaker talking and nobody else, the model writes its words down as they are (516 in 250 seconds) and none after
+  either canceller; of a fan alone, none on any path. A few words' difference is chance: each was run once. `sonora` is
+  BSD-3-Clause, adds 0.64 MB and takes about 1% of a core; its noise suppression and gain made it hear worse beside a
+  loudspeaker. A canceller takes out only what it is told is played. Natively that is the pages of the web helper alone (the
+  browser, audio and video outputs), which can be muted while the person dictates, at no weight; another app's sound would
+  need the system's own output recorded. Whether Electron's cancels another app's sound isn't checked.
 - **Thai, Lao, Khmer and Burmese break only at spaces, natively.** They put no space between words, and Chromium finds
   where one ends in ICU's data; the native app has none, so a long run of Thai goes to the next line whole, and between
   letters where it is wider than a line. `icu_segmenter` could find them: its models for the four are 0.3 MB in the

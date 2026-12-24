@@ -1391,6 +1391,7 @@ impl WindowView {
                 let (saved, coordinators) =
                     (self.saved.clone(), self.coordinators_of(place, &live, cx));
                 let elsewhere = self.name_of(&place.workspace);
+                let home = elsewhere.clone();
                 let (host, of, went) = (self.host.clone(), live.clone(), goes.clone());
                 let settings: MakesSettings = Rc::new(move |project_id, board, cx| {
                     let (host, went) = (host.clone(), went.clone());
@@ -1403,7 +1404,8 @@ impl WindowView {
                 });
                 let automations = cx.new(|cx| {
                     let (goes, saved) = (goes.clone(), saved.clone());
-                    AutomationsScreen::new(&project_id, &live, &self.preferences, goes, saved, cx)
+                    let (preferences, home) = (&self.preferences, home.as_deref());
+                    AutomationsScreen::new(&project_id, &live, preferences, goes, saved, home, cx)
                 });
                 let rooms = Rooms {
                     settings,

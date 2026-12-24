@@ -266,6 +266,8 @@ export interface LaunchOptions {
   readonly own?: boolean
   /** Another build of the app than this checkout's: Electron's folder with its package.json, or the native program. */
   readonly build?: string
+  /** Device pixels to a logical one, as a screen of that density has: the display's own otherwise. On Linux alone for the native app. */
+  readonly scale?: number
 }
 
 /** A notification as the system would show it. */
