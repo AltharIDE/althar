@@ -540,6 +540,7 @@ dependencies = [
  "althar-words",
  "base64 0.22.1",
  "gpui-kit",
+ "icu_normalizer",
  "serde",
  "unicode-segmentation",
 ]
