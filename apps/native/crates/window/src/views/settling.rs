@@ -77,7 +77,7 @@ fn whole(window: &mut Window, cx: &mut App) {
     #[cfg(feature = "test-hooks")]
     if checked() {
         // A countdown's second that turned between the frames compared would be taken for something stale.
-        let stale = althar_kit::clock::still(|| window.stale_in_frame(cx));
+        let stale = althar_words::clock::still(|| window.stale_in_frame(cx));
         if let Some(stale) = stale {
             eprintln!("stale in the window: {stale}");
         }

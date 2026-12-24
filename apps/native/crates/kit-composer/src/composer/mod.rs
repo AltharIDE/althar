@@ -390,8 +390,10 @@ impl RenderOnce for Composer {
             (focused && input.selected_range().is_empty()).then(|| input.cursor())
         };
         let put: commanding::Put = {
-            let field = field.clone();
+            // The field keeps what its Enter does, which comes to this: held, it would keep itself.
+            let field = field.downgrade();
             Rc::new(move |text, caret, window, cx| {
+                let Some(field) = field.upgrade() else { return };
                 put_words(
                     &field,
                     history::ComposerWords::at(text, caret),
