@@ -21,6 +21,7 @@ import { expect } from '@playwright/test'
 
 import { appEnv, failRefused, ownEnv, refusedLog } from '../support'
 import { endOf } from './electron'
+import { onWayland, swayMove, swayShot, swayTouched } from './sway'
 import type {
   App,
   AriaAttribute,
@@ -247,7 +248,8 @@ const xWindow = (pid: number) => {
 }
 
 /** Its picture as the display has it, a PNG: with ImageMagick's `import`. */
-const xShot = (pid: number, path: string) => execFileSync('import', ['-window', xWindow(pid), `png:${path}`])
+const xShot = (pid: number, path: string) =>
+  onWayland() ? swayShot(pid, path) : void execFileSync('import', ['-window', xWindow(pid), `png:${path}`])
 
 /** What asks a native app's driver, for the little a spec reads past it (page.ts). */
 /**
@@ -903,7 +905,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           })
           .toEqual([width, height])
         // Grown where it stood, it may hang off a small display, and its picture leaves out what does.
-        if (process.platform === 'linux' && child.pid !== undefined && process.env.DISPLAY !== undefined)
+        if (onWayland() && child.pid !== undefined) swayMove(child.pid, 0, 0)
+        else if (process.platform === 'linux' && child.pid !== undefined && process.env.DISPLAY !== undefined)
           execFileSync('xdotool', ['windowmove', xWindow(child.pid), '0', '0'])
       },
       emulate: async ({ colorScheme, reducedMotion }) => {
@@ -1178,6 +1181,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     if (child.pid === undefined) throw new Error('The native app doesn’t run')
     return child.pid
   })
+  // A copy is taken there only after a key or a press of the person's own, which the driver's aren't.
+  if (onWayland() && child.pid !== undefined) await swayTouched(child.pid)
   ENV.set(made, kept)
   return made
 }
