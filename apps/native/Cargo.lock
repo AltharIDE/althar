@@ -387,6 +387,7 @@ dependencies = [
  "serde",
  "serde_json",
  "unicode-bidi",
+ "unicode-segmentation",
  "url",
  "windows-sys 0.61.2",
 ]
