@@ -41,7 +41,7 @@ test('a day in a conversation: rounds, copying across, quoting, undoing, files, 
   const queue = page.getByRole('region', { name: /queued/i })
   const settled = () => expect(stop).toHaveCount(0, { timeout: budget.large })
   const said = (words: string) => talk.getByText(words, { exact: false })
-  /** To the thread's end, where it isn't there: what a quote grew the composer over, or what was read further up. */
+  /** To the thread's end, where what was read further up left it. */
   const toTheEnd = async () => {
     await page.still()
     const latest = page.getByRole('button', { name: /Latest/ })
@@ -98,6 +98,9 @@ test('a day in a conversation: rounds, copying across, quoting, undoing, files, 
       await expect(box).toBeFocused()
       await page.keyboard.type('Say more')
       await expect(box).toHaveValue(/Say more$/)
+      // The composer grew under the thread, which is still at its end.
+      await page.still()
+      await expect(page.getByRole('button', { name: /Latest/ })).toHaveCount(0)
     })
 
     await step('undoing', async () => {
@@ -127,7 +130,6 @@ test('a day in a conversation: rounds, copying across, quoting, undoing, files, 
     })
 
     await step('a queue', async () => {
-      await toTheEnd()
       await say(page, 'A long one [streams:200]')
       // Under way: what is said now waits its turn.
       await said('Paragraph 4 of this answer').last().waitFor()
