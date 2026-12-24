@@ -8771,6 +8771,14 @@ impl Window {
         })
     }
 
+    /// Hands a drag to the system, for other apps to take: one of the app's own, or that of something it shows, as the
+    /// pointer leaves the window with its button down. Whether the system took it; the button let go is then the
+    /// system's to hear, and [`FileDropEvent::Ended`] what says it is over.
+    pub fn drag_out(&self, payload: &crate::ExternalDragPayload) -> bool {
+        self.platform_window.can_start_external_drag()
+            && self.platform_window.start_external_drag(payload)
+    }
+
     fn promote_external_drag_to_platform(&mut self, event: &PlatformInput, cx: &mut App) {
         let PlatformInput::MouseMove(mouse_move) = event else {
             return;

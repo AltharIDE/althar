@@ -155,7 +155,7 @@ impl Screen {
         }
     }
 
-    /// Whether the window may show it: ready, or, as the launch's `first` screen, what it can have before one is up.
+    /// Whether the window may show it: ready, or, as the launch's `first` screen, what is read before the agents are asked about.
     fn opens(&self, first: bool, cx: &App) -> bool {
         match self {
             Screen::Board(board) if first => board.read(cx).opens(cx),
@@ -303,7 +303,7 @@ pub struct WindowView {
     /// Why the window couldn't go to a workspace from it.
     workspaces_problem: Option<String>,
     started: Instant,
-    /// Once the first screen shows as itself: what the window says then, once.
+    /// Once the first screen is up: what the window says then, once.
     first_screen: Option<Then>,
     /// The open tabs of its own workspace, kept warm.
     warm: Option<Warm>,
@@ -433,7 +433,7 @@ impl WindowView {
         window
     }
 
-    /// What to do once the first screen shows as itself.
+    /// What to do once the first screen is up: as itself, or its outline while it is read.
     pub fn on_first_screen(&mut self, then: impl FnOnce(&mut App) + 'static) {
         self.first_screen = Some(Box::new(then));
     }
@@ -560,7 +560,7 @@ impl WindowView {
         };
         let from = on_view(&from, room);
         self.origins.went(Some(&from), &place, by_tab);
-        let first = self.first_screen.is_some();
+        let first = self.navigator.shown().is_none();
         let ready = match self.screen(&key, &place, cx) {
             Some(screen) => {
                 if let (Screen::Thread(thread), At::Thread { thread_id }) = (&screen, &place.at) {
@@ -1260,7 +1260,7 @@ impl WindowView {
     }
 
     fn look(&mut self, cx: &mut Context<WindowView>) {
-        let first = self.first_screen.is_some();
+        let first = self.navigator.shown().is_none();
         let ready = (self.asked_screen()).is_some_and(|screen| screen.opens(first, cx));
         let now = self.now(cx);
         let shows = self.navigator.look(now, ready);
@@ -1280,19 +1280,21 @@ impl WindowView {
                 let _ = this.update(cx, |this, cx| this.look(cx));
             })
         });
+        self.first_screen(cx);
     }
 
     fn first_screen(&mut self, cx: &mut Context<WindowView>) {
-        if self.first_screen.is_none() || self.navigator.opening() {
+        if self.first_screen.is_none() {
             return;
         }
-        let shown = self
-            .navigator
-            .shown()
-            .and_then(|key| self.screens.get(key))
-            .is_some_and(|screen| screen.opens(true, cx))
-            || self.starting().is_some();
-        if shown && let Some(then) = self.first_screen.take() {
+        // One opening has its screen from once its workspace is open: nothing is read, and nothing held, before then.
+        let screen = match self.navigator.opening() {
+            true => self.asked_screen(),
+            false => (self.navigator.shown()).and_then(|key| self.screens.get(key)),
+        };
+        let up = screen.is_some_and(|screen| self.shows.is_up(screen.opens(true, cx)))
+            || !self.navigator.opening() && self.starting().is_some();
+        if up && let Some(then) = self.first_screen.take() {
             cx.defer(then);
         }
     }

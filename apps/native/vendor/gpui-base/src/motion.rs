@@ -400,7 +400,8 @@ where
 {
     let id: ElementId = id.into().into();
     let now = cx.background_executor().now();
-    let state = window.use_keyed_state(id, cx, |_, _| ValueTransition {
+    // Not held for a view that isn't drawn: what it is drawn with again is where it starts, as a page's hidden element.
+    let state = window.use_passing_state(id, cx, |_, _| ValueTransition {
         from: target.clone(),
         reversing_adjusted_start: target.clone(),
         policy: policy.clone(),

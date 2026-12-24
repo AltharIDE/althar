@@ -1160,6 +1160,8 @@ impl TalkScreen {
             saved: self.saved.clone(),
             browsing: self.browsing.clone(),
             plans: self.model.plans().clone(),
+            // Every waiting card has the same holders, so only the newest says them.
+            holders_on: crate::shared::cards::holders::newest_waiting(&self.model.items()),
             asked: {
                 let session = self.model.head().and_then(|head| {
                     head.session.as_ref().map(|session| AskSession {
@@ -1171,13 +1173,6 @@ impl TalkScreen {
                 asked.borrow_mut().see(&items, session.as_ref());
                 Rc::new(move |task| asked.borrow().asked(&items, session.as_ref(), task))
             },
-            // Every waiting card has the same holders, so only the newest says them.
-            holders_on: (self.model.items().iter().rev()).find_map(|item| match item {
-                ThreadItem::TaskItem(each) if each.content.queued.is_some() => {
-                    Some(each.content.thread_id.clone())
-                }
-                _ => None,
-            }),
             now: Timestamp::now(),
             on: Rc::new(move |act, _, cx| {
                 let _ = me.update(cx, |this, cx| this.on_card(act, cx));
@@ -1187,7 +1182,6 @@ impl TalkScreen {
 
     fn on_card(&mut self, act: CardAct, cx: &mut Context<TalkScreen>) {
         match act {
-            CardAct::OpenUrl(url) => self.act(ThreadAct::OpenUrl(url), cx),
             CardAct::ChangeTeam(task_id) => cx.emit(ChangesTeam { task_id }),
             CardAct::Open(thread) => self.goes.go(
                 Place::thread(thread).in_workspace(self.model.workspace().id.clone()),
@@ -1205,6 +1199,7 @@ impl TalkScreen {
                     self.on_card(CardAct::Open(thread), cx);
                 }
             }
+            CardAct::OpenUrl(url) => self.act(ThreadAct::OpenUrl(url), cx),
             // The coordinator is asked for it in the person's words, which show in the thread at once.
             CardAct::PlanDraft { task, title, slug } => {
                 let now = Timestamp::now().as_millisecond() as f64;
@@ -1516,7 +1511,7 @@ impl Render for TalkScreen {
             })
             .composer(parts::view(&self.composer));
         // Code or a file opened since takes a canvas's place, as a canvas opened takes theirs.
-        if self.canvas.is_some() && self.opened.is_open() {
+        if self.canvas.is_some() && self.opened.is_open() && !self.opened.code().is_on_top() {
             self.canvas = None;
             self.beside = None;
         }
@@ -1534,7 +1529,7 @@ impl Render for TalkScreen {
             }
         }));
         let face = (self.benches).lay(face, page, window, cx, |width, window, cx| match beside {
-            Some(beside) => Some(div().size_full().child(beside).into_any_element()),
+            Some(beside) => Some(opened.code().over(div().size_full().child(beside))),
             None => opened.panel(
                 width,
                 now,
