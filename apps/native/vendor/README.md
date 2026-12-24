@@ -690,6 +690,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 158. **A grid item's baseline is where it is at its columns' width** (`taffy`). It was measured at its least width before
     any column was sized, and never again: a name that may break anywhere wrapped to a line a letter there, and what
     stood beside it by its baseline was set by the last of them.
+161. **A fallback family named is drawn at its nearest weight** (`cosmic-text`, tested in `gpui_renderer_wgpu`). A family
+    of the words' list with no face at exactly their weight was passed over for the font the system finds for the
+    character: Inter's files at 500 and 600 drew no arrow among words at 550, and another font's stood there. Its nearest face is
+    taken, as a browser takes it.
 
 ### What the patches don't do yet
 
