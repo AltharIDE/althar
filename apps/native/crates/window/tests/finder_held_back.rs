@@ -1,6 +1,6 @@
 //! The words for a task held back (`tests/renderer/features/finder/heldBack.test.tsx`): the one case that calls only
 //! the words' functions, `words for a task held back`. The board's and the task's own views, which the rest of its
-//! cases render, are not ported yet.
+//! cases render, are not here.
 
 use althar_contract::Queued;
 use althar_window::shared::models::agents::{

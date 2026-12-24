@@ -289,7 +289,6 @@ fn maker_of(agent_id: &str) -> Option<&'static str> {
 }
 
 /// A download of one version from its maker.
-// kit: setup/PinnedDownload once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinnedDownload {
     pub from: String,

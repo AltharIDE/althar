@@ -860,12 +860,12 @@ fn with_settled(blocks: Vec<RoundBlock>) -> Vec<RoundBlock> {
             _ => false,
         };
         if settles {
-            let (_, next) = blocks.next().unwrap();
-            let (RoundBlock::Verdict(mut verdict), RoundBlock::Round(round)) = (block, next) else {
-                unreachable!()
-            };
-            verdict.settle = Some(round);
-            out.push(RoundBlock::Verdict(verdict));
+            if let RoundBlock::Verdict(mut verdict) = block {
+                if let Some((_, RoundBlock::Round(round))) = blocks.next() {
+                    verdict.settle = Some(round);
+                }
+                out.push(RoundBlock::Verdict(verdict));
+            }
         } else {
             out.push(block);
         }

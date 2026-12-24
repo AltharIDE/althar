@@ -18,16 +18,31 @@ pub struct RemoteRef {
 }
 
 /// An address read as a URL is: its scheme, its host (lower case, no port), its port where it has one and its path.
-pub(super) struct Url {
+pub(crate) struct Url {
     pub scheme: String,
     pub host: String,
     pub port: Option<String>,
     pub path: String,
 }
 
+impl Url {
+    /// Where it is on the web: its scheme, host and port, the port left out where it is the scheme's own.
+    pub fn origin(&self) -> String {
+        let own = match self.scheme.as_str() {
+            "https" => Some("443"),
+            "http" => Some("80"),
+            _ => None,
+        };
+        match self.port.as_deref().filter(|port| Some(*port) != own) {
+            Some(port) => format!("{}://{}:{}", self.scheme, self.host, port),
+            None => format!("{}://{}", self.scheme, self.host),
+        }
+    }
+}
+
 /// Reads an address of the `scheme://host/path` form (`new URL`, for the addresses a remote or a connection has); none for
 /// anything else.
-pub(super) fn parse_url(text: &str) -> Option<Url> {
+pub(crate) fn parse_url(text: &str) -> Option<Url> {
     let (scheme, rest) = text.split_once("://")?;
     if scheme.is_empty()
         || !scheme.starts_with(|c: char| c.is_ascii_alphabetic())

@@ -30,7 +30,7 @@ use crate::features::project::front::{Tracker, issues_text, tracker_id_of};
 use crate::features::repositories::model::{Answer, RepositoriesModel};
 use crate::features::repositories::view::OnConnect;
 use crate::host::Hosted;
-use crate::shared::repositories::host_repositories::service_of_product;
+use crate::shared::words::service_of_product;
 use crate::shared::words::{product_brand, product_name};
 use crate::views::brands::service_mark;
 
