@@ -1,0 +1,136 @@
+//! The last frame, kept: the next is drawn over it, but for what it shows as it was ([`gpui::Squares`]), and copied to the
+//! window. A software renderer pays for each pixel, so a word that comes costs it that word, and not the window. A
+//! graphics card pays little for them, and the copy and the texture are its own cost: it draws every frame whole.
+
+use gpui::{DevicePixels, Scene, Size, Squares};
+
+pub(crate) struct KeptFrame {
+    pub(crate) texture: wgpu::Texture,
+    pub(crate) view: wgpu::TextureView,
+    pub(crate) squares: Squares,
+    /// What of a scene is drawn again, kept for its room.
+    pub(crate) part: Scene,
+    empties: Empties,
+}
+
+/// Sets what is in the scissor to one colour, whatever was there, as clearing a target does all of it.
+struct Empties(wgpu::RenderPipeline);
+
+const EMPTIES: &str = "
+@vertex
+fn vs_empty(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(f32(index & 1u) * 4.0 - 1.0, f32(index >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_empty() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0);
+}
+";
+
+impl KeptFrame {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        size: Size<DevicePixels>,
+        format: wgpu::TextureFormat,
+        depth: wgpu::TextureFormat,
+    ) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("kept_frame"),
+            size: wgpu::Extent3d {
+                width: size.width.0 as u32,
+                height: size.height.0 as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        KeptFrame {
+            texture,
+            view,
+            squares: Squares::default(),
+            part: Scene::default(),
+            empties: Empties::new(device, format, depth),
+        }
+    }
+
+    pub(crate) fn fits(&self, size: Size<DevicePixels>, format: wgpu::TextureFormat) -> bool {
+        self.texture.width() == size.width.0 as u32
+            && self.texture.height() == size.height.0 as u32
+            && self.texture.format() == format
+    }
+
+    pub(crate) fn emptying(&self) -> &wgpu::RenderPipeline {
+        &self.empties.0
+    }
+}
+
+impl Empties {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, depth: wgpu::TextureFormat) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("kept_frame_shaders"),
+            source: wgpu::ShaderSource::Wgsl(EMPTIES.into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("kept_frame_layout"),
+            ..Default::default()
+        });
+        // The colour is the pass' blend constant, and nothing of what was there.
+        let of_the_constant = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Constant,
+            dst_factor: wgpu::BlendFactor::Zero,
+            operation: wgpu::BlendOperation::Add,
+        };
+        Empties(
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("kept_frame_empties"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_empty"),
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_empty"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState {
+                            color: of_the_constant,
+                            alpha: of_the_constant,
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: depth,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::Always),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            }),
+        )
+    }
+}
+
+/// Whether frames are kept on `adapter`: where the processor draws them. `GPUI_KEEP_FRAME` says otherwise, `1` or `0`.
+pub(crate) fn keeps(adapter: &wgpu::AdapterInfo) -> bool {
+    match std::env::var("GPUI_KEEP_FRAME").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => adapter.device_type == wgpu::DeviceType::Cpu,
+    }
+}

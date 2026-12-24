@@ -1995,6 +1995,7 @@ impl<'a> Iterator for BatchIterator<'a> {
     allow(dead_code)
 )]
 #[allow(missing_docs)]
+#[derive(Clone)]
 pub enum PrimitiveBatch {
     /// The backdrop at this index of the scene's.
     Backdrop(usize),
@@ -2742,6 +2743,11 @@ impl SpriteAnimationId {
     fn with(self, index: u32) -> Self {
         Self(index | (self.0 & Self::SHAPE))
     }
+
+    /// What the sprite is of alone, as a renderer reads it.
+    pub(crate) fn unmoved(self) -> Self {
+        self.with(Self::NONE.0)
+    }
 }
 
 impl Default for SpriteAnimationId {
@@ -2949,6 +2955,15 @@ impl PaintedPath {
 
     pub fn tile_count(&self) -> usize {
         self.tiles.tiles().len()
+    }
+
+    /// What it is drawn from, and where.
+    pub(crate) fn shape(&self) -> (&[PathTile], &[PathCurve]) {
+        (self.tiles.tiles(), self.tiles.curves())
+    }
+
+    pub(crate) fn painted(&self) -> Bounds<ScaledPixels> {
+        self.bounds
     }
 
     pub fn append_to(
