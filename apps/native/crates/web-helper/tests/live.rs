@@ -5433,3 +5433,101 @@ fn the_specs_reach_a_page_on_their_port() {
     let log = std::fs::read_to_string(cache.path().join("cef.log"));
     panic!("no page on port {port}: {last}\ncef.log: {log:?}");
 }
+
+/// Where Chromium has a clipboard of its own, what a page copies is heard for the system's, and what the system has is
+/// there for the page to paste, words and a picture.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_page_s_clipboard_is_kept_one_with_the_system_s() {
+    use althar_web::clipboard::{Clipboard, Contents};
+    use althar_web::protocol::modifiers::CONTROL;
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("clipboard", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let (tell, events) = mpsc::channel();
+    let opening = Opening {
+        url: serve(
+            "<body><textarea id=words style='position:absolute;left:20px;top:20px'>of the page</textarea>",
+        ),
+        width: 400,
+        height: 300,
+        scale: 1.0,
+        purpose: Purpose::Beside,
+        profile: None,
+        listening: vec![],
+        allowed: vec![],
+    };
+    let page = web
+        .open(opening, move |event| {
+            let _ = tell.send(event);
+        })
+        .unwrap();
+    wait_for(
+        &events,
+        "the page",
+        |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+    );
+    until_it_takes_a_press(&web, page, 350., 250.);
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        let params = json!({ "expression": script, "returnByValue": true });
+        devtools.call("Runtime.evaluate", params, WAIT).unwrap()["result"]["value"].clone()
+    };
+    let press = |key_code: i32| {
+        for kind in [KeyKind::Down, KeyKind::Up] {
+            web.send(ToHelper::Key {
+                page,
+                kind,
+                key_code,
+                native: 0,
+                character: None,
+                modifiers: CONTROL,
+            });
+        }
+    };
+    let until = |script: &str| {
+        let by = Instant::now() + WAIT;
+        while evaluate(script) != true {
+            assert!(
+                Instant::now() < by,
+                "never {script}: {}",
+                evaluate("words.value")
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let (copied, heard) = mpsc::channel();
+    let clipboard = Clipboard::new(web.clone(), move |contents| {
+        let _ = copied.send(contents);
+    });
+    let words = |text: &str| Contents {
+        text: text.into(),
+        ..Contents::default()
+    };
+
+    clipboard.put(words("from another program"));
+    evaluate("words.focus(); words.select()");
+    press(0x56);
+    until("words.value === 'from another program'");
+    // What was put there isn't said back.
+    evaluate("words.value = 'two\\nlines'; words.select()");
+    press(0x43);
+    assert_eq!(heard.recv_timeout(WAIT).unwrap().text, "two\nlines");
+    assert!(clipboard.has(&words("two\nlines")) && !clipboard.has(&words("else")));
+
+    evaluate(
+        "addEventListener('paste', (event) => { window.pasted = Array.from(event.clipboardData.files, (file) => file.type).join() })",
+    );
+    let png = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+        .unwrap();
+    clipboard.put(Contents {
+        png,
+        ..Contents::default()
+    });
+    press(0x56);
+    until("window.pasted === 'image/png'");
+    web.stop_now();
+}
