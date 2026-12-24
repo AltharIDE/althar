@@ -3,7 +3,8 @@
 //! couple of seconds, as Electron reads `net.isOnline()`, which costs nothing: it asks the system, not the network.
 //!
 //! Read as Chromium's network change notifier reads it on Linux: online while any interface but the loopback and a
-//! tunnel is up and running (has its carrier). On a Mac, as Chromium asks SCNetworkReachability there: while any address
+//! tunnel is up and running (has its carrier) and has an address, which a cable to a network that gives none, or the half of
+//! a container's link, has not. On a Mac, as Chromium asks SCNetworkReachability there: while any address
 //! can be reached with no connection to make first; its interfaces don't say, as several (`awdl0`, `utun0`) run with no
 //! network at all. On Windows, while the Network List Manager knows of any network
 //! that is connected.
@@ -80,6 +81,21 @@ mod platform {
     #[cfg(target_os = "linux")]
     const LOWER_UP: u32 = 0x10000;
 
+    /// Whether an interface's address is one to be reached by: of IPv6's, one that goes further than its own link.
+    pub fn reaches_out(address: *const libc::sockaddr) -> bool {
+        // SAFETY: getifaddrs' own, null where the interface says none, and of the kind its family says.
+        match unsafe { address.as_ref() }.map(|address| i32::from(address.sa_family)) {
+            Some(libc::AF_INET) => true,
+            Some(libc::AF_INET6) => {
+                // SAFETY: as above, an IPv6 one, read whole wherever it lies.
+                let six = unsafe { address.cast::<libc::sockaddr_in6>().read_unaligned() };
+                let [first, second, ..] = six.sin6_addr.s6_addr;
+                !(first == 0xfe && second & 0xc0 == 0x80)
+            }
+            _ => false,
+        }
+    }
+
     pub fn is_online() -> bool {
         let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
         // SAFETY: getifaddrs fills `list`, which is walked and then freed with freeifaddrs, as its manual says.
@@ -97,7 +113,11 @@ mod platform {
             let up = flags & libc::IFF_UP as u32 != 0 && flags & libc::IFF_RUNNING as u32 != 0;
             #[cfg(target_os = "linux")]
             let up = up && flags & LOWER_UP != 0;
-            if up && flags & libc::IFF_LOOPBACK as u32 == 0 && !name.starts_with("tun") {
+            if up
+                && flags & libc::IFF_LOOPBACK as u32 == 0
+                && !name.starts_with("tun")
+                && reaches_out(entry.ifa_addr)
+            {
                 online = true;
                 break;
             }
@@ -214,6 +234,26 @@ mod tests {
         let said: Vec<bool> = (0..3).map(|_| heard.recv().unwrap()).collect();
         assert_eq!(said, [true, false, true]);
         drop(watching);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_interface_is_reached_by_an_address_that_goes_further_than_its_link() {
+        let six = |address: &str| {
+            // SAFETY: all zeroes is a sockaddr_in6, given its family and address below.
+            let mut six: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
+            six.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+            six.sin6_addr.s6_addr = address.parse::<std::net::Ipv6Addr>().unwrap().octets();
+            platform::reaches_out((&raw const six).cast())
+        };
+        assert!(six("2001:db8::7") && six("fd00::7") && !six("fe80::7"));
+        // SAFETY: as above, of IPv4's family; and of the link's own, as each interface has one.
+        let mut four: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+        four.sin_family = libc::AF_INET as libc::sa_family_t;
+        assert!(platform::reaches_out((&raw const four).cast()));
+        four.sin_family = libc::AF_PACKET as libc::sa_family_t;
+        assert!(!platform::reaches_out((&raw const four).cast()));
+        assert!(!platform::reaches_out(std::ptr::null()));
     }
 
     #[cfg(target_os = "macos")]
