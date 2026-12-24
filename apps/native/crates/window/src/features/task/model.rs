@@ -652,6 +652,10 @@ impl TaskModel {
                 .is_some_and(|input| input.unsent == Some(true)),
             _ => false,
         });
+        // Its step waits on the person with no agent on it, as one whose agent stopped twice does: nobody reads what was
+        // asked.
+        let alone = session.is_none()
+            && matches!(task.phase, Some(TaskPhase::Waiting | TaskPhase::Stopped));
         let earlier = self.earlier();
         let source = ThreadSource {
             items,
@@ -669,7 +673,8 @@ impl TaskModel {
                 .as_deref()
                 .filter(|_| task.request.is_some() && !earlier),
             // What no agent is on its way to read isn't being read, unless the person just sent it again.
-            reading: (pending || !unsent) && reading_now(session, pending, kept, accepting),
+            reading: (pending || !(alone || unsent))
+                && reading_now(session, pending, kept, accepting),
             resending: pending,
             reading_locally: reading_locally_of(session, accepting, kept),
             turn_ended: head
