@@ -963,14 +963,16 @@ impl PageView {
             return None;
         }
         #[cfg(target_os = "linux")]
-        let selected = cx.read_from_primary().and_then(|item| item.text());
+        let selected = (cx.read_from_primary())
+            .and_then(|item| item.text())
+            .unwrap_or_default();
         #[cfg(not(target_os = "linux"))]
-        let selected = None;
+        let selected = String::new();
         let shared = cx.try_global::<Shared>()?.0.clone();
         let (held, until) = (self.web.holds(self.page?), self.web.holds(self.page?));
         cx.background_executor()
             .spawn(async move {
-                shared.lend(selected.unwrap_or_default());
+                shared.lend(selected);
                 drop(until);
             })
             .detach();
