@@ -113,15 +113,19 @@ whoever shares them. **The owner decides** what is bad enough to stop, before pu
   stayed, at every update. The app now reads past it (`trial.rs`).
 - With the switch undone, the guards took 0.15.0 for the last Electron release.
 - Those who can't leave Electron would have heard of no patch (step 2).
-- **Electron's own end-to-end run had never run on the branch,** as #1617 is a draft. Run today, seven specs failed: one lost the fake camera to
-  the tests' shared driver, one needs ImageMagick on the runner, one read out the runner's swap, three were races in the specs and one passed on its
-  retry. None was the app's fault, and all but the last are mended. The last part's worker also took over three minutes to close,
-  which fails a run by itself: not explained yet.
+- **Electron's own end-to-end run had never run on the branch,** as #1617 is a draft. Run today, seven specs failed. Mended: one lost the fake
+  camera to the tests' shared driver, one needs ImageMagick on the runner, one read out the runner's swap, two were races in the specs.
+  One passed on its retry.
+
+**Not mended:** `threadPlace` fails now and then by a fault of the Electron app's. A conversation at its end lets go of it when a tall draft
+takes its room just as an answer settles, as the browser's own move is taken for the reader's. Whether main has it too isn't tried.
+And the last part's worker took over three minutes to close, which fails a run by itself: not explained.
 
 ## What is left
 
 | Before | What | Who |
 | --- | --- | --- |
+| 1 | `threadPlace`'s fault, and the worker that doesn't close, as `post-merge` fails on either | the native sessions |
 | 1 | The two pull requests; a whole `post-merge` on what they hold | the lead, then the owner |
 | 2 | `release/0.13` cut; 0.14.0's notes and release | the owner |
 | 3 | `native.yml` last passed whole on 23 December, at 02:20, on fewer specs than it has now; `native-budget`'s thread of 282 failed on Linux in the morning's run, and its mend is in but not yet run there | the native sessions |
