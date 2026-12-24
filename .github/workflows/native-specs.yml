@@ -26,9 +26,14 @@ on:
         description: Whether a spec starts the Electron app too, before the native one, which takes all of it built and its binary.
         type: boolean
         default: false
+      built:
+        description: The run whose build to take instead of making one, by its id.
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 defaults:
   run:
@@ -37,6 +42,7 @@ defaults:
 jobs:
   build:
     name: Built (${{ inputs.os }})
+    if: ${{ !inputs.built }}
     runs-on: ${{ inputs.os }}
     timeout-minutes: 60
     env:
@@ -114,6 +120,7 @@ jobs:
   specs:
     name: Specs (${{ inputs.os }}, ${{ matrix.part }})
     needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.built) }}
     runs-on: ${{ inputs.os }}
     timeout-minutes: 30
     strategy:
@@ -174,6 +181,8 @@ jobs:
       - uses: actions/download-artifact@v6
         with:
           name: native-specs-${{ inputs.os }}
+          run-id: ${{ inputs.built || github.run_id }}
+          github-token: ${{ github.token }}
       - run: tar -xzf native-specs.tgz
       - name: The specs
         working-directory: apps/desktop
