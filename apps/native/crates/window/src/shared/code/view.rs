@@ -234,6 +234,9 @@ pub fn editors_elsewhere(workspace: &str, cx: &App) -> Option<Rc<dyn WorkspaceEd
         .and_then(|elsewhere| (elsewhere.0)(workspace))
 }
 
+/// Where a name stepped to is, for as long as the thread waits to be told ([`NameAt`]).
+type WhereNamed = Weak<Cell<Option<Bounds<Pixels>>>>;
+
 struct Beside {
     workspace: Rc<Workspace>,
     host: CodeHost,
@@ -248,7 +251,7 @@ struct Beside {
     /// The item the one open was pressed in, where it was pressed in the thread.
     from: RefCell<Option<String>>,
     /// The name stepped to, while the thread brings it into view.
-    sought: RefCell<Option<(Named, Weak<Cell<Option<Bounds<Pixels>>>>)>>,
+    sought: RefCell<Option<(Named, WhereNamed)>>,
     steps: RefCell<Option<Steps>>,
     /// The name pointed at, as its peek reads it.
     peeked: RefCell<Option<(SharedString, Rc<CodePanel>)>>,
