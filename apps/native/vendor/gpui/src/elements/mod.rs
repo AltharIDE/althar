@@ -7,6 +7,7 @@ mod div;
 mod image_cache;
 mod img;
 mod list;
+mod middle_scroll;
 mod scaled;
 mod scrollbars;
 mod surface;
@@ -23,6 +24,7 @@ pub use div::*;
 pub use image_cache::*;
 pub use img::*;
 pub use list::*;
+pub(crate) use middle_scroll::MiddleScroll;
 pub use scaled::*;
 pub(crate) use scrollbars::{
     ScrollArea, ScrollsByKey, gutter as scrollbar_gutter, reserve as reserve_scrollbars,
