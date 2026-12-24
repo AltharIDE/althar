@@ -1090,7 +1090,18 @@ pub struct Devtools {
 impl Devtools {
     /// Sends a call and waits for its answer, up to `within`.
     pub fn call(&self, method: &str, params: Value, within: Duration) -> Result<Value, String> {
-        self.call_unless(method, params, within, &|| false)
+        self.call_in(None, method, params, within)
+    }
+
+    /// [`Self::call`], to a session under the page's own (a frame in a process of its own) where one is named.
+    pub(crate) fn call_in(
+        &self,
+        session: Option<&str>,
+        method: &str,
+        params: Value,
+        within: Duration,
+    ) -> Result<Value, String> {
+        self.asked(session, method, params, within, &|| false)
             .unwrap_or_else(|| Err(format!("{method} was stopped")))
     }
 
@@ -1102,10 +1113,24 @@ impl Devtools {
         within: Duration,
         stops: &dyn Fn() -> bool,
     ) -> Option<Result<Value, String>> {
+        self.asked(None, method, params, within, stops)
+    }
+
+    fn asked(
+        &self,
+        session: Option<&str>,
+        method: &str,
+        params: Value,
+        within: Duration,
+        stops: &dyn Fn() -> bool,
+    ) -> Option<Result<Value, String>> {
         let id = self.state.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (tell, answer) = mpsc::channel();
         locked(&self.state.waiting).insert(id, tell);
-        let message = json!({ "id": id, "method": method, "params": params });
+        let mut message = json!({ "id": id, "method": method, "params": params });
+        if let Some(session) = session {
+            message["sessionId"] = session.into();
+        }
         self.web.send(ToHelper::Devtools {
             page: self.page,
             message: message.to_string(),

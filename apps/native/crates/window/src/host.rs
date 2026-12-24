@@ -426,8 +426,8 @@ pub trait Host {
     }
 
     /// Shows one in the system's file manager (`host.storage.show`), or why it couldn't.
-    fn show_storage(&self, _place: StoragePlace) -> Result<(), String> {
-        Ok(())
+    fn show_storage(&self, _place: StoragePlace) -> BoxedLocal<Result<(), String>> {
+        async { Ok(()) }.boxed_local()
     }
 
     /// The person's shell asks nothing be sent (`host.doNotTrack`).
