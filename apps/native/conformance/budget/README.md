@@ -127,8 +127,10 @@ what is its own and what is shared come out the same to a megabyte or so.
 
 The functions' order (`scripts/order`) ages as the app changes, and a run here is of the list in the repository, where a
 package records its own. On 24 December, on Linux, one commit held 162 MB on `thread-282` with a list nine hours old, 2,064
-of its 30,479 functions gone, and 141 with one recorded from itself, all of it pages of the program's file. Where `file`
-grows and `anon` doesn't, record it again (`bun run order`) before looking further.
+of its 30,479 functions gone, and 141 with one recorded from itself, all of it pages of the program's file. The
+native result and the comparison say how much of the list its program no longer has, and warn past 3% (`scripts/order/holds.ts`):
+record it again then (`bun run order`), before looking further. The list says what runs first and not how often, so what it
+says of the functions that matter most is of the first 5,000.
 
 Drawing a frame's parts from the last one (GPUI patch 107) costs about 2 MB: on 23 December, one build held 260 MB with the
 model picker open over Settings, and 258 with nothing kept, one run each, 71 of its own in both. Against a build from before
