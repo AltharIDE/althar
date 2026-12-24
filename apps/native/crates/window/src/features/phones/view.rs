@@ -38,7 +38,7 @@ pub struct PhonesDialog {
 
 /// The phones paired, as the kit lists them.
 pub fn listed(phones: &PairedPhones) -> Vec<PairedPhone> {
-    let (now, zone) = (althar_kit::clock::now(), TimeZone::system());
+    let (now, zone) = (althar_words::clock::now(), TimeZone::system());
     phones
         .devices()
         .unwrap_or_default()

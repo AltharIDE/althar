@@ -711,7 +711,7 @@ impl AsidesModel {
                 text: said.clone(),
                 ..Message::default()
             },
-            &althar_kit::clock::now().to_string(),
+            &althar_words::clock::now().to_string(),
         );
         let title = aside_title(&words);
         self.0.pane.update(|pane| {

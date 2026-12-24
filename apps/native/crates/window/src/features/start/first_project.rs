@@ -107,7 +107,7 @@ fn listed(inner: &Inner, now: Timestamp) -> Option<Vec<Candidate>> {
 
 /// The ticked, in the order they were.
 fn chosen(inner: &Inner) -> Vec<Candidate> {
-    let candidates = listed(inner, althar_kit::clock::now()).unwrap_or_default();
+    let candidates = listed(inner, althar_words::clock::now()).unwrap_or_default();
     inner
         .picked
         .iter()
@@ -211,7 +211,7 @@ impl FirstProject {
 
     /// Those added, newest first, then those found; none while they are looked for.
     pub fn candidates(&self) -> Option<Vec<Candidate>> {
-        self.candidates_at(althar_kit::clock::now())
+        self.candidates_at(althar_words::clock::now())
     }
 
     pub fn candidates_at(&self, now: Timestamp) -> Option<Vec<Candidate>> {
@@ -221,7 +221,7 @@ impl FirstProject {
     /// The ticked, by id, in the order they were.
     pub fn picked(&self) -> Vec<String> {
         self.inner.read(|inner| {
-            let candidates = listed(inner, althar_kit::clock::now());
+            let candidates = listed(inner, althar_words::clock::now());
             inner
                 .picked
                 .iter()

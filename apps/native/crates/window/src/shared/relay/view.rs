@@ -85,7 +85,7 @@ impl RelayPlace {
     fn missed(reach: &RelayReach) -> Option<RelayMissed> {
         reach.missed.as_ref().map(|missed| RelayMissed {
             name: missed.name.clone().into(),
-            when: missed_when(missed.at, althar_kit::clock::now(), &TimeZone::system()).into(),
+            when: missed_when(missed.at, althar_words::clock::now(), &TimeZone::system()).into(),
         })
     }
 

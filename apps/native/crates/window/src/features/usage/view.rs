@@ -75,9 +75,9 @@ pub fn plan_bar(model: &Rc<PlanModel>, now: Timestamp, signs_in: &OnSignIn) -> O
     };
     Some(
         PlanGauge::new("plan", props)
-            .on_open_change(move |open, _, _| opens.set_open(open, althar_kit::clock::now()))
+            .on_open_change(move |open, _, _| opens.set_open(open, althar_words::clock::now()))
             .on_sign_in(move |agent, account, window, cx| {
-                closes.set_open(false, althar_kit::clock::now());
+                closes.set_open(false, althar_words::clock::now());
                 signs_in(agent, account, window, cx);
             }),
     )

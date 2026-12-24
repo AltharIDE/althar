@@ -245,7 +245,7 @@ impl TaskScreen {
                         this.opened
                             .panel(
                                 width,
-                                althar_kit::clock::now(),
+                                althar_words::clock::now(),
                                 &ran,
                                 &*versions,
                                 window,
@@ -586,7 +586,7 @@ impl TaskScreen {
                 let ran = ran_last(items);
                 let page = opened.is_page();
                 self.benches.beside(page, window, cx, |width, window, cx| {
-                    (opened.code()).panel(width, althar_kit::clock::now(), &ran, window, cx)
+                    (opened.code()).panel(width, althar_words::clock::now(), &ran, window, cx)
                 })
             })
             .flatten();

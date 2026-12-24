@@ -1343,7 +1343,7 @@ impl TaskScreen {
             &head,
             &self.model,
             &refused,
-            althar_kit::clock::now(),
+            althar_words::clock::now(),
             opens_in,
             Some(image),
         )
@@ -1355,7 +1355,7 @@ impl Render for TaskScreen {
         if let Some(thread) = self.thread.clone() {
             self.model.read(&thread);
         }
-        let now = althar_kit::clock::now();
+        let now = althar_words::clock::now();
         let Some(head) = self.model.head() else {
             // Its thread's shape while it is read, where it will be; or why it couldn't be.
             let reading = match self.model.error() {
@@ -1431,7 +1431,7 @@ impl Render for TaskScreen {
                     return div().into_any_element();
                 };
                 let items = this.model.items();
-                this.conversation_face(&head, &items, althar_kit::clock::now(), window, cx)
+                this.conversation_face(&head, &items, althar_words::clock::now(), window, cx)
             })
             .into_any_element(),
             Face::Out => {

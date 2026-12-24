@@ -23,14 +23,14 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, KeyDownEvent,
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window,
     div,
 };
 
 use super::{
     STYLES,
-    server_sheet::SheetGone,
+    sheet::{SheetGone, escape_back},
     starters::server_starters,
     tool_parts::{
         AddTile, StarterTile, TileGrid, TileLine, TileTone, TilesFailed, TilesKind, TilesLoading,
@@ -66,17 +66,6 @@ type OnAdd = Rc<dyn Fn(Option<&ServerStarter>, &mut Window, &mut App)>;
 type OnSync = Rc<dyn Fn(bool, bool, &mut Window, &mut App)>;
 type OnUndo = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnOpenChange = Rc<dyn Fn(Option<&SharedString>, &mut Window, &mut App)>;
-
-/// Escape steps back out of an opened one, unless something inside it heard it first.
-pub(super) fn escape_back(on_back: Do) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
-    move |event, window, cx| {
-        if event.keystroke.key != "escape" || window.default_prevented() {
-            return;
-        }
-        window.prevent_default();
-        on_back(window, cx);
-    }
-}
 
 /// What waits first on a server, if anything: it failed; it runs two ways while sync is on; an agent that runs it
 /// isn't signed in.

@@ -802,7 +802,7 @@ impl Render for ProjectScreen {
             let actions = board.model().actions();
             lanes_of(&snapshot, &actions.merging(), &HashSet::new())
         });
-        let now = althar_kit::clock::now()
+        let now = althar_words::clock::now()
             .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
             .to_string();
         let needs = lanes

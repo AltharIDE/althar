@@ -272,7 +272,7 @@ impl BoardScreen {
 
     /// The time of day, as the person's clock has it: the scope's clock counts from when the app started.
     fn now(&self) -> String {
-        althar_kit::clock::now()
+        althar_words::clock::now()
             .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
             .to_string()
     }

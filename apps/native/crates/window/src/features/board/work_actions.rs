@@ -153,7 +153,7 @@ fn moved_to(to: Moved, at: &str, card: &Shown) -> Option<Shown> {
 /// Now, as JavaScript's `toISOString` says it: the time of day, which the scope's clock, counting from when the app
 /// started, doesn't keep.
 fn now_iso() -> String {
-    althar_kit::clock::now()
+    althar_words::clock::now()
         .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string()
 }
