@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 18:20:41 +0000
+Subject: [PATCH] A sign with a skin tone is one emoji
+
+---
+ gpui_renderer_wgpu/src/cosmic_text_system.rs | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/gpui_renderer_wgpu/src/cosmic_text_system.rs b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+index 8ae46a1..b7a921e 100644
+--- a/gpui_renderer_wgpu/src/cosmic_text_system.rs
++++ b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+@@ -1484,10 +1484,17 @@ fn charmap_covers(loaded_fonts: &[LoadedFont], id: FontId, ch: char) -> bool {
+ }
+ 
+ /// The clusters of a text that are drawn as emoji (UTS #51): a flag, a keycap, what a variation selector asks to be one,
+-/// and what is one unless it is asked not to be.
++/// what a skin tone makes one, and what is one unless it is asked not to be.
+ fn emoji_clusters(text: &str) -> Vec<Range<usize>> {
+     let may =
+         |letter: char| matches!(letter, '\u{20e3}' | '\u{fe0f}') || is_emoji_by_itself(letter);
++    // The signs a skin tone may follow; after any other letter it is a swatch of its own.
++    let takes_a_tone = |letter: char| {
++        matches!(letter, '\u{261d}' | '\u{26f9}' | '\u{270c}'..='\u{270d}')
++            || matches!(letter, '\u{1f3cb}'..='\u{1f3cc}' | '\u{1f574}'..='\u{1f575}' | '\u{1f590}')
++    };
++    let toned =
++        |cluster: &str| cluster.contains(|letter| matches!(letter, '\u{1f3fb}'..='\u{1f3ff}'));
+     if text.is_ascii() || !text.chars().any(may) {
+         return Vec::new();
+     }
+@@ -1496,6 +1503,7 @@ fn emoji_clusters(text: &str) -> Vec<Range<usize>> {
+             let first = cluster.chars().next();
+             !cluster.contains('\u{fe0e}')
+                 && (cluster.contains(['\u{20e3}', '\u{fe0f}'])
++                    || (first.is_some_and(takes_a_tone) && toned(cluster))
+                     || first.is_some_and(is_emoji_by_itself))
+         })
+         .map(|(at, cluster)| at..at + cluster.len())
+@@ -2043,6 +2051,8 @@ mod tests {
+         };
+         // What is one by itself, and what a selector or a keycap makes one; a flag is two letters.
+         assert_eq!(found("a🇭🇺b 1️⃣ ❤️ 👩🏽‍💻 ✅."), ["🇭🇺", "1️⃣", "❤️", "👩🏽‍💻", "✅"]);
++        // A sign with a skin tone, as the hand that writes.
++        assert_eq!(found("✍ ✍🏾 ☝🏿"), ["✍🏾", "☝🏿"]);
+         // What is a sign unless it is asked to be one, one asked not to be, and words.
+         assert!(found("❤ ☎ ✔ ™ → ✅\u{fe0e} 1 #").is_empty());
+         assert!(found("plain, “quoted” — 日本語 हिन्दी").is_empty());

@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 18:20:41 +0000
+Subject: [PATCH] A face with no bold is thickened as much as Chromium does
+
+---
+ gpui_renderer_wgpu/src/cosmic_text_system.rs | 78 +++++++++++++++++---
+ 1 file changed, 68 insertions(+), 10 deletions(-)
+
+diff --git a/gpui_renderer_wgpu/src/cosmic_text_system.rs b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+index d09c83a..8ae46a1 100644
+--- a/gpui_renderer_wgpu/src/cosmic_text_system.rs
++++ b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+@@ -802,18 +802,34 @@ impl CosmicTextSystemState {
+         };
+ 
+         let mut renderer = Render::new(sources);
+-        if loaded_font.slanted && !params.is_emoji {
+-            // A quarter across for each unit up, as Skia slants a face for Chromium.
+-            renderer.transform(Some(swash::zeno::Transform::new(
+-                1.0, 0.0, 0.25, 1.0, 0.0, 0.0,
+-            )));
+-        }
+-        if loaded_font.bolder && !params.is_emoji {
+-            // As much as Skia thickens a face for Chromium: a 24th of its size up to 9px, a 32nd from 36px, and
+-            // between them in between (`SkScalerContext::Make`, "fake bold").
++        // Skia thickens a face for Chromium by a stroke round its outline, half of it on either side: a 24th of its size
++        // up to 9px, a 32nd from 36px, and between them in between (`SkScalerContext::MakeRecAndEffects`, "fake bold").
++        // Swash moves each side out by what it is given, and the whole right and up by as much again, which is taken back.
++        let half = if loaded_font.bolder && !params.is_emoji {
+             let size = pixel_size * params.scale_factor;
+             let along = ((size - 9.) / (36. - 9.)).clamp(0., 1.);
+-            renderer.embolden(size * (1. / 24. + along * (1. / 32. - 1. / 24.)));
++            size * (1. / 24. + along * (1. / 32. - 1. / 24.)) / 2.
++        } else {
++            0.
++        };
++        // A quarter across for each unit up, as Skia slants a face for Chromium.
++        let slant = if loaded_font.slanted && !params.is_emoji {
++            0.25
++        } else {
++            0.
++        };
++        if half > 0. {
++            renderer.embolden(half);
++        }
++        if half > 0. || slant > 0. {
++            renderer.transform(Some(swash::zeno::Transform::new(
++                1.0,
++                0.0,
++                slant,
++                1.0,
++                -half * (1. + slant),
++                -half,
++            )));
+         }
+         if params.subpixel_rendering {
+             // There seems to be a bug in Swash where the B and R values are swapped.
+@@ -1897,6 +1913,48 @@ mod tests {
+         Ok(())
+     }
+ 
++    /// A face with no bold is thickened by a 24th to a 32nd of its size in all, as much on either side.
++    #[test]
++    fn a_face_drawn_bolder_grows_as_much_on_either_side() -> Result<()> {
++        let platform_text_system = text_system()?;
++        let font_id = platform_text_system.font_id(&gpui::font("IBM Plex Sans"))?;
++        let bolder = platform_text_system.0.write().bolder(font_id);
++        let glyph_id = platform_text_system
++            .glyph_for_char(font_id, 'l')
++            .context("an l")?;
++        let bounds = |font_id| {
++            platform_text_system.glyph_raster_bounds(&RenderGlyphParams {
++                font_id,
++                glyph_id,
++                font_size: gpui::px(640.),
++                subpixel_variant: gpui::Point::default(),
++                scale_factor: 1.,
++                is_emoji: false,
++                subpixel_rendering: false,
++                dilation: 0,
++            })
++        };
++        let (plain, bold) = (bounds(font_id)?, bounds(bolder)?);
++        // 640 / 32 is 20, half of it each way.
++        assert!(
++            (plain.left().0 - bold.left().0 - 10).abs() <= 1,
++            "{plain:?} {bold:?}"
++        );
++        assert!(
++            (bold.right().0 - plain.right().0 - 10).abs() <= 1,
++            "{plain:?} {bold:?}"
++        );
++        assert!(
++            (plain.top().0 - bold.top().0 - 10).abs() <= 1,
++            "{plain:?} {bold:?}"
++        );
++        assert!(
++            (bold.bottom().0 - plain.bottom().0 - 10).abs() <= 1,
++            "{plain:?} {bold:?}"
++        );
++        Ok(())
++    }
++
+     #[test]
+     fn a_fallback_is_drawn_as_the_words_it_is_among() -> Result<()> {
+         let text_system = text_system()?;
