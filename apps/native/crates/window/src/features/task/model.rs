@@ -9,7 +9,6 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -49,16 +48,16 @@ use crate::shared::conversation::lead::{Choose, Lead};
 use crate::shared::conversation::model::command;
 use crate::shared::conversation::picks::Picks;
 use crate::shared::conversation::{Conversation, ConversationOf, LiveThread, session_of, start_of};
-use crate::shared::items::handed::OutputSoFar;
 use crate::shared::items::model::{Accepting, reading_locally_of, reading_now};
 use crate::shared::models::agents::can_pick;
 use crate::shared::models::model_names::ModelNames;
 use crate::shared::models::{Choice, upcoming_on};
-use crate::shared::thread::blocks::{Streaming, ThreadSource};
+use crate::shared::thread::blocks::ThreadSource;
 use crate::shared::thread::cards::Cards;
 use crate::shared::thread::lines::fold_lines::fold_lines;
-use crate::shared::thread::rounds::{AtWork, Round, RoundBlock, rounds_at_work};
+use crate::shared::thread::rounds::{Round, RoundAtWork, RoundBlock, rounds_at_work};
 use crate::shared::thread::turn_time::turns_by_id;
+use crate::shared::thread::writing::{Heard, Streams};
 use crate::shared::words::{ago, clock};
 
 /// Where a task runs that isn't on one of the workspace's workers.
@@ -168,23 +167,6 @@ pub struct TaskModel {
     ready: Cell<bool>,
     /// Its host was asked for news since it opened.
     refreshed: Cell<bool>,
-}
-
-/// What of a thread's rounds streams, as they were last made.
-pub struct Streams {
-    words: Streaming,
-    printed: HashMap<String, OutputSoFar>,
-    at_work: Option<AtWork>,
-}
-
-/// What was heard since a thread's rounds were made.
-pub enum Heard {
-    /// Nothing they show.
-    Nothing,
-    /// The round at work says more.
-    Round(Box<Round>),
-    /// More than that: they are made again.
-    More,
 }
 
 impl TaskModel {
@@ -658,7 +640,7 @@ impl TaskModel {
         head: &ThreadSnapshot,
         items: &[ThreadItem],
         now: jiff::Timestamp,
-    ) -> (Vec<RoundBlock>, Streams) {
+    ) -> (Vec<RoundBlock>, Streams<RoundAtWork>) {
         let task = &head.task;
         let session = session_of(head.session.as_ref());
         let accepting = Self::accepting(head);
@@ -730,46 +712,15 @@ impl TaskModel {
         (thread, streams)
     }
 
-    /// What streamed since its rounds were made, all else they are made of as it was: the round at work made again where
-    /// that is all it changes. `streams` is as they were made, and is brought to what is heard now.
+    /// What streamed since its rounds were made, all else they are made of as it was (`writing`).
     pub fn hears(
         &self,
-        streams: &mut Streams,
+        streams: &mut Streams<RoundAtWork>,
         items: &[ThreadItem],
         now: jiff::Timestamp,
-    ) -> Heard {
-        // What a command printed is in its tool call, which its item makes.
-        if self.live.printed(items) != streams.printed {
-            return Heard::More;
-        }
-        let words = self.live.streaming(items);
-        let same = words.len() == streams.words.len()
-            && words.iter().zip(&streams.words).all(|(now, was)| {
-                now.0 == was.0
-                    && (now.1.kind, &now.1.agent_id, &now.1.at)
-                        == (was.1.kind, &was.1.agent_id, &was.1.at)
-            });
-        if !same {
-            return Heard::More;
-        }
-        let further = words.iter().zip(streams.words.values());
-        let further: Vec<_> = further
-            .filter(|((_, now), was)| now.text != was.text)
-            .collect();
-        if further.is_empty() {
-            return Heard::Nothing;
-        }
-        let Some(at_work) = &mut streams.at_work else {
-            return Heard::More;
-        };
-        for ((id, now), was) in further {
-            if !at_work.hear(id, &was.text, &now.text) {
-                return Heard::More;
-            }
-        }
-        let round = at_work.round(&now.to_string());
-        streams.words = words;
-        Heard::Round(Box::new(round))
+    ) -> Heard<Round> {
+        let (words, printed) = (self.live.streaming(items), self.live.printed(items));
+        streams.hears(words, &printed, &now.to_string())
     }
 
     /// The thread has earlier items the store doesn't hold.

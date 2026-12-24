@@ -55,6 +55,13 @@ pub(crate) fn within_page<R>(page: Option<&'static tokens::Theme>, f: impl FnOnc
     made
 }
 
+/// Out of every part that sets the theme again, after a panic in one ([`crate::panicked`]).
+pub(crate) fn forget(cx: &mut App) {
+    if let Some(page) = PAGE.take() {
+        cx.global_mut::<Theme>().tokens = page;
+    }
+}
+
 /// `f` in the page's theme, for what opens over the window from inside a part that sets some of it again.
 pub(crate) fn outside<R>(cx: &mut App, f: impl FnOnce(&mut App) -> R) -> R {
     let Some(page) = PAGE.take() else {

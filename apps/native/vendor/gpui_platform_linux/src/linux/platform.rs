@@ -197,7 +197,7 @@ impl LinuxCommon {
                             let location = runnable.metadata().location;
                             let spawned = runnable.metadata().spawned;
                             gpui::profiler::update_running_task(spawned, location);
-                            runnable.run();
+                            gpui::carrying_on(|| runnable.run());
                             gpui::profiler::save_task_timing();
 
                             let after_runnable = common.borrow().after_runnable.clone();

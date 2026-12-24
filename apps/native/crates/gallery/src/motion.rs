@@ -129,6 +129,8 @@ struct Recorder {
     interactions: Vec<Value>,
     /// Whether the clock went on past the last sample, to end what still eased.
     ran_on: bool,
+    /// Whether the clock stopped for good at a time (held.json).
+    held: bool,
     /// Whether the last frame drawn asked for another.
     asked: usize,
     /// Whether what the window shows changed as time last passed.
@@ -739,6 +741,7 @@ pub fn capture(
     althar_kit::control::unfelt_pointer(true);
     let _sampling = Sampling;
     let (window, story_root) = open_in_tree(cx, drawing.clone(), story, shown, viewport, scale)?;
+    let held = crate::capture::held(&story.id);
     let mut recorder = Recorder {
         now: Duration::ZERO,
         began: cx.executor().now(),
@@ -750,6 +753,7 @@ pub fn capture(
         asked: 0,
         changed: false,
         ran_on: false,
+        held: held.is_some(),
         parents: HashMap::new(),
         names: HashMap::new(),
         steps: HashMap::new(),
@@ -768,7 +772,6 @@ pub fn capture(
     tree.apply(&Op::Frame)?;
     althar_kit::foundations::loops::unseen(false);
     let played = plays::has_play(story)?;
-    let held = crate::capture::held(&story.id);
     {
         // The tree stays the play's, with what it last published: a new one has published nothing, and a story
         // that settles during its play, with all the samples taken, would then have no nodes to write.
@@ -1151,11 +1154,18 @@ fn file(
                                 true => (row.laid.size, rest.laid.size),
                                 false => (row.laid.size, Size::default()),
                             };
+                            // Where the clock stopped for good, it rests wherever its round had got to.
+                            let stopped = (recorder.held)
+                                .then(|| rest.looped.and_then(|looped| looped.shift))
+                                .flatten()
+                                .unwrap_or_default();
                             (
                                 across * f32::from(now.width)
-                                    + looped.from.0 * f32::from(now.width - then.width),
+                                    + looped.from.0 * f32::from(now.width - then.width)
+                                    - stopped.0 * f32::from(rest.laid.size.width),
                                 down * f32::from(now.height)
-                                    + looped.from.1 * f32::from(now.height - then.height),
+                                    + looped.from.1 * f32::from(now.height - then.height)
+                                    - stopped.1 * f32::from(rest.laid.size.height),
                             )
                         }
                         // One a component draws: where it is in what holds it, against where it rests there, whatever
@@ -1709,6 +1719,7 @@ mod tests {
             seen: vec![key.clone()],
             behind: Default::default(),
             ran_on: false,
+            held: false,
             interactions: Vec::new(),
             asked: 0,
             changed: false,
@@ -1795,6 +1806,7 @@ mod tests {
             seen: vec![fold.clone(), under.clone(), slid.clone()],
             behind: Default::default(),
             ran_on: false,
+            held: false,
             interactions: Vec::new(),
             asked: 0,
             changed: false,
