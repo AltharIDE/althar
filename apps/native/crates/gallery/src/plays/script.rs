@@ -133,7 +133,11 @@ pub enum Action {
     Select {
         options: Vec<Choice>,
     },
-    Upload,
+    /// `upload`: the files a file input is given, as `userEvent.upload` gives them.
+    Upload {
+        target: Target,
+        files: Value,
+    },
     Focus(Target),
     Blur(Target),
     Fire {
@@ -727,7 +731,10 @@ fn action(value: &Value) -> Result<Action> {
                 })
                 .collect::<Result<_>>()?,
         },
-        "upload" => Action::Upload,
+        "upload" => Action::Upload {
+            target: target()?,
+            files: value.get("files").cloned().unwrap_or(Value::Null),
+        },
         "focus" => Action::Focus(target()?),
         "blur" => Action::Blur(target()?),
         "fire" => Action::Fire {

@@ -58,7 +58,8 @@ test('chooses where new tasks’ folders go, and a task started next has its fol
     await row().screenshot({ path: 'test-results/task-folders-chosen.png' })
     await place().click()
     // Where it is, whole: from home by ~, but on Windows, which has no such word for it.
-    const chosen = process.platform === 'win32' ? join(drive, 'Althar') : join(drive, 'Althar').replace(home, '~')
+    const said = (path: string) => (process.platform === 'win32' ? path : path.replace(home, '~'))
+    const chosen = said(join(drive, 'Althar'))
     await expect(page.getByRole('menuitemradio', { checked: true })).toContainText(chosen)
     await page.getByRole('menu').screenshot({ path: 'test-results/task-folders-menu.png' })
     await page.keyboard.press('Escape')
@@ -85,9 +86,12 @@ test('chooses where new tasks’ folders go, and a task started next has its fol
     // Back to the default from the menu, at once.
     await thisComputer()
     await place().click()
-    await page.getByRole('menuitemradio', { name: /^~\/Althar/ }).click()
+    await page
+      .getByRole('menuitemradio')
+      .filter({ hasText: said(join(home, 'Althar')) })
+      .click()
     await expect(place()).toHaveText(/^Home\s*Althar$/)
-    await expect(row().getByText('1 earlier folder still in ~/drive/Althar')).toBeVisible()
+    await expect(row().getByText(`1 earlier folder still in ${chosen}`)).toBeVisible()
     await row().screenshot({ path: 'test-results/task-folders-back.png' })
   } finally {
     await app.close()

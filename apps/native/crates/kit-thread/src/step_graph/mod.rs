@@ -694,6 +694,20 @@ impl IntoEl for StepGraph {
                     cx.stop_propagation();
                 }
             })
+            // A trackpad's pinch, which a browser hears as the wheel with ctrl: it zooms as much as it says.
+            .on_pinch({
+                let env = host_env.clone();
+                move |event, window, cx| {
+                    let origin = env.kept.read(cx).bounds_origin;
+                    let point = (
+                        f64::from(f32::from(event.position.x)) - origin.0,
+                        f64::from(f32::from(event.position.y)) - origin.1,
+                    );
+                    let factor = f64::from(1. + event.delta).max(0.01);
+                    env.moved(window, cx, move |view| zoom_about(view, factor, point));
+                    cx.stop_propagation();
+                }
+            })
             .on_mouse_down(MouseButton::Left, {
                 let env = host_env.clone();
                 move |event, _, cx| {
@@ -1216,8 +1230,8 @@ mod window_tests {
 
     use althar_kit::foundations::vocabulary::GraphNodeState;
     use gpui_kit::{
-        IntoElement as _, Modifiers, ParentElement as _, Role, ScrollDelta, ScrollEvent,
-        Styled as _, TouchPhase, VisualTestContext, div, point, px,
+        IntoElement as _, Modifiers, ParentElement as _, PinchEvent, Role, ScrollDelta,
+        ScrollEvent, Styled as _, TouchPhase, VisualTestContext, div, point, px,
     };
 
     use super::{
@@ -1381,6 +1395,29 @@ mod window_tests {
             ..Default::default()
         });
         frame(cx);
+    }
+
+    /// A trackpad's pinch zooms by what it says, about the point under it; a pinch in zooms back out.
+    #[test]
+    fn a_pinch_zooms_about_the_pointer() {
+        let mut app = app();
+        let cx = fresh(&mut app);
+        let pinch = |delta: f32, cx: &mut VisualTestContext| {
+            cx.simulate_event(PinchEvent {
+                position: point(px(600.), px(400.)),
+                delta,
+                phase: TouchPhase::Moved,
+                ..Default::default()
+            });
+            frame(cx);
+        };
+        let (was, at) = (percent(cx), card("Implement", cx));
+        pinch(-0.2, cx);
+        assert!(percent(cx).abs_diff((was as f32 * 0.8).round() as u32) <= 1);
+        // About the point under it: what is left of it comes nearer to it.
+        assert!((600. - card("Implement", cx).0 - (600. - at.0) * 0.8).abs() < 1.);
+        pinch(0.25, cx);
+        assert!(percent(cx).abs_diff(was) <= 1);
     }
 
     #[test]

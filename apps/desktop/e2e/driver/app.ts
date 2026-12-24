@@ -107,6 +107,8 @@ export interface Loc extends Scope {
   /** Holds `paths`, files on disk, over it as from the file manager, until what it gives back is called: then they are let go there. */
   dragFiles(paths: ReadonlyArray<string>): Promise<() => Promise<void>>
   boundingBox(): Promise<Box | null>
+  /** Where the first it finds is now; null where it finds none, which `boundingBox` waits for. Counted first, a part may go meanwhile. */
+  boxNow(): Promise<Box | null>
   /** The part it finds now, kept in hand: whether that very part, not one made again in its place, is still there and shows. */
   held(): Promise<() => Promise<boolean>>
   /** Each part it finds now. */

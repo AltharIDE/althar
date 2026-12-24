@@ -7,12 +7,111 @@
 //!   for the keyboard (`:focus-visible`);
 //! - [`eased`]: a colour eased to where it's going, as `transition: background var(--fast) var(--ease)` eases it;
 //! - [`shadows`] and [`edge`]: a `box-shadow` from the tokens, and the inset hairline (`inset 0 0 0 1px`) most
-//!   controls are drawn with.
+//!   controls are drawn with;
+//! - [`fieldset`]: `<fieldset disabled>`, which turns off every control drawn in it.
 
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
+
+use std::panic::Location;
+
+/// Set as what is in a disabled [`fieldset`] is drawn.
+struct FieldsetOff;
+
+impl Global for FieldsetOff {}
+
+/// Whether what is being drawn is in a disabled [`fieldset`]: a control is off then, whatever it was told itself.
+pub fn fieldset_disabled(cx: &App) -> bool {
+    cx.has_global::<FieldsetOff>()
+}
+
+/// `<fieldset disabled={disabled}>` around `child`: while it is disabled, the kit's controls in it are drawn off, take no
+/// press and no focus, and say they are disabled. What a part draws apart, over the window, isn't in it.
+pub fn fieldset(disabled: bool, child: impl IntoElement) -> Fieldset {
+    Fieldset {
+        disabled,
+        child: child.into_any_element(),
+    }
+}
+
+/// [`fieldset`]'s element. It lays out and draws as its child does.
+pub struct Fieldset {
+    disabled: bool,
+    child: AnyElement,
+}
+
+/// Runs `draw` in a disabled fieldset where `disabled` says, and as it was otherwise: how a part drawn alone is drawn
+/// as it was where it stands.
+pub(crate) fn within_fieldset<T>(
+    disabled: bool,
+    cx: &mut App,
+    draw: impl FnOnce(&mut App) -> T,
+) -> T {
+    let sets = disabled && !fieldset_disabled(cx);
+    if sets {
+        cx.set_global(FieldsetOff);
+    }
+    let drawn = draw(cx);
+    if sets {
+        cx.remove_global::<FieldsetOff>();
+    }
+    drawn
+}
+
+impl Element for Fieldset {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let layout = within_fieldset(self.disabled, cx, |cx| {
+            self.child.request_layout(window, cx)
+        });
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        within_fieldset(self.disabled, cx, |cx| {
+            self.child.prepaint(window, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        within_fieldset(self.disabled, cx, |cx| self.child.paint(window, cx));
+    }
+}
 
 static UNFELT: AtomicBool = AtomicBool::new(false);
 
@@ -44,8 +143,9 @@ pub fn focus_shows(window: &Window) -> bool {
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    App, BoxShadow, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, KeyUpEvent,
-    MouseButton, Rgba, StatefulInteractiveElement, Styled, Window,
+    AnyElement, App, Bounds, BoxShadow, Div, Element, ElementId, Entity, FocusHandle, Global,
+    GlobalElementId, Hsla, InspectorElementId, IntoElement, KeyDownEvent, KeyUpEvent, LayoutId,
+    MouseButton, Pixels, Rgba, StatefulInteractiveElement, Styled, Window,
     base::{Interpolate, Transition, transition},
     div, point, px,
 };

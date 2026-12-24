@@ -125,6 +125,8 @@ const settled = (words: string) =>
     .replaceAll(/\b(?:just now|\d+[smhd] ago)\b/g, 'WHEN')
     .replaceAll(/\bsince [A-Z][a-z]{2}\b/g, 'since MONTH')
     .replaceAll(/\d+(?:[.,:]\d+)*/g, '0')
+    // A computer's swap is said only where it has some, which is the machine's the spec runs on and neither app's.
+    .replaceAll(/ swap 0 [mg]b of 0 [mg]b\b/gi, '')
     .trim()
 
 const plain = (words: string) =>

@@ -12,7 +12,8 @@ use althar_kit::{
     aria::{Aria, AriaExt as _, Live},
     css::{El, Module, el},
     foundations::{Icon, IconName},
-    observe::Observe as _,
+    motion::page_turn::PageTurn,
+    observe::{Observe as _, still_copy},
     primitives::{
         AskCard, Code, CopyButton, Field, Problem, ProblemSize, Segmented, SegmentedOption,
         Spinner, SpinnerSize,
@@ -123,6 +124,15 @@ pub struct SetupBoard {
     how: SharedString,
     here: SetupBoardHere,
     there: SetupBoardThere,
+    turning: Option<(PageTurn, Box<SetupBoard>)>,
+}
+
+/// How much shows of a board drawn over another as one page turns into the next: its two cards, and the line between them.
+#[derive(Clone, Copy)]
+struct Shows {
+    here: f32,
+    there: f32,
+    wire: f32,
 }
 
 impl SetupBoard {
@@ -139,7 +149,15 @@ impl SetupBoard {
             how: how.into(),
             here,
             there,
+            turning: None,
         }
+    }
+
+    /// The board `was` another on the page before: its cards cross over, solid throughout, and its line goes before
+    /// this one's comes.
+    pub fn turning(mut self, turning: Option<(PageTurn, SetupBoard)>) -> SetupBoard {
+        self.turning = turning.map(|(turn, was)| (turn, Box::new(was)));
+        self
     }
 }
 
@@ -199,13 +217,62 @@ fn wire(id: &ElementId, stage: SetupStage, how: SharedString, cx: &App) -> El {
 }
 
 impl RenderOnce for SetupBoard {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Some((turn, was)) = self.turning.take() else {
+            return self.drawn(None, cx).into_any_element();
+        };
+        let words = turn.words();
+        let old = Shows {
+            here: 1.,
+            // Under a card in pencil, which has no paper to cover it, it goes as that comes.
+            there: match self.there.found {
+                true => 1.,
+                false => 1. - turn.over(),
+            },
+            wire: words.0,
+        };
+        let new = Shows {
+            here: turn.over(),
+            there: turn.over(),
+            wire: words.1,
+        };
+        // The paper both stand on, then what was on it, then what is.
+        let ground = el(&STYLES, "board").style("height", "100%");
+        let was = div().id("was").child(was.drawn(Some(old), cx));
+        div()
+            .relative()
+            .child(div().absolute().inset_0().child(ground))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .child(still_copy(was.into_any_element())),
+            )
+            .child(self.drawn(Some(new), cx))
+            .into_any_element()
+    }
+}
+
+impl SetupBoard {
+    /// The board; with `shows`, without its paper, so what is under it is seen through what hasn't come yet.
+    fn drawn(self, shows: Option<Shows>, cx: &App) -> El {
         let (here, there) = (self.here, self.there);
+        let faded = |part: El, shows: Option<f32>| match shows {
+            Some(shows) => part.style("opacity", shows.to_string()),
+            None => part,
+        };
         el(&STYLES, "board")
             .attr("data-stage", self.stage.as_str())
             .id(self.id.clone())
+            .when(shows.is_some(), |board| {
+                board
+                    .style("background", "none")
+                    .style("box-shadow", "none")
+            })
             .child(
-                el(&STYLES, "card")
+                faded(el(&STYLES, "card"), shows.map(|shows| shows.here))
                     .attr("data-part", "here")
                     .child(
                         el(&STYLES, "glyph")
@@ -221,9 +288,12 @@ impl RenderOnce for SetupBoard {
                             }),
                     ),
             )
-            .child(wire(&self.id, self.stage, self.how, cx))
+            .child(faded(
+                wire(&self.id, self.stage, self.how, cx),
+                shows.map(|shows| shows.wire),
+            ))
             .child(
-                el(&STYLES, "card")
+                faded(el(&STYLES, "card"), shows.map(|shows| shows.there))
                     .attr("data-part", "there")
                     // Found, it has no outline (`outline-style` is `none` but for the pencilled card), which the
                     // engine draws all the same once the refused stage gives it a colour: said here as it is.
