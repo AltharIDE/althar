@@ -40,9 +40,6 @@ Found on 24 December by reading Electron's main process, its preload and the run
 
 Faults native has because it does what the web does, left so in both until the web's is mended.
 
-- In a narrow conversation (a window 880 px wide, the board beside it), a new project's card for a code host and a tracker is
-  wider than its room, and its Connect buttons are cut: `FirstConnections.module.css`'s `.card` is a grid with no
-  `minmax(0, 1fr)`. Electron's thread scrolls sideways to them; native's doesn't.
 - Under a step whose agent stopped twice, a task says "Thinking" above "Stuck". Seen in `waiting--failed-step` of the whole
   windows (`bun run windows --screens 'waiting--failed-step'`).
 - In the welcome's picture of a task's graph, "You asked" is cut to "You as…": `StepGraph.tsx` measures its markers by
