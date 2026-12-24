@@ -1724,6 +1724,8 @@ pub struct Window {
     /// Each line of text painted, kept while a test asks for them ([`Window::keep_painted_text`]).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) painted_text: Option<Vec<PaintedText>>,
+    /// The boxes and lines painted by the paint being traced ([`Window::trace_paint`]).
+    pub(crate) traced: Option<Vec<Traced>>,
     /// What takes focus or scrolls in the frame, kept beside the lines ([`Window::kept_interactive`]).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) kept_interactive: Vec<KeptInteractive>,
@@ -2120,6 +2122,25 @@ impl Window {
         let result = f(self);
         let probed = std::mem::replace(&mut self.opacity_probe, outer).flatten();
         (result, probed.unwrap_or(self.element_opacity))
+    }
+
+    /// Starts keeping the boxes and lines of text painted from here on, where they are laid out,
+    /// whether or not a mask or an opacity lets them show: each box with a fill, a border or a
+    /// shadow, and each row of each line. For what draws an outline of a part before it shows: it
+    /// starts this before the part is painted and ends it after ([`Self::end_trace`]).
+    pub fn start_trace(&mut self) {
+        self.traced = Some(Vec::new());
+    }
+
+    /// What has been painted since [`Self::start_trace`], in the order it was.
+    pub fn end_trace(&mut self) -> Vec<Traced> {
+        self.traced.take().unwrap_or_default()
+    }
+
+    pub(crate) fn trace(&mut self, bounds: Bounds<Pixels>, radius: Pixels, text: bool) {
+        if let Some(traced) = self.traced.as_mut() {
+            traced.push(Traced { bounds, radius, text });
+        }
     }
 
     /// Whether this window is keeping the lines it paints.
@@ -3196,6 +3217,7 @@ impl Window {
             reported_first_baseline: None,
             #[cfg(any(test, feature = "test-support"))]
             painted_text: None,
+            traced: None,
             #[cfg(any(test, feature = "test-support"))]
             kept_interactive: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
@@ -4320,6 +4342,12 @@ impl Window {
     #[cfg(feature = "bench-support")]
     pub fn rendered_scene(&self) -> &Scene {
         &self.rendered_frame.scene
+    }
+
+    /// Returns how many paths the most recently rendered frame's scene has.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_paths(&self) -> usize {
+        self.rendered_frame.scene.paths.len()
     }
 
     /// Returns the quads in the most recently rendered frame's scene, so tests can assert on
@@ -7026,6 +7054,9 @@ impl Window {
         opaque: bool,
     ) {
         self.invalidator.debug_assert_paint();
+        if shadows.iter().any(|shadow| shadow.color.a > 0.) {
+            self.trace(bounds, corner_radii.top_left, false);
+        }
 
         let scale_factor = self.painted_scale_factor();
         let content_mask = self.snapped_content_mask();
@@ -7204,6 +7235,13 @@ impl Window {
     /// Use `Corners::clamp_radii_for_quad_size` if the radii should fit within the bounds.
     pub fn paint_quad(&mut self, quad: PaintQuad) {
         self.invalidator.debug_assert_paint();
+
+        let edges = quad.border_widths;
+        if !quad.background.is_transparent()
+            || [edges.top, edges.right, edges.bottom, edges.left].iter().any(|width| *width > px(0.))
+        {
+            self.trace(quad.bounds, quad.corner_radii.top_left, false);
+        }
 
         let opacity = self.painted_opacity;
         let snapped_bounds = self.painted_bounds(quad.bounds);
@@ -11015,6 +11053,17 @@ pub struct PaintQuad {
     pub border_color: Hsla,
     /// The style of the quad's borders.
     pub border_style: BorderStyle,
+}
+
+/// One thing painted while tracing ([`Window::start_trace`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Traced {
+    /// Where it was laid out in the window.
+    pub bounds: Bounds<Pixels>,
+    /// A box's corner radius, its first corner's.
+    pub radius: Pixels,
+    /// Whether it is a row of a line of text rather than a box.
+    pub text: bool,
 }
 
 impl PaintQuad {
