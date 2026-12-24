@@ -346,7 +346,7 @@ impl HomeScreen {
 
     /// The time of day, as the person's clock has it: the scope's clock counts from when the app started.
     fn now(&self) -> Timestamp {
-        althar_kit::clock::now()
+        althar_words::clock::now()
     }
 
     /// An agent by its name, as the workspace's status lists it; its id before that is read.

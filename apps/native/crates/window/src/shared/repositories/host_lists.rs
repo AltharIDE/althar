@@ -142,7 +142,7 @@ impl HostLists {
                 reach: &reach,
                 found: &found,
                 projects_here: &here,
-                now: althar_kit::clock::now(),
+                now: althar_words::clock::now(),
             },
             query,
             like,

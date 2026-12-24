@@ -100,7 +100,7 @@ where
 
 /// Now, as JavaScript's `toISOString` says it.
 fn now_iso() -> String {
-    althar_kit::clock::now()
+    althar_words::clock::now()
         .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string()
 }

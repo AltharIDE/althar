@@ -123,7 +123,7 @@ pub struct CloudSignIn {
 }
 
 fn epoch_now() -> i64 {
-    althar_kit::clock::now().as_millisecond()
+    althar_words::clock::now().as_millisecond()
 }
 
 impl CloudSignIn {

@@ -104,7 +104,7 @@ impl OwnAccount {
         let account = self.account.data()?;
         let deletion = account.person.as_ref()?.deletion.as_ref()?;
         let cancels = self.clone();
-        let on = day_of(&deletion.due_at, false, althar_kit::clock::now());
+        let on = day_of(&deletion.due_at, false, althar_words::clock::now());
         let mut banner = El::new().element(DeletionBanner::new("deletion", on, move |_, _| {
             cancels.cancel_deletion();
         }));
@@ -185,7 +185,7 @@ impl AccountSection {
                 workspace,
                 scope,
                 Rc::new(sign_in.clone()),
-                althar_kit::clock::now(),
+                althar_words::clock::now(),
             ),
             sign_in,
             host,
