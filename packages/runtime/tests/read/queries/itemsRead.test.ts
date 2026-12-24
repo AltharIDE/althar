@@ -59,6 +59,27 @@ describe('a repository’s setup, as its thread shows it', () => {
   })
 })
 
+describe('what is heard of a pull request, as its thread shows it', () => {
+  const heard = { source: 'github', kind: 'comment', from: 'coderabbitai[bot]', where: 'PR #1', text: 'The retry has no limit.' }
+
+  it('says which review bot spoke, and whether the project trusts it, so it can be trusted from there', () => {
+    const bot = { login: 'coderabbitai[bot]', name: 'CodeRabbit', trusted: false }
+    assert.deepInclude(contentOf('arrival', { ...heard, bot }), { bot })
+    assert.deepInclude(contentOf('arrival', { ...heard, bot: { ...bot, trusted: true } }), { bot: { ...bot, trusted: true } })
+  })
+
+  it('names no bot where none spoke, or where the item doesn’t say which', () => {
+    assert.notProperty(contentOf('arrival', heard), 'bot')
+    assert.notProperty(contentOf('arrival', { ...heard, bot: { name: 'CodeRabbit' } }), 'bot')
+  })
+
+  it('names the checks that failed though none requires them, where there are any', () => {
+    const checks = { ...heard, kind: 'checks', failing: [] }
+    assert.deepInclude(contentOf('arrival', { ...checks, optional: ['Workers Builds'] }), { failing: [], optional: ['Workers Builds'] })
+    assert.notProperty(contentOf('arrival', { ...checks, optional: [] }), 'optional')
+  })
+})
+
 describe('a run’s card, as its thread shows it', () => {
   it('runs the project’s default where it names no runnable, and nowhere of a task where it names none', () => {
     assert.deepInclude(contentOf('run', { launchId: 'proc_1', where: 'main', command: 'bun dev' }), {

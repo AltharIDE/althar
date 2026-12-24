@@ -941,6 +941,11 @@ fn mix_colour(from: Hsla, to: Hsla, progress: f32) -> Hsla {
 
 impl Interpolate for Shadows {
     fn interpolate(&self, target: &Shadows, progress: f32) -> Shadows {
+        // Where it starts and where it goes as they are, not through the mix's rounding: one sent back before it had gone
+        // anywhere is where it was.
+        if progress == 0. || progress == 1. {
+            return if progress == 0. { self } else { target }.clone();
+        }
         let nothing = |like: &BoxShadow| BoxShadow {
             color: gpui_kit::transparent_black(),
             offset: point(px(0.), px(0.)),
@@ -1063,7 +1068,7 @@ impl Interpolate for Offset {
     }
 }
 
-/// `to`, eased from where it was by `policy`; `ran` where that is running, or has just ended.
+/// `to`, eased from where it was by `policy`; `ran` where that is running, or has ended.
 fn ease<T: Interpolate + Clone + PartialEq + 'static>(
     ran: &mut bool,
     id: ElementId,
@@ -1072,8 +1077,14 @@ fn ease<T: Interpolate + Clone + PartialEq + 'static>(
     window: &mut Window,
     cx: &mut App,
 ) -> T {
-    let eased = transition_with_status(id, to, policy, window, cx);
-    *ran |= seen() && matches!(eased.status, MotionStatus::Running | MotionStatus::Finished);
+    let eased = transition_with_status(id, to.clone(), policy, window, cx);
+    // One sent back before it had gone anywhere never ran, as a browser that styles once between frames starts none.
+    *ran |= seen()
+        && match eased.status {
+            MotionStatus::Running => eased.value != to,
+            MotionStatus::Finished => true,
+            _ => false,
+        };
     eased.value
 }
 
@@ -1314,6 +1325,7 @@ impl Look {
             ran: self.ran,
             sized: false,
             plays: false,
+            slides: false,
         }
     }
 
@@ -5141,6 +5153,23 @@ mod tests {
         assert_eq!(drawn(settled.interpolate(&over, 0.5)), drawn(half));
         // Turned back on its way, it goes on from what is drawn.
         assert_eq!(drawn(half.interpolate(&rest, 0.)), drawn(half));
+    }
+
+    /// A shadow's change is at its ends exactly there, so one sent straight back starts nothing.
+    #[test]
+    fn a_shadow_starts_and_ends_as_it_is_written() {
+        let shadow = |alpha| {
+            Shadows(vec![BoxShadow {
+                color: gpui_kit::hsla(0.63, 0.41, 0.13, alpha),
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(3.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+        };
+        let (from, to) = (shadow(0.07), shadow(0.11));
+        assert!(from.interpolate(&to, 0.) == from);
+        assert!(from.interpolate(&to, 1.) == to);
     }
 
     #[test]
@@ -9329,4 +9358,9 @@ mod tests {
         after(Duration::from_millis(300), cx);
         assert_eq!(corners(cx), [0., 0., 4., 0.]);
     }
+}
+/// Out of every part being drawn, after a panic in one ([`crate::panicked`]).
+pub(crate) fn forget() {
+    ABOVE.take();
+    ROOT.take();
 }

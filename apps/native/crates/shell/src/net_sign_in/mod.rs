@@ -256,6 +256,7 @@ impl Transport for Way {
     }
 
     fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), Error> {
+        let timeout = timeout.for_write();
         self.stream
             .set_write_timeout(timeout.not_zero().map(|left| *left))?;
         let output = &self.buffers.output()[..amount];
@@ -263,6 +264,7 @@ impl Transport for Way {
     }
 
     fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, Error> {
+        let timeout = timeout.for_read();
         self.stream
             .set_read_timeout(timeout.not_zero().map(|left| *left))?;
         let read = loop {

@@ -306,7 +306,7 @@ export const virtualClock = (plan: MotionPlan) => {
     rate: number
     last: number | null
   }
-  const tracks = new WeakMap<Animation, Track>()
+  const tracks = new Map<Animation, Track>()
   const onDocument = () => document.getAnimations().filter((animation) => animation.timeline === document.timeline)
   const finite = (animation: Animation) => animation.effect?.getComputedTiming().endTime !== Infinity
   const running = () => onDocument().filter((animation) => animation.playState === 'running')
@@ -338,7 +338,10 @@ export const virtualClock = (plan: MotionPlan) => {
   const easesColour = (effect: KeyframeEffect) =>
     effect.getKeyframes().some((keyframe) => 'color' in keyframe || 'backgroundColor' in keyframe)
   const seek = () => {
-    for (const animation of onDocument()) {
+    // Those of what has left the page too, which the document lists no more: they run on to their end, which Storybook
+    // waits for once a play is done.
+    const left = [...tracks.keys()].filter((animation) => animation.playState === 'running')
+    for (const animation of new Set([...onDocument(), ...left])) {
       const effect = animation.effect as KeyframeEffect | null
       if (effect?.target && effect.pseudoElement) {
         const id = `${idOf(effect.target)}${effect.pseudoElement}`
@@ -388,6 +391,10 @@ export const virtualClock = (plan: MotionPlan) => {
   const scriptWaits = () => scripted() && (window as any).__scriptStarted !== true
   const playDone = () =>
     scripted() ? (window as any).__played === true : ['finished', 'errored', 'aborted'].includes(String(ofPreview()?.phase ?? ''))
+  // Its steps are over once Storybook has gone past playing, though what a script moves for ever keeps it from calling the
+  // story finished (`completing`, which waits for that).
+  const playOver = () =>
+    playDone() || (!scripted() && ['played', 'completing', 'completed', 'afterEach'].includes(String(ofPreview()?.phase ?? '')))
   let drawn = false
   const mounting = new MutationObserver(() => {
     if (drawn || (document.getElementById('storybook-root')?.childElementCount ?? 0) === 0) return
@@ -842,7 +849,7 @@ export const virtualClock = (plan: MotionPlan) => {
     background: hexOf(raw.background),
   })
   page.__conformanceMotion = {
-    played: playDone,
+    played: playOver,
     finished: async (): Promise<MotionOutcome> => {
       await finished
       return {

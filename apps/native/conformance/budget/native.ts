@@ -18,7 +18,7 @@
  */
 
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { createWriteStream, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -63,11 +63,18 @@ interface Hooks {
   readonly close: () => void
 }
 
-/** Connects to the driver on `path`, as soon as the app serves it. */
-const socketOn = async (path: string): Promise<Socket> => {
+/** The last lines the app wrote, for an error to say. */
+const lastWords = (log: string) => {
+  const said = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').slice(-12).join('\n') : ''
+  return said === '' ? 'It has written nothing' : `It last wrote:\n${said}\n`
+}
+
+/** Connects to the driver on `path`, as soon as the app serves it; what it wrote is in `log`. */
+const socketOn = async (path: string, log: string): Promise<Socket> => {
   const by = performance.now() + DRIVER_WAIT
   while (!existsSync(path)) {
-    if (performance.now() > by) throw new Error('The native app serves no driver: build it with --features test-hooks')
+    if (performance.now() > by)
+      throw new Error(`The native app serves no driver: it wasn’t built with --features test-hooks, or never got as far. ${lastWords(log)}`)
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
   return new Promise((resolve, reject) => {
@@ -218,7 +225,7 @@ export const nativeDriver = (
     hooks ??=
       stdin !== null && stdout !== null
         ? Promise.resolve(hooksOn(stdin, stdout, () => stdin.end()))
-        : socketOn(socket).then((one) => hooksOn(one, one, () => one.destroy()))
+        : socketOn(socket, options.log).then((one) => hooksOn(one, one, () => one.destroy()))
     return hooks
   }
   return {
@@ -260,7 +267,7 @@ export const nativeDriver = (
       })
       const said = await drawn
       if (child.exitCode !== null || child.signalCode !== null)
-        throw new Error(`The native app ended as it started; its output is in ${options.log}`)
+        throw new Error(`The native app ended as it started; its output is in ${options.log}. ${lastWords(options.log)}`)
       const shown: Record<string, number> = said ? { window: performance.now() - started } : {}
       // Its first screen as itself, as electron.ts waits for the launch's veil to go; then still, as it waits there.
       const on = await driven().catch(() => undefined)
