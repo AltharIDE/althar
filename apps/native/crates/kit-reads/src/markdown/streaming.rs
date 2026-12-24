@@ -173,13 +173,14 @@ pub fn streamable(text: &str) -> String {
     }
     // The lines a table is still being started with wait until the rule under its first one is written: a line after it,
     // and it is sure, a table or not.
-    let rows = lines
-        .iter()
-        .rev()
+    // Cut just after a row's end, the line after it is there and empty: it says no more of the table than the row did
+    // (the web's shows a first row's pipes for that moment, and takes them back).
+    let ended = usize::from(lines.len() > 1 && lines.last() == Some(&""));
+    let rows = (lines[..lines.len() - ended].iter().rev())
         .take_while(|line| table_row(line))
         .count();
-    if (1..3).contains(&rows) {
-        lines.truncate(lines.len() - rows);
+    if (1..3 - ended).contains(&rows) {
+        lines.truncate(lines.len() - ended - rows);
     }
     let sure = lines.join("\n");
     // The paragraph being written: marks open in it are closed for now.
@@ -191,8 +192,14 @@ pub fn streamable(text: &str) -> String {
     let linked = without_open_link(paragraph);
     let (marks, dangling) = open_marks(&linked);
     let mut shown = sure[..start].to_owned();
-    shown.push_str(&linked[..linked.len() - dangling]);
+    // A mark closes after a word, never after the space that follows one, where it would be a star (the web's shows it as
+    // one until the next word).
+    let said = &linked[..linked.len() - dangling];
+    let word = said.trim_end_matches(' ');
+    let word = if marks.is_empty() { said } else { word };
+    shown.push_str(word);
     shown.extend(marks.iter().rev().copied());
+    shown.push_str(&said[word.len()..]);
     shown
 }
 
@@ -222,6 +229,9 @@ mod tests {
         shows(&[
             ("A **bold wo", "A **bold wo**"),
             ("A *soft wo", "A *soft wo*"),
+            // Cut after a space, it closes on the word before it.
+            ("A **bold ", "A **bold** "),
+            ("A *soft and **bold ", "A *soft and **bold*** "),
             ("A ~~gone", "A ~~gone~~"),
             ("Run `bun te", "Run `bun te`"),
             ("A **", "A "),
@@ -255,7 +265,14 @@ mod tests {
         let rowed = format!("{ruled}| Not lim");
         shows(&[
             ("Cases:\n\n| Case | First |", "Cases:\n"),
+            // Its first row ended, and nothing of the next yet.
+            ("Cases:\n\n| Case | First |\n", "Cases:\n"),
             ("Cases:\n\n| Case | First |\n| --- | -", "Cases:\n"),
+            // A line left empty after it, and it is no table.
+            (
+                "Cases:\n\n| Case | First |\n\n",
+                "Cases:\n\n| Case | First |\n\n",
+            ),
             (ruled, ruled),
             (&rowed, &rowed),
         ]);

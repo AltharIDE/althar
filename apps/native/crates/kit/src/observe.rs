@@ -1290,7 +1290,9 @@ mod recording {
         ) {
             if self.1 {
                 LEFT.set(true);
-                self.0.prepaint(window, cx);
+                // The web's is at the end of the body, outside the page it left: what looks for its words there finds
+                // the item's own alone, where it has come back meanwhile.
+                in_layer(|| self.0.prepaint(window, cx));
                 LEFT.set(false);
                 return;
             }

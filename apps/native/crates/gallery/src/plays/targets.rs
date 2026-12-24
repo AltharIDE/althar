@@ -255,16 +255,32 @@ pub fn dom_of(page: &Page, element: &Element) -> Option<usize> {
     }
 }
 
-/// Whether an element, or anything it stands in, is wholly transparent (`opacity: 0`).
+/// Whether an element, or anything it stands in, is wholly transparent (`opacity: 0`): as the CSS engine has it, and
+/// where what fades is no element of its (a dialog coming in), as it was painted, itself or the words in it.
 pub fn transparent(page: &Page, element: &Element) -> bool {
-    let mut at = dom_of(page, element);
+    let first = dom_of(page, element);
+    let mut node = match element {
+        Element::Node(id) => Some(*id),
+        _ => None,
+    };
+    let mut at = first;
     while let Some(index) = at {
-        if computed(&page.dom[index], "opacity") == Some("0") {
+        let dom = &page.dom[index];
+        if computed(dom, "opacity") == Some("0") {
             return true;
         }
-        at = page.dom[index].parent;
+        node = node.or(dom.node);
+        at = dom.parent;
     }
-    false
+    match (node.and_then(|id| page.node(id)), first) {
+        (Some(node), _) => node.transparent,
+        (None, Some(index)) => {
+            let lines = page.lines.get(page.dom[index].lines.clone());
+            let lines = lines.unwrap_or_default();
+            !lines.is_empty() && lines.iter().all(|line| line.opacity == 0.)
+        }
+        (None, None) => false,
+    }
 }
 
 /// Where an element of the CSS engine's is in the page now.
