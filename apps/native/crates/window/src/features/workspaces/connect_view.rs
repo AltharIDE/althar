@@ -51,6 +51,8 @@ const STATUS_COMMAND: &str = "althar-host status";
 const PAIR_COMMAND: &str = "althar-host pair";
 const PROGRAM: &str = "althar-host";
 const INSTALL_WSL: &str = "wsl --install";
+/// The longest a host, or an option of its connection, is.
+pub(super) const LONGEST_HOST: usize = 4096;
 /// The longest a pairing code is.
 const LONGEST_CODE: usize = althar_contract::transport::pairing::PAIRING_CODE_MAX_LENGTH;
 
@@ -449,6 +451,7 @@ impl ConnectWorkspace {
         let line = Field::new(("ssh-host", self.model.resets() as usize))
             .default_value(self.model.target())
             .placeholder(t.host_placeholder)
+            .max_length(LONGEST_HOST)
             .read_only(held)
             .focus_when(Rc::new(Cell::new(focus)))
             .on_change(move |value, _, _| model.set_target(value));
@@ -892,7 +895,7 @@ pub(super) fn option_fields(
             t.config,
             &options.config,
             t.config_hint,
-            4096,
+            LONGEST_HOST,
         ),
         (
             OptionField::Profile,
@@ -900,7 +903,7 @@ pub(super) fn option_fields(
             t.profile,
             &options.profile,
             t.profile_hint,
-            4096,
+            LONGEST_HOST,
         ),
         (
             OptionField::Launcher,
@@ -908,7 +911,7 @@ pub(super) fn option_fields(
             t.launcher,
             &options.launcher,
             PROGRAM,
-            4096,
+            LONGEST_HOST,
         ),
     ];
     rows.into_iter().fold(
