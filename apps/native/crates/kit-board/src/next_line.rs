@@ -54,10 +54,10 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, Bounds, DispatchPhase, ElementId, Entity, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, point,
+    AnyElement, App, Bounds, CursorStyle, DispatchPhase, ElementId, Entity,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, point,
     prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
@@ -755,6 +755,7 @@ impl NextLine {
                 id: row_id.clone(),
                 index,
                 head: head.is_some().then_some(group).flatten(),
+                sorting: dragging.is_some(),
                 lifted,
                 settling: lifted && dragging.as_ref().is_some_and(|drag| drag.settling),
                 shift: match &dragging {
@@ -829,13 +830,18 @@ impl NextLine {
         let hearing = {
             let (ctx, state, scroller) = (ctx.clone(), state.clone(), line.scroller.clone());
             move |bounds: Bounds<Pixels>, window: &mut Window| {
+                if sorting {
+                    window.set_window_cursor_style(CursorStyle::ClosedHand);
+                }
                 hear(&ctx, &state, scroller.as_ref(), bounds, window)
             }
         };
         let gather = layout.clone();
         let list = el(&BOARD, "list")
             .class(&STYLES, "list")
-            .when(sorting, |list| list.class(&STYLES, "sorting"))
+            // Of a row it says the rule over it and how it moves, which each is drawn anew for ([`RowSays`]); of what is in one,
+            // the grip, shown of the row held alone as it is, and the pointer, which the window has while a row is held.
+            .when(sorting, |list| list.class_aside(&STYLES, "sorting"))
             .tag("ol")
             .on(div().id(id.clone()).role(Role::List))
             .observed()
@@ -868,6 +874,8 @@ struct RowSays {
     index: usize,
     /// The group whose heading it has over it.
     head: Option<SharedString>,
+    /// Whether a row of the line is held.
+    sorting: bool,
     lifted: bool,
     settling: bool,
     shift: f32,
@@ -881,6 +889,7 @@ impl PartialEq for RowSays {
             && self.id == other.id
             && self.index == other.index
             && self.head == other.head
+            && self.sorting == other.sorting
             && self.lifted == other.lifted
             && self.settling == other.settling
             && self.shift == other.shift

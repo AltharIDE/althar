@@ -2,7 +2,7 @@
 
 use althar_window::shared::window::accent::{
     AccentTokens, Rgb, Scheme, SystemAccentState, accent_tokens, contrast, hex_to_rgb,
-    legible_shade, system_accent_state,
+    legible_shade, shifted, system_accent_state,
 };
 
 fn gnome_blue() -> Rgb {
@@ -45,6 +45,21 @@ fn token(tokens: &AccentTokens, scheme: Scheme, name: &str) -> Rgb {
 fn measures_contrast_as_wcag_does() {
     assert!((contrast(WHITE, hex_to_rgb("#000000")) - 21.0).abs() < 1e-5);
     assert_eq!(contrast(WHITE, WHITE), 1.0);
+}
+
+/// A colour with no blue in it gains none by being made into a shade of itself.
+#[test]
+fn a_shade_moved_by_nothing_is_the_colour_itself() {
+    for color in [
+        (237, 91, 0),
+        (200, 136, 0),
+        (230, 45, 66),
+        (53, 132, 228),
+        (255, 255, 255),
+    ] {
+        let (r, g, b) = color;
+        assert_eq!(shifted(Rgb { r, g, b }, 0.), Rgb { r, g, b });
+    }
 }
 
 #[test]

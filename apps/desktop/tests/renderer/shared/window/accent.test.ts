@@ -7,6 +7,8 @@ import {
   contrast,
   hexToRgb,
   legibleShade,
+  rgbToHex,
+  shifted,
   systemAccentState,
 } from '../../../../src/renderer/shared/window/accent'
 import { controlsFor } from '../../../../src/renderer/shared/window/useWindowChrome'
@@ -19,6 +21,10 @@ describe('the system’s accent, kept legible', () => {
   it('measures contrast as WCAG does', () => {
     expect(contrast(WHITE, hexToRgb('#000000'))).toBeCloseTo(21, 5)
     expect(contrast(WHITE, WHITE)).toBe(1)
+  })
+
+  it('leaves a colour moved by nothing as it is, with no blue where it had none', () => {
+    for (const color of ['#ed5b00', '#c88800', '#e62d42', '#3584e4', '#ffffff']) expect(rgbToHex(shifted(hexToRgb(color), 0))).toBe(color)
   })
 
   it('takes the nearest shade that keeps the ratio, darker on light, lighter on dark', () => {
