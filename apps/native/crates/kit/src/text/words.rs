@@ -323,8 +323,8 @@ impl Trie {
             let by = self.byte()?;
             let by = match by {
                 ..0xc0 => usize::from(by),
-                ..0xf0 => self.number(usize::from(by - 0xc0), 1)?,
-                ..0xfe => self.number(usize::from(by - 0xf0), 2)?,
+                0xc0..0xf0 => self.number(usize::from(by - 0xc0), 1)?,
+                0xf0..0xfe => self.number(usize::from(by - 0xf0), 2)?,
                 0xfe => self.number(0, 3)?,
                 _ => self.number(0, 4)?,
             };
@@ -345,8 +345,8 @@ impl Trie {
                 let lead = node >> 1;
                 let by = match lead {
                     ..0x51 => usize::from(lead.checked_sub(0x10)?),
-                    ..0x6c => self.number(usize::from(lead - 0x51), 1)?,
-                    ..0x7e => self.number(usize::from(lead - 0x6c), 2)?,
+                    0x51..0x6c => self.number(usize::from(lead - 0x51), 1)?,
+                    0x6c..0x7e => self.number(usize::from(lead - 0x6c), 2)?,
                     0x7e => self.number(0, 3)?,
                     _ => self.number(0, 4)?,
                 };
@@ -366,8 +366,8 @@ impl Trie {
     fn skip_value(&mut self, node: u8) {
         self.at += match node >> 1 {
             ..0x51 => 0,
-            ..0x6c => 1,
-            ..0x7e => 2,
+            0x51..0x6c => 1,
+            0x6c..0x7e => 2,
             0x7e => 3,
             _ => 4,
         };
