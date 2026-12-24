@@ -687,13 +687,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     What a Mac's alert and Windows' task dialog say, their words and buttons, is put together by a function of its own, so
     a test reads it with no box on the screen: on a Mac in a program of its own (`tests/question.rs`), as AppKit makes one
     on the main thread alone.
-
 157. **What scrolls does by the middle button** (`gpui`), on Windows, as Chromium has it there alone
      (`App::set_middle_button_scrolls`). Pressed over a box with room to scroll, its content goes the way the pointer is from
      the press, at Chromium's speed for how far, until the next press, which presses nothing else, or Escape; let go further
      off than 15 px, it ends there. A press that something stops starts none. The cursor is the system's own for
      sizing up and down, or across: Chromium's, with a dot between its arrows, is a picture of its own.
-
 159. **A Mac's pickers are sheets of the window they are asked from** (`gpui_platform_macos`), as Electron has them: the
      app's main window, where it has no sheet over it already, else by themselves as they were. What an alias stands for is
      picked, not the alias. `tests/panel.rs` holds the sheet, on a real window.
