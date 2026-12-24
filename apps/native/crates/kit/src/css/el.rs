@@ -143,6 +143,8 @@ pub struct El {
     id: Option<ElementId>,
     /// The states the component says itself, which are never followed here.
     supplied: u16,
+    /// [`El::holding`].
+    holding: bool,
     observed: bool,
     finish: Option<Finish>,
     around: Option<Around>,
@@ -171,6 +173,7 @@ impl El {
             host: Host::Plain,
             id: None,
             supplied: 0,
+            holding: false,
             observed: false,
             finish: None,
             around: None,
@@ -290,6 +293,13 @@ impl El {
     /// children here; what the component holds is its own.
     pub fn styling<E: Styled + IntoElement + 'static>(self, component: E) -> El {
         self.styling_told(|_| {}, component)
+    }
+
+    /// The component it is drawn as holds controls and is none itself (a change with its lines' comments, a card with its
+    /// buttons): the focus is on one of them, which shows it, and never on this.
+    pub fn holding(mut self) -> El {
+        self.holding = true;
+        self
     }
 
     /// [`El::styling`], `told` how opaque its rules have it, from where a transition starts to it: what the component
@@ -954,7 +964,7 @@ fn pseudo_span(css: &Css, own: Type, pieces: &mut Vec<Piece>) {
 
 /// Words alone in a block as `white-space: normal` or `nowrap` sets them: each run of white space one space, and none
 /// at either end.
-fn collapsed(text: &SharedString) -> SharedString {
+pub(crate) fn collapsed(text: &SharedString) -> SharedString {
     let words: Vec<&str> = text
         .split([' ', '\t', '\n', '\r', '\u{c}'])
         .filter(|word| !word.is_empty())
@@ -1827,6 +1837,8 @@ struct Part {
     id: Option<ElementId>,
     under: Option<(ElementId, u64)>,
     supplied: u16,
+    /// [`El::holding`].
+    holding: bool,
     observed: bool,
     finish: Option<Finish>,
     around: Option<Around>,
@@ -2027,6 +2039,7 @@ impl Build {
             id: el.id,
             under,
             supplied: el.supplied,
+            holding: el.holding,
             observed: el.observed,
             finish: el.finish,
             around: el.around,
@@ -3688,6 +3701,9 @@ impl Build {
         // `outline`: base.css's focus ring, or the module's own, round its corners.
         if let Some((width, Some(ink))) = css.extra.outline
             && width > 0.
+            // What holds the control that has the focus says so to the rules that ask, and shows no ring of its own.
+            && !(self.parts[at].holding
+                && (self.tree.node(self.parts[at].node).states).has(State::FocusVisible))
         {
             let width = snapped(width, window.scale_factor());
             // Its offset is a whole number of the screen's pixels too.

@@ -3,3 +3,5 @@
 * text=auto eol=lf
 # Patches apply to files with LF line ends: kept byte for byte, never normalised.
 patches/*.patch -text
+# ICU's lists of words, whose letters are bytes.
+*.trie binary
