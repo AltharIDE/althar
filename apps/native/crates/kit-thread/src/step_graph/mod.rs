@@ -1499,6 +1499,29 @@ mod window_tests {
         assert_eq!(names(Role::Dialog, cx), ["Review 1"]);
     }
 
+    /// Pressed where it shows in part, a card is brought into view whole, out from under the pointer as in a browser;
+    /// pressed there it opens, and stays there as its report closes.
+    #[test]
+    fn a_card_pressed_where_it_is_cut_off_is_brought_into_view() {
+        let mut app = app();
+        let cx = fresh(&mut app);
+        let (left, top) = card("Review 1", cx);
+        let edge = super::GUTTER as f32;
+        // Its left half under the lanes' names.
+        wheel(edge - 70. - left, 0., Modifiers::none(), cx);
+        assert_eq!(card("Review 1", cx), (edge - 70., top));
+        crate::flow_test::click(point(px(edge + 20.), px(top + 20.)), cx);
+        after(std::time::Duration::from_millis(600), cx);
+        let whole = (edge + 40., top);
+        assert_eq!(card("Review 1", cx), whole);
+        crate::flow_test::click(point(px(edge + 60.), px(top + 20.)), cx);
+        after(std::time::Duration::from_millis(600), cx);
+        assert_eq!(names(Role::Dialog, cx), ["Review 1"]);
+        keys("escape", cx);
+        after(std::time::Duration::from_millis(600), cx);
+        assert_eq!(card("Review 1", cx), whole);
+    }
+
     #[test]
     fn it_zooms_with_the_primary_key_and_the_wheel_pans_with_the_wheel_alone_and_says_the_zoom_it_is_at()
      {
