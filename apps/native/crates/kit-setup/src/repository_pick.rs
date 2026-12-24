@@ -20,7 +20,7 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::{Icon, IconName, device::device, mod_key},
     observe::Observe as _,
-    primitives::{Button, ButtonSize, Path, Pressable, after_frame, spoken_path},
+    primitives::{Button, ButtonSize, LineInput, Path, Pressable, after_frame, spoken_path},
     theme::colour,
 };
 use althar_words::{types::RepositoryPickText, words};
@@ -28,7 +28,7 @@ use gpui_kit::{
     App, ClickEvent, ElementId, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled, Subscription, Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
     px,
@@ -336,7 +336,7 @@ impl RenderOnce for RepositoryPick {
                                 .child(find_words.clone())
                                 .into_any_element()
                         } else {
-                            Input::new(&find).into_any_element()
+                            LineInput::new(&find).into_any_element()
                         }),
                 ),
         );

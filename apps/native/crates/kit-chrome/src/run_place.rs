@@ -26,8 +26,9 @@ use althar_kit::{
     foundations::{Icon, IconName},
     observe::Observe as _,
     primitives::{
-        Align, Button, ButtonSize, ButtonVariant, HoverCard, IconButton, IconButtonSize, Placement,
-        Popover, Problem, ProblemSize, Spinner, SpinnerSize, VisuallyHidden, branch_nameable,
+        Align, Button, ButtonSize, ButtonVariant, HoverCard, IconButton, IconButtonSize, LineInput,
+        Placement, Popover, Problem, ProblemSize, Spinner, SpinnerSize, VisuallyHidden,
+        branch_nameable,
     },
     theme::colour,
 };
@@ -36,7 +37,7 @@ use gpui_kit::{
     App, ElementId, Entity, Focusable as _, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled,
     Subscription, Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
     px,
@@ -886,7 +887,7 @@ impl RenderOnce for Places {
                             .text_size(px(13.))
                             .text_color(colour(theme.t_1))
                             .cursor_text()
-                            .child(div().flex_1().min_w(px(0.)).child(Input::new(&input)))
+                            .child(div().flex_1().min_w(px(0.)).child(LineInput::new(&input)))
                             .observe(),
                     )
                     .element(

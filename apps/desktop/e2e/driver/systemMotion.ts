@@ -33,6 +33,10 @@ def tell(name):
         get = getattr(core, centre)
         get.restype, get.argtypes = ctypes.c_void_p, []
         core.CFNotificationCenterPostNotification(get(), name, None, None, 1)
+def named(name):
+    make = core.CFStringCreateWithCString
+    make.restype, make.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+    return make(None, name.encode(), 0x08000100)
 def turn(less):
     said = subprocess.run(['defaults', 'write', 'com.apple.universalaccess', 'reduceMotion', '-bool', str(less).lower()], capture_output=True, text=True)
     tried = ['defaults: %d %s' % (said.returncode, said.stderr.strip())]
@@ -52,12 +56,28 @@ def turn(less):
             except ValueError: continue
             tell(word)
             tried.append(name)
+    # What AppKit itself listens for, by name: no library here gives it.
+    tell(named('AXInterfaceReduceMotionStatusDidChange'))
     print(', '.join(tried), file=sys.stderr)
 if len(sys.argv) > 2:
     turn(sys.argv[2] == '1')
 elif len(sys.argv) > 1:
     less = sys.argv[1] == '1'
-    asked()
+    # As an app has it: AppKit's own application, and the setting read before it is turned.
+    send(objc.objc_getClass(b'NSApplication'), b'sharedApplication')
+    was = asked()
+    # Each word every program is told meanwhile, for a failure to name.
+    told = []
+    HEARS = ctypes.CFUNCTYPE(None, *[ctypes.c_void_p] * 5)
+    def hears(centre, observer, name, of, more):
+        said = ctypes.create_string_buffer(300)
+        core.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        if core.CFStringGetCString(name, said, 300, 0x08000100): told.append(said.value.decode())
+    kept = HEARS(hears)
+    every = core.CFNotificationCenterGetDistributedCenter
+    every.restype, every.argtypes = ctypes.c_void_p, []
+    core.CFNotificationCenterAddObserver.argtypes = [ctypes.c_void_p, ctypes.c_void_p, HEARS, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long]
+    core.CFNotificationCenterAddObserver(every(), 1, kept, None, None, 4)
     subprocess.run([sys.executable, '-c', SOURCE, 'turn', sys.argv[1]])
     core.CFRunLoopRunInMode.argtypes, core.CFRunLoopRunInMode.restype = [ctypes.c_void_p, ctypes.c_double, ctypes.c_ubyte], ctypes.c_int32
     mode = ctypes.c_void_p.in_dll(core, 'kCFRunLoopDefaultMode')
@@ -65,6 +85,7 @@ elif len(sys.argv) > 1:
     while asked() != less and time.time() < until:
         core.CFRunLoopRunInMode(mode, 0.1, 0)
         time.sleep(0.05)
+    print('was %s, asked for %s, reads %s; told: %s' % (was, less, asked(), ', '.join(told)), file=sys.stderr)
     print('heard' if asked() == less else 'unheard')
 else:
     print(int(asked()))
@@ -105,6 +126,15 @@ const run = (turned?: boolean): string => {
 
 /** Whether the system asks for less motion, as any program reads it. */
 export const asksForLessMotion = () => run().trim() === '1'
+
+/** Puts the setting back as it was found, saying nothing where it can't: what a test failed by comes first. */
+export const leaveMotionAs = (less: boolean) => {
+  try {
+    run(less)
+  } catch (error) {
+    console.warn(`The computer's motion setting wasn't put back: ${String(error)}`)
+  }
+}
 
 /** Asks the system for less motion, or for motion again; fails where another program reads otherwise after. */
 export const askForLessMotion = (less: boolean) => {
