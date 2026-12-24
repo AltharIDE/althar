@@ -535,7 +535,13 @@ impl RenderOnce for PairPhone {
                                     _ => None,
                                 },
                                 |under, left| {
-                                    under.child(el(&STYLES, "left").tag("span").text(left))
+                                    let name = said.left(&left);
+                                    under.child(
+                                        el(&STYLES, "left")
+                                            .tag("span")
+                                            .attr("aria-label", name)
+                                            .text(left),
+                                    )
                                 },
                             )
                     });

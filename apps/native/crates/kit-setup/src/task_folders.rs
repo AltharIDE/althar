@@ -182,6 +182,7 @@ impl Default for TaskFoldersProps {
 
 type Wait = Rc<dyn Fn(FolderWait, &mut Window, &mut App)>;
 type Nothing = Rc<dyn Fn(&mut Window, &mut App)>;
+type KeptOn = Rc<dyn Fn(f64) -> String>;
 type Folder = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// When finished tasks' folders go, the choice at the row's end; under it this computer's disk as one bar, its legend
@@ -194,6 +195,7 @@ pub struct TaskFolders {
     on_clean_up: Option<Nothing>,
     on_remove: Option<Folder>,
     on_open: Option<Folder>,
+    kept_on: Option<KeptOn>,
 }
 
 impl TaskFolders {
@@ -205,6 +207,7 @@ impl TaskFolders {
             on_clean_up: None,
             on_remove: None,
             on_open: None,
+            kept_on: None,
         }
     }
 
@@ -222,6 +225,12 @@ impl TaskFolders {
     /// Removes one held folder, by its task's id.
     pub fn on_remove(mut self, on: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
         self.on_remove = Some(Rc::new(on));
+        self
+    }
+
+    /// What says where a removed folder's commits stay, by how many, where that isn't this computer.
+    pub fn kept_on(mut self, said: impl Fn(f64) -> String + 'static) -> Self {
+        self.kept_on = Some(Rc::new(said));
         self
     }
 
@@ -294,10 +303,10 @@ fn why_words(why: HeldWhy, t: &TaskFoldersText) -> &'static str {
     }
 }
 
-fn ask_words(why: HeldWhy, count: f64, t: &TaskFoldersText) -> String {
+fn ask_words(why: HeldWhy, count: f64, kept_on: Option<&KeptOn>, t: &TaskFoldersText) -> String {
     match why {
         HeldWhy::Uncommitted => t.ask.uncommitted(count),
-        HeldWhy::Unpushed => t.ask.unpushed(count),
+        HeldWhy::Unpushed => kept_on.map_or_else(|| t.ask.unpushed(count), |said| said(count)),
         HeldWhy::Opened => t.ask.opened(count),
         HeldWhy::Unreadable | HeldWhy::Running => t.ask.unreadable(count),
     }
@@ -379,6 +388,7 @@ impl RenderOnce for TaskFolders {
         let t = words().kit.setup.task_folders;
         let id = self.id;
         let p = self.props;
+        let kept_on = self.kept_on;
         let sub = |name: &str| ElementId::from((id.clone(), SharedString::from(name.to_string())));
         let asking: Entity<Option<SharedString>> =
             window.use_keyed_state((id.clone(), "asking"), cx, |_, _| None);
@@ -526,6 +536,7 @@ impl RenderOnce for TaskFolders {
                         asking_now.clone(),
                         self.on_remove.clone(),
                         self.on_open.clone(),
+                        kept_on.as_ref(),
                         &goes_sizes,
                         &held_sizes,
                         window,
@@ -648,6 +659,7 @@ fn folder_list(
     asking_now: Option<SharedString>,
     on_remove: Option<Folder>,
     on_open: Option<Folder>,
+    kept_on: Option<&KeptOn>,
     goes_sizes: &[Option<f64>],
     held_sizes: &[Option<f64>],
     window: &mut Window,
@@ -813,6 +825,7 @@ fn folder_list(
                                 .child(el(&STYLES, "askWords").tag("span").text(ask_words(
                                     one.why,
                                     one.count.unwrap_or(0.0),
+                                    kept_on,
                                     t,
                                 )))
                                 .element(
@@ -853,7 +866,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::harness::{after, app, named, open, painted};
+    use crate::harness::{after, app, click, named, of_role, open, painted, press};
     use crate::setting_parts::InSettingsPage;
 
     #[test]
@@ -939,5 +952,39 @@ mod tests {
         assert!(lit(cx));
         after(Duration::from_millis(200), cx);
         assert!(!lit(cx));
+    }
+
+    #[test]
+    fn says_where_a_removed_folders_commits_stay_where_that_isnt_this_computer() {
+        let mut app = app();
+        let props: TaskFoldersProps = serde_json::from_value(json!({
+            "wait": "smart",
+            "disk": { "total": 100, "used": 50 },
+            "held": [{
+                "id": "t1", "title": "Fix the login", "kind": "done", "when": "2d", "bytes": 10,
+                "why": "unpushed", "count": 2
+            }],
+        }))
+        .expect("props");
+        let cx = open(&mut app, move |_, _| {
+            let folders = TaskFolders::new("folders", props.clone())
+                .kept_on(|count| format!("Its {count} commits stay on runner-1."))
+                .on_wait(|_, _, _| {})
+                .on_remove(|_, _, _| {});
+            div().w(px(600.)).child(folders).into_any_element()
+        });
+        let legend = of_role(cx, Role::Button)
+            .into_iter()
+            .find(|one| {
+                one.node
+                    .label()
+                    .is_some_and(|name| name.contains("Held back"))
+            })
+            .expect("what is held back");
+        click(legend.bounds.center(), cx);
+        press("Remove", cx);
+        let said = painted(cx);
+        assert!(said.contains("Its 2 commits stay on runner-1."), "{said}");
+        assert!(!said.contains("this computer"), "{said}");
     }
 }

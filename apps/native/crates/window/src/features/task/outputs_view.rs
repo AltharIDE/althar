@@ -810,7 +810,11 @@ impl<'a> Face<'a> {
             diff_key: Some(mod_key("D").into()),
             folders: 6,
         };
-        let mut card = ChangeSet::new("change", props);
+        let mut card = ChangeSet::new("change", props).numbered(
+            first.short.clone(),
+            first.prefix.clone(),
+            |name, host| words().app.task.outputs.open_on_host(name, host),
+        );
         if let Some(note) = ship_note {
             card = card.note(SharedString::from(note));
         }
