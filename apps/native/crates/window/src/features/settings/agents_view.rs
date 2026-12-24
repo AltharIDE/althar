@@ -634,9 +634,8 @@ impl Agents<'_> {
                 item = item.class(&STYLES, "quieter");
             }
             if failed {
-                item = item.detail(Said::element(
-                    el(&STYLES, "failedLine").tag("span").text(t.failed),
-                ));
+                let line = el(&STYLES, "failedLine").tag("span").text(t.failed);
+                item = item.detail_saying(t.failed, Said::element(line));
             } else if let Some(line) = line {
                 item = item.detail(line);
             }
