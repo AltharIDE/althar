@@ -1101,6 +1101,17 @@ pub trait Opener: 'static {
     fn opening(self, opening: Opening) -> (AnyElement, bool);
 }
 
+/// An [`Opener`] that is pressed: it takes the focus, so the keyboard reaches it and what it opens, and gives it back as that
+/// goes. A menu, a popover and a disclosure are opened by one; a part drawn already, which can do none of it, only by what
+/// comes of pointing at it.
+pub trait Presses: Opener {}
+
+impl Presses for Button {}
+impl Presses for ActionButton {}
+impl Presses for IconButton {}
+impl Presses for LinkButton {}
+impl Presses for OpenWith {}
+
 impl Opener for Button {
     fn opening(self, opening: Opening) -> (AnyElement, bool) {
         let mut button = self.track_focus(&opening.focus);

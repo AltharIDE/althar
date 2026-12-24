@@ -204,6 +204,8 @@ impl Styled for ChromeButton {
 
 /// Inside a tooltip, the button takes the tooltip's focus handle and is described by its words while it shows; the
 /// mark, where there is one, describes it in their place, as the button's own `aria-describedby` wins over Radix's.
+impl althar_kit::primitives::Presses for ChromeButton {}
+
 impl Opener for ChromeButton {
     fn opening(mut self, opening: Opening) -> (AnyElement, bool) {
         // Opened by a menu and then by its own tooltip, as Radix composes two triggers on one button: what the first

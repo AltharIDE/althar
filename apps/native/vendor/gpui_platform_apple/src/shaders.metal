@@ -567,6 +567,9 @@ fragment float4 underline_fragment(UnderlineFragmentInput input [[stage_in]],
                                    [[buffer(UnderlineInputIndex_Underlines)]]) {
   const float WAVE_FREQUENCY = 2.0;
   const float WAVE_HEIGHT_RATIO = 0.8;
+  // A wrong word's mark, as Chromium's.
+  const float MARK_LENGTH = 6.0;
+  const float MARK_HEIGHT_RATIO = 1.35;
 
   if ((input.underline_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
     return input.color;
@@ -583,11 +586,17 @@ fragment float4 underline_fragment(UnderlineFragmentInput input [[stage_in]],
 
   float2 st = ((input.position.xy - origin) / underline.bounds.size.height) -
               float2(0., 0.5);
-  float frequency = (M_PI_F * WAVE_FREQUENCY * underline.thickness) / underline.bounds.size.height;
-  float amplitude = (underline.thickness * WAVE_HEIGHT_RATIO) / underline.bounds.size.height;
+  bool marks = underline.mark != 0u;
+  float frequency = marks
+      ? (2. * M_PI_F * underline.bounds.size.height) / (MARK_LENGTH * underline.thickness)
+      : (M_PI_F * WAVE_FREQUENCY * underline.thickness) / underline.bounds.size.height;
+  float height_ratio = marks ? MARK_HEIGHT_RATIO : WAVE_HEIGHT_RATIO;
+  float amplitude = (underline.thickness * height_ratio) / underline.bounds.size.height;
+  // A mark starts at the top of its wave.
+  float turned = st.x * frequency - (marks ? M_PI_F / 2. : 0.);
 
-  float sine = sin(st.x * frequency) * amplitude;
-  float dSine = cos(st.x * frequency) * amplitude * frequency;
+  float sine = sin(turned) * amplitude;
+  float dSine = cos(turned) * amplitude * frequency;
   float distance = (st.y - sine) / sqrt(1. + dSine * dSine);
   float distance_in_pixels = distance * underline.bounds.size.height;
   float distance_from_top_border = distance_in_pixels - half_thickness;
