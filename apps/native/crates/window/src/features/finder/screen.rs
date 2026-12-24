@@ -3,6 +3,7 @@
 //! window's to do.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use althar_client::{HERE, Workspace};
 use althar_kit::foundations::mod_key;
@@ -14,11 +15,12 @@ use gpui_kit::{
 };
 
 use super::entries::{Borrowed, settings_sections};
-use super::finder::{FinderFrom, FinderModel, FinderOpen, Opens};
+use super::finder::{FinderFrom, FinderModel, FinderOpen, Opens, Shown};
 use super::reveal_search::reveal_search;
 use super::view::{FinderIntent, FinderShown, On, finder};
 use super::worker::Ranker;
 use crate::host::Hosted;
+use crate::model::Scope;
 use crate::navigation::{At, Place};
 use crate::shared::code::code_host::{OpenCodeAt, open_code_in};
 use crate::shared::code::open_in::{EditorKept, EditorList};
@@ -29,8 +31,12 @@ use crate::shared::dictation::{Dictations, dictation};
 use crate::shared::tasks::by_thread::project_of_thread;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::state::Saved;
-use crate::views::live::{Live, scope};
+use crate::views::live::{Live, once_drawn};
 use crate::views::{Bar, Goes, Going};
+
+/// How long a read goes on before it is said: one that is answered sooner would say it for a frame, the rows under it
+/// pushed down and back.
+const SAID_AFTER: Duration = Duration::from_millis(150);
 
 pub struct FinderOverlay {
     workspace: Rc<Workspace>,
@@ -42,6 +48,11 @@ pub struct FinderOverlay {
     dictations: Dictations,
     /// What had the focus as it opened, while it is open: it goes back there as it closes.
     opener: Option<Option<WeakFocusHandle>>,
+    /// What the box was last drawn from: it is drawn again only as that changes.
+    shown: Rc<Shown>,
+    /// Waiting to say that it reads, and whether it has waited.
+    reading: Option<Task<()>>,
+    read_long: bool,
     _telling: Task<()>,
     _observing: Subscription,
 }
@@ -70,7 +81,19 @@ impl FinderOverlay {
             OpenedFor::Placing(at) => (at, true),
         };
         let workspace = live.read(cx).workspace().clone();
-        let (scope, telling) = scope(&workspace, cx);
+        // Told that something changed, it works out what it shows, and is drawn where that isn't what it showed.
+        let (telling, told) = once_drawn();
+        let scope = Scope::new(workspace.runtime().clone(), telling);
+        let telling = cx.spawn(async move |this, cx| {
+            while told.next().await {
+                if this
+                    .update(cx, |this: &mut FinderOverlay, cx| this.again(cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
         let open = FinderOpen {
             from: from(at, &live, cx),
             placing,
@@ -88,17 +111,19 @@ impl FinderOverlay {
             drafts: Drafts::of(&saved, &scope),
         };
         let dictations = Dictations::of(&saved, &scope);
-        // Enter pressed before what was typed is found opens it once it is, with no key to follow.
-        cx.observe_self(|this, cx| this.go(cx)).detach();
+        // What is typed and found is its own view's to draw: what is behind it isn't drawn again for a letter.
+        let model = FinderModel::new(workspace.clone(), &saved, open, &scope.clone().apart());
         FinderOverlay {
+            shown: Rc::new(model.shown()),
+            reading: None,
+            read_long: false,
             editors: EditorList::new(
                 workspace.clone(),
                 editors_elsewhere(&workspace.id, cx),
                 Rc::new(EditorKept(PreferencesModel::new(preferences, &scope))),
                 &scope,
             ),
-            // What is typed and found is its own view's to draw: what is behind it isn't drawn again for a letter.
-            model: FinderModel::new(workspace.clone(), &saved, open, &scope.clone().apart()),
+            model,
             workspace,
             goes,
             host,
@@ -107,8 +132,7 @@ impl FinderOverlay {
             _telling: telling,
             _observing: cx.observe(&live, |this: &mut FinderOverlay, _, cx| {
                 if !this.model.closed() {
-                    this.model.refresh();
-                    cx.notify();
+                    this.again(cx);
                 }
             }),
         }
@@ -118,6 +142,33 @@ impl FinderOverlay {
         self.model.closed()
     }
 
+    /// Works out what it shows now, and has it drawn where that isn't what it was drawn from. Enter pressed before what was
+    /// typed is found opens it once it is, with no key to follow.
+    fn again(&mut self, cx: &mut Context<FinderOverlay>) {
+        let mut shown = self.model.shown();
+        self.go(cx);
+        match &shown.status {
+            Some(status) if !status.retry && !self.read_long => {
+                shown.status = None;
+                if self.reading.is_none() {
+                    self.reading = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(SAID_AFTER).await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.read_long = true;
+                            this.again(cx);
+                        });
+                    }));
+                }
+            }
+            Some(_) => {}
+            None => (self.reading, self.read_long) = (None, false),
+        }
+        if *self.shown != shown {
+            self.shown = Rc::new(shown);
+            cx.notify();
+        }
+    }
+
     /// Opens it again, over where the person is now (`at`), or closes it where it is open: ⌘K pressed.
     pub fn toggle(&mut self, at: &Place, live: &Entity<Live>, cx: &mut Context<FinderOverlay>) {
         if self.model.closed() {
@@ -125,7 +176,7 @@ impl FinderOverlay {
         } else {
             self.model.close();
         }
-        cx.notify();
+        self.again(cx);
     }
 
     /// Keeps what had the focus as it opens, and gives it back as it closes: where that still shows, and nothing it opened
@@ -218,7 +269,7 @@ impl FinderOverlay {
             if !opened.await {
                 let _ = this.update(cx, |this, cx| {
                     this.model.fail(words().app.projects.finder_view.not_opened);
-                    cx.notify();
+                    this.again(cx);
                 });
             }
         })
@@ -247,8 +298,7 @@ impl FinderOverlay {
             FinderIntent::RetryNotice => model.retry_notice(),
             FinderIntent::DismissNotice => model.dismiss_notice(),
         }
-        self.go(cx);
-        cx.notify();
+        self.again(cx);
     }
 }
 
@@ -259,12 +309,7 @@ impl Render for FinderOverlay {
         let on: On = Rc::new(move |intent: FinderIntent, _: &mut Window, cx: &mut App| {
             let _ = me.update(cx, |this, cx| this.asked(intent, cx));
         });
-        finder(
-            &FinderShown {
-                shown: &self.model.shown(),
-            },
-            on,
-        )
+        finder(&FinderShown { shown: &self.shown }, on)
     }
 }
 

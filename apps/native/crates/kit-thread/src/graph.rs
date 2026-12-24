@@ -450,7 +450,8 @@ impl IntoEl for GraphChanged {
 
         let (controlled, on) = (self.open, self.on_open_change);
         let default_open = self.default_open;
-        el(&STYLES, if undone { "changed undone" } else { "changed" })
+        El::new()
+            .maybe_class(&STYLES, if undone { "changed undone" } else { "changed" })
             .attr("data-rhythm", Rhythm::Change.name())
             .child(row)
             .element(Fold::new().child(body))

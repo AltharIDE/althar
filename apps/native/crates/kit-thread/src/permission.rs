@@ -832,7 +832,7 @@ fn framed(id: &ElementId, phase: Option<Phase>, card: AskCard) -> AnyElement {
         .style("border-radius", "var(--r-lg)")
         .finish(|frame| frame.part("card").into_any_element());
     if let Some(phase) = phase {
-        frame = frame.class(&STYLES, phase.class());
+        frame = frame.maybe_class(&STYLES, phase.class());
     }
     frame.element(card).into_any_element()
 }

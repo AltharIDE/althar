@@ -4,14 +4,9 @@
 //! over the card ([`RunConsole`]): the command at its head, read for a person, and its output under it, following the
 //! end until the person scrolls up. It stays in the thread once the run is over.
 //!
-//! Where it stands in for parts the thread hasn't yet: what it printed is drawn here from `thread/Terminal`'s module,
-//! the lines a flush terminal shows and no more (no command line, nothing held back before the tail), and the way back
-//! down from `thread/Furniture`'s `.jump`; both give way to `Terminal` and `JumpToLatest` once those are ported. Where
-//! GPUI differs: a rolling tail that replaces its rows without growing isn't kept at the reader's line
-//! (`useTailPosition` measures the rows the DOM drew); it follows the end while the reader is there, and stays put
-//! otherwise. A name's and a line's `title` have no counterpart.
+//! Where GPUI differs: a rolling tail that replaces its rows without growing isn't kept at the reader's line
+//! (`useTailPosition` measures the rows the DOM drew), but where its oldest lines went from its top.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use althar_kit::{
@@ -25,22 +20,24 @@ use althar_kit::{
     primitives::{
         Align, Button, ButtonSize, ButtonVariant, CopyButton, CopyText, IconButton, IconButtonSize,
         InitialFocus, LinkButton, LiveDot, Path, Placement, Popover, PopoverRoom, Pressable,
-        Skeleton, Spinner, SpinnerSize, Width, provided,
+        Spinner, SpinnerSize, provided,
     },
 };
 use althar_words::{types::RunCardText, words};
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
-    Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas,
-    div, point, prelude::FluentBuilder as _, px,
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Window, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
+use crate::{
+    furniture::JumpToLatest,
+    part::IntoEl as _,
+    terminal::{Terminal, Tops},
+};
+
 static STYLES: Module = Module::new("thread/RunCard/RunCard.module.css");
-/// `thread/Terminal`'s, for what it printed, until Terminal is ported.
-static TERMINAL: Module = Module::new("thread/Terminal/Terminal.module.css");
-/// `thread/Furniture`'s, for the way back down, until JumpToLatest is ported.
-static FURNITURE: Module = Module::new("thread/Furniture/Furniture.module.css");
 
 /// What it printed, for its console: read while the console is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -111,88 +108,6 @@ fn printed(text: Option<&str>, running: bool) -> (Vec<String>, String) {
         lines.push(writing.clone());
     }
     (lines, writing)
-}
-
-fn is_word(ch: char) -> bool {
-    ch.is_ascii_alphanumeric() || ch == '_'
-}
-
-/// Which lines read as errors (`isTerminalError`): one whose text starts with a cross (test runners indent their
-/// results), or that has the word error in any case, but not "errors" or "0 errors".
-fn is_terminal_error(line: &str) -> bool {
-    if line.trim_start().starts_with('✗') {
-        return true;
-    }
-    let lower = line.to_ascii_lowercase();
-    lower.match_indices("error").any(|(at, word)| {
-        let before = lower[..at].chars().next_back();
-        let after = lower[at + word.len()..].chars().next();
-        !before.is_some_and(is_word) && !after.is_some_and(is_word)
-    })
-}
-
-/// A line without its terminal escape codes (`plainTerminalLine`): colour and cursor codes (ESC [ … final), and a
-/// title or link code (ESC ] … BEL or ESC \), which runs to its end without crossing another escape.
-fn plain_terminal_line(line: &str) -> String {
-    const ESC: char = '\u{1b}';
-    let chars: Vec<char> = line.chars().collect();
-    let mut out = String::with_capacity(line.len());
-    let mut at = 0;
-    while at < chars.len() {
-        if chars[at] == ESC && chars.get(at + 1) == Some(&'[') {
-            let mut end = at + 2;
-            while chars.get(end).is_some_and(|ch| ('0'..='?').contains(ch)) {
-                end += 1;
-            }
-            while chars.get(end).is_some_and(|ch| (' '..='/').contains(ch)) {
-                end += 1;
-            }
-            if chars.get(end).is_some_and(|ch| ('@'..='~').contains(ch)) {
-                at = end + 1;
-                continue;
-            }
-        } else if chars[at] == ESC && chars.get(at + 1) == Some(&']') {
-            let mut end = at + 2;
-            while chars
-                .get(end)
-                .is_some_and(|ch| *ch != '\u{7}' && *ch != ESC)
-            {
-                end += 1;
-            }
-            if chars.get(end) == Some(&'\u{7}') {
-                at = end + 1;
-                continue;
-            }
-            if chars.get(end) == Some(&ESC) && chars.get(end + 1) == Some(&'\\') {
-                at = end + 2;
-                continue;
-            }
-        }
-        out.push(chars[at]);
-        at += 1;
-    }
-    out
-}
-
-fn indent_of(line: &str) -> usize {
-    line.chars()
-        .take_while(|ch| *ch == ' ' || *ch == '\t')
-        .count()
-}
-
-/// Lines as a reading column shows them (`tidyTerminalLines`, with no command to read): the indent they all share
-/// taken off.
-fn tidy_terminal_lines(lines: &[String]) -> Vec<String> {
-    let shared = lines
-        .iter()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| indent_of(line))
-        .min()
-        .unwrap_or(0);
-    lines
-        .iter()
-        .map(|line| line.chars().skip(shared.min(indent_of(line))).collect())
-        .collect()
 }
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -575,7 +490,7 @@ fn read(id: &ElementId, command: &str) -> El {
 struct Rows {
     lines: Vec<String>,
     /// Where each was laid, from the window's top.
-    tops: Rc<RefCell<Vec<Pixels>>>,
+    tops: Tops,
 }
 
 impl Rows {
@@ -602,16 +517,6 @@ fn gone_from(before: &[String], now: &[String]) -> Option<usize> {
     (0..before.len()).find(|gone| now.starts_with(&before[*gone..]))
 }
 
-/// A line of what it printed, ended.
-fn line(class: Option<&'static str>, text: &str) -> El {
-    let line = el(&TERMINAL, "line").tag("span");
-    match class {
-        Some(class) => line.class(&TERMINAL, class),
-        None => line,
-    }
-    .text(format!("{text}\n"))
-}
-
 impl RenderOnce for RunConsole {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let RunConsole {
@@ -632,96 +537,30 @@ impl RenderOnce for RunConsole {
 
         let (lines, writing) = printed(output.text.as_deref(), running);
         let reading = output.text.is_none() && output.error.is_none();
-        let live = running && !reading;
-        // The line being written takes the same indent off as those before it, so it doesn't step out of line.
-        let mut plain: Vec<String> = lines.iter().map(|line| plain_terminal_line(line)).collect();
-        if live {
-            plain.push(plain_terminal_line(&writing));
-        }
-        let mut plain = tidy_terminal_lines(&plain);
-        let writing = live.then(|| plain.pop().unwrap_or_default());
-        let terminal = words().kit.thread.terminal;
-
         let rows = window.use_keyed_state(child("rows"), cx, |_, _| Rows::default());
-        rows.update(cx, |rows, _| rows.now(&plain, &scroll, stick.at_bottom));
-        let tops = rows.read(cx).tops.clone();
-
-        let mut out = el(&TERMINAL, "out").tag("pre");
-        for (at, each) in plain.iter().enumerate() {
-            let tops = tops.clone();
-            // Where it is laid, for when lines over it go.
-            let place = canvas(
-                move |bounds, _, _| {
-                    if let Some(top) = tops.borrow_mut().get_mut(at) {
-                        *top = bounds.top();
-                    }
-                },
-                |_, _, _, _| {},
-            );
-            out = out.child(
-                line(is_terminal_error(each).then_some("err"), each)
-                    .on(div().id(child(&format!("line-{at}"))))
-                    .finish(|line| line.child(place.absolute().inset_0()).into_any_element()),
-            );
+        rows.update(cx, |rows, _| rows.now(&lines, &scroll, stick.at_bottom));
+        let mut terminal = Terminal::new(child("printed"), lines)
+            .flush(true)
+            .loading(reading)
+            .tops(rows.read(cx).tops.clone());
+        if running && !reading {
+            terminal = terminal.live(writing);
         }
-        if let Some(writing) = writing {
-            out = out.child(
-                el(&TERMINAL, "line live")
-                    .tag("span")
-                    .text(writing)
-                    .child(el(&TERMINAL, "cursor").tag("i").attr("aria-hidden", "true")),
-            );
+        if let Some(error) = output.error {
+            terminal = terminal.error(error);
         }
-        if reading {
-            out = out.child(
-                [("first", 0.62), ("second", 0.44), ("third", 0.51)]
-                    .into_iter()
-                    .fold(
-                        el(&TERMINAL, "reading").tag("span"),
-                        |reading, (name, share)| {
-                            reading.element(Skeleton::new(child(name)).width(Width::Share(share)))
-                        },
-                    ),
-            );
+        if let Some(code) = exit {
+            terminal = terminal.exit(code);
         }
-        if let Some(error) = &output.error {
-            out = out.child(line(Some("said"), error));
-        }
-        if plain.is_empty() && !live && !reading && output.error.is_none() {
-            out = out.child(line(Some("said"), terminal.empty));
-        }
-        if let Some(code) = exit.filter(|code| *code != 0.) {
-            out = out.child(line(Some("exit"), &terminal.exit(code)));
-        }
+        let terminal = terminal.into_el(window, cx);
 
         let jump = (!stick.at_bottom).then(|| {
             let to_bottom = stick.clone();
-            let latest: SharedString = words().kit.thread.jump_to_latest.latest.into();
-            let (root, pointer) = Pressable {
-                on_click: Some(Rc::new(move |_, window, cx| {
-                    to_bottom.to_bottom(window, cx)
-                })),
-                ..Pressable::new(
-                    child("latest"),
-                    latest.clone(),
-                    forced::take(Kind::new("button")),
-                )
-            }
-            .build(window, cx);
-            el(&FURNITURE, "jump")
-                .class(&STYLES, "latest")
-                .tag("button")
-                .attr("type", "button")
-                .id(child("latest"))
-                .pointer(pointer)
-                .on(root)
-                .finish(|button| button.observe().into_any_element())
-                .text(latest)
-                .child(
-                    El::new()
-                        .tag("svg")
-                        .styling(Icon::new(IconName::Down).size(11.)),
-                )
+            JumpToLatest::new(child("latest"), move |window, cx| {
+                to_bottom.to_bottom(window, cx)
+            })
+            .into_el(window, cx)
+            .class(&STYLES, "latest")
         });
 
         // The room Radix says its panel has, which the console's height reads: the window's until the panel is placed.
@@ -759,11 +598,7 @@ impl RenderOnce for RunConsole {
                                 .id(child("scroller"))
                                 .overflow_y_scroll()
                                 .track_scroll(&scroll))
-                            .child(
-                                el(&TERMINAL, "term flush")
-                                    .when(reading || live, |term| term.attr("aria-busy", "true"))
-                                    .child(out),
-                            ),
+                            .child(terminal),
                     )
                     .when_some(jump, |printed, jump| printed.child(jump)),
             )
@@ -831,38 +666,6 @@ mod tests {
         assert_eq!(printed(Some("one\ntwo"), false).0, ["one", "two"]);
         assert_eq!(printed(Some("one\n"), false).0, ["one"]);
         assert!(printed(None, false).0.is_empty());
-    }
-
-    #[test]
-    fn reads_errors_by_a_cross_or_the_word() {
-        assert!(is_terminal_error("  ✗ renders the card"));
-        assert!(is_terminal_error("Error: Port 5173 is already in use"));
-        assert!(is_terminal_error("error when starting dev server:"));
-        assert!(is_terminal_error("TS2322 [ERROR] no"));
-        assert!(!is_terminal_error("0 errors"));
-        assert!(!is_terminal_error(
-            "    at Server.onError (file:///a.js:1:1)"
-        ));
-        assert!(!is_terminal_error("9:41:07 AM [vite] hmr update"));
-    }
-
-    #[test]
-    fn takes_escape_codes_off_a_line() {
-        assert_eq!(plain_terminal_line("\u{1b}[32m✓\u{1b}[0m built"), "✓ built");
-        assert_eq!(
-            plain_terminal_line("\u{1b}]8;;http://a\u{7}link\u{1b}]8;;\u{1b}\\"),
-            "link"
-        );
-        assert_eq!(plain_terminal_line("\u{1b}]0;title"), "\u{1b}]0;title");
-        assert_eq!(plain_terminal_line("plain"), "plain");
-    }
-
-    #[test]
-    fn takes_off_the_indent_every_line_shares() {
-        let lines = ["  a".to_owned(), String::new(), "    b".to_owned()];
-        assert_eq!(tidy_terminal_lines(&lines), ["a", "", "  b"]);
-        let flush = ["a".to_owned(), "  b".to_owned()];
-        assert_eq!(tidy_terminal_lines(&flush), ["a", "  b"]);
     }
 
     #[test]

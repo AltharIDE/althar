@@ -226,12 +226,8 @@ impl EdgeModel {
     }
 
     /// The models by their names, for who asks.
-    pub fn names(&self) -> ModelNames {
-        let (known, status) = (self.models.known(), self.status.data());
-        ModelNames::new(
-            known.as_ref().map(|known| known.as_slice()),
-            status.as_ref().map(|status| status.agents.as_slice()),
-        )
+    pub fn names(&self) -> Rc<ModelNames> {
+        ModelNames::read(self.models.known(), self.status.data())
     }
 
     /// An agent by its name, as the workspace's status lists it; its id before that is read.
