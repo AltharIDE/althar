@@ -8708,7 +8708,7 @@ mod tests {
     /// The engine follows the focus into what it didn't make. A part that stands for a control a foreign element
     /// draws (`tag("input")`) has `:focus` and `:focus-visible` while that element has the focus, so Question's
     /// `.option:has(.input:focus-visible)` rings its option; a foreign element itself is asked them from around it,
-    /// as TaskLaunch's `.pickable:has(:focus-visible)` asks, and shows the focus the keyboard gave; and
+    /// as TaskLaunch's `.pickable:has(:focus-visible)` asks, and shows the focus the keyboard gave, or any before a press; and
     /// `:focus-within` holds of a part that doesn't say it, as WindowButtons' lights take their colours.
     #[cfg(feature = "test-support")]
     #[test]
@@ -8789,7 +8789,11 @@ mod tests {
         // A control that takes text shows its focus however it came.
         focus(0, cx);
         assert_eq!(drawn(cx), (rest + 1, unlit));
-        // Another shows the focus the keyboard gave it.
+        // Another shows it while nothing was pressed yet, as in a page just opened, and once a pointer was, the focus the
+        // keyboard gave it.
+        focus(1, cx);
+        assert_eq!(drawn(cx), (rest + 1, unlit));
+        crate::primitives::harness::click(gpui_kit::point(px(300.), px(300.)), cx);
         focus(1, cx);
         assert_eq!(drawn(cx), (rest, unlit));
         crate::primitives::harness::keys("a", cx);

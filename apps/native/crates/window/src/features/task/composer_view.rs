@@ -687,14 +687,9 @@ impl ComposerPane {
                     .into_any_element(),
             );
         }
+        // The words, and what they offer after them, in their line.
         let row = |words: String, way: LinkButton| {
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_1()
-                .child(SharedString::from(words))
-                .child(way)
-                .into_any_element()
+            (El::new().text(format!("{words} ")).inline(way)).into_any_element()
         };
         // A conflict that is the person's, or one Althar couldn't look for: why, and what asks again.
         let conflict = if let Some(back) = &task.handed_back {

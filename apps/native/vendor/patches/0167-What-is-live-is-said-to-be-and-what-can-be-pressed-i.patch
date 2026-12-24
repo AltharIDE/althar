@@ -1,17 +1,18 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Thu, 24 Dec 2026 05:56:47 +0000
+Date: Thu, 24 Dec 2026 07:34:43 +0000
 Subject: [PATCH] What is live is said to be, and what can be pressed is out of
  reach behind a dialog
 
 A status and an alert are live by their role, as ARIA has it; AccessKit takes what is live from what the node says, so
 nothing of them was read out unless whoever drew them said so. Behind a modal dialog what is live still speaks, and what
 holds it was kept with it: a Copy button, for the region in it that says it copied, could still be reached and pressed.
-What is live in what can be pressed is read alone.
+What is live in what can be pressed is read alone. What had the focus in the dialog gone, the focus is said to be on the
+dialog, not on the window.
 ---
  gpui/src/element.rs     |  3 ++
- gpui/src/window/a11y.rs | 73 ++++++++++++++++++++++++++++++++++++-----
- 2 files changed, 67 insertions(+), 9 deletions(-)
+ gpui/src/window/a11y.rs | 83 +++++++++++++++++++++++++++++++++++------
+ 2 files changed, 75 insertions(+), 11 deletions(-)
 
 diff --git a/gpui/src/element.rs b/gpui/src/element.rs
 index be9d45b..9a6adbe 100644
@@ -28,7 +29,7 @@ index be9d45b..9a6adbe 100644
                              let shown = window.paint_scale().map_bounds(bounds);
                              pushed_a11y_node = window.a11y.push(node_id, node, shown);
 diff --git a/gpui/src/window/a11y.rs b/gpui/src/window/a11y.rs
-index a77b385..d2d21e2 100644
+index a77b385..82684ef 100644
 --- a/gpui/src/window/a11y.rs
 +++ b/gpui/src/window/a11y.rs
 @@ -930,7 +930,10 @@ impl A11yNodeBuilder {
@@ -43,7 +44,23 @@ index a77b385..d2d21e2 100644
                  .collect::<Vec<_>>();
              if let Some(node) = all.get_mut(&around) {
                  node.set_children(left);
-@@ -1195,29 +1198,42 @@ fn is_a_field(role: accesskit::Role) -> bool {
+@@ -1077,9 +1080,13 @@ impl A11yNodeBuilder {
+         if !self.modals.is_empty() {
+             self.seen_ids = nodes.iter().map(|(id, _)| *id).collect();
+         }
+-        // Left behind what the dialog covers, focus is on the dialog.
++        // Left behind what the dialog covers, or gone with what had it in the dialog, focus is on the dialog.
+         let focus = match self.modals.last() {
+-            Some(modal) if !nodes.iter().any(|(id, _)| *id == focus) => *modal,
++            Some(modal)
++                if focus == ROOT_NODE_ID || !nodes.iter().any(|(id, _)| *id == focus) =>
++            {
++                *modal
++            }
+             _ => focus,
+         };
+         let update = TreeUpdate {
+@@ -1195,29 +1202,42 @@ fn is_a_field(role: accesskit::Role) -> bool {
      )
  }
  
@@ -94,7 +111,7 @@ index a77b385..d2d21e2 100644
      use crate::FocusId;
      use accesskit::{NodeId, Role};
      use std::sync::{Arc, atomic::AtomicBool};
-@@ -1482,4 +1498,43 @@ mod tests {
+@@ -1482,4 +1502,45 @@ mod tests {
          let update = a11y.end_frame(Default::default());
          assert_eq!(update.focus, a);
      }
@@ -129,6 +146,8 @@ index a77b385..d2d21e2 100644
 +        assert_eq!(held(ROOT_NODE_ID), Some(vec![article, dialog]));
 +        assert_eq!(held(article), Some(vec![copied]));
 +        assert_eq!((held(words), held(copy)), (None, None));
++        // Nothing in it has the focus: it is on the dialog, not on the window.
++        assert_eq!(update.focus, dialog);
 +    }
 +
 +    #[test]

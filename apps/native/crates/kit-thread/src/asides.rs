@@ -615,6 +615,8 @@ struct Heading {
     placed: Option<Placed>,
 }
 
+impl althar_kit::primitives::Presses for Heading {}
+
 impl althar_kit::primitives::Opener for Heading {
     fn opening(self, opening: althar_kit::primitives::Opening) -> (AnyElement, bool) {
         (

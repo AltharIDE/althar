@@ -98,7 +98,8 @@ type Select = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct NavFocuses(Rc<RefCell<HashMap<SharedString, FocusHandle>>>);
 
 impl NavFocuses {
-    pub(crate) fn of(&self, section: &SharedString, cx: &App) -> FocusHandle {
+    /// The focus of what opens `section`, the same from page to page.
+    pub fn of(&self, section: &SharedString, cx: &App) -> FocusHandle {
         let mut kept = self.0.borrow_mut();
         kept.entry(section.clone())
             .or_insert_with(|| cx.focus_handle())

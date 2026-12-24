@@ -731,6 +731,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    are live by their role, as ARIA has it, where AccessKit reads out only what a node says is live. Behind a modal
    dialog what is live still speaks (patch 109), and what holds it was kept with it: a Copy button, for the region in it
    that says it copied, could still be reached and pressed. What is live in what can be pressed is read alone.
+   What had the focus in the dialog gone, the focus is said to be on the dialog, not on the window.
+168. **What has the focus in a window nothing was pressed in shows it** (`gpui`). What takes the focus by itself as a window
+   opens, as the button a question starts on, matches `:focus-visible` in a page until a pointer is pressed in it.
 
 ### What the patches don't do yet
 

@@ -68,6 +68,17 @@ pub fn words_of(node: &Node) -> String {
     }
 }
 
+/// A node's words where its HTML is drawn as what it says, as in a repository's own file: a tag is none of them.
+fn words_drawn(node: &Node) -> String {
+    match node {
+        Node::Html(_) => String::new(),
+        node => (node.children()).map_or_else(
+            || words_of(node),
+            |children| children.iter().map(words_drawn).collect(),
+        ),
+    }
+}
+
 /// A block as drawn: an element of the tree, or a component.
 pub enum Drawn {
     El(Box<El>),
@@ -386,6 +397,14 @@ impl Drawing<'_> {
         )
     }
 
+    /// A node's words, as they are drawn here.
+    fn named_by(&self, node: &Node) -> String {
+        match self.file.is_some() {
+            true => words_drawn(node),
+            false => words_of(node),
+        }
+    }
+
     /// A heading of so many `#`, named by its words, to put them in.
     pub(super) fn heading(&mut self, depth: u8, words: &str) -> El {
         let level = (self.base + depth).saturating_sub(1).clamp(1, 6);
@@ -424,7 +443,7 @@ impl Drawing<'_> {
     pub fn block(&mut self, node: &Node) -> Drawn {
         Drawn::El(Box::new(match node {
             Node::Heading(heading) => {
-                let el = self.heading(heading.depth, &words_of(node));
+                let el = self.heading(heading.depth, &self.named_by(node));
                 self.inline(el, &heading.children)
             }
             Node::Paragraph(paragraph) => {
@@ -580,7 +599,7 @@ impl Drawing<'_> {
                 let anchors = self.anchors.clone();
                 // the ids a cell's parts take, apart from the rest
                 self.made += 1000;
-                Cell::drawn(words_of(cell), move |el| {
+                Cell::drawn(self.named_by(cell), move |el| {
                     Drawing {
                         id: &id,
                         source: "",
@@ -660,7 +679,11 @@ impl Drawing<'_> {
                 },
                 Node::Break(_) => parent.child(El::new().tag("br")),
                 Node::Link(link) => {
-                    let words: String = link.children.iter().map(words_of).collect();
+                    let words: String = link
+                        .children
+                        .iter()
+                        .map(|child| self.named_by(child))
+                        .collect();
                     let title = link.title.as_deref();
                     let fill =
                         |drawing: &mut Self, link_: El| drawing.inline(link_, &link.children);
@@ -861,6 +884,13 @@ pub(super) fn ruled(rule: El) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In a repository's file a tag is drawn as what it says, so it is no word of the heading it is in.
+    #[test]
+    fn a_tag_drawn_is_no_word_of_what_holds_it() {
+        let blocks = blocks_of("##### Workers <sup><kbd>early access</kbd></sup> `now`");
+        assert_eq!(words_drawn(&blocks[0]), "Workers early access now");
+    }
 
     #[test]
     fn reads_blocks_without_their_definitions() {
