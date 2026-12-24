@@ -224,7 +224,7 @@ fn connected_item(
             .detail_saying(
                 t.signed_out(&one.account),
                 althar_kit_setup::Said::element(
-                    ControlLine::new(Some(ControlTone::Yours)).child(t.signed_out(&one.account)),
+                    ControlLine::new(Some(ControlTone::Yours)).words(t.signed_out(&one.account)),
                 ),
             )
             .control(
