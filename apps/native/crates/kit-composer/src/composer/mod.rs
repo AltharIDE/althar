@@ -1174,10 +1174,7 @@ impl RenderOnce for Composer {
             .when_some(picked_words, |field, words| field.child(words))
             .child(textarea)
             // As tall as its words from the frame they are typed in, as the web's script holds it.
-            .finish(|field| {
-                use althar_kit::observe::Observe as _;
-                field.sized_part("field").into_any_element()
-            });
+            .finish(|field| field.sized_part("field").into_any_element());
 
         // The send button, the stop, or the key that takes a suggestion or focuses the composer.
         let action: Option<AnyElement> = if finishing {
