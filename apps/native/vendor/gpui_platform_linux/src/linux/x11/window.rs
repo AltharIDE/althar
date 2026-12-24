@@ -1158,6 +1158,7 @@ impl X11WindowStatePtr {
         state.fullscreen = false;
         state.maximized_vertical = false;
         state.maximized_horizontal = false;
+        let was_hidden = state.hidden;
         state.hidden = false;
 
         for atom in atoms {
@@ -1172,6 +1173,13 @@ impl X11WindowStatePtr {
             } else if atom == state.atoms._NET_WM_STATE_HIDDEN {
                 state.hidden = true;
             }
+        }
+
+        if state.hidden
+            && !was_hidden
+            && let Some(renderer) = state.renderer.as_mut()
+        {
+            renderer.let_go_of_frame();
         }
 
         // The urgency hint has no withdrawal signal of its own; ICCCM leaves that to

@@ -237,11 +237,24 @@ Eight hours on 24 December, on Linux with no graphics card, in MB, the window si
 | 5 s after the last page closes | 528 (298) | 593 (255) |
 | Two windows, just after | 569 (336) | 616 (262) |
 
-Both grow by 5 to 6 MB an hour. A profile of the native app's heap at each hour's end, over five, found no screen kept
-that should have gone: what is live levels off after the second hour (120 MB, then 130, 135, 127, 128). The rest is
-conversations that got longer, on the few screens kept behind the one on show, and the allocator's pages that something small
-still stands in. One arena for every thread rather than glibc's one for each would take 6 to 8 MB off, at the price of the
-threads waiting on each other, so it isn't set.
+Both grow by 5 to 6 MB an hour there: natively the window's one process, in Electron its renderer. A profile of the native
+heap at each hour's end found two causes in it that weren't the day's work. A composer kept itself, through what Enter does
+in its field, and with it its words as laid out and all its handlers hold: every one drawn, some 80 after three hours. And
+the styles worked out were kept up to 8,192, some 19 MB, then dropped all at once. Both are mended, and the same day leaves
+145 MB of its own after 8 hours where it left 158, from the same 115 after the first.
+
+The 4 MB an hour left is the work: some 1 MB for the 15 turns of the three projects' conversations, about 70 KB each for its
+words, its parts and how it is laid out, for as long as its screen is kept; the rest the tasks, on Home and the boards, and
+the allocator's pages that something small still stands in. Without it, the same screens, finder, pages and second windows
+for eight hours (`--only screens,finder,pages,window`) leave the window flat: 111 MB of its own after the first hour, 110
+after the eighth.
+
+The runtime, the same program in both apps, is counted apart. Its V8 heap, collected, went from 71 MB after the first hour
+to 84 after the seventh, some 2 an hour and nearly half of it code compiled as it is first used. In the day without work it
+held 141 MB after the first hour, 149 by the sixth, and 164 at the eighth, which isn't explained.
+
+One arena for every thread rather than glibc's one for each would take 6 to 8 MB off, at the price of the threads waiting on
+each other, so it isn't set.
 
 A page is where native is the heavier, by a Chromium of its own, and only by that Chromium's program, which is mapped from
 its file and dropped first where memory is short: of what is written, native holds less with a page open too. A plain page
