@@ -9,7 +9,8 @@ on:
   #   gh api -X POST repos/{owner}/{repo}/actions/workflows/native.yml/dispatches \
   #     -f ref=<branch> -f 'inputs[specs]=dragOut contrast' -f 'inputs[systems]=["macos-15"]'
   # and, where only specs changed since a run by hand built the app, -f 'inputs[built]=<that run's id>' for two minutes of it. Rust's
-  # tests go alone the same way, with what they print: -f 'inputs[tests]=-p althar-kit --features test-support --lib <name>'.
+  # tests go alone the same way, with what they print: -f 'inputs[tests]=-p althar-kit --features test-support --lib <name>',
+  # and with --ignored among them, those that run only when asked, on the real runtime.
   workflow_dispatch:
     inputs:
       specs:
@@ -208,13 +209,31 @@ jobs:
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
           libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
       - run: rustup show
+      # Those that run only when asked, `--ignored` among the words, start Althar's real runtime: its bundle, and its Node.
+      - if: contains(inputs.tests, '--ignored')
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - if: contains(inputs.tests, '--ignored')
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - if: contains(inputs.tests, '--ignored')
+        uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - if: contains(inputs.tests, '--ignored')
+        run: bunx vp build --config vite.node.config.ts
+        working-directory: apps/desktop
       # Its words split as a shell splits them, and nothing in them run by one.
       - env:
           TESTS: ${{ inputs.tests }}
           PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
         run: |
-          read -ra asked <<< "$TESTS"
-          "$PYTHON" ../../.github/scripts/ran.py -- cargo test --locked --release "${asked[@]}" -- --nocapture
+          said=(--nocapture)
+          [[ " $TESTS " != *' --ignored '* ]] || said+=(--ignored)
+          read -ra asked <<< "${TESTS//--ignored/}"
+          "$PYTHON" ../../.github/scripts/ran.py -- cargo test --locked --release "${asked[@]}" -- "${said[@]}"
 
   # The terminal's and the kit's screens by area, each a crate of its own: drawn the same on every system, so on Linux alone,
   # and beside the suites above rather than after them, which take their hour.

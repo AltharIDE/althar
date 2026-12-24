@@ -8,11 +8,14 @@
 //! ALTHAR_NODE=/path/to/node24 cargo test --release -p althar-shell --test runtime -- --ignored --nocapture
 //! ```
 //!
-//! Unix only: it reads what each process has open from `/proc`, stands a shell script in for git, and stops and kills
+//! Unix only: it reads what each process has open (`opened`: `/proc`'s word on Linux, `libproc`'s on a Mac), stands a shell script in for git, and stops and kills
 //! the runtime with signals. The host itself is held on every platform, Windows among them, by `tests/host.rs`, with a
 //! stand-in for the runtime.
 
 #![cfg(unix)]
+
+#[path = "support/opened.rs"]
+mod opened;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -30,6 +33,7 @@ use althar_shell::runtime::frames::{read_message, write_message};
 use althar_shell::runtime::{
     AfterExit, FromRuntime, Runtime, RuntimeEvent, RuntimeOptions, Stream, ToRuntime,
 };
+use opened::{children_of, closes_on_exec, open_in};
 use serde_json::{Value, json};
 
 /// The API version the runtime serves, which every request says (`x-althar-api-version`).
@@ -123,23 +127,6 @@ impl Heard {
     }
 }
 
-/// What a process has open, by descriptor.
-fn open_in(pid: u32) -> BTreeMap<String, String> {
-    fs::read_dir(format!("/proc/{pid}/fd"))
-        .map(|fds| {
-            fds.flatten()
-                .filter_map(|fd| {
-                    let link = fs::read_link(fd.path()).ok()?;
-                    Some((
-                        fd.file_name().to_string_lossy().into_owned(),
-                        link.display().to_string(),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// The lines of runtime.log after the first that holds `after`.
 fn logged_after(root: &Path, after: &str) -> Vec<String> {
     let log = fs::read_to_string(root.join("logs/runtime.log")).unwrap_or_default();
@@ -167,63 +154,12 @@ fn wait_for_line(root: &Path, after: &str, holds: &[&str], wait: Duration) -> St
     }
 }
 
-/// The processes whose parent is `pid` and that run a program of their own, by pid, with what each runs and what each
-/// has open. One caught between fork and exec still runs the runtime's own command, with all it has open, until exec
-/// closes what closes on exec: it is passed over, as is one whose command changed while its descriptors were read.
-fn children_of(pid: u32) -> BTreeMap<u32, (String, Vec<String>)> {
-    let mut children = BTreeMap::new();
-    let runtime = fs::read_to_string(format!("/proc/{pid}/cmdline"))
-        .unwrap_or_default()
-        .replace('\0', " ");
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return children;
-    };
-    for entry in entries.flatten() {
-        let Some(child) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let Ok(stat) = fs::read_to_string(format!("/proc/{child}/stat")) else {
-            continue;
-        };
-        // The parent is the second field after the command's name, which is in parentheses and may hold spaces.
-        let parent = stat
-            .rsplit_once(") ")
-            .and_then(|(_, rest)| rest.split(' ').nth(1))
-            .and_then(|ppid| ppid.parse::<u32>().ok());
-        if parent != Some(pid) {
-            continue;
-        }
-        let command = || {
-            fs::read_to_string(format!("/proc/{child}/cmdline"))
-                .unwrap_or_default()
-                .replace('\0', " ")
-        };
-        let before = command();
-        let open = fs::read_dir(format!("/proc/{child}/fd"))
-            .map(|fds| {
-                fds.flatten()
-                    .filter_map(|fd| fs::read_link(fd.path()).ok())
-                    .map(|to| to.display().to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-        if before.is_empty() || before != command() || before == runtime {
-            continue;
-        }
-        children.insert(child, (before.trim().to_owned(), open));
-    }
-    children
-}
-
 fn temporary_root() -> PathBuf {
     let root = std::env::temp_dir().join(format!("althar-shell-e2e-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
-    root
+    // As a process's open files are named: a Mac's temporary folder is a link.
+    root.canonicalize().unwrap()
 }
 
 /// A stand-in for git, first on the runtime's PATH: before git runs, a process of its own, the runtime's grandchild,
@@ -239,7 +175,7 @@ fn git_that_records(root: &Path, record: &Path) -> PathBuf {
     fs::create_dir_all(&bin).unwrap();
     let script = format!(
         r#"#!/bin/sh
-sh -c 'echo "env $$ parent=${{ALTHAR_PARENT-unset}} certs=${{NODE_EXTRA_CA_CERTS-unset}} tls=${{NODE_TLS_REJECT_UNAUTHORIZED-unset}}"; for fd in /proc/$$/fd/*; do echo "fd $$ ${{fd##*/}} $(readlink "$fd")"; done' >> '{record}' 2>/dev/null
+sh -c 'echo "env $$ parent=${{ALTHAR_PARENT-unset}} certs=${{NODE_EXTRA_CA_CERTS-unset}} tls=${{NODE_TLS_REJECT_UNAUTHORIZED-unset}}"; for fd in /proc/$$/fd/*; do [ -L "$fd" ] && echo "fd $$ ${{fd##*/}} $(readlink "$fd")"; done' >> '{record}' 2>/dev/null
 exec '{git}' "$@"
 "#,
         record = record.display(),
@@ -416,26 +352,23 @@ fn hosts_the_real_runtime_and_serves_its_windows_over_the_one_pipe() {
         !opened.values().any(|to| *to == leaked_path),
         "what the app left open crossed into the runtime"
     );
-    let flags = fs::read_to_string(format!("/proc/{pid}/fdinfo/3")).unwrap();
-    let flags = flags
-        .lines()
-        .find_map(|line| line.strip_prefix("flags:"))
-        .map(str::trim)
-        .unwrap_or_default()
-        .to_owned();
-    println!("runtime's fd 3: {pipe}, flags {flags} (O_CLOEXEC is 02000000)");
-    assert!(
-        u32::from_str_radix(&flags, 8).unwrap() & 0o2_000_000 != 0,
-        "fd 3 closes on exec"
-    );
+    println!("runtime's fd 3: {pipe}");
+    assert!(closes_on_exec(pid, 3), "fd 3 closes on exec");
     for (child, (command, open)) in &seen {
         println!("  child {child}: {command} has {open:?}");
         assert!(!open.contains(&pipe), "{command} has the runtime's pipe");
+        assert!(
+            !open.contains(&leaked_path),
+            "{command} has what the app left open"
+        );
     }
     assert!(!seen.is_empty(), "the runtime started a child to look at");
-    println!("{} child process(es) seen; none has the pipe", seen.len());
+    println!(
+        "{} process(es) it started seen; none has the pipe",
+        seen.len()
+    );
 
-    // Nor anything those start, and what they inherit is what they would have under Electron.
+    // Nor anything those start (a Mac's are among the ones seen, as it has no `/proc` for them to read), and what they inherit is what they would have under Electron.
     let recorded = fs::read_to_string(&record).expect("git ran, through the stand-in");
     let grandchildren: Vec<&str> = recorded
         .lines()
@@ -470,6 +403,10 @@ fn hosts_the_real_runtime_and_serves_its_windows_over_the_one_pipe() {
         .filter(|line| line.starts_with("fd "))
         .take(8)
         .collect();
+    assert!(
+        cfg!(target_os = "macos") || !fds.is_empty(),
+        "a grandchild said what it has open"
+    );
     println!("  what one has open: {fds:?}");
 
     // An ask in flight as the runtime crashes is answered all the same, as gone: it's stopped first, so it can't answer.
