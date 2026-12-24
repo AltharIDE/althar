@@ -1390,8 +1390,9 @@ impl WindowView {
             At::Thread { thread_id } => {
                 let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
                 let (preferences, host) = (self.preferences.clone(), self.host.clone());
+                let away = self.name_of(&place.workspace);
                 Screen::Thread(cx.new(|cx| {
-                    TaskScreen::new(thread_id, live, goes, saved, &preferences, host, cx)
+                    TaskScreen::new(thread_id, live, goes, saved, &preferences, host, cx).away(away)
                 }))
             }
             At::Settings { section, .. } => {
