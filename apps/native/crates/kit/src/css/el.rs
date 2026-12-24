@@ -4101,6 +4101,14 @@ fn part_name(tree: &Tree, node: u32) -> Option<&'static str> {
     ))
 }
 
+/// `child` at `level` (`z-index`) among what is around it, for an element the engine doesn't draw itself: as levels
+/// go here, twice the CSS's.
+pub fn stacked(child: impl IntoElement, level: i32) -> AnyElement {
+    let child = child.into_any_element();
+    let level = level * 2;
+    Stacked { child, level }.into_any_element()
+}
+
 /// `child`, a stacking context at `level` (`z-index`) among what is around it.
 struct Stacked {
     child: AnyElement,
