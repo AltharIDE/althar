@@ -784,6 +784,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     out. A conversation's wide picture begins at the middle of its column and is moved back by half of itself, so the
     conversation scrolled sideways and kept the room of a scrollbar at its foot, where its last line was cut. A style says
     how far its transform moves it at rest (`Style::moved`), and what holds it scrolls by that.
+188. **X11 shows a frame while more is still being heard** (`gpui_platform_linux`). What the X server sends is heard until nothing
+    more waits, and only then has the timer frames come from its turn. Each key draws a frame before the next is heard, so
+    where that takes as long as the next key takes to come, as in a comment on a change of thousands of lines, nothing showed
+    until the typing stopped. A window that has shown nothing for 50 ms has its frame before the next is heard, if one waits.
 
 ### What the patches don't do yet
 

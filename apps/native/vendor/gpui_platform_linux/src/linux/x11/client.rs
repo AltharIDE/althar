@@ -134,6 +134,17 @@ const AFTER_A_PRESS: Duration = Duration::from_millis(1);
 /// a held key's presses can share one, and brought forward each could have its own.
 const ONE_OF_ITS_OWN: Duration = Duration::from_millis(60);
 
+/// How long a window can go without showing a frame while what was pressed, typed or moved is still being heard: past it,
+/// what waits is shown before the next is heard.
+const UNSHOWN: Duration = Duration::from_millis(50);
+
+/// Whether a window has shown nothing for too long, `now`, having last `shown` a frame then, since what is heard began to be
+/// or it was last looked at (`since`).
+fn unshown(now: Instant, shown: Option<Instant>, since: Instant) -> bool {
+    let from = shown.map_or(since, |shown| shown.max(since));
+    now.saturating_duration_since(from) >= UNSHOWN
+}
+
 /// When a window's next frame is, for a press heard `now`: brought forward where the last was shown a whole beat ago, as what
 /// beats is a timer of ours and no display waits for it, and the last press `pressed` a while ago. None where it stays: so
 /// no two frames are nearer than they were, a press let go of at once has one, and a key held has no more than it had.
@@ -690,6 +701,7 @@ impl X11Client {
         &self,
         xcb_connection: &XCBConnection,
     ) -> Result<(), EventHandlerError> {
+        let mut looked = Instant::now();
         loop {
             let mut events = Vec::new();
             let mut windows_to_refresh = FxHashSet::default();
@@ -782,6 +794,7 @@ impl X11Client {
             }
 
             for event in events.into_iter() {
+                self.show_between(&mut looked);
                 let mut state = self.0.borrow_mut();
                 if !state.has_xim() {
                     drop(state);
@@ -914,6 +927,30 @@ impl X11Client {
             .windows
             .get(&win)
             .map(|window_reference| window_reference.window.clone())
+    }
+
+    /// Shows what waits in the windows that have shown nothing for a while ([`unshown`]), while there is more to hear. Each
+    /// key held can take as long to draw as the next takes to come: heard one after another, they would leave the timer no
+    /// turn, and nothing would show until the key was let go.
+    fn show_between(&self, looked: &mut Instant) {
+        let now = Instant::now();
+        if now.saturating_duration_since(*looked) < UNSHOWN {
+            return;
+        }
+        let waiting: Vec<X11WindowStatePtr> = (self.0.borrow().windows.values())
+            .filter(|window| matches!(window.refresh_state, Some(RefreshState::PeriodicRefresh { .. })))
+            .filter(|window| unshown(now, window.window.shown(), *looked))
+            .map(|window| window.window.clone())
+            .collect();
+        for window in waiting {
+            window.refresh(RequestFrameOptions {
+                require_presentation: false,
+                force_render: false,
+                signal_at: PlatformFrameSignal::capture(Instant::now),
+                signal_source: FrameRequestSource::LocalSchedule,
+            });
+        }
+        *looked = Instant::now();
     }
 
     /// A key was pressed in a window, or a button let go: its next frame comes as soon as it can ([`brought_forward`]), and
@@ -3002,6 +3039,18 @@ fn xkb_state_for_key_event(xkb: &xkbc::State, event_state: xproto::KeyButMask) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_heard_without_end_keeps_no_frame_from_showing() {
+        let began = Instant::now();
+        let at = |ms: u64| began + Duration::from_millis(ms);
+        assert!(!unshown(at(49), None, began));
+        assert!(unshown(at(50), None, began));
+        assert!(!unshown(at(80), Some(at(40)), began));
+        assert!(unshown(at(90), Some(at(40)), began));
+        // One that last showed a frame long ago, with nothing to show since, waits as one that never did.
+        assert!(!unshown(at(1_049), Some(at(3)), at(1_000)));
+    }
 
     /// When the frames of a window are shown, in ms, that something changes in as each of `downs` and `ups` comes, those that
     /// bring a frame forward, as [`X11Client::show_sooner`] and the loop have them; or as they were, with none brought forward.
