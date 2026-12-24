@@ -4266,6 +4266,11 @@ pub(crate) const KIT: Kit = Kit {
             show: "Show in Finder",
             stopped_by: "What stopped it",
             report: "Report this",
+            older: KitScreensDataNotMovedOlder {
+                title: "This Althar is older than your data",
+                said: crate::generated::en::kit::screens_openings::data_not_moved_older_said,
+                get: crate::generated::en::kit::screens_openings::data_not_moved_older_get,
+            },
         },
         home: HomeText {
             title: "Home",
@@ -7118,6 +7123,16 @@ pub(crate) mod screens_openings {
     /// `kit.screens.apiVersionMismatch.versions`
     pub(crate) fn api_version_mismatch_versions(window: Option<f64>, runtime: f64) -> String {
         if window.is_none() { format!("The window didn’t say which API version it speaks; the runtime serves version {}.", js::Num(runtime)) } else { format!("The window speaks API version {}; the runtime serves version {}.", js::Num(window.unwrap_or_default()), js::Num(runtime)) }
+    }
+
+    /// `kit.screens.dataNotMoved.older.get`
+    pub(crate) fn data_not_moved_older_get(version: Option<&str>) -> String {
+        (if version.is_none() { String::from("Download the newest Althar") } else { format!("Download Althar {}", version.unwrap_or_default()) })
+    }
+
+    /// `kit.screens.dataNotMoved.older.said`
+    pub(crate) fn data_not_moved_older_said(version: Option<&str>) -> String {
+        if version.is_none() { String::from("A newer Althar opened your data last, and it is as that one left it. Install the newest Althar to open it.") } else { format!("Althar {} opened your data last, and it is as that version left it. Install {} or later to open it.", version.unwrap_or_default(), version.unwrap_or_default()) }
     }
 }
 
