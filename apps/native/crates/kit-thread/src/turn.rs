@@ -254,11 +254,6 @@ pub fn prose(dim: bool) -> El {
         .attr("data-thread-preview", "")
 }
 
-/// The class for prose rendered by something else, like a stream: `el(prose_class().0, prose_class().1)`.
-pub fn prose_class() -> (&'static Module, &'static str) {
-    (&STYLES, "prose")
-}
-
 #[cfg(test)]
 mod window_tests {
     use gpui_kit::{IntoElement as _, ParentElement as _, Role, Styled as _, div, px};

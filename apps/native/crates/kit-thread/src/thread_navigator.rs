@@ -17,16 +17,16 @@ use std::{rc::Rc, time::Duration};
 use althar_kit::{
     aria::{Aria, AriaExt as _},
     control::focus_handle,
-    css::{El, Module, el},
+    css::{self, El, Module, el},
     forced::{self, Kind},
     observe::Observe as _,
     primitives::{Align, HoverCard, HoverCardProvider, OpenWith, Placement, Pressable},
 };
 use althar_words::words;
 use gpui_kit::{
-    App, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Window, div, point, px,
+    AnyElement, App, ElementId, Entity, EntityId, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Window, div, point, px,
 };
 
 use crate::part::{IntoEl, lazy};
@@ -42,10 +42,10 @@ type OnKey = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 type OnGo = Rc<dyn Fn(&ThreadStop, &mut Window, &mut App)>;
 
 /// A quiet tick per message of the conversation.
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct ThreadNavigator {
     id: ElementId,
-    stops: Vec<ThreadStop>,
+    stops: Rc<Vec<ThreadStop>>,
     active: Option<SharedString>,
     reach: Option<Reach>,
     overflow: bool,
@@ -54,10 +54,10 @@ pub struct ThreadNavigator {
 }
 
 impl ThreadNavigator {
-    pub fn new(id: impl Into<ElementId>, stops: Vec<ThreadStop>) -> ThreadNavigator {
+    pub fn new(id: impl Into<ElementId>, stops: impl Into<Rc<Vec<ThreadStop>>>) -> ThreadNavigator {
         ThreadNavigator {
             id: id.into(),
-            stops,
+            stops: stops.into(),
             active: None,
             reach: None,
             overflow: true,
@@ -98,6 +98,44 @@ impl ThreadNavigator {
         self.on_go = Some(Rc::new(on));
         self
     }
+
+    /// Drawn again only as its stops, the one being read or its own view change, or what it hears of them does: the
+    /// thread beside it scrolls in most frames, and a long one has a tick for each of hundreds of messages. What pressing a
+    /// stop does stays as it was with the same stops.
+    pub(crate) fn kept(self, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+        let scroll = self.state(window, cx).read(cx).scroll.clone();
+        let from = DrawnFrom {
+            stops: self.stops.clone(),
+            active: self.active.clone(),
+            overflow: self.overflow,
+            view: scroll.bounds().size.height,
+        };
+        css::kept((self.id.clone(), "kept"), from, move |window, cx| {
+            self.clone().into_el(window, cx)
+        })
+    }
+
+    fn state(&self, window: &mut Window, cx: &mut App) -> Entity<Kept> {
+        window.use_keyed_state((self.id.clone(), "navigator"), cx, |_, _| Kept::default())
+    }
+}
+
+/// What the navigator is drawn from, but for what it keeps itself.
+struct DrawnFrom {
+    stops: Rc<Vec<ThreadStop>>,
+    active: Option<SharedString>,
+    overflow: bool,
+    /// How tall its own view is, which says whose previews are ready.
+    view: Pixels,
+}
+
+impl PartialEq for DrawnFrom {
+    fn eq(&self, other: &DrawnFrom) -> bool {
+        Rc::ptr_eq(&self.stops, &other.stops)
+            && self.active == other.active
+            && self.overflow == other.overflow
+            && self.view == other.view
+    }
 }
 
 impl RenderOnce for ThreadNavigator {
@@ -133,6 +171,8 @@ fn widened(at: usize, pointed: &[usize]) -> Option<&'static str> {
 #[allow(clippy::too_many_arguments)]
 fn tick(
     (at, kept): (usize, Entity<Kept>),
+    (was_pointed, wide): (bool, Option<&'static str>),
+    navigator: EntityId,
     id: ElementId,
     label: SharedString,
     distance: usize,
@@ -156,17 +196,20 @@ fn tick(
     pressable.slot.on_press = Some(Rc::new(move |_, window, cx| on_press(window, cx)));
     pressable.on_click = Some(Rc::new(move |_, window, cx| on_click(window, cx)));
     let (root, pointer) = pressable.build(window, cx);
-    // Those around it are drawn again as it comes to be pointed at.
+    // The navigator is drawn again as one comes to be pointed at, and with it those around that one: said to it, and not
+    // read of it here, so a change of anything else it keeps draws no stop.
     let pointed = pointer.hovered || pointer.focus_visible;
-    if pointed != kept.read(cx).pointed.contains(&at) {
-        kept.update(cx, |kept, _| match pointed {
-            true => kept.pointed.push(at),
-            false => kept.pointed.retain(|one| *one != at),
+    if pointed != was_pointed {
+        kept.update(cx, |kept, _| {
+            kept.pointed.retain(|one| *one != at);
+            if pointed {
+                kept.pointed.push(at);
+            }
         });
-        window.on_next_frame(|window, _| window.refresh());
+        window.on_next_frame(move |_, cx| cx.notify(navigator));
     }
     let mut mark = el(&STYLES, "tick").tag("span").attr("aria-hidden", "true");
-    if let Some(by) = widened(at, &kept.read(cx).pointed) {
+    if let Some(by) = wide {
         mark = (mark.style("transform", format!("scaleX({by})"))).style("opacity", by);
     }
     let mut stop = el(&STYLES, "stop")
@@ -189,23 +232,209 @@ fn tick(
     stop.child(mark)
 }
 
+/// What a stop is drawn from, but for what the navigator keeps.
+#[derive(Clone)]
+struct StopFrom {
+    stops: Rc<Vec<ThreadStop>>,
+    at: usize,
+    ready: bool,
+    distance: usize,
+    current: bool,
+    /// Whether the pointer or the keys were on it as the navigator was last drawn, and how wide those near it have it.
+    pointed: (bool, Option<&'static str>),
+}
+
+impl PartialEq for StopFrom {
+    fn eq(&self, other: &StopFrom) -> bool {
+        Rc::ptr_eq(&self.stops, &other.stops)
+            && (self.at, self.ready, self.distance) == (other.at, other.ready, other.distance)
+            && (self.current, self.pointed) == (other.current, other.pointed)
+    }
+}
+
+/// By its message, not its place: one indexed above it, as the thread loads what is earlier, leaves the keys where they are.
+fn button_id(id: &ElementId, stop: &ThreadStop) -> ElementId {
+    (id.clone(), SharedString::from(format!("stop-{}", stop.id))).into()
+}
+
+/// A stop, in the preview it opens where that is ready.
+fn stop_of(
+    id: &ElementId,
+    from: &StopFrom,
+    (kept, navigator): (&Entity<Kept>, &EntityId),
+    handles: &Rc<Vec<FocusHandle>>,
+    on_go: &Option<OnGo>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let StopFrom {
+        stops,
+        at,
+        ready,
+        distance,
+        current,
+        pointed,
+    } = from.clone();
+    let stop = &stops[at];
+    let button = button_id(id, stop);
+    let name: SharedString = words()
+        .kit
+        .thread
+        .thread_navigator
+        .jump((at + 1) as f64, &stop.prompt)
+        .into();
+    let focus = handles[at].clone();
+    let on_key: OnKey = {
+        let handles = handles.clone();
+        Rc::new(move |event, window, cx| {
+            if let Some(to) = navigation::key_target(&event.keystroke.key, at, handles.len()) {
+                window.focus(&handles[to], cx);
+                cx.stop_propagation();
+            }
+        })
+    };
+    let on_press: Then = {
+        let (kept, id) = (kept.clone(), stop.id.clone());
+        Rc::new(move |_, cx| {
+            kept.update(cx, |kept, _| kept.touched.press = Some((id.clone(), ready)));
+        })
+    };
+    let on_click: Then = {
+        let (kept, stops, on_go) = (kept.clone(), stops.clone(), on_go.clone());
+        Rc::new(move |window, cx| {
+            kept.update(cx, |kept, _| kept.touched.press = None);
+            if let Some(on_go) = &on_go {
+                on_go(&stops[at], window, cx);
+            }
+            window.refresh();
+        })
+    };
+    if !ready {
+        return tick(
+            (at, kept.clone()),
+            pointed,
+            *navigator,
+            button,
+            name,
+            distance,
+            current,
+            focus,
+            None,
+            on_key,
+            on_press,
+            on_click,
+            window,
+            cx,
+        )
+        .into_any_element();
+    }
+    let opener = OpenWith(Box::new({
+        let (focus, kept, navigator) = (focus.clone(), kept.clone(), *navigator);
+        move |opening| {
+            (
+                lazy(move |window, cx| {
+                    tick(
+                        (at, kept),
+                        pointed,
+                        navigator,
+                        button,
+                        name,
+                        distance,
+                        current,
+                        focus,
+                        Some((opening.expanded, opening.description)),
+                        on_key,
+                        on_press,
+                        on_click,
+                        window,
+                        cx,
+                    )
+                })
+                .into_any_element(),
+                true,
+            )
+        }
+    }));
+    let card = {
+        // `.card`'s own column.
+        let mut card = (El::new().style("display", "flex"))
+            .style("flex-direction", "column")
+            .style("gap", "6px")
+            .child(el(&STYLES, "prompt").tag("span").text(stop.prompt.clone()));
+        if !stop.reply.is_empty() {
+            card = card.child(el(&STYLES, "reply").tag("span").text(stop.reply.clone()));
+        }
+        card
+    };
+    let said: SharedString = format!("{} {}", stop.prompt, stop.reply)
+        .trim()
+        .to_owned()
+        .into();
+    let shown = {
+        let (kept, stop) = (kept.clone(), stop.id.clone());
+        move |open: bool, window: &mut Window, cx: &mut App| {
+            let epoch = kept.update(cx, |kept, _| {
+                kept.epoch += 1;
+                if open && !kept.touched.showing.contains(&stop) {
+                    kept.touched.showing.push(stop.clone());
+                }
+                kept.epoch
+            });
+            if !open {
+                // It stays ready a moment, so it shuts as it does anywhere.
+                let (kept, stop) = (kept.downgrade(), stop.clone());
+                window
+                    .spawn(cx, async move |cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(navigation::SHUTTING_MS))
+                            .await;
+                        cx.update(|window, cx| {
+                            if let Some(kept) = kept.upgrade() {
+                                kept.update(cx, |kept, _| {
+                                    if kept.epoch == epoch {
+                                        kept.touched.showing.retain(|one| *one != stop);
+                                    }
+                                });
+                            }
+                            window.refresh();
+                        })
+                        .ok();
+                    })
+                    .detach();
+            }
+            window.refresh();
+        }
+    };
+    HoverCard::new(
+        (
+            id.clone(),
+            SharedString::from(format!("preview-{}", stop.id)),
+        ),
+        opener,
+        card,
+        said,
+    )
+    .focus(&focus)
+    .placement(Placement::Left)
+    .align(Align::Center)
+    .width(320.)
+    .max_width(320.)
+    .on_open_change(shown)
+    .into_any_element()
+}
+
 impl IntoEl for ThreadNavigator {
     fn into_el(self, window: &mut Window, cx: &mut App) -> El {
         let t = words().kit.thread.thread_navigator;
         if !navigation::shown(self.overflow, self.stops.len()) {
             return El::new();
         }
+        let kept = self.state(window, cx);
         let id = self.id;
         let count = self.stops.len();
-        let kept: Entity<Kept> =
-            window.use_keyed_state((id.clone(), "navigator"), cx, |_, _| Kept::default());
-        // By its message, not its place: one indexed above it, as the thread loads what is earlier, leaves the keys where they are.
-        let button_id = |stop: &ThreadStop| -> ElementId {
-            (id.clone(), SharedString::from(format!("stop-{}", stop.id))).into()
-        };
         let handles: Rc<Vec<FocusHandle>> = Rc::new(
             (self.stops.iter())
-                .map(|stop| focus_handle(&button_id(stop), window, cx))
+                .map(|stop| focus_handle(&button_id(&id, stop), window, cx))
                 .collect(),
         );
         // The stop the keys are on stays so after they leave, as the web's `focused` does.
@@ -215,7 +444,10 @@ impl IntoEl for ThreadNavigator {
             let stop = self.stops[at].id.clone();
             kept.update(cx, |kept, _| kept.touched.focused = Some(stop));
         }
+        // What draws it, for a stop to have drawn again.
+        let navigator = window.current_view();
         let touched = kept.read(cx).touched.clone();
+        let pointed = kept.read(cx).pointed.clone();
         let active_at = self
             .active
             .as_ref()
@@ -240,7 +472,7 @@ impl IntoEl for ThreadNavigator {
             .unwrap_or_else(|| Reach::of(-f32::from(scroll.offset().y), view, tall, count));
         let label: SharedString = self.label.unwrap_or_else(|| t.label.into());
         let on_go = self.on_go;
-        let stops = Rc::new(self.stops);
+        let stops = self.stops;
 
         let mut nav = el(&STYLES, "navigator")
             .tag("nav")
@@ -252,148 +484,32 @@ impl IntoEl for ThreadNavigator {
                 .role(Role::Navigation)
                 .aria_label(label));
         for (at, stop) in stops.iter().enumerate() {
-            let ready = navigation::ready(at, stop, count, reach, &touched);
-            let button = button_id(stop);
-            let name: SharedString = t.jump((at + 1) as f64, &stop.prompt).into();
-            let distance = navigation::distance(at, active_at);
-            let current = self.active.as_ref() == Some(&stop.id);
-            let focus = handles[at].clone();
-            let on_key: OnKey = {
-                let handles = handles.clone();
-                Rc::new(move |event, window, cx| {
-                    if let Some(to) =
-                        navigation::key_target(&event.keystroke.key, at, handles.len())
-                    {
-                        window.focus(&handles[to], cx);
-                        cx.stop_propagation();
-                    }
-                })
+            let from = StopFrom {
+                stops: stops.clone(),
+                at,
+                ready: navigation::ready(at, stop, count, reach, &touched),
+                distance: navigation::distance(at, active_at),
+                current: self.active.as_ref() == Some(&stop.id),
+                pointed: (pointed.contains(&at), widened(at, &pointed)),
             };
-            let on_press: Then = {
-                let (kept, id) = (kept.clone(), stop.id.clone());
-                Rc::new(move |_, cx| {
-                    kept.update(cx, |kept, _| kept.touched.press = Some((id.clone(), ready)));
-                })
-            };
-            let on_click: Then = {
-                let (kept, stops, on_go) = (kept.clone(), stops.clone(), on_go.clone());
-                Rc::new(move |window, cx| {
-                    kept.update(cx, |kept, _| kept.touched.press = None);
-                    if let Some(on_go) = &on_go {
-                        on_go(&stops[at], window, cx);
-                    }
-                    window.refresh();
-                })
-            };
-            if !ready {
-                nav = nav.child(tick(
-                    (at, kept.clone()),
-                    button,
-                    name,
-                    distance,
-                    current,
-                    focus,
-                    None,
-                    on_key,
-                    on_press,
-                    on_click,
-                    window,
-                    cx,
-                ));
-                continue;
-            }
-            let opener = OpenWith(Box::new({
-                let (focus, kept) = (focus.clone(), kept.clone());
-                move |opening| {
-                    (
-                        lazy(move |window, cx| {
-                            tick(
-                                (at, kept),
-                                button,
-                                name,
-                                distance,
-                                current,
-                                focus,
-                                Some((opening.expanded, opening.description)),
-                                on_key,
-                                on_press,
-                                on_click,
-                                window,
-                                cx,
-                            )
-                        })
-                        .into_any_element(),
-                        true,
+            let (id, kept) = (id.clone(), kept.clone());
+            let (handles, on_go) = (handles.clone(), on_go.clone());
+            let key = SharedString::from(format!("kept-{}", stop.id));
+            nav = nav.element(css::kept(
+                (id.clone(), key),
+                from.clone(),
+                move |window, cx| {
+                    stop_of(
+                        &id,
+                        &from,
+                        (&kept, &navigator),
+                        &handles,
+                        &on_go,
+                        window,
+                        cx,
                     )
-                }
-            }));
-            let card = {
-                // `.card`'s own column.
-                let mut card = (El::new().style("display", "flex"))
-                    .style("flex-direction", "column")
-                    .style("gap", "6px")
-                    .child(el(&STYLES, "prompt").tag("span").text(stop.prompt.clone()));
-                if !stop.reply.is_empty() {
-                    card = card.child(el(&STYLES, "reply").tag("span").text(stop.reply.clone()));
-                }
-                card
-            };
-            let said: SharedString = format!("{} {}", stop.prompt, stop.reply)
-                .trim()
-                .to_owned()
-                .into();
-            let shown = {
-                let (kept, stop) = (kept.clone(), stop.id.clone());
-                move |open: bool, window: &mut Window, cx: &mut App| {
-                    let epoch = kept.update(cx, |kept, _| {
-                        kept.epoch += 1;
-                        if open && !kept.touched.showing.contains(&stop) {
-                            kept.touched.showing.push(stop.clone());
-                        }
-                        kept.epoch
-                    });
-                    if !open {
-                        // It stays ready a moment, so it shuts as it does anywhere.
-                        let (kept, stop) = (kept.downgrade(), stop.clone());
-                        window
-                            .spawn(cx, async move |cx| {
-                                cx.background_executor()
-                                    .timer(Duration::from_millis(navigation::SHUTTING_MS))
-                                    .await;
-                                cx.update(|window, cx| {
-                                    if let Some(kept) = kept.upgrade() {
-                                        kept.update(cx, |kept, _| {
-                                            if kept.epoch == epoch {
-                                                kept.touched.showing.retain(|one| *one != stop);
-                                            }
-                                        });
-                                    }
-                                    window.refresh();
-                                })
-                                .ok();
-                            })
-                            .detach();
-                    }
-                    window.refresh();
-                }
-            };
-            nav = nav.element(
-                HoverCard::new(
-                    (
-                        id.clone(),
-                        SharedString::from(format!("preview-{}", stop.id)),
-                    ),
-                    opener,
-                    card,
-                    said,
-                )
-                .focus(&focus)
-                .placement(Placement::Left)
-                .align(Align::Center)
-                .width(320.)
-                .max_width(320.)
-                .on_open_change(shown),
-            );
+                },
+            ));
         }
         nav.finish(move |nav| {
             HoverCardProvider::new((id, "previews"))

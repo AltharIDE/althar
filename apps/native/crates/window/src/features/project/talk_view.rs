@@ -401,6 +401,7 @@ impl TalkScreen {
             thread_id,
             Rc::new(EditorKept(PreferencesModel::new(preferences, &scope))),
             &scope,
+            cx,
         );
         let opened = ThreadHost::new(workspace.clone(), thread_id, code, parts.clone(), &scope);
         let (mut benches, board_place) = (Benches::new(&kept, &scope), OverBoard::default());
@@ -1571,16 +1572,20 @@ impl Render for TalkScreen {
                 }),
             }
         }));
-        let face = (self.benches).lay(face, page, window, cx, |width, window, cx| match beside {
+        let me = cx.entity();
+        let face = (self.benches).lay(face, page, window, cx, |width, _, _| match beside {
             Some(beside) => Some(opened.code().over(div().size_full().child(beside))),
-            None => opened.panel(
-                width,
-                now,
-                &ran_last(&self.model.items()),
-                &|_| String::new(),
-                window,
-                cx,
-            ),
+            None => opened.is_open().then(|| {
+                let draw =
+                    move |this: &mut TalkScreen, window: &mut Window, cx: &mut Context<_>| {
+                        let ran = ran_last(&this.model.items());
+                        let now = Timestamp::now();
+                        this.opened
+                            .panel(width, now, &ran, &|_| String::new(), window, cx)
+                            .unwrap_or_else(|| div().into_any_element())
+                    };
+                parts::part_of("beside", width.to_bits(), &me, draw).into_any_element()
+            }),
         });
         let of = (
             moved(),

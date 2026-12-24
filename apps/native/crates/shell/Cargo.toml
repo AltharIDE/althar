@@ -81,7 +81,8 @@ oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "
 # library to build or to find, in whatever encoding each is.
 encoding_rs = "=0.8.44"
 spellbook = "=0.4.2"
-zbus = "=6.8.0"
+# `p2p` for the services its tests stand in for, with no session bus (system/kwallet.rs).
+zbus = { version = "=6.8.0", features = ["p2p"] }
 
 # The microphone, while someone dictates: Core Audio and WASAPI. Not on Linux, where it would need ALSA to build.
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
@@ -103,6 +104,11 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
   "NSColorSpace",
   # Its spell checker (spelling/mac.rs), with what it takes of Foundation.
   "NSSpellChecker",
+  # What it puts for what is typed, whose panel is a window's, and what reads aloud (words.rs).
+  "NSPanel",
+  "NSResponder",
+  "NSSpeechSynthesizer",
+  "NSWindow",
   "block2",
   "NSWorkspace",
 ] }

@@ -662,7 +662,7 @@ impl Controller {
             // A workspace of another major version says which of the two to update.
             if status.api_version != API_VERSION {
                 return Err(
-                    crate::errors::version_words(status.api_version, API_VERSION).to_owned(),
+                    crate::code_words::version_words(status.api_version, API_VERSION).to_owned(),
                 );
             }
             let check_id = uuid::Uuid::new_v4().to_string();

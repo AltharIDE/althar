@@ -3,8 +3,9 @@
 GPUI, and the crates our patches to it reach, as crates.io published them, with our patches applied. The workspace
 takes them in place of the published crates through `[patch.crates-io]` (`../Cargo.toml`); they aren't members of it,
 so `cargo fmt --all` and the workspace's clippy and tests don't descend into them, and Vite+'s format and lint skip
-this folder (the root `vite.config.ts`). Each patch is offered upstream; when one lands, the pin moves and the patch
-goes ([the plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](../../../docs/research/native-gates.md)).
+this folder (the root `vite.config.ts`). Which patches could be offered upstream, by number, is in [the
+architecture](../ARCHITECTURE.md#the-vendored-patches); when one lands, the pin moves and the patch goes ([the
+plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](../../../docs/research/native-gates.md)).
 
 | Crate | Version | Upstream | Licence |
 |---|---|---|---|
@@ -778,6 +779,23 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     What had the focus in the dialog gone, the focus is said to be on the dialog, not on the window.
 183. **What has the focus in a window nothing was pressed in shows it** (`gpui`). What takes the focus by itself as a window
     opens, as the button a question starts on, matches `:focus-visible` in a page until a pointer is pressed in it.
+185. **An old software Vulkan comes after OpenGL** (`gpui_renderer_wgpu`). Mesa's Vulkan on the processor before 25, as
+    Ubuntu 22.04 and Debian 12 have it, opens a window and shows nothing in it, while the same Mesa's OpenGL draws it whole.
+186. **What a transform moves is scrolled to where it is shown** (`taffy`, `gpui`). Patch 179 counted a box where it is laid
+    out. A conversation's wide picture begins at the middle of its column and is moved back by half of itself, so the
+    conversation scrolled sideways and kept the room of a scrollbar at its foot, where its last line was cut. A style says
+    how far its transform moves it at rest (`Style::moved`), and what holds it scrolls by that.
+189. **A window whose GPU doesn't come back is drawn by software** (`gpui_renderer_wgpu`). Once a device was lost, only another
+    GPU was taken for it, looked for each frame for as long as it took: a computer whose GPU is gone (an external one
+    unplugged, a driver that stays down), or that never had one, showed its last frame for good. Software is taken after ten
+    tries, or at once where it was software that drew, as Chromium goes over to it.
+190. **A window on X11 follows the desktop's scale as it changes** (`gpui_platform_linux`). A desktop's text size and scale come
+    by `Xft.dpi`, which was read once, as the app started. The root window's resources are listened to, and each window is
+    drawn at the new scale where it is, as Chromium draws its own. The least a window may be was said in pixels of scale 1, too.
+191. **Work asked for as Windows ends the process is let be** (`gpui_platform_windows`). A value a thread keeps for itself is
+    dropped as the process ends, and may ask for work or a timer as it goes. The thread pool raises an exception at that
+    (0xC000000D), by which an app that quit as it was asked to had crashed: Windows reported it, and Althar's next launch
+    said so.
 
 ### What the patches don't do yet
 

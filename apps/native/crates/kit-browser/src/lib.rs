@@ -5,7 +5,7 @@
 //! says how one is ported and shown to match.
 
 #[cfg(test)]
-mod harness;
+use althar_kit::harness;
 mod page_frame;
 mod page_panel;
 

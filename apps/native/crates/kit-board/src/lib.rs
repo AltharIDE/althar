@@ -14,7 +14,7 @@ pub mod card;
 mod chips;
 mod folded_row;
 #[cfg(test)]
-mod harness;
+use althar_kit::harness;
 mod kept_row;
 mod next_line;
 mod next_row;

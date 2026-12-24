@@ -564,6 +564,8 @@ the gates and the slice come first so the rest isn't built on a guess.
 
 ## Before the first release
 
+The whole of it in order, from main to a person's computer and back, is [The switch](native/switch.md).
+
 What must be true before a native release is cut, apart from its specs and budgets:
 
 - **A person can go back.** The last Electron release has every migration the native release's store has. An older app refuses
@@ -602,7 +604,7 @@ A native release then, on a tag or by hand as any release is:
 1. **Is refused before anyone is asked to approve it** unless the last Electron release has every migration of its store
    (`storeKnown.ts`; today it names nine that 0.12.1 lacks, so an Electron 0.13 comes first), the web engine's archives it pins
    are on CEF's CDN with the pinned length and SHA-256 (`webEngine.ts`: they are fetched on first use, and are in no package),
-   and `native.yml`, `native-package.yml` and `native-web.yml` passed on the commit, whole, beside `post-merge`
+   and `native.yml`, `native-package.yml`, `native-web.yml` and `native-budget.yml` passed on the commit, whole, beside `post-merge`
    ([what starts them](#what-starts-the-native-suites-before-a-tag)).
 2. **Is built in the jobs Electron's is built in**, in the same `release` environment, with the same secrets and variables and
    no other. A Mac's two builds are signed by the Developer ID in the job's keychain, notarized, stapled and held to Gatekeeper
@@ -618,17 +620,17 @@ A native release then, on a tag or by hand as any release is:
 
 #### What starts the native suites before a tag
 
-`release.yml` wants all three on the very commit that is tagged, and no pull request pays for any:
+`release.yml` wants each on the very commit that is tagged, and no pull request pays for any:
 
-- **`native-package.yml` runs every week on main**, three jobs of up to an hour or so, and so does `native-web.yml`, so that what
-  breaks them is heard of. For the commit to be tagged, both run by hand (`gh workflow run <workflow> --ref main`).
+- **`native-package.yml` runs every week on main**, three jobs of up to an hour or so, and so do `native-web.yml` and
+  `native-budget.yml`, so that what breaks them is heard of. For the commit to be tagged, each runs by hand (`gh workflow run <workflow> --ref main`).
 - **`native.yml`'s specs run by hand** (`gh workflow run native.yml --ref main`, or the release branch for a patch): dozens of
   jobs over some hours, most of them on Macs, which every night until there is a release to make would spend for nothing. Once
   `firstNative` names a version, all of them belong in the night: a daily `schedule` in each, and `schedule` beside
   `workflow_dispatch` in the `if` of `native.yml`'s jobs that want one.
 - **A run in part counts for nothing.** Each can be run for a few specs, an older build, the move or a hang alone, and pass; `release.yml`
   asks for the job that only a whole run has (`The native suites, whole`, `The native packages, whole`, `The web content, whole`).
-- **A patch on a release branch** has no schedule of its own: all three are run by hand on the branch, once its fix has landed.
+- **A patch on a release branch** has no schedule of its own: each is run by hand on the branch, once its fix has landed.
 
 What only the owner can settle, none of it needing a new secret:
 
@@ -783,6 +785,14 @@ real card's driver keeps off the window's figure. The budget stays as it is.
 What a person
 can still meet that Electron does and the native app doesn't is
 [listed](native/left.md), line by line, each taken out as it is closed.
+
+A day played fast (24 December, Linux: eight hours, some 200 turns over
+twenty tasks, with screens, pages and a second window opened and closed)
+leaves native at 341 MB at rest and Electron at 541, each growing by 5 to 6 MB
+an hour; `bun run budget:day` plays it, and
+[its guide](../../apps/native/conformance/budget/README.md#a-day) has the
+rest. With a page open native holds 667 and Electron 541, but of what they
+write themselves, 274 and 315.
 
 An hour of web pages opened, scrolled and closed (23 December, Linux) is flat
 in both apps. With a page open, native holds about 335 MB and its helper

@@ -73,6 +73,8 @@ mod unstarted;
 mod updating;
 mod window_host;
 mod windows;
+#[cfg(target_os = "macos")]
+mod words;
 mod worker_copy;
 mod workers;
 mod workspace_updates;
@@ -165,6 +167,12 @@ fn main() {
         }
     };
     language(&places);
+    // After a launch with no display has handed what it was asked to an Althar that is open on one.
+    #[cfg(target_os = "linux")]
+    if let Some(why) = unopened::no_display() {
+        eprintln!("{why}");
+        std::process::exit(1);
+    }
     // How the desktop dresses a window, read while the rest starts.
     let chrome = Rc::new(chrome::Chrome::start(&places.profile));
     let preferences = read_app_preferences(&places.profile);
@@ -245,7 +253,7 @@ fn main() {
             let why = error.to_string();
             let log = services.log();
             log.error("Runtime can't be started", &[("reason", why.into())]);
-            unstarted::say();
+            unstarted::say(&Places::here().profile);
             std::process::exit(1);
         }
     };
@@ -1280,10 +1288,15 @@ impl Shell {
         }
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
+            // It writes there to see, so never on this thread.
+            let detail = cx
+                .background_spawn(async move {
+                    unstarted::why(&Places::here().profile, code.unwrap_or(-1))
+                })
+                .await;
             if let Some(window) = shell.window_to_ask_in(cx).await {
                 let said = words().main.app.runtime;
                 let ok = [PromptButton::ok(words().main.app.updates.ok)];
-                let detail = said.stopped(f64::from(code.unwrap_or(-1)));
                 let asked = window.update(cx, |_, window, cx| {
                     window.prompt(
                         PromptLevel::Critical,
