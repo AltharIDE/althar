@@ -40,6 +40,8 @@ mod instance;
 mod island;
 mod keys;
 mod menus;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod older_glibc;
 mod page_comments;
 #[cfg(feature = "test-hooks")]
 mod page_hooks;
@@ -63,6 +65,7 @@ mod task_folders;
 mod tools_here;
 mod tray;
 mod tunnels;
+mod unopened;
 mod unstarted;
 mod updating;
 mod window_host;
@@ -94,6 +97,7 @@ use althar_shell::runtime::{
 };
 use althar_shell::services::{Services, ServicesOptions, packaged};
 use althar_shell::windows::caret::follow_caret_blink;
+use althar_shell::windows::contrast::follow_contrast;
 use althar_shell::windows::motion::follow_less_motion;
 use althar_shell::windows::scheme::{Scheme, kept_scheme_in};
 use althar_window::features::report::words::About;
@@ -374,6 +378,20 @@ fn main() {
         };
         window_host::show_appearance(chosen, cx);
         window_host::show_accent(accent_source(&services), chrome.accent(), cx);
+        // The person's contrast theme over all of it, now and as they change it.
+        let (asked, asks) = async_channel::unbounded();
+        follow_contrast(move |contrast| {
+            let _ = asked.send_blocking(contrast);
+        });
+        while let Ok(contrast) = asks.try_recv() {
+            window_host::show_contrast(contrast, cx);
+        }
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while let Ok(contrast) = asks.recv().await {
+                cx.update(|cx| window_host::show_contrast(contrast, cx));
+            }
+        })
+        .detach();
         // On Linux the desktop says it a moment later: as it last said meanwhile, so the window never opens light on a
         // dark desktop.
         if cfg!(target_os = "linux")
@@ -556,7 +574,7 @@ fn main() {
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(asked) = stopping.recv().await {
                     match asked {
-                        // Again while it asks, that is a yes, as Quit's is.
+                        // A second never comes here: it ends the process (signals.rs).
                         signals::Asked::ToQuit => {
                             cx.update(|cx| shell.ask_quit(cx));
                             continue;

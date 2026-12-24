@@ -5051,6 +5051,11 @@ impl<M: InputModeKind> InputBaseState<M> {
             cursor.stop(cx);
         });
         self.clamp_number_value(window, cx);
+        // Chromium shows a field's start again once it isn't typed in
+        // (`TextFieldInputType::HandleBlurEvent`).
+        if self.is_single_line() {
+            self.reset_scroll_to_start();
+        }
         cx.emit(InputEvent::Blur);
         cx.notify();
     }
@@ -9508,6 +9513,31 @@ mod tests {
                 assert_eq!(state.unmask_value(), "1234");
             });
         });
+    }
+
+    #[gpui::test]
+    fn a_field_shows_its_start_again_once_it_is_left(cx: &mut TestAppContext) {
+        let input_view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+        let input = input_view.input;
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.focus(window, cx);
+                state.replace_text_in_range(None, &"a long value ".repeat(40), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let scrolled = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| input.read_with(cx, |state, _| state.scroll_handle.offset().x))
+        };
+        assert!(scrolled(&mut cx) < px(0.), "typed past its end");
+        cx.update(|window, cx| input.update(cx, |state, cx| state.on_blur(window, cx)));
+        cx.update(|window, cx| {
+            window.blur(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert_eq!(scrolled(&mut cx), px(0.));
     }
 
     #[gpui::test]

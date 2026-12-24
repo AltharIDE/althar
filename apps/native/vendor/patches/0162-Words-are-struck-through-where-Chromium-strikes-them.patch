@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 01:19:14 +0000
+Subject: [PATCH] Words are struck through where Chromium strikes them
+
+The line's middle is two thirds of the font's ascent under the top of the words, rounded to a device
+pixel, and a part of a pixel of its thickness is let go. GPUI had it a pixel lower.
+---
+ gpui/src/text_system/line.rs | 32 +++++++++++++++++++++++++++++++-
+ gpui/src/window.rs           |  7 ++++---
+ 2 files changed, 35 insertions(+), 4 deletions(-)
+
+diff --git a/gpui/src/text_system/line.rs b/gpui/src/text_system/line.rs
+index f900669..1e33605 100644
+--- a/gpui/src/text_system/line.rs
++++ b/gpui/src/text_system/line.rs
+@@ -593,6 +593,14 @@ impl WrappedLine {
+     }
+ }
+ 
++/// Where a line struck through words has its top, from their baseline, in device pixels: Chromium
++/// puts its middle at two thirds of the font's ascent, rounded, under the top of the words, and
++/// rounds where that has it start (`TextDecorationInfo::SetLineThroughLineData`).
++fn strikethrough_from_baseline(ascent: Pixels, thickness: Pixels) -> Pixels {
++    let ascent = ascent.0.round();
++    px((2. * ascent / 3. - thickness.0 / 2. + 0.5).floor() - ascent)
++}
++
+ fn paint_line(
+     origin: Point<Pixels>,
+     layout: &LineLayout,
+@@ -790,7 +798,11 @@ fn paint_line(
+                                 point(
+                                     glyph_origin.x,
+                                     glyph_origin.y
+-                                        + (((layout.ascent * 0.5) + baseline_offset.y) * 0.5),
++                                        + baseline_offset.y
++                                        + strikethrough_from_baseline(
++                                            layout.ascent * scale_factor,
++                                            run_strikethrough.thickness * scale_factor,
++                                        ) / scale_factor,
+                                 ),
+                                 StrikethroughStyle {
+                                     color: Some(run_strikethrough.color.unwrap_or(style_run.color)),
+@@ -1645,6 +1657,24 @@ mod tests {
+         });
+     }
+ 
++    /// As Chromium has it over Inter, whose ascent is 0.96875 em: the size in device pixels, and how far under the
++    /// top of the words the line starts.
++    #[test]
++    fn a_line_is_struck_where_chromium_strikes_it() {
++        for (size, under) in [
++            (11., 7.),
++            (12., 7.),
++            (12.5, 7.),
++            (20., 12.),
++            (24., 14.),
++            (40., 24.),
++        ] {
++            let ascent = px(0.96875 * size);
++            let from = strikethrough_from_baseline(ascent, px(size / 10.));
++            assert_eq!(ascent.0.round() + from.0, under, "{size}");
++        }
++    }
++
+     #[test]
+     fn test_split_at_invariants() {
+         // Split "abcdef" at every possible byte index and verify structural invariants.
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 3c0de8c..4f15366 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -7421,10 +7421,11 @@ impl Window {
+             thickness: style.thickness * self.paint_scale.scale,
+             ..*style
+         };
+-        let height = style.thickness;
++        // A part of a pixel over is let go, as Chromium has it: 2.8 are two.
++        let thickness = ScaledPixels((style.thickness.0 * scale_factor + 0.001).floor().max(1.));
+         let bounds = Bounds {
+             origin: origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor))),
+-            size: size(self.snap_stroke(width), self.snap_stroke(height)),
++            size: size(self.snap_stroke(width), thickness),
+         };
+         let opacity = self.painted_opacity;
+ 
+@@ -7433,7 +7434,7 @@ impl Window {
+             pad: 0,
+             bounds,
+             content_mask: self.snapped_content_mask(),
+-            thickness: self.snap_stroke(style.thickness),
++            thickness,
+             color: style.color.unwrap_or_default().opacity(opacity),
+             wavy: false.into(),
+             rounding: Rounding::default(),

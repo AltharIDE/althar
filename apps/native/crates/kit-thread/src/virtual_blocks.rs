@@ -55,7 +55,7 @@ pub const OVERSCAN: f32 = 900.;
 const LEAD: f32 = 30.;
 const LEAD_AFTER_YOU: f32 = 6.;
 /// How many blocks each way of the view's top are looked at for having changed: more than show and [`OVERSCAN`] holds.
-const NEAR: usize = 64;
+const NEAR: usize = 40;
 /// Threads whose heights are kept, at most.
 const MEMORIES: usize = 40;
 
@@ -192,8 +192,15 @@ impl Blocks {
         *kept = blocks;
     }
 
-    /// Has the blocks beyond the view that aren't drawn from what they were measured from measured again: the list lays out
-    /// what shows, and takes the height of the rest as it was, so a card that came to say more out of sight left the
+    /// What the block at `at` is now, by the same key: what it says to the navigator moved, and nothing else of the thread.
+    pub fn set_one(&self, at: usize, block: Block) {
+        let mut kept = self.0.blocks.borrow_mut();
+        debug_assert_eq!(kept[at].key, block.key);
+        kept[at] = block;
+    }
+
+    /// Has the blocks beyond the view that aren't drawn from what they were measured from measured again, those alone: the
+    /// list takes the height of what it doesn't show as it was, so a card that came to say more out of sight left the
     /// scrollbar as if it said less. The web's `ResizeObserver` hears of it.
     fn measure_changed(&self, of: impl Fn(usize) -> Of) {
         let (list, count) = (&self.0.list, self.len());
@@ -201,19 +208,18 @@ impl Blocks {
             true => count,
             false => list.logical_scroll_top().item_ix,
         };
-        let changed: Vec<usize> = {
-            let (blocks, measured) = (self.0.blocks.borrow(), self.0.measured.borrow());
-            (top.saturating_sub(NEAR)..count.min(top + NEAR))
-                .filter(|&at| (measured.get(&blocks[at].key)).is_some_and(|was| *was != of(at)))
-                .collect()
-        };
-        for at in changed {
-            self.0
-                .measured
-                .borrow_mut()
-                .remove(&self.0.blocks.borrow()[at].key);
-            list.remeasure_items(at..at + 1);
-        }
+        let (blocks, measured) = (self.0.blocks.borrow(), self.0.measured.borrow());
+        // What opens the thread goes with those near: it says it reads what came before while that comes in under it. And it
+        // is measured from the start, as it is like no other block: one never laid out stands as tall as they are on average.
+        let near = top.saturating_sub(NEAR)..count.min(top + NEAR);
+        let changed =
+            (0..near.start.min(1))
+                .chain(near)
+                .filter(|&at| match measured.get(&blocks[at].key) {
+                    Some(was) => *was != of(at),
+                    None => at == 0,
+                });
+        list.measure_again(changed.collect::<Vec<_>>());
     }
 
     pub fn len(&self) -> usize {
@@ -312,7 +318,7 @@ impl Blocks {
             item_ix: at,
             offset_in_item: lead - over,
         });
-        window.on_next_frame(|window, _| window.refresh());
+        window.refresh_before_shown();
     }
 
     /// The list's own state, for a scrollbar.
@@ -431,6 +437,7 @@ type DrawnFrom = Rc<dyn Fn(usize) -> Option<DrawnOf>>;
 pub struct DrawnOf {
     of: Rc<dyn Any>,
     same: fn(&dyn Any, &dyn Any) -> bool,
+    every_frame: bool,
 }
 
 impl DrawnOf {
@@ -441,6 +448,16 @@ impl DrawnOf {
                 let (one, other) = (one.downcast_ref::<T>(), other.downcast_ref::<T>());
                 one.is_some() && one == other
             },
+            every_frame: false,
+        }
+    }
+
+    /// Of one drawn in every frame it shows in all the same: compared only to know, out of the view, whether it is as tall
+    /// as it was.
+    pub fn every_frame(self) -> DrawnOf {
+        DrawnOf {
+            every_frame: true,
+            ..self
         }
     }
 }
@@ -724,7 +741,7 @@ impl RenderOnce for VirtualBlocks {
             let of = of(at);
             let id = of.1.key.clone();
             (measured.0.measured.borrow_mut()).insert(id.clone(), of.clone());
-            if of.0.is_none() {
+            if of.0.as_ref().is_none_or(|of| of.every_frame) {
                 return make(at, window, cx);
             }
             let make = make.clone();
@@ -757,7 +774,7 @@ impl RenderOnce for VirtualBlocks {
 #[cfg(test)]
 mod tests {
     use std::{
-        cell::RefCell,
+        cell::{Cell, RefCell},
         rc::Rc,
         time::{Duration, Instant},
     };
@@ -1140,6 +1157,8 @@ mod tests {
         thread: Blocks,
         /// Each block's key and how tall it is.
         list: Rc<RefCell<Vec<(String, f32)>>>,
+        /// One drawn in every frame.
+        every: Rc<Cell<Option<usize>>>,
     }
 
     impl Column {
@@ -1176,10 +1195,18 @@ mod tests {
             let column = self.clone();
             open(app, move |_, _| {
                 let (list, tall) = (column.list.clone(), column.list.clone());
+                let every = column.every.get();
                 let blocks = VirtualBlocks::new(&column.thread, move |at, _, _| {
                     vec![Held::any(div().w_full().h(px(list.borrow()[at].1)))]
                 })
-                .drawn_from(move |at| Some(DrawnOf::new(tall.borrow()[at].1)));
+                .drawn_from(move |at| {
+                    let of = DrawnOf::new(tall.borrow()[at].1);
+                    Some(if every == Some(at) {
+                        of.every_frame()
+                    } else {
+                        of
+                    })
+                });
                 div()
                     .w(px(600.))
                     .h(px(800.))
@@ -1237,6 +1264,39 @@ mod tests {
         frame(cx);
         frame(cx);
         assert_eq!((most(&column), column.top("b6", cx)), (400., was));
+    }
+
+    /// A thread opens at its bottom, past where its first block is laid out: the scrollbar knows it all the same.
+    #[test]
+    fn it_knows_how_tall_what_opens_the_thread_is() {
+        let mut app = app();
+        let column = Column::new(0, 18);
+        column.grow("b0", 20.);
+        column.show(&mut app);
+        let most = f32::from(column.thread.0.list.max_offset_for_scrollbar().y);
+        assert_eq!(most, 920.);
+    }
+
+    /// What opens a thread, drawn in every frame it shows in, is as tall as it is once it says less out of sight.
+    #[test]
+    fn it_hears_what_opens_the_thread_say_less() {
+        let mut app = app();
+        let column = Column::new(0, 12);
+        column.every.set(Some(0));
+        column.grow("b0", 184.);
+        let cx = column.show(&mut app);
+        let most = |column: &Column| f32::from(column.thread.0.list.max_offset_for_scrollbar().y);
+        assert_eq!(most(&column), 484.);
+        // More come under it, and it is further off than the list measures.
+        let mut more = column.list.borrow().clone();
+        more.extend((12..28).map(|at| (format!("b{at}"), 100.)));
+        column.set(more);
+        frame(cx);
+        assert_eq!(most(&column), 2084.);
+        column.grow("b0", 100.);
+        frame(cx);
+        assert_eq!(most(&column), 2000.);
+        assert_eq!(column.top("b27", cx), 700.);
     }
 
     /// The room over the thread scrolls away with its first block: a block between the view's top and where the thread

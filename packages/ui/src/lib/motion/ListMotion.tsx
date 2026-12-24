@@ -300,12 +300,19 @@ const shift = (r: DOMRect, x: number, y: number) => new DOMRect(r.left + x, r.to
  * read of the page is in the window's px, a `translate` of ours in its own.
  * Within the app, 1; drawn smaller as a picture of the app (a page shows the
  * screen scaled down), a move read on the page is that much shorter in its
- * own px, and slid by the page's px it would overshoot and jump back.
+ * own px, and slid by the page's px it would overshoot and jump back. What
+ * the item itself is scaled by, still growing in, is no part of that: its
+ * `translate` goes by the page's px around it.
  */
-const scaleOf = (el: HTMLElement, r: DOMRect) => ({
-  x: el.offsetWidth > 0 ? r.width / el.offsetWidth : 1,
-  y: el.offsetHeight > 0 ? r.height / el.offsetHeight : 1,
-})
+const scaleOf = (el: HTMLElement, r: DOMRect) => {
+  const [across = 1, down = across] = getComputedStyle(el)
+    .scale.split(' ')
+    .map((one) => Number.parseFloat(one) || 1)
+  return {
+    x: el.offsetWidth > 0 ? r.width / (el.offsetWidth * across) : 1,
+    y: el.offsetHeight > 0 ? r.height / (el.offsetHeight * down) : 1,
+  }
+}
 
 interface Size {
   readonly w: number

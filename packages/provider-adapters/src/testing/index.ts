@@ -7,6 +7,7 @@ import { keeper } from '../processes/keeper'
 export * from './fakeAgent'
 export * from './recorded'
 export * from './fileHolds'
+export * from './fileScript'
 export * from './script'
 
 /** The fake agent's process entry point, to run with Bun. */

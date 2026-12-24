@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import type { Once, Sample } from './memory'
+import { type Once, type Sample, UNCOUNTED } from './memory'
 import { scenarioNamed, SHARE } from './scenarios'
 
 export type App = 'electron' | 'native'
@@ -190,6 +190,15 @@ const mb = (value: number | undefined) => (value === undefined ? '' : value.toFi
 /** The total's detail the table shows: PSS's parts, which add up to it. */
 const PARTS = ['anon', 'file', 'shmem']
 
+/** The parts of a macOS footprint the table shows, largest first: each kind of a MiB or more in some phase, and what isn't counted last. */
+const footprintKinds = (result: Result): ReadonlyArray<string> => {
+  if (result.machine.platform !== 'darwin') return []
+  const most = (kind: string) => Math.max(...result.phases.map((phase) => phase.detail[kind]?.median ?? 0))
+  const kinds = [...new Set(result.phases.flatMap((phase) => Object.keys(phase.detail)))]
+  const counted = kinds.filter((kind) => kind !== UNCOUNTED && most(kind) >= 1)
+  return [...counted.toSorted((a, b) => most(b) - most(a)), ...kinds.filter((kind) => kind === UNCOUNTED)]
+}
+
 /**
  * A result as a table: each role's median and largest sample in each phase, the total and its parts, what the window
  * side holds alone and its parts, the runtime left out, and the window and the runtime together.
@@ -215,6 +224,7 @@ export const table = (result: Result): string => {
       ...roles.map((role) => row(role, most(role), (phase) => phase.roles[role])),
       row(result.machine.platform === 'linux' ? 'PSS' : 'total', String(processes), (phase) => phase.total),
       ...PARTS.filter((part) => has((phase) => phase.detail[part])).map((part) => row(`  ${part}`, '', (phase) => phase.detail[part])),
+      ...footprintKinds(result).map((kind) => row(`  ${kind}`, '', (phase) => phase.detail[kind])),
       ...(has((phase) => phase.detail.anon)
         ? [row('PSS of anon and shmem', '', (phase) => sum(phase.detail.anon, phase.detail.shmem))]
         : []),

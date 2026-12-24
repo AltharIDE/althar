@@ -330,7 +330,8 @@ impl LineWrapper {
 
     /// Truncates a line at its end as CSS's `text-overflow: ellipsis` does: it keeps the most
     /// graphemes whose shaped advance (kerning and letter-spacing included), with the affix
-    /// after them, fits the width, and trims nothing before the affix. `shaped` is the whole
+    /// after them, fits the width, and trims nothing before the affix. The affix is measured by
+    /// the font alone, with no letter-spacing, as Chromium shapes its own. `shaped` is the whole
     /// line, shaped with `runs`. Where it cut, if it did, is the cut line's length less the
     /// affix's; [`LineLayout::cut_with_affix`] sets the affix there as Chromium does.
     pub fn truncate_shaped_line_end<'a>(
@@ -344,9 +345,10 @@ impl LineWrapper {
         if shaped.width <= truncate_width {
             return (line, Cow::Borrowed(runs));
         }
+        let spacing = runs.last().map_or(px(0.), |run| run.font.letter_spacing);
         let affix_width: Pixels = truncation_affix
             .chars()
-            .map(|c| self.width_for_char(c))
+            .map(|c| self.width_for_char(c) - spacing)
             .sum();
         let mut cut = 0;
         for (ix, _) in line.grapheme_indices(true) {
@@ -781,16 +783,25 @@ fn truncate_runs(
         let run_end = run_start + run.len;
         let mut prefix_len = removed.start.saturating_sub(run_start).min(run.len);
         let mut suffix_len = run_end.saturating_sub(removed.end).min(run.len);
+        let mut affix_len = 0;
         if (run_start..run_end).contains(&affix_index) {
-            if truncate_from == TruncateFrom::Start {
+            if run.underline.is_some() || run.strikethrough.is_some() {
+                affix_len = affix.len();
+            } else if truncate_from == TruncateFrom::Start {
                 suffix_len += affix.len();
             } else {
                 prefix_len += affix.len();
             }
         }
-        for len in [prefix_len, suffix_len] {
+        // No line is drawn under the affix or through it, as Chromium draws none of a "…".
+        for (len, is_affix) in [(prefix_len, false), (affix_len, true), (suffix_len, false)] {
             if len > 0 {
-                result_runs.push(TextRun { len, ..run.clone() });
+                let mut result_run = TextRun { len, ..run.clone() };
+                if is_affix {
+                    result_run.underline = None;
+                    result_run.strikethrough = None;
+                }
+                result_runs.push(result_run);
             }
         }
         run_start = run_end;
@@ -1730,8 +1741,25 @@ mod tests {
             ),
             vec![TextRun {
                 len: 7,
-                ..single_run
+                ..single_run.clone()
             }],
+        );
+
+        // Struck through or underlined, the words are, and not the "…".
+        let struck = TextRun {
+            strikethrough: Some(crate::StrikethroughStyle::default()),
+            underline: Some(crate::UnderlineStyle::default()),
+            ..single_run.clone()
+        };
+        assert_eq!(
+            truncate_runs(std::slice::from_ref(&struck), 4..12, "…", TruncateFrom::End),
+            vec![
+                TextRun { len: 4, ..struck },
+                TextRun {
+                    len: 3,
+                    ..single_run
+                }
+            ],
         );
     }
 

@@ -29,7 +29,7 @@ use crate::primitives::tabbing::Tabbing as _;
 use crate::{
     ActiveTheme,
     control::{focus_handle, shadows},
-    motion::{Pop, Transform, leave_behind::modal_exit, scaled},
+    motion::{Pop, Transform, leave_behind::modal_exit, page_turn::PageTurn, scaled},
     observe::Observe,
     observe::ObservePart as _,
     primitives::{
@@ -84,6 +84,16 @@ impl Default for DialogProps {
 
 type Handler = Then;
 
+/// What a dialog was on the page before, while it turns into the next ([`Dialog::turning`]).
+pub struct DialogWas {
+    pub title: SharedString,
+    /// It had a step back.
+    pub back: bool,
+    pub tall: bool,
+    /// Its buttons, drawn again: nothing presses them.
+    pub actions: Vec<AnyElement>,
+}
+
 /// A modal question: `Dialog::new("abandon", title, on_close).description(…).actions(…)`.
 #[derive(IntoElement)]
 pub struct Dialog {
@@ -101,6 +111,7 @@ pub struct Dialog {
     back: Option<SharedString>,
     /// The description as drawn, where it is more than words (a name in code among them).
     described: Option<AnyElement>,
+    turning: Option<(PageTurn, DialogWas)>,
     style: StyleRefinement,
 }
 
@@ -128,6 +139,7 @@ impl Dialog {
             auto_focus: None,
             back: None,
             described: None,
+            turning: None,
             style: StyleRefinement::default(),
         }
     }
@@ -205,6 +217,13 @@ impl Dialog {
         to: impl Fn(&mut Window, &mut App) -> Option<FocusHandle> + 'static,
     ) -> Dialog {
         self.return_focus = Some(Rc::new(to));
+        self
+    }
+
+    /// One page of it is becoming another: its title and its buttons cross over from what they `was`, and it goes to
+    /// where the new page stands. Its page is the consumer's to turn.
+    pub fn turning(mut self, turning: Option<(PageTurn, DialogWas)>) -> Dialog {
+        self.turning = turning;
         self
     }
 
@@ -289,6 +308,8 @@ fn give_back(
         && let Some(before) = before.and_then(|before| before.upgrade())
         && before.is_rendered(window)
     {
+        // Without its tip: the web leaves the focus with the page here, and shows none.
+        super::hover_card::press_brings_focus(&before, cx);
         before.focus(window, cx);
         return;
     }
@@ -469,6 +490,41 @@ impl RenderOnce for Dialog {
                 .child(heading)
                 .into_any_element(),
         };
+        // What was goes before what is comes, each where it stands.
+        let (turn, was) = self.turning.unzip();
+        let (old_title, was_tall, old_actions) = match was {
+            Some(was) => (Some((was.title, was.back)), was.tall, was.actions),
+            None => (None, props.tall, Vec::new()),
+        };
+        let words_show = turn.map_or((0., 1.), |turn| turn.words());
+        let head = match old_title {
+            None => head,
+            Some((title, back)) => {
+                let label = self.back.clone().unwrap_or(words.back.into());
+                let title = div()
+                    .text_size(px(15.))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .line_height(Line::Times(1.35))
+                    .text_color(colour(theme.t_1))
+                    .child(title);
+                let old = match back {
+                    false => title,
+                    true => div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .mt(px(-4.))
+                        .ml(px(-6.))
+                        .child(BackButton::new("back", label))
+                        .child(title),
+                };
+                div()
+                    .relative()
+                    .child(was_drawn("head-was", old, words_show.0).left_0())
+                    .child(div().opacity(words_show.1).child(head))
+                    .into_any_element()
+            }
+        };
         let body = (!self.children.is_empty()).then(|| {
             div()
                 .mt(px(16.))
@@ -491,6 +547,7 @@ impl RenderOnce for Dialog {
         };
         let actions = (!self.actions.is_empty()).then(|| {
             div()
+                .relative()
                 .flex()
                 .flex_none()
                 .justify_end()
@@ -504,14 +561,28 @@ impl RenderOnce for Dialog {
                         .mr(beside)
                         .bg(colour(theme.paper))
                 })
-                .children(self.actions)
+                .when(!old_actions.is_empty(), |actions| {
+                    let old = div().flex().gap(px(8.)).children(old_actions);
+                    actions.child(
+                        was_drawn("actions-was", old, words_show.0)
+                            .right_0()
+                            .when(props.tall, |was| was.top(px(12.))),
+                    )
+                })
+                .children((self.actions.into_iter()).map(|action| match turn {
+                    Some(_) => div().opacity(words_show.1).child(action).into_any_element(),
+                    None => action,
+                }))
         });
         let width = px(props.width).min(viewport.width - px(32.));
-        let (top, most) = props.stands.unwrap_or(if props.tall {
-            (0.07, 0.86)
-        } else {
-            (0.18, 0.7)
-        });
+        let stands = |tall: bool| match tall {
+            true => (0.07, 0.86),
+            false => (0.18, 0.7),
+        };
+        let (mut top, most) = props.stands.unwrap_or(stands(props.tall));
+        if let Some(turn) = turn.filter(|_| props.stands.is_none()) {
+            top = turn.moves(stands(was_tall).0, top);
+        }
         let max_height = viewport.height * most;
         let mut dialog = div()
             .id((id.clone(), "content"))
@@ -691,6 +762,20 @@ impl RenderOnce for Dialog {
             tokens::Z_DIALOG,
         )
     }
+}
+
+/// What was there, still, over nothing it could be pressed for: its own layer takes the press.
+fn was_drawn(id: &'static str, was: impl IntoElement, shows: f32) -> gpui_kit::Div {
+    let copy = div()
+        .id(id)
+        .relative()
+        .opacity(shows)
+        .child(was)
+        .child(div().absolute().inset_0().occlude());
+    div()
+        .absolute()
+        .top_0()
+        .child(crate::observe::still_copy(copy.into_any_element()))
 }
 
 /// The dialog's box, kept as its layer's, where a press is inside it.
@@ -960,6 +1045,51 @@ mod tests {
             keys("escape", cx);
             after(Duration::from_millis(600), cx);
         }
+    }
+
+    /// Opened from a menu, it gives focus back to the menu's button, whose tip stays away: the web's has no focus then.
+    #[test]
+    fn gives_focus_back_to_a_menus_button_without_its_tip() {
+        use crate::foundations::IconName;
+        use crate::primitives::{IconButton, Menu, MenuItem};
+        let mut app = app();
+        let asked = Rc::new(Cell::new(false));
+        let state = asked.clone();
+        let cx = open(&mut app, move |_, _| {
+            let (asks, closes) = (state.clone(), state.clone());
+            let delete = MenuItem::new("Delete…").on_select(move |_, window, _| {
+                asks.set(true);
+                window.refresh();
+            });
+            let button = IconButton::new("more", IconName::More, "More");
+            div()
+                .child(Menu::new("menu", button, "More").child(delete))
+                .children(state.get().then(|| {
+                    Dialog::new("dialog", "Delete it?", move |window, _| {
+                        closes.set(false);
+                        window.refresh();
+                    })
+                    .child(Field::new("why").aria_label("Why"))
+                }))
+                .into_any_element()
+        });
+        let more = named(accesskit::Role::Button, "More", cx).bounds.center();
+        click(more, cx);
+        after(Duration::from_millis(600), cx);
+        let item = named(accesskit::Role::MenuItem, "Delete…", cx);
+        click(item.bounds.center(), cx);
+        after(Duration::from_millis(600), cx);
+        assert!(asked.get());
+        keys("escape", cx);
+        after(Duration::from_millis(600), cx);
+        assert!(!asked.get());
+        let has =
+            |role, cx: &mut VisualTestContext| nodes(cx).iter().any(|one| one.node.role() == role);
+        assert!(!has(accesskit::Role::Tooltip, cx));
+        // It has the focus all the same.
+        keys("enter", cx);
+        after(Duration::from_millis(600), cx);
+        assert!(has(accesskit::Role::Menu, cx));
     }
 
     /// Enter in a field submits the form once (the web story asserts `toHaveBeenCalledOnce`).

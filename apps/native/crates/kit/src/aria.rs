@@ -57,6 +57,9 @@ impl<E> WithAria<E> {
 pub trait AriaExt: Sized {
     /// Writes `aria` on the node GPUI builds for this part.
     fn aria(self, aria: Aria) -> WithAria<Self> {
+        if aria.covers {
+            crate::observe::say_modal();
+        }
         WithAria {
             inner: self,
             aria,

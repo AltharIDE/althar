@@ -114,6 +114,8 @@ struct Gone {
     at: Bounds<Pixels>,
     since: Instant,
     timing: Timing,
+    /// How it showed as it went: still coming in, as far as it had come.
+    from: Transform,
     to: Transform,
     update: u64,
 }
@@ -124,6 +126,8 @@ struct Update {
     number: u64,
     /// Drawn in another list than before.
     travelled: HashSet<SharedString>,
+    /// Drawn in the list they were in, after other items than before: they are to slide.
+    pushed: HashSet<SharedString>,
     shifted: bool,
 }
 
@@ -264,16 +268,31 @@ impl State {
             .filter(|(key, list)| before.get(*key).is_some_and(|was| was != *list))
             .map(|(key, _)| key.clone())
             .collect();
+        let mut pushed = HashSet::new();
+        for (list, keys) in lists {
+            let Some((_, had)) = was.iter().find(|(was, _)| was == list) else {
+                continue;
+            };
+            let same = keys.iter().zip(had).take_while(|(now, was)| now == was);
+            let same = same.count();
+            let after = keys.iter().skip(same).filter(|key| had.contains(key));
+            pushed.extend(after.cloned());
+        }
         if came.len() <= FRESH {
             for key in &came {
                 self.entering.insert(key.clone(), (now, number));
             }
         }
+        let pop = pop_of(self);
+        let mut coming: HashMap<SharedString, Transform> = HashMap::new();
         for (key, _) in &went {
             self.journeys.remove(*key);
-            self.entering.remove(*key);
+            if let Some((since, _)) = self.entering.remove(*key)
+                && let Some(shown) = entering(options.enter, reduced, pop, now - since)
+            {
+                coming.insert((*key).clone(), shown);
+            }
         }
-        let pop = pop_of(self);
         if went.len() <= FRESH {
             for (key, list) in &went {
                 let (Some(stood), Some(copy)) = (self.stood.get(*key), self.copies.get(*key))
@@ -283,22 +302,26 @@ impl State {
                 if !shown.contains(list) {
                     continue;
                 }
-                let to = match reduced {
-                    true => Transform {
-                        opacity: 0.,
-                        ..Transform::NONE
+                // Gone while it still came in, it fades from where and as large as it showed, as the web's copy does.
+                let from = Transform {
+                    opacity: 1.,
+                    ..coming.get(*key).copied().unwrap_or(Transform::NONE)
+                };
+                let to = Transform {
+                    opacity: 0.,
+                    scale: if reduced {
+                        from.scale
+                    } else {
+                        from.scale * pop
                     },
-                    false => Transform {
-                        opacity: 0.,
-                        scale: pop,
-                        ..Transform::NONE
-                    },
+                    ..from
                 };
                 self.gone.push(Gone {
                     copy: copy.clone(),
                     at: Bounds::new(stood.shown.origin, stood.laid.size),
                     since: now,
                     timing: if reduced { FADE } else { EXIT },
+                    from,
                     to,
                     update: number,
                 });
@@ -312,6 +335,7 @@ impl State {
         self.update = Some(Update {
             number,
             travelled,
+            pushed,
             shifted: false,
         });
     }
@@ -457,6 +481,7 @@ impl State {
             at: Bounds::new(stood.shown.origin, stood.laid.size),
             since: now,
             timing: if self.reduced { FADE } else { EXIT },
+            from: Transform::NONE,
             to: Transform {
                 opacity: 0.,
                 scale: pop_of(self),
@@ -571,6 +596,20 @@ impl HeldPress {
 }
 
 impl Lists {
+    /// Whether an item is on its way to its place in its list, or is to set off in this frame, as its lists were just
+    /// told: what its CSS says of it as it slides.
+    pub fn slides(&self, key: &SharedString, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        let going = state.journeys.get(key).is_some_and(|it| {
+            let by = it.by_at(super::now(cx));
+            !it.travel && by.is_some()
+        });
+        going
+            || !state.still
+                && !state.reduced
+                && (state.update.as_ref()).is_some_and(|update| update.pushed.contains(key))
+    }
+
     /// A line within that keeps an order of its own (a row moved by a key, or dragged), said as it is drawn: its items slide
     /// as that changes, though these lists were told nothing, and are a drag's while `still`, as is the update that ends it.
     pub fn line(
@@ -894,7 +933,7 @@ impl Element for Root {
                     (
                         gone.copy.clone(),
                         gone.at,
-                        Transform::NONE.mix(&gone.to, progress),
+                        gone.from.mix(&gone.to, progress),
                     )
                 })
                 .collect()
@@ -1196,6 +1235,15 @@ mod tests {
         assert_eq!(drawn.copy("b"), Some((0., 20.)));
         drawn.after(50);
         assert_eq!(drawn.copy("b"), None);
+    }
+
+    #[test]
+    fn fades_an_item_gone_as_it_came_in_from_where_it_showed() {
+        let mut drawn = board(lanes(&[&["a"]]), false);
+        drawn.set(|it| it.lanes = lanes(&[&["a", "b"]]));
+        assert_eq!(drawn.at("b"), (0., 26.));
+        drawn.set(|it| it.lanes = lanes(&[&["a"]]));
+        assert_eq!(drawn.copy("b"), Some((0., 26.)));
     }
 
     #[test]

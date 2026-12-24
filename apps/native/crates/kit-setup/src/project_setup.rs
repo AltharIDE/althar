@@ -25,6 +25,7 @@ use std::rc::Rc;
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _, Live},
+    control::fieldset_disabled,
     control::focus_handle,
     css::{El, Module, State, el},
     forced::{self, Kind},
@@ -357,6 +358,9 @@ impl RenderOnce for SetupRepositories {
                 .placeholder(find_words.clone())
                 .default_value(self.query.clone())
         });
+        // In a form being sent, the field takes nothing.
+        let off = fieldset_disabled(cx);
+        find.update(cx, |input, cx| input.set_disabled(off, cx));
         // What it finds changes as a host connects.
         let asks = window.use_keyed_state((id.clone(), "asks"), cx, |_, _| find_words.clone());
         if *asks.read(cx) != find_words {
@@ -642,8 +646,16 @@ impl RenderOnce for SetupRepositories {
                                 .attr("data-row", "")
                                 .id(row_ids[at].clone())
                                 .pointer(pointer)
+                                .disabled(off)
                                 .on(root)
-                                .observed()
+                                .finish(move |host| {
+                                    host.aria(Aria {
+                                        disabled: off,
+                                        ..Aria::default()
+                                    })
+                                    .observe()
+                                    .into_any_element()
+                                })
                                 .child(
                                     el(&STYLES, "repoMark")
                                         .tag("span")
@@ -727,7 +739,7 @@ impl RenderOnce for SetupRepositories {
                 .aria_label(t.find.clone())
                 .when(!query.is_empty(), |field| field.aria_value(query.clone()))
                 .aria_placeholder(find_words.clone())
-                .track_focus(&field_focus)
+                .when(!off, |field| field.track_focus(&field_focus))
                 .capture_key_down(move |event, window, cx| {
                     if event.keystroke.key == "down"
                         && let Some(row) = walk.first()
@@ -753,6 +765,7 @@ impl RenderOnce for SetupRepositories {
                             El::new()
                                 .tag("input")
                                 .attr("type", "search")
+                                .disabled(off)
                                 .on(field_host)
                                 .observed()
                                 .element(LineInput::new(&find)),

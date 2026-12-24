@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use althar_client::HERE;
 use althar_client::elsewhere::model::WslFolder;
-use althar_kit::theme::{Appearance, Laid, Theme};
+use althar_kit::theme::{Appearance, Contrast, Laid, Theme};
 use althar_shell::attention::notify::Allowed;
 use althar_shell::edge;
 use althar_shell::places::attachments::{Refused, measure};
@@ -32,6 +32,7 @@ use althar_shell::system::clipboard::token_in;
 use althar_shell::system::icons;
 use althar_shell::system::open::{open_external, open_folder};
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
+use althar_shell::windows::contrast::ContrastTheme;
 use althar_shell::windows::external::{outside_address, thread_link_address};
 use althar_shell::windows::scheme::Scheme;
 use althar_shell::workspaces::wsl::paths::{WslFolders, wsl_path_of};
@@ -97,6 +98,23 @@ pub fn show_appearance(chosen: &str, cx: &mut App) {
     }));
     let shows = given.unwrap_or_else(|| Appearance::of(cx.window_appearance()));
     Theme::set(shows, cx);
+}
+
+/// Shows every window in the colours of the person's contrast theme, or as they chose here where none is on.
+pub fn show_contrast(theme: Option<ContrastTheme>, cx: &mut App) {
+    let colour = |rgb: althar_shell::windows::desktop::Rgb| {
+        let channel = |channel: u8| f32::from(channel) / 255.;
+        althar_tokens::Rgba::new(channel(rgb.r), channel(rgb.g), channel(rgb.b), 1.)
+    };
+    let contrast = theme.map(|theme| Contrast {
+        canvas: colour(theme.window),
+        text: colour(theme.text),
+        link: colour(theme.link),
+        gray: colour(theme.gray),
+        highlight: colour(theme.highlight),
+        highlight_text: colour(theme.highlight_text),
+    });
+    Theme::contrast(contrast, cx);
 }
 
 /// Lays the system's accent over Althar's while Settings › Appearance says so and it keeps contrast (`SystemAccent.tsx`):
@@ -307,10 +325,15 @@ fn asked_for(options: PathPromptOptions, cx: &AsyncApp) -> BoxedLocal<Vec<PathBu
 }
 
 /// The person's picture in a file, its kind by its name as a browser says it. One larger than the cloud takes is refused
-/// by its size, so it isn't read.
-fn portrait_at(path: &Path) -> Option<Portrait> {
+/// by its size, so it isn't read; one that can't be read is of no kind, which is refused in words too.
+fn portrait_at(path: &Path) -> Portrait {
+    portrait_read(path).unwrap_or_default()
+}
+
+fn portrait_read(path: &Path) -> Option<Portrait> {
     let size = usize::try_from(std::fs::metadata(path).ok()?.len()).ok()?;
-    let ending = path.extension()?.to_str()?.to_ascii_lowercase();
+    let ending = path.extension().unwrap_or_default().to_string_lossy();
+    let ending = ending.to_ascii_lowercase();
     let media_type = match ending.as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -595,13 +618,13 @@ impl Host for AppHost {
         let executor = self.cx.background_executor().clone();
         async move {
             let path = picked.await.into_iter().next()?;
-            executor.spawn(async move { portrait_at(&path) }).await
+            Some(executor.spawn(async move { portrait_at(&path) }).await)
         }
         .boxed_local()
     }
 
     fn read_portrait(&self, path: PathBuf) -> BoxedLocal<Option<Portrait>> {
-        self.behind(move || portrait_at(&path))
+        self.behind(move || Some(portrait_at(&path)))
     }
 
     fn attach(&self, path: PathBuf) -> BoxedLocal<Option<Attached>> {

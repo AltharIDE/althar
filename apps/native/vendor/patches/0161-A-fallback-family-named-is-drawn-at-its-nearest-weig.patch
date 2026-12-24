@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 00:56:12 +0000
+Subject: [PATCH] A fallback family named is drawn at its nearest weight
+
+A family of the words' list with no face at exactly their weight was passed over for the font the system
+finds for the character: Inter's files at 500 and 600 drew no arrow among words at 550. The nearest face
+is taken, as a browser takes it.
+---
+ cosmic-text/src/font/fallback/mod.rs         |  7 ++++
+ gpui_renderer_wgpu/src/cosmic_text_system.rs | 37 ++++++++++++++++++++
+ 2 files changed, 44 insertions(+)
+
+diff --git a/cosmic-text/src/font/fallback/mod.rs b/cosmic-text/src/font/fallback/mod.rs
+index 0a820a9..6139107 100644
+--- a/cosmic-text/src/font/fallback/mod.rs
++++ b/cosmic-text/src/font/fallback/mod.rs
+@@ -390,6 +390,13 @@ impl<'a> FontFallbackIter<'a> {
+ 
+             match (is_mono, default_font_match_key.as_ref()) {
+                 (false, None) => {
++                    // A family asked for by name with no face at that very weight is drawn in its nearest, as a
++                    // browser draws it, and not passed over for a font nobody named.
++                    let default_family = self.default_families[self.default_i - 1];
++                    let family_name = self.font_system.db().family_name(default_family).to_owned();
++                    if let Some(font) = self.nearest_in_family(&family_name) {
++                        return Some(font);
++                    }
+                     missing_warn!(
+                         "No default font match for {:?} at weight {}",
+                         self.default_families[self.default_i - 1],
+diff --git a/gpui_renderer_wgpu/src/cosmic_text_system.rs b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+index c9df81e..dbe935e 100644
+--- a/gpui_renderer_wgpu/src/cosmic_text_system.rs
++++ b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+@@ -1894,6 +1894,43 @@ mod tests {
+         Ok(())
+     }
+ 
++    #[test]
++    fn a_fallback_named_is_drawn_at_its_nearest_weight() -> Result<()> {
++        // With the system's fonts, one of which has the character too.
++        let text_system = CosmicTextSystem::new("Lilex");
++        text_system.add_fonts(vec![Cow::Borrowed(LILEX)])?;
++        let mut state = text_system.0.write();
++        // Lilex is here at 400 alone; a variable font's words ask for any weight there is.
++        let attrs = Attrs::new()
++            .family(Family::Name("Lilex"))
++            .weight(Weight(550));
++        let line = ShapeLine::new(
++            &mut state.font_system,
++            "\u{2500}",
++            &AttrsList::new(&attrs),
++            cosmic_text::Shaping::Advanced,
++            4,
++        );
++        let laid = line.layout(
++            14.,
++            None,
++            cosmic_text::Wrap::None,
++            None,
++            None,
++            cosmic_text::Hinting::Disabled,
++        );
++        let drawn = laid[0].glyphs[0].font_id;
++        let family = &state
++            .font_system
++            .db()
++            .face(drawn)
++            .context("a face")?
++            .families[0]
++            .0;
++        assert_eq!(family, "Lilex");
++        Ok(())
++    }
++
+     #[test]
+     fn emoji_are_the_clusters_drawn_as_one() {
+         let found = |text: &'static str| -> Vec<&'static str> {

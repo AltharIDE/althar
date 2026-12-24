@@ -13,7 +13,8 @@ use std::rc::Rc;
 use althar_client::reads::Watch;
 use althar_client::{HERE, Workspace, command_id};
 use althar_contract::{
-    CodeFile, CodeFound, CodePlace, CodeText, OpenCodePayload, PlaceOfCodePayload, calls,
+    CodeFile, CodeFileSinceNow, CodeFound, CodePlace, CodeText, OpenCodePayload,
+    PlaceOfCodePayload, calls,
 };
 use futures_lite::future::{BoxedLocal, FutureExt};
 use jiff::Timestamp;
@@ -67,11 +68,23 @@ pub fn code_key(found: &CodeFound) -> String {
     parts.join("\n")
 }
 
-/// How it opens first: as it was when said, where the lines it named were rewritten since; else as it is. (The contract's
-/// `since.now` reads the same absent and null, so a rewrite isn't told here from a file not followed.)
+/// How it opens first: as it was when said, where the lines it named were rewritten since; else as it is.
 // kit: thread/firstMode once ported
-pub fn first_mode(_found: &CodeFound) -> CodeMode {
-    CodeMode::Now
+pub fn first_mode(found: &CodeFound) -> CodeMode {
+    match found {
+        CodeFound::CodeFile(file) if rewritten(file) => CodeMode::Then,
+        _ => CodeMode::Now,
+    }
+}
+
+/// Whether the lines a message named were rewritten since: the wire's `null`, where one left out says nothing of them.
+fn rewritten(file: &CodeFile) -> bool {
+    (file.since.as_ref()).is_some_and(|since| matches!(since.now, Some(None)))
+}
+
+/// Where the lines a message named are now, where its file changed since.
+fn moved_to(file: &CodeFile) -> Option<&CodeFileSinceNow> {
+    file.since.as_ref()?.now.as_ref()?.as_ref()
 }
 
 fn extension_of(path: &str) -> String {
@@ -116,23 +129,28 @@ pub fn panel_mode(found: &CodeFound) -> CodeMode {
     }
 }
 
-/// The lines to mark in what is shown: those named, followed to where they are now; none past the file's end.
+/// The lines to mark in what is shown: those named, followed to where they are now; none past the file's end, nor
+/// rewritten.
 // kit: thread/markOf once ported
 pub fn mark_of(file: &CodeFile, mode: CodeMode) -> Option<(i64, i64)> {
     let line = file.line?;
     if file.since.is_none() && line as f64 > file.lines.get() {
         return None;
     }
-    match file.since.as_ref().and_then(|since| since.now.as_ref()) {
-        Some(now) if mode != CodeMode::Then => Some((now.line, now.end.unwrap_or(now.line))),
-        _ => Some((line, file.end.unwrap_or(line))),
+    let named = Some((line, file.end.unwrap_or(line)));
+    if mode == CodeMode::Then {
+        return named;
     }
+    if rewritten(file) {
+        return None;
+    }
+    moved_to(file).map_or(named, |now| Some((now.line, now.end.unwrap_or(now.line))))
 }
 
 /// The line to open the file at in an editor: where the lines named are now.
 // kit: thread/lineToOpen once ported
 pub fn line_to_open(file: &CodeFile) -> Option<i64> {
-    if let Some(now) = file.since.as_ref().and_then(|since| since.now.as_ref()) {
+    if let Some(now) = moved_to(file) {
         return Some(now.line);
     }
     file.line.filter(|line| *line as f64 <= file.lines.get())
@@ -510,6 +528,11 @@ impl CodePanel {
 
     pub fn found(&self) -> &CodeFound {
         &self.open.found
+    }
+
+    /// Whether it went on top of what it was opened from.
+    pub fn on_top(&self) -> bool {
+        self.open.on_top
     }
 
     /// The way it is shown: the one the person chose for this file, else how the panel first shows it.

@@ -18,13 +18,14 @@ use std::{
 use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
+    foundations::{ByScene, Moving},
     motion::{Moved, Timing, mix, now, reduced_motion},
     primitives::Pressable,
 };
 use althar_tokens::{CubicBezier, EASE_FOLD, Easing};
 use althar_words::words;
 use gpui_kit::{
-    App, ClickEvent, ElementId, IntoElement, Pixels, Point, RenderOnce, SharedString,
+    App, ClickEvent, ElementId, IntoElement, LoopPose, Pixels, Point, RenderOnce, SharedString,
     StyleRefinement, Styled, Task, Window, base::input::IndentInline, point, px,
 };
 use serde::Deserialize;
@@ -171,6 +172,8 @@ struct Morph {
     /// The place in the line of those coming in, of its own words.
     entering: HashMap<Key, u32>,
     gone: Vec<Gone>,
+    /// Draws it again as the last word stands, where the scene moves them.
+    ends: Option<Task<()>>,
 }
 
 impl Morph {
@@ -188,6 +191,7 @@ impl Morph {
             return;
         }
         self.since = Some(now);
+        self.ends = None;
         self.by.clear();
         self.entering.clear();
         self.from.clear();
@@ -210,14 +214,32 @@ impl Morph {
     /// How long ago this idea came in, while any of its words is still on its way.
     fn going(&mut self, now: Instant) -> Option<Duration> {
         let elapsed = now.saturating_duration_since(self.since?);
-        let last = ENTER_AFTER * (self.entering.len() as u32).saturating_sub(1);
-        let whole = (GLIDE_DELAY + GLIDE.duration).max(ENTER_DELAY + last + ENTER.duration);
-        if elapsed >= whole {
+        if elapsed >= self.whole() {
             self.since = None;
             return None;
         }
         Some(elapsed)
     }
+
+    /// How long it takes for all of them to stand.
+    fn whole(&self) -> Duration {
+        let last = ENTER_AFTER * (self.entering.len() as u32).saturating_sub(1);
+        (GLIDE_DELAY + GLIDE.duration).max(ENTER_DELAY + last + ENTER.duration)
+    }
+}
+
+/// How the words are moved as one idea becomes the next.
+#[derive(Clone, Copy)]
+enum Mover<'a> {
+    /// By the view, drawn anew for each frame: the first, which finds where they stand, and where the scene can't.
+    View,
+    /// By the scene, drawn once.
+    Scene {
+        by: &'a ByScene,
+        since: Instant,
+        whole: Duration,
+        window: &'a Window,
+    },
 }
 
 /// How a word is drawn a moment into the morph.
@@ -272,8 +294,27 @@ impl Look {
         }
     }
 
+    /// How the scene has it, `by` from where it is laid out to where it stood.
+    fn pose(self, by: Point<Pixels>) -> LoopPose {
+        LoopPose {
+            shift: point(
+                f32::from(by.x) * self.left,
+                f32::from(by.y) * self.left + self.down,
+            ),
+            scale: point(self.scale, self.scale),
+            opacity: self.opacity.max(0.),
+            ..LoopPose::default()
+        }
+    }
+
     /// `word` drawn so, moved from where it is laid out by what `from` says of there.
-    fn draw(self, word: El, from: impl FnOnce(Point<Pixels>) -> Point<Pixels> + 'static) -> El {
+    /// `moving` has the scene move it from there.
+    fn draw(
+        self,
+        word: El,
+        moving: Option<Moving>,
+        from: impl FnOnce(Point<Pixels>) -> Point<Pixels> + 'static,
+    ) -> El {
         let word = match self.opacity {
             opacity if opacity < 1. => {
                 let faded = StyleRefinement::default().opacity(opacity.max(0.));
@@ -282,6 +323,10 @@ impl Look {
             _ => word,
         };
         word.around(move |word| {
+            let word = match moving {
+                Some(moving) => moving.draw(word).into_any_element(),
+                None => word,
+            };
             Moved::new(word, point(px(0.), px(0.)), self.scale)
                 .placed(move |laid| {
                     let from = from(laid.origin);
@@ -289,6 +334,24 @@ impl Look {
                 })
                 .into_any_element()
         })
+    }
+}
+
+impl Mover<'_> {
+    /// What has the scene move a word as `pose` says of it so long into the morph; none where the view does.
+    fn moving(self, pose: impl Fn(Duration) -> LoopPose + 'static) -> Option<Moving> {
+        match self {
+            Mover::View => None,
+            Mover::Scene {
+                by,
+                since,
+                whole,
+                window,
+            } => {
+                let at = move |share: f32| pose(whole.mul_f32(share));
+                Some(Moving::once(by, since, whole, at, window))
+            }
+        }
     }
 }
 
@@ -341,6 +404,7 @@ impl Styled for Ideas {
 /// `line` holding the sentence's words: the start every idea shares, quieter, then the idea's, each a box of its own
 /// with a space before it. The web wraps a word and its space in a span of no class; here they stand in the line
 /// itself, since a span holding an inline box is not set in its block's lines.
+#[allow(clippy::too_many_arguments)]
 fn sentence(
     line: El,
     lead: &str,
@@ -348,24 +412,36 @@ fn sentence(
     kept: &Rc<RefCell<Morph>>,
     now: Instant,
     still: bool,
+    by: Option<&ByScene>,
+    window: &Window,
 ) -> El {
     let words = words_of(lead, idea);
-    let (elapsed, gone) = {
+    let (elapsed, gone, mover) = {
         let mut morph = kept.borrow_mut();
         morph.turn(words.clone(), now);
-        (morph.going(now), morph.gone.clone())
+        let elapsed = morph.going(now);
+        // Once each was laid out, how far it comes from is known.
+        let mover = match (by, morph.since) {
+            (Some(by), Some(since)) if morph.from.is_empty() && since < now => Mover::Scene {
+                by,
+                since,
+                whole: morph.whole(),
+                window,
+            },
+            _ => Mover::View,
+        };
+        (elapsed, morph.gone.clone(), mover)
     };
     let said = |class, word: &Key| el(&STYLES, class).tag("span").text(word.1.clone());
     let line = words.into_iter().enumerate().fold(line, |line, (at, key)| {
         let line = if at > 0 { line.text(" ") } else { line };
         let entering = kept.borrow().entering.get(&key).copied();
-        let look = match (elapsed, entering) {
-            (None, _) => Look::REST,
-            (Some(elapsed), Some(place)) => {
+        let look = move |elapsed: Duration| match entering {
+            Some(place) => {
                 let delay = ENTER_DELAY + ENTER_AFTER * place;
                 Look::entering(ENTER.after(delay, elapsed), still)
             }
-            (Some(elapsed), None) => Look {
+            None => Look {
                 left: match still {
                     true => 0.,
                     false => 1. - GLIDE.after(GLIDE_DELAY, elapsed),
@@ -374,8 +450,16 @@ fn sentence(
             },
         };
         let word = said(if key.0 { "word lead" } else { "word" }, &key);
+        let (look, moving) = match (elapsed, mover) {
+            (None, _) => (Look::REST, None),
+            (Some(elapsed), Mover::View) => (look(elapsed), None),
+            (Some(_), Mover::Scene { .. }) => {
+                let from = kept.borrow().by.get(&key).copied().unwrap_or_default();
+                (Look::REST, mover.moving(move |at| look(at).pose(from)))
+            }
+        };
         let kept = kept.clone();
-        line.child(look.draw(word, move |laid| {
+        line.child(look.draw(word, moving, move |laid| {
             let mut morph = kept.borrow_mut();
             morph.laid.insert(key.clone(), laid);
             if let Some(stood) = morph.from.remove(&key) {
@@ -388,11 +472,23 @@ fn sentence(
         return line;
     }
     let ghosts = gone.into_iter().map(|gone| {
-        let progress = LEAVE.progress(now.saturating_duration_since(gone.since));
+        let look = move |elapsed| Look::leaving(LEAVE.progress(elapsed), still);
         let word = said(if gone.word.0 { "ghost lead" } else { "ghost" }, &gone.word)
             .style("left", "0px")
             .style("top", "0px");
-        Look::leaving(progress, still).draw(word, move |laid| gone.at - laid)
+        let (look, moving) = match mover {
+            Mover::View => (look(now.saturating_duration_since(gone.since)), None),
+            // Drawn where it stood, where the scene has it go.
+            Mover::Scene { .. } => {
+                let stands = Look {
+                    left: 1.,
+                    ..Look::REST
+                };
+                let pose = move |at| look(at).pose(Point::default());
+                (stands, mover.moving(pose))
+            }
+        };
+        look.draw(word, moving, move |laid| gone.at - laid)
     });
     line.child(
         el(&STYLES, "gone")
@@ -457,6 +553,7 @@ impl RenderOnce for Ideas {
         }
         let idea = ideas[place_of(kept.read(cx).draw, size)].clone();
         let (morph, now, still) = (kept.read(cx).morph.clone(), now(cx), reduced_motion(cx));
+        let by = ByScene::of((self.id.clone(), "morph"), window, cx);
         let line = match self.on_take {
             None => sentence(
                 el(&STYLES, "line").tag("p"),
@@ -465,6 +562,8 @@ impl RenderOnce for Ideas {
                 &morph,
                 now,
                 still,
+                by.as_ref(),
+                window,
             ),
             Some(take) => {
                 let (name, said) = (text.whole(&lead, &idea), idea.clone());
@@ -494,12 +593,27 @@ impl RenderOnce for Ideas {
                     &morph,
                     now,
                     still,
+                    by.as_ref(),
+                    window,
                 )
             }
         };
         let mut morph = morph.borrow_mut();
-        if morph.going(now).is_some() || !morph.gone.is_empty() {
-            window.request_animation_frame();
+        let going = morph.going(now);
+        if going.is_some() || !morph.gone.is_empty() {
+            match going {
+                // Drawn once more as they stand; each is moved there by the scene meanwhile.
+                Some(elapsed) if by.is_some() && morph.since != Some(now) => {
+                    if morph.ends.is_none() {
+                        let (kept, left) = (kept.downgrade(), morph.whole() - elapsed);
+                        morph.ends = Some(cx.spawn(async move |cx| {
+                            cx.background_executor().timer(left).await;
+                            let _ = kept.update(cx, |_, cx| cx.notify());
+                        }));
+                    }
+                }
+                _ => window.request_animation_frame(),
+            }
         }
         ideas_el.child(line)
     }
@@ -679,9 +793,11 @@ mod tests {
         })
     }
 
-    /// The words both ideas share glide from where they stood; the rest dissolve there, and are gone by the end.
+    /// The words both ideas share glide from where they stood; the rest dissolve there, and are gone by the end. Drawn anew
+    /// for each frame, for its lines to be read where they show: `tests/ideas_same.rs` holds the scene to the same.
     #[test]
     fn morphs_one_idea_into_the_next() {
+        althar_kit::foundations::loops::sample(true);
         let mut app = app();
         let cx = open(&mut app, |_, _| {
             let pool = ["tidy my desktop", "make room on my desktop"];

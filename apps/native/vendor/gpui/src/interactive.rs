@@ -738,6 +738,42 @@ impl Render for ExternalText {
 pub enum ExternalDragPayload {
     /// Real on-disk paths, handed to the platform as an outbound file drag.
     Files(FileDragPaths),
+    /// What would be copied: words, with their HTML where they have it, a link's address, or a file made for it.
+    Item(crate::ClipboardItem),
+}
+
+impl ExternalDragPayload {
+    /// What it is as it would be copied.
+    pub fn item(&self) -> crate::ClipboardItem {
+        match self {
+            Self::Files(paths) => crate::ClipboardItem {
+                entries: vec![crate::ClipboardEntry::ExternalPaths(ExternalPaths(
+                    (paths.entries().iter())
+                        .map(|(path, _)| path.clone())
+                        .collect(),
+                ))],
+            },
+            Self::Item(item) => item.clone(),
+        }
+    }
+
+    /// Its words, where it has any: a file's path isn't.
+    pub fn words(&self) -> Option<String> {
+        let Self::Item(item) = self else { return None };
+        (item.entries().iter())
+            .find_map(|entry| match entry {
+                crate::ClipboardEntry::String(words) => Some(words.text().clone()),
+                _ => None,
+            })
+            .filter(|words| !words.is_empty())
+    }
+
+    /// The web address it is, alone, where it is one.
+    pub fn link(&self) -> Option<crate::SharedString> {
+        let text = self.words()?;
+        let web = text.starts_with("https://") || text.starts_with("http://");
+        (web && !text.contains(char::is_whitespace)).then(|| text.into())
+    }
 }
 
 /// Paths handed to the platform for a native file drag. Directory metadata is

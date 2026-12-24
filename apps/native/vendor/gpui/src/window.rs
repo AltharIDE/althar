@@ -1724,6 +1724,8 @@ pub struct Window {
     /// Each line of text painted, kept while a test asks for them ([`Window::keep_painted_text`]).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) painted_text: Option<Vec<PaintedText>>,
+    /// The boxes and lines painted by the paint being traced ([`Window::trace_paint`]).
+    pub(crate) traced: Option<Vec<Traced>>,
     /// What takes focus or scrolls in the frame, kept beside the lines ([`Window::kept_interactive`]).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) kept_interactive: Vec<KeptInteractive>,
@@ -1758,6 +1760,7 @@ pub struct Window {
     default_prevented: bool,
     /// What the keys nothing takes scroll.
     pub(crate) scrolls_by_key: crate::elements::ScrollsByKey,
+    pub(crate) middle_scroll: Option<crate::elements::MiddleScroll>,
     pub(crate) mouse_position: Point<Pixels>,
     mouse_hit_test: HitTest,
     pub(crate) modifiers: Modifiers,
@@ -2088,6 +2091,27 @@ pub struct PaintedText {
     /// under one its line box is turned, its top at the box's right, so its baseline, ascent
     /// and descent are measured from there leftwards.
     pub turns: u8,
+}
+
+impl Window {
+    /// Starts keeping the boxes and lines of text painted from here on, where they are laid out,
+    /// whether or not a mask or an opacity lets them show: each box with a fill, a border or a
+    /// shadow, and each row of each line. For what draws an outline of a part before it shows: it
+    /// starts this before the part is painted and ends it after ([`Self::end_trace`]).
+    pub fn start_trace(&mut self) {
+        self.traced = Some(Vec::new());
+    }
+
+    /// What has been painted since [`Self::start_trace`], in the order it was.
+    pub fn end_trace(&mut self) -> Vec<Traced> {
+        self.traced.take().unwrap_or_default()
+    }
+
+    pub(crate) fn trace(&mut self, bounds: Bounds<Pixels>, radius: Pixels, text: bool) {
+        if let Some(traced) = self.traced.as_mut() {
+            traced.push(Traced { bounds, radius, text });
+        }
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -2952,6 +2976,9 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);
+                        if !active {
+                            window.end_middle_scroll(cx);
+                        }
                         if active && let Some(tabs) = window.platform_window.tabbed_windows() {
                             SystemWindowTabController::sync_tab_group(cx, tabs);
                         }
@@ -3192,6 +3219,7 @@ impl Window {
             reported_first_baseline: None,
             #[cfg(any(test, feature = "test-support"))]
             painted_text: None,
+            traced: None,
             #[cfg(any(test, feature = "test-support"))]
             kept_interactive: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
@@ -3214,6 +3242,7 @@ impl Window {
             focus_lost_path: SmallVec::new(),
             default_prevented: true,
             scrolls_by_key: Default::default(),
+            middle_scroll: None,
             mouse_position,
             mouse_hit_test: HitTest::default(),
             modifiers,
@@ -4317,6 +4346,12 @@ impl Window {
         &self.rendered_frame.scene
     }
 
+    /// Returns how many paths the most recently rendered frame's scene has.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_paths(&self) -> usize {
+        self.rendered_frame.scene.paths.len()
+    }
+
     /// Returns the quads in the most recently rendered frame's scene, so tests can assert on
     /// painted output without rasterizing the frame. Quad bounds are in scaled pixels and are
     /// not clipped; each quad carries the content mask it will be clipped to when drawn. Quads
@@ -5078,6 +5113,10 @@ impl Window {
                 self.invalidator.dirty_view(view);
             }
             drawn = self.draw_frame(cx);
+        }
+        // Asked for still where no part is open: the next frame is drawn whole, as this one would be.
+        if mem::take(&mut self.keeping.unsound) {
+            self.refresh_whole();
         }
         // Said still, it moves by itself: the next frame has it.
         for view in self.take_drawn_again() {
@@ -7017,6 +7056,9 @@ impl Window {
         opaque: bool,
     ) {
         self.invalidator.debug_assert_paint();
+        if shadows.iter().any(|shadow| shadow.color.a > 0.) {
+            self.trace(bounds, corner_radii.top_left, false);
+        }
 
         let scale_factor = self.painted_scale_factor();
         let content_mask = self.snapped_content_mask();
@@ -7195,6 +7237,13 @@ impl Window {
     /// Use `Corners::clamp_radii_for_quad_size` if the radii should fit within the bounds.
     pub fn paint_quad(&mut self, quad: PaintQuad) {
         self.invalidator.debug_assert_paint();
+
+        let edges = quad.border_widths;
+        if !quad.background.is_transparent()
+            || [edges.top, edges.right, edges.bottom, edges.left].iter().any(|width| *width > px(0.))
+        {
+            self.trace(quad.bounds, quad.corner_radii.top_left, false);
+        }
 
         let opacity = self.painted_opacity;
         let snapped_bounds = self.painted_bounds(quad.bounds);
@@ -7421,10 +7470,11 @@ impl Window {
             thickness: style.thickness * self.paint_scale.scale,
             ..*style
         };
-        let height = style.thickness;
+        // A part of a pixel over is let go, as Chromium has it: 2.8 are two.
+        let thickness = ScaledPixels((style.thickness.0 * scale_factor + 0.001).floor().max(1.));
         let bounds = Bounds {
             origin: origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor))),
-            size: size(self.snap_stroke(width), self.snap_stroke(height)),
+            size: size(self.snap_stroke(width), thickness),
         };
         let opacity = self.painted_opacity;
 
@@ -7433,7 +7483,7 @@ impl Window {
             pad: 0,
             bounds,
             content_mask: self.snapped_content_mask(),
-            thickness: self.snap_stroke(style.thickness),
+            thickness,
             color: style.color.unwrap_or_default().opacity(opacity),
             wavy: false.into(),
             rounding: Rounding::default(),
@@ -8496,12 +8546,13 @@ impl Window {
         subscription
     }
 
-    fn reset_cursor_style(&self, cx: &mut App) {
+    pub(crate) fn reset_cursor_style(&self, cx: &mut App) {
         // Set the cursor only if we're the active window.
         if self.is_window_hovered() {
             // A drag can start before the next paint records its cursor in the frame.
             let style = cx
                 .active_drag_cursor_style()
+                .or_else(|| self.middle_scroll.as_ref().map(|scroll| scroll.cursor()))
                 .or_else(|| self.rendered_frame.cursor_style(self))
                 .unwrap_or(CursorStyle::Arrow);
             cx.platform.set_cursor_style(style);
@@ -8556,6 +8607,14 @@ impl Window {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         self.press_came(&event, cx);
+        if self.middle_scroll_hears(&event, cx) {
+            #[cfg(feature = "profiler")]
+            self.window_profiler.end_input(false);
+            return DispatchEventResult {
+                propagate: false,
+                default_prevented: true,
+            };
+        }
         let update_count_before = self.invalidator.update_count();
         // Track input modality for focus-visible styling. Hover doesn't go by it: it stays through typing.
         let old_modality = self.last_input_modality;
@@ -8634,9 +8693,7 @@ impl Window {
             // Translate dragging and dropping of external files from the operating system
             // to internal drag and drop events.
             PlatformInput::FileDrop(file_drop) => match file_drop {
-                FileDropEvent::Entered { position, paths } => {
-                    self.dragged_in(position, paths, cx)
-                }
+                FileDropEvent::Entered { position, paths } => self.dragged_in(position, paths, cx),
                 FileDropEvent::TextEntered { position, text } => {
                     self.dragged_in(position, text, cx)
                 }
@@ -8753,6 +8810,14 @@ impl Window {
             pressed_button: Some(MouseButton::Left),
             modifiers: Modifiers::default(),
         })
+    }
+
+    /// Hands a drag to the system, for other apps to take: one of the app's own, or that of something it shows, as the
+    /// pointer leaves the window with its button down. Whether the system took it; the button let go is then the
+    /// system's to hear, and [`FileDropEvent::Ended`] what says it is over.
+    pub fn drag_out(&self, payload: &crate::ExternalDragPayload) -> bool {
+        self.platform_window.can_start_external_drag()
+            && self.platform_window.start_external_drag(payload)
     }
 
     fn promote_external_drag_to_platform(&mut self, event: &PlatformInput, cx: &mut App) {
@@ -8983,6 +9048,13 @@ impl Window {
                 self.blur(cx);
             }
             self.scrolls_by_key.pressed(self.focus_generation);
+            if let Some(down) = event.downcast_ref::<crate::MouseDownEvent>()
+                && down.button == MouseButton::Middle
+                && cx.propagate_event
+            {
+                // What takes the focus prevents the default, so only one kept to itself starts none.
+                self.middle_scroll_starts(down.position, cx);
+            }
         }
 
         if cx.has_active_drag() {
@@ -10986,6 +11058,17 @@ pub struct PaintQuad {
     pub border_style: BorderStyle,
 }
 
+/// One thing painted while tracing ([`Window::start_trace`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Traced {
+    /// Where it was laid out in the window.
+    pub bounds: Bounds<Pixels>,
+    /// A box's corner radius, its first corner's.
+    pub radius: Pixels,
+    /// Whether it is a row of a line of text rather than a box.
+    pub text: bool,
+}
+
 impl PaintQuad {
     /// Sets the corner radii of the quad.
     pub fn corner_radii(self, corner_radii: impl Into<Corners<Pixels>>) -> Self {
@@ -11132,14 +11215,14 @@ mod tests {
     use crate::{
         AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
         ContentMask, Context, Corners, CursorStyle, DevicePixels, DispatchPhase, DragMoveEvent,
-        Empty, Entity, ExternalDragPayload, ExternalPaths, ExternalText, FileDragPaths, FileDropEvent,
-        FocusHandle, FontId, GlyphId, InputEvent as _, InteractiveElement as _, IntoElement,
-        KeyDownEvent, Keystroke, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-        MouseUpEvent, ParentElement, Pixels, PlatformAtlas as _, PlatformInput, Point, Render,
-        RenderGlyphParams, RenderImage, RenderSvgParams, RequestFrameOptions, ScaledPixels,
-        SharedString, StatefulInteractiveElement as _, Styled, TestAppContext, ThermalState,
-        TouchDragEvent, TouchEvent, TouchId, TouchPhase, Underline, UnderlineStyle, Window,
-        WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
+        Empty, Entity, ExternalDragPayload, ExternalPaths, ExternalText, FileDragPaths,
+        FileDropEvent, FocusHandle, FontId, GlyphId, InputEvent as _, InteractiveElement as _,
+        IntoElement, KeyDownEvent, Keystroke, LongPressEvent, MouseButton, MouseDownEvent,
+        MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, PlatformAtlas as _, PlatformInput,
+        Point, Render, RenderGlyphParams, RenderImage, RenderSvgParams, RequestFrameOptions,
+        ScaledPixels, SharedString, StatefulInteractiveElement as _, Styled, TestAppContext,
+        ThermalState, TouchDragEvent, TouchEvent, TouchId, TouchPhase, Underline, UnderlineStyle,
+        Window, WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
         prelude::FluentBuilder as _, px, size,
     };
 
@@ -11475,6 +11558,45 @@ mod tests {
             assert_eq!(shown, [px(200.)], "kept: {kept}");
             drop(view);
         }
+    }
+
+    /// Asks for another frame before each is shown, for as long as it is drawn by a size that isn't `settles` yet.
+    struct Unsettled {
+        size: Rc<Cell<usize>>,
+        settles: usize,
+    }
+
+    impl Render for Unsettled {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl crate::IntoElement {
+            let (size, settles) = (self.size.clone(), self.settles);
+            canvas(
+                move |_, window, _| {
+                    if size.get() < settles {
+                        size.set(size.get() + 1);
+                        window.refresh_before_shown();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .size_full()
+        }
+    }
+
+    #[gpui::test]
+    fn a_size_that_does_not_settle_waits_for_the_next_frame(cx: &mut TestAppContext) {
+        let size = Rc::new(Cell::new(20));
+        let of = size.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| Unsettled {
+            size: of,
+            settles: 20,
+        });
+        size.set(0);
+        cx.update(|window, cx| {
+            window.refresh_whole();
+            window.draw(cx).clear(cx);
+            assert_eq!(size.get(), 5, "a frame is drawn a few times at most");
+            assert!(window.invalidator.is_dirty(), "and the next goes on");
+        });
     }
 
     #[gpui::test]

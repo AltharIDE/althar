@@ -276,10 +276,21 @@ chooses to; it is written with no GPUI in it so it can be.
   and the pointer all go by the zoomed page (`e2e/zoom.spec.ts`). Less motion
   is read where Chromium reads it: a Mac's Reduce motion, Windows' Animation
   effects, a Linux desktop's animations through its Settings portal
-  (`e2e/lessMotion.spec.ts`). **A known difference:** Windows' contrast themes.
-  Chromium puts a page in the theme's own colours by itself (forced colours);
-  Althar asks for nothing there and has no style for it, and the native app
-  keeps its own colours. The others are in [what is left](native/left.md).
+  (`e2e/lessMotion.spec.ts`). Windows'
+  contrast themes: Chromium puts a page in the theme's colours by itself (forced
+  colours); the native app gives each of the kit's tokens the system's colour its
+  role stands for (`crates/kit/src/theme/contrast.rs`), so what is chosen or
+  floats still shows, which forced colours lose (`e2e/contrast.spec.ts`). The others are in [what is left](native/left.md).
+- **Two known differences in a conversation.** After Stop, Electron slides the
+  person's last message down into its place while the replies around it jump
+  there; natively all of it is in its place at once. It is an accident of the
+  page, not a motion we chose: the line saying the agent works goes, the thread
+  is that much shorter (30 px, measured frame by frame), and Chromium clamps its
+  scroll by as much, which `ListMotion` takes for a move of the only items it
+  knows there, the person's messages. And with nothing focused, Ctrl/Cmd+Z in
+  Electron undoes the last change in the last field typed in, as Chromium's
+  menu does; natively it does nothing until a field has the focus. The case
+  that met it most, a queued message's Edit, now gives the field the focus.
 - **And what main does that no screen shows:** telemetry and crash reports;
   the lag and frame logs; Linux's window chrome per desktop; file pickers
   through portals; the login item; the seasonal icons and the dock badge;
@@ -455,9 +466,13 @@ The functions the app runs from its start are laid side by side in the
 program, by a list recorded from its own runs
 (`apps/native/scripts/order/functions.txt`): what is written after it was
 recorded is strewn through the program, and 171 changes to the app's crates
-held 23 MB more on Linux with ten tasks open. So **`bun run order` is run in
-`apps/native` before each release**, on Linux, and what it writes committed;
-a package says so where the list is more than 50 changes old.
+held 23 MB more on Linux with ten tasks open. So `native-package.yml` records
+it anew from the very commit it packages (`bun run order`), for Linux's package
+and the Mac's, and a release takes the list its commit's packages were tried
+with. The one in the repository is what other builds take, the memory budget's
+among them, and what a package falls back to where none was recorded: it says so
+where that one is more than 50 changes old, and `bun run order`, on Linux,
+brings it up to date.
 
 Memory is a gate; times are reported nightly, as the repository keeps
 durations out of tests.
@@ -552,6 +567,14 @@ What must be true before a native release is cut, apart from its specs and budge
   packaging a release runs it first (CI without `--unsigned`). Once native has shipped,
   `FIRST_NATIVE` there names its first version, so that Electron's last stays the one asked, and a migration after that is
   the end of going back: the owner's to decide then.
+- **Nobody is moved to an app their computer can't open.** The native app needs macOS 13.5 or glibc 2.34, and its feed says so. An
+  Electron app reads Linux' only from the version that has `updates/runsHere.ts`, so that goes out in 0.13, before the switch.
+- **Nobody goes from 0.12 straight to it.** 0.13 and later read a feed of their own, `althar*.yml`
+  (`apps/desktop/src/main/updates/channel.ts`), and 0.12 and older can read only `latest*.yml`. A native release carries both:
+  its own version in the first, and in the second the last Electron release's feed, its files still fetched from there
+  (`scripts/package/olderFeeds.ts`). So 0.12.1 becomes 0.13, and 0.13 the native app. A native release is refused while the last
+  Electron one has no `althar*.yml` (`storeKnown.ts`), so this too has to be in 0.13. `releaseFeeds.test.ts` asks
+  electron-updater's own code which version each app is told of.
 - **A crash can be named.** The app ships with no symbols, so a panic says each place by how far into the program it is.
   Packaging keeps that build's own symbols in `out/symbols`, in no package, and the release carries them as
   `Althar-<version>-<system>-<processor>-symbols.tar.gz` beside its installers. Unpacked,
@@ -578,7 +601,7 @@ A native release then, on a tag or by hand as any release is:
    Mac job runs on macOS 15, where the native package is checked, and Electron's on macOS 26.
 3. **Is tried in each job**: installed, opened, updated from a feed there, and moved to from the last Electron release; a Mac's
    Intel build opens under Rosetta.
-4. **Carries the files an Electron release does, by the same names**, and the symbols: `releaseFiles.ts` gathers them, wants
+4. **Carries the files an Electron release does, by the same names**, the last Electron version's feeds for 0.12 and older, and the symbols: `releaseFiles.ts` gathers them, wants
    each and no other, compares each feed's digests with what is beside it, and has electron-updater's own code pick its package
    out of the feed. The draft is made only once every system's are together.
 
@@ -608,6 +631,8 @@ What only the owner can settle, none of it needing a new secret:
 
 No runner presses what these need pressed, nor signs in to a desktop. Each is tried once on the draft, by someone at that machine:
 
+- **Moving over**, on a Mac and Windows: Electron pinned to the Dock or taskbar, used, then updated into the native app: the pin
+  opens it, and on a Mac dictating, a notification and a project in Documents ask for nothing again.
 - **Windows**: a notification left until its banner goes, then pressed in the notification centre, opens its thread; a picture
   kept in a folder with a space in its name is shown selected in Explorer.
 - **A Mac**: with the island round the notch open and every window closed, a press on the Dock's icon opens the window; the
@@ -644,6 +669,27 @@ Found while porting, and a change to the product apart from the port: each is pr
   letters where it is wider than a line. `icu_segmenter` could find them: its models for the four are 0.3 MB in the
   app, its dictionaries for them 1.8 MB, and the one for Chinese and Japanese, by which Ctrl+Backspace would take a
   word as Chrome's does, 2 MB (`icu_segmenter_data` 2.1.1). None is in the app; the owner decides whether one is worth it.
+- **Only what changed is painted, where the processor paints.** With no graphics card (Linux in a virtual machine, CI) each
+  frame shown paints the whole window, whatever moved in it: about 23 ms of the software driver's time at 1440x900, on our
+  Linux machine. With a dot that breathes beside a 282-item thread and nothing else moving, at 15 frames a second, the window's
+  own thread took 18 ms of each second and the driver 338 to 364; with words coming in 20 times a second, 230 and 435 to 460.
+  It is 9 and 13 frames a second there since (`loops::pace`, `loops::words_wait`), at 206 and about 270 to 320 for the driver.
+  Painting cut to a fixed box, at the old pace, to see what a frame costs and not what it shows: 50 for the dot in 40x40 px, 63
+  in 720x40, 132 in 720x450; 69 to 83 for words. A copy of the whole window each frame, which the design needs, isn't in these.
+  How it could be built, in GPUI's `wgpu` renderer (`vendor/gpui_renderer_wgpu/src/wgpu_renderer.rs`, `record_frame`):
+  - The scene about to be shown, posed for its moment, is compared with the last one shown, kind by kind: what both start with
+    and end with is the same, and the boxes of the rest, as they were and as they are, are what to paint, in a few boxes and
+    not the one round them all, as a dot and a clock can be far apart.
+  - It is painted into a texture that keeps the last frame, cut to those boxes, and that is copied to the window's, as nothing
+    says which frame the window's own next texture holds. The texture is 5 MB at 1440x900: so only where the adapter is the
+    processor (`is_software_emulated`), and a graphics card goes on as it does. What it would save there, in battery, isn't
+    measured.
+  - Whole, wherever it isn't sure: a blur or another backdrop that a box touches, another size or scale, a page's own surface,
+    the first frame after the device was lost. A tile of the atlas drawn over with something else at the same place would look
+    the same to the comparison: check that none is.
+  - A box missed leaves old pixels on the screen, the worst fault to find. So the specs' build, under `ALTHAR_STALE`, paints
+    each such frame whole beside it and compares the two, pixel by pixel, before this is on for anyone.
+  - Windows and macOS paint by renderers of their own, which this leaves as they are.
 
 ## Where it stands
 
