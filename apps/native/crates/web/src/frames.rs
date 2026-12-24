@@ -183,6 +183,31 @@ pub struct Frames {
     _file: File,
 }
 
+/// How much the disk or the memory a file is on has left, where the system says: a mapping larger than it is made all the same,
+/// and ends whichever process first writes past what there is.
+fn room_beside(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        let mut disk = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+        // SAFETY: a path ended by a nul, and room for what is said of its disk, read only where the call filled it.
+        unsafe {
+            if libc::statvfs(path.as_ptr(), disk.as_mut_ptr()) != 0 {
+                return None;
+            }
+            let disk = disk.assume_init();
+            #[allow(clippy::unnecessary_cast)]
+            Some((disk.f_bavail as u64).saturating_mul(disk.f_frsize as u64))
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 impl Frames {
     /// Makes a mapping for frames of up to `capacity` bytes, at `path` (the window does this).
     pub fn create(path: &Path, capacity: usize) -> io::Result<Self> {
@@ -196,7 +221,13 @@ impl Frames {
         let file = (options.read(true).write(true))
             .create_new(true)
             .open(path)?;
-        file.set_len((HEADER + capacity * SLOTS as usize) as u64)?;
+        let size = HEADER + capacity * SLOTS as usize;
+        if room_beside(path).is_some_and(|room| room < size as u64) {
+            drop(file);
+            let _ = std::fs::remove_file(path);
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        file.set_len(size as u64)?;
         // SAFETY: the file is ours and sized; the other end only ever reads and writes through this same layout.
         let mut map = unsafe { MmapMut::map_mut(&file)? };
         map[AT_MAGIC..AT_MAGIC + 4].copy_from_slice(&MAGIC.to_le_bytes());
@@ -555,6 +586,20 @@ mod tests {
         std::os::unix::fs::symlink(&folder, &link).unwrap();
         assert!(own_folder(&link).is_err());
         let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn frames_with_no_room_for_them_are_refused_rather_than_ending_who_writes_them() {
+        let folder = std::env::temp_dir().join(format!("althar-frames-{}", std::process::id()));
+        let path = folder.join("frames");
+        std::fs::create_dir_all(&folder).unwrap();
+        let room = room_beside(&folder).unwrap() as usize;
+        let refused = Frames::create(&path, room).err().map(|why| why.kind());
+        assert_eq!(refused, Some(io::ErrorKind::StorageFull));
+        assert!(!path.exists());
+        assert!(Frames::create(&path, 4096).is_ok());
         let _ = std::fs::remove_dir_all(&folder);
     }
 }
