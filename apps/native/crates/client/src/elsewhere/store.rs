@@ -13,8 +13,8 @@
 //! Windows; here each call is made whole before the next, on the thread that asks, so none can be beside another.
 
 use std::fs;
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::io::Read;
+use std::path::PathBuf;
 
 use althar_contract::transport::https::HttpsTarget;
 use althar_contract::transport::ssh::{SshTarget, is_identity, js_length, ssh_arguments};
@@ -399,8 +399,8 @@ impl SavedWorkspaces {
         let temporary = self
             .profile
             .join(format!("workspaces-{}.tmp", uuid::Uuid::new_v4().simple()));
-        let written =
-            write_new(&temporary, &contents).and_then(|()| fs::rename(&temporary, self.path()));
+        let written = crate::kept::write_new(&temporary, &contents)
+            .and_then(|()| fs::rename(&temporary, self.path()));
         let _ = fs::remove_file(&temporary);
         // As the system says it, a full disk among it: what was kept is as it was.
         written.map_err(|error| error.to_string())?;
@@ -507,15 +507,4 @@ impl SavedWorkspaces {
             Ok((workspaces, ()))
         })
     }
-}
-
-/// A file made new, only its owner's, its bytes on the disk before it is closed.
-fn write_new(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path)?;
-    file.write_all(contents)?;
-    file.sync_all()
 }

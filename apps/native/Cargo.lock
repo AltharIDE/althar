@@ -717,6 +717,7 @@ dependencies = [
  "getrandom 0.4.4",
  "httparse",
  "icu_normalizer",
+ "libc",
  "memmap2",
  "percent-encoding",
  "serde",

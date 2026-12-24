@@ -3644,12 +3644,7 @@ impl Build {
         if css.display == Some(Display::ListItem)
             && let Some(marker) = own.list.and_then(|list| {
                 let node = self.parts[at].node;
-                let mut ordinal = 1;
-                let mut before = self.tree.node(node).prev;
-                while let Some(sibling) = before {
-                    ordinal += usize::from(&*self.tree.node(sibling).tag == "li");
-                    before = self.tree.node(sibling).prev;
-                }
+                let ordinal = self.tree.ordinal(node);
                 let padding =
                     |side: usize| css.padding[side].and_then(|len| len.px(font)).unwrap_or(0.);
                 let vars = &self.tree.node(node).vars;

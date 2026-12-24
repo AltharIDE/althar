@@ -850,10 +850,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 199. **A line breaks where Chromium's ICU breaks it** (`gpui`). By Unicode 17's rules, `line-break: normal`: Japanese before a
     small kana and before `ー`, Chinese around its quotes and Hebrew after its hyphens. And between the words of Thai, Lao,
     Khmer and Burmese, where the app says how to find them (`find_words_with`): GPUI has no list of their words.
-200. **A move by a word stops where a browser's does** (`gpui-base`). Ctrl with an arrow, Backspace or Delete took signs one
-    at a time, and `a.example` whole: it takes a run of them (`).`, `=>`, two emoji), parts words at a point or a colon,
-    stops after each line break going right, and takes Thai, Lao, Khmer and Burmese by their words, as a double press does.
-    Chromium going left stays at the start of a line; it goes on to the word before, as it did.
+200. **What a frame does after it is drawn goes by what changed** (`gpui`). Four things were done in every frame for all that
+    is in the window. A scene in which something stacks out of the order it was painted in, or a group has one thing over
+    another, was put together as it was painted and then again: after a frame that had to be, the next keeps only its
+    operations until it is finished (`Scene::put_together_once`). It was put together in new room each time, and is now in
+    what the last one left. Every entity read was told off and told again, and every element's state was moved from one
+    frame's table to the next's: now only those that came or went are.
 
 ### What the patches don't do yet
 

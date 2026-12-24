@@ -72,12 +72,37 @@ export const insideNative = (driver: NativeDriver) => {
   }
 }
 
-interface Traced {
+export interface Traced {
   readonly name: string
   readonly ph: string
+  readonly pid?: number
+  /** Which event's its stages are, one after another. */
+  readonly id2?: { readonly local?: string; readonly global?: string }
   /** In µs. */
   readonly ts: number
   readonly args: { readonly event_latency?: { readonly event_type?: string } }
+}
+
+/**
+ * How long each letter took, in ms, from its key to the swap of the frame it is in, as Chromium's trace follows it there: the
+ * next swap may be of something already moving, as the finder's highlight, that hasn't the letter yet.
+ */
+export const lettersIn = (heard: ReadonlyArray<Traced>, since: number): ReadonlyArray<number> => {
+  const same = (one: Traced, other: Traced) =>
+    one.pid === other.pid && one.id2?.local === other.id2?.local && one.id2?.global === other.id2?.global
+  return heard
+    .filter(
+      ({ name, ph, ts, args }) =>
+        name === 'EventLatency' && ph === 'b' && ts >= since && /KEY_PRESSED|KEY_DOWN/.test(args.event_latency?.event_type ?? ''),
+    )
+    .toSorted((one, other) => one.ts - other.ts)
+    .flatMap((key) => {
+      // An event's number is another's once it has ended.
+      const stages = heard.filter((one) => one.ts >= key.ts && same(one, key)).toSorted((one, other) => one.ts - other.ts)
+      const ended = stages.findIndex(({ name, ph }) => name === 'EventLatency' && ph === 'e')
+      const swap = stages.slice(0, ended + 1).find(({ name, ph }) => name === 'StartDrawToSwapStart' && ph === 'e')
+      return swap === undefined ? [] : [(swap.ts - key.ts) / 1000]
+    })
 }
 
 /** Acts in Electron's window, through its page's inspector. */
@@ -199,13 +224,7 @@ export const insideElectron = async (driver: ElectronDriver) => {
     const swaps = at(({ name }) => name === 'Swap').filter((one) => one > began)
     const rests = swaps.findIndex((one, i) => (swaps[i + 1] ?? Number.POSITIVE_INFINITY) - one > QUIET)
     const kept = act === 'key' || act === 'click' ? swaps.slice(0, rests + 1) : swaps
-    const letters =
-      act === 'type'
-        ? events(/KEY_PRESSED|RAW_KEY_DOWN|KEY_DOWN/).flatMap((one) => {
-            const next = swaps.find((swap) => swap > one)
-            return next === undefined ? [] : [next - one]
-          })
-        : []
+    const letters = act === 'type' ? lettersIn(heard, marked * 1000) : []
     return seen(
       kept.map((one) => one - began),
       letters,

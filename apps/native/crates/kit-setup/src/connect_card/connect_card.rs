@@ -427,6 +427,27 @@ mod tests {
         );
     }
 
+    /// Put down again, as by a press on nothing, its heading doesn't take the focus back: nothing that opened it is going.
+    #[test]
+    fn a_heading_whose_focus_is_put_down_lets_it_be() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            ConnectCard::new("card", "Connect Forgejo").into_any_element()
+        });
+        for _ in 0..2 {
+            frame(cx);
+        }
+        assert!(
+            cx.update(|window, _| window.focus_stands()),
+            "it opens on it"
+        );
+        cx.update(|window, cx| window.blur(cx));
+        for _ in 0..3 {
+            frame(cx);
+        }
+        assert!(!cx.update(|window, _| window.focus_stands()));
+    }
+
     /// What takes the focus out of sight is scrolled to, as a browser does what it focuses.
     #[test]
     fn a_heading_that_takes_the_focus_out_of_sight_is_scrolled_to() {

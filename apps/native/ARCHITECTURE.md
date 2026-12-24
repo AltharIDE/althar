@@ -86,7 +86,7 @@ A part's look is its CSS module, the web kit's own file: `bun run css` compiles 
 
 ## The vendored patches
 
-On 24 December 2026, 187 patches on 13 vendored crates, 35,564 lines added and 4,453 taken out. Ten of them (107, 74, 184, 60, 181, 73, 129, 43, 69, 160) are 41% of what is added. The next maintainer carries fewer only as GPUI, Taffy and gpui-base take some. Each was tried alone on the crates as published:
+As counted on 24 December 2026 (`vendor/patches` has today's): 187 patches on 13 vendored crates, 35,564 lines added and 4,453 taken out. Ten of them (107, 74, 184, 60, 181, 73, 129, 43, 69, 160) are 41% of what is added. The next maintainer carries fewer only as GPUI, Taffy and gpui-base take some. Each was tried alone on the crates as published:
 
 | What it is | Patches | Lines added | Apply alone | Could it be offered |
 |---|---|---|---|---|

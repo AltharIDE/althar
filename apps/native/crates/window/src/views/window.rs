@@ -88,6 +88,7 @@ use crate::shared::words::device;
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::around::Around;
+use althar_kit::css::el::stacked;
 use althar_kit::dom::InFront;
 
 /// What the person asks of a workspace that couldn't open or stopped, which the app does.
@@ -404,7 +405,7 @@ impl WindowView {
             phones: None,
             links: Links::default(),
             around: cx.new(|cx| Around::new(runtime, host.clone(), cx)),
-            preferences: PreferenceStore::new(host.clone()),
+            preferences: super::preferences(&host, cx),
             settings: HashMap::new(),
             new_projects: HashMap::new(),
             kept_chats: None,
@@ -2146,7 +2147,9 @@ impl Render for WindowView {
         let page = self.page(window, cx);
         match self.launching(cx) {
             // Over the bar too, which stands before the rest of the window.
-            Some(launch) => page.relative().child(InFront::new(launch)),
+            Some(launch) => page
+                .relative()
+                .child(stacked(launch, althar_tokens::Z_FLOAT + 1)),
             None => page,
         }
     }
@@ -2179,14 +2182,41 @@ impl WindowView {
 
     /// What the window opens under, until it has (screens/Launch): the light and the mark where there is no project yet,
     /// and where there is something to come back to, the mark a moment.
-    fn launching(&mut self, cx: &App) -> Option<Launch> {
-        let workspace = &self.navigator.asked().workspace;
-        let opens = self.opens(workspace, cx);
-        let projects = self.projects_of(workspace, cx);
+    fn launching(&mut self, cx: &mut App) -> Option<Launch> {
+        let workspace = self.navigator.asked().workspace.clone();
+        let opens = self.opens(&workspace, cx);
+        let known = self.opening.settled() || self.first_known(&workspace, cx);
+        let opens = self
+            .opening
+            .onto(opens, known, cx.background_executor().now());
+        let projects = self.projects_of(&workspace, cx);
         let comes_back = projects.is_some_and(|projects| !projects.is_empty());
-        let here = workspace == HERE;
-        let (ready, quick) = self.opening.now(opens, here, comes_back)?;
+        let (ready, quick) = self.opening.now(opens, workspace == HERE, comes_back)?;
         Some(Launch::new("launch").ready(ready).quick(quick))
+    }
+
+    /// Whether it is known what a window with no project comes to first: the welcome, once it is made, or the home, which
+    /// the person's chats keep.
+    fn first_known(&self, workspace: &str, cx: &mut App) -> bool {
+        if !matches!(self.navigator.asked().at, At::Home { .. }) {
+            return true;
+        }
+        let Some(projects) = self.projects_of(workspace, cx) else {
+            return false;
+        };
+        let (welcome, chats) = match workspace == HERE {
+            true => (self.start.is_some(), self.kept_chats.as_ref()),
+            false => {
+                let welcomed = self.welcomes.get(workspace);
+                let made = welcomed.is_some_and(|one| one.screen.is_some());
+                (made, welcomed.map(|one| &one.chats))
+            }
+        };
+        !projects.is_empty()
+            || welcome
+            || chats.is_some_and(|(chats, _)| {
+                chats.update(cx, |chats, cx| chats.kept(cx)) == Some(true)
+            })
     }
 
     /// Where the page starts, under the bar: nothing to see or to reach, but where Tab goes on from once what was
