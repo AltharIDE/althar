@@ -1,0 +1,229 @@
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type { App } from './app'
+import { ELECTRON } from './electron'
+import { asRoot, powershell } from './thisComputer'
+
+/*
+ * What happens to a computer rather than what is set on it, brought about in the system itself, on macOS and Windows: its clock
+ * put off, its network gone, asleep, its graphics device lost, its screen at another scale, another one beside it. For a computer
+ * that is thrown away after (thisComputer.ts, `mayChange`).
+ */
+
+const MAC = process.platform === 'darwin'
+
+/** Windows' own calls, compiled once for each script that asks for them. */
+const NATIVE = `
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class Althar {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(Each each, IntPtr with);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int most);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr w, string l, uint how, uint wait, out IntPtr said);
+  public delegate bool Each(IntPtr window, IntPtr with);
+  [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint which, out uint paths, out uint modes);
+  [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint which, ref uint paths, byte[] path, ref uint modes, byte[] mode, IntPtr none);
+  [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(byte[] ask);
+  [DllImport("user32.dll")] static extern int DisplayConfigSetDeviceInfo(byte[] ask);
+  static byte[] Ask(int type, int size) {
+    uint paths, modes;
+    GetDisplayConfigBufferSizes(2, out paths, out modes);
+    var path = new byte[paths * 72]; var mode = new byte[modes * 64];
+    var failed = QueryDisplayConfig(2, ref paths, path, ref modes, mode, IntPtr.Zero);
+    if (failed != 0) throw new Exception("QueryDisplayConfig " + failed);
+    var ask = new byte[size];
+    BitConverter.GetBytes(type).CopyTo(ask, 0); BitConverter.GetBytes(size).CopyTo(ask, 4);
+    Array.Copy(path, 0, ask, 8, 12);
+    return ask;
+  }
+  // The scale's steps about the one Windows recommends: the least, the one there is, the most.
+  public static int[] Steps() {
+    var ask = Ask(-3, 32); var failed = DisplayConfigGetDeviceInfo(ask);
+    if (failed != 0) throw new Exception("DisplayConfigGetDeviceInfo " + failed);
+    return new[] { BitConverter.ToInt32(ask, 20), BitConverter.ToInt32(ask, 24), BitConverter.ToInt32(ask, 28) };
+  }
+  public static void Step(int step) {
+    var ask = Ask(-4, 24); BitConverter.GetBytes(step).CopyTo(ask, 20);
+    var failed = DisplayConfigSetDeviceInfo(ask);
+    if (failed != 0) throw new Exception("DisplayConfigSetDeviceInfo " + failed);
+  }
+}
+'@
+`
+const windows = (script: string) => powershell(`${NATIVE}\n${script}`).trim()
+
+/** Puts the clock so many hours on, or back; what the network says of the time is let alone meanwhile. */
+export const clockMoves = (hours: number): void => {
+  if (process.platform === 'win32') return void powershell(`Set-Date -Date (Get-Date).AddHours(${hours})`)
+  const at = new Date(Date.now() + hours * 3_600_000)
+  if (!MAC) {
+    asRoot('timedatectl', 'set-ntp', 'false')
+    return void asRoot('date', '-s', `@${Math.round(at.getTime() / 1000)}`)
+  }
+  asRoot('systemsetup', '-setusingnetworktime', 'off')
+  const two = (part: number) => String(part).padStart(2, '0')
+  asRoot(
+    'date',
+    '-u',
+    `${two(at.getUTCMonth() + 1)}${two(at.getUTCDate())}${two(at.getUTCHours())}${two(at.getUTCMinutes())}${at.getUTCFullYear()}.${two(at.getUTCSeconds())}`,
+  )
+}
+
+/**
+ * Takes a Mac's network away, giving what puts it back. It comes back by itself within a minute, whatever becomes of the test:
+ * the runner is heard through it.
+ */
+export const networkGoes = (): (() => void) => {
+  const services = asRoot('networksetup', '-listallnetworkservices')
+    .split('\n')
+    .slice(1)
+    .filter((name) => name !== '' && !name.startsWith('*'))
+  const each = (to: 'on' | 'off') => services.map((name) => `networksetup -setnetworkserviceenabled '${name}' ${to}`).join('; ')
+  spawn('sudo', ['-n', 'sh', '-c', `sleep 50; ${each('on')}`], { detached: true, stdio: 'ignore' }).unref()
+  asRoot('sh', '-c', each('off'))
+  return () => void asRoot('sh', '-c', each('on'))
+}
+
+/** Tells every window of the app's process, and those under it, that Windows goes to sleep, or woke, as it tells them. */
+export const windowsSleeps = (process: number, sleeps: boolean): string =>
+  windows(`
+    $family = @(${process}); do { $before = $family.Count; $family += @(Get-CimInstance Win32_Process | Where-Object { $family -contains $_.ParentProcessId -and $family -notcontains $_.ProcessId } | ForEach-Object ProcessId) } while ($family.Count -ne $before)
+    $told = @()
+    $tell = { param($window)
+      $of = 0; [void][Althar]::GetWindowThreadProcessId($window, [ref]$of)
+      if ($family -contains $of) {
+        $name = New-Object Text.StringBuilder 200; [void][Althar]::GetClassName($window, $name, 200); $script:told += "$name"
+        [void][Althar]::PostMessage($window, 0x218, [IntPtr]${sleeps ? 4 : 18}, [IntPtr]::Zero)
+      }
+    }
+    [void][Althar]::EnumWindows({ param($window, $with) & $tell $window; $true }, [IntPtr]::Zero)
+    $window = [IntPtr]::Zero
+    while (($window = [Althar]::FindWindowEx([IntPtr](-3), $window, $null, $null)) -ne [IntPtr]::Zero) { & $tell $window }
+    $told -join ' '`)
+
+/** Windows' text size, by Accessibility's settings, as a share of what it is without. */
+export const textSize = (percent: number): void =>
+  void windows(`
+    New-Item 'HKCU:\\Software\\Microsoft\\Accessibility' -Force | Out-Null
+    Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Accessibility' TextScaleFactor ${percent} -Type DWord -Force
+    $said = [IntPtr]::Zero
+    [void][Althar]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [IntPtr]::Zero, 'WindowMetrics', 2, 2000, [ref]$said)`)
+
+/** How far Windows' scale goes on this screen, in steps about the one it recommends: least, now, most. */
+export const scaleSteps = (): ReadonlyArray<number> => windows(`[Althar]::Steps() -join ' '`).split(' ').map(Number)
+
+export const setScaleStep = (step: number): void => void windows(`[Althar]::Step(${step})`)
+
+/** Loses the graphics device as a driver that stopped answering does (TDR). */
+export const graphicsReset = (): string => execFileSync('dxcap', ['-forcetdr'], { encoding: 'utf8' })
+
+/** Puts a Mac's screen at twice the pixels for each point, as a Retina one is, or at one; gives what it was put at. */
+export const retina = (doubled: boolean): string =>
+  execFileSync('swift', ['-'], {
+    encoding: 'utf8',
+    input: `import CoreGraphics
+let display = CGMainDisplayID()
+let now = CGDisplayCopyDisplayMode(display)!
+let modes = CGDisplayCopyAllDisplayModes(display, [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue!] as CFDictionary) as! [CGDisplayMode]
+let fits = modes.filter { $0.pixelWidth == $0.width * ${doubled ? 2 : 1} && $0.width <= 1920 && $0.isUsableForDesktopGUI() }
+let wanted = fits.first { $0.width == now.width && $0.height == now.height } ?? fits.max { $0.width * $0.height < $1.width * $1.height }
+print(Set(modes.map { "\\($0.width)x\\($0.height)@\\($0.pixelWidth / $0.width)" }).sorted().joined(separator: " "))
+if let wanted {
+  var change: CGDisplayConfigRef?
+  CGBeginDisplayConfiguration(&change)
+  CGConfigureDisplayWithDisplayMode(change, display, wanted, nil)
+  let done = CGCompleteDisplayConfiguration(change, .forSession)
+  print("put at", wanted.width, wanted.height, wanted.pixelWidth, done.rawValue)
+} else { print("none") }`,
+  }).trim()
+
+/** A second screen beside a Mac's own, until it is unplugged. */
+export const secondScreen = async (): Promise<{ readonly at: string; readonly unplug: () => void }> => {
+  const beside = mkdtempSync(join(tmpdir(), 'althar-screen-'))
+  const [source, program] = [join(beside, 'screen.m'), join(beside, 'screen')]
+  writeFileSync(
+    source,
+    `#import <CoreGraphics/CoreGraphics.h>
+#import <Foundation/Foundation.h>
+@interface CGVirtualDisplayMode : NSObject
+- (instancetype)initWithWidth:(unsigned)width height:(unsigned)height refreshRate:(double)rate;
+@end
+@interface CGVirtualDisplaySettings : NSObject
+@property(retain) NSArray *modes;
+@property unsigned hiDPI;
+@end
+@interface CGVirtualDisplayDescriptor : NSObject
+@property(retain) dispatch_queue_t queue;
+@property(retain) NSString *name;
+@property unsigned maxPixelsWide, maxPixelsHigh, productID, vendorID, serialNum;
+@property CGSize sizeInMillimeters;
+@end
+@interface CGVirtualDisplay : NSObject
+- (instancetype)initWithDescriptor:(id)descriptor;
+- (BOOL)applySettings:(id)settings;
+@property(readonly) unsigned displayID;
+@end
+int main(void) {
+  @autoreleasepool {
+    CGVirtualDisplayDescriptor *says = [NSClassFromString(@"CGVirtualDisplayDescriptor") new];
+    says.queue = dispatch_get_main_queue();
+    says.name = @"Kestrel";
+    says.maxPixelsWide = 3200; says.maxPixelsHigh = 2000;
+    says.sizeInMillimeters = CGSizeMake(340, 212);
+    says.productID = 1; says.vendorID = 2; says.serialNum = 3;
+    CGVirtualDisplay *display = [[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:says];
+    CGVirtualDisplaySettings *settings = [NSClassFromString(@"CGVirtualDisplaySettings") new];
+    settings.hiDPI = 1;
+    settings.modes = @[ [[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:1600 height:1000 refreshRate:60] ];
+    BOOL done = [display applySettings:settings];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      CGRect at = CGDisplayBounds(display.displayID);
+      printf("%d %u %g %g %g %g\\n", done, display.displayID, at.origin.x, at.origin.y, at.size.width, at.size.height);
+      fflush(stdout);
+    });
+    dispatch_main();
+  }
+}
+`,
+  )
+  execFileSync('clang', ['-fobjc-arc', '-framework', 'Foundation', '-framework', 'CoreGraphics', source, '-o', program])
+  const holds = spawn(program, { stdio: ['ignore', 'pipe', 'inherit'] })
+  const at = await new Promise<string>((said, failed) => {
+    holds.stdout.once('data', (words: Buffer) => said(words.toString().trim()))
+    holds.once('exit', (code) => failed(new Error(`No second screen (${code})`)))
+  })
+  return { at, unplug: () => void holds.kill() }
+}
+
+/** Where a Mac has the app's window, in the screens' own points. */
+export const macWindow = (process: number, to?: readonly [x: number, y: number]): string =>
+  execFileSync(
+    'osascript',
+    [
+      '-e',
+      `tell application "System Events" to tell (first process whose unix id is ${process})
+        ${to === undefined ? '' : `set position of window 1 to {${to[0]}, ${to[1]}}\ndelay 1`}
+        return (position of window 1 as list) & (size of window 1 as list)
+      end tell`,
+    ],
+    { encoding: 'utf8' },
+  ).trim()
+
+/** The app's own process, the first of those it runs. */
+export const processOf = (app: App): number => {
+  const found = ELECTRON.get(app)?.electronApp.process().pid
+  if (found !== undefined) return found
+  // Each spec has one running at a time.
+  return Number(
+    process.platform === 'win32'
+      ? powershell('(Get-Process althar-native | Sort-Object StartTime | Select-Object -Last 1).Id')
+      : execFileSync('pgrep', ['-n', '-x', 'althar-native'], { encoding: 'utf8' }),
+  )
+}
