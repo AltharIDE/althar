@@ -46,7 +46,7 @@ use crate::shared::window::pending_view::part_pending;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
-use crate::views::live::{Live, scope};
+use crate::views::live::{Live, clocked, scope};
 use crate::views::parts::part;
 use crate::views::{Goes, Going};
 
@@ -103,6 +103,11 @@ pub struct BoardScreen {
     ticks: Ticks,
     scope: Scope,
     _telling: Task<()>,
+    _ticking: Task<()>,
+    _told: Subscription,
+    /// It is told that only the time moved, and whether that was the last it was notified for.
+    told: bool,
+    ticked: bool,
     _observing: Subscription,
 }
 
@@ -118,6 +123,7 @@ impl BoardScreen {
     ) -> BoardScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
+        let (clock, ticking) = clocked(&scope, cx, |this: &mut BoardScreen| this.told = true);
         // What arrived in Settled: until the window keeps one for every screen, the board's own, over what the window keeps
         // on disk.
         let merges = Merges::of(&workspace, &scope);
@@ -152,9 +158,15 @@ impl BoardScreen {
             watching: None,
             workers: None,
             live: live.clone(),
-            ticks: Ticks::new(&scope),
+            ticks: Ticks::new(&clock),
             scope,
+            told: false,
+            ticked: false,
             _telling: telling,
+            _ticking: ticking,
+            _told: cx.observe_self(|this: &mut BoardScreen, _| {
+                this.ticked = std::mem::take(&mut this.told);
+            }),
             _observing: cx.observe(&live, |this: &mut BoardScreen, _, cx| {
                 // Kept hidden, it reads nothing as the store moves.
                 if this.model.shown() {
@@ -163,6 +175,11 @@ impl BoardScreen {
                 }
             }),
         }
+    }
+
+    /// Whether it was last notified only for the time.
+    pub fn ticked(&self) -> bool {
+        self.ticked
     }
 
     pub fn project_id(&self) -> &str {

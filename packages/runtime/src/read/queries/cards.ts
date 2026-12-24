@@ -68,17 +68,17 @@ export const cardReads = (kit: QueriesKit) => {
     )
 
   /**
-   * A task as its board shows it, for a read a screen opens on: at once, with no word from git. As its card was last written
-   * where nothing recorded since moved it, and looked at again after (`projections`), which the feed says where that came
-   * out otherwise. One that moved since is worked out whole where this run has already worked it out, as for a press just
-   * made; else, as Althar has just opened, from the record alone until it is looked at.
+   * A task as its board shows it, for a read a screen opens on. As Althar has just opened, at once, with no word from git:
+   * as its card was last written where nothing recorded since moved it, else from the record alone, and looked at again
+   * after (`projections`), which the feed says where that came out otherwise. Once this run has worked it out it is read as
+   * any card, which is kept while all it stands on holds: more than the record moves it.
    */
   const atOnce = (row: BoardRow) =>
     Effect.gen(function* () {
+      if (workedOutOnce.has(row.id)) return yield* onBoard(row)
       yield* readAt
       const moved = (movedAt.get(row.id)?.cursor ?? 0) > feed.shownTo
-      if (!moved) return yield* getProjected(row)
-      return shownCards.has(row.id) ? yield* onBoard(row) : yield* getProjected({ ...row, view: null })
+      return yield* getProjected(moved ? { ...row, view: null } : row)
     })
 
   /** A task as the board shows it: its card, and, ready, what it changed and what of it merges here. None where it has no card. */
@@ -171,6 +171,8 @@ export const cardReads = (kit: QueriesKit) => {
     readonly board?: Shown
   }
   const keptCards = new Map<string, Kept>()
+  /** The tasks whose card this run has worked out, git asked: until then a screen opens on it as last written (`atOnce`). */
+  const workedOutOnce = new Set<string>()
   /** The cards being worked out now, by task: a read that wants one meanwhile waits for it, and reads it as kept. */
   const workingOut = new Map<string, Deferred.Deferred<void>>()
   /**
@@ -225,6 +227,7 @@ export const cardReads = (kit: QueriesKit) => {
     })
 
   const keepCard = (taskId: string, kept: Kept) => {
+    workedOutOnce.add(taskId)
     keptCards.delete(taskId)
     if (keptForMs <= 0 || kept.on.unsure !== null) return
     keptCards.set(taskId, kept)
@@ -403,9 +406,10 @@ export const cardReads = (kit: QueriesKit) => {
   /** A task's card, as its item in the coordinator's thread shows it. */
   const cardOf = (row: ItemRow) => Effect.map(keptCard(text(parse(row.content), 'taskId')), (card) => taskItem(row, card))
 
-  /** The same, for a read a screen opens on: as its board has it at once, with no word from git (`atOnce`). */
+  /** The same, for a read a screen opens on: as Althar has just opened, as its board has it at once (`atOnce`). */
   const cardOfAtOnce = (row: ItemRow) =>
     Effect.gen(function* () {
+      if (workedOutOnce.has(text(parse(row.content), 'taskId'))) return yield* cardOf(row)
       const sql = yield* SqlClient.SqlClient
       const [task] = yield* sql<BoardRow>`
         SELECT k.id, k.state, k.created_at, k.settled_at, k.kept_at, v.view FROM tasks k

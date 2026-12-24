@@ -7,7 +7,7 @@ import { test } from '@playwright/test'
 
 import { author, repository } from '../tests/repository'
 import { expect, launch } from './driver/driver'
-import { openFirstProject, startTask } from './driver/flows'
+import { holdsTo, openFirstProject, startTask } from './driver/flows'
 
 /*
  * A task's change in its Outputs, in the file's colours: a TypeScript file
@@ -101,7 +101,9 @@ test('a task’s change shows in its file’s colours, light and dark', async ()
     await expect(numbers.nth(1)).toBeFocused()
     await expect(page.getByRole('textbox', { name: /^Comment on/ })).toHaveCount(0)
     await page.keyboard.press('Shift+ArrowDown')
-    await expect(page.getByRole('textbox', { name: /^Comment on lines \d+–\d+$/ })).toBeFocused()
+    const comment = page.getByRole('textbox', { name: /^Comment on lines \d+–\d+$/ })
+    await expect(comment).toBeFocused()
+    await holdsTo(comment, 8000)
   } finally {
     await app.close()
   }

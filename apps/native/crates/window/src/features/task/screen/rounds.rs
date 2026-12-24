@@ -120,7 +120,7 @@ impl TaskScreen {
             project: head.project.name.clone(),
             worktree: head.task.worktree.clone(),
             session: head.session.clone(),
-            names: Rc::new(self.model.names()),
+            names: self.model.names(),
             signed: self.signed.clone(),
             card: None,
             small: Some(self.small_change(&me)),

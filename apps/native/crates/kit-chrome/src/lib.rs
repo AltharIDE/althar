@@ -2,7 +2,7 @@
 //! `althar-kit` alone: areas never import each other (`packages/ui/layers.js`).
 //!
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
-//! says how one is ported and shown to match.
+//! says how it is made from it and shown to match.
 //!
 //! A module still being written is behind its group's switch (`wip-<group>`, crates/kit/PORTING.md, "Rules"), so the
 //! crate everyone builds keeps compiling; the switch comes off a module once it compiles and passes clippy.

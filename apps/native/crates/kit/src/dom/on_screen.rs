@@ -93,7 +93,8 @@ impl Element for Watched {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let now = shows(bounds, window.content_mask().bounds, self.threshold);
+        window.stands_here();
+        let now = shows(bounds, window.shown_mask().bounds, self.threshold);
         if self.seen.read(cx).shows != now {
             self.seen.update(cx, |seen, _| seen.shows = now);
             window.refresh();

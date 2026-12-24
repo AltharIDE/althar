@@ -1140,7 +1140,7 @@ index b4c2c15..6268956 100644
  pub use shared_uri::*;
  pub use spring::*;
 diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
-index 2078778..1e17ec6 100644
+index 243f07b..f25e238 100644
 --- a/gpui/src/scene.rs
 +++ b/gpui/src/scene.rs
 @@ -1995,6 +1995,7 @@ impl<'a> Iterator for BatchIterator<'a> {
@@ -1160,7 +1160,7 @@ index 2078778..1e17ec6 100644
          let colour = self.background.as_solid().filter(|colour| colour.a >= 1.)?;
          let (corners, borders) = (&self.corner_radii, &self.border_widths);
          let round = (corners.top_left.max(corners.top_right))
-@@ -2742,6 +2743,11 @@ impl SpriteAnimationId {
+@@ -2743,6 +2744,11 @@ impl SpriteAnimationId {
      fn with(self, index: u32) -> Self {
          Self(index | (self.0 & Self::SHAPE))
      }
@@ -1172,7 +1172,7 @@ index 2078778..1e17ec6 100644
  }
  
  impl Default for SpriteAnimationId {
-@@ -2951,6 +2957,15 @@ impl PaintedPath {
+@@ -2952,6 +2958,15 @@ impl PaintedPath {
          self.tiles.tiles().len()
      }
  
@@ -1533,7 +1533,7 @@ index 29fe202..78fc581 100644
      }
  
 diff --git a/gpui_renderer_wgpu/src/wgpu_renderer.rs b/gpui_renderer_wgpu/src/wgpu_renderer.rs
-index 2cd4579..65f3af7 100644
+index ae5d8f4..f3e7c53 100644
 --- a/gpui_renderer_wgpu/src/wgpu_renderer.rs
 +++ b/gpui_renderer_wgpu/src/wgpu_renderer.rs
 @@ -1,12 +1,15 @@
@@ -2309,7 +2309,7 @@ index 2cd4579..65f3af7 100644
 +                    }),
 +                    1 => scene.insert_primitive(Underline {
 +                        order: 0,
-+                        pad: 0,
++                        mark: 0,
 +                        bounds: quad.bounds,
 +                        content_mask: quad.content_mask,
 +                        color: quad.border_color,

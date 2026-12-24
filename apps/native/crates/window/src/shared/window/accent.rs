@@ -6,6 +6,7 @@
 //! ring). Where any use can't, in either scheme, the colour is too far from legible to still read as the system's, and
 //! Althar keeps its own.
 
+use althar_tokens::oklab::{from_oklab, to_linear, to_oklab};
 use indexmap::IndexMap;
 
 /// A colour, as the desktop says the system's accent.
@@ -86,28 +87,15 @@ pub fn rgb_to_hex(Rgb { r, g, b }: Rgb) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-fn to_linear(c: u8) -> f64 {
-    let v = f64::from(c) / 255.0;
-    if v <= 0.04045 {
-        v / 12.92
-    } else {
-        ((v + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn from_linear(v: f64) -> u8 {
-    let c = if v <= 0.003_130_8 {
-        v * 12.92
-    } else {
-        1.055 * v.powf(1.0 / 2.4) - 0.055
-    };
-    // `Math.round` of a value in 0..=255.
-    (c.clamp(0.0, 1.0) * 255.0 + 0.5).floor() as u8
+/// Its channels, from 0 to 1.
+fn channels(Rgb { r, g, b }: Rgb) -> [f64; 3] {
+    [r, g, b].map(|c| f64::from(c) / 255.0)
 }
 
 /// WCAG's relative luminance.
-pub fn luminance(Rgb { r, g, b }: Rgb) -> f64 {
-    0.2126 * to_linear(r) + 0.7152 * to_linear(g) + 0.0722 * to_linear(b)
+pub fn luminance(color: Rgb) -> f64 {
+    let [r, g, b] = channels(color).map(to_linear);
+    0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
 /// WCAG's contrast ratio, 1 to 21.
@@ -121,35 +109,13 @@ pub fn contrast(a: Rgb, b: Rgb) -> f64 {
     (hi + 0.05) / (lo + 0.05)
 }
 
-type Lab = [f64; 3];
-
-fn to_oklab(Rgb { r, g, b }: Rgb) -> Lab {
-    let (lr, lg, lb) = (to_linear(r), to_linear(g), to_linear(b));
-    let l = (0.412_221_470_8 * lr + 0.536_332_536_3 * lg + 0.051_445_992_9 * lb).cbrt();
-    let m = (0.211_903_498_2 * lr + 0.680_699_545_1 * lg + 0.107_396_956_6 * lb).cbrt();
-    let s = (0.088_302_461_9 * lr + 0.281_718_837_6 * lg + 0.629_978_700_5 * lb).cbrt();
-    [
-        0.210_454_255_3 * l + 0.793_617_785 * m - 0.004_072_046_8 * s,
-        1.977_998_495_1 * l - 2.428_592_205 * m + 0.450_593_709_9 * s,
-        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766 * s,
-    ]
-}
-
-fn from_oklab([lightness, a, b]: Lab) -> Rgb {
-    let l = (lightness + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
-    let m = (lightness - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
-    let s = (lightness - 0.089_484_177_5 * a - 1.291_485_548 * b).powi(3);
-    Rgb {
-        r: from_linear(4.076_741_662_1 * l - 3.307_711_591_3 * m + 0.230_969_929_2 * s),
-        g: from_linear(-1.268_438_004_6 * l + 2.609_757_401_1 * m - 0.341_319_396_5 * s),
-        b: from_linear(-0.000_419_608_6 * l - 0.703_426_659_2 * m + 1.707_614_701 * s),
-    }
-}
-
 /// The colour with its OKLab lightness moved by `by`.
 pub fn shifted(color: Rgb, by: f64) -> Rgb {
-    let [lightness, a, b] = to_oklab(color);
-    from_oklab([(lightness + by).clamp(0.0, 1.0), a, b])
+    let [lightness, a, b] = to_oklab(channels(color));
+    // `Math.round` of a value in 0..=255.
+    let [r, g, b] = from_oklab([(lightness + by).clamp(0.0, 1.0), a, b])
+        .map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5).floor() as u8);
+    Rgb { r, g, b }
 }
 
 /// The nearest shade of `color` that keeps `ratio` against every one of `against`: itself where it already does, else
