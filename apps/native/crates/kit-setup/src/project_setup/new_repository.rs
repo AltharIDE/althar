@@ -180,6 +180,7 @@ impl RenderOnce for NewRepositoryFields {
             }
         }
         let mut name = Field::new(name_id)
+            .spell_check(false)
             .aria_label(t.name.clone())
             .default_value(self.name.to_string())
             .invalid(self.error.is_some());

@@ -261,6 +261,8 @@ impl State {
     }
 }
 
+impl althar_kit::primitives::Presses for State {}
+
 impl Opener for State {
     fn opening(self, opening: Opening) -> (AnyElement, bool) {
         let focusable = !matches!(self.said, Said::Span { tabbable: false });

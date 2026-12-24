@@ -238,6 +238,7 @@ fn field(
     }
     let typed = open.downgrade();
     Field::new(id)
+        .spell_check(false)
         .default_value(first.to_string())
         .focus_when(focus)
         .aria_label(label)

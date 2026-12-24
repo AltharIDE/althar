@@ -26,8 +26,9 @@ use althar_words::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window, div,
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window,
+    div,
 };
 use serde::Deserialize;
 
@@ -75,6 +76,8 @@ pub struct AccountCard {
     pub attention: Option<SharedString>,
     /// The account's page is open.
     pub current: bool,
+    /// Its focus, where it outlives the page it is on.
+    pub focus: Option<FocusHandle>,
     on_open: Press,
 }
 
@@ -90,6 +93,7 @@ impl AccountCard {
             line: line.into(),
             attention: None,
             current: false,
+            focus: None,
             on_open: Rc::new(on_open),
         }
     }
@@ -107,6 +111,7 @@ impl RenderOnce for AccountCard {
         };
         let (root, pointer) = Pressable {
             on_click: Some(Rc::new(pressed(self.on_open))),
+            focus: self.focus,
             ..Pressable::new(id.clone(), name.into(), forced::take(Kind::new("button")))
         }
         .build(window, cx);

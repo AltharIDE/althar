@@ -46,8 +46,8 @@ use crate::{
     primitives::{
         Kbd,
         overlay::{
-            Align, Anchored, Change, Changer, EscapeKey, Kept, MakeOpener, OnOpenChange, Opener,
-            Opening, Outside, Placement, Placing, Trigger, WithOverlay, after_frame, follow,
+            Align, Anchored, Change, Changer, EscapeKey, Kept, MakeOpener, OnOpenChange, Opening,
+            Outside, Placement, Placing, Presses, Trigger, WithOverlay, after_frame, follow,
             give_focus_back, opener,
         },
         provide::{Provide, provided},
@@ -114,7 +114,7 @@ pub struct Menu {
 impl Menu {
     pub fn new(
         id: impl Into<ElementId>,
-        trigger: impl Opener,
+        trigger: impl Presses,
         label: impl Into<SharedString>,
     ) -> Menu {
         Menu {
@@ -498,11 +498,6 @@ impl RenderOnce for Menu {
                     outside_changer.change(false, window, cx);
                 }
             }));
-            let changer = changer.clone();
-            layer.on_close(
-                Rc::new(move |window, cx| changer.change(false, window, cx)),
-                cx,
-            );
         }
 
         let (anchor, placed, hovered, pressed) = {
@@ -711,6 +706,8 @@ struct Row {
     lead: Option<AnyElement>,
     /// Drawn in place of the hint's words, which it is still described by.
     hint: Option<AnyElement>,
+    /// Drawn in place of the description's words, likewise.
+    said: Option<AnyElement>,
     tone: MenuTone,
     quiet: bool,
     kind: ItemKind,
@@ -735,6 +732,7 @@ pub struct MenuItem {
     icon: Option<IconName>,
     lead: Option<AnyElement>,
     hint: Option<AnyElement>,
+    said: Option<AnyElement>,
     tone: MenuTone,
     quiet: bool,
     on_select: Option<On<MenuPick>>,
@@ -749,6 +747,7 @@ impl MenuItem {
             icon: None,
             lead: None,
             hint: None,
+            said: None,
             tone: MenuTone::Default,
             quiet: false,
             on_select: None,
@@ -780,6 +779,16 @@ impl MenuItem {
     pub fn description(mut self, description: impl Into<SharedString>) -> MenuItem {
         self.props.description = Some(description.into());
         self
+    }
+
+    /// A description drawn as `drawn`, and read out as `said`: an address, in its own type.
+    pub fn description_as(
+        mut self,
+        drawn: impl IntoElement,
+        said: impl Into<SharedString>,
+    ) -> MenuItem {
+        self.said = Some(drawn.into_any_element());
+        self.description(said)
     }
 
     pub fn kbd(mut self, kbd: impl Into<SharedString>) -> MenuItem {
@@ -840,6 +849,7 @@ impl RenderOnce for MenuItem {
                 props: self.props,
                 lead,
                 hint: self.hint,
+                said: self.said,
                 tone: self.tone,
                 quiet: self.quiet,
                 kind: ItemKind::Command {
@@ -976,6 +986,7 @@ impl RenderOnce for MenuRadioItem {
                 props: self.props,
                 lead: self.lead,
                 hint: None,
+                said: None,
                 tone: MenuTone::Default,
                 quiet: false,
                 kind: ItemKind::Radio { value: self.value },
@@ -1048,6 +1059,7 @@ impl RenderOnce for MenuCheckboxItem {
                 props: self.props,
                 lead: None,
                 hint: None,
+                said: None,
                 tone: MenuTone::Default,
                 quiet: false,
                 kind: ItemKind::Checkbox {
@@ -1167,7 +1179,7 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> AnyElement {
                     .font_weight(gpui_kit::FontWeight::NORMAL)
                     .line_height(Line::Times(1.4))
                     .text_color(colour(theme.t_3))
-                    .child(description),
+                    .child((row.said).unwrap_or_else(|| description.into_any_element())),
             )
             .into_any_element(),
         _ => label.into_any_element(),

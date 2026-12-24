@@ -337,7 +337,7 @@ impl RenderOnce for RepositoryPick {
                                 .child(find_words.clone())
                                 .into_any_element()
                         } else {
-                            LineInput::new(&find).into_any_element()
+                            LineInput::new(&find).spell_check(false).into_any_element()
                         })),
                 ),
         );

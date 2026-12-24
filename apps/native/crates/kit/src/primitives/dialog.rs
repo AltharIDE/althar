@@ -417,8 +417,6 @@ impl RenderOnce for Dialog {
                     close(window, cx);
                 }
             }));
-            let close = self.on_close.clone();
-            layer.on_close(Rc::new(move |window, cx| close(window, cx)), cx);
         }
 
         let pop = Pop::sample((id.clone(), "pop"), open, window, cx);

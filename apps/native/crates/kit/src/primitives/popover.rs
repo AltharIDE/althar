@@ -25,7 +25,7 @@ use crate::{
     observe::Observe,
     primitives::overlay::{
         Align, Anchored, Change, Changer, EscapeKey, Kept, MakeOpener, OnEscapeKeyDown,
-        OnInteractOutside, OnOpenChange, Opener, Opening, Outside, Placement, Placing, Trigger,
+        OnInteractOutside, OnOpenChange, Opening, Outside, Placement, Placing, Presses, Trigger,
         WithOverlay, after_frame, focus_first_opened, follow, give_focus_back, loop_tab, opener,
     },
     primitives::provide::Provide,
@@ -110,7 +110,7 @@ pub struct Popover {
 impl Popover {
     pub fn new(
         id: impl Into<ElementId>,
-        trigger: impl Opener,
+        trigger: impl Presses,
         label: impl Into<SharedString>,
     ) -> Popover {
         Popover {
@@ -568,13 +568,6 @@ impl RenderOnce for Popover {
                     }
                 }));
             panel.style().refine(&self.style);
-            if let Some(layer) = &layer {
-                let changer = changer.clone();
-                layer.on_close(
-                    Rc::new(move |window, cx| changer.change(false, window, cx)),
-                    cx,
-                );
-            }
             // `.panel`, as the web's motion capture names it once it has gone.
             crate::observe::say(crate::observe::Said {
                 part: Some(part),

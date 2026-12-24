@@ -315,6 +315,7 @@ impl RenderOnce for BranchSelect {
                 })
                 .child(
                     Field::new((id.clone(), "find"))
+                        .spell_check(false)
                         .combobox()
                         .placeholder(text.find)
                         .aria_label(text.find)

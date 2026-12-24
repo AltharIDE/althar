@@ -100,6 +100,21 @@ struct Page {
     held: Vec<ToHelper>,
 }
 
+/// Every page silent, until it is dropped: while the person dictates, so the microphone doesn't hear what Althar plays
+/// ([`Web::hush`]).
+#[must_use]
+pub struct Hushed {
+    web: Web,
+}
+
+impl Drop for Hushed {
+    fn drop(&mut self) {
+        let mut hushed = locked(&self.web.inner.hushed);
+        *hushed -= 1;
+        self.web.says_silent(*hushed);
+    }
+}
+
 /// Holds back what the person does in a page, by the mouse and the keys, until it is dropped: it reaches the page then,
 /// in order. What is asked of a page over DevTools goes a longer way than a press, so a press made after it could come
 /// first.
@@ -137,6 +152,8 @@ struct Inner {
     headless: AtomicBool,
     /// Whether Althar is dark, which pages' `prefers-color-scheme` answers.
     dark: AtomicBool,
+    /// How many hold every page silent ([`Hushed`]).
+    hushed: Mutex<usize>,
     /// What a canvas's pages never reach, and the way out they have: its port, once one opened, or why none did.
     kept: Kept,
     onward: OnceLock<Onward>,
@@ -189,6 +206,7 @@ impl Web {
                 started: AtomicU64::new(0),
                 ready: AtomicBool::new(false),
                 dark: AtomicBool::new(false),
+                hushed: Mutex::default(),
                 headless: AtomicBool::new(false),
                 kept: Kept::default(),
                 onward: OnceLock::new(),
@@ -321,6 +339,24 @@ impl Web {
             for page in pages {
                 self.send(shows_scheme(page, dark));
             }
+        }
+    }
+
+    /// Has every page make no sound, those opened meanwhile too, and in a helper started anew, until what it gives is
+    /// dropped.
+    pub fn hush(&self) -> Hushed {
+        let mut hushed = locked(&self.inner.hushed);
+        *hushed += 1;
+        if *hushed == 1 {
+            self.says_silent(*hushed);
+        }
+        Hushed { web: self.clone() }
+    }
+
+    /// Tells the helper running whether its pages are silent. Said with the count held, so what it hears last is so.
+    fn says_silent(&self, hushed: usize) {
+        if let Some(process) = self.process() {
+            process.send(&ToHelper::Silent { silent: hushed > 0 });
         }
     }
 
@@ -536,6 +572,11 @@ impl Web {
         })?;
         let process = Arc::new(process);
         *locked(&self.inner.process) = Some(process.clone());
+        let hushed = locked(&self.inner.hushed);
+        if *hushed > 0 {
+            self.says_silent(*hushed);
+        }
+        drop(hushed);
         self.keep();
         Ok(process)
     }
@@ -1276,6 +1317,74 @@ mod tests {
         );
         assert!(!web.running());
         assert_eq!(web.headless(), cfg!(target_os = "linux"));
+    }
+
+    /// A stand-in for the helper that writes down what it is told, and ends when told to go to a page called `end`.
+    #[cfg(unix)]
+    #[test]
+    fn pages_are_silent_while_hushed_in_a_helper_started_anew_too() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (helper, told) = (dir.path().join("helper"), dir.path().join("told"));
+        let script = format!(
+            "#!/bin/sh\necho '{{\"is\":\"ready\",\"version\":\"x\"}}'\necho started >> {0}\n\
+             while read -r line; do echo \"$line\" >> {0}; case \"$line\" in *about:end*) exit 1;; esac; done\n",
+            told.display()
+        );
+        std::fs::write(&helper, script).unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let run = format!("hushed-{}", std::process::id());
+        let web = Web::new(helper, dir.path().into(), run);
+        web.set_cef(dir.path().into());
+        let open = |url: &str| {
+            let (tell, heard) = mpsc::channel();
+            let opening = Opening {
+                url: url.into(),
+                width: 10,
+                height: 10,
+                scale: 1.0,
+                purpose: Purpose::Shot,
+                profile: None,
+                listening: vec![],
+                allowed: vec![],
+            };
+            let hear = move |event| drop(tell.send(event));
+            (web.open(opening, hear).unwrap(), heard)
+        };
+        // What each helper heard of silence, in order, once it is as long as expected.
+        let heard = |expected: &[&str]| {
+            let by = Instant::now() + Duration::from_secs(10);
+            loop {
+                let all = std::fs::read_to_string(&told).unwrap_or_default();
+                let said: Vec<&str> = (all.lines())
+                    .filter_map(|line| match line {
+                        "started" => Some("started"),
+                        _ if !line.contains("silent") => None,
+                        _ if line.contains("true") => Some("silent"),
+                        _ => Some("sounds"),
+                    })
+                    .collect();
+                if said == expected {
+                    return;
+                }
+                assert!(Instant::now() < by, "{said:?}");
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+        // Before any helper runs, nothing is told, and the one that starts is told first.
+        let first = web.hush();
+        let _page = open("about:blank");
+        heard(&["started", "silent"]);
+        // Held twice, it sounds again once both let go.
+        let second = web.hush();
+        drop(first);
+        let (_, ends) = open("about:end");
+        while ends.recv_timeout(Duration::from_secs(10)).unwrap() != PageEvent::Gone {}
+        let _page = open("about:blank");
+        heard(&["started", "silent", "silent", "started", "silent"]);
+        drop(second);
+        heard(&["started", "silent", "silent", "started", "silent", "sounds"]);
+        web.stop_now();
     }
 
     #[test]
