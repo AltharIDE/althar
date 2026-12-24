@@ -19,8 +19,8 @@ use althar_kit_chrome::abandon_task::{AbandonTask, AbandonTaskProps};
 use althar_words::words;
 use futures_lite::future::BoxedLocal;
 use gpui_kit::{
-    App, Context, Entity, EventEmitter, IntoElement, ParentElement, Render, SharedString, Styled,
-    Subscription, Task, Window, div,
+    App, Context, Div, Entity, EventEmitter, IntoElement, ParentElement, Render, SharedString,
+    Styled, Subscription, Task, Window, div,
 };
 use jiff::Timestamp;
 
@@ -47,6 +47,7 @@ use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
+use crate::views::parts::part;
 use crate::views::{Goes, Going};
 
 static PROJECT: Module = Module::new("renderer/features/project/Project.module.css");
@@ -380,7 +381,15 @@ pub struct OpensArtifact(pub String);
 impl EventEmitter<OpensArtifact> for BoardScreen {}
 
 impl Render for BoardScreen {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<BoardScreen>) -> impl IntoElement {
+    /// In a part of its own: what moves by itself on it, a row easing aside or a card on its way to its lane, draws the
+    /// board alone, and isn't told to what watches the board for what it says, as the conversation beside it does.
+    fn render(&mut self, _: &mut Window, cx: &mut Context<BoardScreen>) -> impl IntoElement {
+        part("board", cx, |this, window, cx| this.drawn(window, cx))
+    }
+}
+
+impl BoardScreen {
+    fn drawn(&mut self, window: &mut Window, cx: &mut Context<BoardScreen>) -> Div {
         self.pace();
         let mut page = div().size_full().flex().flex_col();
         let error = self.model.error();

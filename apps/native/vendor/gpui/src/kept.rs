@@ -3091,7 +3091,9 @@ lines"
             said.borrow_mut().clear();
             since.last().copied()
         };
-        since(cx);
+        assert_eq!(since(cx), Some(true), "nothing was pressed yet");
+        cx.simulate_click(point(px(5.), px(5.)), Modifiers::none());
+        assert_eq!(since(cx), Some(false));
         cx.simulate_keystrokes("a");
         assert_eq!(since(cx), Some(true));
         cx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::none());

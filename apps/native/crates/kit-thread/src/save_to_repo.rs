@@ -614,7 +614,7 @@ fn name_field(
                     .observe()
                     .into_any_element()
                 })
-                .element(LineInput::new(field)),
+                .element(LineInput::new(field).spell_check(false)),
         )
         .child(slash())
         .child(
@@ -815,7 +815,7 @@ impl RenderOnce for SaveToRepo {
                                         .into_any_element()
                                 }
                             })
-                            .element(LineInput::new(&find)),
+                            .element(LineInput::new(&find).spell_check(false)),
                     ),
             );
 

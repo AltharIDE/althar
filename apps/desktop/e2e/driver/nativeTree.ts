@@ -280,6 +280,16 @@ export const attributeOf = (found: Found, name: AriaAttribute): string | null =>
   return null
 }
 
+/** What a reading comes to where the part doesn't say it at all: whether a field has the keys, or a part is checked. */
+export const UNSAID_NOW = '(it doesn’t say)'
+
+/**
+ * Whether what was read shows that a part isn't as `wanted`, for an assertion with `not`. Of a part that isn't there, of several,
+ * or of one that doesn't say, it shows nothing, and is waited on: an assertion that passed on those would pass whatever the app did.
+ */
+export const isNot = (says: string, wanted: string | RegExp): boolean =>
+  !/^(\(\d+ parts\)|\d+ parts)$/.test(says) && says !== UNSAID_NOW && !(wanted instanceof RegExp ? wanted.test(says) : says === wanted)
+
 /** Whether `inner` is inside `outer`: `undefined` is the whole window. */
 const inside = (tree: Tree, outer: Found | undefined, inner: Found): boolean => {
   if (outer === undefined) return true
@@ -313,8 +323,7 @@ const byRole = (tree: Tree, role: Role, options: RoleOptions) => {
       element.under !== true &&
       roles.includes(element.role) &&
       (options.name === undefined || matches(nameOf(tree, element), options.name, options.exact)) &&
-      // One that says no level is still a heading: a screen not on the kit's engine says none.
-      (options.level === undefined || element.level === undefined || element.level === options.level) &&
+      (options.level === undefined || element.level === options.level) &&
       (options.checked === undefined || element.checked === options.checked) &&
       (options.selected === undefined || element.selected === options.selected),
   )

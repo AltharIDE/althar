@@ -1,8 +1,6 @@
 //! The renderer's `tests/renderer/shared/composer/comments.test.ts` (and the diff's lines of `lineComments.test.tsx`):
 //! comments gathered for a conversation's agent (ADR-100): kept by the thread's draft, numbered by their place, and sent
 //! after the person's words, each with what it is on, the page and its size, and its crop.
-//!
-//! Not ported: `a crop the main process drew` (its two cases): reading a PNG's data address on a canvas is the shell's.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -17,8 +15,7 @@ use althar_window::model::Scope;
 use althar_window::shared::composer::attachments::{Attachments, Receiver};
 use althar_window::shared::composer::comments::{
     CanvasSpot, CommentOn, Comments, DiffSpot, GatheredComment, LINE_COMMENTS_COUNT, PageSpot,
-    canvas_comments_of, canvas_place, comments_text, composer_comment, crops_of, page_comments_of,
-    with_comments,
+    canvas_comments_of, canvas_place, comments_text, composer_comment, crops_of, with_comments,
 };
 use althar_window::shared::composer::crops::Crops;
 use althar_window::shared::composer::drafts::Drafts;
@@ -547,6 +544,16 @@ fn comments_waiting_in_a_draft_keep_the_chip_visible_while_its_crop_is_being_sav
             .and_then(|crop| crop.height),
         Some(80.0)
     );
+    // Its picture is named by its place among the comments.
+    let crop_name = |at: usize| {
+        let crop = s.comments.comments_of(key)[at].crop.clone();
+        crop.map(|crop| crop.name)
+    };
+    assert_eq!(crop_name(0).as_deref(), Some("comment-1.png"));
+    let on = CommentOn::Page(page_spot("https://example.com/", Viewport::Fit));
+    (s.comments).save_page_comment(key, None, "And the foot", on, Some(crop()));
+    s.runtime.run();
+    assert_eq!(crop_name(1).as_deref(), Some("comment-2.png"));
 }
 
 #[test]
@@ -1028,13 +1035,6 @@ fn a_comment_on_a_canvas_is_sent_for_the_runtime_to_keep_with_the_message_apart_
     );
     assert_eq!(sent[0].anchor, whole());
     assert_eq!(sent[1].body, "Say Sign in");
-    assert_eq!(
-        page_comments_of(&all)
-            .iter()
-            .map(|one| one.id.as_str())
-            .collect::<Vec<_>>(),
-        ["p"]
-    );
 }
 
 fn board_anchor(text: &str, page: bool, board: bool) -> CanvasAnchor {

@@ -1,4 +1,6 @@
-//! The renderer's `shared/thread`, being ported (PORTING.md).
+//! A thread as its screens draw it: its items made into turns and what stands between them ([`blocks`]), a task's into
+//! rounds ([`rounds`]), each turn's parts ([`parts`]), the cards the person answers ([`cards`]), and the views that draw
+//! them on the kit ([`view`], [`cards_view`]). [`kit`] hands a model's values to the kit's parts.
 
 #[cfg(feature = "views")]
 pub mod artifact_view;

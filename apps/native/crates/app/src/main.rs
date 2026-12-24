@@ -60,6 +60,7 @@ mod screens;
 mod setups;
 mod signals;
 mod slow_frames;
+mod spelling;
 mod stills;
 mod task_folders;
 mod tools_here;
@@ -67,6 +68,7 @@ mod tray;
 mod trial;
 mod tunnels;
 mod unopened;
+mod unpacked;
 mod unstarted;
 mod updating;
 mod window_host;
@@ -153,7 +155,10 @@ fn main() {
         ),
     ) {
         Ok(instance::Claimed::First(launches)) => Some(launches),
-        Ok(instance::Claimed::Second) => return,
+        Ok(instance::Claimed::Second) => {
+            unpacked::leaves_the_files();
+            return;
+        }
         Err(error) => {
             eprintln!("Althar can't tell whether it is open already, and opens: {error}");
             None
@@ -450,6 +455,7 @@ fn main() {
             cx,
         ));
         cx.set_global(chrome.double_click());
+        spelling::set_up(prefers(), cx);
         let shell = Rc::new(Shell {
             chrome,
             here: Here::new(runtime, workspaces.clone(), services.launch().clone()),

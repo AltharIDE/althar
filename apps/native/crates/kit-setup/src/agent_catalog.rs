@@ -1093,7 +1093,7 @@ fn catalog_picker(picker: Picker, window: &mut Window, cx: &mut App) -> El {
                 .attr("type", "search")
                 .on(field_host)
                 .observed()
-                .element(LineInput::new(&find)),
+                .element(LineInput::new(&find).spell_check(false)),
         );
 
     let mut results = el(&PICKER, "results").id((id.clone(), "results")).child({

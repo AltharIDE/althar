@@ -27,7 +27,6 @@ pub struct QuestionOption {
 }
 
 /// A field as the kit asks it.
-// kit: thread/QuestionPart once ported.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuestionPart {
     pub id: String,

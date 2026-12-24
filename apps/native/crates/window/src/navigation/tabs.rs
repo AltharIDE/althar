@@ -13,7 +13,7 @@ use althar_contract::ProjectSummary;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::place::{At, Place, ROOMS};
+use super::place::{At, ROOMS};
 use crate::state::Saved;
 
 /// Where the tabs are kept, as the renderer kept them.
@@ -131,13 +131,6 @@ pub fn where_of(at: &At) -> Where {
         },
         At::Althar => Where::Althar,
     }
-}
-
-/// Where the window is, from its address; the home for an address that is no place.
-pub fn where_of_address(address: &str) -> Where {
-    Place::parse(address)
-        .map(|place| where_of(&place.at))
-        .unwrap_or(Where::Home)
 }
 
 /// The tabs a window opens with before it has kept any: the projects where work runs or something waits on the person,
@@ -539,6 +532,7 @@ impl Tabs {
 
 #[cfg(test)]
 mod tests {
+    use super::super::place::Place;
     use super::*;
 
     fn ids(ids: &[&str]) -> Vec<String> {
@@ -595,29 +589,6 @@ mod tests {
         assert_eq!(moved(&three, "a", Some("new")).open, ids(&["b", "c", "a"]));
         assert_eq!(moved(&three, "a", Some("b")), three);
         assert_eq!(moved(&three, "x", Some("a")), three);
-    }
-
-    #[test]
-    fn reads_where_the_window_is_from_its_address() {
-        assert_eq!(where_of_address("/"), Where::Home);
-        assert_eq!(where_of_address("/settings"), Where::Home);
-        assert_eq!(where_of_address("/new"), Where::New);
-        assert_eq!(
-            where_of_address("/projects/p%201"),
-            Where::Project {
-                project_id: "p 1".into(),
-                place: TabPlace::Project
-            }
-        );
-        // A project's rules and repositories are sections of its settings now, not places of their own.
-        assert_eq!(where_of_address("/projects/p1/rules"), Where::Home);
-        assert_eq!(where_of_address("/projects/p1/other"), Where::Home);
-        assert_eq!(
-            where_of_address("/threads/th1"),
-            Where::Thread {
-                thread_id: "th1".into()
-            }
-        );
     }
 
     #[test]
@@ -702,6 +673,11 @@ mod tests {
             serde_json::to_string(&rooms).unwrap(),
             r#"{"open":[],"places":{},"rooms":{"p1":"board"}}"#
         );
+    }
+
+    /// Where the window is, from its address; the home for an address that is no place.
+    fn where_of_address(address: &str) -> Where {
+        Place::parse(address).map_or(Where::Home, |place| where_of(&place.at))
     }
 
     #[test]

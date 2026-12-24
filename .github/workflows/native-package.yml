@@ -5,17 +5,19 @@ name: native-package
 # has a Mac or a Windows machine at hand, so this is what shows that a package works there. Signed ad hoc on macOS and
 # not at all on Windows: a release's signing and notarizing are laid out in the same script and want only their secrets.
 #
-# Every night on main, so the commit a native release is tagged on has its packages tried without anyone starting it
-# (release.yml asks for a run of this on that very commit); by hand; and from the branch the native port is checked from.
+# Every week on main until the native app ships, so what breaks its packages is heard of; by hand, as on the commit a native
+# release is tagged on (release.yml asks for a run of all of this on that very commit); and from the branch the native port is
+# checked from.
 on:
   schedule:
-    # 04:00 UTC, once the nightly suites have the runners behind them (nightly.yml).
-    - cron: '0 4 * * *'
+    # Sunday, 04:00 UTC, once the nightly suites have the runners behind them (nightly.yml).
+    - cron: '0 4 * * 0'
   # By hand, on any branch: all of that; or, given `move`, the way a person gets here alone, the packaged Electron app updating
   # itself into the packaged native one (docs/plans/native/shell.md, "The move, tried whole"), on a runner, which has nobody's:
   #   gh api -X POST repos/{owner}/{repo}/actions/workflows/native-package.yml/dispatches -f ref=<branch> \
   #     -f 'inputs[move]=["windows-2025"]' -f 'inputs[built]=<a run of native.yml that built the specs' app>'
-  # and -f 'inputs[packages]=<an earlier run's id>' for packages made already.
+  # and -f 'inputs[packages]=<an earlier run's id>' for packages made already. Or, given -f 'inputs[installer]=true', Windows'
+  # installer cut short alone.
   workflow_dispatch:
     inputs:
       move:
@@ -30,6 +32,10 @@ on:
         description: For the move, the run whose packages to take instead of making them.
         type: string
         default: ''
+      installer:
+        description: Only Windows' installer cut short (apps/native/scripts/package/cutShort.ts).
+        type: boolean
+        default: false
   push:
     branches: [claude/native-ci]
 
@@ -39,7 +45,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: native-package-${{ github.ref }}${{ inputs.move && github.run_id || '' }}
+  group: native-package-${{ github.ref }}${{ (inputs.move || inputs.installer) && github.run_id || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -48,7 +54,7 @@ jobs:
   # commit this passed on. Where it can't be recorded the packages take the repository's, and say so where that is old.
   order:
     name: The functions' order
-    if: ${{ !inputs.move }}
+    if: ${{ !inputs.move && !inputs.installer }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     continue-on-error: true
@@ -112,7 +118,7 @@ jobs:
     name: Native package (${{ matrix.os }})
     needs: order
     # Whatever became of the order.
-    if: ${{ !cancelled() && !inputs.move }}
+    if: ${{ !cancelled() && !inputs.move && !inputs.installer }}
     strategy:
       fail-fast: false
       matrix:
@@ -166,6 +172,11 @@ jobs:
       - id: package
         # A Mac's two builds and their one feed as release.yml makes them, less who signs.
         run: ${{ runner.os == 'macOS' && 'node ../desktop/scripts/release.ts --native --unsigned' || 'bun run package --unsigned' }}
+      # What tries the packages waits on its word that they are there, and would pass untried where it said nothing.
+      - if: ${{ steps.package.outcome == 'success' && steps.package.outputs.made != 'true' }}
+        run: |
+          echo '::error::The packages were made, and package.ts never said so: nothing below tries them.'
+          exit 1
       - if: ${{ !cancelled() && steps.package.outputs.made == 'true' && steps.built.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
@@ -221,6 +232,43 @@ jobs:
             apps/native/out/dist/*.deb
           if-no-files-found: error
           retention-days: 7
+
+  # Windows' installer ended at moments all through it, on a full disk, and with a file it replaces held open: with files that are
+  # no Althar, so with nothing to build.
+  installer:
+    name: Windows' installer, cut short
+    if: ${{ !inputs.move }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      # The package unpacks on the disk it installs to, as a person's does, which the trial fills.
+      - run: |
+          for name in TEMP TMP; do echo "$name=$(cygpath -w "$LOCALAPPDATA/Temp")" >> "$GITHUB_ENV"; done
+      - run: bun run cut-short
+        working-directory: apps/native
+
+  # Whether a run was all of it, and passed: what release.yml asks for by this job's name, as a run of the move alone passes too.
+  whole:
+    name: The native packages, whole
+    needs: [package, installer]
+    if: ${{ !inputs.move && !inputs.installer }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo 'Every package was made, installed, updated, moved to and taken away.'
 
   # Both apps as people get them, and a native one that fails its trial, for the move.
   move-packages:

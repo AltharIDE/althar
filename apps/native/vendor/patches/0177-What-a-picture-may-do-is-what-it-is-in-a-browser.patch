@@ -1,0 +1,294 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 08:25:12 +0000
+Subject: [PATCH] What a picture may do is what it is in a browser
+
+An SVG drawn as a picture shows the pictures written in it alone: usvg read a file by the path an <image> named, whoever
+wrote it, and waited on a pipe for ever. A picture that says it is larger than 1 GB decoded, one in an SVG and a GIF's
+frame among them, is one that can't be drawn: its buffer was made by its header's word, which ended the app. An SVG
+packed with gzip is unpacked only where what it makes can be held.
+---
+ gpui/src/animated_image.rs | 16 ++++++--
+ gpui/src/fitted_image.rs   | 60 ++++++++++++++++++++++++++++
+ gpui/src/platform.rs       |  3 +-
+ gpui/src/svg_renderer.rs   | 80 +++++++++++++++++++++++++++++++++++++-
+ 4 files changed, 152 insertions(+), 7 deletions(-)
+
+diff --git a/gpui/src/animated_image.rs b/gpui/src/animated_image.rs
+index 2a510b6..04aaef0 100644
+--- a/gpui/src/animated_image.rs
++++ b/gpui/src/animated_image.rs
+@@ -4,12 +4,15 @@
+ //! another, so they are decoded in order, off the window's thread, each as the one before it is shown, and again from the
+ //! bytes where the last round ends. What isn't in sight isn't decoded, and keeps only the frame it stands at.
+ 
+-use crate::{App, BackgroundExecutor, DevicePixels, EntityId, Size, Task, Window, WindowId, size};
++use crate::{
++    App, BackgroundExecutor, DevicePixels, EntityId, Size, Task, Window, WindowId,
++    fitted_image::MOST, size,
++};
+ use anyhow::{Context as _, Result};
+ use futures::{FutureExt as _, channel::oneshot, future::Shared};
+ use gpui_scheduler::Instant;
+ use image::{
+-    AnimationDecoder, Frame, Frames, ImageDecoder as _, ImageResult, Rgba,
++    AnimationDecoder, Frame, Frames, ImageDecoder as _, ImageResult, Limits, Rgba,
+     codecs::{
+         gif::GifDecoder,
+         png::{ApngDecoder, PngDecoder},
+@@ -304,9 +307,14 @@ fn open(bytes: &Bytes, format: AnimatedFormat) -> Result<Option<(Walk, Option<u3
+         (Walk(decoder.into_frames()), rounds)
+     }
+     let source = Cursor::new(bytes.clone());
++    // A frame says its own size, which no decoder but this holds to the picture's.
++    let mut limits = Limits::no_limits();
++    limits.max_alloc = Some(MOST);
+     Ok(match format {
+         AnimatedFormat::Gif => {
+-            let (frames, _) = of(GifDecoder::new(source)?);
++            let mut decoder = GifDecoder::new(source)?;
++            decoder.set_limits(limits)?;
++            let (frames, _) = of(decoder);
+             Some((frames, gif_rounds(bytes)))
+         }
+         AnimatedFormat::WebP => {
+@@ -318,7 +326,7 @@ fn open(bytes: &Bytes, format: AnimatedFormat) -> Result<Option<(Walk, Option<u3
+             Some(of(decoder))
+         }
+         AnimatedFormat::Png => {
+-            let decoder = PngDecoder::new(source)?;
++            let decoder = PngDecoder::with_limits(source, limits)?;
+             // One of 16 bits a channel can't be read a frame at a time.
+             if !decoder.is_apng()? || decoder.color_type().bytes_per_pixel() > 4 {
+                 return Ok(None);
+diff --git a/gpui/src/fitted_image.rs b/gpui/src/fitted_image.rs
+index a0e8bb4..fe0dc07 100644
+--- a/gpui/src/fitted_image.rs
++++ b/gpui/src/fitted_image.rs
+@@ -18,6 +18,24 @@ use std::{collections::HashMap, io::Cursor, sync::Arc};
+ /// hardly drawn so much smaller that some of its pixels are passed over, as a window's picture in a thumbnail is.
+ const LARGE: u64 = 256 * 256;
+ 
++/// The most a picture may take decoded, in bytes: its header says how large it is before a byte of it is read, so one that
++/// claims more than there is would end the app rather than be shown.
++pub(crate) const MOST: u64 = 1 << 30;
++
++/// Whether a picture is as small as may be decoded, by what its header says.
++pub(crate) fn may_be_decoded(bytes: &[u8], format: ImageFormat) -> Result<()> {
++    let decoder = ImageReader::with_format(Cursor::new(bytes), format).into_decoder()?;
++    let (width, height) = decoder.dimensions();
++    let pixels = u64::from(width) * u64::from(height);
++    // As it is read, and as it is drawn, four bytes a pixel.
++    let most = decoder.total_bytes().max(pixels.saturating_mul(4));
++    anyhow::ensure!(
++        most <= MOST,
++        "a picture of {width} by {height} is too large to decode"
++    );
++    Ok(())
++}
++
+ pub(crate) struct FittedImage {
+     bytes: Arc<[u8]>,
+     format: ImageFormat,
+@@ -199,6 +217,29 @@ fn scaled(mut pixels: RgbaImage, width: u32, height: u32) -> RgbaImage {
+     scaled
+ }
+ 
++/// A PNG of a few bytes whose header says it is 60,000 pixels a side: 14 GB decoded.
++#[cfg(test)]
++pub(crate) fn vast_png() -> Vec<u8> {
++    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
++    let mut chunk = |kind: &[u8], data: &[u8]| {
++        let said = [kind, data].concat();
++        let crc = said.iter().fold(u32::MAX, |crc, &byte| {
++            (0..8).fold(crc ^ u32::from(byte), |crc, _| match crc & 1 {
++                1 => (crc >> 1) ^ 0xedb8_8320,
++                _ => crc >> 1,
++            })
++        });
++        png.extend((data.len() as u32).to_be_bytes());
++        png.extend(said);
++        png.extend((!crc).to_be_bytes());
++    };
++    let side = 60_000u32.to_be_bytes();
++    chunk(b"IHDR", &[&side[..], &side, &[8, 6, 0, 0, 0]].concat());
++    chunk(b"IDAT", &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
++    chunk(b"IEND", &[]);
++    png
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -318,6 +359,25 @@ mod tests {
+     }
+ 
+     /// What is clear gives no colour to what it is scaled with.
++    #[test]
++    fn one_that_says_it_is_larger_than_can_be_held_is_an_error_before_it_is_read() {
++        let refused = |bytes: &[u8], format| match crate::platform::decode_image(bytes, format) {
++            Ok(_) => panic!("it was taken"),
++            Err(error) => error.to_string(),
++        };
++        let said = refused(&vast_png(), ImageFormat::Png);
++        assert!(said.contains("60000 by 60000"), "{said}");
++        // A GIF of one pixel on a screen as large as a GIF may say it has.
++        let mut gif = b"GIF89a\xff\xff\xff\xff\x80\0\0\0\0\0\xff\xff\xff".to_vec();
++        gif.extend(b",\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;");
++        let said = refused(&gif, ImageFormat::Gif);
++        assert!(said.contains("65535 by 65535"), "{said}");
++        // One that says a frame of its is as large.
++        let mut gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
++        gif.extend(b",\0\0\0\0\xff\xff\xff\xff\0\x02\x02D\x01\0;");
++        assert!(crate::platform::decode_image(&gif, ImageFormat::Gif).is_err());
++    }
++
+     #[test]
+     fn a_clear_pixel_has_no_colour() {
+         let pixels = ImageBuffer::from_fn(8, 8, |x, _| match x % 2 {
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index f92a5d1..ec938c1 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -37,7 +37,7 @@ pub(crate) type PlatformScreenCaptureFrame =
+     objc2_core_foundation::CFRetained<objc2_core_video::CVImageBuffer>;
+ 
+ use crate::animated_image::{AnimatedFormat, AnimatedImage};
+-use crate::fitted_image::FittedImage;
++use crate::fitted_image::{FittedImage, may_be_decoded};
+ use crate::{
+     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
+     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
+@@ -3750,6 +3750,7 @@ pub(crate) fn decode_static_image_from_decoder(
+ 
+ /// The picture of these bytes: one that moves decodes its frames as it shows them.
+ pub(crate) fn decode_image(bytes: &[u8], format: image::ImageFormat) -> Result<RenderImage> {
++    may_be_decoded(bytes, format)?;
+     let animated = match format {
+         image::ImageFormat::Gif => Some(AnimatedFormat::Gif),
+         image::ImageFormat::WebP => Some(AnimatedFormat::WebP),
+diff --git a/gpui/src/svg_renderer.rs b/gpui/src/svg_renderer.rs
+index c067bed..6c51c65 100644
+--- a/gpui/src/svg_renderer.rs
++++ b/gpui/src/svg_renderer.rs
+@@ -1,6 +1,6 @@
+ use crate::{
+     AssetSource, DevicePixels, IsZero, RenderImage, Result, SharedString, Size,
+-    swap_rgba_pa_to_bgra,
++    fitted_image::may_be_decoded, swap_rgba_pa_to_bgra,
+ };
+ use gpui_util::collections::FxHashMap;
+ use image::Frame;
+@@ -146,6 +146,40 @@ impl From<f32> for SvgSize {
+     }
+ }
+ 
++/// What an SVG's `<image>` may show: a picture written in the document itself, as a browser has it of an SVG drawn as a
++/// picture. Never one it names: usvg would read a file by its path, whoever wrote the SVG, and wait on a pipe for ever.
++fn pictures_within() -> usvg::ImageHrefResolver<'static> {
++    let within = usvg::ImageHrefResolver::default_data_resolver();
++    usvg::ImageHrefResolver {
++        resolve_data: Box::new(move |mime, data, options| {
++            may_be_unpacked(&data).ok()?;
++            let kind = within(mime, data, options)?;
++            let (bytes, format) = match &kind {
++                usvg::ImageKind::JPEG(bytes) => (bytes, image::ImageFormat::Jpeg),
++                usvg::ImageKind::PNG(bytes) => (bytes, image::ImageFormat::Png),
++                usvg::ImageKind::GIF(bytes) => (bytes, image::ImageFormat::Gif),
++                usvg::ImageKind::WEBP(bytes) => (bytes, image::ImageFormat::WebP),
++                usvg::ImageKind::SVG(_) => return Some(kind),
++            };
++            may_be_decoded(bytes, format).ok()?;
++            Some(kind)
++        }),
++        resolve_string: Box::new(|_, _| None),
++    }
++}
++
++/// The most of an SVG packed with gzip that is unpacked: gzip makes at most a thousandth of what it packs, and usvg unpacks
++/// it whole, however much that is.
++const MOST_PACKED: usize = 128 * 1024;
++
++/// Whether an SVG is one that can be held once unpacked, where it is packed.
++fn may_be_unpacked(bytes: &[u8]) -> Result<(), usvg::Error> {
++    if bytes.starts_with(&[0x1f, 0x8b]) && bytes.len() > MOST_PACKED {
++        return Err(usvg::Error::MalformedGZip);
++    }
++    Ok(())
++}
++
+ impl SvgRenderer {
+     /// Creates a new SVG renderer with the provided asset source.
+     pub fn new(asset_source: Arc<dyn AssetSource>) -> Self {
+@@ -236,6 +270,7 @@ impl SvgRenderer {
+                 select_font: font_resolver,
+                 select_fallback: fallback_selection,
+             },
++            image_href_resolver: pictures_within(),
+             ..Default::default()
+         };
+         Self {
+@@ -271,6 +306,7 @@ impl SvgRenderer {
+ 
+     /// Parses SVG data into a [`ParsedSvg`] that can be rasterized at any scale.
+     pub fn parse_svg(&self, bytes: &[u8]) -> Result<ParsedSvg, usvg::Error> {
++        may_be_unpacked(bytes)?;
+         usvg::Tree::from_data(bytes, &self.usvg_options).map(ParsedSvg)
+     }
+ 
+@@ -368,7 +404,7 @@ impl SvgRenderer {
+     }
+ 
+     fn render_pixmap(&self, bytes: &[u8], size: SvgSize) -> Result<Pixmap, usvg::Error> {
+-        let tree = usvg::Tree::from_data(bytes, &self.usvg_options)?;
++        let tree = self.parse_svg(bytes)?.0;
+         rasterize_tree(&tree, size)
+     }
+ }
+@@ -744,6 +780,46 @@ mod tests {
+         Ok(())
+     }
+ 
++    #[test]
++    fn an_svg_shows_the_pictures_written_in_it_and_reads_no_file_it_names() -> Result<()> {
++        let written = |bytes: &[u8]| -> String {
++            let bytes = bytes.iter().map(|byte| format!("%{byte:02x}"));
++            format!("data:image/png,{}", bytes.collect::<String>())
++        };
++        let mut png = Vec::new();
++        image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]))
++            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
++        let file = std::env::temp_dir().join(format!("gpui-named-{}.png", std::process::id()));
++        std::fs::write(&file, &png)?;
++        let renderer = SvgRenderer::new(Arc::new(()));
++        let drawn = |href: &str| -> Result<bool> {
++            let svg = format!(
++                r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image width="8" height="8" href="{href}"/></svg>"#
++            );
++            let image = renderer.render_single_frame(svg.as_bytes(), 1.)?;
++            let shown = (image.as_bytes(0)).is_some_and(|bytes| bytes.iter().any(|&one| one != 0));
++            Ok(shown)
++        };
++        let path = drawn(&file.to_string_lossy());
++        let uri = drawn(&format!("file://{}", file.display()));
++        std::fs::remove_file(&file)?;
++        assert!(!path?);
++        assert!(!uri?);
++        assert!(drawn(&written(&png))?);
++        // One written in it that says it is larger than can be held isn't drawn either.
++        assert!(!drawn(&written(&crate::fitted_image::vast_png()))?);
++        Ok(())
++    }
++
++    #[test]
++    fn a_packed_svg_too_large_to_be_unpacked_is_refused() {
++        let renderer = SvgRenderer::new(Arc::new(()));
++        let mut packed = vec![0x1f, 0x8b, 0x08];
++        packed.resize(MOST_PACKED + 1, 0);
++        let refused = renderer.parse_svg(&packed);
++        assert!(matches!(refused, Err(usvg::Error::MalformedGZip)));
++    }
++
+     #[test]
+     fn renders_gzip_compressed_svg() -> Result<()> {
+         let svgz = [

@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 09:01:02 +0000
+Subject: [PATCH] An input marks its wrong words as Chromium does
+
+With GPUI's spelling mark, not an editor's diagnostic.
+---
+ gpui-base/src/input/base/element.rs | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/gpui-base/src/input/base/element.rs b/gpui-base/src/input/base/element.rs
+index 052b760..215b524 100644
+--- a/gpui-base/src/input/base/element.rs
++++ b/gpui-base/src/input/base/element.rs
+@@ -3763,11 +3763,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
+             } => (highlighter.borrow_mut(), diagnostics),
+             _ => {
+                 // The words misspelled, under every decoration the app set.
+-                let style = diagnostic_highlight_style(
+-                    DiagnosticSeverity::Error,
+-                    &[],
+-                    state.editor_style.diagnostics,
+-                );
++                let red = state.editor_style.diagnostics.error;
++                let style = HighlightStyle {
++                    underline: Some(UnderlineStyle::spelling_mark(red)),
++                    ..Default::default()
++                };
+                 let misspelled: Vec<_> = (state.misspellings_shown(cx).into_iter())
+                     .map(|range| crate::input::TextDecoration::new(range, style))
+                     .collect();

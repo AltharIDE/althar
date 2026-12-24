@@ -13,7 +13,6 @@ use crate::shared::computers::worker_updates::name_of;
 use crate::shared::words::ago;
 
 /// Where a worker stands.
-// kit: load_meter::WorkerState once the kit is a dependency without GPUI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkerState {
     Working,
@@ -27,7 +26,6 @@ pub enum WorkerState {
 }
 
 /// A worker, as the load meter's peek lists it.
-// kit: load_meter::LoadWorker once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoadWorker {
     pub id: String,

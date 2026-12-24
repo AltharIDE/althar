@@ -1,4 +1,4 @@
-//! The renderer's `shared/merges`: merging a task's work, and what is on its way into a branch (PORTING.md).
+//! The renderer's `shared/merges`: merging a task's work, and what is on its way into a branch.
 
 pub mod merge_here;
 pub mod merging;

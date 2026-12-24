@@ -116,6 +116,7 @@ impl RenderOnce for WorkerUpdateStrip {
             });
         let text = el(&STYLES, "updateText")
             .tag("span")
+            .live(sub(&id, "said"))
             .child(
                 el(&STYLES, "updateTitle")
                     .tag("span")

@@ -709,7 +709,8 @@ impl SettingsScreen {
             })
         });
         let focuses = || Rc::new(state.focuses.clone());
-        if let Some(card) = card {
+        if let Some(mut card) = card {
+            card.focus = Some(state.focuses.of(&"account".into(), cx));
             side = side.element(Provide::new(focuses(), card));
         }
         side = side.element(Provide::new(focuses(), cards));
@@ -922,7 +923,7 @@ impl SettingsScreen {
                 .as_ref()
                 .map(ToolsSection::draw)
                 .unwrap_or_default(),
-            // Not ported yet (this folder's `mod`).
+            // Every section the settings list is above (`sections`).
             _ => Vec::new(),
         }
     }

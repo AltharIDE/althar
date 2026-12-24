@@ -3,8 +3,7 @@
 //! it ended. The card follows the run as the runtime changes it, and stays once the run is gone. What it printed is read
 //! only while its console is open, again and again while it runs.
 //!
-//! The card's own parts (`runCardOf`, `shared/tasks/running`) and the page that opens a run's address (`usePageOpener`)
-//! are the views' to draw and open once ported.
+//! The thread's view draws the card (`shared::thread::view`), and the screen it is on opens its address.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -24,7 +23,6 @@ use crate::shared::composer::help_me_fix::{Ended, Fix};
 pub const EVERY: u64 = 1_000;
 
 /// What a card asked for, as a run is asked for it again (`RunRef`).
-// data/client once ported
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunRef {
     Branch(String),
@@ -99,21 +97,6 @@ pub struct RanAt {
     pub task_id: Option<String>,
     pub runnable_id: Option<String>,
     pub at: Option<RunRef>,
-}
-
-/// What the card's presses go to.
-pub trait RunActions {
-    fn on_stop(&self, launch_id: &str);
-    /// Runs it again, where it ran: the task's, which of the project's runnables, and the branch or pull request, fetched
-    /// afresh, where the card says.
-    fn on_run_again(
-        &self,
-        task_id: Option<&str>,
-        runnable_id: Option<&str>,
-        run_ref: Option<RunRef>,
-    );
-    /// Puts a prompt about its failure in the composer, unsent; its output is read when it is wanted.
-    fn on_help(&self, run: &RunItemContent, output: BoxedLocal<Option<String>>);
 }
 
 struct Reading {
@@ -231,113 +214,5 @@ impl RunOutputModel {
             Some(text) => RunOutput::Text(text.clone()),
             None => RunOutput::Pending,
         }
-    }
-}
-
-/// A run of the project, in the thread it was asked for in.
-pub struct RunOf {
-    workspace: Rc<Workspace>,
-    run: RunItemContent,
-    actions: Rc<dyn RunActions>,
-    open: State<bool>,
-    output: RunOutputModel,
-}
-
-impl RunOf {
-    pub fn new(
-        workspace: Rc<Workspace>,
-        scope: &Scope,
-        run: RunItemContent,
-        actions: Rc<dyn RunActions>,
-    ) -> RunOf {
-        let output = RunOutputModel::new(workspace.clone(), scope, &run.launch_id);
-        RunOf {
-            workspace,
-            run,
-            actions,
-            open: State::new(false, scope),
-            output,
-        }
-    }
-
-    /// The run as the runtime changes it: the card follows it, and stays once the run is gone.
-    pub fn follow(&mut self, run: RunItemContent) {
-        self.run = run;
-        self.output.show(self.is_open(), self.running());
-    }
-
-    pub fn run(&self) -> &RunItemContent {
-        &self.run
-    }
-
-    pub fn running(&self) -> bool {
-        self.run.ended.is_none()
-    }
-
-    pub fn is_open(&self) -> bool {
-        *self.open.get()
-    }
-
-    /// The console is opened or closed.
-    pub fn set_open(&self, open: bool) {
-        self.open.set(open);
-        self.output.show(open, self.running());
-    }
-
-    pub fn output(&self) -> RunOutput {
-        self.output.output()
-    }
-
-    /// Where its address opens beside the conversation, where it answers at one.
-    pub fn open_page(&self) -> Option<(&str, RunOpen)> {
-        let url = self.run.url.as_deref()?;
-        Some((
-            url,
-            RunOpen {
-                id: self.run.launch_id.clone(),
-                shown: self.run.shown.clone(),
-                task_id: self.run.task_id.clone(),
-                runnable_id: self.run.runnable_id.clone(),
-            },
-        ))
-    }
-
-    /// Stop, while it runs.
-    pub fn stop(&self) {
-        if self.running() {
-            self.actions.on_stop(&self.run.launch_id);
-        }
-    }
-
-    /// Run again, once it ended.
-    pub fn run_again(&self) {
-        if !self.running() {
-            self.actions.on_run_again(
-                self.run.task_id.as_deref(),
-                self.run.runnable_id.as_deref(),
-                ref_of(&self.run),
-            );
-        }
-    }
-
-    /// Whether a failed run offers help.
-    pub fn offers_help(&self) -> bool {
-        run_failed(&self.run)
-    }
-
-    /// Puts a prompt about its failure in the composer, unsent.
-    pub fn help(&self) {
-        if !self.offers_help() {
-            return;
-        }
-        let read =
-            self.workspace
-                .calls()
-                .call::<calls::ReadLaunchOutput>(ReadLaunchOutputPayload {
-                    id: self.run.launch_id.clone(),
-                    ..Default::default()
-                });
-        let output = Box::pin(async move { read.await.ok().map(|read| read.text) });
-        self.actions.on_help(&self.run, output);
     }
 }

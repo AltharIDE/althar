@@ -18,6 +18,7 @@ use althar_words::words;
 
 use crate::model::{Scope, State};
 use crate::shared::words::{Brand, product_brand};
+use crate::shared::words::{service_brand, service_name, service_of_product};
 
 /// What a repository is put on, as the task's card names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -266,46 +267,6 @@ pub fn thing_on(service: Service) -> &'static str {
         things.project
     } else {
         things.repository
-    }
-}
-
-/// The service a product is an edition of: Bitbucket for Bitbucket Cloud and Data Center alike.
-// features/connections/ways once ported
-pub fn service_of_product(product: Product) -> Service {
-    match product {
-        Product::Github => Service::Github,
-        Product::Gitlab => Service::Gitlab,
-        Product::BitbucketCloud | Product::BitbucketDc => Service::Bitbucket,
-        Product::Linear => Service::Linear,
-        Product::JiraCloud | Product::JiraDc => Service::Jira,
-        Product::Trello => Service::Trello,
-        Product::Clickup => Service::Clickup,
-    }
-}
-
-// features/connections/ways once ported
-fn service_name(service: Service) -> &'static str {
-    match service {
-        Service::Github => "GitHub",
-        Service::Gitlab => "GitLab",
-        Service::Bitbucket => "Bitbucket",
-        Service::Linear => "Linear",
-        Service::Jira => "Jira",
-        Service::Trello => "Trello",
-        Service::Clickup => "ClickUp",
-    }
-}
-
-// features/connections/ways once ported
-fn service_brand(service: Service) -> Brand {
-    match service {
-        Service::Github => Brand::GitHub,
-        Service::Gitlab => Brand::GitLab,
-        Service::Bitbucket => Brand::Bitbucket,
-        Service::Linear => Brand::Linear,
-        Service::Jira => Brand::Jira,
-        Service::Trello => Brand::Trello,
-        Service::Clickup => Brand::ClickUp,
     }
 }
 

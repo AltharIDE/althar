@@ -6,9 +6,10 @@ use std::collections::BTreeSet;
 use althar_contract::{AgentStatus, ConnectionList, Machine, SignIn, Status};
 use althar_words::words;
 
-use crate::features::connections::ways::{hosts_code, service_id, service_name};
-use crate::shared::repositories::host_repositories::{ready_hosts, service_of_product};
+use crate::shared::repositories::host_repositories::ready_hosts;
 use crate::shared::repositories::remotes::{RemoteRef, remote_of};
+use crate::shared::words::service_of_product;
+use crate::shared::words::{hosts_code, service_id, service_name};
 
 /// Where git is had, where a workspace has none.
 const GIT_GUIDE: &str = "https://git-scm.com/downloads";

@@ -152,14 +152,15 @@ jobs:
         run: |
           python3 .github/scripts/wait-for-runs.py post-merge.yml --error \
             "post-merge hasn't passed on ${GITHUB_SHA::8}. Wait for its run, or start one (gh workflow run post-merge.yml --ref $GITHUB_REF_NAME), then re-run this."
-      # The native app's own, which post-merge has none of: its checks and specs, and its packages installed, updated and
-      # moved to from Electron, on each system.
+      # The native app's own, which post-merge has none of: its checks and specs, its packages installed, updated and moved to
+      # from Electron, and its web content, on each system. All of each: any may be run in part, and passes.
       - name: The native app's suites and packages passed on this commit
         if: ${{ steps.what.outputs.native == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 .github/scripts/wait-for-runs.py native.yml native-package.yml --error \
+          python3 .github/scripts/wait-for-runs.py 'native.yml#The native suites, whole' \
+            'native-package.yml#The native packages, whole' 'native-web.yml#The web content, whole' --error \
             "{workflow} hasn't passed on ${GITHUB_SHA::8}. Start one (gh workflow run {workflow} --ref $GITHUB_REF_NAME), then re-run this."
       # The order the native app's functions are laid out in, as recorded from this commit when its packages were tried
       # (native-package.yml), so it can't be old. Without it the packages take the repository's, and say so where that is.

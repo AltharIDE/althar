@@ -33,9 +33,9 @@ use althar_words::{
     words,
 };
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, ExternalPaths, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    AnyElement, App, ElementId, Entity, EntityInputHandler as _, ExternalPaths, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     base::input::{InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
@@ -439,10 +439,17 @@ impl RenderOnce for NewProject {
             });
             kept.update(cx, |kept, _| kept.typing = Some(typing));
         }
-        // The tab opens to be named.
+        // The tab opens to be named. As the browser's `focus()` does, the project's side then scrolls to show the caret,
+        // where its column is wider than the side (a name in it is long). GPUI's focus scrolls nothing.
+        let who = window
+            .use_keyed_state(sub(&id, "who-scroll"), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
         if !kept.read(cx).opened {
             kept.update(cx, |kept, _| kept.opened = true);
             focus_as_drawn(&field, window, cx);
+            let (who, line) = (who.clone(), line.clone());
+            window.defer(cx, move |window, cx| reveal_caret(&who, &line, window, cx));
         }
 
         let named: SharedString = p.name.trim().to_owned().into();
@@ -541,7 +548,8 @@ impl RenderOnce for NewProject {
                     .id(sub(&id, "who"))
                     .role(Role::Region)
                     .aria_label(t.label.clone())
-                    .overflow_y_scroll())
+                    .overflow_y_scroll()
+                    .track_scroll(&who))
                 .observed()
                 .child(
                     el(&STYLES, "whoInner")
@@ -898,7 +906,36 @@ fn name_field(
             .observe()
             .into_any_element()
         })
-        .element(div().w_full().min_w(px(0.)).child(LineInput::new(line)))
+        .element(
+            div()
+                .w_full()
+                .min_w(px(0.))
+                .child(LineInput::new(line).spell_check(false)),
+        )
+}
+
+/// Scrolls `scroll` to the caret at the end of `line`'s words where it is past the side's edge, as Chromium reveals a
+/// field it focuses: to the middle, no further than the end.
+fn reveal_caret(
+    scroll: &ScrollHandle,
+    line: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let caret = line.update(cx, |line, cx| {
+        let end = line.value().encode_utf16().count();
+        line.bounds_for_range(end..end, Default::default(), window, cx)
+    });
+    let (Some(caret), port) = (caret, scroll.bounds()) else {
+        return;
+    };
+    if caret.left() < port.right() {
+        return;
+    }
+    let mut offset = scroll.offset();
+    offset.x = (offset.x - (caret.left() - port.center().x)).max(-scroll.max_offset().x);
+    scroll.set_offset(offset);
+    window.refresh();
 }
 
 /// A host's mark, a folder for a host Althar has none for, and a dashed tile without one.
@@ -1485,5 +1522,69 @@ mod tests {
         assert_eq!(*added.borrow(), ["app", "site"]);
         enter(cx);
         assert_eq!(*added.borrow(), ["app", "site", "docs"]);
+    }
+
+    /// A page whose column is wider than its side of the window: a repository's name longer than the side.
+    struct Narrow;
+
+    impl Render for Narrow {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Narrow>) -> impl IntoElement {
+            let props = NewProjectProps {
+                seed: "seed".into(),
+                name: "Northwind invoicing and the partner export, end to end".into(),
+                ink: ProjectInk::Clay,
+                taken: Vec::new(),
+                made_of: vec![NewProjectRepository {
+                    id: "long".into(),
+                    name: "northwind-invoicing-partner-export-service-with-a-long-name".into(),
+                    host: None,
+                }],
+                reading: false,
+                found: None,
+                findings: Vec::new(),
+                creating: false,
+                create: None,
+                needs_folder: None,
+            };
+            div()
+                .w(gpui_kit::px(680.))
+                .h(gpui_kit::px(900.))
+                .child(NewProject::new(
+                    "new",
+                    props,
+                    El::new().element(Button::new("way", "Way")),
+                ))
+        }
+    }
+
+    #[test]
+    fn the_name_focused_as_it_opens_is_scrolled_into_view() {
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(|cx| {
+            gpui_kit::base::init(cx);
+            althar_kit::fonts::load(cx);
+            Theme::set(Appearance::Light, cx);
+        });
+        let (_, cx) = app.add_window_view(|window, cx| {
+            let page = cx.new(|_| Narrow);
+            gpui_kit::base::Root::new(page, window, cx)
+        });
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(900.)));
+        frame(cx);
+        frame(cx);
+        let nodes = cx.update(|window, _| observe::nodes(window));
+        let of = |role| {
+            (nodes.iter())
+                .find(|node| node.node.role() == role)
+                .expect("drawn")
+                .bounds
+        };
+        let (field, side) = (of(Role::TextInput), of(Role::Region));
+        // Wider than the side, with the caret past its edge: scrolled until the field ends where the side does.
+        assert!(field.size.width > side.size.width, "{field:?} in {side:?}");
+        assert!(
+            (field.right() - side.right()).abs() < gpui_kit::px(1.),
+            "{field:?} in {side:?}"
+        );
     }
 }

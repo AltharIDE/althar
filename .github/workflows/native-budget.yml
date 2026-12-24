@@ -8,13 +8,13 @@ name: native-budget
 # as a runner there costs far more. Then the frames the native app draws while nothing is asked of it, held to a budget
 # of their own. The figures are the run's summary, and its artifact.
 #
-# Run by hand, from the branch the native port is checked from, and nightly once this is on main.
+# Run by hand, from the branch the native port is checked from, and every week on main until the native app ships.
 on:
   workflow_dispatch:
   push:
     branches: [claude/native-ci]
   schedule:
-    - cron: '41 3 * * *'
+    - cron: '41 3 * * 0'
 
 permissions:
   contents: read

@@ -43,8 +43,8 @@ use gpui_kit::{
 use jiff::Timestamp;
 
 use super::asides::{
-    Aside, AsideOpen, COORDINATOR, Keep, asides_of, asides_text, glimpse_of, opens_in_place,
-    passages_of, with_open_aside,
+    Aside, AsideOpen, COORDINATOR, Keep, asides_of, asides_text, glimpse_of, note_of,
+    opens_in_place, passages_of, with_open_aside,
 };
 use super::asides_model::{AsideMoves, AsideWays, AsidesModel, Seen, Unsaid};
 use super::card_view::{CardAct, Cards, card, drafting};
@@ -58,9 +58,9 @@ use crate::features::board::screen::BoardScreen;
 use crate::features::browser::host::{links, opens, opens_links, reopens};
 use crate::features::browser::opener::{ConversationRuns, Links, PageRun, run_cards_of};
 use crate::features::canvases::arrivals::Arrivals;
+use crate::features::canvases::beside::{Conversing, opens_artifact};
 use crate::features::canvases::draft_versions::DraftVersions;
 use crate::features::canvases::model::OpenCanvas;
-use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::elsewhere::unsent::UnsentBringIns;
 use crate::features::elsewhere::unsent_bring_in::UnsentBringIn;
 use crate::features::finder::reveal_search::{Hears as HearsWanted, on_wanted, take_for};
@@ -69,10 +69,9 @@ use crate::features::repositories::fork_offer::fork_offer;
 use crate::features::repositories::model::RepositoriesModel;
 use crate::features::task::changes::ran_last;
 use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
-use crate::features::task::screen::{TaskScreen, opens_artifact};
+use crate::features::task::screen::TaskScreen;
 use crate::features::team::ChangesTeam;
 use crate::model::moved;
-use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::cards::run_of::RanAt;
 use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
@@ -89,6 +88,7 @@ use crate::shared::composer::help_me_fix::{Fix, HelpMeFix};
 use crate::shared::composer::kit;
 use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
 use crate::shared::conversation::composer::Sending;
+use crate::shared::conversation::earlier::{Earlier, older_page};
 use crate::shared::conversation::moving::{messages_of, moving};
 use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::conversation::{Composing, Hears};
@@ -104,7 +104,7 @@ use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::{Block, TurnAtWork, held_by_failed, with_turn};
 use crate::shared::thread::host_view::{KeptShell, ThreadHost};
-use crate::shared::thread::rows::RowsOf;
+use crate::shared::thread::rows::{MadeOf, RowsOf};
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
@@ -133,25 +133,6 @@ const FRAME: std::time::Duration = std::time::Duration::from_millis(50);
 
 static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
 static ASIDES: Module = styles::module("renderer/features/project/Asides.module.css");
-
-/// What its blocks were last made of.
-#[derive(PartialEq)]
-struct MadeOf {
-    head: *const CoordinatorSnapshot,
-    items: *const Vec<ThreadItem>,
-    /// Counts each press shown and the like, and each word streamed or line printed.
-    heard: (u64, u64),
-    pending: bool,
-    tick: i64,
-}
-
-impl MadeOf {
-    /// Whether all but what streams is as it was.
-    fn but_streams(&self, now: &MadeOf) -> bool {
-        let heard = (self.heard.0, now.heard.1);
-        *now == MadeOf { heard, ..*self }
-    }
-}
 
 /// The coordinator's blocks, and what each is drawn with.
 struct Made {
@@ -260,7 +241,7 @@ pub struct TalkScreen {
     /// The words selected in the coordinator's conversation.
     selection: Entity<Selection>,
     made: Option<Rc<Made>>,
-    made_of: Option<MadeOf>,
+    made_of: Option<MadeOf<CoordinatorSnapshot, Vec<ThreadItem>>>,
     /// What of them streams.
     streams_in: Option<Writing<TurnAtWork>>,
     heard: u64,
@@ -282,7 +263,6 @@ pub struct TalkScreen {
     /// Hears an item a search wants shown.
     _wanted: HearsWanted,
     earlier: Earlier,
-    at_top: bool,
     ticks: Ticks,
     _observing: [Subscription; 3],
     _telling: Task<()>,
@@ -493,7 +473,6 @@ impl TalkScreen {
                 on_wanted(move || told.changed())
             },
             earlier: Earlier::default(),
-            at_top: false,
             ticks,
             _observing: observing,
             _telling: telling,
@@ -732,7 +711,7 @@ impl TalkScreen {
                 AsideParts {
                     moves: Rc::new({
                         let asides = asides.clone();
-                        move |head| moves_of(&asides, head)
+                        move |head, items| moves_of(&asides, head, items)
                     }),
                     failed: Rc::new(move || move_failed(asides.moves())),
                 },
@@ -864,11 +843,8 @@ impl TalkScreen {
 
     /// The person scrolled: within a view of the top, the next earlier page is read, where there is one.
     fn scrolled(&mut self, at_top: bool, cx: &mut Context<TalkScreen>) {
-        let arrived = at_top && !self.at_top;
-        self.at_top = at_top;
-        let again = self.earlier.failed().is_none() || arrived;
         let ready = self.thread.is_some() && self.model.head().is_some();
-        if ready && again && self.earlier.wants(at_top, !self.model.earlier()) {
+        if self.earlier.scrolled(at_top, !self.model.earlier()) && ready {
             self.read_earlier(cx).detach();
         }
     }
@@ -877,12 +853,9 @@ impl TalkScreen {
         let workspace = self.live.read(cx).workspace().clone();
         self.earlier.begin();
         cx.notify();
-        let older = workspace.synced().older(&self.key());
+        let older = older_page(&workspace, &self.key());
         cx.spawn(async move |this: WeakEntity<TalkScreen>, cx| {
-            let failed = older
-                .await
-                .err()
-                .map(|refusal| refusal.map(|refusal| refusal.name).unwrap_or_default());
+            let failed = older.await;
             let _ = this.update(cx, |this, cx| {
                 this.earlier.end(failed);
                 this.refresh(cx);
@@ -1001,21 +974,19 @@ impl TalkScreen {
     fn open_canvas(&mut self, open: OpenCanvas, cx: &mut Context<TalkScreen>) {
         self.opened.close_all();
         let id = open.canvas_id.clone();
-        let draft = CanvasDraft {
-            comments: self.model.composing().comments.clone(),
-            key: self.model.draft().to_owned(),
+        let me = cx.weak_entity();
+        let close = move |_: &mut Window, cx: &mut App| {
+            let _ = me.update(cx, |this, cx| this.set_beside(None, cx));
         };
-        let (live, me) = (self.live.clone(), cx.weak_entity());
-        let (goes, artifact) = (self.goes.clone(), id.clone());
-        let (workspace, project) = (self.model.workspace().id.clone(), self.project_id.clone());
-        let screen = cx.new(|cx| {
-            let close = move |_: &mut Window, cx: &mut App| {
-                let _ = me.update(cx, |this, cx| this.set_beside(None, cx));
-            };
-            CanvasScreen::new(live, open, Some(draft), close, cx).on_artifact(move |_, cx| {
-                opens_artifact(&goes, &workspace, project.clone(), &artifact, cx)
-            })
-        });
+        let conversing = Conversing {
+            live: self.live.clone(),
+            goes: self.goes.clone(),
+            workspace: self.model.workspace().id.clone(),
+            project_id: self.project_id.clone(),
+            comments: self.model.composing().comments.clone(),
+            draft: self.model.draft().to_owned(),
+        };
+        let screen = conversing.beside(open, close, cx);
         self.set_beside(Some(screen.into()), cx);
         self.canvas = Some(id);
     }
@@ -1089,19 +1060,12 @@ impl TalkScreen {
             } => {
                 // Said at once, and so it stays once the runtime says so.
                 let mine = self.answers.entry(attention_id.clone()).or_default();
-                mine.error = None;
-                mine.answering = true;
-                mine.sent = Some(picked);
+                *mine = Answering::on_its_way(picked);
                 let answering = model.conversation().answer_question(&attention_id, answers);
                 cx.spawn(async move |this, cx| {
                     let failed = answering.await;
                     let _ = this.update(cx, |this, cx| {
-                        let mine = this.answers.entry(attention_id).or_default();
-                        mine.answering = false;
-                        if failed.is_some() {
-                            mine.sent = None;
-                        }
-                        mine.error = failed;
+                        this.answers.entry(attention_id).or_default().came(failed);
                         cx.notify();
                     });
                 })
@@ -1368,7 +1332,7 @@ impl TalkScreen {
     /// running: that one is made again, and every other stays as it was. None where they are to be made again.
     fn heard_more(
         &mut self,
-        made_of: &MadeOf,
+        made_of: &MadeOf<CoordinatorSnapshot, Vec<ThreadItem>>,
         items: &[ThreadItem],
         now: Timestamp,
     ) -> Option<Rc<Made>> {
@@ -1709,24 +1673,20 @@ fn ways(project_id: &str, workspace: &str, goes: &Goes, cx: &App) -> AsideWays {
 
 /// An open aside's move to the board, over its composer, once the board has it: when it was asked, or that it quotes the
 /// coordinator.
-fn moves_of(asides: &AsidesModel, head: &ThreadSnapshot) -> Option<AnyElement> {
+fn moves_of(
+    asides: &AsidesModel,
+    head: &ThreadSnapshot,
+    items: &[ThreadItem],
+) -> Option<AnyElement> {
     let task = &head.task;
     if task.scratch != Some(true) || task.phase == Some(TaskPhase::Settled) || !asides.movable() {
         return None;
     }
-    // What the person first asked, as its request or, started with +, its first message.
-    let first = head.items.iter().find_map(|item| match item {
-        ThreadItem::UserMessageItem(said) => Some(said),
-        _ => None,
-    });
-    let asked = (task.request.as_deref()).or(first.map(|said| said.content.text.as_str()));
-    let at = (first.map(|said| said.created_at.as_str())).or(task.started_at.as_deref());
     let (moves, id) = (asides.clone(), task.id.clone());
     let mut shown = KitMoves::new("aside-moves", move |_, _| moves.make_task(&id));
-    if asked.is_some_and(|asked| asked.starts_with("> ")) {
-        shown = shown.note(asides_text().quoting);
-    } else if let Some(at) = at {
-        shown = shown.note(asides_text().asked(&ago(at, Timestamp::now())));
+    let (request, started) = (task.request.as_deref(), task.started_at.as_deref());
+    if let Some(note) = note_of(request, started, items, Timestamp::now()) {
+        shown = shown.note(note);
     }
     Some(shown.into_any_element())
 }

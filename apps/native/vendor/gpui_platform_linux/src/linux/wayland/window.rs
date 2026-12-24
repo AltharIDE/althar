@@ -292,6 +292,10 @@ impl WaylandSurfaceState {
             toplevel.set_min_size(f32::from(size.width) as i32, f32::from(size.height) as i32);
         }
 
+        if let Some(picture) = &params.icon {
+            super::icon::wear(globals, &toplevel, picture);
+        }
+
         // Attempt to set up window decorations based on the requested configuration
         let decoration = globals
             .decoration_manager
