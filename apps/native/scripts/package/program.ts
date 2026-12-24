@@ -5,6 +5,8 @@
  *   bun scripts/package/program.ts --features test-hooks
  */
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const native = join(import.meta.dirname, '../..')
@@ -13,7 +15,13 @@ const native = join(import.meta.dirname, '../..')
 export const PROFILE = 'dist'
 
 // Windows' linker isn't asked for an order yet.
-const ordered = process.platform === 'win32' ? [] : ['-C', `linker=${join(native, 'scripts/order/ordered.ts')}`]
+const order = join(native, 'scripts/order')
+/** Said to the compiler for cargo to link anew as the list is another, which it knows nothing of: nothing reads it. */
+const recorded = createHash('sha256')
+  .update(readFileSync(join(order, 'functions.txt')))
+  .digest('hex')
+  .slice(0, 16)
+const ordered = process.platform === 'win32' ? [] : ['-C', `linker=${join(order, 'ordered.ts')}`, '--cfg', `functions_order="${recorded}"`]
 
 export const buildProgram = (
   options: ReadonlyArray<string>,
