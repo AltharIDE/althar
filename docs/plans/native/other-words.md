@@ -42,13 +42,29 @@ Chromium makes of the same words. Stories: `thread-markdown--from-the-right`, `b
 | Linux: Arabic at a title's weight in a monospaced face; bold and slanted words in a fallback's font upright and regular; flags and keycaps as boxed letters; Hindi misshapen after a word of another script | patch 132 |
 | Linux: Hebrew in another font than Chrome's, which asks fontconfig for one | patch 143 |
 | The finder, and any field, looked for what was being composed only once it was picked | the kit's `Field` |
+| Thai, Lao, Khmer and Burmese broke only at spaces. They break between words as Chromium's ICU does, by its own four lists (0.53 MB in the app, 0.36 MB in the download, read only once such a letter is laid out): all of 362 passages of the Declaration of Human Rights and Chromium's own 2,628 Thai strings, in every word | `crates/kit/src/text/words.rs`, `bun run breaks`, patch 199 |
+| Japanese never broke before a small kana or "ー", where Chromium does: 861 of 2,000 of Chromium's own Japanese strings broke in the same places, and 1,979 now. Chinese broke after an opening quote | patch 199 |
+| A cut title from the right lost its last words and its "…" | the kit's inline text |
+| Linux: letter-spacing went between an accent and its letter. Everywhere: between Arabic's joined letters | patch 195 |
+| Linux: Chinese, Korean, Arabic, Thai and Hindi in bold were thickened twice as much as Chrome's | patch 196 |
+| Linux: ✍🏾 was a sign and a box | patch 197 |
+| A tab in a field stopped every two spaces, not eight, and one in a heading wasn't a space | patch 198, the kit's `Heading` |
+| Ctrl with an arrow, Backspace or Delete took signs one at a time (`).`), `a.example` whole and Thai a letter at a time | patch 201 |
+| A comment on a line of a change drew a ring round the whole change from its first letter, and Tab after Escape went behind the view | the kit's `El::holding`, `ChangeView` |
+
+## Electron's own faults, mended in the kit both share
+
+- A project's name with no space in it ran over a task's whole header, its title gone.
+- A long word in an artifact's note made the thread scroll sideways.
+- An artifact's name, an automation's, what a task did and what the finder found were set from the left in Arabic and Hebrew.
 
 ## Native still differs
 
 | What | Where |
 | --- | --- |
-| Ctrl+Backspace takes a word of Chinese or Japanese in Chrome (だけ), one character natively, which has no dictionary | |
-| Thai (Lao, Khmer and Burmese too) breaks only at spaces, as nothing here knows its words: [what it would cost](../native.md#what-comes-after) | |
+| Ctrl+Backspace takes a word of Chinese or Japanese in Chrome (だけ), one character natively: [what it would cost](left.md#what-a-browser-gives-by-itself) | |
+| A title from the right cut inside an English word shows how the word starts (Kestrel API [coord…), where Chrome shows how it ends | kept: it reads better |
+| Shift and an arrow in an Arabic paragraph go the way the arrow points; in Chrome against it, though the arrow alone goes with it. Ctrl and Left at the start of a line go to the word before; Chrome stays | kept: Chrome's own faults |
 | The candidates stand a character behind the caret in a one-line field | Linux |
 
 ## How it was walked
@@ -62,5 +78,8 @@ macOS and Windows compose by other code, which nothing here ran. What to try the
 terminal, Escape while composing (nothing is left, and the next Enter works), Enter while composing (nothing is sent), and the
 spec, which runs on both. On Windows, brackets around English in an Arabic sentence, which DirectWrite is asked to set from the left.
 
-Not walked: a comment on a line of a change, a file's own page and a diff, renaming a project, dictation, and an input method on
-Wayland.
+On 2026-12-24, Pinyin and kana again in the composer, a task's title and a comment on a line of a change: the same in both, letter by
+letter and in the pictures. And every screen of both apps with four sets of hard words (`bun run windows --words`): 200 letters with
+no space, Chinese, Japanese, Korean and Thai, Arabic and Hebrew, and emoji, accents, tabs and quotes.
+
+Not walked: renaming a project, dictation, and an input method on Wayland.

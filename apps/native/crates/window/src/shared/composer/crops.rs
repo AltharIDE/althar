@@ -165,13 +165,12 @@ fn file_of(folder: &Path, id: &str) -> Option<PathBuf> {
     named.then(|| folder.join(format!("{id}.json")))
 }
 
-/// Writes it whole: to a file beside it, then moved over it.
+/// Writes it whole.
 fn put(folder: &Path, id: &str, crop: &StoredCrop) -> io::Result<()> {
     let path = file_of(folder, id).ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(folder)?;
-    let beside = path.with_extension("json.writing");
-    fs::write(&beside, serde_json::to_vec(crop).map_err(io::Error::other)?)?;
-    fs::rename(&beside, path)
+    let bytes = serde_json::to_vec(crop).map_err(io::Error::other)?;
+    althar_client::kept::write(&path, &bytes)
 }
 
 impl Crops for DiskCrops {

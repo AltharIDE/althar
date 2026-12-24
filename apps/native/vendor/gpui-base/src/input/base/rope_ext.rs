@@ -635,6 +635,121 @@ pub(crate) fn next_word_end(rope: &Rope, offset: usize) -> usize {
     }
 }
 
+/// Where a move or a delete by a word to the left of `offset` stops, as Chromium's fields have it:
+/// at the start of a word, or of a run of signs (`).`, `=>`, two emoji), and in Thai, Lao, Khmer and
+/// Burmese of a word of theirs.
+pub(crate) fn previous_word_stop(rope: &Rope, offset: usize) -> usize {
+    let offset = rope.clip_offset(offset, Bias::Left);
+    let spaces = rope
+        .chars_at(offset)
+        .reversed()
+        .take_while(|c| c.is_whitespace());
+    let end = offset - spaces.map(char::len_utf8).sum::<usize>();
+    let last = rope.chars_at(end).reversed().next();
+    if let Some(word) = last.and_then(|last| unspaced_word(rope, end - last.len_utf8())) {
+        return word.start;
+    }
+    let mut start = previous_word_start(rope, offset);
+    // An accent of its own is of the letter before it, whatever sign follows.
+    while let Some(before) = rope.chars_at(start).reversed().next()
+        && is_sign(before)
+        && unicode_bidi::bidi_class(before) != unicode_bidi::BidiClass::NSM
+        && rope.chars_at(start).next().is_some_and(is_sign)
+    {
+        start = previous_word_start(rope, start);
+    }
+    let taken = rope.slice(start..end).to_string();
+    let dots = points_in_word(&taken);
+    dots.last().map_or(start, |at| start + at + 1)
+}
+
+/// Where a move or a delete by a word to the right of `offset` stops, as Chromium's fields have it:
+/// at the end of a word, or of a run of signs, and after each line break.
+pub(crate) fn next_word_stop(rope: &Rope, offset: usize) -> usize {
+    let mut start = rope.clip_offset(offset, Bias::Left);
+    let mut chars = rope.chars_at(start).peekable();
+    while let Some(blank) = chars.next_if(|c| c.is_whitespace()) {
+        if blank == '\n' && start > offset {
+            return start;
+        }
+        start += blank.len_utf8();
+        if blank == '\n'
+            && chars
+                .peek()
+                .is_none_or(|c| *c == '\n' || !c.is_whitespace())
+        {
+            return start;
+        }
+    }
+    if let Some(word) = unspaced_word(rope, start) {
+        return word.end;
+    }
+    let mut end = next_word_end(rope, offset);
+    while end < rope.len()
+        && rope.chars_at(end).reversed().next().is_some_and(is_sign)
+        && rope.chars_at(end).next().is_some_and(is_sign)
+    {
+        end = next_word_end(rope, end);
+    }
+    let taken = rope.slice(start..end).to_string();
+    points_in_word(&taken).next().map_or(end, |at| {
+        // After an accent of its own the point is of a run of signs, as above.
+        let accented = !taken[..at].ends_with(char::is_alphabetic);
+        start + at + usize::from(accented)
+    })
+}
+
+/// The points and colons between two letters of `text`: UAX #29 keeps `src.main` one word, and
+/// Chromium's rules part it there. `1.5` is one in both.
+fn points_in_word(text: &str) -> impl Iterator<Item = usize> {
+    text.match_indices(['.', ':']).filter_map(|(at, _)| {
+        let before = text[..at].chars().next_back()?;
+        let after = text[at + 1..].chars().next()?;
+        let mark = unicode_bidi::bidi_class(before) == unicode_bidi::BidiClass::NSM;
+        ((before.is_alphabetic() || mark) && after.is_alphabetic()).then_some(at)
+    })
+}
+
+/// Neither of a word nor between two.
+fn is_sign(c: char) -> bool {
+    !c.is_alphanumeric() && c != '_' && !c.is_whitespace() && !is_unspaced(c)
+}
+
+/// Whether `c` is of a script that puts no space between its words: Thai, Lao, Khmer or Burmese.
+fn is_unspaced(c: char) -> bool {
+    matches!(c,
+        '\u{e01}'..='\u{e3a}' | '\u{e40}'..='\u{e4e}' | '\u{e81}'..='\u{ece}' | '\u{edc}'..='\u{edf}'
+        | '\u{1000}'..='\u{103f}' | '\u{1050}'..='\u{108f}' | '\u{109a}'..='\u{109f}'
+        | '\u{1780}'..='\u{17d3}' | '\u{17d7}' | '\u{17dc}'..='\u{17dd}'
+        | '\u{a9e0}'..='\u{a9ef}' | '\u{a9fa}'..='\u{a9fe}' | '\u{aa60}'..='\u{aa7f}')
+}
+
+/// The word `offset` is in, where it is of a script that puts no space between them.
+pub(crate) fn unspaced_word(rope: &Rope, offset: usize) -> Option<Range<usize>> {
+    /// As far as the run around it is read, to either side: a paragraph with not one space is still quick.
+    const READ: usize = 512;
+    let of_run = |c: &char| is_unspaced(*c);
+    rope.chars_at(offset).next().filter(of_run)?;
+    let before: usize = (rope
+        .chars_at(offset)
+        .reversed()
+        .take(READ)
+        .take_while(of_run))
+    .map(char::len_utf8)
+    .sum();
+    let after: usize = (rope.chars_at(offset).take(READ).take_while(of_run))
+        .map(char::len_utf8)
+        .sum();
+    let run = offset - before..offset + after;
+    let breaks = gpui::words_without_spaces(&rope.slice(run.clone()).to_string());
+    let next = breaks.partition_point(|at| *at <= before);
+    let start = next
+        .checked_sub(1)
+        .map_or(run.start, |at| run.start + breaks[at]);
+    let end = breaks.get(next).map_or(run.end, |at| run.start + at);
+    Some(start..end)
+}
+
 fn is_regional_indicator(c: char) -> bool {
     ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
 }
@@ -730,8 +845,8 @@ fn find_next_word_end_in_slice(slice: &str, at_eof: bool) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Point, next_grapheme_boundary, next_word_end, previous_grapheme_boundary,
-        previous_word_start,
+        Point, next_grapheme_boundary, next_word_end, next_word_stop, previous_grapheme_boundary,
+        previous_word_start, previous_word_stop,
     };
     use ropey::Rope;
     use sum_tree::Bias;
@@ -1017,6 +1132,57 @@ mod tests {
         }
         assert_eq!(previous_grapheme_boundary(&rope, 0), 0);
         assert_eq!(next_grapheme_boundary(&rope, text.len()), text.len());
+    }
+
+    /// Where Ctrl and an arrow stop in a textarea of Chromium's on Linux, from its start and from its
+    /// end. Back over a line break they go on, where Chromium's stay.
+    #[test]
+    fn word_moves_stop_where_a_browsers_do() {
+        let stops = |text: &str, next: &dyn Fn(&Rope, usize) -> usize, from: usize, end: usize| {
+            let (rope, mut at) = (Rope::from(text), from);
+            let mut stops = Vec::new();
+            while at != end {
+                at = next(&rope, at);
+                stops.push(at);
+            }
+            stops.sort_unstable();
+            let mut marked = text.to_string();
+            for at in stops.into_iter().rev() {
+                marked.insert(at, '|');
+            }
+            marked
+        };
+        for (right, left) in [
+            ("foo|().|", "|foo|()."),
+            ("foo|(|a|,| b|);|", "|foo|(|a|, |b|);"),
+            ("a| =>| b|", "|a |=> |b"),
+            ("cost| $|100| 50|%|", "|cost |$|100 |50|%"),
+            ("it's|.|", "|it's|."),
+            ("--|flag|=|on|", "|--|flag|=|on"),
+            ("a| 👍👍| b|", "|a |👍👍 |b"),
+            ("a|-|b_c|", "|a|-|b_c"),
+            ("(|a|)| [|b|]|", "|(|a|) |[|b|]"),
+            ("https|://|a|.|example|", "|https|://|a|.|example"),
+            ("a|:|b| 1.5|.|", "|a|:|b |1.5|."),
+            ("`|src|/|a|.|ts|`,|", "|`|src|/|a|.|ts|`,"),
+            ("1️⃣✍🏾| x|", "|1️⃣|✍🏾 |x"),
+            ("e\u{301}.|x|", "|e\u{301}|.|x"),
+            ("好|。|好|", "|好|。|好"),
+        ] {
+            let text = right.replace('|', "");
+            assert_eq!(stops(&text, &next_word_stop, 0, text.len()), right);
+            assert_eq!(stops(&text, &previous_word_stop, text.len(), 0), left);
+        }
+        for right in [
+            "a|\n|\n|b|",
+            "a| |\n b|",
+            "  |\n|\n a|",
+            "x|\n|",
+            "a|.|\n|(|b|)|",
+        ] {
+            let text = right.replace('|', "");
+            assert_eq!(stops(&text, &next_word_stop, 0, text.len()), right);
+        }
     }
 
     fn reference_previous_word_start(rope: &Rope, offset: usize) -> usize {

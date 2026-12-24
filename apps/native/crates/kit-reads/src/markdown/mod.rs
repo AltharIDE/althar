@@ -24,6 +24,7 @@ mod html;
 mod html_tests;
 mod lexed;
 mod long;
+mod rows;
 mod streaming;
 
 use anchors::Anchors;

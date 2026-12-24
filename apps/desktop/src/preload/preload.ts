@@ -4,6 +4,7 @@ import {
   isWorkspacesOverview,
   NO_SETUP_ARG,
   appVersionFromArgs,
+  LICENCES_ARG,
   isWorkspaceState,
   type WorkspaceProject,
   type WorkspaceSetup,
@@ -380,6 +381,7 @@ contextBridge.exposeInMainWorld('althar', {
   platform: process.platform,
   // This app's version, as main handed it: what the window says of Althar itself, whichever workspace it's on.
   appVersion: appVersionFromArgs(process.argv),
+  ...(process.argv.includes(LICENCES_ARG) ? { licences: (): Promise<void> => ask('althar:licences') } : {}),
   language: () => String(askNow('althar:language-now')),
   languages: (): ReadonlyArray<string> => {
     const offered = askNow('althar:languages-now')
