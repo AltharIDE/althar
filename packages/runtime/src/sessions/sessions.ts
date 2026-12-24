@@ -59,14 +59,14 @@ import { type KeptLineComment, withLineComments } from '../connections/codeHosts
 import { Live, type TurnStopper } from '../store/instance/live'
 import { noteServerStatus } from '../agents/tools/mcpHealth'
 import { BETWEEN_AGENTS_MS } from '../workspace/tasks/needsYou'
-import { moveSession, Permissions } from '../policy/permissions/permissions'
+import { Permissions } from '../policy/permissions/permissions'
 import { PlanUsage } from '../agents/accounts/planUsage'
 import { Policies } from '../policy/policies'
 import { holding, portFor, type PortsPart, portsSeenBelow } from '../kit/machine/ports'
 import { Questions } from '../policy/permissions/questions'
 import { outputText } from './reading'
-import { outOfRoom } from '../kit/errors/diskFull'
-import { FULL_WORDS, Reserve } from '../store/instance/reserve'
+import { makeNeverStarted, type Unstarted } from './neverStarted'
+import { Reserve } from '../store/instance/reserve'
 import { change, fact, timestamp } from '../store/records/records'
 import { reviewBaseOf, targetRefOf } from '../workspace/worktrees/diffs'
 import { MERGE_REVIEW, mergeCopyOf, reviewCopyOf } from '../workspace/worktrees/reviewCopy'
@@ -1693,49 +1693,13 @@ export class Sessions extends Context.Service<
           (rows) => rows.map((one) => one.id),
         )
 
-      interface Unstarted {
-        readonly thread: ThreadContext
-        readonly sessionId: string
-        readonly agent: { readonly id: string; readonly name: string }
-        readonly model: string | undefined
-        readonly effort: string | undefined
-      }
-      /**
-       * A session whose start failed and couldn't write that it did, as with the disk full: it would read as starting, and the
-       * thread as waiting on it, until Althar is opened again. Written by a fiber of its own, as there may be no room for a
-       * while, and the start's caller is told now. Nothing is left to do where the start said it itself.
-       */
-      const neverStarted = ({ thread, sessionId, agent, model, effort }: Unstarted, cause: Cause.Cause<unknown>) =>
-        Background.pipe(
-          Effect.flatMap((work) =>
-            work.fork(
-              'Sessions.neverStarted',
-              reserve
-                .kept(
-                  sessionsSql.withTransaction(
-                    Effect.gen(function* () {
-                      const [session] = yield* sessionsSql<{ state: string }>`SELECT state FROM provider_sessions WHERE id = ${sessionId}`
-                      if (threads.get(thread.threadId)?.sessionId === sessionId) return
-                      const state = session?.state === 'starting' ? 'failed' : session?.state === 'active' ? 'lost' : undefined
-                      if (state === undefined) return
-                      const revision = yield* moveSession(sessionId, state, { endedAt: yield* timestamp })
-                      yield* sessionFact(thread, sessionId, revision, `provider_session.${state}`, { reason: Cause.pretty(cause) })
-                      yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
-                        source: 'runtime',
-                        severity: 'error',
-                        title: `${agent.name} couldn't start.`,
-                        ...(outOfRoom(cause) ? { description: FULL_WORDS.start } : {}),
-                        startFailed: { agentId: agent.id, model: model ?? null, effort: effort ?? null },
-                      })
-                    }),
-                  ),
-                )
-                .pipe(Effect.catchCause((left) => Effect.logWarning('Could not record a start that failed', left))),
-              sessionsScope,
-            ),
-          ),
-          Effect.asVoid,
-        )
+      const neverStarted = makeNeverStarted({
+        background: yield* Background,
+        reserve,
+        sessionFact,
+        sessionsScope,
+        holds: (threadId) => threads.get(threadId)?.sessionId,
+      })
 
       const startLocked = (
         input: {

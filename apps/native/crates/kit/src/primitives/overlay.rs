@@ -948,19 +948,6 @@ impl Element for Trigger {
             });
         }
         if self.on_press.is_some() || self.on_click.is_some() {
-            let (on_press, hitbox_down, pressed) =
-                (self.on_press.clone(), hitbox.clone(), self.pressed.clone());
-            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                if phase == DispatchPhase::Bubble
-                    && event.button == MouseButton::Left
-                    && hitbox_down.is_hovered(window)
-                {
-                    pressed.set(true);
-                    if let Some(on_press) = &on_press {
-                        on_press(event, window, cx);
-                    }
-                }
-            });
             let (on_click, hitbox_up, pressed) =
                 (self.on_click.clone(), hitbox.clone(), self.pressed.clone());
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
@@ -990,6 +977,22 @@ impl Element for Trigger {
             });
         }
         self.child.paint(window, cx);
+        // Listened for after the child, so heard before it: what this prevents is the focus the press would give the child.
+        if self.on_press.is_some() || self.on_click.is_some() {
+            let (on_press, hitbox_down, pressed) =
+                (self.on_press.clone(), hitbox.clone(), self.pressed.clone());
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble
+                    && event.button == MouseButton::Left
+                    && hitbox_down.is_hovered(window)
+                {
+                    pressed.set(true);
+                    if let Some(on_press) = &on_press {
+                        on_press(event, window, cx);
+                    }
+                }
+            });
+        }
     }
 }
 
