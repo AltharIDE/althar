@@ -777,7 +777,7 @@ pub struct SetupSource {
     name: SharedString,
     place: SharedString,
     facts: Option<SharedString>,
-    line: Option<(SetupLineTone, IconName, AnyElement)>,
+    line: Option<(SetupLineTone, IconName, El)>,
     on_change: Option<Then>,
     filling: bool,
     text: ProjectSetupText,
@@ -817,13 +817,8 @@ impl SetupSource {
     }
 
     /// What git is in it, or what is wrong with it, with what puts it right.
-    pub fn line(
-        mut self,
-        tone: SetupLineTone,
-        icon: IconName,
-        said: impl IntoElement,
-    ) -> SetupSource {
-        self.line = Some((tone, icon, said.into_any_element()));
+    pub fn line(mut self, tone: SetupLineTone, icon: IconName, said: El) -> SetupSource {
+        self.line = Some((tone, icon, said));
         self
     }
 
@@ -918,7 +913,7 @@ impl RenderOnce for SetupSource {
                     )
                     .tag("p")
                     .child(El::new().tag("svg").styling(Icon::new(icon).size(13.)))
-                    .child(El::new().tag("span").inline(said)),
+                    .child(said),
                 )
             })
             .when(filling, |card| card.child(el(&STYLES, "fill").tag("span")))
@@ -927,6 +922,10 @@ impl RenderOnce for SetupSource {
 
 #[cfg(test)]
 mod tests {
+    use althar_kit::css::El;
+    use althar_kit::observe::Observe as _;
+    use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
+
     use std::{cell::RefCell, rc::Rc};
 
     use althar_kit::{
@@ -1219,7 +1218,11 @@ mod tests {
                         )
                         .owner("kestrel")
                         .facts("New")
-                        .line(SetupLineTone::Bad, IconName::Info, "Not a git repository")
+                        .line(
+                            SetupLineTone::Bad,
+                            IconName::Info,
+                            El::new().tag("span").text("Not a git repository"),
+                        )
                         .filling(filling)
                         .when(!filling, |source| {
                             source.on_change(move |_, _| heard.bump())
@@ -1279,5 +1282,34 @@ mod tests {
             let said = cx.update(|window, cx| althar_kit::css::titled::said(window, cx));
             assert_eq!(said.as_deref(), Some(title));
         }
+    }
+
+    /// What is said under it goes on over as many lines as it takes, inside the card.
+    #[test]
+    fn what_is_said_under_a_folder_wraps_in_its_card() {
+        let tall = |said: &'static str| {
+            let mut one = app();
+            let cx = open(&mut one, move |_, _| {
+                let said = El::new().tag("span").text(said);
+                let source = SetupSource::new("source", div(), "atlas", "~/code/atlas")
+                    .on_change(|_, _| {})
+                    .line(SetupLineTone::Fine, IconName::Reload, said);
+                div()
+                    .id("card")
+                    .role(Role::Group)
+                    .aria_label("card")
+                    .w(gpui_kit::px(300.))
+                    .child(source)
+                    .observe()
+                    .into_any_element()
+            });
+            named(cx, Role::Group, "card")
+                .expect("the card")
+                .bounds
+                .size
+                .height
+        };
+        let long = "atlas was removed from Althar. It comes back as it was, with its own name, colour and settings.";
+        assert!(tall(long) > tall("Short.") + gpui_kit::px(15.));
     }
 }
