@@ -12,10 +12,8 @@ use gpui_kit::{
 };
 
 use super::model::ConnectionsModel;
-use super::ways::{
-    ServiceKind, connections_of, service_brand, service_id, service_name, service_named,
-    services_of,
-};
+use super::ways::{ServiceKind, connections_of, services_of};
+use crate::shared::words::{service_brand, service_id, service_name, service_named};
 use althar_contract::Service;
 
 use crate::shared::window::read_failed::read_failed;

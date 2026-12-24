@@ -2,7 +2,7 @@ import { words } from '@althar/words'
 import { type Launch, workerNameOf } from '@althar/contracts'
 import { RunMark, type RunPhase, RunWords, StatusDrawer, type StatusItem, StatusLine } from '@althar/ui/chrome'
 import { Icon } from '@althar/ui/foundations'
-import { Button, IconButton, Path } from '@althar/ui/primitives'
+import { Button, IconButton, Path, Problem } from '@althar/ui/primitives'
 import { RunConsole } from '@althar/ui/thread'
 import { TerminalView } from '@althar/ui/terminal'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -202,6 +202,17 @@ export function Foot({ projectId, taskId, where, onHelp, onRunAgain }: FootProps
             <TerminalView key={terminal.id} session={store.sessionOf(terminal.id)} autoFocus className={s.terminal} />
           )}
         </StatusDrawer>
+      )}
+      {state.problem !== null && (
+        <div className={s.problem}>
+          <Problem
+            size="small"
+            className={s.why}
+            action={<IconButton icon="close" size="small" label={text.dismissProblem} onClick={store.dismissProblem} />}
+          >
+            {state.problem}
+          </Problem>
+        </div>
       )}
       <StatusLine
         items={items}

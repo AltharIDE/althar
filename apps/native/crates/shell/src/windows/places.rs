@@ -5,7 +5,7 @@
 //!
 //! This is the bookkeeping alone: the window shown, those parked behind it, and those coming (opened there, not drawn
 //! yet), which take the place once they have, where no later pick overtook them. `takePlace` of the Electron app, which
-//! copies bounds, maximizes and leaves full screen, isn't ported: the native app has one OS window per place that draws
+//! copies bounds, maximizes and leaves full screen, has no counterpart: the native app has one OS window per place that draws
 //! whichever window is shown (`althar_window::views::Frame`, since GPUI can't hide, show or move an OS window once it is
 //! open), so taking a place is the Frame showing another view, with no bounds to copy or full screen to leave.
 

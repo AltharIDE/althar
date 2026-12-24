@@ -1,9 +1,5 @@
 //! Where a task stands is one reading (`task_status_of`): its card on the board and its header in its view say the same
 //! of the same card, whatever holds it.
-//!
-//! Not ported: the cases that read the board's cards (`runningCardOf`, `readyCardOf`, `stoppedCardOf`) and the task
-//! view's header (`statusOf`, `elapsedOf`, `tookOf`): they stand on the board and task features. The table of what each
-//! card stands as is ported for the one reading both of them share.
 
 use althar_contract::TaskPhase;
 use althar_window::shared::tasks::{Standing, TaskStatus, task_status_of};

@@ -84,7 +84,6 @@ pub fn provider_words(use_: &AccountUse, provider: &str, names: Option<&ModelNam
 }
 
 /// One account's line, as the kit's Usage draws it.
-// kit: outputs/UsageLine once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsageLine {
     pub id: String,
