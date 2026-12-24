@@ -31,6 +31,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use althar_kit::ActiveTheme as _;
+use althar_kit::files::picker::answered;
 use althar_kit::primitives::Field;
 use althar_tokens::Rgba as TokenRgba;
 use althar_web::accepts::{Accepted, Family, accepted};
@@ -502,19 +503,13 @@ impl PageView {
                                 .parent()
                                 .filter(|folder| folder.is_dir())
                                 .map(std::path::Path::to_path_buf);
-                            let folder = folder
-                                .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
-                                .unwrap_or_default();
+                            let folder = folder.or_else(std::env::home_dir).unwrap_or_default();
                             let name = suggested
                                 .file_name()
                                 .map(|name| name.to_string_lossy().into_owned());
                             let asked = cx.prompt_for_new_path(&folder, name.as_deref());
-                            cx.spawn(async move |_, _| {
-                                asked
-                                    .await
-                                    .ok()
-                                    .and_then(Result::ok)
-                                    .flatten()
+                            cx.spawn(async move |_, cx| {
+                                answered(asked.await.ok(), cx)
                                     .into_iter()
                                     .collect::<Vec<_>>()
                             })
@@ -527,13 +522,8 @@ impl PageView {
                                 every_kind: Some(words().main.app.kinds_of_file.every.into()),
                                 ..Default::default()
                             });
-                            cx.spawn(async move |_, _| {
-                                asked
-                                    .await
-                                    .ok()
-                                    .and_then(Result::ok)
-                                    .flatten()
-                                    .unwrap_or_default()
+                            cx.spawn(async move |_, cx| {
+                                answered(asked.await.ok(), cx).unwrap_or_default()
                             })
                         };
                         let web = self.web.clone();
