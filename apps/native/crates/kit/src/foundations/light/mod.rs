@@ -635,9 +635,9 @@ impl Drift {
         use timing::sway;
         let span = |ms: f64| Duration::from_secs_f64(ms / 1000.);
         let began = now.checked_sub(span(moment.drifted))?;
-        // It fills much of the window, soft pictures over each other: 20 a second, and nine where the processor draws them, as
-        // all that moves there is.
-        let every = loops::drift_pace(window);
+        // It fills much of the window, soft pictures over each other: where the processor draws them, it drifts in nine steps a
+        // second, as all that moves does.
+        let every = loops::pace(window);
         let sways = Moving::since(
             (id.clone(), "sways"),
             began + span(sway::AFTER),
