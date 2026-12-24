@@ -284,5 +284,33 @@
     "threshold": 0.0065,
     "reason": "Every pixel that differs is of a letter under 4 px tall, in an SVG picture of an app drawn as a thumbnail: resvg smooths such letters otherwise than Skia; its boxes and colours agree",
     "by": "native-p3-window-home"
+  },
+  {
+    "case": "outputs-linecomments--empty/*@*",
+    "component": "LineComments",
+    "rules": ["motion"],
+    "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later",
+    "by": "native-engine-paint"
+  },
+  {
+    "case": "outputs-linecomments--by-key/*@*",
+    "component": "LineComments",
+    "rules": ["motion"],
+    "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later",
+    "by": "native-engine-paint"
+  },
+  {
+    "case": "outputs-linecomments--gathering/*@*",
+    "component": "LineComments",
+    "rules": ["motion"],
+    "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later",
+    "by": "native-engine-paint"
+  },
+  {
+    "case": "screens-welcome--makers/*@*",
+    "component": "Welcome",
+    "rules": ["texts", "pixels"],
+    "reason": "The tour draws its scenes scaled down, and the web's step graph measures its markers as they are drawn (getBoundingClientRect), so a marker is given less room than its words take and says \"You as…\". Native measures the layout, and says \"You asked\"",
+    "by": "native-engine-paint"
   }
 ]
