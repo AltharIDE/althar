@@ -64,7 +64,10 @@ test('draws a document beside the thread with its pictures, links and changes, a
     // What the task changed in one it had, marked as it opens.
     const readme = await open('README.md')
     await expect(readme.getByRole('radio', { name: 'Changes' })).toBeChecked()
-    await expect(readme.getByText('Refunds share the partner budget.')).toBeVisible()
+    const gained = readme.getByRole('group', { name: 'Added', exact: true })
+    await expect(gained.getByText('Refunds share the partner budget.')).toBeVisible()
+    await expect(gained.getByRole('heading', { name: 'kestrel' })).toHaveCount(0)
+    await expect(readme.getByRole('heading', { name: 'kestrel' })).toBeVisible()
     await page.still()
     await page.screenshot({ path: 'test-results/document-changes.png' })
     await readme.getByRole('button', { name: /Close the panel/ }).click()
