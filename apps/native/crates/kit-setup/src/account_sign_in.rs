@@ -1203,7 +1203,6 @@ mod tests {
         let named_step = || json!({ "kind": "named", "name": "Work", "who": "you@kestrel.dev" });
         let step = Rc::new(RefCell::new(named_step()));
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let at = step.clone();
         let cx = open(&mut app, move |_, _| {
             AccountSignIn::new("sign-in", props(at.borrow().clone(), json!({})))

@@ -2,7 +2,7 @@
 //! alone and the reading parts (`althar-kit-reads`): areas never import each other (`packages/ui/layers.js`).
 //!
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
-//! says how one is ported and shown to match.
+//! says how it is made from it and shown to match.
 
 pub mod althar_line;
 pub mod arrived;
@@ -33,7 +33,6 @@ pub mod artifact_drawing;
 pub mod artifact_head;
 pub mod artifact_picture;
 pub mod asides;
-pub mod board_download;
 pub mod boards_controls;
 pub mod canvas_chip;
 pub mod canvas_line;

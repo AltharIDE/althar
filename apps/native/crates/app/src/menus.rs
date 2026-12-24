@@ -6,7 +6,7 @@
 //! the focus and which the field binds its keys for everywhere, so they are not bound again here.
 //!
 //! Not as Electron's: reload and the developer tools, kept for a build from source, have no page to act on in a native
-//! window; and Speech and Substitutions, which act on AppKit's text views, aren't in the Edit menu.
+//! window.
 
 use althar_shell::windows::menu::{Does, Item, MenuFor, app_menu, keystroke, shortcuts};
 use gpui_kit::component::input;
@@ -35,6 +35,12 @@ actions!(
         ZoomWindow,
         BringAllToFront,
         Report,
+        ShowSubstitutions,
+        SmartQuotes,
+        SmartDashes,
+        TextReplacement,
+        StartSpeaking,
+        StopSpeaking,
     ]
 );
 
@@ -76,6 +82,12 @@ fn action(does: Does) -> Option<Box<dyn gpui_kit::Action>> {
         Does::Zoom => Box::new(ZoomWindow),
         Does::Front => Box::new(BringAllToFront),
         Does::Report => Box::new(Report),
+        Does::ShowSubstitutions => Box::new(ShowSubstitutions),
+        Does::SmartQuotes => Box::new(SmartQuotes),
+        Does::SmartDashes => Box::new(SmartDashes),
+        Does::TextReplacement => Box::new(TextReplacement),
+        Does::StartSpeaking => Box::new(StartSpeaking),
+        Does::StopSpeaking => Box::new(StopSpeaking),
         Does::Services
         | Does::Undo
         | Does::Redo
@@ -92,6 +104,11 @@ fn menu_item(item: &Item) -> MenuItem {
     match item {
         Item::Separator => MenuItem::separator(),
         Item::Services => MenuItem::os_submenu("Services", SystemMenuType::Services),
+        Item::Submenu { label, items } => MenuItem::submenu(Menu {
+            name: label.clone().into(),
+            items: items.iter().map(menu_item).collect(),
+            disabled: false,
+        }),
         Item::Command { label, does, .. } => match does {
             Does::Undo => MenuItem::os_action(label.clone(), input::Undo, OsAction::Undo),
             Does::Redo => MenuItem::os_action(label.clone(), input::Redo, OsAction::Redo),
@@ -190,6 +207,8 @@ pub fn install(updates: bool, dev: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &m
     }));
     cx.on_action(told::<ZoomIn>(&does, |does, cx| does.zoom(Zoom::In, cx)));
     cx.on_action(told::<ZoomOut>(&does, |does, cx| does.zoom(Zoom::Out, cx)));
+    #[cfg(target_os = "macos")]
+    crate::words::install(does.clone(), cx);
     // Nothing yet: see the module's doc.
     cx.on_action(|_: &Reload, _| {});
     cx.on_action(|_: &ToggleDevTools, _| {});

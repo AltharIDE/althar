@@ -167,8 +167,8 @@ const settled = async (version: Version, after: string) =>
   )
 await settled(first, 'cut short')
 
-// Room for part of the package, for the package and part of what is in it, and for all but the last of that.
-for (const share of [0.4, 1.4, 1.9]) {
+/** Installs the second with room for `share` of its files, and says how it ended. */
+const crowded = async (share: number) => {
   const { bavail, bsize } = statfsSync(process.env.LOCALAPPDATA ?? '')
   const filler = join(process.env.LOCALAPPDATA ?? '', 'althar-filler')
   const bytes = Math.floor(bavail * bsize - share * FILES * SIZE)
@@ -176,15 +176,26 @@ for (const share of [0.4, 1.4, 1.9]) {
   try {
     check(`a disk with room for ${share} of it`, filled.status === 0, `${filled.stdout}${filled.stderr}`)
     // The package goes to the temporary folder, on the same disk.
-    const { code } = await install(second)
-    check(
-      'is refused, and the old one stays whole',
-      code !== 0 && thereIn(place) === first,
-      `${nameOf(thereIn(place))} (it ended with ${code})`,
-    )
+    return (await install(second)).code
   } finally {
     rmSync(filler, { force: true })
   }
+}
+
+// Room for part of the package, for the package and part of what is in it, and for all but the last of that.
+for (const share of [0.4, 1.4, 1.9]) {
+  let code = await crowded(share)
+  // The disk is the whole computer's: where something else let go of room meanwhile, the next went in, whole. Filled again.
+  for (let tries = 1; tries < 5 && code === 0 && thereIn(place) === second; tries += 1) {
+    process.stdout.write('Room was made for it meanwhile: it went in, whole.\n')
+    await settled(first, 'put back')
+    code = await crowded(share)
+  }
+  check(
+    'is refused, and the old one stays whole',
+    code !== 0 && thereIn(place) === first,
+    `${nameOf(thereIn(place))} (it ended with ${code})`,
+  )
 }
 await settled(second, 'with room again')
 

@@ -38,6 +38,26 @@ or Windows unless said:
 - SSH's: why a connection failed, in words; a workspace's update; a worker's sign-in (any system).
 - In a page beside: ⇧⌘C and ⇧⌘D, and the keys while pointing (any system).
 
+## What a computer goes through while Althar is open
+
+Both apps side by side on Linux, 24 December, each brought about for real but where said. Nothing of it was tried on a Mac or on
+Windows, beyond the specs named elsewhere here.
+
+| What happens | How it was tried | What a person sees |
+| --- | --- | --- |
+| Sleep and wake | Every process of the app stopped for 100 s with a lead at work, not a computer's own sleep | The same in both: the lead goes on, times catch up, a new message is queued |
+| A monitor unplugged with the window on it, plugged in at another scale, all of them gone | Sway's outputs, native alone | The window goes to the screen left and is as sharp at each scale. On X11: not tried |
+| The graphics device lost | A Vulkan layer that loses it when told, native alone | Mended (patch 189): where only software was left the last frame stayed for good. Windows' TDR and a Mac's GPUs: read, not tried |
+| Light or dark | The portal's setting | The same in both, at once |
+| Text size and scale | `Xft.dpi` and XSETTINGS on X11 | Mended (patch 190): native kept the size it started with. On Wayland by the screen's scale. By the resource alone, which Electron doesn't hear, native follows too |
+| Language | Not tried: a Linux session's is set as it starts | |
+| Clock a day ahead, an hour back | libfaketime | The same in both. Another time zone is followed within some minutes, as it is read again: not tried |
+| The disk full | A disk of its own filled: a message sent, Settings opened, a task started, then room again | The same in both: the message goes, Settings says 0.0 GB is left, and a task started with no room says why and keeps its words in the composer |
+| The network gone and back | Links and addresses taken away in a network of the app's own | Mended: native was online by a link with no address, as a container's half or a cable to nothing. "Offline" shows within 2 s, Electron's at once |
+| A connection gone without a word | The heartbeat's unit tests | Another computer's is found dead by its next ping, as Electron's |
+| The proxy changed | Read | Followed within 20 s |
+| The session ended with a task at work | `quit.spec` | Quits at once, unasked, and the work is there at the next start |
+
 ## Moving from the Electron app
 
 What a person finds the first time the native app opens where the Electron one was. "Spec" is `e2e/movesFromElectron.spec.ts`,
@@ -91,10 +111,12 @@ AppImage is gone once the new one has its place (in one step, `updates/appImage.
 until the new one is in its place. So it is tried first, by what the last Electron version updates with
 (`apps/desktop/src/main/updates/trial.ts`, trial.test.ts):
 
-- **The native app run with `--althar-trial`** opens a window's surface on this computer's graphics, which nobody sees, and ends
-  (`crates/app/src/trial.rs`). It reads and writes nothing of the person's, starts no runtime and is no second Althar. It ends with 0
-  where the window opened, and with 75 where it was still at it after two minutes, which says nothing of whether it can. Anything
-  else, a crash too, means it can't. It doesn't try the runtime, nor draw a frame.
+- **The native app run with `--althar-trial`** opens a window's surface on this computer's graphics, which nobody sees, starts its
+  runtime on an empty folder of its own, waits until that answers a window's connection, and ends (`crates/app/src/trial.rs`). It
+  reads nothing of the person's but how git is set up, goes to no network and is no second Althar; the folder goes as it ends. It
+  ends with 0 where the window opened and the runtime answered, and with 75 where it was still at either after two minutes, or had no
+  folder to try in, which says nothing of whether it can. Anything else, a crash too, means it can't. It doesn't draw a frame, nor
+  open the person's own store.
 - **An AppImage** is run where it came down. **A Mac's zip** is unpacked beside it and run once its signature meets the running
   app's requirement; Squirrel is asked for it only after. **Windows' installer** unpacks and tries the app before it removes the old
   one (`scripts/package/installer.nsh`), and opens the old one again where it was asked to open the new.
@@ -125,9 +147,10 @@ of its own. One published without them leaves its people on Electron, told of no
 | --- | --- | --- |
 | Leaves alone what this computer is too old for | `src/main/updates/runsHere.ts`, its line in `updater.ts`; `tests/main/updates/runsHere.test.ts` | 82f504a0f |
 | Reads `althar*.yml`, and its release carries it beside `latest*.yml` | `src/main/updates/channel.ts`, its line in `updater.ts`; `scripts/feeds.ts`; in `release.yml`, the draft's step that names both and Node set up for every release; `tests/scripts/releaseFeeds.test.ts`; `README.md`, `docs/decisions/packaging.md` | d05928092 |
+| Tells a computer the native app can't open on of the last Electron version's patches | `orPatches` in `src/main/updates/channel.ts`, `left` in `updater.ts`; `tests/scripts/releaseFeeds.test.ts` | 7686de91c |
 | Tries a version before it is put in place | `src/main/updates/trial.ts`, `updater.ts`, `left` in `updates.ts`, what `main.ts` gives `updates.start`; `cantOpen` in `src/main/diagnostics/crashReports.ts`; `tests/main/updates/trial.test.ts` | 103f9abd6, 948195f54 |
 | Quits as its session ends, though its runtime went first: not needed for the move, a fault of its own | `src/main/quit/quit.ts`; `tests/main/quit/quit.test.ts` | 706afd33a, which applies to main by itself |
-| Every migration of the native app's store | `packages/persistence-sqlite/src/migrations`; main has them | none |
+| Every migration of the native app's store | `packages/persistence-sqlite/src/migrations`; main has them to 0129, the branch 0130 too | none |
 
 **The move, tried whole**: `ALTHAR_PACKAGED_MOVE=1 bunx playwright test e2e/updatesToNative.spec.ts --trace off` in `apps/desktop`,
 with `ALTHAR_E2E_APP=native`, once both apps are packaged (`bun run package` in `apps/desktop`; `bun run package --unsigned` in
@@ -157,14 +180,17 @@ notifications again.
 
 Tried on 24 December in containers of Ubuntu 22.04, Debian 12, RHEL 9 (AlmaLinux), Fedora 43, Arch and openSUSE with no more than
 the libraries Althar links: it opens on each with no sound, keyring, portal, desktop fonts or compositor, as root, with no
-locale, and from a home folder with spaces and accents. Where it can't, it says why:
+locale, from a home folder with spaces and accents or a path past 300 letters, beside another person's Althar on the same
+computer, and with a new Althar's folder copied to another computer under another name (one with projects and sign-ins wasn't
+tried, nor a home on NFS). Where it can't, it says why:
 
 | Missing | What happens |
 | --- | --- |
 | glibc 2.34, or a library Althar links | The AppImage says which, and where the last Electron version is (`scripts/package/beforeAppImage.ts`); a deb and an rpm aren't installed |
 | A graphics driver | A box of zenity's, KDialog's or xmessage's, else a notification, and the terminal: `mesa-vulkan-drivers` (`crates/app/src/unopened.rs`) |
 | A display, or one that answers | The terminal; it ends with 1 |
-| A home folder it may write in | A window of its own: "Althar stopped" |
+| Room, or leave to write, where it keeps its data | A box that names the folder and which it is (`crates/app/src/unstarted.rs`), where Electron says "code 1" |
+| FUSE, for a second person of the same computer | The AppImage's runtime says "Failed to extract AppImage", as Electron's does: it unpacks into one folder in `/tmp`, the first person's |
 | Newer software Vulkan than Mesa 24's | OpenGL draws it (vendor patch 185): that Vulkan shows a black window |
 
 `bun run older-linux`, in the package's workflow, opens the AppImage on RHEL 9's and Ubuntu 22.04's, reads what is on the display, and
@@ -203,7 +229,7 @@ reading and by tests on Linux: nothing here was run on a Mac or on Windows.
 | Pages' cookies | not encrypted (its fuse was off); the folder the person's alone | not encrypted on a Mac (Chromium's stand-in for the Keychain). Mended: on Linux the folder, and the window's own, could be looked in by other users | instance.rs |
 | Sockets and pipes | the runtime's API socket and tokens | same runtime. Its channel is an unnamed socket, on Windows a pipe with one end and no remote; nothing else open crosses to it | launch.rs |
 | Secrets in arguments, logs, reports | none; masked | same masks; a crash leaves a marker, no memory | mask.rs |
-| Updates | from GitHub over https, SHA-512; never older; a Mac's signature | same. Mended: a Mac's is checked again as it goes in, as Squirrel did | updater.rs, install.rs |
+| Updates | from GitHub over https, SHA-512; never older; a Mac's signature | same. Mended: a Mac's is checked again as it goes in, as Squirrel did; an app that is not the account's own goes in by an administrator's password, asked for at a restart and never at a quit (Squirrel asked as soon as it was down) | updater.rs, install.rs |
 | Secrets sealed | Keychain, DPAPI, keyring; refused with none | same | sealing.rs |
 | A Mac's entitlements | hardened; the app JIT and microphone | hardened; the app the microphone alone. The web helper loads any library, as CEF is fetched (its SHA-256 pinned) | mac.ts, by reading |
 | Windows' installer | the scheme's keys, for the person | same, and a trial before it takes the Electron app away | installer.nsh, by reading |
@@ -353,7 +379,7 @@ the first signed release.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Mac menu: About, Check for Updates… (packaged), Services, Hide, Quit; Computers, Close; Help › Report a Problem… (mac) | yes | Speech and Substitutions left out: they act on AppKit's text views, which Althar's fields aren't. Force Reload, in a build from source, has no page | shell/src/windows/menu.rs:150-227; app/src/menus.rs | menu.rs edits_as_a_macs_apps_do…; e2e macMenus (mac) | compiled for a Mac; runs there in native-ci |
+| Mac menu: About, Check for Updates… (packaged), Services, Hide, Quit; Computers, Close; Help › Report a Problem… (mac) | yes | Substitutions act on Althar's fields through AppKit's checker, not in a page; Speech reads what is selected or the field in use, never the whole window's words, as Chromium read the page's. Force Reload, in a build from source, has no page | shell/src/windows/menu.rs:150-227; app/src/menus.rs | menu.rs edits_as_a_macs_apps_do…; kit/editing.rs; shell/words.rs; e2e macMenus, macEdit (mac) | compiled for a Mac; runs there in native-ci |
 
 ### windows/appearance.ts
 

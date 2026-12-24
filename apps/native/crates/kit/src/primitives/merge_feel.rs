@@ -1033,10 +1033,8 @@ mod plays {
     use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, VisualTestContext, div, px};
 
     use super::{MergeFeel, MergeFeelStage, MergeTarget};
-    use crate::primitives::{
-        harness::{after, app, open},
-        merge_button::note_press,
-    };
+    use crate::harness::{after, app, open};
+    use crate::primitives::merge_button::note_press;
 
     type Stage = Rc<Cell<Option<MergeFeelStage>>>;
 

@@ -6,14 +6,14 @@
 //! exceptions (`packages/ui/layers.js`, READS); here they sit under every area that reads them.
 //!
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
-//! says how one is ported and shown to match.
+//! says how it is made from it and shown to match.
 
 pub mod checked;
 pub mod code;
 pub mod diff;
 pub mod finding_note;
 #[cfg(test)]
-mod harness;
+use althar_kit::harness;
 pub mod inked;
 pub mod lightbox;
 pub mod markdown;
