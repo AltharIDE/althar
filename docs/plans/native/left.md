@@ -7,17 +7,12 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 ## The conversation
 
-- A link pasted to an issue or a pull request stays an address in the person's words, not its key. [window-task]
-- Signing in is offered for an agent the person turned off: under a call to a server, a failed turn, a stuck step. [window-task]
 - Shift with a click extends nothing after a plain click, nor do the arrows with Shift. [talk]
 - Copying a selection made across messages never drawn leaves those out (to check). [talk]
 
 ## The composer
 
 - A chat on no project offers commands that need a board: Scratch, Board, Make it a change, Run (to check). [talk]
-
-## Changes, code and tables
-
 
 ## Home, the board, the edge and the finder
 

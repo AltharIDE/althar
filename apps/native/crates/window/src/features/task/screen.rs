@@ -1469,6 +1469,7 @@ impl TaskScreen {
             trusting: self.trusting.clone(),
             asking: self.asking.clone(),
             editor: self.editor(head).is_some(),
+            agents_off: self.model.agents_off(),
             reads: self.parts.clone(),
             previews: self.model.composing().previews.clone(),
             pushing: self
@@ -1555,6 +1556,7 @@ impl TaskScreen {
         StuckBy {
             agents: self.model.agents().unwrap_or_default(),
             known: self.model.models().unwrap_or_default(),
+            off: self.model.agents_off(),
             names: self.model.names(),
             pins: ModelPrefs::read(&self.saved).pins,
             place: self.place().name,
