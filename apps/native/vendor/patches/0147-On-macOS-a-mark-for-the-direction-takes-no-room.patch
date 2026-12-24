@@ -99,20 +99,23 @@ index e172586..3958599 100644
              ascent: max_ascent.into(),
              descent: max_descent.into(),
              len: text.len(),
-@@ -830,6 +858,12 @@ impl AppleTextSystemState {
+@@ -830,6 +858,15 @@ impl AppleTextSystemState {
      }
  }
  
 +/// A mark that says which way the words beside it are read, and is never seen. CoreText gives one its font
 +/// lacks the room of a space.
 +fn is_direction_mark(character: char) -> bool {
-+    matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}')
++    matches!(
++        character,
++        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
++    )
 +}
 +
  #[derive(Debug, Clone)]
  struct StringIndexConverter<'a> {
      text: &'a str,
-@@ -1353,6 +1387,40 @@ mod tests {
+@@ -1353,6 +1390,43 @@ mod tests {
          assert_eq!(layout.runs[0].glyphs[1].id, GlyphId(69u32)); // b
      }
  
@@ -140,6 +143,9 @@ index e172586..3958599 100644
 +                "one\u{200e} two",
 +                "one two\u{200f}",
 +                "\u{61c}one two",
++                "\u{202a}one two\u{202c}",
++                "\u{200e}\u{202d}one two\u{202c}",
++                "\u{2066}one two\u{2069}",
 +            ] {
 +                let marked_width = width(marked);
 +                assert!(

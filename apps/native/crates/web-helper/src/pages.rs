@@ -183,6 +183,65 @@ struct Making {
     shared: Arc<Shared>,
     /// A canvas's way out, by its port.
     gate: Option<u16>,
+    /// The first page of its profile since Althar started.
+    fresh: bool,
+}
+
+/// A page made once its profile's session cookies are gone. CEF lets go of a visitor as it has seen every cookie, and
+/// calls it for none where there are none, so the page is made as the visitor goes.
+struct Forgotten(Mutex<Option<(Making, RequestContext)>>);
+
+impl Drop for Forgotten {
+    fn drop(&mut self) {
+        let waiting = self.0.get_mut().ok().and_then(Option::take);
+        if waiting.is_some() {
+            let mut makes = Makes::new(Arc::new(Mutex::new(waiting)));
+            post_task(ThreadId::UI, Some(&mut makes));
+        }
+    }
+}
+
+wrap_task! {
+    struct Makes {
+        waiting: Arc<Mutex<Option<(Making, RequestContext)>>>,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            if let Some((making, mut context)) = self.waiting.lock().ok().and_then(|mut waiting| waiting.take()) {
+                make(making, &mut context);
+            }
+        }
+    }
+}
+
+wrap_cookie_visitor! {
+    struct SessionCookies {
+        _then: Arc<Forgotten>,
+    }
+
+    impl CookieVisitor {
+        fn visit(&self, cookie: Option<&Cookie>, _count: i32, _total: i32, delete_cookie: Option<&mut i32>) -> i32 {
+            if let (Some(cookie), Some(delete)) = (cookie, delete_cookie) {
+                *delete = i32::from(cookie.has_expires == 0);
+            }
+            1
+        }
+    }
+}
+
+/// Makes a page, its profile's session cookies gone first where it is the first since Althar started. They are kept on
+/// disk so that they outlive a page put to sleep and a helper started again (`context_for`), but not Althar's quitting.
+fn make_fresh(making: Making, context: &mut RequestContext) {
+    if !making.fresh {
+        return make(making, context);
+    }
+    let Some(cookies) = context.cookie_manager(None) else {
+        return make(making, context);
+    };
+    let then = Forgotten(Mutex::new(Some((making, context.clone()))));
+    // Refused, the visitor goes at once, and the page is made all the same.
+    cookies.visit_all_cookies(Some(&mut SessionCookies::new(Arc::new(then))));
 }
 
 wrap_request_context_handler! {
@@ -209,7 +268,7 @@ wrap_request_context_handler! {
                 });
                 return;
             }
-            make(making, context);
+            make_fresh(making, context);
         }
     }
 }
@@ -408,6 +467,7 @@ fn handle(message: ToHelper) {
             purpose,
             frames,
             profile,
+            fresh,
             listening,
             allowed,
             ways,
@@ -463,6 +523,7 @@ fn handle(message: ToHelper) {
                     url,
                     shared,
                     gate,
+                    fresh,
                 },
             );
         }
@@ -576,6 +637,7 @@ fn handle(message: ToHelper) {
             x,
             y,
             files,
+            text,
             modifiers,
         } => with_page(page, |browser, shared| {
             let Some(host) = browser.host() else { return };
@@ -584,7 +646,7 @@ fn handle(message: ToHelper) {
                 y: y.round() as i32,
                 modifiers: modifiers | flag(Button::Left),
             };
-            dragging::files(shared, &host, kind, &files, &event);
+            dragging::from_outside(shared, &host, kind, &files, &text, &event);
         }),
         ToHelper::Wheel {
             page,

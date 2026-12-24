@@ -402,6 +402,8 @@ pub struct Diff {
     focus_back: Option<FocusHandle>,
     /// What scrolls it, for the line a key goes to.
     scroller: Option<ScrollHandle>,
+    /// Whether what it is in scrolls it sideways, not itself.
+    cut: bool,
 }
 
 impl Diff {
@@ -425,6 +427,7 @@ impl Diff {
             style: StyleRefinement::default(),
             focus_back: None,
             scroller: None,
+            cut: false,
         }
     }
 
@@ -436,6 +439,12 @@ impl Diff {
     /// What scrolls it down the page: a line the arrows go to is brought into view in it.
     pub fn scroller(mut self, scroller: ScrollHandle) -> Diff {
         self.scroller = Some(scroller);
+        self
+    }
+
+    /// `overflow: clip`: as wide as its lines, it is scrolled sideways by what it is in, where a note under a line stays.
+    pub fn cut(mut self) -> Diff {
+        self.cut = true;
         self
     }
 
@@ -786,6 +795,7 @@ impl RenderOnce for Diff {
             style,
             focus_back,
             scroller,
+            cut,
         } = self;
         let lines = &props.lines;
         let opened = window.use_keyed_state(
@@ -919,9 +929,10 @@ impl RenderOnce for Diff {
                 .id(id.clone())
                 .role(Role::Group)
                 .aria_label(label)
-                .overflow_x_scroll()
+                .when(!cut, |root| root.overflow_x_scroll())
                 .when_some(on_key, |root, on_key| root.on_key_down(on_key)))
             .observed()
+            .when(cut, |root| root.style("overflow", "clip"))
             .refine(&style);
         if rows.len() <= CHUNK {
             root = root.children(drawing.rows(&rows, &mut under, &opened, window, cx));

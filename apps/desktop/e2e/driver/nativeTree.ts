@@ -89,6 +89,8 @@ export interface Tree {
   readonly scale: number
   readonly appearance: 'light' | 'dark'
   readonly reducedMotion: boolean
+  /** Whether it is the window in front, whose focus is heard; not said by every test's own. */
+  readonly active?: boolean
   readonly elements: ReadonlyArray<Element>
   readonly texts: ReadonlyArray<Line>
 }

@@ -1066,7 +1066,7 @@ impl RenderOnce for OtherTools {
                                                     if *measured.read(cx) != now {
                                                         measured
                                                             .update(cx, |height, _| *height = now);
-                                                        window.refresh();
+                                                        window.refresh_before_shown();
                                                     }
                                                 },
                                                 |_, _, _, _| {},

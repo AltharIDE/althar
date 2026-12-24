@@ -618,9 +618,9 @@ impl RenderOnce for Welcome {
                 None => {
                     body = body.child(
                         el(&STYLES, "waiting")
+                            // A `div` with a label and no role: its name is for none to read out, as on the web.
                             .on(div()
                                 .id(sub(&id, "asking"))
-                                .role(Role::Group)
                                 .aria_label(t.agents.asking.clone()))
                             .finish(|waiting| {
                                 waiting
@@ -935,10 +935,14 @@ fn makers(id: &ElementId, runtimes: Option<&[RuntimeEntry]>, label: &str) -> El 
                 Some(brand) => mark.glyph(BrandMark::new(brand).size(18.)),
                 None => mark.child(el(&STYLES, "makerName").tag("span").text(one.name.clone())),
             };
-            El::new().tag("li").element(
-                Tooltip::new((mark_id, "tip"), mark.into_any_element(), one.name.clone())
-                    .placement(Placement::Below),
-            )
+            El::new()
+                .tag("li")
+                .on(div().id((mark_id.clone(), "item")).role(Role::ListItem))
+                .observed()
+                .element(
+                    Tooltip::new((mark_id, "tip"), mark.into_any_element(), one.name.clone())
+                        .placement(Placement::Below),
+                )
         }))
 }
 
@@ -968,7 +972,7 @@ fn scene_fit(
     } else {
         1.
     };
-    // What is laid out is heard as it is, and the next frame drawn to it where it changed.
+    // What is laid out is heard as it is, and drawn to where it changed, before it is shown.
     let hears = |set: fn(&mut Fit, (f32, f32))| {
         let fit = fit.clone();
         canvas(
@@ -978,7 +982,7 @@ fn scene_fit(
                 set(&mut now, size);
                 if now != *fit.read(cx) {
                     fit.update(cx, |fit, _| *fit = now);
-                    window.on_next_frame(|window, _| window.refresh());
+                    window.refresh_before_shown();
                 }
             },
             |_, _, _, _| {},

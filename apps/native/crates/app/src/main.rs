@@ -40,6 +40,8 @@ mod instance;
 mod island;
 mod keys;
 mod menus;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod older_glibc;
 mod page_comments;
 #[cfg(feature = "test-hooks")]
 mod page_hooks;
@@ -63,6 +65,7 @@ mod task_folders;
 mod tools_here;
 mod tray;
 mod tunnels;
+mod unopened;
 mod unstarted;
 mod updating;
 mod window_host;
@@ -556,7 +559,7 @@ fn main() {
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(asked) = stopping.recv().await {
                     match asked {
-                        // Again while it asks, that is a yes, as Quit's is.
+                        // A second never comes here: it ends the process (signals.rs).
                         signals::Asked::ToQuit => {
                             cx.update(|cx| shell.ask_quit(cx));
                             continue;
