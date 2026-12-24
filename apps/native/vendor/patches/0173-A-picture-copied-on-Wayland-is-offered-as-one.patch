@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 07:40:47 +0000
+Subject: [PATCH] A picture copied on Wayland is offered as one
+
+Whatever was copied was offered to other programs as words alone: a picture, which has none, pasted as nothing. It is
+offered as the picture it is, as on X11, and not as words where it has none.
+---
+ .../src/linux/wayland/client.rs               | 16 ++-----
+ .../src/linux/wayland/clipboard.rs            | 48 +++++++++++++++++++
+ 2 files changed, 53 insertions(+), 11 deletions(-)
+
+diff --git a/gpui_platform_linux/src/linux/wayland/client.rs b/gpui_platform_linux/src/linux/wayland/client.rs
+index 2b6977e..0f90989 100644
+--- a/gpui_platform_linux/src/linux/wayland/client.rs
++++ b/gpui_platform_linux/src/linux/wayland/client.rs
+@@ -92,7 +92,7 @@ use crate::linux::{
+     modifiers_from_xkb, new_xkb_context, open_uri_internal, read_fd_with_timeout,
+     reveal_path_internal,
+     wayland::{
+-        clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, HTML_MIME_TYPE, TEXT_MIME_TYPES},
++        clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES, offered_as},
+         cursor::Cursor,
+         serial::{ActivationContext, Serial, SerialKind, SerialTracker},
+         to_shape,
+@@ -1449,7 +1449,7 @@ impl WaylandConnection {
+             return;
+         };
+         if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
+-            let has_html = item.html().is_some();
++            let offered = offered_as(&item);
+             state.clipboard.set_primary(item);
+             let Some(serial) = state.serial_tracker.selection_serial() else {
+                 log::warn!(
+@@ -1458,12 +1458,9 @@ impl WaylandConnection {
+                 return;
+             };
+             let data_source = primary_selection_manager.create_source(&state.globals.qh, ());
+-            for mime_type in TEXT_MIME_TYPES {
++            for mime_type in offered {
+                 data_source.offer(mime_type.to_string());
+             }
+-            if has_html {
+-                data_source.offer(HTML_MIME_TYPE.to_string());
+-            }
+             data_source.offer(state.clipboard.self_mime());
+             primary_selection.set_selection(Some(&data_source), serial.as_raw());
+         }
+@@ -1478,7 +1475,7 @@ impl WaylandConnection {
+             return;
+         };
+         if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
+-            let has_html = item.html().is_some();
++            let offered = offered_as(&item);
+             state.clipboard.set(item);
+             let Some(serial) = state.serial_tracker.selection_serial() else {
+                 log::warn!(
+@@ -1488,12 +1485,9 @@ impl WaylandConnection {
+             };
+             let data_source = data_device_manager
+                 .create_data_source(&state.globals.qh, DataSourceKind::Clipboard);
+-            for mime_type in TEXT_MIME_TYPES {
++            for mime_type in offered {
+                 data_source.offer(mime_type.to_string());
+             }
+-            if has_html {
+-                data_source.offer(HTML_MIME_TYPE.to_string());
+-            }
+             data_source.offer(state.clipboard.self_mime());
+             data_device.set_selection(Some(&data_source), serial.as_raw());
+         }
+diff --git a/gpui_platform_linux/src/linux/wayland/clipboard.rs b/gpui_platform_linux/src/linux/wayland/clipboard.rs
+index 0169639..43b8c6c 100644
+--- a/gpui_platform_linux/src/linux/wayland/clipboard.rs
++++ b/gpui_platform_linux/src/linux/wayland/clipboard.rs
+@@ -146,9 +146,35 @@ impl<T: ReceiveData> DataOffer<T> {
+     }
+ }
+ 
++/// The picture in what was copied.
++fn picture(contents: &ClipboardItem) -> Option<&Image> {
++    contents.entries.iter().find_map(|entry| match entry {
++        ClipboardEntry::Image(image) => Some(image),
++        _ => None,
++    })
++}
++
++/// The forms what was copied is offered in: its words, and its picture as it is.
++pub(crate) fn offered_as(contents: &ClipboardItem) -> Vec<&'static str> {
++    let mut offered = Vec::new();
++    if contents.text().is_some_and(|text| !text.is_empty()) || picture(contents).is_none() {
++        offered.extend(TEXT_MIME_TYPES);
++    }
++    if contents.html().is_some() {
++        offered.push(HTML_MIME_TYPE);
++    }
++    offered.extend(picture(contents).map(|image| image.format.mime_type()));
++    offered
++}
++
+ /// What was copied, as `mime_type`.
+ fn said_as(contents: Option<&ClipboardItem>, mime_type: &str) -> Option<Vec<u8>> {
+     let contents = contents?;
++    if let Some(image) = picture(contents)
++        && image.format.mime_type() == mime_type
++    {
++        return Some(image.bytes.clone());
++    }
+     let said = match mime_type {
+         HTML_MIME_TYPE => with_its_encoding(contents.html()?),
+         _ => contents.text()?,
+@@ -274,3 +300,25 @@ impl Clipboard {
+             .unwrap();
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_picture_is_offered_as_one_and_not_as_words() {
++        let image = Image::from_bytes(ImageFormat::Png, vec![137, 80, 78, 71]);
++        let copied = ClipboardItem::new_image(&image);
++        assert_eq!(offered_as(&copied), ["image/png"]);
++        assert_eq!(
++            said_as(Some(&copied), "image/png"),
++            Some(vec![137, 80, 78, 71])
++        );
++        assert_eq!(said_as(Some(&copied), "image/jpeg"), None);
++
++        let words = ClipboardItem::new_string_with_html("a".into(), "<b>a</b>".into());
++        assert_eq!(offered_as(&words)[..3], TEXT_MIME_TYPES);
++        assert_eq!(offered_as(&words)[3], HTML_MIME_TYPE);
++        assert_eq!(said_as(Some(&words), "text/plain"), Some(b"a".to_vec()));
++    }
++}

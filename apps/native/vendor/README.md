@@ -660,6 +660,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 147. **On macOS a mark for the direction takes no room** (`gpui_platform_apple`). CoreText gives one its font lacks (U+200F,
     U+200E, U+061C, and those that embed, override and isolate) the room of a space, so a paragraph of Hebrew that begins
     with one stood 3.6 px in from its edge. That room is taken back from what follows, and the mark takes no letter spacing.
+    The spaces that end a line read from its right hang before 0, though the line's width counts them: it starts at 0 with them.
 148. **What the elements of a hidden view keep is held** (`gpui`). An element's state goes with the first frame it isn't in,
     so a screen left for another lost what was picked, unfolded and scrolled in it. `Kept::holding` keeps the states of a
     view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
@@ -747,9 +748,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     the same frame as the pointer's coming missed a button its coming showed, and a tap, which brought no pointer before
     it, missed every one. What changed is drawn before a press is heard, as it is before a key, and a tap brings the
     pointer first, as a browser's does.
-175. **A keyboard with no keymap ends no app on Wayland** (`gpui_platform_linux`). A compositor may give a keyboard with no
-    keymap, as one a program makes until it presses something, and its modifiers and keys unwrapped one. They are passed
-    by, and a keymap that can't be read leaves the one before.
+173. **A picture copied on Wayland is offered as one** (`gpui_platform_linux`). Whatever was copied was offered to other
+    programs as words alone, so a picture, which has none, pasted as nothing.
+174. **A screen on Wayland is as large as it is under a fractional scale** (`gpui_platform_linux`). A display's bounds were
+    its pixels over its whole-number scale, which 1.25 is rounded up from: they are asked of the compositor (xdg-output).
+175. **A keyboard with no keymap ends nothing on Wayland** (`gpui_platform_linux`). Its modifiers were read by a keymap
+    there may be none of, as after a virtual keyboard's that has said none, and the app ended there.
 
 ### What the patches don't do yet
 

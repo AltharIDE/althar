@@ -21,9 +21,8 @@ use althar_kit::primitives::{
 use althar_words::{Part, words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    KeyUpEvent, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window, accesskit,
-    div,
+    App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window, accesskit, div,
 };
 
 use super::lists::{Added, is_exact, pattern_of, with_command};
@@ -350,7 +349,8 @@ fn outcomes(value: CommandRuleDecision, choose: Choose, window: &mut Window, cx:
         let forced = forced::take(Kind::new("label"));
         let pointer = Pointer::read(&id, &focuses[at], forced, window, cx);
         let (press, keys, space) = (roving.clone(), roving.clone(), roving.clone());
-        let part = div()
+        // The radio itself, for the keyboard and a screen reader; the card is what shows, and presses it.
+        let radio = div()
             .id(id.clone())
             .role(Role::RadioButton)
             .aria_label(format!("{} {line}", name_of(decision)))
@@ -360,27 +360,48 @@ fn outcomes(value: CommandRuleDecision, choose: Choose, window: &mut Window, cx:
                 accesskit::Toggled::False
             })
             .track_focus(&focuses[at].clone().tab_stop(checked))
-            .on_click(move |event, window, cx| {
-                if !event.is_keyboard() {
-                    (press.choose)(at, window, cx);
-                }
-            })
             .on_key_down(move |event: &KeyDownEvent, window, cx| keys.key(at, event, window, cx))
             .on_key_up(move |event: &KeyUpEvent, window, cx| {
                 if event.keystroke.key == "space" && !event.keystroke.modifiers.modified() {
                     (space.choose)(at, window, cx);
                 }
             });
+        let card: ElementId = (id.clone(), "card").into();
+        let part = div().id(card.clone()).on_click({
+            let focus = focuses[at].clone();
+            move |event, window, cx| {
+                if !event.is_keyboard() {
+                    window.focus(&focus, cx);
+                    (press.choose)(at, window, cx);
+                }
+            }
+        });
         let part = Pointer::track(&id, part, window, cx);
         group = group.child(
             el(&STYLES, "choice")
                 .tag("label")
                 .attr("data-decision", decision.as_str())
                 .when(checked, |choice| choice.attr("data-checked", "true"))
-                .id(id)
-                .pointer(pointer)
+                // `.choice:has(.radio:focus-visible)`.
+                .when(pointer.focus_visible, |choice| {
+                    choice
+                        .style("outline", "2px solid var(--t-1)")
+                        .style("outline-offset", "2px")
+                })
+                .id(card)
+                .pointer(Pointer {
+                    focus_visible: false,
+                    ..pointer
+                })
                 .on(part)
-                .finish(|part| -> AnyElement { part.observe().into_any_element() })
+                .child(
+                    el(&STYLES, "radio")
+                        .tag("input")
+                        .attr("type", "radio")
+                        .id(id)
+                        .on(radio)
+                        .finish(|radio| radio.observe().into_any_element()),
+                )
                 .child(
                     el(&STYLES, "choiceDisc")
                         .tag("span")

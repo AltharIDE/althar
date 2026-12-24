@@ -11,7 +11,7 @@ use althar_kit::{
 };
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
 };
 
 use super::PARTS;
@@ -20,15 +20,17 @@ use crate::said::Said;
 /// `ControlCenter.module.css`, whose opened module (`ControlDetail`) the drill is drawn as.
 static CONTROL: Module = Module::new("setup/ControlCenter/ControlCenter.module.css");
 
+/// `.drill`'s `scroll-margin-top`: how far under the page's top it comes to stand.
+const KEPT_CLEAR: f32 = 28.;
+
 type Back = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A thing a page keeps, opened in place of the page.
 ///
 /// It is the Control Center's `ControlDetail` round its body. Until that part is ported with the rest of the Control
 /// Center, its head is drawn here from the same module: the round way back (its chevron turned as `.back svg` turns
-/// it, half a turn, so the chevron pointing left), the title and the quiet word at the head's end. The web brings it
-/// into view as it opens (`scrollIntoView({ block: 'nearest' })`) and puts focus on its title where focus was lost;
-/// neither is done here yet.
+/// it, half a turn, so the chevron pointing left), the title and the quiet word at the head's end. It comes into view as
+/// it opens, and its title takes the focus where that was lost.
 #[derive(IntoElement)]
 pub struct SettingDrill {
     id: ElementId,
@@ -97,10 +99,9 @@ impl RenderOnce for SettingDrill {
             cx,
         );
         let opened = window.use_keyed_state((id.clone(), "opened"), cx, |_, _| false);
-        if !*opened.read(cx) {
+        let first = !*opened.read(cx);
+        if first {
             opened.update(cx, |opened, _| *opened = true);
-            // Opened from low on a long page: back to its top, so what opened is where the eye is.
-            super::in_settings_page::to_the_top();
             match self.takes_focus {
                 true => title_focus.focus(window, cx),
                 false => crate::control_center::focus_where_lost(&title_focus, window, cx),
@@ -111,7 +112,23 @@ impl RenderOnce for SettingDrill {
         if let Some(on_back) = self.on_back {
             back = back.on_click(move |_, window, cx| on_back(window, cx));
         }
-        el(&PARTS, "drill").id(id.clone()).child(
+        // Opened from low on a long page: what opened comes to where the eye is, once it is known where that is.
+        let brings = (super::page_scroll().filter(|_| first)).map(|scroll| {
+            canvas(
+                move |bounds, window, _| {
+                    super::in_settings_page::into_view(&scroll, bounds, KEPT_CLEAR);
+                    window.on_next_frame(|window, _| window.refresh());
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        });
+        let mut drill = el(&PARTS, "drill").id(id.clone());
+        if let Some(brings) = brings {
+            drill = drill.style("position", "relative").element(brings);
+        }
+        drill.child(
             el(&CONTROL, "detail")
                 .on(div().id((id.clone(), "detail")))
                 // Named as the web's motion names it, by its class: it grows in as it opens.
