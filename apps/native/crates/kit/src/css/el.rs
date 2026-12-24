@@ -9359,3 +9359,8 @@ mod tests {
         assert_eq!(corners(cx), [0., 0., 4., 0.]);
     }
 }
+/// Out of every part being drawn, after a panic in one ([`crate::panicked`]).
+pub(crate) fn forget() {
+    ABOVE.take();
+    ROOT.take();
+}

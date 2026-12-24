@@ -195,6 +195,11 @@ impl RenderOnce for SelectingOver {
                         cx.stop_propagation();
                         return;
                     }
+                    if focus.is_focused(window) && Selection::extended(&selection, event, cx) {
+                        window.refresh();
+                        cx.stop_propagation();
+                        return;
+                    }
                     let (Some(quote), Some(words)) = (&quote, &words) else {
                         return;
                     };
@@ -400,6 +405,79 @@ mod tests {
         assert!(find(Role::Button, "Quote", cx).is_some());
     }
 
+    fn selected(talk: &Conversation, cx: &mut VisualTestContext) -> String {
+        cx.update(|_, cx| talk.selection.read(cx).text())
+    }
+
+    fn press(at: Point<Pixels>, modifiers: Modifiers, cx: &mut VisualTestContext) {
+        cx.simulate_mouse_down(at, MouseButton::Left, modifiers);
+        cx.simulate_mouse_up(at, MouseButton::Left, modifiers);
+        (0..3).for_each(|_| frame(cx));
+    }
+
+    #[test]
+    fn a_press_with_shift_selects_from_where_it_was_pressed_before() {
+        let mut app = app();
+        let talk = Conversation::new(&mut app, SAID);
+        let cx = talk.show(false, &mut app);
+        let (first, last) = (line("Queue them", cx), line("Both", cx));
+        press(start(first), Modifiers::none(), cx);
+        assert_eq!(selected(&talk, cx), "");
+        press(end(last), Modifiers::shift(), cx);
+        assert_eq!(selected(&talk, cx), "Queue them.\nBoth, after two tries.");
+        // Once more, nearer: from the same place.
+        press(end(first), Modifiers::shift(), cx);
+        assert_eq!(selected(&talk, cx), "Queue them.");
+        // A plain one lets it go.
+        press(end(last), Modifiers::none(), cx);
+        assert_eq!(selected(&talk, cx), "");
+    }
+
+    #[test]
+    fn shift_with_the_arrows_extends_what_is_selected_and_nothing_where_nothing_is() {
+        let mut app = app();
+        let talk = Conversation::new(&mut app, "One two three.\n\nFour five six.");
+        let cx = talk.show(false, &mut app);
+        let first = line("One two", cx);
+        // On a page, with nothing selected, the keys select nothing.
+        press(start(first), Modifiers::none(), cx);
+        key("shift-right", cx);
+        assert_eq!(selected(&talk, cx), "");
+        press(start(first), Modifiers::none(), cx);
+        cx.simulate_mouse_down(start(first), MouseButton::Left, Modifiers::none());
+        frame(cx);
+        let over = cx.update(|_, _| first.left() + first.size.width * 0.25);
+        cx.simulate_mouse_move(
+            point(over, first.center().y),
+            Some(MouseButton::Left),
+            Modifiers::none(),
+        );
+        cx.simulate_mouse_up(
+            point(over, first.center().y),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        (0..3).for_each(|_| frame(cx));
+        let dragged = selected(&talk, cx);
+        assert!("One two three.".starts_with(&dragged) && !dragged.is_empty());
+        key("shift-right", cx);
+        assert_eq!(selected(&talk, cx).len(), dragged.len() + 1);
+        key("shift-left", cx);
+        assert_eq!(selected(&talk, cx), dragged);
+        let (word, end) = match cfg!(target_os = "macos") {
+            true => ("shift-alt-right", "shift-cmd-right"),
+            false => ("shift-ctrl-right", "shift-end"),
+        };
+        key(end, cx);
+        assert_eq!(selected(&talk, cx), "One two three.");
+        key(word, cx);
+        assert_eq!(selected(&talk, cx), "One two three.\n\nFour");
+        key("shift-down", cx);
+        assert_eq!(selected(&talk, cx), "One two three.\n\nFour five six.");
+        key("shift-up", cx);
+        assert!(selected(&talk, cx).len() <= "One two three.".len());
+    }
+
     /// `count` paragraphs, the first `line 1`.
     fn paragraphs(count: usize) -> String {
         (1..=count)
@@ -450,6 +528,55 @@ mod tests {
         // Let go, it neither scrolls nor selects any further.
         (0..5).for_each(|_| after(Duration::from_millis(16), cx));
         assert_eq!(cx.update(|_, cx| talk.selection.read(cx).text()), text);
+    }
+
+    /// From the thread's last message to its first, with those between never drawn: copied, they are there too.
+    #[test]
+    fn what_is_selected_across_messages_never_drawn_is_copied_with_them() {
+        let mut app = app();
+        let talk = Conversation::new(&mut app, "");
+        let blocks = Blocks::new();
+        blocks.set(
+            (1..=200)
+                .map(|at| Block {
+                    key: format!("b{at}").into(),
+                    ..Block::default()
+                })
+                .collect(),
+        );
+        let (this, shown) = (talk.clone(), blocks.clone());
+        let cx = open(&mut app, move |_, _| {
+            let drawn = VirtualBlocks::new(&shown, |at, window, cx| {
+                let words = Markdown::new(("words", at), format!("line {} of it", at + 1));
+                let turn = Turn::voice(("turn", at), "").held([Held::any(words)]);
+                vec![Held::part(turn, window, cx)]
+            });
+            let face = TaskFace::new("face")
+                .selecting(this.selecting())
+                .blocks(&shown, drawn);
+            div().w(px(600.)).h(px(300.)).child(face).into_any_element()
+        });
+        let last = line("line 199", cx);
+        press(end(last), Modifiers::none(), cx);
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: last.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(1_000_000.))),
+            ..Default::default()
+        });
+        (0..3).for_each(|_| frame(cx));
+        let first = line("line 2 of", cx);
+        press(start(first), Modifiers::shift(), cx);
+        key("secondary-c", cx);
+        frame(cx);
+        let copied = (cx.update(|_, cx| cx.read_from_clipboard()))
+            .and_then(|item| item.text())
+            .expect("its words");
+        let numbers: Vec<usize> = (copied.lines())
+            .filter_map(|line| line.strip_prefix("line ")?.split(' ').next()?.parse().ok())
+            .collect();
+        assert_eq!(numbers, (2..=199).collect::<Vec<_>>());
+        // The thread stays where it was read.
+        assert!(!blocks.follows());
     }
 
     /// The same of a thread drawn in part, whose blocks come and go as it scrolls.

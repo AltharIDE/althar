@@ -105,6 +105,30 @@ until the new one is in its place. So it is tried first, by what the last Electr
 
 Native putting Electron back by itself was weighed and left out.
 
+**What the last Electron version must carry**, whichever one that is. All of it is in `apps/desktop` and the release workflow, and
+needs nothing of the native app, so it can go to main as one pull request; until it has, `storeKnown.ts` refuses a native release.
+
+| What | Files | Commits |
+| --- | --- | --- |
+| Leaves alone what this computer is too old for | `src/main/updates/runsHere.ts`, its line in `updater.ts`; `tests/main/updates/runsHere.test.ts` | 82f504a0f |
+| Reads `althar*.yml`, and its release carries it beside `latest*.yml` | `src/main/updates/channel.ts`, its line in `updater.ts`; `scripts/feeds.ts`; in `release.yml`, the draft's step that names both and Node set up for every release; `tests/scripts/releaseFeeds.test.ts`; `README.md`, `docs/decisions/packaging.md` | d05928092 |
+| Tries a version before it is put in place | `src/main/updates/trial.ts`, `updater.ts`, `left` in `updates.ts`, what `main.ts` gives `updates.start`; `cantOpen` in `src/main/diagnostics/crashReports.ts`; `tests/main/updates/trial.test.ts` | 103f9abd6, 948195f54 |
+| Every migration of the native app's store | `packages/persistence-sqlite/src/migrations`; main has them | none |
+
+**The move, tried whole**: `ALTHAR_PACKAGED_MOVE=1 bunx playwright test e2e/updatesToNative.spec.ts --trace off` in `apps/desktop`,
+with `ALTHAR_E2E_APP=native`, once both apps are packaged (`bun run package` in `apps/desktop`; `bun run package --unsigned` in
+`apps/native`) and `apps/desktop` is built again with the tests' hooks (`ALTHAR_TEST_HOOKS=1 bun run build`), as is the native app.
+On Linux it runs in a session with a keyring: `dbus-run-session -- sh -c 'printf pw | gnome-keyring-daemon --unlock
+--components=secrets && …'`. It makes a profile with a project, a chat, a sign-in whose token the keyring seals, and settings; the packaged Electron app then updates itself from a release served
+there, and all of it is looked for in the native one. Then the same with a native app that can't open. On Linux that is one with no
+driver for Vulkan; a Mac and Windows take a package built with `ALTHAR_TRIAL_FAILS=1`, its folder named by `ALTHAR_FAILING_PACKAGES`.
+A Mac wants both apps signed by one identity (`ALTHAR_MAC_IDENTITY`; one made on the runner will do), and Windows a computer of
+nobody's, as its installer has one place for the app. The debs are `move-over`'s, with Electron's packages from here:
+`CI=true ALTHAR_ELECTRON_PACKAGES=<apps/desktop/out/dist> bun run move-over` in `apps/native`.
+
+Run whole on Linux on 24 December, both ways and the debs, with 0.13.0 as built from here in the last Electron version's place. Not yet
+on a Mac or Windows.
+
 **Left behind, on purpose**: the native app clears nothing of Electron's in its first releases, so that a person can go back. In the
 window folder stay what Electron's window kept (`Local Storage`, `Preferences`), Chromium's caches and, for pages beside,
 `Partitions`: their cookies, storage and caches. After one short use of 0.12.1, on CI, 7 to 13 MB, most of it compiled code and
@@ -418,7 +442,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | Runtime started with main's environment (ALTHAR_PROFILE, WORKTREES, CHOSEN_WORKTREES, APP_VERSION, LOCALE_IN_USE, LOGS, COMPILE_CACHE, LAG_LOG, DEVELOPMENT, ACCOUNTS, NODE) | yes | also takes the person's NODE_* off its own Node and gives them back to what it starts, sets the proxy, system CAs and malloc tunables | shell/src/runtime/launch.rs:152-262 | gives_the_runtime_what_electrons_main_gives_it… | its unit tests: Linux, macOS, Windows |
-| Neither process hides itself from the person's other programs | yes | a known choice, as Electron's: a hidden app is refused by the desktop's portal, which reads who asks from `/proc`, so no file picker opened. What is lost: where Linux's `kernel.yama.ptrace_scope` is 0, another program of the same user can attach to Althar and read its memory, its keys among it (Fedora ships 0, Ubuntu 1). The app leaves no core dump. The runtime was never hidden: starting Node undoes it | shell/src/runtime/launch.rs, `leaves_no_core` | e2e filePortal | Linux, in the app |
+| Neither process hides itself from the person's other programs | yes | a known choice, as Electron's: a hidden app is refused by the desktop's portal, which reads who asks from `/proc`, so no file picker opened. What is lost: where Linux's `kernel.yama.ptrace_scope` is 0, another program of the same user can attach to Althar and read its memory, its keys among it (Fedora ships 0, Ubuntu 1). The app leaves no core dump. The runtime was never hidden: starting Node undoes it | shell/src/runtime/launch.rs, `leaves_no_core` | e2e realDesktop | Linux, in the app |
 | Output kept in runtime.log | yes | passing it on to the terminal in development wasn't checked | shell/src/runtime/host.rs:617-625 | shell/tests/host.rs | its unit tests: Linux, macOS, Windows |
 | Startup stage shown in the window | yes | the stage goes to stderr, not main.log | app/src/here.rs:118-123 | e2e startup | Linux, in the app |
 | Crash: restarted, each window reconnects | yes | screens stay as they were, no reload | app/src/here.rs:92-112; shell/src/runtime/host.rs:539-593 | shell/tests/host.rs; e2e restarts | Linux, in the app |
@@ -1101,7 +1125,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | Hides project/repository names, asked of the runtime (2 s), learned names kept | yes |  | shell/services.rs:250-261; crash_reports.rs:458 | report/store.rs; e2e crashReports (runtime up) | Linux, in the app, with the runtime up |
-| The window's own uncaught errors/rejections reported | not needed | No page; a window panic is the app's panic, process "main" | shell/diagnostics/crashes.rs:115 |  |  |
+| The window's own uncaught errors/rejections reported | yes | A panic of the window's, process "main". It ends the press, the task or the frame it was in and Althar goes on (GPUI patch 167); a window that can't be drawn opens again where it was, and says so where it can't be then either. A report that couldn't go is said by the next launch | shell/diagnostics/crashes.rs; app/windows.rs `panicked` | ut:gpui panics.rs, crashes.rs keeps_a_panic…; broken.spec | Linux, in the app |
 | Waits for prefs+install; release key; DO_NOT_TRACK; ALTHAR_FAKE_POSTHOG | yes |  | shell/diagnostics/posthog.rs:41; preferences/mod.rs:488 | crashReports.spec | Linux, in the app |
 
 ### diagnostics/lag.ts

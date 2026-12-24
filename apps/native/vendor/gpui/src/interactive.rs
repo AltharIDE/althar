@@ -774,6 +774,30 @@ impl ExternalDragPayload {
         let web = text.starts_with("https://") || text.starts_with("http://");
         (web && !text.contains(char::is_whitespace)).then(|| text.into())
     }
+
+    /// The words its link was shown with, which name it where it is kept: its HTML's, on one line. `None` where it has none.
+    pub fn link_words(&self) -> Option<String> {
+        self.link()?;
+        let item = self.item();
+        let mut words = String::new();
+        let mut in_tag = false;
+        for letter in item.html()?.chars() {
+            match letter {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                _ if !in_tag => words.push(letter),
+                _ => {}
+            }
+        }
+        let marks = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&nbsp;", " ")];
+        for (written, mark) in marks {
+            words = words.replace(written, mark);
+        }
+        // Last, or what it writes of another mark would be read as one.
+        let words = words.replace("&amp;", "&");
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!words.is_empty()).then_some(words)
+    }
 }
 
 /// Paths handed to the platform for a native file drag. Directory metadata is

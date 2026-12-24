@@ -27,6 +27,7 @@ pub struct MainApp {
     pub windows: MainAppWindows,
     pub folders: MainAppFolders,
     pub task_folders: MainAppTaskFolders,
+    pub window: MainAppWindow,
     pub save_picture: MainAppSavePicture,
     pub canvases: MainAppCanvases,
     pub kinds_of_file: MainAppKindsOfFile,
@@ -226,6 +227,16 @@ impl MainAppTaskFolders {
     pub fn holds_files(&self, folder: &str) -> String {
         crate::js::Whole::whole((self.holds_files)(folder))
     }
+}
+
+/// The native app's page in a screen's place, once drawing it failed twice in a row.
+///
+/// `main.app.window`
+#[derive(Clone, Copy)]
+pub struct MainAppWindow {
+    pub broke_title: &'static str,
+    pub broke: &'static str,
+    pub home: &'static str,
 }
 
 /// A picture in a thread saved on this computer.
