@@ -103,7 +103,7 @@ fn claim_within(
 }
 
 /// Ends a process that has hung.
-fn end(process: u32) -> io::Result<()> {
+pub(crate) fn end(process: u32) -> io::Result<()> {
     #[cfg(unix)]
     {
         let process = libc::pid_t::try_from(process).map_err(io::Error::other)?;
