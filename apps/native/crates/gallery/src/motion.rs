@@ -771,13 +771,6 @@ pub fn capture(
     let mut tree = Tree::new(cx, window);
     tree.apply(&Op::Frame)?;
     althar_kit::foundations::loops::unseen(false);
-    // What waited for the story to be seen (what a component does once mounted) is done at its first frame, as the
-    // web's effects are, and drawn there.
-    if cx.clone().update_window(window, |_, window, cx| {
-        althar_kit::foundations::loops::run_after_seen(window, cx)
-    })? {
-        tree.apply(&Op::Frame)?;
-    }
     let played = plays::has_play(story)?;
     {
         // The tree stays the play's, with what it last published: a new one has published nothing, and a story
@@ -1130,6 +1123,11 @@ fn file(
                         match looped.scale {
                             Some(own) if !stays && looped.pseudo => {
                                 own * looped.starts.unwrap_or(1.)
+                            }
+                            // Where the clock stopped for good, against the size its round had got to there.
+                            Some(own) if recorder.held && !looped.pseudo => {
+                                let stopped = rest.looped.and_then(|looped| looped.scale);
+                                own / stopped.filter(|scale| *scale > 0.).unwrap_or(1.)
                             }
                             Some(own) => own,
                             None if looped.pseudo || turning.contains(key) => 1.,
