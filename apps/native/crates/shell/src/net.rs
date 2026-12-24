@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::io;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use ureq::config::ConfigBuilder;
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
@@ -133,6 +133,8 @@ pub fn ways_for(url: &str) -> Vec<String> {
     proxy_for(url, found()).into_iter().collect()
 }
 
+/// How long an answer may bring nothing before it is taken to have stopped, as after the computer slept.
+const STALLED: Duration = Duration::from_secs(60);
 /// How long a connection may take to be made.
 const CONNECTS: Duration = Duration::from_secs(15);
 /// How long a proxy has to answer before the next said is tried.
@@ -224,18 +226,44 @@ pub fn agent_for(url: &str, timeout: Option<Duration>) -> Agent {
 
 /// Agents that answer as `fetch` does, for the runtime's calls ([`crate::runtime`]): any status is an answer, and a
 /// redirect the caller's to follow. One for each proxy, so calls to a host share its connections.
-pub(crate) struct Agents(Mutex<Vec<(Option<String>, Agent)>>);
+pub(crate) struct Agents(Mutex<Pool>);
+
+struct Pool {
+    agents: Vec<(Option<String>, Agent)>,
+    /// When one was last asked for, by the clock that stops as the computer sleeps, where it does, and by the one that
+    /// doesn't.
+    asked: Option<(Instant, SystemTime)>,
+}
+
+/// Whether the computer slept between two moments, by how much further its clock went than the time it was awake. A clock
+/// set forward reads the same, and costs a connection made anew.
+fn slept(awake: Duration, clock: Duration) -> bool {
+    clock > awake + Duration::from_secs(5)
+}
 
 impl Agents {
     pub(crate) const fn new() -> Agents {
-        Agents(Mutex::new(Vec::new()))
+        Agents(Mutex::new(Pool {
+            agents: Vec::new(),
+            asked: None,
+        }))
     }
 
     /// The agent for a request to `url`, by the way the system says now.
     pub(crate) fn for_url(&self, url: &str) -> Agent {
         let way = way_for(url);
-        let mut agents = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, agent)) = agents.iter().find(|(by, _)| *by == way) {
+        let mut pool = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (now, clock) = (Instant::now(), SystemTime::now());
+        if let Some((was, clock_was)) = pool.asked.replace((now, clock))
+            && slept(
+                now - was,
+                clock.duration_since(clock_was).unwrap_or_default(),
+            )
+        {
+            // The connections kept have gone meanwhile, though nothing has said so.
+            pool.agents.clear();
+        }
+        if let Some((_, agent)) = pool.agents.iter().find(|(by, _)| *by == way) {
             return agent.clone();
         }
         let proxy = way.as_ref().and_then(|way| Proxy::new(way).ok());
@@ -247,13 +275,16 @@ impl Agents {
                 .allow_non_standard_methods(true)
         };
         let agent = agent_with(proxy, None, config);
-        agents.push((way, agent.clone()));
+        pool.agents.push((way, agent.clone()));
         agent
     }
 }
 
 fn agent_by(proxy: Option<Proxy>, timeout: Option<Duration>) -> Agent {
-    agent_with(proxy, timeout, |config| config)
+    // A download takes as long as it takes, but for one whose other end has gone: nothing else would say so.
+    agent_with(proxy, timeout, |config| {
+        config.timeout_per_read(Some(STALLED))
+    })
 }
 
 fn agent_with(
@@ -378,6 +409,13 @@ mod tests {
         ] {
             assert!(ways_for(here).is_empty(), "{here}");
         }
+    }
+
+    #[test]
+    fn a_connection_kept_through_sleep_isnt_used_again() {
+        let secs = Duration::from_secs;
+        assert!(slept(secs(3), secs(3_600)));
+        assert!(!slept(secs(14), secs(14)) && !slept(secs(14), secs(0)));
     }
 
     #[test]
