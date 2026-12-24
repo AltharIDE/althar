@@ -20,7 +20,9 @@ import { budget } from '@althar/testing/budget'
 import { expect } from '@playwright/test'
 
 import { appEnv, failRefused, ownEnv, refusedLog } from '../support'
+import { aloudInNative } from './aloud'
 import { endOf } from './electron'
+import { step } from './steps'
 import { onWayland, swayMove, swayShot, swayTouched } from './sway'
 import type {
   App,
@@ -545,6 +547,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       }
     }
 
+    /** The window kept as it is before `what` (steps.ts). */
+    const before = (what: string) =>
+      step(what, { still: () => ask('still'), screenshot: (path) => shoot(path), aloud: () => aloudInNative(ask, true) })
+
     const shoot = async (path: string, box?: Box) => {
       mkdirSync(dirname(path), { recursive: true })
       const whole = box === undefined ? path : join(folder, 'whole.png')
@@ -647,6 +653,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         for (let tries = 1; ; tries++) {
           const { on, ...at } = await middle(options?.timeout)
           if (options?.trial === true) return
+          if (tries === 1) await before('click')
           pointer = at
           // Looked for again as the pointer is on it: what came in since, a line of the thread, may have moved it from there.
           const held = on === null || tries === TRIES ? '' : ` on ${on.x} ${on.y} ${on.width} ${on.height}`
@@ -805,6 +812,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           await (words === '' ? ask('key backspace') : putting(words))
         },
         press: async (chord) => {
+          await before(`press ${chord}`)
           await focus()
           await ask(`key ${keystroke(chord)}`)
         },
@@ -870,7 +878,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const window: Win = {
       ...scope([]),
       keyboard: {
-        press: async (chord) => void (await ask(`key ${keystroke(chord)}`)),
+        press: async (chord) => {
+          await before(`key ${chord}`)
+          await ask(`key ${keystroke(chord)}`)
+        },
         type: async (words) => void (await ask(`type ${JSON.stringify(words)}`)),
       },
       blur: async () => void (await ask('blur')),
@@ -915,7 +926,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       },
       appearance: async () => ((await ask('window')).appearance === 'dark' ? 'dark' : 'light'),
       still: async () => void (await ask('still')),
-      screenshot: ({ path, clip }) => shoot(path, clip),
+      screenshot: async ({ path, clip }) => {
+        await before('shot')
+        await shoot(path, clip)
+      },
       kept: async (key) => ((await ask(`kept ${key}`)) as { readonly kept: string | null }).kept,
       keep: async (key, value) => void (await ask(`keep ${key} ${value}`)),
       // The window keeps nothing a page would read again but in the app itself: Althar quits and starts again on its home,

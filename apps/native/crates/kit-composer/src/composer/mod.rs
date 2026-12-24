@@ -33,7 +33,7 @@ use althar_kit::{
     aria::{Aria, AriaExt as _},
     control::{focus_as_drawn, focus_handle},
     css::{El, Module, el},
-    dom::floats::telling_floats,
+    dom::{floats::telling_floats, refocus},
     forced::{self, Forced, Kind},
     foundations::{
         Icon, IconName,
@@ -1280,6 +1280,14 @@ impl RenderOnce for Composer {
         });
         // The microphone's focus, which its tray takes as it opens to ask something.
         let mic_focus = focus_handle(&(id.clone(), "mic").into(), window, cx);
+        // It takes it back as the tray closes with the focus in it.
+        refocus(
+            (id.clone(), "refocus-mic"),
+            self.tray.is_some(),
+            &mic_focus,
+            window,
+            cx,
+        );
         let mic: Option<AnyElement> =
             p.dictation
                 .as_ref()

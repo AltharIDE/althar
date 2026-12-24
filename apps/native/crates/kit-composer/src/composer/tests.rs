@@ -609,6 +609,66 @@ mod dictation {
         (numbers[0], numbers[numbers.len() - 1])
     }
 
+    /// The tray closed with the focus in it, the microphone has it again: Enter opens it afresh.
+    #[test]
+    fn its_microphone_takes_the_focus_back_as_its_tray_closes() {
+        use crate::dictation_tray::{DictationState, DictationTray};
+        let log = log();
+        set(&log, |log| log.dictation = Some(Dictation::default()));
+        let asks = Rc::new(std::cell::Cell::new(false));
+        let mut app = app();
+        let (opens, at) = (asks.clone(), asks.clone());
+        let draws = host(
+            &log,
+            |_, _| {},
+            move |composer, _| {
+                let (opens, closes) = (opens.clone(), at.clone());
+                let composer = composer.handlers(ComposerHandlers {
+                    on_start_dictation: Some(Rc::new(move |window: &mut Window, _: &mut App| {
+                        opens.set(true);
+                        window.refresh();
+                    })),
+                    ..ComposerHandlers::default()
+                });
+                match at.get() {
+                    true => composer.tray(
+                        DictationTray::new(
+                            "tray",
+                            DictationState::Offer {
+                                size: "480 MB".into(),
+                            },
+                        )
+                        .on_download(|_, _| {})
+                        .on_dismiss(move |window, _| {
+                            closes.set(false);
+                            window.refresh();
+                        }),
+                    ),
+                    false => composer,
+                }
+            },
+        );
+        let cx = open(&mut app, draws);
+        let presses = |name: &str, cx: &mut VisualTestContext| {
+            let all = with_role(Role::Button, cx);
+            let names: Vec<_> = all.iter().map(|node| node.node.label()).collect();
+            let node = (all.iter())
+                .find(|node| node.node.label() == Some(name))
+                .unwrap_or_else(|| panic!("{name}, among {names:?}"));
+            click(node.bounds.center(), cx);
+            (0..3).for_each(|_| frame(cx));
+        };
+        presses("Dictate", cx);
+        assert!(asks.get());
+        // The focus is in the tray, on what was pressed there.
+        presses("Download", cx);
+        for (key, open) in [("escape", false), ("enter", true)] {
+            keys(key, cx);
+            (0..3).for_each(|_| frame(cx));
+            assert_eq!(asks.get(), open, "{key}");
+        }
+    }
+
     /// The field is the same one once its words stop arriving: what it keeps, its focus and its scroll among it, is
     /// known by its id.
     #[test]
