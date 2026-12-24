@@ -59,9 +59,9 @@ use gpui_kit::{
     InspectorElementId, IntoElement, LayoutId, MouseButton, MouseUpEvent, OverflowWrap, Pixels,
     Point, Refineable, ShapedLine, SharedString, Size, Style, StyleRefinement, Styled, TextAlign,
     TextRun, TextStyle, TextStyleRefinement, Window, baseline_in_line, point, px, quad, relative,
-    size,
+    size, unicode_line_breaks,
 };
-use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
+use icu_segmenter::GraphemeClusterSegmenter;
 use unicode_bidi::{BidiInfo, Level};
 
 use super::selection::{Pick, Stand};
@@ -1536,9 +1536,7 @@ impl Core {
             return;
         }
         let uax: std::collections::HashSet<usize> =
-            LineSegmenter::new_for_non_complex_scripts(Default::default())
-                .segment_str(&self.text)
-                .collect();
+            unicode_line_breaks(&self.text).into_iter().collect();
         let mut letters = std::collections::HashSet::new();
         for piece in &self.pieces {
             if piece.kind == Kind::Text
@@ -2191,7 +2189,8 @@ impl Core {
             if let Some(wrap) = wrap {
                 let room = wrap - indent;
                 let clamped = index + 1 == shown && shown < ends.len();
-                if clamped || self.ellipsis && line.width > room + slack {
+                // One more, as a flex item's share is cut to a LayoutUnit here, and rounded to one in Chromium.
+                if clamped || self.ellipsis && line.width > room + slack * 2.1 {
                     self.truncate(&mut line, room, window);
                 }
             }
@@ -2709,10 +2708,15 @@ impl Core {
         let levels: Vec<Level> = items.iter().map(|item| item.level).collect();
         let order = BidiInfo::reorder_visual(&levels);
 
-        // Where each stands: from the "…" at the left of a line from the right that is cut short, or with the spaces that
-        // hang past its left before its start.
+        // Where each stands: against the line's right, after its "…", where one from the right is cut short, as the line is
+        // still as wide as it was whole; or with the spaces that hang past its left before its start.
+        let kept = (items.iter()).fold(px(0.), |all, item| all + item.width);
+        let mut dots = px(0.);
         let mut x = match (&line.ellipsis, base.is_rtl()) {
-            (Some((_, _, shaped)), true) => shaped.width,
+            (Some((_, _, shaped)), true) => {
+                dots = (line.width - kept - self.snapped(shaped.width)).max(px(0.));
+                dots + self.snapped(shaped.width)
+            }
             (None, true) if !self.forced_at(to.at) => -hangs,
             _ => px(0.),
         };
@@ -2767,7 +2771,7 @@ impl Core {
             .collect();
         if let Some((at, ..)) = line.ellipsis.as_mut() {
             *at = match base.is_rtl() {
-                true => px(0.),
+                true => dots,
                 false => x,
             };
         }
@@ -4086,6 +4090,39 @@ mod tests {
         assert!(failed.is_empty(), "\n{}", failed.join("\n"));
     }
 
+    /// A line isn't cut for the hair a flex item's share left it short: a 64th of a pixel and a half, which Chromium has as
+    /// one.
+    #[test]
+    fn a_line_a_hair_over_its_room_is_whole() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        let mut draw = |width: Option<f32>| {
+            let words = Inline::new().text("Ready for the person.");
+            let inline = words.white_space(WhiteSpace::Nowrap).ellipsis(true);
+            let layout = inline.layout();
+            let mut inline = Some(inline);
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(px(900.), px(900.)).map(AvailableSpace::Definite),
+                |_, cx| {
+                    let block = div().root_type(cx.theme());
+                    let block = match width {
+                        Some(width) => block.w(px(width)),
+                        None => block,
+                    };
+                    block.child(inline.take().unwrap())
+                },
+            );
+            let core = layout.0.borrow();
+            let line = &core.as_ref().unwrap().drawn().unwrap().lines[0];
+            (f32::from(line.width), line.ellipsis.is_some())
+        };
+        let (whole, _) = draw(None);
+        assert!(!draw(Some(whole - 1.4 / 64.)).1);
+        assert!(draw(Some(whole - 3.1 / 64.)).1);
+    }
+
     /// A line that starts at its right and is cut short ends in its "…" at the left of what is kept, against the
     /// block's right; and what is selected of a line with words of both directions is each part of it where it stands.
     #[test]
@@ -4116,16 +4153,24 @@ mod tests {
         let core = core.as_ref().unwrap();
         let line = &core.drawn().unwrap().lines[0];
         let (at, _, dots) = line.ellipsis.as_ref().unwrap();
-        assert_eq!(*at, px(0.));
         let left = (line.frags.iter())
             .map(|frag| frag.x)
             .fold(px(900.), Pixels::min);
+        let right = (line.frags.iter())
+            .map(|frag| frag.x + frag.width)
+            .fold(px(0.), Pixels::max);
         assert!(
-            (left - dots.width).abs() < px(0.1),
-            "{left} after {}",
+            (left - *at - dots.width).abs() < px(0.1),
+            "{left} after {at} and {}",
             dots.width
         );
-        assert!((core.start_of(line) + line.width - px(100.)).abs() < px(0.1));
+        // All of it in the block, its first word against the right.
+        let start = core.start_of(line);
+        assert!(start + *at >= px(-0.1), "{start} {at}");
+        assert!(
+            (start + right - px(100.)).abs() < px(0.1),
+            "{start} {right}"
+        );
 
         let mixed = draw(Inline::new().text("ab \u{202e}cdef\u{202c} gh"), 300.);
         let text = mixed.text();

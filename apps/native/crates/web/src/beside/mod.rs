@@ -93,6 +93,8 @@ pub struct Beside {
     opens: Arc<Mutex<HashMap<String, u64>>>,
     /// How many times each owner's page was closed: one asked for before its engine was here isn't opened once closed.
     closes: Arc<Mutex<HashMap<String, u64>>>,
+    /// Held while a page is opened: two asked for at once, by a press and by who shows it say, are one.
+    opening: Arc<Mutex<()>>,
     /// Althar is quitting: agents drive no page any more.
     quitting: Arc<AtomicBool>,
 }
@@ -118,6 +120,7 @@ impl Beside {
             outside: Arc::default(),
             windowless: Arc::default(),
             keep: Arc::default(),
+            opening: Arc::default(),
             tabbed: Arc::default(),
             opens: Arc::default(),
             closes: Arc::default(),

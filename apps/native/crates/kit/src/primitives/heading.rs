@@ -6,6 +6,7 @@ use gpui_kit::{
     Styled, Window, div,
 };
 
+use crate::css::el::collapsed;
 use crate::motion::named::names;
 use crate::observe::Observe;
 
@@ -75,7 +76,8 @@ impl Heading {
         Heading {
             id: id.into(),
             level,
-            text: text.into(),
+            // Its spaces, tabs and line breaks are each a space, as in any element that says nothing of them.
+            text: collapsed(&text.into()),
             style: StyleRefinement::default(),
             focus: None,
         }
@@ -155,6 +157,13 @@ mod tests {
             assert_eq!(heading.node.level(), Some(level.rank()));
             assert_eq!(heading.node.label(), Some("Checkout retries"));
         }
+    }
+
+    /// A tab or a line break in a name is a space, so that it is one line, as wide as its words.
+    #[test]
+    fn a_tab_or_a_line_break_in_it_is_a_space() {
+        let heading = Heading::new("title", HeadingLevel::H2, "Checkout\tretries\n once");
+        assert_eq!(heading.text, "Checkout retries once");
     }
 
     /// One rank down for inner headings, stopping at 6.

@@ -7,7 +7,7 @@ import { duplexPair, type Duplex } from 'node:stream'
 
 import { decodeWire, encodeWire } from '@althar/contracts'
 import { MAX_SOCKET_FRAME } from '@althar/transport-node'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { channelsOver } from '../../../src/runtime/parent/channels'
 import type { Hearing, ParentClient } from '../../../src/runtime/parent/parent'
@@ -154,6 +154,29 @@ describe('the pipe the native app starts the runtime with', () => {
     await until(() => said.length === 1, 'the shutdown')
     expect(said).toEqual([{ type: 'shutdown' }])
     expect(window.closed()).toBe(true)
+  })
+})
+
+describe('the app gone', () => {
+  afterEach(() => void vi.useRealTimers())
+
+  it('ends a runtime that hasn’t stopped in the time the app would give it', () => {
+    vi.useFakeTimers()
+    let gone = () => {}
+    const leave = vi.fn()
+    const closed = (then: () => void) => {
+      gone = then
+      return () => {}
+    }
+    const control = { post: () => {}, listen: () => () => {}, close: () => {}, closed }
+    pipeParent({ control, open: () => undefined, shut: () => {}, count: () => 0 }, leave)
+    vi.advanceTimersByTime(60_000)
+    expect(leave).not.toHaveBeenCalled()
+    gone()
+    vi.advanceTimersByTime(19_999)
+    expect(leave).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(leave).toHaveBeenCalledOnce()
   })
 })
 

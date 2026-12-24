@@ -70,6 +70,9 @@ impl QuitHooks for AppQuit {
     fn runtime(&self) -> Option<u32> {
         self.runtime.pid()
     }
+    fn unopened(&self) -> bool {
+        self.services.unopened()
+    }
     fn edge(&self) -> Option<Edge> {
         self.reach.now()
     }
