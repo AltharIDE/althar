@@ -35,7 +35,7 @@ export interface Scenario {
 export const SHARE = 0.45
 
 /** The project the specs make, from the repository `repository()` makes (apps/desktop/tests/repository.ts). */
-const KESTREL = 'kestrel'
+export const KESTREL = 'kestrel'
 
 /** The spike's task (docs/research/native-spike.md). */
 export const SPIKE_TASK = 'Smaller Althar in memory'

@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 05:35:36 +0000
+Subject: [PATCH] What hangs under a line is drawn as the line goes off the top
+
+Whether a glyph is in sight was asked of its font's box laid from the top of the line, not round the glyph's
+baseline, so the feet of a line's letters went a few pixels before they left the window.
+---
+ gpui/src/text_system/line.rs | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/gpui/src/text_system/line.rs b/gpui/src/text_system/line.rs
+index 3c9fc95..8b7f4c3 100644
+--- a/gpui/src/text_system/line.rs
++++ b/gpui/src/text_system/line.rs
+@@ -871,9 +871,13 @@ fn paint_line(
+                     );
+                 }
+ 
++                // As far over its baseline as under it, whatever its font says of either: what hangs under a line is
++                // in sight still as the line goes off the top.
+                 let max_glyph_bounds = Bounds {
+-                    origin: glyph_origin,
+-                    size: max_glyph_size,
++                    origin: glyph_origin
++                        + baseline_offset
++                        + point(px(0.), glyph.position.y - max_glyph_size.height),
++                    size: size(max_glyph_size.width, max_glyph_size.height * 2.),
+                 };
+ 
+                 // The mask is kept where things are drawn, so the glyph is tested where it's drawn.

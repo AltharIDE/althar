@@ -31,7 +31,11 @@ pub fn set_up(profile: &Path, cx: &mut App) {
         script: or_built("speech/speech.js"),
         models: profile.join("speech"),
         fake_model,
-        fake_microphone: fake_model || stands_in("ALTHAR_FAKE_MICROPHONE"),
+        // The stand-in model hears one of its own, unless the system's is said (`ALTHAR_FAKE_MICROPHONE=0`).
+        fake_microphone: match std::env::var("ALTHAR_FAKE_MICROPHONE").as_deref() {
+            Ok("0") => false,
+            _ => fake_model || stands_in("ALTHAR_FAKE_MICROPHONE"),
+        },
     });
     set_dictation(Rc::new(dictation.clone()), cx);
     cx.set_global(Kept(dictation));

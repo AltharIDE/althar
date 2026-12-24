@@ -119,6 +119,8 @@ pub struct Page {
     /// input was the keyboard's (`:focus-visible`).
     pub focus_dom: Option<usize>,
     pub focus_shows: bool,
+    /// The layer of the lowest modal dialog, where one is open.
+    pub modal: Option<usize>,
     /// The story's root (`#storybook-root`) and the viewport.
     pub root: Bounds<Pixels>,
     pub viewport: Bounds<Pixels>,
@@ -183,6 +185,7 @@ impl Page {
             .collect();
 
         let mut page = Page {
+            modal,
             nodes,
             by_id,
             lines: Vec::new(),

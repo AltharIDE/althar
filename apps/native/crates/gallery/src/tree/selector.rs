@@ -134,6 +134,9 @@ pub struct Rule {
     pub pick: Pick,
     /// The selector whole, as it is matched against the elements the kit's CSS engine drew.
     pub whole: Option<Selector>,
+    /// Whether it asks of an element in the cell alone (`button:last-child`), not of what is around it, which a
+    /// component may draw out of the engine's sight.
+    pub lone: bool,
 }
 
 /// Every rule of a story's `parameters.pseudo`.
@@ -206,7 +209,8 @@ struct Picked {
 
 impl Counts {
     /// The elements `rule` picks where the forcing is `at`: a cell's stage, which its element is named for
-    /// ([`CELL`]), or the whole story. None where the engine drew nothing the selector finds.
+    /// ([`CELL`]), or the whole story. None where the engine drew nothing the selector finds, but where it asks of the
+    /// element alone ([`Rule::lone`]): then nothing is what it picks, once the engine drew any of the kind.
     fn picked(&self, at: &str, rule: &Rule) -> Option<Picked> {
         let whole = rule.whole.as_ref()?;
         let stage = |mut one: usize| loop {
@@ -229,7 +233,7 @@ impl Counts {
                 picked.kept.extend(element.kept);
             }
         }
-        (!picked.ordinals.is_empty()).then_some(picked)
+        (!picked.ordinals.is_empty() || rule.lone && picked.of > 0).then_some(picked)
     }
 }
 
@@ -392,6 +396,7 @@ fn rule(state: State, selector: &str) -> Option<Rule> {
         compounds.remove(0);
     }
     let last = compounds.pop()?;
+    let lone = cell.is_some() && compounds.is_empty() && !selector.contains(['>', '+', '~']);
     let mut pick = compound(last)?;
     if pick.place.is_none() {
         pick.place = compounds
@@ -404,6 +409,7 @@ fn rule(state: State, selector: &str) -> Option<Rule> {
         cell,
         pick,
         whole: Selector::read(selector).ok(),
+        lone,
     })
 }
 

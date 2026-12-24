@@ -13,6 +13,7 @@ pub mod launch;
 pub mod new_project;
 pub mod not_open;
 pub mod project_repositories;
+pub mod project_rules;
 pub mod project_task_rules;
 pub mod update_workspace;
 pub mod welcome;
@@ -35,6 +36,7 @@ pub use new_project::{
 };
 pub use not_open::{ApiVersionMismatch, Broke, DataNotMoved, OpenFailed, ProfileInUse, StoppedAt};
 pub use project_repositories::ProjectRepositories;
+pub use project_rules::ProjectRules;
 pub use project_task_rules::{Naming, ProjectTaskRules};
 pub use welcome::{Welcome, WelcomeBring, WelcomeError, WelcomeProps, WelcomeStep, welcome_text};
 pub use whats_new::{
