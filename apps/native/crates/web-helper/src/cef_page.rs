@@ -349,6 +349,18 @@ wrap_render_handler! {
             say(&FromHelper::Caret { page: self.shared.page, x: left, y: top, width: right - left, height: bottom - top });
         }
 
+        fn on_text_selection_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            selected_text: Option<&CefString>,
+            _selected_range: Option<&Range>,
+        ) {
+            let text = selected_text.map(ToString::to_string).unwrap_or_default();
+            if cfg!(target_os = "linux") && !text.is_empty() {
+                say(&FromHelper::Selected { page: self.shared.page, text });
+            }
+        }
+
         fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
             if crate::debugging() {
                 eprintln!("althar-web-helper: page {} popup shown {show}", self.shared.page);

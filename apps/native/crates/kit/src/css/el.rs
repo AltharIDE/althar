@@ -4851,6 +4851,14 @@ impl Dress<'_> {
         if css.extra.container == Some(true) {
             part.style().contain_inline_size = Some(true);
         }
+        // Where its transform puts it once it rests, which what holds it scrolls to; what eases it there moves no scroll.
+        if css.extra.transform.is_some() || css.extra.translate.is_some() {
+            let rest = Look::of(css, font);
+            let (share, by) = (point(rest.sx, rest.sy), point(px(rest.dx), px(rest.dy)));
+            if share != point(0., 0.) || by != point(px(0.), px(0.)) {
+                part.style().moved = Some((share, by));
+            }
+        }
         let style = part.style();
         if let Some(now) = &look.spans {
             let own = spans(css, font);
@@ -8511,6 +8519,51 @@ mod tests {
                 bounds_of(cx, Role::Heading).left(),
                 rest - px(moves),
                 "{inner}"
+            );
+        }
+    }
+
+    /// What a transform moves is scrolled to where it puts it: a conversation's wide picture, begun at the middle of its
+    /// column and moved back by half of itself, fits, and the conversation doesn't scroll sideways.
+    /// One that sticks counts where the flow has it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_a_transform_moves_is_scrolled_to_where_it_puts_it() {
+        for (position, transform, moves) in [
+            ("static", "translateX(-50%)", 0.),
+            ("static", "none", 45.),
+            ("sticky", "none", 45.),
+            ("sticky", "translateX(-50%)", 0.),
+        ] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let picture = seen("wide", Role::Heading, "10px")
+                    .style("width", "95px")
+                    .style("margin-left", "50%")
+                    .style("position", position)
+                    .style("top", "0")
+                    .style("transform", transform);
+                let side = El::new()
+                    .style("width", "100px")
+                    .style("height", "100px")
+                    .style("overflow", "auto")
+                    .child(El::new().style("width", "100px").child(picture));
+                El::new().child(side).into_any_element()
+            });
+            let rest = bounds_of(cx, Role::Heading).left();
+            cx.simulate_event(gpui_kit::ScrollEvent {
+                position: inside(10., 5.),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(-500.), px(0.))),
+                modifiers: Modifiers::none(),
+                touch_phase: gpui_kit::TouchPhase::Moved,
+                source: gpui_kit::ScrollSource::Pointer,
+            });
+            frame(cx);
+            frame(cx);
+            assert_eq!(
+                bounds_of(cx, Role::Heading).left(),
+                rest - px(moves),
+                "{position}, {transform}"
             );
         }
     }

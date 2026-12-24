@@ -154,6 +154,9 @@ pub struct MainAppUnopened {
     pub(crate) earlier: fn(&str, &str) -> String,
     pub(crate) earlier_ones: fn(&str) -> String,
     pub body_on_linux: &'static str,
+    /// In the terminal it was started from: no screen is there to open on, as over ssh.
+    pub no_display: &'static str,
+    pub(crate) display_silent: fn(&str) -> String,
 }
 impl MainAppUnopened {
     /// After either: the last version that draws another way, and the address it is downloaded from.
@@ -164,6 +167,11 @@ impl MainAppUnopened {
     /// The same, where the version isn’t known.
     pub fn earlier_ones(&self, address: &str) -> String {
         crate::js::Whole::whole((self.earlier_ones)(address))
+    }
+
+    /// The same, where one is named and doesn’t answer; `named` is as the environment says it, DISPLAY=:0.
+    pub fn display_silent(&self, named: &str) -> String {
+        crate::js::Whole::whole((self.display_silent)(named))
     }
 }
 

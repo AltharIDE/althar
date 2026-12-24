@@ -169,7 +169,7 @@ fn placed(blocks: &Blocks) -> impl IntoElement {
         move |_, window, cx| {
             let stops = navigation::index(blocks.stops(cx));
             if blocks.set_place(place_of(&blocks, &stops, cx)) {
-                window.on_next_frame(|window, _| window.refresh());
+                window.request_animation_frame();
             }
         },
         |_, (), _, _| {},

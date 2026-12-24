@@ -324,6 +324,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   writeFileSync(join(opener, 'xdg-open'), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${outside}'\n`, { mode: 0o755 })
   /** How many of those were asked for already. */
   let asked = 0
+  /** What the system is said to be, for what starts again in the same test. */
+  let emulated: Parameters<Win['emulate']>[0] = {}
   // The engine its pages run on, from this computer rather than downloaded again for each spec (`ALTHAR_NATIVE_WEB`, a
   // folder the app fetched one into), its cache the spec's own.
   const engines = process.env.ALTHAR_NATIVE_WEB
@@ -947,6 +949,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           execFileSync('xdotool', ['windowmove', xWindow(child.pid), '0', '0'])
       },
       emulate: async ({ colorScheme, reducedMotion }) => {
+        emulated = {
+          colorScheme: colorScheme ?? emulated.colorScheme,
+          reducedMotion: reducedMotion ?? emulated.reducedMotion,
+        }
         if (colorScheme !== undefined) await ask(`appearance ${colorScheme}`)
         if (reducedMotion !== undefined) await ask(`motion ${reducedMotion === 'reduce' ? 'reduce' : 'full'}`)
       },
@@ -972,6 +978,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         ;({ child, hooks, ended } = await start())
         named.name = await first()
         await ask(`resize ${String(width)} ${String(height)}`)
+        // A page read again is still told the scheme and the motion it was told before.
+        await window.emulate(emulated)
         const [, kind, id] = /^#?\/(projects|threads|settings)\/([^/?]+)/.exec(String(asked)) ?? []
         if (kind !== undefined && id !== undefined) await ask(`open ${kind === 'settings' ? kind : kind.slice(0, -1)} ${id}`)
         await ask('still')
