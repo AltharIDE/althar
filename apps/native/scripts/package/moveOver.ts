@@ -22,7 +22,9 @@ import { join } from 'node:path'
 
 import { defaultProfile } from '../../../../packages/runtime/src/kit/files/locations.ts'
 import { macBuild } from '../../../desktop/scripts/archs.ts'
+import { withNeeds } from '../../../desktop/scripts/feed.ts'
 import { signer } from './mac.ts'
+import { needsOn } from './needs.ts'
 import { desktop, productName, version } from './stage.ts'
 import { FIRST_NATIVE, lastElectron } from './storeKnown.ts'
 
@@ -34,6 +36,8 @@ import { FIRST_NATIVE, lastElectron } from './storeKnown.ts'
  *   Squirrel takes only an app of the same Developer ID, which a check's package hasn't, so there the app is put in place by hand.
  * - The native app then opens on the profile and window folder the Electron one left: its drafts and settings are read.
  * - Nothing is there twice: one app, one entry in Windows' Apps, one switch at login, one program for althar:// links, one deb.
+ *
+ * With ALTHAR_ELECTRON_PACKAGES, a folder of Electron's packages made here takes the last release's place.
  *
  * It works on the person's own folders, so only on a computer of nobody's (`CI=true`). `gh` brings the release.
  */
@@ -90,13 +94,21 @@ interface Release {
   readonly prerelease: boolean
   readonly assets: ReadonlyArray<{ readonly id: number; readonly name: string }>
 }
-const releases = JSON.parse(gh('releases?per_page=100').toString()) as ReadonlyArray<Release>
+/** Electron's packages as built here (`bun run package` in apps/desktop), in the last release's place: what that one will be. */
+const made = process.env.ALTHAR_ELECTRON_PACKAGES
+const releases = made === undefined ? (JSON.parse(gh('releases?per_page=100').toString()) as ReadonlyArray<Release>) : []
 const last = lastElectron(releases, FIRST_NATIVE)
 const release = releases.find((one) => one.tag_name === last)
-if (release === undefined) throw new Error('No release of the app.')
-const before = release.tag_name.slice(1)
-/** A file of that release's. */
+if (made === undefined && release === undefined) throw new Error('No release of the app.')
+const before = made === undefined ? (release?.tag_name.slice(1) ?? '') : version
+/** A file of that release's, or of the Electron packages made here. */
 const released = (name: string) => {
+  if (made !== undefined) {
+    const copy = join(work, name)
+    cpSync(join(made, name), copy)
+    return copy
+  }
+  if (release === undefined) throw new Error('No release of the app.')
   const asset = release.assets.find((one) => one.name === name)
   if (asset === undefined) throw new Error(`${release.tag_name} has no ${name}`)
   const file = join(work, name)
@@ -155,7 +167,9 @@ const serve = async () => {
   const name = `${productName}-${NEWER}${windows ? '-x64-setup.exe' : '.AppImage'}`
   const sha512 = createHash('sha512').update(readFileSync(file)).digest('base64')
   const { size } = statSync(file)
-  const said = `version: ${NEWER}\nfiles:\n  - url: ${name}\n    sha512: ${sha512}\n    size: ${size}\npath: ${name}\nsha512: ${sha512}\nreleaseDate: '2026-12-23T00:00:00.000Z'\n`
+  const feedSaid = `version: ${NEWER}\nfiles:\n  - url: ${name}\n    sha512: ${sha512}\n    size: ${size}\npath: ${name}\nsha512: ${sha512}\nreleaseDate: '2026-12-23T00:00:00.000Z'\n`
+  // As a native release says it, so that an Electron app that can tries it first.
+  const said = withNeeds(feedSaid, needsOn(process.platform))
   const server = createServer((asked, answer) => {
     const path = new URL(asked.url ?? '/', 'http://localhost').pathname
     if (feed.test(path)) return void answer.end(said)
@@ -286,7 +300,12 @@ const throughElectron = async (feed: string | undefined) => {
       }
     })
   check(`${before} opens where a person's does, and keeps a draft`, await until(written, 60), windowFolder)
-  if (feed !== undefined) check('its updater finds the native app and brings it down', await until(downloaded, 180))
+  if (feed !== undefined) {
+    check('its updater finds the native app and brings it down', await until(downloaded, 180))
+    // One that tries it first (main/updates/trial.ts) has it ready only then; quit before, it installs nothing.
+    const ready = async () => ((await page.evaluate('window.althar.update.glance()')) as { readonly ready: string | null } | null)?.ready
+    check('and has it ready to go in', await until(async () => (await ready()) === NEWER, 180))
+  }
   if (windows) onceOnWindows(before)
   said = everything().length
   check(windows ? 'it restarts into it' : 'it quits', await quits())
