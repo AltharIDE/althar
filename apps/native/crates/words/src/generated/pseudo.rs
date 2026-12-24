@@ -9,7 +9,7 @@ marked!(Words: errors kit app main);
 marked!(Errors: general workspace host project tool work);
 marked!(ErrorsGeneral: unsaid version codes gone gone_own_way task_refused ship_refused cant_merge not_in_workspace no_change_to_open);
 marked!(ErrorsGeneralVersion: split newer_workspace older_workspace);
-marked!(ErrorsGeneralCodes: workspace_lacks workspace_keeps person_required forbidden changed_since_seen draft_changed session_running no_session retry_refused nothing_to_clear already_delivered attention_closed question_unanswered always_not_offered nothing_to_wait_for not_held rules_changed outward_uncertain draft_closed changes_closed review_draft_closed draft_untitled command_id_reused turn_in_progress database_in_use request_failed connection_closed);
+marked!(ErrorsGeneralCodes: workspace_lacks workspace_keeps person_required forbidden changed_since_seen draft_changed session_running no_session retry_refused nothing_to_clear already_delivered attention_closed question_unanswered always_not_offered nothing_to_wait_for not_held rules_changed outward_uncertain draft_closed changes_closed review_draft_closed draft_untitled command_id_reused turn_in_progress database_in_use disk_full request_failed connection_closed);
 marked!(ErrorsGeneralCodesPersonRequired: socket trackers unknown);
 marked!(ErrorsGeneralCodesForbidden: admin goals network unknown);
 marked!(ErrorsGeneralCodesChangedSinceSeen: branch folder pull_request unknown);
