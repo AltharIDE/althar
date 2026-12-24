@@ -321,11 +321,11 @@ impl Emulator {
 
     // ---- Finding ----
 
-    /// The line `at` is part of, as it was written.
-    fn written(&self, at: Line) -> Written {
+    /// The rows of the line `at` is part of, as it was written: its first and its last.
+    fn rows_of(&self, at: Line) -> (Line, Line) {
         let from = self.term.line_search_left(Point::new(at, Column(0))).line;
         let to = self.term.line_search_right(Point::new(at, Column(0))).line;
-        self.lines(from, to)
+        (from, to)
     }
 
     fn lines(&self, from: Line, to: Line) -> Written {
@@ -345,7 +345,7 @@ impl Emulator {
                 let at = Point::new(line, Column(col));
                 written.cells.push((written.text.len(), at));
                 written.text.push(if cell.c == '\t' { ' ' } else { cell.c });
-                written.text.extend(cell.zerowidth().unwrap_or_default());
+                written.text.extend(marks_on(cell));
             }
             line += 1;
         }
@@ -464,8 +464,13 @@ impl Emulator {
             return false;
         }
         let matches = self.matches();
-        let changed = matches != self.finding.matches;
-        self.finding.matches = matches;
+        // The one chosen moved up with its text, as what is selected does; gone past the top, or another selected by hand, none is.
+        let selected = self.selected().map(|range| range.start);
+        let chosen = (matches.iter())
+            .find(|span| Some(*span.start()) == selected)
+            .cloned();
+        let changed = matches != self.finding.matches || chosen != self.finding.chosen;
+        (self.finding.matches, self.finding.chosen) = (matches, chosen);
         changed
     }
 
@@ -504,7 +509,12 @@ impl Emulator {
                 span: Point::new(at.line, Column(span.0))..=Point::new(at.line, Column(span.1)),
             });
         }
-        let written = self.written(at.line);
+        let (from, to) = self.rows_of(at.line);
+        // Looked at as the pointer moves: one far too long isn't written out to find so.
+        if (to.0 - from.0) as usize * self.term.columns() > LONGEST_LINK {
+            return None;
+        }
+        let written = self.lines(from, to);
         if written.cells.len() > LONGEST_LINK {
             return None;
         }
@@ -516,6 +526,16 @@ impl Emulator {
             })
         })
     }
+}
+
+/// The marks over a cell's letter, as many as a letter of any script has: a program may print them without end, and all are
+/// shaped again each time the row is drawn.
+pub(crate) fn marks_on(cell: &Cell) -> impl Iterator<Item = char> + '_ {
+    cell.zerowidth()
+        .unwrap_or_default()
+        .iter()
+        .copied()
+        .take(16)
 }
 
 /// Whether what is on either side of a part of `text` ends a word (the find addon's `_isWholeWord`).
@@ -671,6 +691,27 @@ mod tests {
             (made.results(), made.selection()),
             (FindResults::default(), String::new())
         );
+    }
+
+    #[test]
+    fn the_match_chosen_moves_up_with_its_text() {
+        let light = &Palette::of(Theme::light());
+        let mut made = printed(20, 3, "foo one\r\nfoo two\r\n");
+        made.find("foo", PLAIN);
+        made.find_again(PLAIN, false);
+        assert_eq!(made.results(), FindResults { index: 1, count: 2 });
+        made.feed("foo three\r\nfoo four\r\n", light);
+        assert!(made.refresh_find());
+        assert_eq!(made.results(), FindResults { index: 1, count: 4 });
+        let chosen = made.found().1.unwrap().start().line;
+        assert_eq!(made.lines(chosen, chosen).text.trim_end(), "foo two");
+    }
+
+    #[test]
+    fn marks_without_end_over_one_letter_are_drawn_as_a_few() {
+        let made = printed(20, 3, &format!("e{}x", "\u{301}".repeat(100_000)));
+        let line = made.lines(Line(0), Line(0)).text;
+        assert_eq!(line.trim_end().chars().count(), 18);
     }
 
     #[test]

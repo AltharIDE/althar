@@ -524,11 +524,33 @@ impl Installer {
         }
         // It holds the archive open, which is thrown away below.
         drop(tar);
+        // On the disk before it is marked whole: else, the power gone, the mark could be of files that aren't, for good.
+        settle(&unpacking);
         fs::write(unpacking.join(MARK), self.pin.sha256).map_err(disk)?;
         let _ = fs::remove_dir_all(&dir);
         fs::rename(&unpacking, &dir).map_err(disk)?;
         let _ = fs::remove_file(archive);
         Ok(dir)
+    }
+}
+
+/// Has each file of a folder on the disk, as far as the system does it.
+fn settle(folder: &Path) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => settle(&entry.path()),
+            Ok(kind) if kind.is_file() => {
+                // Windows takes only one open to write; Unix, either, and what is only to be read is.
+                let file = fs::OpenOptions::new().write(true).open(entry.path());
+                if let Ok(file) = file.or_else(|_| fs::File::open(entry.path())) {
+                    let _ = file.sync_all();
+                }
+            }
+            _ => {}
+        }
     }
 }
 

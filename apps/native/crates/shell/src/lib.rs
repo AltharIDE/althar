@@ -27,6 +27,25 @@ pub fn desktop_id() -> &'static str {
     }
 }
 
+/// This process's environment. A variable that isn't Unicode is left out, where `std::env::vars` would end Althar.
+pub fn environment() -> std::collections::HashMap<String, String> {
+    (std::env::vars_os())
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
+}
+
+/// What Althar was started with, its program first. What isn't Unicode in one, as an old file's name, loses that letter,
+/// where `std::env::args` would end Althar.
+pub fn arguments() -> Vec<String> {
+    let mut given: Vec<String> = std::env::args_os()
+        .map(|one| one.to_string_lossy().into_owned())
+        .collect();
+    if given.is_empty() {
+        given.push(String::new());
+    }
+    given
+}
+
 pub mod activation;
 pub mod attention;
 #[cfg(feature = "test-hooks")]
@@ -54,3 +73,29 @@ pub mod windows;
 #[cfg(target_os = "macos")]
 pub mod words;
 pub mod workspaces;
+
+#[cfg(test)]
+mod tests {
+    /// Runs itself again, in a process with what isn't Unicode in its environment.
+    #[cfg(unix)]
+    #[test]
+    fn what_isnt_unicode_in_the_environment_ends_nothing() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt as _;
+        let bad = OsStr::from_bytes(b"caf\xe9");
+        if std::env::var_os("ALTHAR_TEST_BAD").is_some_and(|one| one == bad) {
+            assert!(!crate::environment().contains_key("ALTHAR_TEST_BAD"));
+            assert!(crate::environment().contains_key("ALTHAR_TEST_GOOD"));
+            return;
+        }
+        let named = "tests::what_isnt_unicode_in_the_environment_ends_nothing";
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([named, "--exact"])
+            .env("ALTHAR_TEST_BAD", bad)
+            .env("ALTHAR_TEST_GOOD", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+    }
+}

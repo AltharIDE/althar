@@ -126,6 +126,48 @@ fn script_shaped_as(cluster: &str) -> Option<Script> {
     }
 }
 
+/// Whether the letters of `script` join, so that no space is set between them (CSS Text, "cursive scripts").
+fn joins(script: Script) -> bool {
+    matches!(
+        script,
+        Script::Adlam
+            | Script::Arabic
+            | Script::Hanifi_Rohingya
+            | Script::Mandaic
+            | Script::Manichaean
+            | Script::Mongolian
+            | Script::Nko
+            | Script::Phags_Pa
+            | Script::Psalter_Pahlavi
+            | Script::Sogdian
+            | Script::Syriac
+    )
+}
+
+/// The letter-spacing after the cluster at `at` in `line`, as a browser sets it: none where its letters join. A figure or a
+/// point is of the script before it, or after it where none is, and a space of none.
+fn spacing_after(line: &str, at: usize, attrs: &Attrs) -> f32 {
+    let Some(spacing) = attrs.letter_spacing_opt.map(|spacing| spacing.0) else {
+        return 0.0;
+    };
+    let script_of = |c: char| match c.script() {
+        Script::Common | Script::Inherited | Script::Unknown => None,
+        script => Some(script),
+    };
+    let here = line[at..].chars().next();
+    if spacing == 0.0 || here.is_none_or(char::is_whitespace) {
+        return spacing;
+    }
+    let script = (here.and_then(script_of))
+        .or_else(|| line[..at].chars().rev().find_map(script_of))
+        .or_else(|| line[at..].chars().find_map(script_of));
+    if script.is_some_and(joins) {
+        0.0
+    } else {
+        spacing
+    }
+}
+
 fn shape_fallback(
     scratch: &mut ShapeBuffer,
     glyphs: &mut Vec<ShapeGlyph>,
@@ -215,7 +257,7 @@ fn shape_fallback(
     let mut missing = Vec::new();
     glyphs.reserve(glyph_infos.len());
     let glyph_start = glyphs.len();
-    for (info, pos) in glyph_infos.iter().zip(glyph_positions.iter()) {
+    for (index, (info, pos)) in glyph_infos.iter().zip(glyph_positions).enumerate() {
         let start_glyph = start_run + info.cluster as usize;
 
         if info.glyph_id == 0 {
@@ -223,8 +265,16 @@ fn shape_fallback(
         }
 
         let attrs = attrs_list.get_span(start_glyph);
+        // Once a cluster, after the last of its glyphs: a mark stays on its letter.
+        let ends = glyph_infos
+            .get(index + 1)
+            .is_none_or(|next| next.cluster != info.cluster);
         let x_advance = pos.x_advance as f32 / font_scale
-            + attrs.letter_spacing_opt.map_or(0.0, |spacing| spacing.0);
+            + if ends {
+                spacing_after(line, start_glyph, &attrs)
+            } else {
+                0.0
+            };
         let y_advance = pos.y_advance as f32 / font_scale;
         let x_offset = pos.x_offset as f32 / font_scale;
         let y_offset = pos.y_offset as f32 / font_scale;
@@ -555,9 +605,7 @@ fn shape_skip(
                     glyph.ascent = fb_metrics.ascent / fb_scale;
                     glyph.descent = fb_metrics.descent / fb_scale;
                     glyph.x_advance = fb_glyph_metrics.advance_width(glyph_id)
-                        + span_attrs
-                            .letter_spacing_opt
-                            .map_or(0.0, |spacing| spacing.0);
+                        + spacing_after(line, glyph.start, &span_attrs);
                     glyph.cache_key_flags = override_fake_italic(
                         span_attrs.cache_key_flags,
                         fb_font.as_ref(),

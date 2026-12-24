@@ -268,7 +268,7 @@ pub fn system_keyring(_window: &std::path::Path) -> Box<dyn Keyring> {
     if std::env::var_os("FLATPAK_ID").is_some() {
         return Box::new(PortalKeyring::new());
     }
-    if let Some(kwallet) = super::kwallet::KWallet::asked(std::env::args()) {
+    if let Some(kwallet) = super::kwallet::KWallet::asked(crate::arguments().into_iter()) {
         return Box::new(PasswordKeyring::new(kwallet, b"v11", oscrypt::LINUX_ROUNDS));
     }
     Box::new(secret_service())
@@ -485,16 +485,19 @@ mod local_state {
             if let Some(key) = self.key {
                 return Ok(Some(key));
             }
-            let text = match std::fs::read_to_string(&self.file) {
-                Ok(text) => text,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            let text = match althar_client::kept::read(&self.file) {
+                Ok(kept) => String::from_utf8_lossy(&kept.unwrap_or_default()).into_owned(),
                 // Held for a moment, as by what looks for viruses: never taken for one that isn't there, whose key would be
                 // made anew over the one that opens every secret kept.
                 Err(error) => return Err(Failure::NoKeyring(error.to_string())),
             };
-            let mut state: serde_json::Value = (serde_json::from_str(&text).ok())
-                .filter(serde_json::Value::is_object)
-                .unwrap_or_else(|| serde_json::json!({}));
+            let read = (serde_json::from_str(&text).ok()).filter(serde_json::Value::is_object);
+            if read.is_none() && make && !text.is_empty() {
+                // Damaged, and the key may be in it still: put beside, never written over.
+                althar_client::kept::put_aside(&self.file)
+                    .map_err(|error| Failure::NoKeyring(error.to_string()))?;
+            }
+            let mut state: serde_json::Value = read.unwrap_or_else(|| serde_json::json!({}));
             if let Some(kept) = state["os_crypt"]["encrypted_key"].as_str() {
                 let opened: Option<[u8; 32]> = (STANDARD.decode(kept).ok())
                     .and_then(|sealed| dpapi(false, sealed.strip_prefix(DPAPI)?))
@@ -521,12 +524,8 @@ mod local_state {
             let mut kept = DPAPI.to_vec();
             kept.extend(sealed);
             state["os_crypt"]["encrypted_key"] = serde_json::Value::from(STANDARD.encode(kept));
-            // Whole or not at all: half of it would lose the key, and every secret sealed with it.
-            let whole = self
-                .file
-                .with_extension(format!("{}.tmp", std::process::id()));
-            std::fs::write(&whole, state.to_string())
-                .and_then(|()| std::fs::rename(&whole, &self.file))
+            // Whole or not at all, and on the disk: half of it would lose the key, and every secret sealed with it.
+            althar_client::kept::write(&self.file, state.to_string().as_bytes())
                 .map_err(|error| Failure::NoKeyring(error.to_string()))?;
             self.key = Some(key);
             Ok(self.key)

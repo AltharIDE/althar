@@ -16,7 +16,7 @@ use gpui_kit::{
 
 use crate::boxes::{Shape, Weight, is_ground, shape_of};
 use crate::colours::{Palette, ink_on, painted};
-use crate::emulator::{Emulator, Size, Span};
+use crate::emulator::{Emulator, Size, Span, marks_on};
 
 /// The kit's terminal: its type's size, and how much taller a line is than its letters.
 const TYPE_SIZE: f32 = 12.5;
@@ -325,7 +325,7 @@ impl Painter<'_, '_> {
                         self.shape(shape, row, col, colour(ink));
                     } else {
                         let mut text = String::from(cell.c);
-                        text.extend(cell.zerowidth().unwrap_or_default());
+                        text.extend(marks_on(cell));
                         let wide = cell.flags.contains(Flags::WIDE_CHAR);
                         self.letter(row, col, text, now, if wide { 2.0 } else { 1.0 });
                     }
