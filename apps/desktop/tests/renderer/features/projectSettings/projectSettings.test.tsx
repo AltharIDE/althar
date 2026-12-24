@@ -912,6 +912,24 @@ describe('a project’s settings', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/settings/instructions'))
   })
 
+  it('leaves in the field what the person writes of their instructions while a save is refused', async () => {
+    let refuse: (why: Error) => void = () => undefined
+    const { client } = windowAt('/projects/p1', {
+      getInstructions: vi.fn(async () => [{ scope: 'project' as const, body: 'Run the tests with bun.', changedAt: null }]),
+      setInstructions: vi.fn(() => new Promise<never>((_, reject) => (refuse = reject))),
+    })
+    await openSettings('Instructions')
+    const field = await sheet('Instructions').findByRole('textbox', { name: 'Instructions' })
+    await waitFor(() => expect(field).toHaveProperty('value', 'Run the tests with bun.'))
+    await userEvent.type(field, ' Never npm.')
+    await userEvent.click(sheet('Instructions').getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(client.setInstructions).toHaveBeenCalled())
+    await userEvent.type(field, ' Never force-push.')
+    await act(async () => refuse(new ApiError({ reason: 'InstructionsRefused', message: 'The disk is full.' })))
+    expect(await sheet('Instructions').findByRole('alert')).toHaveProperty('textContent', 'The disk is full.')
+    expect(field).toHaveProperty('value', 'Run the tests with bun. Never npm. Never force-push.')
+  })
+
   it('puts a note back and says why when dropping it doesn’t hold', async () => {
     const note = {
       id: 'note_1',
