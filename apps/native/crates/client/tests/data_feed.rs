@@ -958,3 +958,49 @@ fn a_read_tells_only_of_an_answer_that_says_something_else() {
     bed.settle();
     assert_eq!((told.get(), watch.data().as_deref()), (1, Some(&2)));
 }
+
+#[test]
+fn a_read_a_screen_waits_for_never_stays_behind_one_that_waits_for_the_screen() {
+    let bed = bed();
+    // As the runtime holds what goes behind until the first screen shows: it never answers.
+    let read: Read<i32> = {
+        let log = bed.log.clone();
+        Read::new(key("head", &[]), move |_, lane| {
+            log.borrow_mut().push(("head".to_owned(), lane));
+            async move {
+                if lane == Lane::Background {
+                    std::future::pending::<()>().await;
+                }
+                Ok(1)
+            }
+            .boxed_local()
+        })
+    };
+    // A screen is made hidden, then shown at once: read once, as what is on show.
+    let watch = bed.reads.watch(&read, false, || {});
+    watch.set_shown(true);
+    bed.settle();
+    assert_eq!(bed.lanes("head"), [Lane::Immediate]);
+    assert_eq!(watch.data().as_deref(), Some(&1));
+
+    // Made ahead, and shown once its read is already behind: it is let go of for one that isn't.
+    bed.reads.remove(&read.key);
+    bed.log.borrow_mut().clear();
+    let watch = bed.reads.watch(&read, false, || {});
+    bed.settle();
+    assert_eq!(bed.lanes("head"), [Lane::Background]);
+    assert!(watch.data().is_none());
+    watch.set_shown(true);
+    bed.settle();
+    assert_eq!(bed.lanes("head"), [Lane::Background, Lane::Immediate]);
+    assert_eq!(watch.data().as_deref(), Some(&1));
+
+    // The same where another part of the screen asks for it, shown from the start.
+    bed.reads.remove(&read.key);
+    let ahead = bed.reads.watch(&read, false, || {});
+    bed.settle();
+    let shown = bed.reads.watch(&read, true, || {});
+    bed.settle();
+    assert_eq!(shown.data().as_deref(), Some(&1));
+    assert_eq!(ahead.data().as_deref(), Some(&1));
+}
