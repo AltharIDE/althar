@@ -9,6 +9,7 @@ import { test } from '@playwright/test'
 import { repository } from '../tests/repository'
 import { appKind, expect } from './driver/driver'
 import { openFirstProject, startTask, toConversation } from './driver/flows'
+import { ownDisplay } from './driver/display'
 import { dragByPointer } from './driver/frame'
 import { openBeside } from './driver/hooks'
 import { launchWithPage } from './driver/page'
@@ -28,6 +29,7 @@ test('a link and words dragged out of a page and the window are another app’s 
   mkdirSync(join(home, 'Projects'))
   const server = createServer((_, answer) => answer.setHeader('content-type', 'text/html').end(PAGE)).listen(0, '127.0.0.1')
   await new Promise((done) => server.once('listening', done))
+  const giveBack = await ownDisplay()
   const { app, inside } = await launchWithPage(home)
   const page = app.window
   try {
@@ -58,6 +60,7 @@ test('a link and words dragged out of a page and the window are another app’s 
     await expect(composer).toHaveValue('order 88210')
   } finally {
     await app.close()
+    giveBack()
     server.close()
   }
 })
