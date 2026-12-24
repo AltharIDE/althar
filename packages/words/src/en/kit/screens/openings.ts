@@ -61,6 +61,12 @@ interface DataNotMovedText {
   show: string
   stoppedBy: string
   report: string
+  /** A newer Althar moved the data on, and this one can’t read it: which one opened it last, where that is known. */
+  older: {
+    title: string
+    said: (version: string | null) => string
+    get: (version: string | null) => string
+  }
 }
 
 export const dataNotMoved: DataNotMovedText = {
@@ -72,4 +78,12 @@ export const dataNotMoved: DataNotMovedText = {
   show: 'Show in Finder',
   stoppedBy: 'What stopped it',
   report: 'Report this',
+  older: {
+    title: 'This Althar is older than your data',
+    said: (version) =>
+      version === null
+        ? 'A newer Althar opened your data last, and it is as that one left it. Install the newest Althar to open it.'
+        : `Althar ${version} opened your data last, and it is as that version left it. Install ${version} or later to open it.`,
+    get: (version) => (version === null ? 'Download the newest Althar' : `Download Althar ${version}`),
+  },
 }
