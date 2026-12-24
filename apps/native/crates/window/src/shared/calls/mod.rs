@@ -14,8 +14,8 @@ mod questions;
 pub use call_command::{Glance, command_of, title_of};
 pub use mcp_servers::server_brand;
 pub use model::{
-    answered_elsewhere, ask_of, call_kind_of, command_line, is_finished, is_settleable, takes_done,
-    takes_keep, unmoved_text, unmoved_why, where_of,
+    answered_elsewhere, ask_of, call_kind_of, command_line, is_settleable, takes_done, takes_keep,
+    unmoved_text, unmoved_why, where_of,
 };
 pub use permissions::{
     Asks, Decision, IrreversibleCard, IrreversibleThrough, PermissionAnswer, PermissionRequest,

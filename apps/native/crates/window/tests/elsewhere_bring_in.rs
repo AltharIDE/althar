@@ -1,11 +1,6 @@
 //! Bringing in other tools' work (docs/decisions/folders-and-runs.md, "Bringing in other tools' work"; the renderer's
 //! `tests/renderer/features/elsewhere/bringIn.test.tsx`): what was found, as the kit's tiles show it, what a press takes
 //! and brings in, what didn't come in said in the project's conversation, and a bringing in the runtime never got.
-//!
-//! Not ported: the rendered markup of the welcome's step (`StartView`: its heading "Already under way", its "Not now" and
-//! "Make the project" buttons, the welcome going on to the next step), which stands on `features/start`. Its model's side
-//! is ported as the three cases of "the welcome's step for what other tools left" below: what was looked at, taken and
-//! sent, and what the window kept, which are what its markup showed.
 
 mod support;
 

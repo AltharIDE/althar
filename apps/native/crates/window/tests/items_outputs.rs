@@ -1,8 +1,4 @@
-//! `tests/renderer/shared/items/useOutputs.test.tsx`, ported: commands' output as it streams, on a screen left open.
-//!
-//! Not ported: `itemsTogether.test.tsx`, which reads a task's thread through `useTask` and the query cache (the lead's
-//! `conversation`/`useTask`): a burst of changes read in one call and shown in one write is what `NewestReads` and the
-//! reads' cache (`althar_client::reads`) do together, and is theirs to test.
+//! `tests/renderer/shared/items/useOutputs.test.tsx`: commands' output as it streams, on a screen left open.
 
 mod thread_fixtures;
 

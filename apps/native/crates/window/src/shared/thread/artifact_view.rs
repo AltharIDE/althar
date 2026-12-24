@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use althar_contract::{ArtifactItemContent, BoardTask, CanvasByRole, CanvasSummary, TaskPhase};
+use althar_contract::{ArtifactItemContent, TaskPhase};
 use althar_kit_reads::shell::{CanvasRef, thread_shell};
 use althar_kit_thread::artifact_picture::{ArtifactPicture, ArtifactPictureProps, Folded};
 use gpui_kit::{App, IntoElement, RenderOnce, SharedString, Window};
@@ -15,6 +15,7 @@ use super::parts::Part;
 use super::rounds::RoundBlock;
 use super::view::{Draws, ThreadAct, canvas_kind, id_of};
 use crate::shared::items::drawn::picture_of;
+use crate::shared::tasks::canvas_of;
 use crate::shared::words::ago;
 
 /// Each artifact's newest item in the thread, by its chat's task: the others fold.
@@ -56,25 +57,6 @@ pub fn newest_in_rounds(rounds: &[RoundBlock]) -> Newest {
         RoundBlock::Block(block) => in_block(block),
         _ => Vec::new(),
     }))
-}
-
-/// Its canvas among the project's: the one its chat is about, or that its chat last published.
-pub fn canvas_of<'a>(
-    canvases: &'a [CanvasSummary],
-    task_id: &str,
-    chat: Option<&BoardTask>,
-) -> Option<&'a CanvasSummary> {
-    let about = chat
-        .and_then(|chat| chat.artifact.as_ref())
-        .and_then(|artifact| artifact.canvas_id.as_deref());
-    canvases.iter().find(|one| {
-        one.chat
-            .as_ref()
-            .is_some_and(|chat| chat.task_id == task_id)
-            || about == Some(one.id.as_str())
-            || (one.latest.by.role == CanvasByRole::Chat
-                && one.latest.by.task_id.as_deref() == Some(task_id))
-    })
 }
 
 /// What it looks like, worked out from what is read of it.

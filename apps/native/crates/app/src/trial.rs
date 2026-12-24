@@ -5,9 +5,10 @@
 //! to one that is open.
 //!
 //! How it ends says how it went: 0 where the window opened; [`SLOW`] where it was still at it after two minutes, which
-//! says nothing of whether it can; anything else, a crash too, where it can't.
+//! says nothing of whether it can, and says what it was at; anything else, a crash too, where it can't.
 
 use std::process::exit;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use gpui_kit::{
@@ -21,6 +22,15 @@ pub const ASKED: &str = "--althar-trial";
 /// `EX_TEMPFAIL`: not now, which isn't never.
 const SLOW: i32 = 75;
 const LONGEST: Duration = Duration::from_secs(120);
+
+/// What it is at, for one that is still at it then.
+static AT: Mutex<&str> = Mutex::new("connecting to the display");
+
+fn at(step: &'static str) {
+    if let Ok(mut at) = AT.lock() {
+        *at = step;
+    }
+}
 
 struct Nothing;
 
@@ -44,9 +54,12 @@ pub fn run() -> ! {
     }
     std::thread::spawn(|| {
         std::thread::sleep(LONGEST);
+        let at = AT.lock().map_or("", |at| *at);
+        eprintln!("Althar was still {at} after {} seconds", LONGEST.as_secs());
         exit(SLOW);
     });
     gpui_kit::application().run(|cx: &mut App| {
+        at("opening a window");
         // No place on a Mac's Dock.
         cx.set_activation_policy(ActivationPolicy::Accessory);
         // With no display to connect to, GPUI opens windows nobody could see.

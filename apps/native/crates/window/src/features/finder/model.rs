@@ -51,7 +51,6 @@ impl Kind {
 }
 
 /// What an icon means in Althar, as the entries and the settings' sections name them.
-// kit: foundations/IconName once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IconName {
     Work,

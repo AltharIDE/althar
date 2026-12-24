@@ -2134,7 +2134,10 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                     )
                     .log_err()
                     .flatten()
-                    .expect("Failed to create keymap")
+                };
+                // One that can't be read leaves the last.
+                let Some(keymap) = keymap else {
+                    return;
                 };
                 state.keymap_state = Some(xkb::State::new(&keymap));
                 state.compose_state = get_xkb_compose_state(&xkb_context);
@@ -2178,16 +2181,18 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
             } => {
                 let focused_window = state.keyboard_focused_window.clone();
 
-                // A keyboard may have no keymap (a virtual one, before it has said its own).
+                // A keyboard may have no keymap: one a program makes, until it presses something.
                 let Some(keymap_state) = state.keymap_state.as_mut() else {
                     return;
                 };
                 let old_layout =
                     keymap_state.serialize_layout(xkbcommon::xkb::STATE_LAYOUT_EFFECTIVE);
                 keymap_state.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, group);
-                let capslock = capslock_from_xkb(keymap_state);
-                state.modifiers = modifiers_from_xkb(keymap_state);
-                state.capslock = capslock;
+                let (modifiers, capslock) = (
+                    modifiers_from_xkb(keymap_state),
+                    capslock_from_xkb(keymap_state),
+                );
+                (state.modifiers, state.capslock) = (modifiers, capslock);
 
                 let input = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
                     modifiers: state.modifiers,
