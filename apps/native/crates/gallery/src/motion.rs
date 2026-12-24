@@ -166,6 +166,7 @@ struct Recorder {
 /// window stays open while any of it changes between two samples.
 fn said(published: &Published) -> u64 {
     let mut hasher = DefaultHasher::new();
+    crate::frame::forces().hash(&mut hasher);
     for one in &published.dom {
         (&one.tag, &one.classes, &one.attrs, &one.text).hash(&mut hasher);
     }
@@ -922,7 +923,20 @@ fn file(
             }
             // In something still scaled as it went (a card that shrinks away), it is read there, its own move alone undone.
             // What left its list is scaled by the list, itself.
-            if let (Some(moves), Some(last)) = (rest.moves, drawn.last())
+            // One that only loops, as a dot that pulses, has the scale of its loop as its own.
+            let pulses = (rest.looped)
+                .filter(|looped| !looped.pseudo)
+                .and_then(|looped| looped.scale);
+            let moves = match (rest.moves, pulses) {
+                (moves, Some(scale)) if moves.is_none_or(|moves| moves.scale == 1.) => {
+                    Some(Moves {
+                        scale,
+                        ..moves.unwrap_or_default()
+                    })
+                }
+                (moves, _) => moves,
+            };
+            if let (Some(moves), Some(last)) = (moves, drawn.last())
                 && !recorder.leaving.contains(key)
             {
                 let side = f32::from(last.laid.size.width) * moves.scale;
