@@ -757,6 +757,7 @@ pub(super) fn code_block(copy: ElementId, text: &str) -> El {
         .child(
             el(&STYLES, "copy")
                 .tag("span")
+                .id((copy.clone(), "code"))
                 .element(CopyButton::new(copy, text.to_owned()).ghost(true))
                 // the web's CopyButton says what it did in a span beside it, which the corner's gap spaces
                 .child(El::new().tag("span").attr("aria-live", "polite")),
