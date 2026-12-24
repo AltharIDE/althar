@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import type { App } from './app'
@@ -50,7 +51,15 @@ PARTS = '''
             end repeat
             set {x, y} to position of part
             set {w, h} to size of part
-            set end of saying to (role of part as text) & tab & (subrole of part as text) & tab & (name of part as text) & tab & (value of part as text) & tab & (description of part as text) & tab & mayDo & tab & x & tab & y & tab & w & tab & h
+            set told to {}
+            tell part to set saysOf to {role, subrole, name, value, description}
+            repeat with one in saysOf
+              set end of told to (contents of one) as text
+            end repeat
+            set text item delimiters of AppleScript to tab
+            set end of saying to (told & {mayDo, x, y, w, h}) as text
+          on error why
+            set end of saying to "unread: " & why
           end try
         end repeat
       end repeat
@@ -83,7 +92,10 @@ if ask['does'] == 'notice':
     else:
         subprocess.run(['screencapture', '-x', ask['picture']], check=True)
         running = script('AppleScript', 'tell application "System Events" to return name of every process')
-        raise SystemExit(f'No notification said it. The last the centre showed: {seen}. Running: {running}')
+        why = subprocess.run(
+            ['log', 'show', '--last', '3m', '--style', 'compact', '--predicate', 'process IN {"usernoted", "NotificationCenter", "Althar"} AND eventMessage CONTAINS[c] "althar"'],
+            capture_output=True, text=True).stdout
+        raise SystemExit(f'No notification said it. The last the centre showed: {seen}. Running: {running}. The system says: {why[-6000:]}')
 elif ask['does'] == 'mark':
     # Its own item's window, on the menu bar's layer, once it has gone back there: it steps aside while Althar is in front.
     for _ in range(30):
@@ -260,11 +272,12 @@ export const pressOnScreen = (at: readonly [x: number, y: number]): Promise<void
 /** Whether the app is what the person is in. */
 export const isInFront = async (app: App): Promise<boolean> => (await ask<number>({ does: 'front' })) === pidOf(app)
 
-/** The app a build from source makes, laid out in `folder` as a Mac's: only an app may notify there. Elsewhere, the build itself. */
-export const asAnApp = async (folder: string): Promise<string | undefined> => {
+/** The app a build from source makes, among a Mac's own: only one there may notify. Elsewhere, the build itself. */
+export const asAnApp = async (): Promise<string | undefined> => {
   const built = process.env.ALTHAR_NATIVE_APP
   if (process.platform !== 'darwin' || built === undefined) return built
-  const app = join(folder, 'Althar.app')
+  const app = join(homedir(), 'Applications', 'Althar end to end.app')
+  rmSync(app, { recursive: true, force: true })
   const program = join(app, 'Contents', 'MacOS', 'Althar')
   mkdirSync(dirname(program), { recursive: true })
   copyFileSync(built, program)
