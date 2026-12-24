@@ -120,6 +120,12 @@ fn overlay() -> Option<String> {
     std::fs::read_to_string(given.unwrap_or_else(|| or_built("overlay/overlay.js"))).ok()
 }
 
+/// Has every page make no sound, a browser's, an output's and a worker's run's alike, until what it gives is dropped:
+/// while the person dictates.
+pub fn hush() -> Option<althar_web::web::Hushed> {
+    CORE.get().map(|core| core.web.hush())
+}
+
 /// Sets up web content for the profile; nothing starts until a page opens.
 pub fn set_up(profile: &Path, cx: &mut App) {
     let core = CORE.get_or_init(|| {
