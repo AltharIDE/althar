@@ -130,13 +130,16 @@ fn light(windows: bool, cx: &App) -> AnyElement {
 }
 
 /// The tray's caret: a corner 3 by 3, its top and left edges drawn 1px, turned 45°.
-/// A line of the date. Under a `zoom` Chromium keeps its height, zoomed, to a 64th of a px, rounded down, before it lays
-/// anything out: a hair less, by which the second one starts a pixel higher.
-fn stroke(scale: Option<f32>) -> El {
-    El::new().tag("i").when_some(scale, |line, scale| {
-        let height = (1.5 * scale * 64.).floor() / 64. / scale;
-        line.style("height", format!("{height}px"))
-    })
+/// The date's two lines. Under a `zoom` Chromium keeps the gap between them, zoomed, to a 64th of a px, rounded down, before it
+/// lays anything out: a hair less, by which the second starts a pixel higher.
+fn date(scale: Option<f32>) -> El {
+    span("date")
+        .when_some(scale, |date, scale| {
+            let gap = (scale * 64.).floor() / 64. / scale;
+            date.style("gap", format!("{gap}px"))
+        })
+        .child(El::new().tag("i"))
+        .child(El::new().tag("i"))
 }
 
 fn caret(cx: &App) -> El {
@@ -214,7 +217,7 @@ impl RenderOnce for EdgeMini {
                             .child(El::new().tag("svg").styling(Logo::new().size(8.))),
                     )
                     .child(span("glyph"))
-                    .child(span("date").child(stroke(scale)).child(stroke(scale))),
+                    .child(date(scale)),
             ),
             EdgeSpot::LinuxTray | EdgeSpot::WindowOnly => {
                 let end = span("end");

@@ -49,8 +49,11 @@ fn stepping_back(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement
     if at == 0 {
         let next = to(1);
         dialog = dialog.child(
-            Button::new((id, "continue"), "Continue")
-                .on_click(move |_, window, cx| next(window, cx)),
+            // As wide as its words, as a button in a line is.
+            div().flex().child(
+                Button::new((id, "continue"), "Continue")
+                    .on_click(move |_, window, cx| next(window, cx)),
+            ),
         );
     }
     dialog.into_any_element()
