@@ -257,6 +257,7 @@ impl RenderOnce for UsageCard {
         );
         el(&STYLES, "card")
             .attr("data-state", if self.open { "open" } else { "closed" })
+            .holding()
             .styling(disclosure)
     }
 }

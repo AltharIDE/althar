@@ -18,7 +18,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use althar_client::elsewhere::attention::{
-    AttentionPort, Heard, HomeAttentionEvents, WorkspaceAttention, from_client,
+    AttentionPort, Heard, HeardWhileConnected, HomeAttentionEvents, WorkspaceAttention, from_client,
 };
 use althar_client::elsewhere::cancel::Cancel;
 use althar_client::elsewhere::connections::{self, Connections};
@@ -171,7 +171,7 @@ impl HomeAttentionEvents for Told {
 pub struct Elsewhere {
     pub connections: Rc<Connections>,
     /// What each workspace elsewhere says needs the person, heard while it's connected.
-    attention: Rc<WorkspaceAttention>,
+    attention: Rc<HeardWhileConnected>,
     /// Each window the OS window holds, by its id there (`here`, or the saved workspace's id), as its owner.
     owners: RefCell<HashMap<String, Owner>>,
     next: Cell<Owner>,
@@ -226,47 +226,7 @@ impl Elsewhere {
             Rc::new(Told(services)),
             runtime.clone(),
         );
-        {
-            // Heard while connected, as Electron's main heard each workspace with a window connected to it.
-            let attention = attention.clone();
-            let standing = Rc::downgrade(&workspaces);
-            // The connections heard, by the workspace each is to.
-            let heard: RefCell<HashMap<String, String>> = RefCell::default();
-            workspaces.subscribe(move |id| {
-                let Some(workspaces) = standing.upgrade() else {
-                    return;
-                };
-                if id == HERE {
-                    return;
-                }
-                match workspaces.standing(id) {
-                    Some(Standing::Connected) => {}
-                    Some(Standing::Disconnected { .. } | Standing::Failed { .. }) => {
-                        heard.borrow_mut().remove(id);
-                        attention.forget(id);
-                    }
-                    _ => return,
-                }
-                // One workspace saved twice, by SSH and paired say, is heard once, through whichever connected first; that
-                // one gone, through the other.
-                for one in workspaces.ids() {
-                    if one == HERE
-                        || !matches!(workspaces.standing(&one), Some(Standing::Connected))
-                        || heard.borrow().contains_key(&one)
-                    {
-                        continue;
-                    }
-                    let whose = (workspaces.connected(&one))
-                        .and_then(|link| link.client())
-                        .and_then(|client| Some(client.info()?.identity.workspace_id.clone()))
-                        .unwrap_or_else(|| one.clone());
-                    if !heard.borrow().values().any(|heard| *heard == whose) {
-                        heard.borrow_mut().insert(one.clone(), whose);
-                        attention.watch(&one);
-                    }
-                }
-            });
-        }
+        let attention = HeardWhileConnected::new(attention, &workspaces);
         let (open, openings) = async_channel::unbounded();
         let mut options = controller::Options::new(
             SavedWorkspaces::new(profile),
@@ -445,10 +405,10 @@ impl Elsewhere {
         let Some(owner) = self.owners.borrow_mut().remove(id) else {
             return;
         };
-        if id != HERE {
-            self.attention.forget(id);
-        }
         self.connections.closed(owner);
+        if id != HERE {
+            self.attention.closed(id);
+        }
     }
 
     /// The person asks to connect a workspace elsewhere again.

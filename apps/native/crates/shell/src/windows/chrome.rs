@@ -1111,7 +1111,7 @@ pub fn current_platform() -> &'static str {
 impl SystemOptions {
     /// This process's own system, environment and home, keeping the cache in `profile`.
     pub fn of_process(profile: Option<PathBuf>) -> Self {
-        let env: HashMap<String, String> = std::env::vars().collect();
+        let env = crate::environment();
         let home = env
             .get("HOME")
             .or_else(|| env.get("USERPROFILE"))
