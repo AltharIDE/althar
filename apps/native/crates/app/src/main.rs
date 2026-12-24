@@ -251,7 +251,7 @@ fn main() {
             let why = error.to_string();
             let log = services.log();
             log.error("Runtime can't be started", &[("reason", why.into())]);
-            unstarted::say();
+            unstarted::say(&Places::here().profile);
             std::process::exit(1);
         }
     };
@@ -1286,10 +1286,15 @@ impl Shell {
         }
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
+            // It writes there to see, so never on this thread.
+            let detail = cx
+                .background_spawn(async move {
+                    unstarted::why(&Places::here().profile, code.unwrap_or(-1))
+                })
+                .await;
             if let Some(window) = shell.window_to_ask_in(cx).await {
                 let said = words().main.app.runtime;
                 let ok = [PromptButton::ok(words().main.app.updates.ok)];
-                let detail = said.stopped(f64::from(code.unwrap_or(-1)));
                 let asked = window.update(cx, |_, window, cx| {
                     window.prompt(
                         PromptLevel::Critical,

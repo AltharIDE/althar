@@ -29,6 +29,8 @@ const KEEP = 1_000
 
 export const boardProjections = Effect.gen(function* () {
   const requested = new Set<string>()
+  /** Those whose task moved, as the record says, after they were last written: not shown until they are looked at. */
+  const behind = new Set<string>()
   const checked = new Map<string, number>()
   const decoded = new Map<string, { readonly json: string; readonly cards: ReadonlyArray<BoardTask> }>()
   const wake = yield* Queue.sliding<void>(1)
@@ -41,7 +43,7 @@ export const boardProjections = Effect.gen(function* () {
           requested.add(row.id)
           yield* Queue.offer(wake, undefined)
         }
-        if (row.view != null) {
+        if (row.view != null && !behind.has(row.id)) {
           const old = decoded.get(row.id)
           const cards = old?.json === row.view ? old.cards : Option.getOrUndefined(decode(row.view))
           if (cards !== undefined) {
@@ -52,8 +54,18 @@ export const boardProjections = Effect.gen(function* () {
             if (cards.every((card) => standsFor(card, row))) return cards
           }
         }
-        // A new profile or task can show durable facts while the first Git read runs.
+        // A new profile or task, a card kept by another version that this one can't read, or one whose task moved since it was
+        // kept, shows durable facts while the first Git read runs.
         return yield* fromFacts
+      }),
+    /** These cards were written before the last changes of their tasks: each is looked at again, and not shown as it was. */
+    movedSince: (ids: Iterable<string>) =>
+      Effect.gen(function* () {
+        for (const id of ids) {
+          behind.add(id)
+          requested.add(id)
+        }
+        if (requested.size > 0) yield* Queue.offer(wake, undefined)
       }),
     pending: (maximum: number) => [...requested].slice(0, maximum),
     /** What a card asked for wakes, besides the record growing. */
@@ -64,6 +76,7 @@ export const boardProjections = Effect.gen(function* () {
     checked: (id: string) =>
       Effect.gen(function* () {
         requested.delete(id)
+        behind.delete(id)
         checked.delete(id)
         checked.set(id, yield* Clock.currentTimeMillis)
         const oldest = checked.keys().next().value
@@ -78,6 +91,19 @@ export const putProjection = (taskId: string, json: string) =>
     yield* sql`INSERT INTO board_card_views (task_id, view)
     SELECT id, ${json} FROM tasks WHERE id = ${taskId}
     ON CONFLICT (task_id) DO UPDATE SET view = excluded.view WHERE board_card_views.view != excluded.view`
+  })
+
+/** How far the record had been read for the cards as they are written; none where no runtime said it yet. */
+export const cardsAsOf = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const [row] = yield* sql<{ cursor: number }>`SELECT cursor FROM board_cards_as_of`
+  return row?.cursor
+})
+
+export const putCardsAsOf = (cursor: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`INSERT INTO board_cards_as_of (one, cursor) VALUES (1, ${cursor}) ON CONFLICT (one) DO UPDATE SET cursor = excluded.cursor`
   })
 
 export const boardRows = (projectId: string, deviceId: string, settled: number, cached: boolean) =>

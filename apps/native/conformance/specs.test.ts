@@ -12,6 +12,7 @@ const ELSEWHERE: Readonly<Record<string, string>> = {
   pairing: 'native-specs.yml, on a keyring of its own',
   real: 'by hand, with a real agent',
   realArtifact: 'by hand, with a real agent',
+  realDay: 'by hand, on a repository of the person’s own',
   realDesktop: 'native-specs.yml, on a desktop of its own',
   realDictation: 'by hand, with a real model and voice',
   realTimings: 'by hand, with a real agent',

@@ -125,6 +125,7 @@ of its own. One published without them leaves its people on Electron, told of no
 | --- | --- | --- |
 | Leaves alone what this computer is too old for | `src/main/updates/runsHere.ts`, its line in `updater.ts`; `tests/main/updates/runsHere.test.ts` | 82f504a0f |
 | Reads `althar*.yml`, and its release carries it beside `latest*.yml` | `src/main/updates/channel.ts`, its line in `updater.ts`; `scripts/feeds.ts`; in `release.yml`, the draft's step that names both and Node set up for every release; `tests/scripts/releaseFeeds.test.ts`; `README.md`, `docs/decisions/packaging.md` | d05928092 |
+| Tells a computer the native app can't open on of the last Electron version's patches | `orPatches` in `src/main/updates/channel.ts`, `left` in `updater.ts`; `tests/scripts/releaseFeeds.test.ts` | 7686de91c |
 | Tries a version before it is put in place | `src/main/updates/trial.ts`, `updater.ts`, `left` in `updates.ts`, what `main.ts` gives `updates.start`; `cantOpen` in `src/main/diagnostics/crashReports.ts`; `tests/main/updates/trial.test.ts` | 103f9abd6, 948195f54 |
 | Quits as its session ends, though its runtime went first: not needed for the move, a fault of its own | `src/main/quit/quit.ts`; `tests/main/quit/quit.test.ts` | 706afd33a, which applies to main by itself |
 | Every migration of the native app's store | `packages/persistence-sqlite/src/migrations`; main has them | none |
@@ -157,14 +158,17 @@ notifications again.
 
 Tried on 24 December in containers of Ubuntu 22.04, Debian 12, RHEL 9 (AlmaLinux), Fedora 43, Arch and openSUSE with no more than
 the libraries Althar links: it opens on each with no sound, keyring, portal, desktop fonts or compositor, as root, with no
-locale, and from a home folder with spaces and accents. Where it can't, it says why:
+locale, from a home folder with spaces and accents or a path past 300 letters, beside another person's Althar on the same
+computer, and with a new Althar's folder copied to another computer under another name (one with projects and sign-ins wasn't
+tried, nor a home on NFS). Where it can't, it says why:
 
 | Missing | What happens |
 | --- | --- |
 | glibc 2.34, or a library Althar links | The AppImage says which, and where the last Electron version is (`scripts/package/beforeAppImage.ts`); a deb and an rpm aren't installed |
 | A graphics driver | A box of zenity's, KDialog's or xmessage's, else a notification, and the terminal: `mesa-vulkan-drivers` (`crates/app/src/unopened.rs`) |
 | A display, or one that answers | The terminal; it ends with 1 |
-| A home folder it may write in | A window of its own: "Althar stopped" |
+| Room, or leave to write, where it keeps its data | A box that names the folder and which it is (`crates/app/src/unstarted.rs`), where Electron says "code 1" |
+| FUSE, for a second person of the same computer | The AppImage's runtime says "Failed to extract AppImage", as Electron's does: it unpacks into one folder in `/tmp`, the first person's |
 | Newer software Vulkan than Mesa 24's | OpenGL draws it (vendor patch 185): that Vulkan shows a black window |
 
 `bun run older-linux`, in the package's workflow, opens the AppImage on RHEL 9's and Ubuntu 22.04's, reads what is on the display, and
