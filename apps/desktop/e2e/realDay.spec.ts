@@ -23,6 +23,7 @@ import {
   startTask,
   toConversation,
 } from './driver/flows'
+import { aWeekLater } from './driver/weekOld'
 
 /*
  * A working day on a real repository, in either app: opened from its folder, an idea asked on Home, tasks planned and started,
@@ -34,9 +35,10 @@ import {
  *   REAL_DAY=/path/to/a/repository bun run test:e2e e2e/realDay.spec.ts (ALTHAR_E2E_APP=native for the other)
  *
  * The repository is cloned, so nothing is done to it. REAL_DAY_BUILD names another build of the app, and REAL_DAY_PARTS the
- * parts of the day to go through, of `idea,files,diagram,finder,review,board,automation,again`, all of them where it says none.
+ * parts of the day to go through, of `idea,files,diagram,finder,review,conflict,board,automation,week,again`, all of them where it says none.
  * REAL_DAY_WEB is a `profile/web` kept from another run of the native app, its web engine unpacked already.
  * REAL_DAY_TASKS is how many tasks the board part starts, 30 where it says none.
+ * REAL_DAY_HANDS is a file it says each press in, timed, to be read beside what the display showed.
  * What it times is pressed, typed and scrolled by the display's own pointer and keys (`xdotool`), so both apps hear the same,
  * and neither is charged for how its driver presses.
  */
@@ -46,6 +48,8 @@ const PARTS = process.env.REAL_DAY_PARTS?.split(',')
 const on = (part: string) => PARTS === undefined || PARTS.includes(part)
 const OUT = 'test-results'
 const TASKS = Number(process.env.REAL_DAY_TASKS ?? 30)
+/** Where each press and key is written with when it was made, for what watches the display (Xvfb's `-fbdir`) to time by. */
+const HANDS = process.env.REAL_DAY_HANDS
 const FILES = 50
 const LINES = 100
 const BIG = 'Move every surface to the new tokens'
@@ -194,6 +198,7 @@ test('a working day on a real repository', async () => {
   let app: App = await launch(home, {}, options)
   let page: Win = app.window
   let count = 0
+  let doing = 'open'
   /** Does one thing a person does, until `seen` shows, and says how long it took and what it cost. */
   const step = async (name: string, act: () => Promise<unknown>, seen?: () => Loc) => {
     const runtime = await app.runtimePid()
@@ -202,7 +207,10 @@ test('a working day on a real repository', async () => {
     const began = performance.now()
     let wrong: string | undefined
     try {
+      doing = name
       await act()
+      // Asked of its window, an app draws more than it would for the person: left alone first, where its display is what is timed.
+      if (HANDS !== undefined) await sleep(1500)
       await seen?.().waitFor({ timeout: budget.large })
     } catch (error) {
       wrong = stripVTControlCharacters(String(error)).slice(0, 500)
@@ -235,7 +243,10 @@ test('a working day on a real repository', async () => {
   const view = (name: RegExp) => press(page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name }))
   const beside = (name: string) => page.getByRole('complementary', { name })
   /** The display's own pointer and keys. */
-  const hand = (...does: ReadonlyArray<string>) => void execFileSync('xdotool', does)
+  const hand = (...does: ReadonlyArray<string>) => {
+    execFileSync('xdotool', does)
+    if (HANDS !== undefined) appendFileSync(HANDS, `${JSON.stringify({ name: doing, t: Date.now() })}\n`)
+  }
   const onDisplay = async (x: number, y: number) => {
     const { x: left, y: top } = windowOf(rootOf((await app.runtimePid())!))
     return [String(Math.round(left + x)), String(Math.round(top + y))]
@@ -536,6 +547,69 @@ test('a working day on a real repository', async () => {
         () => press(page.getByRole('button', { name: 'New automation' }).first()),
         () => page.getByPlaceholder('Name it'),
       )
+    }
+
+    // The person asks its lead to merge what conflicts.
+    if (on('conflict')) {
+      await step(
+        'the task that conflicts',
+        () => press(page.getByRole('article').filter({ hasText: BIG }).getByRole('button', { name: BIG, exact: true }).first()),
+        () => page.getByRole('radiogroup', { name: 'Face' }),
+      )
+      const resolve = page.getByRole('button', { name: 'Resolve now' })
+      await step(
+        'ask its lead to merge',
+        () => press(resolve),
+        () => page.getByText(/^Couldn.t settle the conflict/).first(),
+      )
+      await back()
+    }
+
+    // A week on: hundreds of messages, 150 tasks finished, 200,000 changes recorded.
+    if (on('week')) {
+      await app.close()
+      aWeekLater(home)
+      app = await launch(home, {}, options)
+      page = app.window
+      await project().waitFor()
+      await page.setSize(1440, 900)
+      hand('windowfocus', '--sync', windowOf(rootOf((await app.runtimePid())!)).id)
+      await step(
+        'a week on, the project',
+        () => press(project()),
+        () => page.getByRole('heading', { name: 'harbour', level: 1 }),
+      )
+      await backToWork(page)
+      const talk = page.getByRole('region', { name: 'Conversation' })
+      await step('up its long conversation', () => turn(talk, 200, -1))
+      await step('further up', () => turn(talk, 200, -1))
+      await step('down again', () => turn(talk, 400, 1))
+      await press(writing())
+      await step('a sentence under it', () => Promise.resolve(type(SENTENCE)))
+      await writing().fill('')
+      await written('What is left of last week?')
+      await step(
+        'ask under it',
+        () => Promise.resolve(key('Return')),
+        () => page.getByRole('article').filter({ hasText: 'echo: What is left' }).first(),
+      )
+      await showPanes(page, { conversation: false, board: true })
+      await step('scroll its board', () => turn(page.getByRole('region', { name: 'The project’s work' }), 60, 1))
+      await step(
+        'words said days ago',
+        () => {
+          key('ctrl+k')
+          type('History turn 150')
+          return Promise.resolve()
+        },
+        () =>
+          page
+            .getByRole('dialog', { name: 'Search' })
+            .getByRole('option', { name: /History turn 150/ })
+            .first(),
+      )
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
     }
 
     // Quit, and opened again on all of it.
