@@ -9,7 +9,6 @@ use crate::shared::calls::where_of;
 use crate::shared::tasks::waiting::{ReadyTask, issues_word_of, ready_word_of};
 
 /// One thing that waits on the person, as the bar lists it.
-// kit: chrome/WorkNeed once the kit is the model's to name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkNeed {
     pub id: String,

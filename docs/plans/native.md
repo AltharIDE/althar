@@ -477,8 +477,8 @@ among them, and what a package falls back to where none was recorded: it says so
 where that one is more than 50 changes old, and `bun run order`, on Linux,
 brings it up to date.
 
-Memory is a gate; times are reported nightly, as the repository keeps
-durations out of tests.
+Memory is a gate, weekly until the native app ships; times are reported
+beside it, as the repository keeps durations out of tests.
 
 ### C5. Review
 
@@ -491,8 +491,11 @@ findings are fixed before the next wave starts.
 The oracle moves while the port runs: the React kit keeps changing on main.
 A pull request that touches a kit component runs C1 for that component's
 stories on both sides, so a change lands on both kits or is listed as owed;
-the whole of C1 runs nightly, sharded. C0's `--check` runs on every pull
-request, so a word, a token or a call can't change on one side only.
+the whole of C1 runs by hand (`bun run compare`): no workflow runs it yet. C0's
+`--check` runs on a pull request that touches `apps/native`, and on main after
+a merge that changes what the two share (`native-generated.yml`), so a word, a
+token or a call that changed on one side only is named within minutes, and no
+one at work on the Electron app is stopped by it.
 
 ### What done means
 
@@ -599,7 +602,7 @@ A native release then, on a tag or by hand as any release is:
 1. **Is refused before anyone is asked to approve it** unless the last Electron release has every migration of its store
    (`storeKnown.ts`; today it names nine that 0.12.1 lacks, so an Electron 0.13 comes first), the web engine's archives it pins
    are on CEF's CDN with the pinned length and SHA-256 (`webEngine.ts`: they are fetched on first use, and are in no package),
-   and `native.yml` and `native-package.yml` passed on the commit, beside `post-merge`
+   and `native.yml`, `native-package.yml` and `native-web.yml` passed on the commit, whole, beside `post-merge`
    ([what starts them](#what-starts-the-native-suites-before-a-tag)).
 2. **Is built in the jobs Electron's is built in**, in the same `release` environment, with the same secrets and variables and
    no other. A Mac's two builds are signed by the Developer ID in the job's keychain, notarized, stapled and held to Gatekeeper
@@ -615,15 +618,17 @@ A native release then, on a tag or by hand as any release is:
 
 #### What starts the native suites before a tag
 
-`release.yml` wants both on the very commit that is tagged, and no pull request pays for either:
+`release.yml` wants all three on the very commit that is tagged, and no pull request pays for any:
 
-- **`native-package.yml` runs every night on main**, three jobs of up to an hour or so: tag the commit the night passed on, and
-  its packages are tried already.
+- **`native-package.yml` runs every week on main**, three jobs of up to an hour or so, and so does `native-web.yml`, so that what
+  breaks them is heard of. For the commit to be tagged, both run by hand (`gh workflow run <workflow> --ref main`).
 - **`native.yml`'s specs run by hand** (`gh workflow run native.yml --ref main`, or the release branch for a patch): dozens of
   jobs over some hours, most of them on Macs, which every night until there is a release to make would spend for nothing. Once
-  `firstNative` names a version, they belong in the night too: add the same `schedule` there, and `schedule` beside
-  `workflow_dispatch` in the `if` of its jobs that want one.
-- **A patch on a release branch** has no night of its own: both are run by hand on the branch, once its fix has landed.
+  `firstNative` names a version, all of them belong in the night: a daily `schedule` in each, and `schedule` beside
+  `workflow_dispatch` in the `if` of `native.yml`'s jobs that want one.
+- **A run in part counts for nothing.** Each can be run for a few specs, an older build, the move or a hang alone, and pass; `release.yml`
+  asks for the job that only a whole run has (`The native suites, whole`, `The native packages, whole`, `The web content, whole`).
+- **A patch on a release branch** has no schedule of its own: all three are run by hand on the branch, once its fix has landed.
 
 What only the owner can settle, none of it needing a new secret:
 
@@ -668,7 +673,7 @@ Found while porting, and a change to the product apart from the port: each is pr
   three through its voice processing unit (`kAudioUnitSubType_VoiceProcessingIO`), which `cpal` doesn't open; on Windows a stream
   said to be for communications (`AudioCategory_Communications`) gets what the driver has, often nothing on a desktop computer;
   Linux has only what PipeWire is set up with. The same everywhere is WebRTC's own module (`webrtc-audio-processing`, C++, built
-  with each app), given what the speakers play too, for the echo.
+  with each app, or `sonora`, in Rust), given what the speakers play too, for the echo.
   **Measured on 24 December:** only the echo matters. 666 English words read by 31 people (LibriSpeech), mixed with a made-up
   fan and with other voices as a loudspeaker in a room gives them back, through Althar's model (Parakeet v3, int8). Words
   wrong, of a hundred, by what the microphone gives, by Chromium's `getUserMedia` as Electron's recorder asks for it (headless
@@ -686,8 +691,11 @@ Found while porting, and a change to the product apart from the port: each is pr
   either canceller; of a fan alone, none on any path. A few words' difference is chance: each was run once. `sonora` is
   BSD-3-Clause, adds 0.64 MB and takes about 1% of a core; its noise suppression and gain made it hear worse beside a
   loudspeaker. A canceller takes out only what it is told is played. Natively that is the pages of the web helper alone (the
-  browser, audio and video outputs), which can be muted while the person dictates, at no weight; another app's sound would
-  need the system's own output recorded. Whether Electron's cancels another app's sound isn't checked.
+  browser, audio and video outputs), so these make no sound while the person dictates (`Web::hush`), at no weight, and
+  sound again as it ends, however it does. Another app's sound is still heard: taking it out would need the system's own
+  output recorded, and a canceller. Whether Electron's takes another app's sound out isn't checked.
+- **A wrong word's corrections in a right-click menu**, which neither app has: the line alone is drawn. gpui-base's inputs
+  have the hooks (`SpellChecker::guesses` and `learn`, `CorrectSpelling`, `LearnSpelling`, `context_menu_misspelling`).
 - **Thai, Lao, Khmer and Burmese break only at spaces, natively.** They put no space between words, and Chromium finds
   where one ends in ICU's data; the native app has none, so a long run of Thai goes to the next line whole, and between
   letters where it is wider than a line. `icu_segmenter` could find them: its models for the four are 0.3 MB in the

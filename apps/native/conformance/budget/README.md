@@ -40,6 +40,9 @@ bun run budget --compare
 # What a press and a frame cost in the native app where a person is at work: the model picker over Settings, idle and
 # loaded, Home, a long thread, a board, and a busy board beside its conversation. Beside a build from before a change, not held to a limit
 bun conformance/budget/presses.ts [--only picker,pointer,home,thread,board,busy] [--app /path/to/althar-native]
+
+# How both feel to use, side by side (How it feels, below); the native app is its release build with test hooks
+bun run budget:feel [--app native,electron] [--only typing,flick,opening,finder,dragging,resizing,streaming]
 ```
 
 Results go to `out/budget/<scenario>/<app>.json`, with the seeded profiles in `out/budget/seeds/`. Run one app
@@ -138,6 +141,22 @@ views are never drawn for it, and it shows 30 frames a second at most, 9 where t
 limit of its own like it, as its light drifts for as long as its window is the active one, and an idea
 turns there every 24 s, at the display's own rate: 36 a second. A window put away shows none. The processor's time takes in the drawing itself on a runner with no graphics card, so its limit with
 work running is wide there. Written to `out/budget/frames.json`.
+
+## How it feels
+
+`bun run budget:feel` (`feel.ts`) times both apps as a person feels them, on one profile as full as a person's after months
+(`full` in `scenarios.ts`: 2,000 tasks and chats, 60 plans up next, conversations of some 280 items, a change of 40
+files): typing under a long conversation, a wheel's flick through it, opening a task never opened and going between two,
+the finder, a card dragged along its lane, a diff scrolled, the window sized over it, and an answer coming in to a
+coordinator. Both are timed alike and from outside, by `seen.c`: real keys and a real pointer in, through the display, and
+the pixels that change on it, looked at every 3 ms. So a time is good to some 3 ms. It takes the display, so it brings its own (Xvfb):
+Linux alone. `--app native` times one of them beside what `out/budget/feel.json` has of the other, `--only finder,typing`
+some of it, and `--shots` saves what each row was taken on.
+
+With no graphics card, as there, each app draws with the processor, Electron only what changed and the native app the
+whole window through Mesa's software Vulkan, 13 to 17 ms of all four cores at 1440 by 900. So beside each of the native
+app's rows is its own work a frame, what its thread spends to ask, lay out and paint: all that is left of it where a
+card draws, and what to compare before and after a change. Nothing is held to a limit yet.
 
 ## Launch
 

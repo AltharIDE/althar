@@ -20,7 +20,6 @@ use crate::shared::tasks::{Standing, TaskStatus, task_status_of};
 use crate::shared::words::{ago, clock};
 
 /// The glyph a line of what the loop did opens with.
-// kit: foundations/IconName once the kit is the model's to name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineIcon {
     Lock,
@@ -48,7 +47,6 @@ impl LineIcon {
 }
 
 /// Something the loop did, as a line of the home: what, why or what came of it, whose and when.
-// kit: screens/Home's HomeEvent once ported.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub id: String,
@@ -150,7 +148,6 @@ pub fn line_of(
 }
 
 /// A task in progress, as the home lists it under its project.
-// kit: screens/Home's HomeRun once ported.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Run {
     pub id: String,
@@ -213,7 +210,6 @@ pub fn queued_words_of(n: f64, ids: &[&str], working: &[HomeWork]) -> String {
 }
 
 /// A project's row beside the home.
-// kit: screens/Home's WorkspaceProject once ported.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectRow {
     pub id: String,

@@ -11,7 +11,7 @@ use althar_web::protocol::{Button, FromHelper, KeyKind, MouseKind, PageId, Purpo
 use althar_web::tunnels;
 use cef::*;
 
-use crate::cef_page::{self, Shared, View};
+use crate::cef_page::{self, SILENT, Shared, View};
 use crate::dragging;
 use crate::say;
 
@@ -444,6 +444,7 @@ fn page_in(message: &ToHelper) -> Option<PageId> {
         ToHelper::Open { .. }
         | ToHelper::Respond { .. }
         | ToHelper::Rest { .. }
+        | ToHelper::Silent { .. }
         | ToHelper::Quit => None,
         ToHelper::Resize { page, .. }
         | ToHelper::Navigate { page, .. }
@@ -502,7 +503,10 @@ fn handle(message: ToHelper) {
                 return;
             }
             let frames = match Frames::open(Path::new(&frames)) {
-                Ok(frames) => frames,
+                Ok(frames) => Some(frames),
+                // Its place in the window outgrew them while the engine started, and the window took them away: the larger
+                // ones come with the size it is told next.
+                Err(why) if why.kind() == std::io::ErrorKind::NotFound => None,
                 Err(why) => {
                     say(&FromHelper::Crashed {
                         page,
@@ -520,7 +524,7 @@ fn handle(message: ToHelper) {
                     width,
                     height,
                     scale,
-                    frames: Some(frames),
+                    frames,
                     slot: 0,
                     last: None,
                     popup: None,
@@ -792,6 +796,20 @@ fn handle(message: ToHelper) {
                 host.set_audio_muted(1);
             }
         }),
+        ToHelper::Silent { silent } => {
+            SILENT.store(silent, Ordering::SeqCst);
+            let open: Vec<(Browser, Arc<Shared>)> = PAGES.with(|pages| {
+                let pages = pages.borrow();
+                (pages.values())
+                    .map(|page| (page.browser.clone(), page.shared.clone()))
+                    .collect()
+            });
+            for (browser, shared) in open {
+                if let Some(host) = browser.host() {
+                    host.set_audio_muted(i32::from(shared.quiet()));
+                }
+            }
+        }
         ToHelper::Devtools { page, message } => host(page, |host| {
             host.send_dev_tools_message(Some(message.as_bytes()));
         }),

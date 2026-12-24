@@ -38,7 +38,7 @@ Versions in the spike's lock: gpui 0.3.0 (git 531fd5d), gpui_platform 0.3.0, gpu
   look is shadcn's, though. The theme is a fixed struct of 137 colours plus radii and fonts, and per-instance
   `Styled` only reaches the outer box. Matching Althar's design exactly means our own kit on **gpui-base** (unstyled
   behaviour, a11y, motion, text engine), borrowing gpui-component's heavy widgets or forking their render code.
-- **Licences**: nothing is GPL, AGPL or LGPL-only. The MPL-2.0 crates are `dwrote` (in the lock, but in practice
+- **Licences**: nothing is GPL, AGPL or LGPL-only. The MPL-2.0 crates are `spellbook` (in the Linux app, unmodified, its source on crates.io), `dwrote` (in the lock, but in practice
   never compiled), `option-ext` (only inside a proc-macro) and `cbindgen` (a build tool). The crates offered under GPL or LGPL are also offered
   under MIT or Apache: `self_cell` (Apache-2.0 OR GPL-2.0) and `r-efi` (MIT/Apache OR LGPL).
 
@@ -412,7 +412,7 @@ DirectComposition to be confirmed; nothing yet on Linux. What the patch had to d
    Althar's own window is in front and shows when it isn't (`placeIsland`, after `FOCUS_SETTLE`, 120 ms); the menu bar's
    sheet is kept hidden three minutes between clicks so it opens again at once (`SHEET_KEPT`). Windows: `ShowWindow`
    `SW_HIDE` / `SW_SHOWNOACTIVATE`; X11: unmap and map. This is the "GPUI can't hide an open window" limit that
-   `crates/window/PORTING.md` works round with `views::Frame`; the edge has no such way round.
+   `ARCHITECTURE.md` works round with `views::Frame`; the edge has no such way round.
 5. **Over the menu bar:** the island's frame starts at the notch's top (y 0, in the menu bar). A borderless window isn't
    constrained, so this should need nothing; if AppKit moves it under the menu bar, `GPUIPanel` overrides
    `constrainFrameRect:toScreen:` to return the frame as it is for a `PopUp` (Electron's `enableLargerThanScreen`).
@@ -581,7 +581,7 @@ lines.
 - **Spell checking**: `gpui-base/src/input/base/spelling.rs` is only a **`SpellChecker` trait**
   (`misspelled_words`, `guesses`, `learn`). It underlines misspelled words, and a context menu offers corrections and
   "learn". **It comes with no dictionary and no platform checker**; the only implementation is a test's word list
-  (`spelling.rs:196`). Options:
+  (`spelling.rs:196`). Ours are the system's (`crates/shell/src/spelling`), of these:
   - macOS `NSSpellChecker` through objc2-app-kit, which is already a dependency.
   - Windows `ISpellChecker` through the `windows` crate.
   - Linux `spellbook` (MPL-2.0, pure Rust, reads Hunspell dictionaries) or Hunspell itself (C, tri-licensed

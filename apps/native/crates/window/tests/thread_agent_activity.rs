@@ -3,7 +3,7 @@
 //! reported back; its context compacted, a line that opens to the summary it kept; and the person stopping its turn. Where
 //! an agent says none of these, its calls are the calls they were.
 //!
-//! The test renders `ThreadBlocks`; what is ported is what its blocks hold, and what only a view can check is listed: that
+//! The test renders `ThreadBlocks`; what is here is what its blocks hold, and what only a view can check is listed: that
 //! the web call shows its host and path apart and a link out (`shows a search and a page read…`, `opens a page read to
 //! where it is…`), the MCP row's server name and its `DEV-25` as a link, the sub-agents list and its `Explore · 1 call`
 //! row opening to the report's markdown, that a refused sub-agent has no row of its own (its `Sub-agents` list is

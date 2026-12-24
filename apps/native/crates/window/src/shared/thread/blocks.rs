@@ -42,7 +42,6 @@ use crate::shared::items::model::{Sendings, is_sending};
 use crate::shared::words::{took, took_between};
 
 /// Where a message the person sent stands with the agent.
-// kit: foundations/Delivery once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Delivery {
     /// Read, or the agent was free when it arrived.

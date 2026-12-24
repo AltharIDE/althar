@@ -1,6 +1,5 @@
 //! Where a plan can run, and what keeps it from running where it is set to: the rules of the contract's
 //! `workers/workerPlacement.ts` that Runs on (`runs_on`) reads. The runtime checks the same rules as it starts a task.
-//! A stand-in here until the contract's rules are ported to `althar_contract`; only what Runs on reads is ported.
 
 use althar_contract::{
     PlanStep, PlanStepKey, ProjectWorker, RepositoryAccess, WorkerCapacityPlatform,

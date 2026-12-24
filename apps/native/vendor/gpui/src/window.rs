@@ -1805,7 +1805,7 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
     pub(crate) last_input_modality: InputModality,
-    /// Whether a key was pressed since the last press of a pointer.
+    /// Whether a key was pressed since the last press of a pointer, or nothing was pressed yet.
     pub(crate) keyed_since_press: bool,
     /// Whether the person moves by Tab: lists draw the rows of their overdraw for it to reach ([`Window::focus_next`]).
     tabbing: bool,
@@ -3276,7 +3276,8 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
-            keyed_since_press: false,
+            // Nothing was pressed yet: what takes the focus by itself as it opens shows it, as in a page just opened.
+            keyed_since_press: true,
             tabbing: false,
             measured_rows: false,
             tabs_waiting: SmallVec::new(),
@@ -4800,14 +4801,23 @@ impl Window {
         style: &UnderlineStyle,
     ) -> Bounds<ScaledPixels> {
         let scale_factor = self.scale_factor();
+        let mut origin =
+            origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor)));
         let thickness = self.snap_stroke(style.thickness);
-        let height = if style.wavy {
+        let height = if style.is_spelling_mark() {
+            // The wave's middle is where Chromium was seen to put it at each scale, in a box
+            // that has all of the wave, its edges' softness too.
+            let stroke = style.thickness.0 * scale_factor;
+            let height = stroke * 4. + 2.;
+            origin.y.0 += (stroke * 1.5).ceil() + 1.5 - height / 2.;
+            ScaledPixels(height)
+        } else if style.wavy {
             ScaledPixels(thickness.0 * 3.)
         } else {
             thickness
         };
         Bounds {
-            origin: origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor))),
+            origin,
             size: size(self.snap_stroke(width), height),
         }
     }
@@ -4897,16 +4907,21 @@ impl Window {
     }
 
     fn underline(&self, origin: Point<Pixels>, width: Pixels, style: &UnderlineStyle) -> Underline {
+        let mark = style.is_spelling_mark();
         Underline {
             order: 0,
-            pad: 0,
+            mark: mark.into(),
             bounds: self.underline_bounds(origin, width, style),
             content_mask: self.snapped_content_mask(),
             color: style
                 .color
                 .unwrap_or_default()
                 .opacity(self.painted_opacity),
-            thickness: self.snap_stroke(style.thickness),
+            // A mark's is its scale, which its wave is as long by.
+            thickness: match mark {
+                true => ScaledPixels(style.thickness.0 * self.scale_factor()),
+                false => self.snap_stroke(style.thickness),
+            },
             wavy: style.wavy.into(),
             rounding: Rounding::default(),
         }
@@ -5087,7 +5102,8 @@ impl Window {
         self.asked_focus(crate::kept::Asked::Keyboard)
     }
 
-    /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since the last press.
+    /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since the last press,
+    /// or nothing was pressed in the window yet.
     /// Unlike [`Window::last_input_was_keyboard`], moving the mouse keeps it.
     pub fn focus_is_visible(&self) -> bool {
         self.asked_focus(crate::kept::Asked::Visible)
@@ -7503,7 +7519,7 @@ impl Window {
 
         self.next_frame.scene.insert_primitive(Underline {
             order: 0,
-            pad: 0,
+            mark: 0,
             bounds,
             content_mask: self.snapped_content_mask(),
             thickness,
@@ -8938,6 +8954,14 @@ impl Window {
             }
             RecognizedTouchGesture::Tap { down, up } => {
                 self.mouse_position = up.position;
+                // The pointer comes first, as a browser has a tap: what shows as it does can be tapped.
+                let comes = MouseMoveEvent {
+                    position: down.position,
+                    pressed_button: None,
+                    modifiers: down.modifiers,
+                };
+                cx.propagate_event = true;
+                self.dispatch_mouse_event(&comes, cx);
                 cx.propagate_event = true;
                 self.dispatch_mouse_event(&down, cx);
                 cx.propagate_event = true;
@@ -9017,6 +9041,10 @@ impl Window {
     }
 
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
+        // A press goes to what is there now, as a key does: one that comes with the pointer finds what its coming showed.
+        if event.is::<crate::MouseDownEvent>() && self.invalidator.is_dirty() {
+            self.draw(cx).clear(cx);
+        }
         self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -13432,6 +13460,68 @@ mod tests {
         );
     }
 
+    /// A button there only while the pointer is over the row it is in, and how often it was pressed.
+    struct Shows {
+        over: bool,
+        pressed: Rc<Cell<usize>>,
+    }
+
+    impl Render for Shows {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let pressed = self.pressed.clone();
+            div()
+                .id("row")
+                .size(px(100.))
+                .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                    this.over = *over;
+                    cx.notify();
+                }))
+                .children(self.over.then(|| {
+                    div()
+                        .id("shown")
+                        .size(px(50.))
+                        .on_click(move |_, _, _| pressed.set(pressed.get() + 1))
+                }))
+        }
+    }
+
+    #[gpui::test]
+    fn a_press_that_comes_with_the_pointer_finds_what_its_coming_shows(cx: &mut TestAppContext) {
+        let pressed = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view(|_, _| Shows {
+            over: false,
+            pressed: pressed.clone(),
+        });
+        let (position, modifiers) = (crate::point(px(10.), px(10.)), crate::Modifiers::default());
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            // All before a frame is drawn.
+            for event in [
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers,
+                }),
+                PlatformInput::MouseDown(crate::MouseDownEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                }),
+            ] {
+                window.dispatch_event(event, cx);
+            }
+        });
+        assert_eq!(pressed.get(), 1);
+    }
+
     /// A part of each kind that takes the focus, and the keys each heard.
     struct Kinds {
         heard: Rc<RefCell<Vec<(&'static str, String)>>>,
@@ -14544,6 +14634,33 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_spelling_marks_wave_is_where_chromium_puts_it(cx: &mut TestAppContext) {
+        test_paint_at_scales(cx, |window| {
+            let scale = window.scale_factor();
+            // How far under the baseline the wave's middle is, in device pixels, as
+            // Chromium's was seen at each scale.
+            let below = match scale {
+                1.0 | 1.25 => 3.5,
+                1.5 | 2.0 => 4.5,
+                3.0 => 6.5,
+                scale => panic!("unexpected scale {scale}"),
+            };
+            let style = UnderlineStyle::spelling_mark(hsla(0., 1., 0.5, 1.));
+            let marks = paint_test_underlines(window, |window| {
+                window.paint_underline(point(px(8.), px(24.)), px(40.), &style);
+            });
+            assert_eq!(marks.len(), 1);
+            let mark = marks[0];
+            assert_eq!(mark.mark, 1);
+            assert_eq!(mark.thickness, ScaledPixels(scale));
+            assert_eq!(mark.bounds.center().y, ScaledPixels(24. * scale + below));
+            // All of the wave is in its box: its height either way, half its stroke and an
+            // edge's softness.
+            assert!(mark.bounds.size.height.0 / 2. >= scale * (1.35 + 0.5) + 0.5);
+        });
+    }
+
+    #[gpui::test]
     fn test_underline_exclusions_preserve_helvetica_warning_edge(cx: &mut TestAppContext) {
         test_paint_at_scales(cx, |window| {
             if window.scale_factor() != 2.0 {
@@ -15189,7 +15306,7 @@ mod tests {
         assert_eq!(actual.thickness, expected.thickness);
         assert_eq!(actual.wavy, expected.wavy);
         assert_eq!(actual.color, expected.color);
-        assert_eq!(actual.pad, expected.pad);
+        assert_eq!(actual.mark, expected.mark);
     }
 
     fn underline_device_columns(underlines: &[Underline]) -> Vec<i32> {

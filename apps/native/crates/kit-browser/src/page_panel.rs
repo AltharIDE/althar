@@ -582,7 +582,7 @@ impl RenderOnce for PagePanel {
                 div()
                     .size_full()
                     .when(rests, |input| input.opacity(0.))
-                    .child(LineInput::new(&input)),
+                    .child(LineInput::new(&input).spell_check(false)),
             )
             .when(rests, |field| {
                 let words = El::new()

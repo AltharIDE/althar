@@ -415,6 +415,7 @@ impl RenderOnce for AddServerDialog {
             field_for(
                 "name",
                 Field::new((id.clone(), "name"))
+                    .spell_check(false)
                     .aria_label(t.name)
                     .default_value(now.name.clone())
                     .placeholder(t.name_placeholder)
@@ -478,6 +479,7 @@ impl RenderOnce for AddServerDialog {
             field_for(
                 "runs",
                 Field::new((id.clone(), key))
+                    .spell_check(false)
                     .aria_label(label)
                     .placeholder(placeholder)
                     .default_value(value)
@@ -536,6 +538,7 @@ impl RenderOnce for AddServerDialog {
                         id.clone(),
                         SharedString::from(format!("pair-name-{pair_id}")),
                     ))
+                    .spell_check(false)
                     .aria_label(t.pair_name_of(at as f64))
                     .placeholder(if address {
                         t.header_name_placeholder
@@ -564,6 +567,7 @@ impl RenderOnce for AddServerDialog {
                     id.clone(),
                     SharedString::from(format!("pair-value-{pair_id}")),
                 ))
+                .spell_check(false)
                 .aria_label(t.pair_value_of(at as f64))
                 .placeholder(if address {
                     t.header_value_placeholder

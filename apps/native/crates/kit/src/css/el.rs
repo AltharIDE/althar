@@ -320,6 +320,24 @@ impl El {
         self
     }
 
+    /// `aria-live="polite"`: what changes in it is read out as it does. It stands from the start, whatever it holds, as
+    /// what comes with its region is no change.
+    pub fn live(self, id: impl Into<ElementId>) -> El {
+        self.attr("aria-live", "polite")
+            .on(gpui_kit::div().id(id))
+            .finish(|region| {
+                use crate::{aria::AriaExt as _, observe::Observe as _};
+                let live = Some(gpui_kit::accesskit::Live::Polite);
+                (region
+                    .aria(crate::aria::Aria {
+                        live,
+                        ..Default::default()
+                    })
+                    .observe())
+                .into_any_element()
+            })
+    }
+
     /// Draws it, dressed, in what `around` makes of it: what measures where it stands, or glides it there. It takes the
     /// element's place in its line or its grid, so it is laid out as the element is. For one that is a box, not words
     /// in a line.
@@ -8460,6 +8478,43 @@ mod tests {
         assert_eq!(bounds_of(cx, Role::Heading).top(), rest - px(60.));
     }
 
+    /// What a box inside a scrolling one shows past its own edges is scrolled to, as CSS's scrollable overflow has it;
+    /// what that box clips isn't. NewProject's side, whose column is wider than it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_overflows_a_box_inside_is_scrolled_to() {
+        for (inner, moves) in [("visible", 200.), ("hidden", 0.)] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let held = El::new()
+                    .style("width", "100px")
+                    .style("overflow", inner)
+                    .child(seen("wide", Role::Heading, "10px").style("width", "300px"));
+                let side = El::new()
+                    .style("width", "100px")
+                    .style("height", "100px")
+                    .style("overflow", "auto")
+                    .child(held);
+                El::new().child(side).into_any_element()
+            });
+            let rest = bounds_of(cx, Role::Heading).left();
+            cx.simulate_event(gpui_kit::ScrollEvent {
+                position: inside(10., 5.),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(-500.), px(0.))),
+                modifiers: Modifiers::none(),
+                touch_phase: gpui_kit::TouchPhase::Moved,
+                source: gpui_kit::ScrollSource::Pointer,
+            });
+            frame(cx);
+            frame(cx);
+            assert_eq!(
+                bounds_of(cx, Role::Heading).left(),
+                rest - px(moves),
+                "{inner}"
+            );
+        }
+    }
+
     /// An item that nothing stretches and that is wider at its narrowest than its track (the side panel in a narrow
     /// thread) is as tall as what it holds is at its own width, not at the track's.
     #[cfg(feature = "test-support")]
@@ -8743,7 +8798,7 @@ mod tests {
     /// The engine follows the focus into what it didn't make. A part that stands for a control a foreign element
     /// draws (`tag("input")`) has `:focus` and `:focus-visible` while that element has the focus, so Question's
     /// `.option:has(.input:focus-visible)` rings its option; a foreign element itself is asked them from around it,
-    /// as TaskLaunch's `.pickable:has(:focus-visible)` asks, and shows the focus the keyboard gave; and
+    /// as TaskLaunch's `.pickable:has(:focus-visible)` asks, and shows the focus the keyboard gave, or any before a press; and
     /// `:focus-within` holds of a part that doesn't say it, as WindowButtons' lights take their colours.
     #[cfg(feature = "test-support")]
     #[test]
@@ -8824,7 +8879,11 @@ mod tests {
         // A control that takes text shows its focus however it came.
         focus(0, cx);
         assert_eq!(drawn(cx), (rest + 1, unlit));
-        // Another shows the focus the keyboard gave it.
+        // Another shows it while nothing was pressed yet, as in a page just opened, and once a pointer was, the focus the
+        // keyboard gave it.
+        focus(1, cx);
+        assert_eq!(drawn(cx), (rest + 1, unlit));
+        crate::primitives::harness::click(gpui_kit::point(px(300.), px(300.)), cx);
         focus(1, cx);
         assert_eq!(drawn(cx), (rest, unlit));
         crate::primitives::harness::keys("a", cx);

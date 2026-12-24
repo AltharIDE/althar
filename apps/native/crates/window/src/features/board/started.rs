@@ -15,7 +15,6 @@ use crate::shared::tasks::is_folded;
 use crate::shared::tasks::standing::{facts_of, standing_of};
 
 /// The colour a task's chip stands in: where it stands, or settled as merged or abandoned.
-// kit: thread/StartedTone once the kit is the model's to name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartedTone {
     Status(TaskStatus),

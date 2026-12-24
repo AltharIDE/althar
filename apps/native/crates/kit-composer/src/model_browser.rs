@@ -332,6 +332,7 @@ impl RenderOnce for ModelBrowser {
                     muted_foreground: colour(theme.t_3),
                     caret: colour(theme.t_1),
                     selection: colour(theme.selection),
+                    diagnostics: althar_kit::spelling::marks(),
                     ..InputEditorStyle::default()
                 })
             });
@@ -684,8 +685,8 @@ impl RenderOnce for ModelBrowser {
             .child(
                 El::new()
                     .tag("span")
-                    .attr("aria-live", "polite")
-                    .style("display", "contents")
+                    .live((id.clone(), "found"))
+                    .style("position", "absolute")
                     .when_some(said, |span, said| span.element(said)),
             )
             .child(list)

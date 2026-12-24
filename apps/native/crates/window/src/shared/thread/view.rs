@@ -96,7 +96,7 @@ use crate::shared::items::images::Previews;
 use crate::shared::items::model::is_sending;
 use crate::shared::models::catalog::ModelInfo;
 use crate::shared::models::model_names::ModelNames;
-use crate::shared::tasks::running::address_of;
+use crate::shared::tasks::run_address::address_of;
 use crate::shared::words::clock;
 use crate::shared::words::product_brand;
 use crate::styles;
@@ -175,6 +175,25 @@ pub struct Answering {
     pub sent: Option<QuestionAnswer>,
     pub answering: bool,
     pub error: Option<String>,
+}
+
+impl Answering {
+    pub fn on_its_way(picked: QuestionAnswer) -> Answering {
+        Answering {
+            sent: Some(picked),
+            answering: true,
+            error: None,
+        }
+    }
+
+    /// It went, and stays as it was said; or it didn't, and why.
+    pub fn came(&mut self, failed: Option<String>) {
+        self.answering = false;
+        if failed.is_some() {
+            self.sent = None;
+        }
+        self.error = failed;
+    }
 }
 
 /// What became of trusting a bot from where it spoke.
@@ -1115,7 +1134,13 @@ impl Draws {
     }
 
     /// What the project's allow rules let through, one quiet line which opens to each.
-    pub fn rule_receipt(&self, id: &str, parts: &[Part]) -> Option<Held> {
+    pub fn rule_receipt(
+        &self,
+        id: &str,
+        parts: &[Part],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Held> {
         let items: Vec<AllowedItem> = parts
             .iter()
             .filter_map(Part::as_tool)
@@ -1136,16 +1161,17 @@ impl Draws {
                 })
             })
             .collect();
+        let says = &words().app.conversation.rule_receipt;
         (!items.is_empty()).then(|| {
-            Held::any(Allowed::new(
-                id_of("allowed", id),
-                AllowedProps {
-                    items,
-                    project: self.project.clone().into(),
-                    open: None,
-                    default_open: false,
-                },
-            ))
+            let (count, who) = (says.count(items.len() as f64), says.who(&self.project));
+            let props = AllowedProps {
+                items,
+                project: self.project.clone().into(),
+                open: None,
+                default_open: false,
+            };
+            let line = Allowed::new(id_of("allowed", id), props).says(count, who);
+            Held::part(line, window, cx)
         })
     }
 
@@ -1393,7 +1419,7 @@ impl Draws {
                 cx,
             ));
         }
-        held.extend(self.rule_receipt(&block.id, &block.parts));
+        held.extend(self.rule_receipt(&block.id, &block.parts, window, cx));
         for (at, part) in block.said.iter().enumerate() {
             let ends = last && !block.live && at + 1 == block.said.len();
             match part {

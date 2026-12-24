@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { contentOf, inReadingOrder, type Line, resolve, saidOf, type Tree } from '../../e2e/driver/nativeTree'
+import { endedBy, panicsIn } from '../../e2e/driver/broke'
+import { contentOf, inReadingOrder, isNot, type Line, resolve, saidOf, type Tree, UNSAID_NOW } from '../../e2e/driver/nativeTree'
 
 /*
  * What the specs' driver reads of the native window: its text comes line by line as it was painted, a sentence's own words
@@ -219,5 +220,81 @@ describe('what a part that scrolls holds', () => {
     }
     const tree: Tree = { width: 800, height: 600, scale: 1, appearance: 'light', reducedMotion: false, elements: [element], texts }
     expect(contentOf(tree, { element })).toBe('npm run dev line 1 line 2 line 3')
+  })
+})
+
+describe('what an assertion with `not` takes as shown', () => {
+  it('is that the one part reads otherwise', () => {
+    expect(isNot('false', 'true')).toBe(true)
+    expect(isNot('true', 'true')).toBe(false)
+    expect(isNot('Say more', /more$/)).toBe(false)
+    expect(isNot('absent', 'visible')).toBe(true)
+  })
+
+  it('is nothing of a part that isn’t there, of several, or of one that doesn’t say', () => {
+    for (const says of ['(0 parts)', '(2 parts)', '3 parts', UNSAID_NOW]) expect(isNot(says, 'visible'), says).toBe(false)
+  })
+})
+
+describe('a heading of a level', () => {
+  const heading = (label: string, level?: number) => ({
+    path: [label],
+    role: 'heading',
+    label,
+    value: null,
+    description: null,
+    placeholder: null,
+    bounds: { x: 0, y: 0, width: 100, height: 20 },
+    visible: true,
+    ...(level === undefined ? {} : { level }),
+  })
+
+  it('is one that says it, not one that says none', () => {
+    const tree: Tree = {
+      width: 400,
+      height: 300,
+      scale: 1,
+      appearance: 'light',
+      reducedMotion: false,
+      texts: [],
+      elements: [heading('Computers', 1), heading('Mina’s Mac', 2), heading('Unsaid')],
+    }
+    const names = (level?: number) =>
+      resolve(tree, [{ by: 'role', role: 'heading', options: level === undefined ? {} : { level } }]).map((found) =>
+        'element' in found ? found.element.label : '',
+      )
+    expect(names(1)).toEqual(['Computers'])
+    expect(names(2)).toEqual(['Mina’s Mac'])
+    expect(names()).toHaveLength(3)
+  })
+})
+
+describe('that the native app broke', () => {
+  it('is each panic it wrote down, with why', () => {
+    const written = [
+      'level=info message="Althar started"',
+      "thread 'main' (7366) panicked at crates/kit/src/a.rs:4:2:",
+      'index out of bounds',
+      'note: run with `RUST_BACKTRACE=1`',
+      "thread '<unnamed>' panicked at crates/store/src/b.rs:1:1:",
+      'the store went away',
+    ].join('\n')
+    expect(panicsIn(written)).toEqual([
+      "thread 'main' (7366) panicked at crates/kit/src/a.rs:4:2:\nindex out of bounds",
+      "thread '<unnamed>' panicked at crates/store/src/b.rs:1:1:\nthe store went away",
+    ])
+    expect(panicsIn('level=info message="Althar started"')).toEqual([])
+  })
+
+  it('is that a fault ended it, and no quit or signal it was sent', () => {
+    expect(endedBy({ exitCode: null, signalCode: 'SIGSEGV' })).toEqual(['It ended by SIGSEGV'])
+    expect(endedBy({ exitCode: 101, signalCode: null })).toEqual(['It ended with 101'])
+    expect(endedBy({ exitCode: 0xc0000005, signalCode: null })).toHaveLength(1)
+    for (const quit of [
+      { exitCode: 0, signalCode: null },
+      { exitCode: null, signalCode: 'SIGTERM' },
+      { exitCode: null, signalCode: null },
+    ])
+      expect(endedBy(quit)).toEqual([])
   })
 })

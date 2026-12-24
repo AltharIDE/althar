@@ -4,9 +4,7 @@
 //! script by its file's name and function: never what the page shows, or anything a person wrote. They go a few at a
 //! time, every few seconds at most, and stay in the logs on this computer.
 //!
-//! Not ported: what only served Chromium: `PerformanceObserver` (`observeHere`, and its choice of long animation frames
-//! over long tasks), and finding a DOM element's test id (`targetOf`): an entry here says what a press was on itself
-//! (`Entry::target`), and the window's frame timings feed [`Frames::took`].
+//! An entry says what a press was on itself (`Entry::target`), and the window's frame timings feed [`Frames::took`].
 
 use std::collections::HashMap;
 

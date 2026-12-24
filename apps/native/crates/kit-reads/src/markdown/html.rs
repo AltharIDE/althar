@@ -8,6 +8,8 @@ use html5ever::{
 };
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 
+use super::draw::DEEPEST;
+
 /// A piece of what the HTML draws.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
@@ -128,14 +130,33 @@ pub fn read(html: &str, dark: bool) -> Vec<Piece> {
     let roots = dom.document.children.borrow();
     roots
         .iter()
-        .flat_map(|root| pieces(root, "", dark, false))
+        .flat_map(|root| pieces(root, "", dark, false, DEEPEST))
         .collect()
 }
 
-fn pieces(node: &Handle, parent: &str, dark: bool, pre: bool) -> Vec<Piece> {
+/// The pieces in `node`, `left` levels of them; what stands deeper is its words alone.
+fn pieces(node: &Handle, parent: &str, dark: bool, pre: bool, left: usize) -> Vec<Piece> {
+    if left == 0 {
+        return vec![Piece::Text(text_in(node))];
+    }
     (node.children.borrow().iter())
-        .flat_map(|child| piece(child, parent, dark, pre))
+        .flat_map(|child| piece(child, parent, dark, pre, left))
         .collect()
+}
+
+/// The words in `node`, however deep, but those of what is dropped.
+fn text_in(node: &Handle) -> String {
+    let mut words = String::new();
+    let mut rest = vec![node.clone()];
+    while let Some(node) = rest.pop() {
+        if let NodeData::Text { contents } = &node.data {
+            words.push_str(&contents.borrow());
+        }
+        if !name_of(&node).is_some_and(|tag| DROPPED.contains(&tag)) {
+            rest.extend(node.children.borrow().iter().rev().cloned());
+        }
+    }
+    collapsed(&words)
 }
 
 fn attr(node: &Handle, name: &str) -> Option<String> {
@@ -154,7 +175,7 @@ fn name_of(node: &Handle) -> Option<&str> {
     }
 }
 
-fn piece(node: &Handle, parent: &str, dark: bool, pre: bool) -> Vec<Piece> {
+fn piece(node: &Handle, parent: &str, dark: bool, pre: bool, left: usize) -> Vec<Piece> {
     if let NodeData::Text { contents } = &node.data {
         let text = contents.borrow().to_string();
         return match text {
@@ -170,7 +191,7 @@ fn piece(node: &Handle, parent: &str, dark: bool, pre: bool) -> Vec<Piece> {
     if DROPPED.contains(&tag) {
         return Vec::new();
     }
-    let inside = || pieces(node, tag, dark, pre || tag == "pre");
+    let inside = || pieces(node, tag, dark, pre || tag == "pre", left - 1);
     match tag {
         "picture" => return picture(node, dark).into_iter().collect(),
         "img" => {
@@ -251,11 +272,12 @@ fn picture(node: &Handle, dark: bool) -> Option<Piece> {
 /// Every `tag` inside `node`, in order.
 fn find(node: &Handle, tag: &str) -> Vec<Handle> {
     let mut found = Vec::new();
-    for child in node.children.borrow().iter() {
-        if name_of(child) == Some(tag) {
-            found.push(child.clone());
+    let mut rest: Vec<Handle> = node.children.borrow().iter().rev().cloned().collect();
+    while let Some(child) = rest.pop() {
+        rest.extend(child.children.borrow().iter().rev().cloned());
+        if name_of(&child) == Some(tag) {
+            found.push(child);
         }
-        found.extend(find(child, tag));
     }
     found
 }

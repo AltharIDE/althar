@@ -1299,7 +1299,7 @@ fn fs_path_tile(input: PathTileVarying) -> @location(0) vec4<f32> {
 
 struct Underline {
     order: u32,
-    pad: u32,
+    mark: u32,
     bounds: Bounds,
     content_mask: Bounds,
     color: Hsla,
@@ -1333,6 +1333,9 @@ fn vs_underline(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) 
 fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     const WAVE_FREQUENCY: f32 = 2.0;
     const WAVE_HEIGHT_RATIO: f32 = 0.8;
+    // A wrong word's mark, as Chromium's.
+    const MARK_LENGTH: f32 = 6.0;
+    const MARK_HEIGHT_RATIO: f32 = 1.35;
 
     if ((input.underline_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return blend_color(input.color, 1.0);
@@ -1346,11 +1349,18 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     let half_thickness = underline.thickness * 0.5;
 
     let st = (input.position.xy - underline.bounds.origin) / underline.bounds.size.y - vec2<f32>(0.0, 0.5);
-    let frequency = M_PI_F * WAVE_FREQUENCY * underline.thickness / underline.bounds.size.y;
-    let amplitude = (underline.thickness * WAVE_HEIGHT_RATIO) / underline.bounds.size.y;
+    let marks = underline.mark != 0u;
+    let frequency = select(
+        M_PI_F * WAVE_FREQUENCY * underline.thickness / underline.bounds.size.y,
+        2.0 * M_PI_F * underline.bounds.size.y / (MARK_LENGTH * underline.thickness),
+        marks);
+    let height_ratio = select(WAVE_HEIGHT_RATIO, MARK_HEIGHT_RATIO, marks);
+    let amplitude = (underline.thickness * height_ratio) / underline.bounds.size.y;
+    // A mark starts at the top of its wave.
+    let turned = st.x * frequency - select(0.0, M_PI_F / 2.0, marks);
 
-    let sine = sin(st.x * frequency) * amplitude;
-    let dSine = cos(st.x * frequency) * amplitude * frequency;
+    let sine = sin(turned) * amplitude;
+    let dSine = cos(turned) * amplitude * frequency;
     let distance = (st.y - sine) / sqrt(1.0 + dSine * dSine);
     let distance_in_pixels = distance * underline.bounds.size.y;
     let distance_from_top_border = distance_in_pixels - half_thickness;

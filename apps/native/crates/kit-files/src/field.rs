@@ -36,6 +36,8 @@ pub struct Line {
     pub description: Option<String>,
     /// `text-align: center`, which the input sets its own line by.
     pub centred: bool,
+    /// Its spelling isn't checked (`spellCheck={false}`).
+    pub unchecked: bool,
 }
 
 /// The field's state: what is typed in it.
@@ -94,6 +96,7 @@ pub fn line(
             },
             caret: colour(theme.t_1),
             selection: colour(theme.selection),
+            diagnostics: althar_kit::spelling::marks(),
             ..InputEditorStyle::default()
         })
     });
@@ -145,7 +148,11 @@ pub fn line(
         .min_w(px(0.))
         .h_full()
         .items_center()
-        .child(LineInput::new(&state).centred(options.centred));
+        .child(
+            LineInput::new(&state)
+                .centred(options.centred)
+                .spell_check(!options.unchecked),
+        );
     let host = match options.description {
         Some(description) => host.aria_description(description),
         None => host,

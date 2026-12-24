@@ -3,8 +3,7 @@
 //! the window keeps it, by project, past the screen it was picked on and a reload, and the project's conversation says
 //! it with Try again until another try goes through.
 //!
-//! The renderer kept it in a module-level store over `localStorage`; here it is what `Saved` holds under the same key,
-//! given to whoever needs it (`state::Saved`), and `reset` is not ported: a test makes a `Saved::in_memory()`.
+//! It is what `Saved` holds under the renderer's key, given to whoever needs it (`state::Saved`).
 
 use std::collections::BTreeMap;
 

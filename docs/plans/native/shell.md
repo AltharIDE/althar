@@ -86,8 +86,8 @@ release on the person's own folders, updated into the native package by its own 
   whole only to an Electron release that has every migration the native one has, which a native release is refused without
   ([Before the first release](../native.md#before-the-first-release)).
 
-**If the native app doesn't start.** Nothing could bring the Electron one back once it is replaced: electron-updater deletes the
-AppImage before it puts the new one there, Windows' installer removes the old program files, and Squirrel keeps the old bundle only
+**If the native app doesn't start.** Nothing could bring the Electron one back once it is replaced: on Linux the old
+AppImage is gone once the new one has its place (in one step, `updates/appImage.ts`, where electron-updater removed it first), Windows' installer removes the old program files, and Squirrel keeps the old bundle only
 until the new one is in its place. So it is tried first, by what the last Electron version updates with
 (`apps/desktop/src/main/updates/trial.ts`, trial.test.ts):
 
@@ -98,15 +98,28 @@ until the new one is in its place. So it is tried first, by what the last Electr
 - **An AppImage** is run where it came down. **A Mac's zip** is unpacked beside it and run once its signature meets the running
   app's requirement; Squirrel is asked for it only after. **Windows' installer** unpacks and tries the app before it removes the old
   one (`scripts/package/installer.nsh`), and opens the old one again where it was asked to open the new.
+- **Windows' installer puts the new files in one step** (`scripts/package/inPlace.nsh`): unpacked beside the old folder and weighed,
+  then the two folders are renamed, and the old one is removed last. Ended before, or on a full disk, it leaves the Althar that was
+  there; why is in `%LOCALAPPDATA%\althar-updater\not-installed.log`. Only ended in the milliseconds between the two renames does it
+  leave none in its place: the person runs the installer again, which starts by putting the old one back. `bun run cut-short` ends it
+  at eighty moments, on a runner.
 - **Where it can't open**, the person stays on Electron, which says nothing is newer, and a crash report goes where they share them.
   It is tried again when Althar is next opened, on Windows only with the next version. Too slow to say, it is tried again and
   nothing is reported.
 - **The box where no window can be drawn** names the last Electron version and the address it is downloaded from.
 
+From the native app on, an update can't leave a computer with no Althar: a new AppImage takes the old one's place in one step,
+brought beside it first where it comes from another disk, and a Mac's two bundles change names at once (`updates/install.rs`).
+Tried on Linux with the package itself: its disk full, its folder read-only, the network lost and Althar quit as it came down, and
+Althar ended as it was put in place, each opened again after. Windows' installer still removes the old files first.
+
 Native putting Electron back by itself was weighed and left out.
 
 **What the last Electron version must carry**, whichever one that is. All of it is in `apps/desktop` and the release workflow, and
 needs nothing of the native app, so it can go to main as one pull request; until it has, `storeKnown.ts` refuses a native release.
+It is asked of the last Electron release's own tag and files, so every Electron release from here on carries all of it, one whose
+draft is put together by hand too: `althar.yml`, `althar-mac.yml` and `althar-linux.yml` beside the three `latest*.yml`, each a copy
+of its own. One published without them leaves its people on Electron, told of nothing newer.
 
 | What | Files | Commits |
 | --- | --- | --- |
@@ -152,6 +165,36 @@ What a person loses or meets, first; each line has its row below.
 
 **Left out knowingly**: H.264 needs an engine built with it, which is a licence and a build to decide on. The native app reads
 none of the cookies the Electron app kept for pages.
+
+## What protects the person
+
+What an agent's words, a project's files, a page or another program can make Althar do, beside what the Electron app let them.
+Read on 24 December, both sides, on our own code; "mended" is what was weaker in the native app, or in neither, and its test. By
+reading and by tests on Linux: nothing here was run on a Mac or on Windows.
+
+| What | Electron | Native | Test |
+| --- | --- | --- | --- |
+| Links opened | web addresses; https alone from a workspace elsewhere | same, and none with a name and password in it. Mended: what a page's process sends out is judged again as it leaves | external.rs |
+| `althar://`, a second launch's arguments | a draft to look at, never sent; the first launch's socket the person's alone | same. Mended: the socket of a very long path was in everyone's temporary folder | links.rs, instance.rs |
+| Pictures from the network, by a path | none (the window's policy) | none: a window reads `althar-picture:` alone. Mended: an SVG read a file by the path its `<image>` named | svg_renderer.rs (patch 177) |
+| A picture that says it is vast | Chromium shows none | mended: it ended the app, in a thread and in its thumbnail | fitted_image.rs, pictures.rs |
+| Markdown, and HTML in it | an allow-list; one nested too deep failed in its own place | the same list. Mended: a line of some hundred `- ` or `>` ended the app each time its thread opened. Drawn 64 levels deep now; Windows' main thread has the 8 MB the others have | html_tests.rs, draw.rs |
+| Terminal output | never the clipboard | same. A link a program names (OSC 8) opens with ⌘ or Ctrl held, web addresses alone; Electron asked, then opened none. Mended: a wide character in one a cell wide hung the app | emulator.rs |
+| A page's process | Chromium's sandbox; none in an AppImage where the system keeps it from one | same: the deb's AppArmor profile, CEF's own starter on Windows, seatbelt on a Mac | live, `…_sandbox_as_packaged` |
+| A page's permissions, devices, pop-ups, downloads | none, but writing what is copied; nothing kept here | same. A canvas may reach this computer, as in Electron, never Althar's own ports | live.rs, gate.rs |
+| What the helper says to the app | in one process with it | lines read as data: no file read or program run at its word. Mended: a dragged picture must be one the helper wrote | frames.rs |
+| Pages' cookies | not encrypted (its fuse was off); the folder the person's alone | not encrypted on a Mac (Chromium's stand-in for the Keychain). Mended: on Linux the folder, and the window's own, could be looked in by other users | instance.rs |
+| Sockets and pipes | the runtime's API socket and tokens | same runtime. Its channel is an unnamed socket, on Windows a pipe with one end and no remote; nothing else open crosses to it | launch.rs |
+| Secrets in arguments, logs, reports | none; masked | same masks; a crash leaves a marker, no memory | mask.rs |
+| Updates | from GitHub over https, SHA-512; never older; a Mac's signature | same. Mended: a Mac's is checked again as it goes in, as Squirrel did | updater.rs, install.rs |
+| Secrets sealed | Keychain, DPAPI, keyring; refused with none | same | sealing.rs |
+| A Mac's entitlements | hardened; the app JIT and microphone | hardened; the app the microphone alone. The web helper loads any library, as CEF is fetched (its SHA-256 pinned) | mac.ts, by reading |
+| Windows' installer | the scheme's keys, for the person | same, and a trial before it takes the Electron app away | installer.nsh, by reading |
+| What the environment may change in a release | test hooks off | same: they aren't built in | |
+
+**Open, in both apps**: Windows' installer isn't signed yet, so nothing but https and the feed's SHA-512 says an update is ours.
+Electron's updater would ask for the publisher once `package.ts` names one; the native one doesn't know how to yet, and must before
+the first signed release.
 
 ## Counts
 
@@ -230,7 +273,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Opens 1280×840 centred, never under 880×600; ALTHAR's icon at 128 px on Linux | yes |  | shell/src/windows/mod.rs:20-24; app/src/windows.rs:151-205; main.rs:1306 | main.rs gives_the_window_manager_althars_icon…; e2e mustWork "opens 1280 by 840…" | Linux, in the app |
+| Opens 1280×840 centred, never under 880×600; ALTHAR's icon at 128 px on Linux | yes | On Wayland too, for a desktop that takes one (xdg-toplevel-icon) | shell/src/windows/mod.rs:20-24; app/src/windows.rs:151-205; main.rs:1306 | main.rs gives_the_window_manager_althars_icon…; e2e mustWork "opens 1280 by 840…" | Linux, in the app |
 | Sandbox, contextIsolation, preload args, session partitions, mine() checks | not needed | no renderer |  |  |  |
 | Paper in the scheme's shade as it resizes and before the first frame | not needed | first frame is complete. The system's backing while resizing wasn't seen | GPUI draws it whole |  |  |
 | Dress decided once for the run, sent again as the desktop changes | yes |  | app/src/chrome.rs:60-68; app/src/main.rs:733-756 | chrome.rs tests; e2e window | Linux, in the app |
@@ -249,7 +292,7 @@ none of the cookies the Electron app kept for pages.
 | A link in a workspace's window opens only what the web reaches | yes | stricter: also refuses `localhost.` | app/src/elsewhere_host.rs:82-87; window/src/views/mod.rs:254 | external.rs a_link_from_a_workspace_elsewhere…; e2e workspaces | Linux, in the app |
 | A worker's preview opened from a link | yes | not audited in depth | app/src/elsewhere_host.rs:231; app/src/previews.rs | none checked | nowhere |
 | Terminal paste key (Ctrl+V win, Ctrl+Shift+V linux) (win/linux) | yes | native also takes Shift+Insert | kit-chrome/src/terminal_view.rs:197-237; terminal/src/pane.rs:353 | terminal_view.rs, terminal/tests/window.rs; e2e mustWork "pastes into a terminal…" | Linux, in the app |
-| Bring forward: this computer's or any; opened where none; restored from minimized; app activated | yes | Linux: GPUI's app activate is a no-op, the window's own is used (_NET_ACTIVE_WINDOW, xdg-activation). On Wayland the compositor may only mark it as wanting attention when there was no recent press | app/src/windows.rs:546-599 | e2e profileInUse, links, inTray | Linux, in the app |
+| Bring forward: this computer's or any; opened where none; restored from minimized; app activated | yes | Linux: GPUI's app activate is a no-op, the window's own is used (_NET_ACTIVE_WINDOW, xdg-activation). On Wayland the compositor may only mark it as wanting attention when there was no recent press | app/src/windows.rs:546-599 | e2e profileInUse, links, inTray | Linux, in the app; by a click's token on Wayland by hand, a second launch under sway |
 | openThread, with `asked` for a prompt shown in place; openDraft; showWorkspaces | yes |  | app/src/main.rs:894,1045,1082; app/src/windows.rs:271-281 | tabs_link_drafts.rs; e2e links, app, computerUse | Linux, in the app |
 
 ### windows/externalLink.ts
@@ -1077,7 +1120,7 @@ none of the cookies the Electron app kept for pages.
 | Another user's session takes the screen → stop (mac (native: all)) | yes | Also on Linux and Windows (Electron: mac only); polled | shell/computer/away.rs | ut:away.rs | its unit tests: Linux, macOS, Windows |
 | Computer sleeps → stop | yes | Windows registration comes with GPUI's own on_system_wake (vendor/gpui/src/app.rs:1258) | app/computer.rs:221 | none | nowhere |
 | Display added/removed/metrics changed → stop (linux X11) | yes |  | app/computer.rs:225 | screens.rs a_monitor_that_comes_is_counted_and_told_of (asked for by hand, on Xvfb) | Linux, on an X server |
-| Cmd/Ctrl+Shift+Esc from anywhere stops all | yes | Pure Wayland has none, warned in main.log | app/hotkey.rs:30; app/main.rs:1156 | ut:hotkey.rs | its unit tests: Linux, macOS, Windows |
+| Cmd/Ctrl+Shift+Esc from anywhere stops all | yes | On Wayland, where Electron has none (it asked a stand-in portal for nothing), the desktop's GlobalShortcuts portal is asked once an agent first uses the computer, as the desktop may ask the person; without that portal there is none, said in main.log | app/hotkey.rs; shell/computer/stop_key.rs | ut:hotkey.rs; ut:stop_key.rs (on a bus of its own) | its unit tests: Linux, macOS, Windows; the portal's by hand, in the app under sway with a stand-in portal |
 | Last window closed / quitting → stop, saying why | yes |  | app/windows.rs:795; app/main.rs:1187 | e2e inTray "Closing the last window into the tray stops computer use…" | Linux, in the app |
 
 ### computer/display.ts
@@ -1425,6 +1468,12 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | Icon on the Dock at start and as chosen; Cobalt the moment a season ends (mac) | yes |  | app/main.rs:1139; app/dock.rs:77; app/window_host.rs:755 | dock.rs a_seasons_icon_gives_way…, appkit_reads_every_icon (mac); christmasIcons.spec (mac) | compiled for a Mac; runs there in native-ci |
 | An editor's own icon, by id, in Settings › Editor (mac (where bundles exist)) | yes |  | window/features/settings/sections_view.rs:292 (`picture: None`) | editor_icons.rs an_editor_is_found_in_either_folder…, finder_draws_its_own_icon… (mac) | compiled for a Mac; runs there in native-ci |
+
+### Chromium's own: spelling
+
+| Feature | Ported | What differs | In the native app | Tested by | Seen |
+| --- | --- | --- | --- | --- | --- |
+| The red line under a wrong word, in the composer and every field without `spellCheck={false}`, from when it is first focused; no menu, as Electron has none. A path, a link and code are words too, as in Electron | yes | On Linux with the Hunspell dictionaries installed, in the system's languages; without one for any of them there is no line, where Electron downloaded its own. Nothing is downloaded and nothing shipped | shell/spelling; app/spelling.rs; kit/spelling.rs; patches 176, 180 | ut:spelling/mod.rs, hunspell.rs; kit spelling.rs a_field_is_checked_once_it_is_focused; gpui's a_spelling_marks_wave_is_where_chromium_puts_it | Linux, in the app, with an English dictionary; the line beside Chromium's; the Mac's and Windows' checkers type-checked for them, nowhere run |
 
 ## updates
 

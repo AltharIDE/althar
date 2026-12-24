@@ -789,7 +789,7 @@ impl Run {
             options.input = Some(format!("put \"{}\" \"{to}\"\n", file.display()));
             let ran = over
                 .system
-                .run(super::system::Program::Sftp, &args, options);
+                .run(crate::workspaces::setup::Program::Sftp, &args, options);
             self.aborted()?;
             if ran.code != Some(0) {
                 over.log.warn(

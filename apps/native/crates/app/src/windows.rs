@@ -220,7 +220,7 @@ impl Shell {
             app_id: Some(althar_shell::desktop_id().into()),
             // Its frame, or none, as the desktop has it (chrome.rs).
             window_decorations: Some(decorations),
-            // Althar's icon for the window manager on X11, at the size its property takes (Electron's `windowIcon`).
+            // Althar's icon for the desktop, at the size X11's property takes (Electron's `windowIcon`).
             icon: window_icon(),
             focus: !quiet::on(),
             ..Default::default()
@@ -315,6 +315,7 @@ impl Shell {
     pub fn set_up_windows(self: &Rc<Shell>, cx: &mut App) {
         dictation::set_up(&Places::here().profile, cx);
         let (opens, asks) = (self.clone(), self.clone());
+        let log = self.services.log().clone();
         computer::set_up(
             move |thread, cx| {
                 let thread = thread.to_owned();
@@ -325,6 +326,12 @@ impl Shell {
                 );
             },
             move |cx| !asks.quitting.get() && asks.view_of(HERE, cx).is_some(),
+            move || {
+                #[cfg(target_os = "linux")]
+                crate::hotkey::ask_the_desktop(&log);
+                #[cfg(not(target_os = "linux"))]
+                let _ = &log;
+            },
             cx,
         );
         let elsewhere = self.elsewhere.clone();
@@ -348,9 +355,10 @@ impl Shell {
             }
         };
         althar_kit::links::opened_by(opens, cx);
-        // What a page's pane sends out has been judged there, a page of the network's or a workspace's own among it.
+        // What a page's pane sends out has been judged there, a page of the network's or a workspace's own among it; and is
+        // here again, as what says it is a page's process: a web page's address, and nothing else, whoever says it.
         let outside = |address: &str, _: &mut App| {
-            crate::window_host::browse(Some(address.to_owned()));
+            crate::window_host::browse(althar_web::addresses::outside_of(address));
         };
         althar_kit::links::outside_by(outside, cx);
         let elsewhere = self.elsewhere.clone();

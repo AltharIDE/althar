@@ -1,4 +1,4 @@
-//! `tests/renderer/shared/thread/threadNavigation.test.ts`, ported (it tests `virtual.ts`' `holdsItem` and `stopOf`; the
+//! `tests/renderer/shared/thread/threadNavigation.test.ts` (it tests `virtual.ts`' `holdsItem` and `stopOf`; the
 //! case that builds a cyclic object has no counterpart in a `serde_json::Value`, which can't loop).
 
 use althar_window::shared::thread::r#virtual::{Stop, holds_item, stop_of};

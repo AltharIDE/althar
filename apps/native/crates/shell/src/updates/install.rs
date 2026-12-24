@@ -7,6 +7,7 @@
 //! one for each profile, and a launch that found this one still there would hand itself over to it and end.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -99,23 +100,28 @@ impl Installs {
             // image: nothing there can be replaced.
             Installs::App { running } => {
                 let folder = running.parent().unwrap_or(Path::new("/"));
-                let probe = folder.join(format!(".althar-{}", std::process::id()));
-                let writable = !running
-                    .components()
-                    .any(|part| part.as_os_str() == "AppTranslocation")
-                    && fs::create_dir(&probe)
-                        .and_then(|()| fs::remove_dir(&probe))
-                        .is_ok();
-                if writable {
-                    Ok(())
-                } else {
-                    Err(format!(
+                let from_a_copy =
+                    (running.components()).any(|part| part.as_os_str() == "AppTranslocation");
+                match !from_a_copy && takes_files(folder) {
+                    true => Ok(()),
+                    false => Err(format!(
                         "Althar can’t update itself in {}. Move it to Applications and open it from there.",
                         folder.display()
-                    ))
+                    )),
                 }
             }
-            Installs::AppImage { .. } | Installs::Setup => Ok(()),
+            // Said before it comes down, rather than each time Althar quits.
+            Installs::AppImage { running } => {
+                let folder = running.parent().unwrap_or(Path::new("/"));
+                match takes_files(folder) {
+                    true => Ok(()),
+                    false => Err(format!(
+                        "Althar can’t update itself in {}. Move it to a folder of yours and open it from there.",
+                        folder.display()
+                    )),
+                }
+            }
+            Installs::Setup => Ok(()),
         }
     }
 
@@ -132,6 +138,10 @@ impl Installs {
         match self {
             Installs::AppImage { running } => install_appimage(running, ready, opens).map(drop),
             Installs::App { running } => {
+                // It was unpacked hours ago, maybe, where any program of the person's may write: what goes in is what was
+                // checked, as Squirrel.Mac asks again as it installs.
+                #[cfg(target_os = "macos")]
+                signed_as(ready, running)?;
                 replace(running, ready)?;
                 if opens {
                     after_this(Path::new("/usr/bin/open"), &[running], &[])?;
@@ -147,6 +157,14 @@ impl Installs {
             }
         }
     }
+}
+
+/// Whether something can be put in a folder.
+fn takes_files(folder: &Path) -> bool {
+    let probe = folder.join(format!(".althar-{}", std::process::id()));
+    fs::create_dir(&probe)
+        .and_then(|()| fs::remove_dir(&probe))
+        .is_ok()
 }
 
 fn said(error: impl std::fmt::Display) -> String {
@@ -297,6 +315,11 @@ fn replace(running: &Path, new: &Path) -> Result<(), String> {
     if fs::rename(new, &coming).is_err() {
         asked("/usr/bin/ditto", &[new.as_ref(), coming.as_ref()])?;
     }
+    // The two change places at once, where the disk can: there is an Althar here whenever the power goes.
+    if swapped(&coming, running) {
+        let _ = fs::remove_dir_all(&coming);
+        return Ok(());
+    }
     fs::rename(running, &going).map_err(said)?;
     if let Err(error) = fs::rename(&coming, running) {
         let _ = fs::rename(&going, running);
@@ -304,6 +327,23 @@ fn replace(running: &Path, new: &Path) -> Result<(), String> {
     }
     let _ = fs::remove_dir_all(&going);
     Ok(())
+}
+
+/// Has two on one disk change names in one step (`renamex_np`); false where nothing changed.
+#[cfg(target_os = "macos")]
+fn swapped(one: &Path, other: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    let named = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes());
+    let (Ok(one), Ok(other)) = (named(one), named(other)) else {
+        return false;
+    };
+    // SAFETY: two paths ended by a nul, which outlive the call.
+    unsafe { libc::renamex_np(one.as_ptr(), other.as_ptr(), libc::RENAME_SWAP) == 0 }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn swapped(_: &Path, _: &Path) -> bool {
+    false
 }
 
 // ---- an AppImage ---------------------------------------------------------------------------------------------------
@@ -350,8 +390,29 @@ fn has_version(name: &str) -> bool {
     })
 }
 
-/// Puts the AppImage downloaded in place of the one that runs, as electron-updater's AppImageUpdater does: the old one
-/// removed, the new one moved where it goes, then run to integrate itself, `APPIMAGE_SILENT_INSTALL` set; opened as
+/// Gives a file another's place in one step, so that one of the two is there however it ends: a full disk, a folder that takes
+/// nothing, the power gone. From another disk it is brought beside it first, whole. (electron-updater removes the old one
+/// before it moves the new.)
+fn take_place(new: &Path, place: &Path) -> io::Result<()> {
+    if fs::rename(new, place).is_ok() {
+        return Ok(());
+    }
+    let name = place.file_name().unwrap_or_default().to_string_lossy();
+    let coming = place.with_file_name(format!(".{name}.new"));
+    let brought = fs::copy(new, &coming)
+        // On the disk before it has the name: else, the power gone, the name could be of an empty file.
+        .and_then(|_| fs::File::open(&coming)?.sync_all())
+        .and_then(|()| fs::rename(&coming, place));
+    if brought.is_err() {
+        let _ = fs::remove_file(&coming);
+        return brought;
+    }
+    let _ = fs::remove_file(new);
+    Ok(())
+}
+
+/// Puts the AppImage downloaded in place of the one that runs, as electron-updater's AppImageUpdater does: the new one put
+/// where it goes, then run to integrate itself, `APPIMAGE_SILENT_INSTALL` set; opened as
 /// the new version where `run_after`, else run to install alone and waited for. Where it went.
 pub fn install_appimage(
     running: &Path,
@@ -364,16 +425,11 @@ pub fn install_appimage(
             running.display()
         ));
     }
-    fs::remove_file(running).map_err(said)?;
     let destination = destination_of(running, downloaded);
-    let moved = Command::new("mv")
-        .arg("-f")
-        .arg(downloaded)
-        .arg(&destination)
-        .status()
-        .map_err(said)?;
-    if !moved.success() {
-        return Err(format!("Could not move the update into place ({moved})"));
+    take_place(downloaded, &destination).map_err(said)?;
+    if destination != running {
+        // The one before, under its own version's name.
+        let _ = fs::remove_file(running);
     }
     if run_after {
         after_this(&destination, &[], &[("APPIMAGE_SILENT_INSTALL", "true")])?;
@@ -399,6 +455,30 @@ mod tests {
                 ..FeedFile::default()
             })
             .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_appimage_stays_whole_where_the_new_one_cant_take_its_place() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = tempfile::tempdir().unwrap();
+        let apps = home.path().join("Apps");
+        fs::create_dir(&apps).unwrap();
+        let running = apps.join("Althar.AppImage");
+        fs::write(&running, "old").unwrap();
+        // Gone from the cache, as one a full disk never let down.
+        let gone = home.path().join("Althar-0.4.0.AppImage");
+        assert!(install_appimage(&running, &gone, false).is_err());
+        assert_eq!(fs::read_to_string(&running).unwrap(), "old");
+        assert_eq!(fs::read_dir(&apps).unwrap().count(), 1, "nothing left over");
+        // A name with a version gives way to the new one's.
+        let versioned = apps.join("Althar-0.3.0.AppImage");
+        fs::rename(&running, &versioned).unwrap();
+        fs::write(&gone, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&gone, fs::Permissions::from_mode(0o755)).unwrap();
+        let now = install_appimage(&versioned, &gone, false).unwrap();
+        assert_eq!(now, apps.join("Althar-0.4.0.AppImage"));
+        assert!(!versioned.exists() && now.exists());
     }
 
     #[test]
@@ -477,7 +557,11 @@ mod tests {
             running: running.clone(),
         };
         installs.can().unwrap();
-        installs.put_in_place(&new, false).unwrap();
+        // One nobody signed goes no further on a Mac.
+        if cfg!(target_os = "macos") {
+            assert!(installs.put_in_place(&new, false).is_err());
+        }
+        replace(&running, &new).unwrap();
         assert_eq!(
             fs::read_to_string(running.join("Contents/version")).unwrap(),
             "new"

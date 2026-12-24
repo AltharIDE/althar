@@ -40,7 +40,6 @@ pub const MERGING_STEP: &str = "merging";
 pub const MERGE_QUEUE_STEP: &str = "merge_queue";
 
 /// Where a pull request's merge stands, as every Merge button shows it in its place.
-// kit: primitives/MergeStanding once ported
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeStanding {
     Merging,

@@ -5,8 +5,7 @@
 //! Dates are said as the system's locale says them (`althar_words::dates`): "12 Oct" and 20:07, or "Oct 12" and 8:07 PM. Each that says a
 //! day or a clock has a form that takes the time zone (`ago_in`, `clock_in`), and a plain one in the system's.
 //!
-//! Not ported: `useNow` and its shared per-pace timers (`SECOND`, `MINUTE` are the paces): a view's scope owns the
-//! timer that reads the clock again.
+//! A view's scope owns the timer that reads the clock again, at the paces `SECOND` and `MINUTE`.
 
 use althar_words::dates::{self, Day};
 use althar_words::words;

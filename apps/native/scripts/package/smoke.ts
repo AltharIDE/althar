@@ -155,9 +155,10 @@ const installLinux = (): Installed => {
   cpSync(made('.AppImage'), program)
   chmodSync(program, 0o755)
   const entry = spawnSync('dpkg-deb', ['--fsys-tarfile', made('.deb')], { maxBuffer: 1 << 30 })
-  if (entry.status === 0) {
+  // Only a system with no debs has nothing to read one with.
+  if (entry.error === undefined) {
     const desktop = spawnSync('tar', ['-xO', './usr/share/applications/althar.desktop'], { input: entry.stdout, encoding: 'utf8' }).stdout
-    check('the deb opens althar:// links', desktop.includes('x-scheme-handler/althar'), desktop)
+    check('the deb opens althar:// links', entry.status === 0 && desktop.includes('x-scheme-handler/althar'), `${entry.stderr}${desktop}`)
   }
   return { program, resources: join(dist, 'linux-unpacked', 'resources'), remove: async () => {} }
 }
@@ -369,12 +370,25 @@ const opened = await drawn(first)
 check('Althar opens, its first screen drawn from its runtime', opened)
 {
   // As the Electron app and Windows' installer try it before they put it in place, with another Althar open.
-  const { status, stderr } = spawnSync(installed.program, ['--althar-trial'], {
-    env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1' },
+  // On Linux it unpacks itself, saying so for each file, in a folder of its own: another start of the same one shares the open
+  // Althar's, and takes it away as it ends.
+  const apart = mkdtempSync(join(home, 'trial-'))
+  const { status, signal, stderr, error } = spawnSync(installed.program, ['--althar-trial'], {
+    env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', TMPDIR: apart },
     encoding: 'utf8',
+    stdio: ['ignore', 'ignore', 'pipe'],
     timeout: 150_000,
+    maxBuffer: 1 << 30,
   })
-  check('tried, it says it opens here', status === 0, `${status} ${stderr}`)
+  check('tried, it says it opens here', status === 0, `${status ?? signal} ${error?.message ?? ''} ${stderr.trim().split('\n').at(-1)}`)
+}
+if (!windows && !mac) {
+  // Unpacked, every start of it shares its files: one that only comes to the open Althar leaves them there.
+  const [unpacked] = readdirSync(tmpdir()).filter((name) => name.startsWith('appimage_extracted_'))
+  const again = start(installed.program, join(home, 'profile'))
+  const ended = await until(() => again.child.exitCode !== null || again.child.signalCode !== null, 60)
+  const left = unpacked !== undefined && existsSync(join(tmpdir(), unpacked, 'resources'))
+  check('started again, it comes to the one that is open, which keeps its files', ended && left, `ended ${ended}, unpacked in ${unpacked}`)
 }
 check(`it is a packaged ${version}`, read(first.main).includes(`version=${version} `) && read(first.main).includes('packaged=true'))
 /** What `althar` on the command line says of the workspace open in the app, over the runtime's private socket. */

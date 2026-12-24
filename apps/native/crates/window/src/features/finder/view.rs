@@ -595,6 +595,7 @@ impl RenderOnce for Typing {
             .clone();
         let typing = self.on;
         Field::new(id)
+            .spell_check(false)
             .combobox()
             .aria_label(self.placeholder.clone())
             .placeholder(self.placeholder)

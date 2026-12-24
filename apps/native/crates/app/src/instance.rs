@@ -64,7 +64,7 @@ fn claim_within(
     hung_after: Duration,
     end: &dyn Fn(u32) -> io::Result<()>,
 ) -> io::Result<Claimed> {
-    std::fs::create_dir_all(folder)?;
+    althar_web::frames::private_folder(folder)?;
     let (began, mut ended) = (Instant::now(), None);
     loop {
         let mut lock = OpenOptions::new()
@@ -103,7 +103,7 @@ fn claim_within(
 }
 
 /// Ends a process that has hung.
-fn end(process: u32) -> io::Result<()> {
+pub(crate) fn end(process: u32) -> io::Result<()> {
     #[cfg(unix)]
     {
         let process = libc::pid_t::try_from(process).map_err(io::Error::other)?;
@@ -140,7 +140,7 @@ fn first(folder: &Path, mut lock: File) -> io::Result<async_channel::Receiver<La
     }
     #[cfg(unix)]
     let (listener, secret) = {
-        let address = socket_path(folder);
+        let address = socket_path(folder)?;
         // Held: what a launch before this one left is gone.
         let _ = std::fs::remove_file(&address);
         (Listener::bind(&address)?, String::new())
@@ -200,7 +200,7 @@ fn read_arguments(stream: &Stream, secret: &str) -> Option<Vec<String>> {
 /// Gives the launch that holds the profile this one's arguments: whether its window said it heard them in time.
 fn hand_over(folder: &Path, arguments: &[String], within: Duration) -> io::Result<bool> {
     #[cfg(unix)]
-    let (mut stream, secret) = (Stream::connect(socket_path(folder))?, "");
+    let (mut stream, secret) = (Stream::connect(socket_path(folder)?)?, "");
     #[cfg(windows)]
     let said = std::fs::read_to_string(folder.join("instance.port"))?;
     #[cfg(windows)]
@@ -233,17 +233,20 @@ fn hand_over(folder: &Path, arguments: &[String], within: Duration) -> io::Resul
 }
 
 /// Where the first launch listens: in the window's folder, or, where that path is too long for a socket's address, in
-/// the system's temporary folder under a name made from it.
+/// the system's temporary folder, in a folder of the person's own named from it: everyone may write there, and whoever
+/// listened first under that name would be told what each launch was asked to open.
 #[cfg(unix)]
-fn socket_path(folder: &Path) -> PathBuf {
+fn socket_path(folder: &Path) -> io::Result<PathBuf> {
     let path = folder.join("instance.sock");
     if path.as_os_str().len() <= MOST_SOCKET_PATH {
-        return path;
+        return Ok(path);
     }
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
     folder.hash(&mut hasher);
-    std::env::temp_dir().join(format!("althar-{:016x}.sock", hasher.finish()))
+    let own = std::env::temp_dir().join(format!("althar-{:016x}", hasher.finish()));
+    althar_web::frames::own_folder(&own)?;
+    Ok(own.join("instance.sock"))
 }
 
 /// A secret no other launch can guess: what the system's hasher is seeded with, twice, and the time.
@@ -279,6 +282,30 @@ mod tests {
         assert!(matches!(second, Claimed::Second));
         assert_eq!(window.join().unwrap(), ["althar://threads/thr_1"]);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_launch_keeps_is_the_persons_alone_to_look_in() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let near = folder("private");
+        std::fs::create_dir_all(&near).unwrap();
+        std::fs::set_permissions(&near, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A path too long for a socket's address has it in the temporary folder, which is everyone's.
+        let far = near.join("a".repeat(MOST_SOCKET_PATH));
+        for folder in [&near, &far] {
+            let Claimed::First(_launches) = claim(folder, &[]).expect("claimed") else {
+                panic!("the first launch holds it");
+            };
+            assert_eq!(mode(folder), 0o700);
+            let socket = socket_path(folder).unwrap();
+            assert!(socket.exists());
+            assert_eq!(mode(socket.parent().unwrap()), 0o700);
+        }
+        let beside = socket_path(&far).unwrap();
+        let _ = std::fs::remove_dir_all(beside.parent().unwrap());
+        let _ = std::fs::remove_dir_all(&near);
     }
 
     #[test]
@@ -321,12 +348,17 @@ mod tests {
     #[test]
     fn a_folder_too_deep_for_a_socket_listens_in_the_temporary_folder() {
         let deep = PathBuf::from(format!("/tmp/{}", "deep/".repeat(40)));
-        let path = socket_path(&deep);
+        let path = socket_path(&deep).unwrap();
         assert!(path.starts_with(std::env::temp_dir()));
-        assert_eq!(path, socket_path(&deep), "the same for each launch");
         assert_eq!(
-            socket_path(Path::new("/p/window")),
+            path,
+            socket_path(&deep).unwrap(),
+            "the same for each launch"
+        );
+        assert_eq!(
+            socket_path(Path::new("/p/window")).unwrap(),
             PathBuf::from("/p/window/instance.sock")
         );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }
