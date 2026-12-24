@@ -788,6 +788,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
   in its turned box. Lines that go left to right (`vertical-lr`) have no turn of their own.
 - The test platform rasterises no glyphs, so `painted_glyph_bounds` is empty there and no test reads it yet: the
   turn of a glyph's sprite is checked by eye, on a real renderer.
+179. **A box scrolls to what a box inside it shows past its own edges** (`taffy`). Patch 85's scroll range counted a
+    box's children alone, so what overflowed a box inside one, visibly, couldn't be scrolled to: a column wider than
+    its side. As CSS's scrollable overflow has it, that counts too; what a box clips still doesn't.
 
 ## What is pruned
 

@@ -1,5 +1,5 @@
 //! Who runs a conversation (the renderer's `shared/models/models.ts`, its choices): an agent, its model, how hard it thinks, and what
-//! a thread's session says of them. The catalogue of models the pickers list is ported with the pickers.
+//! a thread's session says of them. The models a picker lists are [`super::catalog`]'s.
 
 use althar_contract::SessionSummary;
 

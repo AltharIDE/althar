@@ -19,12 +19,13 @@ use super::flow_view::connect_flow;
 use super::model::ConnectionsModel;
 use super::view::{Connecting, Drawn, connections};
 use super::walk::{Connect, Opens};
-use super::ways::{products_of, service_name};
+use super::ways::products_of;
 use crate::host::Hosted;
 use crate::model::{Scope, State};
-use crate::shared::repositories::host_repositories::service_of_product;
 use crate::shared::repositories::projects_here::connections_of;
 use crate::shared::repositories::remotes::hostname_of;
+use crate::shared::words::service_name;
+use crate::shared::words::service_of_product;
 
 /// What Connect opens on: the walk in to one service, or all of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
