@@ -56,7 +56,8 @@ export const HARD: Readonly<Record<string, Hard>> = {
       reviewed: unbroken('Retry'),
       drawn: unbroken('GiftCards'),
       changed: unbroken('Limit'),
-      automated: unbroken('Notes'),
+      // As long as its field takes one: the runtime reads none longer.
+      automated: unbroken('Notes').slice(0, 60),
       automation: `${unbroken('Write')} ${unbroken('Then')}`,
       artifact: unbroken('Screens'),
       version: unbroken('Mark'),

@@ -42,13 +42,19 @@ Chromium makes of the same words. Stories: `thread-markdown--from-the-right`, `b
 | Linux: Arabic at a title's weight in a monospaced face; bold and slanted words in a fallback's font upright and regular; flags and keycaps as boxed letters; Hindi misshapen after a word of another script | patch 132 |
 | Linux: Hebrew in another font than Chrome's, which asks fontconfig for one | patch 143 |
 | The finder, and any field, looked for what was being composed only once it was picked | the kit's `Field` |
+| Thai, Lao, Khmer and Burmese broke only at spaces. They break between words as Chromium's ICU does, by its own four lists (0.53 MB in the app, 0.36 MB in the download, read only once such a letter is laid out): all of 362 passages of the Declaration of Human Rights and Chromium's own 2,628 Thai strings, in every word | `crates/kit/src/text/words.rs`, `bun run breaks`, patch 199 |
+| Japanese never broke before a small kana or "ー", where Chromium does: 861 of 2,000 of Chromium's own Japanese strings broke in the same places, and 1,979 now. Chinese broke after an opening quote | patch 199 |
+| A cut title from the right lost its last words and its "…" | the kit's inline text |
+| Linux: letter-spacing went between an accent and its letter. Everywhere: between Arabic's joined letters | patch 195 |
+| Linux: Chinese, Korean, Arabic, Thai and Hindi in bold were thickened twice as much as Chrome's | patch 196 |
+| Linux: ✍🏾 was a sign and a box | patch 197 |
+| A tab in a field stopped every two spaces, not eight, and one in a heading wasn't a space | patch 198, the kit's `Heading` |
 
 ## Native still differs
 
 | What | Where |
 | --- | --- |
-| Ctrl+Backspace takes a word of Chinese or Japanese in Chrome (だけ), one character natively, which has no dictionary | |
-| Thai (Lao, Khmer and Burmese too) breaks only at spaces, as nothing here knows its words: [what it would cost](../native.md#what-comes-after) | |
+| Ctrl+Backspace takes a word of Chinese or Japanese in Chrome (だけ), one character natively: [what it would cost](left.md#what-a-browser-gives-by-itself) | |
 | The candidates stand a character behind the caret in a one-line field | Linux |
 
 ## How it was walked
