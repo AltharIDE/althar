@@ -10,7 +10,8 @@ on:
   # By hand, on any branch: all of it, or, where specs are named, those alone, which takes a build and minutes:
   #   gh api -X POST repos/{owner}/{repo}/actions/workflows/native.yml/dispatches \
   #     -f ref=<branch> -f 'inputs[specs]=dragOut contrast' -f 'inputs[systems]=["macos-15"]'
-  # and, where only specs changed since a run by hand built the app, -f 'inputs[built]=<that run's id>' for two minutes of it.
+  # and, where only specs changed since a run by hand built the app, -f 'inputs[built]=<that run's id>' for two minutes of it. Rust's
+  # tests go alone the same way, with what they print: -f 'inputs[tests]=-p althar-kit --features test-support --lib <name>'.
   workflow_dispatch:
     inputs:
       specs:
@@ -23,6 +24,10 @@ on:
         default: '["ubuntu-24.04", "macos-15", "windows-2025"]'
       built:
         description: The run whose build of the app to take, where only the specs have changed since, by its id.
+        type: string
+        default: ''
+      tests:
+        description: What `cargo test --release` is given in apps/native, to run alone.
         type: string
         default: ''
   # A branch the native port is pushed to when it should be checked on every platform: the port's own branches push too
@@ -51,13 +56,13 @@ permissions:
 
 concurrency:
   # Specs run alone end no whole run, and none ends them.
-  group: native-${{ github.ref }}${{ inputs.specs && github.run_id || '' }}
+  group: native-${{ github.ref }}${{ (inputs.specs || inputs.tests) && github.run_id || '' }}
   cancel-in-progress: true
 
 jobs:
   verify:
     name: Native, generated and checked
-    if: ${{ !inputs.specs }}
+    if: ${{ !inputs.specs && !inputs.tests }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -120,7 +125,7 @@ jobs:
   # well. Beside `verify`, whose answers don't wait on the compiler this fetches.
   windows-checked:
     name: Native for Windows, type-checked
-    if: ${{ !inputs.specs }}
+    if: ${{ !inputs.specs && !inputs.tests }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -138,7 +143,7 @@ jobs:
   # cosmic-text), so the kit's tests are where a metric held to Chromium on Linux shows whether it holds elsewhere.
   gpui:
     name: Native on GPUI (${{ matrix.os }})
-    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
+    if: ${{ !inputs.specs && !inputs.tests && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     strategy:
       fail-fast: false
       matrix:
@@ -184,11 +189,39 @@ jobs:
       - if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: cargo test --locked --release -p althar-window -p althar-client -p althar-store
 
+  # Tests asked for by hand, alone.
+  tests:
+    name: Tests (${{ matrix.os }})
+    if: ${{ inputs.tests }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.systems || '[]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
+          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
+      - run: rustup show
+      # Its words split as a shell splits them, and nothing in them run by one.
+      - env:
+          TESTS: ${{ inputs.tests }}
+        run: |
+          read -ra asked <<< "$TESTS"
+          cargo test --locked --release "${asked[@]}" -- --nocapture
+
   # The terminal's and the kit's screens by area, each a crate of its own: drawn the same on every system, so on Linux alone,
   # and beside the suites above rather than after them, which take their hour.
   kit-areas:
     name: Native kit by area
-    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
+    if: ${{ !inputs.specs && !inputs.tests && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -219,7 +252,7 @@ jobs:
   # nothing above runs them. None is left out for want of a font (vendor/tests/fonts).
   vendored:
     name: The vendored GPUI's own tests
-    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
+    if: ${{ !inputs.specs && !inputs.tests && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     defaults:
@@ -237,7 +270,7 @@ jobs:
 
   window:
     name: Native window's tests (${{ matrix.os }})
-    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
+    if: ${{ !inputs.specs && !inputs.tests && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     strategy:
       fail-fast: false
       matrix:
@@ -257,7 +290,7 @@ jobs:
   # and a person waiting on Windows' answer waits for the longer of the two, not their sum.
   windows-app:
     name: Native app on Windows
-    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
+    if: ${{ !inputs.specs && !inputs.tests && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -322,7 +355,7 @@ jobs:
   # a logout ask it, by AppKit's own call for it (osascript's), which waits while Althar asks the person.
   mac-app:
     name: Native app on macOS
-    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
+    if: ${{ !inputs.specs && !inputs.tests && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     runs-on: macos-15
     timeout-minutes: 60
     defaults:
@@ -364,7 +397,7 @@ jobs:
   # turned off, on Windows the same switch Electron's is.
   moves:
     name: Moving from Electron (${{ matrix.os }})
-    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
+    if: ${{ !inputs.specs && !inputs.tests && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     strategy:
       fail-fast: false
       matrix:
@@ -406,7 +439,7 @@ jobs:
   # each system. A slice of them, grown as each passes on all three.
   specs:
     name: Shared specs
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    if: ${{ !inputs.tests && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     strategy:
       fail-fast: false
       matrix:
@@ -449,7 +482,7 @@ jobs:
   # workspace there is (crates/shell/tests/wsl_live.rs). WSL 1, which a runner with no nested virtualisation has.
   wsl:
     name: WSL with a real distribution
-    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
+    if: ${{ !inputs.specs && !inputs.tests && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:
