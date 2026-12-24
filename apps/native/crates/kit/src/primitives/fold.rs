@@ -661,12 +661,10 @@ mod kept {
     };
 
     use super::{Caret, Disclosure, DisclosureTrigger, Fold, Unfold};
+    use crate::harness::{after, app, click, nodes, open};
     use crate::{
         observe::Observe as _,
-        primitives::{
-            Button, Field,
-            harness::{after, app, click, nodes, open},
-        },
+        primitives::{Button, Field},
     };
 
     fn node(role: accesskit::Role, cx: &mut VisualTestContext) -> Option<crate::observe::Node> {

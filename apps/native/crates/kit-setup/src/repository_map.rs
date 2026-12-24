@@ -1219,7 +1219,6 @@ mod tests {
     #[test]
     fn light_the_wire_of_the_one_pointed_at_or_focused_to_its_host() {
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let cx = map(&mut app, &shown(json!({})), Some(&Log::default()), None);
         let card = button_starting(cx, "kestrel-api").bounds.center();
         let plain = gpui_kit::Modifiers::none();
@@ -1246,7 +1245,6 @@ mod tests {
     fn give_the_focus_back_to_the_one_the_person_came_back_from() {
         let opened = Log::default();
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let cx = map(
             &mut app,
             &shown(json!({ "focused": "infra" })),

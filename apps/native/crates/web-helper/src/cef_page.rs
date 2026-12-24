@@ -356,7 +356,7 @@ wrap_render_handler! {
             _selected_range: Option<&Range>,
         ) {
             let text = selected_text.map(ToString::to_string).unwrap_or_default();
-            if cfg!(target_os = "linux") && !text.is_empty() {
+            if cfg!(any(target_os = "linux", target_os = "macos")) {
                 say(&FromHelper::Selected { page: self.shared.page, text });
             }
         }

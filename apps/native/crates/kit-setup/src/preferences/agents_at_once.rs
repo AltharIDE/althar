@@ -79,6 +79,9 @@ impl AgentsAtOnceProps {
 
 type Change = Rc<dyn Fn(Option<u32>, &mut Window, &mut App)>;
 
+/// What is said of a number.
+type Says = Rc<dyn Fn(u32) -> String>;
+
 /// What the slider keeps: the number the thumb is held on, how many times it clicked into the default, and where its
 /// track was drawn.
 #[derive(Default)]
@@ -99,7 +102,9 @@ pub struct AgentsAtOnce {
     /// The machine it is about, as its lines name it: this computer, or the workspace's.
     machine: SharedString,
     /// What its line says of a number, where that isn't the kit's.
-    note: Option<Rc<dyn Fn(u32) -> String>>,
+    note: Option<Says>,
+    /// What the default's mark says, and what is said of a number beside it, where they aren't the kit's.
+    mark: Option<(SharedString, Says)>,
     on_change: Option<Change>,
 }
 
@@ -110,6 +115,7 @@ impl AgentsAtOnce {
             props,
             machine: device().this.into(),
             note: None,
+            mark: None,
             on_change: None,
         }
     }
@@ -117,6 +123,16 @@ impl AgentsAtOnce {
     /// What its line says of a number, in place of the kit's.
     pub fn note(mut self, note: impl Fn(u32) -> String + 'static) -> AgentsAtOnce {
         self.note = Some(Rc::new(note));
+        self
+    }
+
+    /// What the default's mark says, and what a screen reader is told of a number, in place of the kit's.
+    pub fn mark(
+        mut self,
+        mark: impl Into<SharedString>,
+        value: impl Fn(u32) -> String + 'static,
+    ) -> AgentsAtOnce {
+        self.mark = Some((mark.into(), Rc::new(value)));
         self
     }
 
@@ -153,7 +169,7 @@ impl AgentsAtOnce {
             compact,
             disabled,
         } = self.props;
-        let (on_change, own_note) = (self.on_change, self.note);
+        let (on_change, own_note, own_mark) = (self.on_change, self.note, self.mark);
         let kept = window.use_keyed_state((id.clone(), "slider"), cx, |_, _| Kept::default());
         let (held, clicks, track) = {
             let kept = kept.read(cx);
@@ -379,7 +395,13 @@ impl AgentsAtOnce {
         let mut track = el(&STYLES, "track")
             .attr("role", "slider")
             // What the web says of its value beside the number: read by what asks for the attribute.
-            .attr("aria-valuetext", t.value(f64::from(n), &words_machine))
+            .attr(
+                "aria-valuetext",
+                match &own_mark {
+                    Some((_, value)) => value(n),
+                    None => t.value(f64::from(n), &words_machine),
+                },
+            )
             .when(disabled, |track| {
                 track
                     .attr("aria-disabled", "true")
@@ -457,7 +479,10 @@ impl AgentsAtOnce {
                             .when(machine.count == 1, |mark| mark.class(&STYLES, "markStart"))
                             .when(machine.count == most, |mark| mark.class(&STYLES, "markEnd"))
                             .style("left", at(machine.count))
-                            .text(t.mark(&words_machine)),
+                            .text(match &own_mark {
+                                Some((mark, _)) => mark.clone(),
+                                None => t.mark(&words_machine).into(),
+                            }),
                     )
                     .child(end(machine.count != most, most)),
             );
@@ -551,7 +576,6 @@ mod tests {
         props: AgentsAtOnceProps,
     ) -> (&mut VisualTestContext, Heard) {
         // The keys that move focus (Tab) are the kit's own bindings.
-        app.update(gpui_kit::base::init);
         let heard = Heard::default();
         let said = heard.clone();
         let cx = open(app, move |_, _| {

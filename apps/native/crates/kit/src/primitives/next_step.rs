@@ -232,7 +232,7 @@ mod tests {
     use gpui_kit::{IntoElement, accesskit};
 
     use super::NextStep;
-    use crate::primitives::harness::{after, app, click, nodes, open};
+    use crate::harness::{after, app, click, nodes, open};
 
     /// `OneStep`: a press does the step and goes no further, and the button is let go: its press stops the event
     /// where it is heard, which once left it held, at its pressed size.

@@ -322,6 +322,7 @@ impl RenderOnce for LineCommentBox {
             .aria_label(label.clone())
             .placeholder(t.placeholder)
             .default_value(self.default_value.to_string())
+            .max_length(COMMENT_NOTE)
             .rows(2)
             .on_change({
                 let kept = kept.clone();
@@ -898,6 +899,29 @@ mod tests {
         assert!(sent.borrow().is_empty());
         keys("enter", cx);
         assert_eq!(*sent.borrow(), ["one\ntwo"]);
+    }
+
+    #[test]
+    fn takes_no_more_than_a_comment_may_say() {
+        let mut app = app();
+        let sent = Rc::new(RefCell::new(String::new()));
+        let heard = sent.clone();
+        let cx = open(&mut app, move |_, _| {
+            let heard = heard.clone();
+            LineCommentBox::new(
+                "box",
+                "Line 4",
+                1,
+                move |note, _, _| *heard.borrow_mut() = note.to_owned(),
+                |_, _| {},
+            )
+            .default_value(SharedString::from("a".repeat(COMMENT_NOTE - 1)))
+            .into_any_element()
+        });
+        frame(cx);
+        cx.simulate_input("bcd");
+        keys("enter", cx);
+        assert_eq!(sent.borrow().len(), COMMENT_NOTE);
     }
 
     #[test]

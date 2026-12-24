@@ -360,8 +360,7 @@ fn reading(name: &str, figure: &str) -> El {
         )
 }
 
-/// One fact of a sheet: its label and what it is. Drawn here, as `El`s of the facts' own parent, so `.fact + .fact` reads
-/// its sibling (a `SheetFact` given as an element doesn't stand among them).
+/// One fact of a sheet: its label and what it is, as an `El` of the facts' own parent, so `.fact + .fact` reads its sibling.
 pub(super) fn fact(label: &str, value: El) -> El {
     el(&TILES, "fact")
         .child(el(&TILES, "factLabel").tag("span").text(label.to_string()))
