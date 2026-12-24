@@ -90,10 +90,16 @@ interface Registration {
   scopeName: string
   aliases?: string[]
 }
+/**
+ * Grammars left out: GLSL's project states no licence, nor does any found that wasn't made of it, so it isn't Althar's to
+ * give on. C++ alone loads it, for a shader written in a string of its own (`R"glsl(…)glsl"`), which is left uncoloured.
+ */
+const LEFT_OUT: ReadonlySet<string> = new Set(['glsl'])
 const registrations = new Map<string, Registration>()
 const loads: Array<{ name: string; main: string; loads: string[] }> = []
 for (const { name, module } of languages) {
-  const all = ((await import(Bun.resolveSync(`shiki/langs/${module}.mjs`, lib))) as { default: Registration[] }).default
+  const { default: loaded } = (await import(Bun.resolveSync(`shiki/langs/${module}.mjs`, lib))) as { default: Registration[] }
+  const all = loaded.filter((one) => !LEFT_OUT.has(one.name))
   for (const one of all) {
     const known = registrations.get(one.name)
     if (known !== undefined && JSON.stringify(known) !== JSON.stringify(one)) fail(`two grammars named ${one.name}`)

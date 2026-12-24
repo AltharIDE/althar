@@ -370,6 +370,27 @@ fn keeps_results_visible_and_ignores_late_replies_to_older_words() {
     assert!(finder.row("Retry checkout deliveries").is_none());
 }
 
+/// The words go on narrowing what was read last while the workspace reads for them, so the list never empties between one
+/// letter and the next, and nothing old is opened.
+#[test]
+fn what_was_read_last_is_searched_until_what_is_for_the_words_is_read() {
+    let finder = open();
+    finder.settle();
+    finder.type_text("retr");
+    finder.opened.calls.hold("GetSearchDocuments");
+    finder.type_text("retry");
+    assert!(finder.row("Retry checkout deliveries").is_some());
+    finder.model.enter();
+    finder.settle();
+    assert!(finder.model.take_opens().is_empty());
+    finder.type_text("database");
+    assert!(finder.row("Compact the database").is_some());
+    assert!(finder.row("Retry checkout deliveries").is_none());
+    while finder.opened.calls.let_go("GetSearchDocuments") {}
+    finder.settle();
+    assert!(finder.row("Compact the database").is_some());
+}
+
 /// The palette in a thread, its row `retry checkout` chosen, and its actions listed.
 fn actions() -> Open {
     actions_with(|_| {})

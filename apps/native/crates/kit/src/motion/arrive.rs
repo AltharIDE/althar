@@ -241,6 +241,7 @@ impl Element for Seen {
         window: &mut Window,
         cx: &mut App,
     ) {
+        window.stands_here();
         (self.tell)(bounds);
         let by = point(px(self.moves.dx), px(self.moves.dy));
         gliding(by, self.moves.scale, None, || {

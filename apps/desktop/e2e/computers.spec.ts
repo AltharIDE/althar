@@ -2,16 +2,12 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { configureWorkers, withWorkerStore, workerCertificate } from '@althar/runtime/workerWorkspace'
-import { apiClient, openLocalConnection, readLocalEndpoint } from '@althar/transport-node'
 import { test } from '@playwright/test'
-import { Effect } from 'effect'
 
-import { WORKER_PROTOCOL_VERSION } from '../../../packages/worker-protocol/src/handshake/handshake'
 import { testAgentWorker } from '../../../packages/worker-protocol/integration/workerAgentClient'
-import { workerCertificates } from '../../../packages/worker-protocol/integration/workerCertificates'
 import { repository } from '../tests/repository'
 import { expect, launch, type Win } from './driver/driver'
+import { enrollWorker, takesWorkers } from './driver/enrolledWorker'
 import { openFirstProject } from './driver/flows'
 
 /*
@@ -93,24 +89,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const paths = { profile: join(home, 'profile'), worktrees: join(home, 'worktrees') }
-  mkdirSync(paths.profile, { mode: 0o700 })
-  const tls = join(home, 'tls')
-  mkdirSync(tls, { mode: 0o700 })
-  const certificate = workerCertificates(tls)
-  // Let the workspace take workers before it starts, as `althar workers configure` does, on a port it takes for itself and
-  // says. One found free here and let go is free only until another listener takes it, as one of the app's own may as it
-  // starts, and a worker would reach that one instead.
-  await Effect.runPromise(
-    configureWorkers(paths, {
-      version: 1,
-      address: '127.0.0.1',
-      port: 0,
-      ca: certificate('home-ca.pem'),
-      certificate: certificate('home.pem'),
-      key: certificate('home.key'),
-    }),
-  )
+  const certificate = await takesWorkers(home)
   // Its private API socket is on from the start, as `althar workers enroll` reaches it.
   const app = await launch(home)
   const page = app.window
@@ -120,86 +99,8 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
     await page.setSize(1180, 760)
     await openFirstProject(app, repository(projects))
 
-    // Enroll its certificate for the project, as `althar workers enroll` does, on the running workspace.
-    const { workspaceId, projectId } = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const endpoint = yield* readLocalEndpoint(paths.profile)
-          const { api } = yield* apiClient(yield* openLocalConnection(paths.profile, endpoint.workspaceId))
-          const [project] = (yield* api.ListProjects()).projects
-          if (project === undefined) return yield* Effect.die('The project should be made')
-          return { workspaceId: endpoint.workspaceId, projectId: project.id }
-        }),
-      ),
-    )
-    const workerId = await Effect.runPromise(
-      withWorkerStore(paths.profile, workspaceId, async (store) =>
-        store.enroll(await workerCertificate(certificate('enrolled.pem')), projectId),
-      ),
-    )
-    // The port the workspace took, as it says where a worker reaches it once it has one enrolled.
-    const listening = () =>
-      Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const { api } = yield* apiClient(yield* openLocalConnection(paths.profile, workspaceId))
-            return Number(/:(\d+)$/u.exec((yield* api.GetWorkers({})).addresses?.[0] ?? '')?.[1] ?? 0)
-          }),
-        ),
-      )
-    await expect.poll(listening).toBeGreaterThan(0)
-    const port = await listening()
-    const name = `Linux worker ${workerId.slice(-6)}`
-    const hello: Parameters<ReturnType<typeof testAgentWorker>['hello']>[0] = {
-      $typeName: 'althar.worker.v1.AgentWorkerHello',
-      sideBySide: false,
-      detachedRuns: [],
-      // A worker on its home's own version: its streams name the connection they share.
-      connectionId: `wcn_${'4'.repeat(32)}`,
-      fetchesFromCodeHost: false,
-      keepsTaskFolders: false,
-      tearsDown: false,
-      runsMcpServers: false,
-      moreDetached: false,
-      takesNamedRelease: false,
-      bringsHome: false,
-      anyProject: false,
-      reportsSignIn: false,
-      signedIn: [],
-      release: '',
-      reserveBeforeTransfer: false,
-      keepsHistory: false,
-      histories: [],
-      updatesOnRequest: false,
-      version: WORKER_PROTOCOL_VERSION,
-      workerId,
-      journalId: `wjn_${'3'.repeat(32)}`,
-      capabilities: [
-        {
-          $typeName: 'althar.worker.v1.AgentWorkerCapability',
-          manyCommands: false,
-          terminals: false,
-          folderFiles: false,
-          folderRuns: false,
-          refPuts: false,
-          keptHelpers: false,
-          fileParts: false,
-          projectId,
-          providerId: 'codex',
-          workspaceSetup: false,
-          managedCommands: false,
-          managedPreview: false,
-          workspaceSets: false,
-          helperAgents: false,
-          skillFiles: false,
-          helperSkillFiles: false,
-          helperCheckouts: false,
-          fileReads: false,
-          workspaceIndex: false,
-          fileWrites: false,
-        },
-      ],
-    }
+    const { hello, port } = await enrollWorker(home, certificate)
+    const name = `Linux worker ${hello.workerId.slice(-6)}`
     const connect = () => {
       const worker = testAgentWorker(port, certificate, 'enrolled', 120_000)
       workers.push(worker)
