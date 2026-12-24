@@ -28,8 +28,8 @@ use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Context, Div, Entity, FocusHandle, FontWeight,
-    HeldStates, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
+    AnyElement, AnyView, App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle,
+    FontWeight, HeldStates, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
     KeystrokeEvent, ModifiersChangedEvent, ParentElement, Render, Role, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, WindowId, div,
     px,
@@ -124,6 +124,12 @@ struct ProjectsRead {
     objects: Arc<ShownById>,
     projects: Rc<Vec<ProjectSummary>>,
 }
+
+/// What the window reads of its own workspace's projects is something else than it was: heard while it is parked too,
+/// when nothing draws it.
+pub struct ProjectsMoved;
+
+impl EventEmitter<ProjectsMoved> for WindowView {}
 
 /// The workspaces' menu at the end of the bar, for the workspace the window is on, where the app gives one.
 pub type MenuOf =
@@ -329,6 +335,8 @@ pub struct WindowView {
     /// What waits in each project while a merge in it is under way, and what draws the bar again as one moves.
     yours: Option<(Yours, Task<()>)>,
     waiting: HashMap<String, usize>,
+    /// Its own workspace's projects as last told ([`ProjectsMoved`]).
+    told: Option<Rc<Vec<ProjectSummary>>>,
     looking: Option<Task<()>>,
     /// The window's listener on the workspaces, and what hears it on this thread.
     hearing: u64,
@@ -432,6 +440,7 @@ impl WindowView {
             warm: None,
             yours: None,
             waiting: HashMap::new(),
+            told: None,
             looking: None,
             hearing,
             parked: false,
@@ -1184,6 +1193,17 @@ impl WindowView {
         }
         self.first_screen(cx);
         self.keep_warm(cx);
+        self.tell_projects(cx);
+    }
+
+    fn tell_projects(&mut self, cx: &mut Context<WindowView>) {
+        let Some(projects) = self.projects_of(&self.on, cx) else {
+            return;
+        };
+        if !(self.told.as_ref()).is_some_and(|told| Rc::ptr_eq(told, &projects)) {
+            self.told = Some(projects);
+            cx.emit(ProjectsMoved);
+        }
     }
 
     /// The first screen, made once this computer's projects are read and there is none, and let go once it is over.

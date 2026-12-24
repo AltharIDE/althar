@@ -37,7 +37,7 @@ pub use live::{Holds, Live, scope};
 pub use opens::opens;
 #[cfg(feature = "test-hooks")]
 pub use window::DRAWN;
-pub use window::{Ask, Screen, WindowView};
+pub use window::{Ask, ProjectsMoved, Screen, WindowView};
 
 /// Puts in place what the window's views draw with: the kit's fonts and theme. Once, as the app starts.
 pub fn init(cx: &mut App) {

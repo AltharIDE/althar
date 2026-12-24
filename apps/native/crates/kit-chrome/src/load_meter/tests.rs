@@ -85,7 +85,7 @@ fn idle(swap: Option<serde_json::Value>) -> althar_kit::primitives::LoadGlance {
 /// `says swap under memory only where the computer has any, none in use said as nothing, never as 0%`.
 #[test]
 fn swap_is_said_under_memory_only_where_there_is_any() {
-    use crate::offline::harness;
+    use crate::harness;
     use gpui_kit::IntoElement as _;
 
     let mut app = harness::app();
@@ -108,7 +108,7 @@ fn swap_is_said_under_memory_only_where_there_is_any() {
 /// `keeps swap out of the bar`.
 #[test]
 fn swap_is_kept_out_of_the_bar() {
-    use crate::offline::harness;
+    use crate::harness;
     use gpui_kit::{IntoElement as _, Role};
 
     let mut app = harness::app();
