@@ -53,7 +53,8 @@ const EMPTY = join(tmpdir(), 'althar-windows', 'empty')
 const REMOTE = join(HOME, 'api.git')
 
 /** What each app is started with, besides what every spec's app has: the fake GitHub's repository, a computer always as busy, and the idea Home draws. */
-export const ENV = { ALTHAR_FAKE_REMOTE: REMOTE, ALTHAR_FAKE_LOAD: '0.3', ALTHAR_FAKE_DRAW: '0.5' }
+/** Its load is between two of the meter's bars, never on the edge of one, which either app may round either way. */
+export const ENV = { ALTHAR_FAKE_REMOTE: REMOTE, ALTHAR_FAKE_LOAD: '0.35', ALTHAR_FAKE_DRAW: '0.5' }
 
 const git = (cwd: string, ...args: ReadonlyArray<string>) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...author } })
