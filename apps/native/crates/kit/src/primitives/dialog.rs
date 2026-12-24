@@ -308,6 +308,8 @@ fn give_back(
         && let Some(before) = before.and_then(|before| before.upgrade())
         && before.is_rendered(window)
     {
+        // Without its tip: the web leaves the focus with the page here, and shows none.
+        super::hover_card::press_brings_focus(&before, cx);
         before.focus(window, cx);
         return;
     }
@@ -1043,6 +1045,51 @@ mod tests {
             keys("escape", cx);
             after(Duration::from_millis(600), cx);
         }
+    }
+
+    /// Opened from a menu, it gives focus back to the menu's button, whose tip stays away: the web's has no focus then.
+    #[test]
+    fn gives_focus_back_to_a_menus_button_without_its_tip() {
+        use crate::foundations::IconName;
+        use crate::primitives::{IconButton, Menu, MenuItem};
+        let mut app = app();
+        let asked = Rc::new(Cell::new(false));
+        let state = asked.clone();
+        let cx = open(&mut app, move |_, _| {
+            let (asks, closes) = (state.clone(), state.clone());
+            let delete = MenuItem::new("Delete…").on_select(move |_, window, _| {
+                asks.set(true);
+                window.refresh();
+            });
+            let button = IconButton::new("more", IconName::More, "More");
+            div()
+                .child(Menu::new("menu", button, "More").child(delete))
+                .children(state.get().then(|| {
+                    Dialog::new("dialog", "Delete it?", move |window, _| {
+                        closes.set(false);
+                        window.refresh();
+                    })
+                    .child(Field::new("why").aria_label("Why"))
+                }))
+                .into_any_element()
+        });
+        let more = named(accesskit::Role::Button, "More", cx).bounds.center();
+        click(more, cx);
+        after(Duration::from_millis(600), cx);
+        let item = named(accesskit::Role::MenuItem, "Delete…", cx);
+        click(item.bounds.center(), cx);
+        after(Duration::from_millis(600), cx);
+        assert!(asked.get());
+        keys("escape", cx);
+        after(Duration::from_millis(600), cx);
+        assert!(!asked.get());
+        let has =
+            |role, cx: &mut VisualTestContext| nodes(cx).iter().any(|one| one.node.role() == role);
+        assert!(!has(accesskit::Role::Tooltip, cx));
+        // It has the focus all the same.
+        keys("enter", cx);
+        after(Duration::from_millis(600), cx);
+        assert!(has(accesskit::Role::Menu, cx));
     }
 
     /// Enter in a field submits the form once (the web story asserts `toHaveBeenCalledOnce`).
