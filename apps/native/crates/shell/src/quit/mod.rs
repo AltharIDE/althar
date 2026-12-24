@@ -187,8 +187,6 @@ struct State {
     asking: Option<Sender<QuitAnswer>>,
     /// The question is in a window: that window closing is a Cancel.
     in_window: bool,
-    /// The person chose to keep working in the background.
-    keeping_on: bool,
 }
 
 /// Quitting, as the app asks it.
@@ -209,16 +207,12 @@ impl Quitting {
         log: MainLog,
         testing: QuitTesting,
     ) -> Quitting {
-        let keeping_on = preferences.now().keep_working_on_close;
         Quitting {
             hooks,
             preferences,
             log,
             testing,
-            state: Arc::new(Mutex::new(State {
-                keeping_on,
-                ..State::default()
-            })),
+            state: Arc::default(),
             in_tray: Arc::new(ClaimOnce::default()),
         }
     }
@@ -232,11 +226,6 @@ impl Quitting {
     /// Whether the runtime may be asked to stop as Althar quits: the person said so, or nothing was at work.
     pub fn confirmed(&self) -> bool {
         self.state().confirmed || self.testing.without_asking
-    }
-
-    /// Whether closing the last window keeps Althar working, as the person chose.
-    pub fn keep_on(&self, on: bool) {
-        self.state().keeping_on = on;
     }
 
     /// Asks the person what to do with the work under way, and does it, on a thread of its own; a Quit again while it
@@ -308,7 +297,8 @@ impl Quitting {
             }
             QuitAnswer::Background => {
                 hooks.stays();
-                self.state().keeping_on = true;
+                // Held before the windows close, as the last to close asks it.
+                (self.preferences).hold(|now| now.keep_working_on_close = true);
                 hooks.close_windows();
                 self.remember(true);
             }
@@ -384,7 +374,7 @@ impl Quitting {
             return;
         }
         let tray = self.hooks.edge().is_some_and(|edge| edge.tray);
-        let keeping_on = self.state().keeping_on;
+        let keeping_on = self.preferences.now().keep_working_on_close;
         match last_closed_does(false, tray, keeping_on) {
             LastClosed::Tray => self.say_in_tray(),
             // The last window closing, and the last of the app's windows, are two requests for one quit: not the
@@ -687,6 +677,28 @@ mod tests {
             assert_eq!(app.stays.load(Ordering::SeqCst), stays, "{answer:?}");
             assert_eq!(app.quit.load(Ordering::SeqCst), stays == 0, "{answer:?}");
         }
+    }
+
+    #[test]
+    fn closing_the_last_window_heeds_what_settings_says_now() {
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        let app = Arc::new(App::default());
+        *app.work.lock().unwrap() =
+            Some(json!({ "leads": 0, "reviews": 0, "runs": 0, "left": 0, "terminals": 0 }));
+        let (quitting, preferences, _profile, finished) = quitting_for(&app);
+        preferences.set("keepWorkingOnClose", json!(true)).unwrap();
+        quitting.last_closed();
+        assert!(quitting.state().asking.is_none());
+        assert!(
+            (finished.recv_timeout(Duration::from_millis(300))).is_err()
+                && !app.quit.load(Ordering::SeqCst)
+        );
+        preferences.set("keepWorkingOnClose", json!(false)).unwrap();
+        quitting.last_closed();
+        finished.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(app.quit.load(Ordering::SeqCst));
     }
 
     #[test]
