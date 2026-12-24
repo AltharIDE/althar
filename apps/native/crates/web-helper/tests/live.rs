@@ -926,7 +926,18 @@ fn a_proxy_script_says_how_an_address_is_reached() {
         None
     );
     std::thread::sleep(Duration::from_millis(300));
-    assert!(other.accept().is_err(), "a script reached a server");
+    if let Ok((mut reached, _)) = other.accept() {
+        use std::io::Read as _;
+        // What it says tells a script's own request from a connection meant for whoever had the port before.
+        let mut said = [0; 512];
+        let _ = reached.set_nonblocking(false);
+        let _ = reached.set_read_timeout(Some(Duration::from_secs(1)));
+        let read = reached.read(&mut said).unwrap_or(0);
+        panic!(
+            "a script reached a server, which heard {:?}",
+            String::from_utf8_lossy(&said[..read])
+        );
+    }
 }
 
 /// Nothing of a canvas reaches one of Althar's own listeners by a WebSocket or WebRTC, which the handler of its requests
