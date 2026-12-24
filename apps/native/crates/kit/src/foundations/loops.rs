@@ -66,6 +66,8 @@ pub fn held() -> bool {
 /// soft pictures over each other.
 pub(super) const LIT: Duration = Duration::from_millis(90);
 
+static SOFTWARE: OnceLock<bool> = OnceLock::new();
+
 thread_local! {
     /// The windows whose light drifts, for as long as it does ([`lit`]).
     static LIGHTS: RefCell<Vec<(WindowId, Weak<()>)>> = const { RefCell::new(Vec::new()) };
@@ -90,21 +92,32 @@ fn is_lit(window: &Window) -> bool {
 }
 
 /// The least time between two frames of what the scene moves alone ([`super::looped`]): 30 a second, less what they come
-/// early by, which its slow drifts and small wheels need no more than; 15 where the processor draws them, a frame then
-/// costing it some 25 ms, and twice that with Althar's light in view: what moves there steps as the light does, as a frame
-/// for it alone would draw the light again.
+/// early by, which its slow drifts and small wheels need no more than; 9 where the processor draws them, as each frame then
+/// draws the window whole, some 25 ms of it, or twice that with Althar's light in view: what moves there steps as the light
+/// does ([`LIT`]), as a frame for it alone would draw the light again.
 pub fn pace(window: &Window) -> Duration {
     match (software(window), is_lit(window)) {
         (true, true) => LIT,
-        (true, false) => Duration::from_millis(66),
+        (true, false) => Duration::from_millis(110),
         (false, _) => Duration::from_millis(28),
     }
+}
+
+/// How long words that come in wait for those after them, once some are shown: none with a graphics card; where the
+/// processor draws the window they come some 13 times a second, for the same reason. Known once a loop or the window has
+/// asked how it is drawn ([`drawn_by`]), and none until then.
+pub fn words_wait() -> Option<Duration> {
+    (SOFTWARE.get().copied().unwrap_or(false)).then(|| Duration::from_millis(75))
+}
+
+/// Finds out how `window` is drawn, for what is asked with no window ([`words_wait`]).
+pub fn drawn_by(window: &Window) {
+    software(window);
 }
 
 /// Whether the processor draws what the window shows, with no graphics card to: each frame costs it by how much there is to
 /// fill.
 pub(super) fn software(window: &Window) -> bool {
-    static SOFTWARE: OnceLock<bool> = OnceLock::new();
     *SOFTWARE.get_or_init(|| {
         let specs = window.gpu_specs();
         specs.is_some_and(|specs| specs.is_software_emulated)

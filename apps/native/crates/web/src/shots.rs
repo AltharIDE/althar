@@ -63,7 +63,7 @@ const HEIGHT: &str = "Math.max(document.documentElement.scrollHeight, document.b
 /// where it can't read.
 fn element(selector: &str) -> String {
     format!(
-        "(() => {{\n  let found\n  try {{ found = document.querySelector({}) }} catch (error) {{ return String(error && error.message || error) }}\n  if (!found) return null\n  found.scrollIntoView({{ block: 'start', inline: 'start' }})\n  const box = found.getBoundingClientRect()\n  return {{ x: Math.max(0, Math.floor(box.x)), y: Math.max(0, Math.floor(box.y)), width: Math.ceil(box.width), height: Math.ceil(box.height) }}\n}})()",
+        "(() => {{\n  let found\n  try {{ found = document.querySelector({}) }} catch (error) {{ return String(error && error.message || error) }}\n  if (!found) return null\n  found.scrollIntoView({{ block: 'start', inline: 'start' }})\n  const box = found.getBoundingClientRect()\n  return {{ x: Math.floor(Math.max(0, box.x) + scrollX), y: Math.floor(Math.max(0, box.y) + scrollY), width: Math.ceil(box.width), height: Math.ceil(box.height) }}\n}})()",
         Value::String(selector.to_owned())
     )
 }
@@ -115,6 +115,7 @@ fn evaluate(devtools: &Devtools, expression: &str, by: Instant) -> Result<Value,
 pub fn take(web: &Web, shot: &Shot, listening: &[u16], within: Duration) -> Result<Taken, String> {
     let by = Instant::now() + within;
     let (tell, heard) = mpsc::channel();
+    let answers = web.clone();
     let page = web
         .open(
             Opening {
@@ -136,7 +137,9 @@ pub fn take(web: &Web, shot: &Shot, listening: &[u16], within: Duration) -> Resu
                 allowed: allowed_for(shot),
             },
             move |event| {
-                let _ = tell.send(event);
+                if !answers.dismisses(&event) {
+                    let _ = tell.send(event);
+                }
             },
         )
         .map_err(|why| why.words())?;
