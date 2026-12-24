@@ -707,6 +707,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     thick as its thickness has.
 163. **No line is drawn under a "…" or through it** (`gpui`). The "…" of a line cut short took the underline and the
     strike-through of the words before it, where Chromium draws neither.
+164. **A monospaced font added later is known as one** (`cosmic-text`, tested in `gpui_renderer_wgpu`). Which fonts are was
+    noted as the text system starts, before an app adds its own, so a "✖" the kit's mono lacks was drawn in a
+    proportional font, and what follows it stood further right.
 
 ### What the patches don't do yet
 

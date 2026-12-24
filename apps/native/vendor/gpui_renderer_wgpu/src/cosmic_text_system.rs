@@ -1932,6 +1932,22 @@ mod tests {
     }
 
     #[test]
+    fn a_monospaced_font_added_is_known_as_one() -> Result<()> {
+        let text_system = text_system()?;
+        text_system.add_fonts(vec![Cow::Borrowed(LILEX)])?;
+        let monospaced = |family: &str| -> Result<bool> {
+            let font_id = text_system.font_id(&gpui::font(family.to_owned()))?;
+            let state = text_system.0.read();
+            Ok(state
+                .font_system
+                .is_monospace(state.loaded_font(font_id).font.id()))
+        };
+        assert!(monospaced("Lilex")?);
+        assert!(!monospaced("IBM Plex Sans")?);
+        Ok(())
+    }
+
+    #[test]
     fn emoji_are_the_clusters_drawn_as_one() {
         let found = |text: &'static str| -> Vec<&'static str> {
             let clusters = emoji_clusters(text).into_iter();
