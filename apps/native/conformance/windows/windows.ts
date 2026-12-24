@@ -5,13 +5,13 @@
  * stories' own rules.
  *
  *   bun apps/native/conformance/windows/windows.ts [--app electron,native] [--screens 'task--*,home--*']
- *     [--sizes 1280x840,880x600] [--themes light,dark] [--reseed] [--no-compare] [--out <dir>]
+ *     [--sizes 1280x840,880x600] [--themes light,dark] [--scales 1,2] [--reseed] [--no-compare] [--out <dir>]
  *
  * Electron's app is the desktop's build (`vp run @althar/desktop#build`), the native one `ALTHAR_NATIVE_APP`, or the
  * release build with `--features test-hooks`. On Linux they run on a display of their own that no one sees.
  */
 
-import { cpSync, readdirSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, readdirSync, readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { chooseDisplay, displayEnv, onPath, startXvfb, type Xvfb } from '../../../desktop/scripts/display'
@@ -40,7 +40,7 @@ const options = (() => {
     index += inline === undefined ? 1 : 0
     given.set(name, inline ?? argv[index] ?? fail(`--${name} needs a value`))
   }
-  const known = ['app', 'screens', 'sizes', 'themes', 'reseed', 'no-compare', 'list', 'out']
+  const known = ['app', 'screens', 'sizes', 'themes', 'scales', 'reseed', 'no-compare', 'list', 'out']
   for (const name of given.keys()) if (!known.includes(name)) fail(`there is no --${name}`)
   const listed = (name: string, usual: string) => (given.get(name) ?? usual).split(',').map((one) => one.trim())
   return {
@@ -56,6 +56,9 @@ const options = (() => {
     }),
     themes: listed('themes', 'light,dark').map((one) =>
       one === 'light' || one === 'dark' ? one : fail(`--themes is light or dark, not ${one}`),
+    ),
+    scales: listed('scales', '1').map((one) =>
+      Number(one) > 0 ? Number(one) : fail(`--scales is device pixels to a logical one, not ${one}`),
     ),
     out: resolve(given.get('out') ?? join(conformance, 'out/windows')),
     reseed: given.has('reseed'),
@@ -78,7 +81,10 @@ const display = chooseDisplay(process.platform, process.env, (program) => onPath
 if (!options.lists) {
   if (display.kind === 'fail') fail(display.message)
   if (display.kind === 'xvfb') {
-    xvfb = startXvfb(display.program)
+    // Room for the largest window at the densest: the native app's pictures are the display's own.
+    const most = (side: 'width' | 'height', usual: number) =>
+      Math.max(usual, ...options.sizes.map((size) => Math.ceil(size[side] * Math.max(...options.scales))))
+    xvfb = startXvfb(display.program, undefined, `${most('width', 1280)}x${most('height', 1024)}x24`)
     runWith(displayEnv(display, process.env, { display: await xvfb.ready, authority: xvfb.authority }))
   } else if (display.kind === 'headless') runWith(displayEnv(display, process.env))
 }
@@ -87,7 +93,8 @@ const { launchElectron, ELECTRON } = await import('../../../desktop/e2e/driver/e
 const { launchNative, NATIVE } = await import('../../../desktop/e2e/driver/native')
 const { readPage } = await import('../web/readPage')
 const { SCREENS } = await import('./screens')
-const { empty, ENV, seeded } = await import('./seed')
+const { empty, ENV, seeded, SEEDED } = await import('./seed')
+type On = 'empty' | (typeof SEEDED)[number]
 type App = Awaited<ReturnType<typeof launchElectron>>
 
 const wanted = SCREENS.filter((screen) => options.screens.some((pattern) => pattern.test(screen.name)))
@@ -153,12 +160,15 @@ const keepEngine = (home: string) => {
   for (const { name } of fetched) cpSync(join(web, name), join(ENGINE, name), { recursive: true, verbatimSymlinks: true })
 }
 
-const capture = async (kind: 'electron' | 'native', on: 'seeded' | 'empty') => {
+const reseeded = new Set<string>()
+
+const capture = async (kind: 'electron' | 'native', scale: number, on: On) => {
   const screens = wanted.filter((screen) => screen.on === on)
   if (screens.length === 0) return
-  const home = on === 'seeded' ? await seeded(options.out, options.reseed && kind === options.apps[0]) : empty()
+  const home = on === 'empty' ? empty() : await seeded(on, options.out, options.reseed && !reseeded.has(on))
+  reseeded.add(on)
   if (kind === 'native') engine()
-  const app = await (kind === 'electron' ? launchElectron : launchNative)(home, ENV, {})
+  const app = await (kind === 'electron' ? launchElectron : launchNative)(home, ENV, scale === 1 ? {} : { scale })
   const { window } = app
   try {
     // Home's idea is the same in both, not one at random: the native app is told by its environment (ENV).
@@ -170,7 +180,7 @@ const capture = async (kind: 'electron' | 'native', on: 'seeded' | 'empty') => {
     // What moves for as long as it is there rests, on both.
     await window.emulate({ colorScheme: 'light', reducedMotion: 'reduce' })
     for (const screen of screens) {
-      const names = options.sizes.flatMap(({ width }) => options.themes.map((theme) => caseKey(screen.name, theme, 1, [`w${width}`])))
+      const names = options.sizes.flatMap(({ width }) => options.themes.map((theme) => caseKey(screen.name, theme, scale, [`w${width}`])))
       try {
         await window.setSize(1280, 840)
         await wears(app, 'light')
@@ -178,7 +188,7 @@ const capture = async (kind: 'electron' | 'native', on: 'seeded' | 'empty') => {
         for (const { width, height } of options.sizes) {
           await window.setSize(width, height)
           for (const theme of options.themes) {
-            const key = caseKey(screen.name, theme, 1, [`w${width}`])
+            const key = caseKey(screen.name, theme, scale, [`w${width}`])
             const folder = join(options.out, kind, key)
             rmSync(folder, { recursive: true, force: true })
             mkdirSync(folder, { recursive: true })
@@ -188,11 +198,21 @@ const capture = async (kind: 'electron' | 'native', on: 'seeded' | 'empty') => {
             const { read, settled } = await standing(app)
             // An artifact's page is a view of its own over Electron's window, which the window's own picture leaves out.
             const paged = (await app.canvas.shown()) !== null
-            await (paged ? app.canvas : window).screenshot({ path: join(folder, 'shot.png') })
+            const shot = { path: join(folder, 'shot.png') }
+            // Twice the same too: what fades in is among the lines read before it is seen. What never rests is taken as it is.
+            let [before, same] = [Buffer.alloc(0), false]
+            for (let time = 0; time < 5 && !same; time += 1) {
+              if (time > 0) await Bun.sleep(200)
+              if (page === undefined || paged) await (paged ? app.canvas : window).screenshot(shot)
+              else await page.screenshot({ ...shot, scale: 'device' })
+              const now = readFileSync(shot.path)
+              same = now.equals(before)
+              before = now
+            }
             const said = {
               story: screen.name,
               theme,
-              scale: 1,
+              scale,
               viewport: { width, height },
               layout: 'fullscreen',
               root: { x: 0, y: 0, width, height },
@@ -225,7 +245,8 @@ const capture = async (kind: 'electron' | 'native', on: 'seeded' | 'empty') => {
   }
 }
 
-for (const kind of options.apps) for (const on of ['seeded', 'empty'] as const) await capture(kind, on)
+for (const kind of options.apps)
+  for (const scale of options.scales) for (const on of [...SEEDED, 'empty'] as const) await capture(kind, scale, on)
 
 say(`\n${taken} windows read${failures.length > 0 ? `; ${failures.length} screens couldn’t be reached:` : '.'}`)
 for (const failure of failures) say(`  ${failure}`)

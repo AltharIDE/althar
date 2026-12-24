@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process'
 
 import type { App } from './app'
 import { ELECTRON } from './electron'
-import { NATIVE, X_WINDOW } from './native'
+import { NATIVE, PROCESS, X_WINDOW } from './native'
+import { onWayland, seat, swayAt, swayFocus, swayWindow } from './sway'
 
 /* The window as the system holds it: its size, the smallest it goes, and the pointer of the system's own over it. */
 
@@ -12,6 +13,16 @@ export const xWindow = (app: App) => {
   if (window === undefined) throw new Error('Not a native app of the driver')
   return window()
 }
+
+/** The app's own process, whose windows a system names. */
+export const processOf = (app: App): number => {
+  const pid = ELECTRON.get(app)?.electronApp.process().pid ?? PROCESS.get(app)?.()
+  if (pid === undefined) throw new Error('Not an app of the driver')
+  return pid
+}
+
+/** Its process, where it is on Wayland. */
+const onSway = (app: App) => (onWayland() ? processOf(app) : undefined)
 
 export interface Frame {
   readonly size: readonly [number, number]
@@ -38,12 +49,24 @@ export const frameOf = async (app: App): Promise<Frame> => {
 
 /** Double-clicks the native app's window at a place in it with the display's own pointer, as a person does. */
 export const doubleClickByPointer = (app: App, x: number, y: number): void => {
+  const pid = onSway(app)
+  if (pid !== undefined) {
+    const { rect } = swayWindow(pid)
+    const click = ['press', ',', 'release']
+    seat(...swayAt(rect.x + x, rect.y + y), ',', 'wait', 50, ',', ...click, ',', 'wait', 60, ',', ...click)
+    return
+  }
   const at = ['mousemove', '--window', xWindow(app), String(Math.round(x)), String(Math.round(y))]
   execFileSync('xdotool', [...at, 'click', '--repeat', '2', '--delay', '60', '1'])
 }
 
 /** Presses a chord on the display's own keyboard, in xdotool's names, as the native app's window has it. */
 export const pressByKeyboard = (app: App, chord: string): void => {
+  const pid = onSway(app)
+  if (pid !== undefined) {
+    swayFocus(pid)
+    return void seat('key', chord)
+  }
   execFileSync('xdotool', ['windowfocus', '--sync', xWindow(app), 'key', chord])
 }
 
@@ -52,7 +75,25 @@ export const pressByKeyboard = (app: App, chord: string): void => {
  * on a display with no window manager isn't until it is told. Only then is leaving a field heard.
  */
 export const inFront = (app: App): void => {
+  const pid = onSway(app)
+  if (pid !== undefined) return swayFocus(pid)
   if (X_WINDOW.has(app) && process.platform === 'linux') execFileSync('xdotool', ['windowfocus', '--sync', xWindow(app)])
+}
+
+const dragOnSway = (pid: number, [first, ...rest]: ReadonlyArray<readonly [x: number, y: number]>): void => {
+  if (first === undefined) return
+  // By the outputs' own places: the window may go with the pointer.
+  const { rect } = swayWindow(pid)
+  const at = ([x, y]: readonly [number, number]) => [...swayAt(rect.x + x, rect.y + y), ',', 'wait', 40, ',']
+  const does = [...at(first), 'press', ',', 'wait', 100, ',']
+  let from = first
+  for (const to of rest) {
+    for (let step = 1; step <= 8; step++)
+      does.push(...at([from[0] + ((to[0] - from[0]) * step) / 8, from[1] + ((to[1] - from[1]) * step) / 8]))
+    from = to
+  }
+  // Held still a moment, as a hand is: a window that follows is where it was let go.
+  seat(...does, 'wait', 150, ',', 'release')
 }
 
 /**
@@ -60,6 +101,8 @@ export const inFront = (app: App): void => {
  * a hand's pace, as xdotool has it: what is under the pointer hears it come.
  */
 export const dragByPointer = (app: App, points: ReadonlyArray<readonly [x: number, y: number]>): void => {
+  const pid = onSway(app)
+  if (pid !== undefined) return dragOnSway(pid, points)
   const window = xWindow(app)
   // `--` before what may be less than nothing, past the window's left or top.
   const goes = (x: number, y: number) => [

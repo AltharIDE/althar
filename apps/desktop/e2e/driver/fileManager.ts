@@ -127,6 +127,7 @@ $user = Add-Type -PassThru -Name Screen -Namespace Althar -MemberDefinition @'
 [DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr more);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect at);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr box, int which);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title);
@@ -219,7 +220,9 @@ switch ($ask.does) {
     $x, $y = $points[0]
     [void]$user::SetCursorPos($x, $y); $user::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 200
     $user::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 300
-    foreach ($to in ($points | Select-Object -Skip 1)) {
+    # By their places: a list of one point, skipped to, is unrolled into its two numbers.
+    for ($next = 1; $next -lt $points.Count; $next++) {
+      $to = $points[$next]
       for ($step = 1; $step -le 20; $step++) {
         [void]$user::SetCursorPos($x + ($to[0] - $x) * $step / 20, $y + ($to[1] - $y) * $step / 20)
         # A move of the hardware's too: an app that drags hears no pointer only put elsewhere.
@@ -242,8 +245,17 @@ switch ($ask.does) {
   }
   'escape' { Send-Keys '{ESC}'; 'null' }
   'choose' {
-    Start-Sleep -Milliseconds 700
-    Send-Keys ($ask.path + '{ENTER}')
+    # Typed where the picker puts the caret as it opens, its field for a name, and taken by its first button: Select Folder, or Open.
+    Start-Sleep -Milliseconds 1500
+    Send-Keys $ask.path
+    Start-Sleep -Milliseconds 1000
+    $takes = $user::GetDlgItem((Get-Box), 1)
+    if ($takes -eq [IntPtr]::Zero) { throw 'The picker has no button to take it by' }
+    $at = New-Object Althar.Screen+Rect
+    [void]$user::GetWindowRect($takes, [ref]$at)
+    [void]$user::SetCursorPos(($at.Left + $at.Right) / 2, ($at.Top + $at.Bottom) / 2)
+    $user::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); $user::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 1000
     'null'
   }
   'picture' {
