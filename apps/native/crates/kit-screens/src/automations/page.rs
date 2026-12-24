@@ -6,9 +6,8 @@
 //! field the size of the title, its prompt ready to type, and Save, which keeps it off, or Turn on. What a new one is
 //! missing is said under its field.
 //!
-//! The web's bar sticks within the page that scrolls (`position: sticky`); here it stands over it, and the page scrolls
-//! under it. The web takes the focus to the first field that says what is missing, and there scrolls to it; here its name
-//! takes it, and its prompt says so where it is.
+//! The web takes the focus to the first field that says what is missing, and there scrolls to it; here its name takes it,
+//! and its prompt says so where it is.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -859,21 +858,12 @@ impl RenderOnce for AutomationPage {
         let lacks = kept.read(cx).lacks.clone();
         let view = el(&STYLES, "view")
             .attr("id", self.id.to_string())
-            .style("display", "flex")
-            .style("flex-direction", "column")
-            .style("overflow", "hidden")
-            .on(div().id(self.id.clone()))
+            .on(div()
+                .id(self.id.clone())
+                .overflow_y_scroll()
+                .track_scroll(&scroll))
             .child(bar)
-            .child(
-                El::new()
-                    .style("flex", "1")
-                    .style("min-height", "0")
-                    .on(div()
-                        .id(self.sub("scrolls"))
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll))
-                    .child(column),
-            )
+            .child(column)
             .when_some(dialog, |view, dialog| view.element(dialog));
         Provide::new(Rc::new(lacks), view)
     }

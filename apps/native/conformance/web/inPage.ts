@@ -289,8 +289,16 @@ export const settle = async ({ rounds, scriptWait }: { rounds: number; scriptWai
     looping = await asking()
   }
   step()
-  await frame()
-  await frame()
+  // The compositor draws a held one as it last ran it, where the page's own value for it is what it was before it ran:
+  // each is moved partway and back, so where it is held is said to it again.
+  for (const away of [true, false]) {
+    for (const animation of paused) {
+      const { delay = 0, duration } = animation.effect?.getComputedTiming() ?? {}
+      animation.currentTime = away ? Math.max(0, delay) + Number(duration) / 3 : 0
+    }
+    if (paused.size > 0) await frame()
+    await frame()
+  }
   return { settled: still && !looping && running().length === 0, infinite: paused.size, looping }
 }
 
