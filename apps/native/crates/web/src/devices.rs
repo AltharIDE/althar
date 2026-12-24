@@ -2,11 +2,12 @@
 //! the device's size and drawn whole, scaled to fit the panel. A tablet and a phone are also touch screens with a
 //! mobile browser's user agent. Pure. Ports `apps/desktop/src/main/browser/devices.ts`.
 
-use serde_json::Value;
+use serde::Serialize;
 
 use crate::picked::js_round;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Viewport {
     #[default]
     Fit,
@@ -65,13 +66,6 @@ pub const PHONE: Device = Device {
     height: 844.0,
     mobile: true,
 };
-
-/// Whether a value is the name of a viewport.
-pub fn is_viewport(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|s| VIEWPORTS.iter().any(|v| v.as_str() == s))
-}
 
 /// A device's size, or `None` for the panel's own.
 pub fn device_of(viewport: Viewport) -> Option<Device> {
