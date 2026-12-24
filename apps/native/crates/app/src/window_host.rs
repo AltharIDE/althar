@@ -302,11 +302,12 @@ pub fn picking(options: PathPromptOptions, cx: &AsyncApp) -> BoxedLocal<Vec<Path
     asked_for(options, cx)
 }
 
-/// What the system's picker gives for `options`: none where the person cancels.
+/// What the system's picker gives for `options`: none where the person cancels. It opens once it's waited for: a press asks
+/// while it holds the app, which can't be taken again until it's done.
 fn asked_for(options: PathPromptOptions, cx: &AsyncApp) -> BoxedLocal<Vec<PathBuf>> {
-    let picked = cx.update(|cx| cx.prompt_for_paths(options));
     let mut cx = cx.clone();
     async move {
+        let picked = cx.update(|cx| cx.prompt_for_paths(options));
         match picked.await {
             Ok(Ok(paths)) => paths.unwrap_or_default(),
             Ok(Err(error)) => {
