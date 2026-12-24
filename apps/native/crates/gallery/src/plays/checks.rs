@@ -86,8 +86,15 @@ impl<H: Host> Driver<'_, H> {
                 }
             }
             Assert::Visible => {
-                let element = self.one(&target()?)?;
-                holds(visible(self.page()?, &element), "it isn't visible")
+                let shows = |driver: &mut Self| -> Run<bool> {
+                    let element = driver.one(&target()?)?;
+                    Ok(visible(driver.page()?, &element))
+                };
+                let shown = shows(self)? && {
+                    self.draw_now()?;
+                    shows(self)?
+                };
+                holds(shown, "it isn't visible")
             }
             Assert::Focused => {
                 let element = self.one(&target()?)?;
@@ -687,7 +694,10 @@ fn visible(page: &Page, element: &Element) -> bool {
         Element::Root | Element::Body => true,
         Element::Dom(at) => targets::dom_index(page, at).is_some_and(|index| {
             let element = &page.dom[index];
-            element.visible && !element.bounds.is_empty()
+            // What it stands in may be no element of the engine's (a dialog's box, as it comes): its words say so.
+            let mut words = page.lines[element.lines.clone()].iter().peekable();
+            let shows = words.peek().is_none() || words.any(|line| line.opacity > 0.);
+            shows && element.visible && !element.bounds.is_empty()
         }),
     }
 }
@@ -721,5 +731,31 @@ fn focus_said(page: &Page) -> String {
             node.name
         ),
         None => "nothing".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::page::{Line, Page};
+    use gpui_kit::{bounds, point, px, size};
+
+    /// Words painted transparent don't show, though no element of the engine's round them says it fades: a dialog's
+    /// box, as it comes, is none.
+    #[test]
+    fn what_is_painted_transparent_does_not_show() {
+        let at = bounds(point(px(0.), px(0.)), size(px(40.), px(16.)));
+        let shows = |opacities: &[f32]| {
+            let mut page = Page {
+                lines: opacities.iter().map(|to| Line::painted(at, *to)).collect(),
+                ..Page::default()
+            };
+            let mut words = super::targets::tests::element("p", at, None);
+            words.lines = 0..opacities.len();
+            page.dom = vec![words];
+            super::visible(&page, &super::targets::element_at(&page, 0))
+        };
+        assert!(!shows(&[0., 0.]));
+        assert!(shows(&[0., 0.4]));
+        assert!(shows(&[]));
     }
 }
