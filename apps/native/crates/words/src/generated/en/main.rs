@@ -42,6 +42,8 @@ pub(crate) const MAIN: Main = Main {
         runtime: MainAppRuntime {
             stopped_title: "Althar stopped",
             stopped: crate::generated::en::main::app::runtime_stopped,
+            no_room: crate::generated::en::main::app::runtime_no_room,
+            no_writing: crate::generated::en::main::app::runtime_no_writing,
             start_local_first: "Start the local workspace before connecting to the worker.",
         },
         unopened: MainAppUnopened {
@@ -50,6 +52,8 @@ pub(crate) const MAIN: Main = Main {
             earlier: crate::generated::en::main::app::unopened_earlier,
             earlier_ones: crate::generated::en::main::app::unopened_earlier_ones,
             body_on_linux: "Althar draws with Vulkan, and this computer has no driver for it. On most systems the package is mesa-vulkan-drivers. Your projects are as you left them.",
+            no_display: "Althar opens in a window, and there is no display here to open it on. Start it from your desktop.",
+            display_silent: crate::generated::en::main::app::unopened_display_silent,
         },
         windows: MainAppWindows {
             local_services_unavailable: "This connection cannot use files, previews or credentials on this computer. Use a local window for them.",
@@ -490,6 +494,16 @@ pub(crate) mod app {
         format!("The app sent this preview on to {}, which a preview doesn’t open. Open it in your browser instead.", if site == "" { "another site" } else { site })
     }
 
+    /// `main.app.runtime.noRoom`
+    pub(crate) fn runtime_no_room(folder: &str) -> String {
+        format!("There is no room left in {}, where Althar keeps its data. Make some, then open Althar again.", folder)
+    }
+
+    /// `main.app.runtime.noWriting`
+    pub(crate) fn runtime_no_writing(folder: &str) -> String {
+        format!("Althar can’t write in {}, where it keeps its data. Allow it to, then open Althar again.", folder)
+    }
+
     /// `main.app.runtime.stopped`
     pub(crate) fn runtime_stopped(code: f64) -> String {
         format!("Althar's runtime keeps stopping (code {}). Open Althar again to carry on.", js::Num(code))
@@ -613,6 +627,11 @@ pub(crate) mod app {
     /// `main.app.taskFolders.link`
     pub(crate) fn task_folders_link(path: &str) -> String {
         format!("{} is a link to another folder. Choose another.", path)
+    }
+
+    /// `main.app.unopened.displaySilent`
+    pub(crate) fn unopened_display_silent(named: &str) -> String {
+        format!("Althar can’t reach the display it was given ({}). Start it from your desktop.", named)
     }
 
     /// `main.app.unopened.earlier`

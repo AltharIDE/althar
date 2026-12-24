@@ -40,6 +40,7 @@ pub(crate) fn follows_steps<S: PartialEq + 'static>(
         to.focus(window, cx);
     }
     let moved = stepped != Stepped::Stayed && !opens;
-    takes_lost_focus((id, "lost"), moved, to, window, cx);
+    let opened = stepped == Stepped::Opened;
+    takes_lost_focus((id, "lost"), moved, opened, to, window, cx);
     stepped
 }

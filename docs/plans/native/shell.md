@@ -154,6 +154,26 @@ once nobody goes back, clear the folders the native app doesn't read.
 package has, so the first signed one has to be tried; and with it whether the Mac asks for the microphone, the screen and
 notifications again.
 
+## A first start on Linux
+
+Tried on 24 December in containers of Ubuntu 22.04, Debian 12, RHEL 9 (AlmaLinux), Fedora 43, Arch and openSUSE with no more than
+the libraries Althar links: it opens on each with no sound, keyring, portal, desktop fonts or compositor, as root, with no
+locale, from a home folder with spaces and accents or a path past 300 letters, beside another person's Althar on the same
+computer, and with a new Althar's folder copied to another computer under another name (one with projects and sign-ins wasn't
+tried, nor a home on NFS). Where it can't, it says why:
+
+| Missing | What happens |
+| --- | --- |
+| glibc 2.34, or a library Althar links | The AppImage says which, and where the last Electron version is (`scripts/package/beforeAppImage.ts`); a deb and an rpm aren't installed |
+| A graphics driver | A box of zenity's, KDialog's or xmessage's, else a notification, and the terminal: `mesa-vulkan-drivers` (`crates/app/src/unopened.rs`) |
+| A display, or one that answers | The terminal; it ends with 1 |
+| Room, or leave to write, where it keeps its data | A box that names the folder and which it is (`crates/app/src/unstarted.rs`), where Electron says "code 1" |
+| FUSE, for a second person of the same computer | The AppImage's runtime says "Failed to extract AppImage", as Electron's does: it unpacks into one folder in `/tmp`, the first person's |
+| Newer software Vulkan than Mesa 24's | OpenGL draws it (vendor patch 185): that Vulkan shows a black window |
+
+`bun run older-linux`, in the package's workflow, opens the AppImage on RHEL 9's and Ubuntu 22.04's, reads what is on the display, and
+has Debian 11 refuse it in words.
+
 ## What is left, by its effect
 
 What a person loses or meets, first; each line has its row below.
@@ -241,7 +261,7 @@ the first signed release.
 | --- | --- | --- | --- | --- | --- |
 | App name "Althar", app id/taskbar grouping | yes |  | app/src/main.rs:300; app/src/windows.rs:201 | none | nowhere |
 | Menu bar hidden off a Mac, shortcuts kept (win/linux) | yes |  | app/src/menus.rs:131-154 | menu.rs keeps_a_trimmed_menu_off_a_mac_for_its_accelerators | its unit tests: Linux, macOS, Windows |
-| Password-store switch for unrecognised desktops (linux) | yes | always asks the Secret Service (v11). `--password-store` typed by the person is not read | shell/src/system/sealing.rs:254 | none seen here | nowhere |
+| Password-store switch for unrecognised desktops (linux) | yes | asks the Secret Service (v11), and KWallet by its own calls where the person types `--password-store=kwallet` | shell/src/system/sealing.rs:254 | none seen here | nowhere |
 | Window folder (userData): own profile's `window`, else app data | yes |  | app/src/places.rs:114-117 | places.rs tests | its unit tests: Linux, macOS, Windows |
 | Native crashes kept locally, never uploaded, said at the next launch | yes | a marker file, no minidump | shell/src/services.rs:222-223, shell/src/diagnostics/crashes.rs | e2e crashReports (native test) | Linux, in the app |
 | One Althar per profile; a second launch hands over its arguments, brings the first forward and ends; other profiles run beside it | yes | where the lock can't be read (or the first doesn't answer in 5 s) native opens anyway | app/src/instance.rs:36,119; app/src/main.rs:137-147,522-530 | instance.rs a_second_launch_hands_its_arguments_to_the_first; e2e profileInUse | Linux, in the app |
@@ -293,7 +313,7 @@ the first signed release.
 | A link in a workspace's window opens only what the web reaches | yes | stricter: also refuses `localhost.` | app/src/elsewhere_host.rs:82-87; window/src/views/mod.rs:254 | external.rs a_link_from_a_workspace_elsewhere…; e2e workspaces | Linux, in the app |
 | A worker's preview opened from a link | yes | not audited in depth | app/src/elsewhere_host.rs:231; app/src/previews.rs | none checked | nowhere |
 | Terminal paste key (Ctrl+V win, Ctrl+Shift+V linux) (win/linux) | yes | native also takes Shift+Insert | kit-chrome/src/terminal_view.rs:197-237; terminal/src/pane.rs:353 | terminal_view.rs, terminal/tests/window.rs; e2e mustWork "pastes into a terminal…" | Linux, in the app |
-| Bring forward: this computer's or any; opened where none; restored from minimized; app activated | yes | Linux: GPUI's app activate is a no-op, the window's own is used (_NET_ACTIVE_WINDOW, xdg-activation). On Wayland the compositor may only mark it as wanting attention when there was no recent press | app/src/windows.rs:546-599 | e2e profileInUse, links, inTray | Linux, in the app; by a click's token on Wayland by hand, a second launch under sway |
+| Bring forward: this computer's or any; opened where none; restored from minimized; app activated | yes | Linux: GPUI's app activate is a no-op, the window's own is used (_NET_ACTIVE_WINDOW, xdg-activation). On Wayland the compositor may only mark it as wanting attention when there was no recent press | app/src/windows.rs:546-599 | e2e profileInUse, links, inTray | Linux, in the app; by a click's token on Wayland by hand, a second launch under sway and GNOME's mutter |
 | openThread, with `asked` for a prompt shown in place; openDraft; showWorkspaces | yes |  | app/src/main.rs:894,1045,1082; app/src/windows.rs:271-281 | tabs_link_drafts.rs; e2e links, app, computerUse | Linux, in the app |
 
 ### windows/externalLink.ts
@@ -1437,7 +1457,7 @@ the first signed release.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | Flatpak: seals with the Secret portal's per-app key (v12), session keyring as fallback (linux Flatpak) | yes | waits for a native Flatpak: that a real portal's key opens what Electron's Flatpak sealed. The key and the seal's layout are held to Chromium's source by fixed vectors | shell/system/sealing.rs:171 | oscrypt.rs makes_a_flatpaks_key…; sealing.rs a_flatpak_seals…; secret_portal.rs (2, on a bus of their own) | Linux, on a session bus whose portal is a test |
-| Chooses gnome-libsecret on unrecognised desktops, KDE, Flatpak; honours --password-store (linux) | not needed | Chromium switches; native always asks the Secret Service | shell/system/sealing.rs:254 |  |  |
+| Chooses gnome-libsecret on unrecognised desktops, KDE, Flatpak; honours --password-store (linux) | not needed | Chromium switches; native asks the Secret Service, and KWallet where the person says so | shell/system/sealing.rs:254 |  |  |
 | Remote connection keys sealed the same way, own words | yes |  | shell/system/sealing.rs:100 | ut:sealing.rs; shell/tests/workspaces_credentials.rs | its unit tests: Linux, macOS, Windows |
 
 ### system/sessionBus.ts

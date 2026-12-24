@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 10:35:54 +0000
+Subject: [PATCH] An old software Vulkan comes after OpenGL
+
+Mesa's software Vulkan before 25 opens a window and draws nothing in it: every frame is presented, and the window stays
+black. OpenGL, drawn in software by the same Mesa, draws it whole, so such a Vulkan is tried after it.
+---
+ gpui_renderer_wgpu/src/wgpu_context.rs | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/gpui_renderer_wgpu/src/wgpu_context.rs b/gpui_renderer_wgpu/src/wgpu_context.rs
+index a8642f8..565a30c 100644
+--- a/gpui_renderer_wgpu/src/wgpu_context.rs
++++ b/gpui_renderer_wgpu/src/wgpu_context.rs
+@@ -610,6 +610,7 @@ impl WgpuContext {
+     /// 2. Compositor GPU match — the GPU the display server is rendering on
+     /// 3. Device type (Discrete > Integrated > Other > Virtual > Cpu).
+     ///    "Other" ranks above "Virtual" because OpenGL seems to count as "Other".
++    ///    Mesa's Vulkan on the processor comes last while it is older than 25: its OpenGL draws where that shows nothing.
+     /// 4. Backend — prefer Vulkan/Metal/Dx12 over GL/etc.
+     #[cfg(not(target_family = "wasm"))]
+     fn sort_adapters(
+@@ -641,6 +642,7 @@ impl WgpuContext {
+                 wgpu::DeviceType::IntegratedGpu => 1,
+                 wgpu::DeviceType::Other => 2,
+                 wgpu::DeviceType::VirtualGpu => 3,
++                wgpu::DeviceType::Cpu if draws_nothing(&info.driver, &info.driver_info) => 5,
+                 wgpu::DeviceType::Cpu => 4,
+             };
+             let backend_priority: u8 = match info.backend {
+@@ -791,6 +793,19 @@ fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
+     u32::from_str_radix(id, 16).context("parsing PCI ID as hex")
+ }
+ 
++/// Whether a driver is Mesa's Vulkan on the processor in a version whose window stays black: seen of 22.3 (Debian 12) and
++/// 23.2 (Ubuntu 22.04), and not of 25 on.
++#[cfg(not(target_family = "wasm"))]
++fn draws_nothing(driver: &str, said: &str) -> bool {
++    let version = said
++        .strip_prefix("Mesa ")
++        .and_then(|said| said.split('.').next());
++    driver == "llvmpipe"
++        && version
++            .and_then(|major| major.parse::<u32>().ok())
++            .is_some_and(|major| major < 25)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::{DeviceErrorState, parse_pci_id};
+@@ -853,4 +868,14 @@ mod tests {
+             parse_pci_id(&format!("{:#X}", 0x1234)).unwrap(),
+         );
+     }
++
++    #[test]
++    fn an_old_vulkan_on_the_processor_comes_after_opengl() {
++        let old = |driver, said| super::draws_nothing(driver, said);
++        assert!(old("llvmpipe", "Mesa 23.2.1-1ubuntu3.1~22.04.4 (LLVM 15.0.7)"));
++        assert!(old("llvmpipe", "Mesa 22.3.6 (LLVM 15.0.6)"));
++        assert!(!old("llvmpipe", "Mesa 25.2.8-0ubuntu0.24.04.1 (LLVM 20.1.2)"));
++        // A graphics card's own.
++        assert!(!old("radv", "Mesa 23.2.1-1ubuntu3.1~22.04.4"));
++    }
+ }
