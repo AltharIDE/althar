@@ -16,6 +16,7 @@ use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{IconName, ProjectInk},
+    motion::once_ended,
     primitives::{
         Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, OpenWith, Pressable, Tipped,
         Tooltip, ink_name, press_brings_focus,
@@ -132,13 +133,9 @@ fn later(strip: &Entity<Strip>, after: Duration, window: &mut Window, cx: &mut A
         strip.turn
     });
     let strip = strip.clone();
-    window
-        .spawn(cx, async move |cx| {
-            cx.background_executor().timer(after).await;
-            cx.update(|window, cx| settle(&strip, turn, window, cx))
-                .ok();
-        })
-        .detach();
+    once_ended(after, window, cx, move |window, cx| {
+        settle(&strip, turn, window, cx);
+    });
 }
 
 /// Set where a roll must come out the same each time, as the suite's captures must.

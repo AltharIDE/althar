@@ -5,15 +5,6 @@ host member, kit prop and view model of Electron's. A line is one thing a person
 Whoever closes one takes its line out, with the comment in the code that said it. "To check" is one read in the code but
 not yet seen to happen. Automations are left out, as they are being moved to main's newer ones.
 
-## The conversation
-
-- Shift with a click extends nothing after a plain click, nor do the arrows with Shift. [talk]
-- Copying a selection made across messages never drawn leaves those out (to check). [talk]
-
-## The composer
-
-- A chat on no project offers commands that need a board: Scratch, Board, Make it a change, Run (to check). [talk]
-
 ## Home, the board, the edge and the finder
 
 - The words of the idea over Home's composer fade as they change; Electron's blur too, which GPUI has none of for a part. [window-home]
@@ -31,6 +22,7 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 Found on 24 December by reading Electron's main process, its preload and the runtime's parent against the shell.
 
+- A press in the same frame as the pointer comes, as a tap is, goes to what the last frame drew: a button shown on hover misses it, where Chromium's takes it. [window-computers]
 - Dictation hears the microphone as it is: no noise suppression, echo cancellation or levelling. [talk]
 - On Linux without PulseAudio's or PipeWire's library, dictation can't record, where Chromium went on to ALSA. [platforms]
 - On Linux with no desktop portal there is no file picker, which is said, where Electron drew its own. [platforms]
