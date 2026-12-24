@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-budget-${{ github.ref }}
+  group: native-budget-${{ github.ref }}${{ inputs.feel && '-feel' || '' }}
   cancel-in-progress: true
 
 jobs:
