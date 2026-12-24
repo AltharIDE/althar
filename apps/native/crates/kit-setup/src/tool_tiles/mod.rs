@@ -10,6 +10,7 @@ mod add_server_dialog;
 mod add_skill_dialog;
 mod server_sheet;
 mod server_tiles;
+mod sheet;
 mod skill_sheet;
 mod skill_tiles;
 mod starters;
