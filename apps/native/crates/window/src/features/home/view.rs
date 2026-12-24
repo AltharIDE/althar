@@ -413,12 +413,8 @@ impl HomeScreen {
         })
     }
 
-    fn names(&self) -> ModelNames {
-        let (known, status) = (self.models.known(), self.status.data());
-        ModelNames::new(
-            known.as_ref().map(|known| known.as_slice()),
-            status.as_ref().map(|status| status.agents.as_slice()),
-        )
+    fn names(&self) -> Rc<ModelNames> {
+        ModelNames::read(self.models.known(), self.status.data())
     }
 
     fn open(&self, thread_id: &str, cx: &mut App) {

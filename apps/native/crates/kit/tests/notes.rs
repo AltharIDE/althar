@@ -38,6 +38,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit-board/src/card.rs", "BEGAN", Event),
     ("kit-board/src/card.rs", "OWN", Event),
     ("kit-reads/src/markdown/long.rs", "WHOLE", Observed),
+    ("kit-thread/src/thread_navigator.rs", "READY", Observed),
     ("kit/src/clock.rs", "PASSED", Observed),
     ("kit/src/control.rs", "BEGAN_ON", Event),
     ("kit/src/control.rs", "ENDED_ON", Event),
@@ -123,11 +124,13 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("window/src/features/task/away.rs", "PUT_ASIDE", Event),
     ("window/src/features/task/chosen_faces.rs", "CHOSEN", Event),
     ("window/src/model.rs", "MOVED", Event),
+    ("window/src/model.rs", "TICKED", Event),
     (
         "window/src/shared/computers/worker_updates.rs",
         "SHARED",
         Stays,
     ),
+    ("window/src/shared/models/model_names.rs", "MADE", Cache),
     ("window/src/views/chrome.rs", "ASKED", Observed),
     ("window/src/views/chrome.rs", "MAXIMIZED", Observed),
     // Globals, by their type.
