@@ -335,6 +335,8 @@ export const virtualClock = (plan: MotionPlan) => {
     }
     return found
   }
+  const easesColour = (effect: KeyframeEffect) =>
+    effect.getKeyframes().some((keyframe) => 'color' in keyframe || 'backgroundColor' in keyframe)
   const seek = () => {
     for (const animation of onDocument()) {
       const effect = animation.effect as KeyframeEffect | null
@@ -345,7 +347,8 @@ export const virtualClock = (plan: MotionPlan) => {
         coloured.add(id)
       } else if (effect?.target) {
         animated.add(idOf(effect.target))
-        coloured.add(idOf(effect.target))
+        // Its colours move where it eases one: words that turn another at once, as a line round them eases, are painted anew.
+        if (easesColour(effect)) coloured.add(idOf(effect.target))
       }
       if (animation.playState !== 'running') continue
       const current = timeOf(animation)

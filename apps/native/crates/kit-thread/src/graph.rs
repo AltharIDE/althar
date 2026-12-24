@@ -7,10 +7,7 @@
 //! (the number beside it is). The count starts when the line is first on screen (`dom::on_screen`) and holds while
 //! the pointer is on the row; a focus within the row holds it on the web too, which is not read here yet.
 
-use std::{
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{rc::Rc, time::Duration};
 
 use althar_kit::{
     css::{El, Module, el},
@@ -19,7 +16,6 @@ use althar_kit::{
         Icon, IconName,
         vocabulary::{AllowedBy, GraphAnswer, GraphNodeState},
     },
-    motion,
     primitives::{
         AskAnswered, AskCard, AskFoot, AskNote, Button, ButtonSize, ButtonVariant, Disclosure,
         Fold, KeyValues, Model, ModelInfo, VisuallyHidden,
@@ -297,8 +293,6 @@ impl RenderOnce for GraphChanged {
 struct Kept {
     count: Countdown,
     waiting: bool,
-    /// When it was last drawn unseen: the frame that says it shows is drawn a frame before that is heard.
-    drawn: Option<Instant>,
 }
 
 impl IntoEl for GraphChanged {
@@ -314,7 +308,6 @@ impl IntoEl for GraphChanged {
                 held: false,
             },
             waiting: false,
-            drawn: None,
         });
         // The time to undo starts when the line is first on screen, not when it arrives.
         let watch = on_screen((id.clone(), "row-seen"), window, cx);
@@ -330,15 +323,10 @@ impl IntoEl for GraphChanged {
         };
         if count.ticking() && !kept.read(cx).waiting {
             kept.update(cx, |kept, _| kept.waiting = true);
-            let heard = kept.update(cx, |kept, _| kept.drawn.take());
-            let late = heard.map_or(Duration::ZERO, |drawn| {
-                motion::now(cx).saturating_duration_since(drawn)
-            });
-            let second = Duration::from_secs(1) - late.min(Duration::from_millis(17));
             let kept = kept.downgrade();
             window
                 .spawn(cx, async move |cx| {
-                    cx.background_executor().timer(second).await;
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
                     cx.update(|window, cx| {
                         if let Some(kept) = kept.upgrade() {
                             kept.update(cx, |kept, _| {
@@ -351,10 +339,6 @@ impl IntoEl for GraphChanged {
                     .ok();
                 })
                 .detach();
-        }
-        if !count.seen {
-            let now = motion::now(cx);
-            kept.update(cx, |kept, _| kept.drawn = Some(now));
         }
         let can_undo = count.offered(self.on_undo.is_some(), false);
         let undone = count.undone;

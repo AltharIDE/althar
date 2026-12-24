@@ -936,6 +936,30 @@ fn file(
                 }
                 (moves, _) => moves,
             };
+            // One whose own scale isn't said: what it is in is, by how that was scaled as it was last drawn.
+            let shrunk = (recorder.samples.iter().rev())
+                .find(|(_, read)| read.contains_key(key))
+                .and_then(|(_, read)| {
+                    std::iter::successors(recorder.parents.get(key), |one| {
+                        recorder.parents.get(*one)
+                    })
+                    .take(64)
+                    .filter_map(|above| read.get(above))
+                    .filter(|above| above.laid.size.width > px(0.))
+                    .map(|above| above.bounds.size.width / above.laid.size.width)
+                    .find(|scale| (*scale - 1.).abs() > 0.0005 && *scale > 0.)
+                });
+            let own = moves.filter(|moves| moves.shift != [0.; 4] || moves.scale != 1.);
+            let moves = match (own, shrunk, drawn.last()) {
+                (None, Some(shrunk), Some(last)) if rest.looped.is_some_and(|one| !one.pseudo) => {
+                    let whole = f32::from(last.laid.size.width) * shrunk;
+                    Some(Moves {
+                        scale: f32::from(last.bounds.size.width) / whole.max(f32::EPSILON),
+                        ..Moves::default()
+                    })
+                }
+                _ => moves,
+            };
             if let (Some(moves), Some(last)) = (moves, drawn.last())
                 && !recorder.leaving.contains(key)
             {

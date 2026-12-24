@@ -16,7 +16,7 @@ use althar_kit::{
     css::{El, Module, el},
     foundations::{
         IconName,
-        picture::{Picture, addressed},
+        picture::{Picture, addressed, still},
     },
     observe::{Observe as _, ObservePart as _},
     primitives::{
@@ -182,10 +182,17 @@ impl ImageView {
         }
         let failed = image.status == Some(ImageStatus::Failed);
         let shown = match (&src, failed) {
-            (Some(src), false) => Some(match addressed(src) {
-                Some(shot) => Some(Drawn::Shot(Box::new(shot))),
-                None => svg_of(src).map(Drawn::Document),
-            }),
+            // One that moves, with no poster of its own, is its first frame until the person plays it.
+            (Some(src), false) => Some(
+                match if image.animated {
+                    still(src)
+                } else {
+                    addressed(src)
+                } {
+                    Some(shot) => Some(Drawn::Shot(Box::new(shot))),
+                    None => svg_of(src).map(Drawn::Document),
+                },
+            ),
             _ => None,
         };
         match shown {
