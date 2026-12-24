@@ -349,7 +349,7 @@ jobs:
       # And GPUI's own tests of it, which no other job runs: where the glyphs of words from the right stand, and tabs among them;
       # and the clipboard's HTML.
       - if: ${{ !cancelled() }}
-        run: python vendor/tests/run.py gpui_platform_windows -- direct_write clipboard dragged_in prompt
+        run: python vendor/tests/run.py gpui_platform_windows -- --test-threads=1 direct_write clipboard dragged_in prompt
 
   # The app itself on a Mac, by the same tests: started on Althar's real runtime, drawn, and asked to end as the Dock and
   # a logout ask it, by AppKit's own call for it (osascript's), which waits while Althar asks the person.

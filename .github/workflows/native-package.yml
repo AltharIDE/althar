@@ -388,6 +388,19 @@ jobs:
           on=()
           if [ "$RUNNER_OS" = Windows ]; then on=(env PATH="/c/Program Files/Git/cmd:$PATH"); fi
           ${on[@]+"${on[@]}"} bunx playwright test e2e/updatesToNative.spec.ts --trace off --reporter=list,github
+      # The system opens the app an update put in place on the runner's own profile: its logs, and what macOS' updater wrote of it.
+      - if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/theirs"; cd "$RUNNER_TEMP/theirs"
+          if [ "$RUNNER_OS" = macOS ]; then
+            find "$HOME/Library/Application Support" "$HOME/Library/Logs" -iname '*.log' -ipath '*althar*' -exec cp {} . \; 2>/dev/null || true
+            find "$HOME/Library/Caches" -ipath '*ShipIt*' -type f -size -2M -exec cp {} . \; 2>/dev/null || true
+            cp "$HOME/Library/Logs/DiagnosticReports/"*lthar* . 2>/dev/null || true
+            log show --last 25m --style compact --predicate 'process CONTAINS "ShipIt" OR (eventMessage CONTAINS[c] "Althar" AND (process == "amfid" OR process == "syspolicyd" OR process == "launchservicesd" OR process == "kernel"))' 2>/dev/null | tail -400 > system.txt || true
+          else
+            find "$APPDATA" "$LOCALAPPDATA" -iname '*.log' -ipath '*althar*' -exec cp {} . \; 2>/dev/null || true
+          fi
+          ls -la
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
@@ -395,5 +408,6 @@ jobs:
           path: |
             apps/desktop/test-results
             ${{ runner.temp }}/althar-updates-*/profile/logs/*.log
+            ${{ runner.temp }}/theirs
           if-no-files-found: ignore
           retention-days: 7
