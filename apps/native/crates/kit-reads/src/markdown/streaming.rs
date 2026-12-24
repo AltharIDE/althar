@@ -173,8 +173,7 @@ pub fn streamable(text: &str) -> String {
     }
     // The lines a table is still being started with wait until the rule under its first one is written: a line after it,
     // and it is sure, a table or not.
-    // Cut just after a row's end, the line after it is there and empty: it says no more of the table than the row did
-    // (the web's shows a first row's pipes for that moment, and takes them back).
+    // Cut just after a row's end, the line after it is there and empty: it says no more of the table than the row did.
     let ended = usize::from(lines.len() > 1 && lines.last() == Some(&""));
     let rows = (lines[..lines.len() - ended].iter().rev())
         .take_while(|line| table_row(line))
@@ -192,8 +191,7 @@ pub fn streamable(text: &str) -> String {
     let linked = without_open_link(paragraph);
     let (marks, dangling) = open_marks(&linked);
     let mut shown = sure[..start].to_owned();
-    // A mark closes after a word, never after the space that follows one, where it would be a star (the web's shows it as
-    // one until the next word).
+    // A mark closes after a word, never after the space that follows one, where it would be a star.
     let said = &linked[..linked.len() - dangling];
     let word = said.trim_end_matches(' ');
     let word = if marks.is_empty() { said } else { word };
