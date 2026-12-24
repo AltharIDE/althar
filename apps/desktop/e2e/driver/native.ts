@@ -335,7 +335,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       if (/^cef-.*(?<!\.lock)$/.test(name) && !existsSync(join(web, name)))
         symlinkSync(join(engines, name), join(web, name), PIPED ? 'junction' : undefined)
   }
-  const kept = { ...env }
+  const kept = { ...env, ...(options.scale === undefined ? {} : { GPUI_X11_SCALE_FACTOR: String(options.scale) }) }
   /** Starts the app on the home, until its first screen shows. */
   const start = async (link?: string) => {
     rmSync(socket, { force: true })

@@ -88,7 +88,7 @@ jobs:
         working-directory: apps/native
       # Each run of tests by name goes through ran.py, which fails one that ran none: Cargo passes it.
       # What it says to a desktop's portal, to one the tests stand in for on a session bus of their own: the colour scheme, a
-      # Flatpak's secrets and its notifications.
+      # Flatpak's secrets and its notifications, and the keys that stop computer use on Wayland.
       - run: >-
           dbus-run-session -- python3 ../../.github/scripts/ran.py portal --
           cargo test --locked -p althar-shell --lib portal -- --ignored --test-threads=1
@@ -357,7 +357,7 @@ jobs:
       - if: ${{ !cancelled() }}
         run: >-
           python ../../.github/scripts/ran.py direct_write clipboard dragged_in prompt --
-          python vendor/tests/run.py gpui_platform_windows -- direct_write clipboard dragged_in prompt
+          python vendor/tests/run.py gpui_platform_windows -- --test-threads=1 direct_write clipboard dragged_in prompt
 
   # The app itself on a Mac, by the same tests: started on Althar's real runtime, drawn, and asked to end as the Dock and
   # a logout ask it, by AppKit's own call for it (osascript's), which waits while Althar asks the person.
