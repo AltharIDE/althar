@@ -8,7 +8,6 @@ use althar_contract::{
     TaskCard, TaskEnd, TaskPhase, WorksIn,
 };
 use althar_kit::css::{El, Module, el};
-use althar_kit::foundations::TaskStatus as KitStatus;
 use althar_kit::foundations::vocabulary::{
     BlockerStands as KitStands, TaskEnd as KitEnd, WorksIn as KitWorksIn,
 };
@@ -40,6 +39,7 @@ use crate::shared::models::agents::{
 use crate::shared::models::browser::Browsing;
 use crate::shared::models::model_names::{ModelNames, StepEfforts};
 use crate::shared::models::view::{OnChoice, model_choice};
+use crate::shared::tasks::kit_status::kit_status;
 use crate::shared::tasks::running::held_by;
 use crate::shared::tasks::standing::{facts_of, standing_of};
 use crate::shared::tasks::waiting::{
@@ -206,17 +206,6 @@ pub fn standing(
         why: stopped
             .then(|| stopped_words(card.stopped.as_ref()))
             .flatten(),
-    }
-}
-
-fn kit_status(status: TaskStatus) -> KitStatus {
-    match status {
-        TaskStatus::Running => KitStatus::Running,
-        TaskStatus::Yours => KitStatus::Yours,
-        TaskStatus::Done => KitStatus::Done,
-        TaskStatus::Paused => KitStatus::Paused,
-        TaskStatus::Queued => KitStatus::Queued,
-        TaskStatus::Stopped => KitStatus::Stopped,
     }
 }
 

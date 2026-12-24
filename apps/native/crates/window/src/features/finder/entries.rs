@@ -4,8 +4,8 @@
 //! The renderer reads the clock where it says how long ago a thing changed (`Date.now()`); here the time is given, as
 //! milliseconds since the epoch (`now`).
 //!
-//! Three things it reads from where they aren't ported yet are given as [`Borrowed`]: the settings' sections (the
-//! renderer's `sectionText`), and the keys the system draws beside a command (`modKey`, and dictation's `SHORTCUT`).
+//! What the settings and the system say is given as [`Borrowed`]: the settings' sections, and the keys drawn beside a
+//! command.
 
 use std::collections::HashMap;
 
@@ -21,7 +21,6 @@ use crate::navigation::tabs::SETTINGS_SECTIONS;
 use crate::shared::thread::parts::millis;
 
 /// A room of a project's window, as the renderer's `Room` names it.
-// kit: foundations/Room once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Room {
     Board,
@@ -52,7 +51,7 @@ pub struct SectionText {
     pub icon: IconName,
 }
 
-/// What the entries take from where it isn't ported yet.
+/// What the entries take from the settings and the system.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Borrowed {
     /// The settings' sections, in their order.

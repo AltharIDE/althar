@@ -2,12 +2,12 @@
 //! waits for an abandoned task; and the card of a call no task on the board waits on.
 
 use althar_contract::{BoardCall, BoardTask, HomeEventStepResultStep, StuckStep, StuckStepWhy};
-use althar_words::args::{Stuck, StuckLimit};
 use althar_words::words;
 
 use super::{Card, Next, Press, base_of, stamp, text, with_handed};
 use crate::features::board::lanes::Waiting;
 use crate::shared::calls::{more_of, where_of};
+use crate::shared::tasks::stuck_words;
 use crate::shared::tasks::waiting::{issues_word_of, kind_words};
 use crate::shared::tasks::{TaskStatus, Waiting as Blocked, abandoned_blocker};
 use crate::shared::words::{ago, clock, device};
@@ -53,22 +53,6 @@ fn sign_in_for(stuck: Option<&StuckStep>) -> Option<&str> {
         .and_then(|stuck| stuck.agent_id.as_deref())
 }
 
-/// A stuck step as its sentences read it.
-fn stuck_words(stuck: &StuckStep) -> Stuck<'_> {
-    Stuck {
-        why: stuck.why.as_str(),
-        detail: stuck.detail.as_deref(),
-        service: stuck.service.as_deref(),
-        round: stuck.round.into(),
-        open: stuck.open.into(),
-        limit: stuck.limit.as_ref().map(|limit| StuckLimit {
-            left: limit.left.map(Into::into),
-        }),
-        queued: stuck.queued,
-        into: stuck.into.as_deref(),
-    }
-}
-
 /// What stopped a step, in a few words: publishing, or what went wrong with the agent named (`StuckCall`'s
 /// `text.what`, `text.publishing`).
 fn stuck_what(stuck: &StuckStep, name: &dyn Fn(Option<&str>) -> String, now: &str) -> String {
@@ -106,8 +90,7 @@ fn asked_of(call: &BoardCall, card: &mut Card) {
 
 /// What a permission its chat asks says in one short line, never its command, nor the title the agent's adapter gave it,
 /// which is often the command with a verb in front: what can't be undone, by its action and so; else, for a command,
-/// that it wants to run one; else what it said, where that is short. The command is in its chat, where it is decided
-/// (`canvases/ArtifactOnBoard.askedIn`, until that feature is ported).
+/// that it wants to run one; else what it said, where that is short. The command is in its chat, where it is decided.
 fn asked_in(call: &BoardCall) -> String {
     let said = words().app.projects.artifact_on_board;
     if let Some(irreversible) = &call.irreversible {
@@ -228,7 +211,6 @@ pub fn abandoned_card_of(work: &BoardTask) -> Card {
 
 /// A call no task on the board waits on, as its card says it: a question, with its options; or a stuck step; or a
 /// permission or a checkout, as the bar's preview says it (its card on the board is `permission_card_of`).
-// kit: board/CallCard once the kit is the model's to name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CallCard {
     pub kind: String,

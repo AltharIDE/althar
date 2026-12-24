@@ -4,11 +4,10 @@
 
 use althar_contract::CanvasKind;
 
-use super::address::{FileAsked, canvas_file_url, file_url};
+use super::address::{FileAsked, file_url};
 use crate::shared::words::{Platform, platform};
 
 /// What a file shows as.
-// kit: files/FileFormat once ported
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileFormat {
     Pdf,
@@ -32,7 +31,6 @@ fn extension_of(path: &str) -> Option<String> {
 }
 
 /// What a file shows as, or none where Althar doesn't show it: it opens in an app of its own.
-// kit: files/formatOf once ported
 pub fn format_of(path: &str) -> Option<FileFormat> {
     Some(match extension_of(path)?.as_str() {
         "pdf" => FileFormat::Pdf,
@@ -52,7 +50,6 @@ pub fn format_of(path: &str) -> Option<FileFormat> {
 }
 
 /// A file's own name, without the folders it is in.
-// kit: files/nameOf once ported
 pub fn name_of(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
@@ -92,7 +89,6 @@ fn is_photo(path: &str) -> bool {
 }
 
 /// A file for the viewer's panel.
-// kit: files/ViewedFile once ported
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ViewedFile {
     pub name: String,
@@ -116,7 +112,6 @@ pub fn viewed_file(asked: FileAsked) -> ViewedFile {
 }
 
 /// An artifact's kind as the window draws it.
-// kit: thread/CanvasKind once ported
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArtifactKind {
     /// A file its viewer shows apart from a picture, which the contract calls both.
@@ -168,13 +163,5 @@ pub fn artifact_kind(kind: CanvasKind, entry: Option<&str>) -> ArtifactKind {
     match entry {
         Some(entry) if kind == CanvasKind::Picture && is_file_entry(entry) => ArtifactKind::File,
         _ => ArtifactKind::Canvas(kind),
-    }
-}
-
-/// An artifact's version for the viewer.
-pub fn viewed_canvas(canvas_id: &str, number: u32, entry: &str) -> ViewedFile {
-    ViewedFile {
-        name: name_of(entry).to_owned(),
-        url: canvas_file_url(canvas_id, number, entry, is_photo(entry)),
     }
 }
