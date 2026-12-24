@@ -90,7 +90,7 @@ test('goes out by the computer’s proxy, as it is set, changed and taken away',
   }
   // Set before it starts, as on a computer already at the office.
   throughProxy(home, office.port)
-  const app = await launch(home, { ALTHAR_CLOUD_ORIGIN: 'https://cloud.outside.test', ...proxyDesktop })
+  const app = await launch(home, { ALTHAR_CLOUD_ORIGIN: 'https://cloud.outside.test', ...proxyDesktop(home) })
   const { window: page, canvas } = app
   const main = page.getByRole('main')
   try {
