@@ -165,7 +165,7 @@ describe('the read a window opens on', () => {
           [gone]: 'Folder gone',
         })
         // Git answers nothing yet: read again and again, no card asks it of its folder but those the watcher looks at,
-        // four at a time.
+        // three at a time.
         const looked = Effect.sync(() => new Set(git.asked))
         yield* until(looked, (now) => now.size > 0, 'the watcher to look')
         for (let read = 0; read < 5; read += 1) {
@@ -173,7 +173,7 @@ describe('the read a window opens on', () => {
           const { items } = yield* (yield* Queries).coordinator(projectId)
           assert.isTrue(items.some((item) => item.kind === 'task'))
         }
-        assert.isAtMost((yield* looked).size, 4, 'the read asks git nothing')
+        assert.isAtMost((yield* looked).size, 3, 'the read asks git nothing')
         // Git answers: what was committed meanwhile is said on the feed, and read.
         git.release()
         yield* until(
