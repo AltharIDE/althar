@@ -38,22 +38,29 @@ PARTS = '''
     -- It is started by the first it shows.
     tell application "System Events" to if not (exists process "NotificationCenter") then return ""
     tell application "System Events" to tell process "NotificationCenter"
-      repeat with aWindow in windows
-        repeat with part in (entire contents of aWindow)
+      repeat with aNumber from 1 to count of windows
+        set allParts to entire contents of window aNumber
+        repeat with aPlace from 1 to count of allParts
           try
+            set aPart to item aPlace of allParts
             set mayDo to ""
-            repeat with anAction in actions of part
+            repeat with anAction in actions of aPart
+              -- An action of the notification's own is described over lines, its name first.
               set mayDo to mayDo & (description of anAction) & "|"
-              if wanted is not "" and (description of anAction) is wanted then
+              if wanted is not "" and ((description of anAction) is wanted or (description of anAction) starts with ("Name:" & wanted)) then
                 perform anAction
                 return "done"
               end if
             end repeat
-            set {x, y} to position of part
-            set {w, h} to size of part
+            set {x, y} to position of aPart
+            set {w, h} to size of aPart
+            tell aPart to set theirs to {role, subrole, name, value, description}
+            if wanted is not "" and item 3 of theirs is wanted then
+              click aPart
+              return "pressed"
+            end if
             set told to {}
-            tell part to set saysOf to {role, subrole, name, value, description}
-            repeat with one in saysOf
+            repeat with one in theirs
               set end of told to (contents of one) as text
             end repeat
             set text item delimiters of AppleScript to tab
@@ -64,7 +71,7 @@ PARTS = '''
         end repeat
       end repeat
     end tell
-    set text item delimiters of AppleScript to linefeed
+    set text item delimiters of AppleScript to character id 30
     return saying as text
   end run'''
 if ask['does'] == 'notice':
@@ -76,7 +83,7 @@ if ask['does'] == 'notice':
         now = script('AppleScript', PARTS, '')
         if now != seen: print(now, file=sys.stderr, flush=True)
         seen = now or seen
-        said = [one.split(chr(9)) for one in now.splitlines()]
+        said = [one.split(chr(9)) for one in now.split(chr(30))]
         found = [one for one in said if len(one) == 10 and ask['title'] in (one[2], one[3])]
         if found:
             subprocess.run(['screencapture', '-x', ask['picture']], check=True)
@@ -84,10 +91,17 @@ if ask['does'] == 'notice':
             press(x + w / 2, y + h / 2)
             print('null')
             break
-        # The system asks the person's leave for an app's first.
-        if any('Allow' in one[5].split('|') for one in said if len(one) == 10):
-            subprocess.run(['screencapture', '-x', ask['picture'].replace('.png', '-leave.png')], check=True)
-            print(script('AppleScript', PARTS, 'Allow'), file=sys.stderr, flush=True)
+        # The system asks the person's leave for an app's first, its answers in a menu that shows with the pointer over it.
+        leave = [one for one in said if len(one) == 10 and 'Notifications may include' in one[2] + one[3] + one[4]]
+        if leave:
+            x, y, w, h = map(float, leave[0][6:])
+            cg.CGEventPost(0, cg.CGEventCreateMouseEvent(None, 5, Point(x + w / 2, y + h / 2), 0))
+            time.sleep(1)
+            for answer in ('Allow', 'Options'):
+                subprocess.run(['screencapture', '-x', ask['picture'].replace('.png', '-leave.png')], check=True)
+                did = script('AppleScript', PARTS, answer)
+                print(answer + ': ' + did, file=sys.stderr, flush=True)
+                if did in ('done', 'pressed'): break
         time.sleep(0.3)
     else:
         subprocess.run(['screencapture', '-x', ask['picture']], check=True)
@@ -112,6 +126,11 @@ elif ask['does'] == 'mark':
     if not at: raise SystemExit('No mark of its own in the menu bar')
     x, y, w, h = at[0]
     press(x + w / 2, y + h / 2)
+    print('null')
+elif ask['does'] == 'film':
+    for number in range(ask['pictures']):
+        subprocess.run(['screencapture', '-x', f"{ask['to']}-{number:02}.png"], check=True)
+        time.sleep(0.05)
     print('null')
 elif ask['does'] == 'press':
     press(*ask['at'])
@@ -224,6 +243,13 @@ switch ($ask.does) {
     Press-Part $mark
     'null'
   }
+  'film' {
+    for ($number = 0; $number -lt $ask.pictures; $number++) {
+      Picture ('{0}-{1:00}.png' -f $ask.to, $number)
+      Start-Sleep -Milliseconds 50
+    }
+    'null'
+  }
   'press' { Press $ask.at[0] $ask.at[1]; 'null' }
   'front' {
     $process = [uint32]0
@@ -265,6 +291,9 @@ export const pressNotice = (title: string, picture: string): Promise<void> =>
 
 /** Presses Althar's mark, in the menu bar or the tray. */
 export const pressMark = (app: App, picture: string): Promise<void> => ask({ does: 'mark', pid: pidOf(app), picture })
+
+/** Pictures of the whole screen, one after another, as `to`-00.png and on: what a person sees while something passes. */
+export const film = (to: string, pictures: number): Promise<void> => ask({ does: 'film', to, pictures })
 
 /** Presses a place on the screen, in whatever is there. */
 export const pressOnScreen = (at: readonly [x: number, y: number]): Promise<void> => ask({ does: 'press', at })

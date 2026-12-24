@@ -44,6 +44,7 @@ use althar_kit_screens::not_open::{
 mod bar;
 mod links;
 
+use super::opening::{Opening, Opens};
 use super::style::{self, EDGE, GAP, colour, theme};
 use super::{
     Goes, Going, HomeScreen, Live, NewProjectScreen, ProjectScreen, SettingsScreen, SettingsState,
@@ -236,8 +237,8 @@ struct Welcomed {
 }
 
 pub struct WindowView {
-    /// It opens under the light and the mark, and hasn't yet been kept from it.
-    launches: bool,
+    /// How it opens, under the light and the mark.
+    opening: Opening,
     /// The workspace it is a window on, whose tabs and places it keeps: this computer's (`HERE`), or a saved one.
     on: String,
     workspaces: Rc<Workspaces>,
@@ -380,7 +381,7 @@ impl WindowView {
             }
         });
         let mut window = WindowView {
-            launches: launches(),
+            opening: Opening::of_a_window(),
             on: on.to_owned(),
             workspaces: workspaces.clone(),
             chrome: super::WindowChrome::default(),
@@ -2130,24 +2131,6 @@ impl Render for WindowView {
     }
 }
 
-/// Whether a window opens under the light and the mark: always, but in an app the end-to-end specs drive, where one that
-/// is about it asks for it (`ALTHAR_LAUNCH=play`) and the rest go straight to what they are about.
-fn launches() -> bool {
-    #[cfg(feature = "test-hooks")]
-    if std::env::var_os("ALTHAR_DRIVER").is_some() {
-        return std::env::var("ALTHAR_LAUNCH").is_ok_and(|asked| asked == "play");
-    }
-    true
-}
-
-/// How far the window's opening is: what it opens onto is waited for, is there, or can't be shown.
-enum Opens {
-    Waits,
-    Ready,
-    /// A page says why it doesn't open, which nothing plays over.
-    Says,
-}
-
 impl WindowView {
     fn opens(&self, workspace: &str, cx: &App) -> Opens {
         let live = self.lives.contains_key(workspace);
@@ -2176,21 +2159,13 @@ impl WindowView {
     /// What the window opens under, until it has (screens/Launch): the light and the mark where there is no project yet,
     /// and where there is something to come back to, the mark a moment.
     fn launching(&mut self, cx: &App) -> Option<Launch> {
-        if !self.launches {
-            return None;
-        }
         let workspace = &self.navigator.asked().workspace;
-        let ready = match self.opens(workspace, cx) {
-            Opens::Says => {
-                self.launches = false;
-                return None;
-            }
-            Opens::Ready => true,
-            Opens::Waits => false,
-        };
+        let opens = self.opens(workspace, cx);
         let projects = self.projects_of(workspace, cx);
         let comes_back = projects.is_some_and(|projects| !projects.is_empty());
-        Some(Launch::new("launch").ready(ready).quick(comes_back))
+        let here = workspace == HERE;
+        let (ready, quick) = self.opening.now(opens, here, comes_back)?;
+        Some(Launch::new("launch").ready(ready).quick(quick))
     }
 
     /// Where the page starts, under the bar: nothing to see or to reach, but where Tab goes on from once what was

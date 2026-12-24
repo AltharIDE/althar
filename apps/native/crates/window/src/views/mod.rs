@@ -10,6 +10,7 @@ pub mod breaking;
 pub mod chrome;
 pub mod frame;
 pub mod live;
+pub mod opening;
 pub mod opens;
 pub mod parts;
 pub mod settling;
