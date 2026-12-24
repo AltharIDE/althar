@@ -1,5 +1,6 @@
-//! A word that comes in on a task's thread makes the round its lead is at work in again, and no other: that round comes
-//! out as the whole thread made again has it, whatever is written and wherever it stands in its round.
+//! A word that comes in on a thread makes the round its lead is at work in again, on a task's, or the turn running, on a
+//! coordinator's, and no other: that one comes out as the whole thread made again has it, whatever is written and wherever
+//! it stands in it.
 
 mod thread_fixtures;
 
@@ -7,9 +8,14 @@ use std::rc::Rc;
 
 use althar_contract::ThreadItem;
 use althar_window::shared::items::model::id_of;
-use althar_window::shared::thread::blocks::{Streaming, ThreadSource};
+use althar_window::shared::thread::blocks::{
+    Block, Streaming, ThreadSource, TurnAtWork, blocks_at_work, with_turn,
+};
 use althar_window::shared::thread::model::{Streamed, StreamedKind};
-use althar_window::shared::thread::rounds::{AtWork, RoundBlock, rounds_at_work, with_at_work};
+use althar_window::shared::thread::rounds::{
+    RoundAtWork, RoundBlock, rounds_at_work, with_at_work,
+};
+use althar_window::shared::thread::writing::AtWork;
 use serde_json::json;
 use thread_fixtures::*;
 
@@ -28,7 +34,7 @@ fn streams(id: &str, kind: StreamedKind, text: &str) -> Streaming {
     )])
 }
 
-fn made(thread: &[ThreadItem], streaming: &Streaming) -> (Vec<RoundBlock>, Option<AtWork>) {
+fn made(thread: &[ThreadItem], streaming: &Streaming) -> (Vec<RoundBlock>, Option<RoundAtWork>) {
     let source = ThreadSource {
         items: thread,
         turn_running: true,
@@ -134,7 +140,7 @@ fn a_word_that_comes_in_makes_the_round_at_work_as_the_whole_thread_made_again_h
                         "{shape}, {kind:?}: {words:?}"
                     );
                     let (whole, _) = made(&thread, &streams(&id, kind, words[1]));
-                    let again = at_work.round(&at_min(32));
+                    let again = at_work.made(&at_min(32));
                     assert_eq!(whole.len(), was.len());
                     for (now, was) in whole.iter().zip(&was) {
                         match now.as_round() {
@@ -164,7 +170,7 @@ fn a_word_that_comes_in_makes_one_round_of_many_again() {
     );
     let mut at_work = at_work.unwrap();
     assert!(at_work.hear(NEW, "So", "So it is"));
-    let (at, now) = with_at_work(&was, Box::new(at_work.round(&at_min(32)))).unwrap();
+    let (at, now) = with_at_work(&was, Box::new(at_work.made(&at_min(32)))).unwrap();
     let again: Vec<usize> = (0..now.len())
         .filter(|&at| !Rc::ptr_eq(&now[at], &was[at]))
         .collect();
@@ -206,4 +212,62 @@ fn a_thread_with_no_turn_at_work_has_no_round_to_make_again() {
         &at_min(60),
     );
     assert!(at_work.is_none());
+}
+
+/// The same thread as a coordinator's, in blocks.
+fn turns(thread: &[ThreadItem], streaming: &Streaming) -> (Vec<Block>, Option<TurnAtWork>) {
+    let source = ThreadSource {
+        items: thread,
+        turn_running: true,
+        ..ThreadSource::default()
+    };
+    let ago = |_: &str| "just now".to_owned();
+    blocks_at_work(&source, streaming, &ago, &at_min(32))
+}
+
+#[test]
+fn a_word_that_comes_in_makes_the_coordinators_turn_as_the_whole_thread_made_again_has_it() {
+    // The last is long enough to be the answer, over whose work it folds.
+    let long = format!("So it **is** kept. {}", "And here is why. ".repeat(30));
+    let texts = [
+        "So",
+        "So it **is** kept.",
+        "So it **is** kept.\n\n- one",
+        &long,
+    ];
+    let mut answering = 0;
+    for (shape, after) in at_work() {
+        for kind in [StreamedKind::AgentMessage, StreamedKind::AgentThought] {
+            for stored in [false, true] {
+                let mut thread = long_thread();
+                thread.extend(after.clone());
+                let mut id = NEW.to_owned();
+                if stored {
+                    let item = match kind {
+                        StreamedKind::AgentMessage => says("So"),
+                        StreamedKind::AgentThought => thinks("So"),
+                    };
+                    let item = when(&item, 31);
+                    id = id_of(&item).to_owned();
+                    thread.push(item);
+                }
+                let (was, at_work) = turns(&thread, &streams(&id, kind, texts[0]));
+                let was: Vec<Rc<Block>> = was.into_iter().map(Rc::new).collect();
+                let mut at_work = at_work.unwrap_or_else(|| panic!("{shape}: a turn running"));
+                for words in texts.windows(2) {
+                    assert!(at_work.hear(&id, words[0], words[1]), "{shape}, {kind:?}");
+                    let (whole, _) = turns(&thread, &streams(&id, kind, words[1]));
+                    let again = at_work.made(&at_min(32));
+                    answering += usize::from(again.answering);
+                    let (at, now) = with_turn(&was, again).expect("the turn is there");
+                    assert_eq!(whole.len(), now.len());
+                    for (place, (whole, now)) in whole.iter().zip(&now).enumerate() {
+                        assert_eq!(whole, &**now, "{shape}, {kind:?}, stored {stored}: {place}");
+                        assert_eq!(Rc::ptr_eq(now, &was[place]), place != at);
+                    }
+                }
+            }
+        }
+    }
+    assert!(answering > 0);
 }
