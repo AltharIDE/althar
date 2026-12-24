@@ -131,6 +131,8 @@ enum Child {
         inline: bool,
         /// What a selector knows it as ([`El::element_like`]).
         like: Option<Box<Node>>,
+        /// Whether it stands beside none of the others ([`El::element_apart`]).
+        apart: bool,
     },
 }
 
@@ -393,6 +395,7 @@ impl El {
             element: element.into_any_element(),
             inline: false,
             like: None,
+            apart: false,
         });
         self
     }
@@ -405,6 +408,20 @@ impl El {
             element: element.into_any_element(),
             inline: false,
             like: Some(Box::new(like.node)),
+            apart: false,
+        });
+        self
+    }
+
+    /// [`El::element`], a part with an id of its own ([`super::kept()`]) that no selector sees beside the others, nor them
+    /// beside it: it is the only child of its parent that it sees. So one of many that come and go around it, as what
+    /// scrolls has them, stays as it is drawn as they do.
+    pub fn element_apart(mut self, element: impl IntoElement) -> El {
+        self.children.push(Child::Any {
+            element: element.into_any_element(),
+            inline: false,
+            like: None,
+            apart: true,
         });
         self
     }
@@ -415,6 +432,7 @@ impl El {
             element: element.into_any_element(),
             inline: true,
             like: None,
+            apart: false,
         });
         self
     }
@@ -2022,17 +2040,25 @@ impl Build {
                     element,
                     inline,
                     like,
+                    apart,
                 } => {
                     // To a selector, an element it knows nothing of: it counts among its siblings, and the first
                     // element of an `El` drawn inside it stands in its place.
                     let like = like.map_or_else(|| Node::new(""), |like| *like);
-                    let slot = self.tree().add(Some(node), like);
+                    let slot = match apart {
+                        true => self.tree().hang(node, like),
+                        false => self.tree().add(Some(node), like),
+                    };
+                    let name = match apart {
+                        true => ("apart", 0),
+                        false => ("slot", index),
+                    };
                     Kid::Any {
                         element,
                         inline,
                         slot,
                         named: (below.as_ref())
-                            .map(|(id, path)| (id.clone(), beneath(*path, "slot", index))),
+                            .map(|(id, path)| (id.clone(), beneath(*path, name.0, name.1))),
                         focus: None,
                         pointer: None,
                     }
