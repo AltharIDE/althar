@@ -138,7 +138,7 @@ pub fn take(web: &Web, shot: &Shot, listening: &[u16], within: Duration) -> Resu
             },
             move |event| {
                 if !answers.dismisses(&event) {
-                    let _ = tell.send(event);
+                    event.but_frames(&tell);
                 }
             },
         )
@@ -208,6 +208,9 @@ fn drawn(
                 url,
                 ..
             })) if !url.is_empty() => break,
+            Ok(PageEvent::Said(FromHelper::Crashed { .. })) => {
+                return Err("the page stopped as it was drawn".into());
+            }
             Ok(PageEvent::Gone) => return Err("the page's helper stopped".into()),
             _ => {}
         }

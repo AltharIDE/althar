@@ -47,6 +47,16 @@ pub enum PageEvent {
     Changed,
 }
 
+impl PageEvent {
+    /// Tells `tell` of all but the frames, for who waits on what a page says and pictures it over DevTools: what isn't read yet
+    /// is held, and each frame is a picture of the page whole.
+    pub(crate) fn but_frames(self, tell: &std::sync::mpsc::Sender<PageEvent>) {
+        if !matches!(self, PageEvent::Frame { .. }) {
+            let _ = tell.send(self);
+        }
+    }
+}
+
 /// How a page opens.
 #[derive(Clone, Debug)]
 pub struct Opening {
@@ -739,12 +749,18 @@ impl Web {
                 }
                 devtools.heard(&message)
             }
+            // Its renderer went, and with it whatever was asked of the page.
+            FromHelper::Crashed { page, why } => {
+                devtools.fail("the page stopped");
+                hear(FromHelper::Crashed { page, why }.into());
+            }
             FromHelper::Closed { page } => {
+                // Said twice of a page closed twice, it is one fewer once.
                 if let Some(gone) = locked(&self.inner.pages).remove(&page) {
                     gone.frames.remove();
                     gone.devtools.fail_all("the page closed");
+                    locked(&self.inner.life).closed(Instant::now());
                 }
-                locked(&self.inner.life).closed(Instant::now());
                 hear(FromHelper::Closed { page }.into());
             }
             // A site that asked for a name and password before the page's DevTools were listening, as its very first load
@@ -1125,10 +1141,15 @@ impl DevtoolsState {
         locked(&self.listeners).retain(|listener| listener.send(value.clone()).is_ok());
     }
 
-    fn fail_all(&self, why: &str) {
+    /// Answers each call that waits with why it never will be; who listens still does, as a page that crashed may load again.
+    fn fail(&self, why: &str) {
         for (_, waiting) in locked(&self.waiting).drain() {
             let _ = waiting.send(Err(why.to_owned()));
         }
+    }
+
+    fn fail_all(&self, why: &str) {
+        self.fail(why);
         locked(&self.listeners).clear();
     }
 }
@@ -1257,6 +1278,32 @@ mod tests {
         state.heard(r#"{"id":8,"error":{"code":-32000,"message":"No node"}}"#);
         assert_eq!(answer.recv().unwrap(), Err("No node".into()));
         state.heard("not json");
+    }
+
+    #[test]
+    fn a_page_that_crashed_answers_who_waits_and_is_listened_to_still() {
+        let state = DevtoolsState::default();
+        let ((tell, answer), (listen, events)) = (mpsc::channel(), mpsc::channel());
+        locked(&state.waiting).insert(7, tell);
+        locked(&state.listeners).push(listen);
+        state.fail("the page stopped");
+        assert_eq!(answer.recv().unwrap(), Err("the page stopped".into()));
+        state.heard(r#"{"method":"Page.loadEventFired","params":{}}"#);
+        assert!(events.try_recv().is_ok());
+    }
+
+    #[test]
+    fn who_waits_on_what_a_page_says_holds_none_of_its_frames() {
+        let (tell, heard) = mpsc::channel();
+        let frame = PageEvent::Frame {
+            width: 1,
+            height: 1,
+            pixels: Arc::new(vec![0; 4]),
+        };
+        frame.but_frames(&tell);
+        PageEvent::Gone.but_frames(&tell);
+        assert!(matches!(heard.try_recv(), Ok(PageEvent::Gone)));
+        assert!(heard.try_recv().is_err());
     }
 
     #[test]

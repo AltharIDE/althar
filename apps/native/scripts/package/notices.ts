@@ -148,6 +148,13 @@ const nativeOthers = (): readonly Notice[] => [
   },
   { name: 'Iconoir (icons)', version: '', license: 'MIT', text: standard('MIT', 'Luca Burgio')! },
   {
+    name: 'ICU’s lists of Thai, Lao, Khmer and Burmese words',
+    version: '',
+    license: 'Unicode-3.0 AND BSD-3-Clause',
+    text: text('icu'),
+    source: 'https://github.com/unicode-org/icu',
+  },
+  {
     name: 'Rust’s standard library',
     version: '',
     license: 'Apache-2.0',

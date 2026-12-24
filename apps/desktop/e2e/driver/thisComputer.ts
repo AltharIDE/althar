@@ -11,7 +11,7 @@ import { join } from 'node:path'
 /** Whether the computer may be changed under the apps. */
 export const mayChange = () => process.env.ALTHAR_E2E_THIS_COMPUTER === '1'
 
-const asRoot = (...words: ReadonlyArray<string>) => {
+export const asRoot = (...words: ReadonlyArray<string>) => {
   const [program = '', ...given] = process.getuid?.() === 0 ? words : ['sudo', '-n', ...words]
   return execFileSync(program, given, { encoding: 'utf8' })
 }
@@ -75,7 +75,7 @@ export const throughProxy = (home: string, port: number | null): void => {
   set('org.gnome.system.proxy', 'mode', port === null ? 'none' : 'manual')
 }
 
-const powershell = (script: string) =>
+export const powershell = (script: string) =>
   execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; ${script}`], {
     encoding: 'utf8',
   })
