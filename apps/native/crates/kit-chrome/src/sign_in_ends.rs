@@ -217,7 +217,7 @@ mod tests {
     use gpui_kit::{AnyElement, IntoElement, Role};
 
     use super::*;
-    use crate::offline::harness::{self, Count};
+    use crate::harness::{self, Count};
 
     fn line(
         signs_in: &Count,

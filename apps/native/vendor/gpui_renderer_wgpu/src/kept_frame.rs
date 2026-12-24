@@ -199,11 +199,40 @@ pub(crate) fn keeps(adapter: &wgpu::AdapterInfo) -> bool {
 pub(crate) fn present_mode(
     adapter: &wgpu::Adapter,
     surface: &wgpu::SurfaceCapabilities,
-    config: &crate::WgpuSurfaceConfig,
+    asked: Option<wgpu::PresentMode>,
 ) -> wgpu::PresentMode {
     let drawn_by_the_processor = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
-    (config.preferred_present_mode)
-        .or(drawn_by_the_processor.then_some(wgpu::PresentMode::Mailbox))
-        .filter(|mode| surface.present_modes.contains(mode))
+    mode(drawn_by_the_processor, &surface.present_modes, asked)
+}
+
+fn mode(
+    drawn_by_the_processor: bool,
+    has: &[wgpu::PresentMode],
+    asked: Option<wgpu::PresentMode>,
+) -> wgpu::PresentMode {
+    // Neither waits. At once, a window takes three pictures of its size; `Mailbox` takes one or two more.
+    let without_waiting = [wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox];
+    (asked.into_iter())
+        .chain((without_waiting.into_iter()).filter(|_| drawn_by_the_processor))
+        .find(|mode| has.contains(mode))
         .unwrap_or(wgpu::PresentMode::Fifo)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mode;
+    use wgpu::PresentMode::{Fifo, Immediate, Mailbox};
+
+    /// The processor's frames wait for no beat, by the way that takes the least memory; a card's go as the window asks.
+    #[test]
+    fn a_frame_the_processor_draws_waits_for_no_beat() {
+        let x11 = [Fifo, Mailbox, Immediate];
+        let wayland = [Fifo, Mailbox];
+        assert_eq!(mode(true, &x11, None), Immediate);
+        assert_eq!(mode(true, &wayland, None), Mailbox);
+        assert_eq!(mode(true, &[Fifo], None), Fifo);
+        assert_eq!(mode(false, &x11, None), Fifo);
+        assert_eq!(mode(false, &x11, Some(Mailbox)), Mailbox);
+        assert_eq!(mode(false, &[Fifo], Some(Mailbox)), Fifo);
+    }
 }

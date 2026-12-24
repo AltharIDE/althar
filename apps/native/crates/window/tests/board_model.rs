@@ -105,6 +105,10 @@ fn shows_nothing_before_its_cards_are_read_then_the_projects_work() {
         &board,
         &view.model.board().unwrap_or_else(|| panic!("the board"))
     ));
+    // Nothing is said to have moved, and so nothing drawn, for a move of the store that isn't this board's.
+    let moved = althar_window::model::moved();
+    assert!(!view.model.refresh());
+    assert_eq!(althar_window::model::moved(), moved);
 }
 
 #[test]

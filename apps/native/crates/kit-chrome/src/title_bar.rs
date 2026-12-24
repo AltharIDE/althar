@@ -223,7 +223,7 @@ mod tests {
     use gpui_kit::{ParentElement as _, Pixels, px};
 
     use super::*;
-    use crate::offline::harness;
+    use crate::harness;
 
     fn kestrel() -> impl IntoElement {
         div()
