@@ -1938,6 +1938,8 @@ impl TaskScreen {
                 return heads.map(Held::El).into_iter().chain(earlier).collect();
             }
             if at <= count {
+                #[cfg(feature = "test-hooks")]
+                crate::views::breaking::draw();
                 return drawn.draw(at - 1, window, cx);
             }
             let mut held: Vec<Held> = reviewing
