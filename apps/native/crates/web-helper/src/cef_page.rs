@@ -134,6 +134,9 @@ pub struct Shared {
     /// Althar moved the page itself (the bar's back, forward and reload), until the move sets out: the page's own
     /// `history.back()` looks the same to CEF, and is nobody's but the page's.
     pub moved: AtomicBool,
+    /// The page asked for a window, and goes there itself instead: what sets out next is its own, though CEF says it is asked
+    /// for as Althar's are.
+    pub popped: AtomicBool,
     /// Its last load failed, until it sets out again: what Chrome shows in its place, which loads as a page does and is
     /// titled as one, is none, and is drawn as none.
     pub failed: AtomicBool,
@@ -584,6 +587,7 @@ wrap_life_span_handler! {
                 Purpose::Beside => match althar_web::guards::pop_up(&url) {
                     althar_web::guards::Verdict::Go => {
                         if let Some(frame) = browser.and_then(|browser| browser.main_frame()) {
+                            self.shared.popped.store(true, Ordering::SeqCst);
                             frame.load_url(Some(&CefString::from(url.as_str())));
                         }
                     }
