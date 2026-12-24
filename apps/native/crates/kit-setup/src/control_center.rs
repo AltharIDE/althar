@@ -285,16 +285,18 @@ impl RenderOnce for ControlCenter {
             .width(self.width)
             .drawn_width(width, before)
             .entrance(24., -6.);
-        el(&STYLES, "panel").styling(popover.child(Provide::new(opened, {
-            // Named as the web's motion names it, by its class: its height glides to what the panel holds.
-            let mut fit = el(&STYLES, "fit")
-                .on(div().id(sub(&self.id, "fit-box")))
-                .finish(|fit| fit.part("fit").into_any_element());
-            if let Some(height) = height {
-                fit = fit.style("height", format!("{height}px"));
-            }
-            fit.child(inner)
-        })))
+        el(&STYLES, "panel")
+            .holding()
+            .styling(popover.child(Provide::new(opened, {
+                // Named as the web's motion names it, by its class: its height glides to what the panel holds.
+                let mut fit = el(&STYLES, "fit")
+                    .on(div().id(sub(&self.id, "fit-box")))
+                    .finish(|fit| fit.part("fit").into_any_element());
+                if let Some(height) = height {
+                    fit = fit.style("height", format!("{height}px"));
+                }
+                fit.child(inner)
+            })))
     }
 }
 

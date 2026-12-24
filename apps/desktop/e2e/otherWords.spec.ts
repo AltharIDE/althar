@@ -151,3 +151,64 @@ test('writes over several rows, from either side, with marks a key each', async 
     await app.close()
   }
 })
+
+/** Parted where Shift and Right stop: a letter as a person counts them, however many it is written in. */
+const LETTERS = [
+  '👩🏽‍💻|🇭🇺|🏳️‍🌈|1️⃣|✍🏾|🧑🏿‍🤝‍🧑🏻|🏴󠁧󠁢󠁥󠁮󠁧󠁿|.|',
+  'เ|ขี|ย|น|บั|น|ทึ|ก|ก|า|ร|เ|ป|ลี่|ย|น|แ|ป|ล|ง|จ|า|ก|ง|า|น| |ที่|ร|ว|ม|',
+  'क्षि| |ह| |é|',
+  'Z̷̢͔|a̸|l| |ế| |ḗ|',
+  'コ|ー|ド|を|キ|ャ|ッ|シ|ュ|',
+] as const
+
+/** Parted where Control, or a Mac's Option, with Shift and Right stops: a word, one of a line with no space in it, or a run of signs. */
+const WHOLE = [
+  'เขียน|บันทึก|การ|เปลี่ยนแปลง|จาก|งาน| ที่|รวม|',
+  'foo|().| =>| b|',
+  '`|src|/|a|.|ts|`,|',
+  "'|don’t|'| 1.5|%|",
+  'a| 👍👍| b|',
+] as const
+
+test('goes through hard words a letter and a word at a time, and copies them as they were written', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home)
+  const page = app.window
+  try {
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repository(home))
+    const box = page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ })
+    await box.click()
+    const goes = async (chord: string, parted: string) => {
+      const whole = parted.replaceAll('|', '')
+      await box.fill(whole)
+      await page.keyboard.press(START)
+      let gone = ''
+      for (const part of parted.split('|').slice(0, -1)) {
+        gone += part
+        await page.keyboard.press(chord)
+        await page.keyboard.press('ControlOrMeta+c')
+        await expect.poll(() => app.clipboardText()).toBe(gone)
+      }
+      expect(gone).toBe(whole)
+    }
+    for (const letters of LETTERS) await goes('Shift+ArrowRight', letters)
+    for (const words of WHOLE) await goes(process.platform === 'darwin' ? 'Alt+Shift+ArrowRight' : 'Control+Shift+ArrowRight', words)
+
+    // Said, and copied from the conversation: letter for letter. Its answer over, as what comes in moves the words along.
+    const stop = page.getByRole('button', { name: /^Interrupt the/ })
+    for (const words of ['لكل شريك من Kestrel API (كل 10).', ...LETTERS.map((letters) => letters.replaceAll('|', ''))]) {
+      await say(page, `${words}\n[answers-after:1s]`)
+      await expect(stop).toBeVisible()
+      await expect(stop).toHaveCount(0)
+      const said = page.getByRole('article', { name: /^You/ }).last().getByText(words)
+      await said.scrollIntoViewIfNeeded()
+      await page.still()
+      await said.selectWords()
+      await page.keyboard.press('ControlOrMeta+c')
+      await expect.poll(() => app.clipboardText()).toContain(words)
+    }
+  } finally {
+    await app.close()
+  }
+})

@@ -111,7 +111,7 @@ export function BackCrumb({
   const back = (
     <button type="button" className={s.back} onClick={onBack} aria-label={t.back(to)}>
       <Icon name="arrow" size={12} className={s.arrow} />
-      {to}
+      <span className={s.to}>{to}</span>
     </button>
   )
   return (

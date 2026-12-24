@@ -76,7 +76,7 @@ pub struct ProjectShown<'a> {
     pub runs: Vec<AnyElement>,
     /// The dialog open over the screen, from Run's list.
     pub over: Option<AnyElement>,
-    /// What the conversation has open over the board, drawn after both.
+    /// What the conversation has open over the board, over it, and in the tree right after the conversation.
     pub laid: Option<AnyElement>,
     /// The conversation's composer, under the board while the conversation is hidden.
     pub docked: Option<AnyElement>,
@@ -312,6 +312,10 @@ pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
         }
         rooms = rooms.child(talk);
     }
+    // Over the board (`.over`'s level), and after the conversation it is opened from: read there, and tabbed to.
+    if let Some(laid) = shown.laid {
+        rooms = rooms.element(laid);
+    }
     // The board names its own region.
     if shown.panes.board {
         let mut board = el(&STYLES, "board").element(shown.board);
@@ -320,9 +324,6 @@ pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
             board = board.child(el(&STYLES, "dock").element(composer));
         }
         rooms = rooms.child(board);
-    }
-    if let Some(laid) = shown.laid {
-        rooms = rooms.element(laid);
     }
     let mut window = el(&STYLES, "window").on(div().id(id_of("window")).size_full());
     if !shown.bare {

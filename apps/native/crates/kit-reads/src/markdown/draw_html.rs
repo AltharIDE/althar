@@ -10,6 +10,7 @@ use markdown::mdast::Node;
 use super::{
     draw::{Drawing, TAGS_DEEP, safe_href},
     html::{self, Piece, Stands, Tag, tag_of},
+    rows::{self, Row},
 };
 
 /// Where what an inline tag holds stands in the tag drawn around it: a letter no text is written with.
@@ -52,6 +53,30 @@ fn in_line(piece: &Piece) -> bool {
 fn blank(line: &[Piece]) -> bool {
     line.iter()
         .all(|piece| matches!(piece, Piece::Text(text) if text.trim().is_empty()))
+}
+
+/// What a cell says as its name: its words, a block's apart from what is beside it.
+fn spoken(pieces: &[Piece]) -> String {
+    let said: String = (pieces.iter())
+        .map(|piece| match piece {
+            Piece::Tag(Tag { name: "br", .. }) => " ".to_owned(),
+            Piece::Tag(tag) if in_line(piece) => html::words(&tag.inside),
+            Piece::Tag(Tag { inside, .. }) | Piece::Heading { inside, .. } => {
+                format!(" {} ", spoken(inside))
+            }
+            _ => html::words(std::slice::from_ref(piece)),
+        })
+        .collect();
+    said.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether a piece is nothing to read: white space, or tags round it.
+fn empty(piece: &Piece) -> bool {
+    match piece {
+        Piece::Text(text) => text.trim().is_empty(),
+        Piece::Tag(tag) => tag.inside.iter().all(empty),
+        _ => false,
+    }
 }
 
 /// The inline nodes from `at` that an inline tag opened there holds, to the tag that closes it: where that one is.
@@ -308,12 +333,19 @@ impl Drawing<'_> {
             }
         }
         let id = self.next_id("table");
+        let name = caption.map(|caption| self.html_says(&caption.inside));
+        let name = name.map(|name| name.trim().to_owned());
+        let host = div().id(id).role(Role::Table);
+        let host = match name.filter(|name| !name.is_empty()) {
+            Some(name) => host.aria_label(name),
+            None => host,
+        };
         let mut out = El::new()
             .tag("table")
             .style("display", "grid")
             .style("grid-template-columns", widths.join(" "))
             .style("justify-content", "start")
-            .on(div().id(id).role(Role::Table))
+            .on(host)
             .observed();
         if let Some(width) = &table.style.width {
             out = out.style("width", width.clone());
@@ -327,14 +359,39 @@ impl Drawing<'_> {
             out = out.child(self.html_blocks(words, &caption.inside, false));
         }
         let above = usize::from(caption.is_some());
+        // A header is of its row where a cell with something in it stands in that row too, and else of its column, as
+        // Chromium has it.
+        let of_rows: Vec<bool> = (all.iter())
+            .map(|tr| {
+                (tr.inside.iter()).any(|piece| match piece {
+                    Piece::Tag(tag) => tag.name == "td" && !tag.inside.iter().all(empty),
+                    _ => false,
+                })
+            })
+            .collect();
+        let lines: Vec<Row> = (all.iter())
+            .map(|_| Row::new(self.next_id("row")))
+            .collect();
+        let mut begun = 0;
         for cell in placed {
+            while begun <= cell.row {
+                out = out.child(lines[begun].part(begun + 1 + above));
+                begun += 1;
+            }
             let head = cell.tag.name == "th";
             let id = self.next_id("cell");
-            let role = if head { Role::ColumnHeader } else { Role::Cell };
-            let mut td = El::new()
-                .tag(cell.tag.name)
-                .on(div().id(id).role(role))
-                .observed()
+            let role = match (head, of_rows[cell.row]) {
+                (true, true) => Role::RowHeader,
+                (true, false) => Role::ColumnHeader,
+                (false, _) => Role::Cell,
+            };
+            let mut host = div().id(id).role(role);
+            let says = spoken(&cell.tag.inside);
+            if !says.is_empty() {
+                host = host.aria_label(says);
+            }
+            let td = El::new().tag(cell.tag.name).on(host);
+            let mut td = rows::cell(td, cell.tag.down, cell.tag.across)
                 .style("min-width", "0")
                 .style(
                     "text-align",
@@ -363,7 +420,8 @@ impl Drawing<'_> {
                 Some("bottom") => td = td.style("align-content", "end"),
                 _ => {}
             }
-            out = out.child(self.html_blocks(td, &cell.tag.inside, false));
+            let td = self.html_blocks(td, &cell.tag.inside, false);
+            out = out.child(lines[cell.row].holds(td));
         }
         self.nested = nested;
         parent.child(out)

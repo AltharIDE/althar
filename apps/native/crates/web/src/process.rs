@@ -10,14 +10,15 @@
 //!   for each kind of subprocess (`crates/web-helper/macos/bundles.sh`), since a program in a bundle must start its
 //!   subprocesses from bundles; as cargo builds it, it is a plain program that starts itself.
 
+use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::{Arc, Mutex};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::protocol::{self, FromHelper, ToHelper};
+use crate::protocol::{self, FromHelper, MouseKind, PageId, ToHelper};
 
 /// How the helper is started.
 #[derive(Clone, Debug)]
@@ -188,7 +189,83 @@ fn exited(child: &Mutex<Child>) -> Option<ExitStatus> {
 /// A running helper.
 pub struct Process {
     child: Arc<Mutex<Child>>,
-    stdin: Mutex<Option<ChildStdin>>,
+    lines: Arc<Lines>,
+}
+
+/// What the helper is to be told, written on a thread of its own: one that reads nothing for a while, as while it waits for
+/// the one before it to go, never holds who says it, the window's thread among them.
+#[derive(Default)]
+struct Lines {
+    waiting: Mutex<Waiting>,
+    more: Condvar,
+}
+
+#[derive(Default)]
+struct Waiting {
+    /// Each line, and the page whose pointer it moves, where it does no more.
+    lines: VecDeque<(Option<PageId>, String)>,
+    /// Nothing more is said: its input closes after what waits.
+    over: bool,
+}
+
+impl Lines {
+    fn waiting(&self) -> MutexGuard<'_, Waiting> {
+        (self.waiting.lock()).unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// Says a line; false where nothing more is said. A move of the pointer takes the place of the one just before it.
+    fn say(&self, message: &ToHelper) -> bool {
+        let moves = match message {
+            ToHelper::Mouse {
+                page,
+                kind: MouseKind::Move,
+                ..
+            } => Some(*page),
+            _ => None,
+        };
+        let line = protocol::line(message);
+        let mut waiting = self.waiting();
+        if waiting.over {
+            return false;
+        }
+        match waiting.lines.back_mut() {
+            Some(last) if moves.is_some() && last.0 == moves => last.1 = line,
+            _ => waiting.lines.push_back((moves, line)),
+        }
+        self.more.notify_one();
+        true
+    }
+
+    fn end(&self) {
+        self.waiting().over = true;
+        self.more.notify_one();
+    }
+
+    /// Writes each line in turn until nothing more is said, or the helper is gone.
+    fn write(&self, mut pipe: impl Write) {
+        loop {
+            let line = {
+                let mut waiting = self.waiting();
+                loop {
+                    if let Some((_, line)) = waiting.lines.pop_front() {
+                        break line;
+                    }
+                    if waiting.over {
+                        return;
+                    }
+                    waiting =
+                        (self.more.wait(waiting)).unwrap_or_else(|poison| poison.into_inner());
+                }
+            };
+            let written = (pipe.write_all(line.as_bytes())).and_then(|()| pipe.flush());
+            if written.is_err() {
+                let mut waiting = self.waiting();
+                waiting.over = true;
+                waiting.lines.clear();
+                return;
+            }
+        }
+    }
 }
 
 impl Process {
@@ -222,38 +299,26 @@ impl Process {
                 }
                 ended(exited(&ending));
             })?;
-        Ok(Self {
-            child,
-            stdin: Mutex::new(stdin),
-        })
+        let lines = Arc::<Lines>::default();
+        if let Some(stdin) = stdin {
+            let says = lines.clone();
+            thread::Builder::new()
+                .name("web-helper-says".into())
+                .spawn(move || says.write(stdin))?;
+        }
+        Ok(Self { child, lines })
     }
 
-    /// Sends a line; false where the helper is gone.
+    /// Sends a line, behind; false where the helper is gone.
     pub fn send(&self, message: &ToHelper) -> bool {
-        let mut stdin = self
-            .stdin
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        let Some(pipe) = stdin.as_mut() else {
-            return false;
-        };
-        let sent = pipe
-            .write_all(protocol::line(message).as_bytes())
-            .and_then(|()| pipe.flush());
-        if sent.is_err() {
-            *stdin = None;
-        }
-        sent.is_ok()
+        self.lines.say(message)
     }
 
     /// Asks it to close its pages and end, and ends it if it hasn't within `grace`.
     pub fn stop(&self, grace: Duration) {
         self.send(&ToHelper::Quit);
-        // Closing its input says the same to a helper that missed the line.
-        self.stdin
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .take();
+        // Its input closed after says the same to a helper that missed the line.
+        self.lines.end();
         let deadline = Instant::now() + grace;
         let mut child = self
             .child
@@ -287,6 +352,67 @@ impl Drop for Process {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn moves(page: PageId, x: f32) -> ToHelper {
+        ToHelper::Mouse {
+            page,
+            kind: MouseKind::Move,
+            x,
+            y: 0.0,
+            button: None,
+            clicks: 0,
+            modifiers: 0,
+        }
+    }
+
+    #[test]
+    fn a_pointer_s_moves_wait_as_one_and_nothing_else_is_passed_over() {
+        let lines = Lines::default();
+        for at in 0..1000 {
+            assert!(lines.say(&moves(1, at as f32)));
+        }
+        lines.say(&moves(2, 1.0));
+        lines.say(&ToHelper::Close { page: 1 });
+        lines.say(&moves(2, 2.0));
+        lines.end();
+        assert!(!lines.say(&ToHelper::Quit), "nothing after its end");
+        let mut written = Vec::new();
+        lines.write(&mut written);
+        let said: Vec<ToHelper> = (String::from_utf8(written).unwrap().lines())
+            .map(|line| protocol::read(line).unwrap())
+            .collect();
+        assert_eq!(said.len(), 4);
+        assert!(matches!(said[0], ToHelper::Mouse { page: 1, x, .. } if x == 999.0));
+        assert!(matches!(said[2], ToHelper::Close { page: 1 }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_that_reads_nothing_holds_nobody_and_is_ended_all_the_same() {
+        let mut child = Command::new("sleep")
+            .arg("60")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (stdin, lines) = (child.stdin.take().unwrap(), Arc::<Lines>::default());
+        let says = lines.clone();
+        thread::spawn(move || says.write(stdin));
+        let process = Process {
+            child: Arc::new(Mutex::new(child)),
+            lines,
+        };
+        let (tell, told) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            // Far more than its pipe holds.
+            for page in 0..20_000 {
+                process.send(&moves(page, 1.0));
+            }
+            process.stop(Duration::from_millis(100));
+            let ended = matches!(process.child.lock().unwrap().try_wait(), Ok(Some(_)));
+            tell.send(ended).unwrap();
+        });
+        assert_eq!(told.recv_timeout(Duration::from_secs(20)), Ok(true));
+    }
 
     #[test]
     fn a_locale_with_every_name_is_known_by_the_first_that_says_one() {
