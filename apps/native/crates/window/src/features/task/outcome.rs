@@ -33,6 +33,8 @@ pub struct Outcome {
     /// What the last round that ran anything showed of it working, other than pictures.
     pub checked: Vec<EvidencePiece>,
     pub unverified: Vec<String>,
+    /// Its lead's latest report, by its id: its round shows every picture as it stands.
+    pub latest: Option<String>,
 }
 
 impl Outcome {
@@ -263,6 +265,7 @@ pub fn outcome_of(head: &ThreadSnapshot, items: &[ThreadItem]) -> Outcome {
         .find_map(|report| report.content.unverified.clone())
         .unwrap_or_default();
     Outcome {
+        latest: lead.last().map(|report| report.id.clone()),
         story,
         shots,
         checked,
