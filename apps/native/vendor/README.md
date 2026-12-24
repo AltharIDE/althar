@@ -743,6 +743,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     the focus was Enter whatever it was, since patch 109. A radio, a checkbox and a switch take Space and no Enter, so
     nothing happened, and a field sent what it held. The first three are pressed by Space, and a field is given the focus
     alone, as Chromium does.
+172. **What a picture may do is what it is in a browser** (`gpui`). An SVG drawn as a picture shows the pictures written in it
+    alone: usvg read a file by the path an `<image>` named, whoever wrote it, and waited on a pipe for ever. A picture that
+    says it is larger than 1 GB decoded, one in an SVG and a GIF's frame among them, can't be drawn: its buffer was made by
+    its header's word, which ended the app. An SVG packed with gzip is unpacked only where what it makes can be held.
 
 ### What the patches don't do yet
 
