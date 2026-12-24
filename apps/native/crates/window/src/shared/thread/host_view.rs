@@ -7,11 +7,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use althar_client::Workspace;
+use althar_client::reads::Watch;
 use althar_client::reads::keys;
-use althar_contract::FileSide;
-use althar_contract::Lane;
+use althar_contract::{CodeFound, FileSide, Lane};
 use althar_kit_files::{FilePanel, FilePanelProps};
+use althar_kit_reads::code::is_markdown_path;
+use althar_kit_reads::diff::DiffLine;
 use althar_kit_reads::lightbox::Lightbox;
+use althar_kit_reads::markdown::MarkdownFile;
 use althar_kit_reads::shell::{DocRef, ImageRef, ShownFile, ThreadShell};
 use althar_kit_thread::doc_panel::{DocPanel, DocPanelProps};
 use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
@@ -20,12 +23,14 @@ use jiff::Timestamp;
 use super::table_document::TableDocument;
 use super::view::PartReads;
 use crate::model::Scope;
-use crate::shared::code::view::CodeBeside;
+use crate::shared::code::finds::{ChangedFile, ImagesFollow, change_read};
+use crate::shared::code::picture_view::pictures;
+use crate::shared::code::view::{CodeBeside, FoundWatch, as_kit};
 use crate::shared::files::address::FileAsked;
 use crate::shared::files::own_app::{OwnApp, viewed_in};
 use crate::shared::files::shown::shows_file;
 use crate::shared::files::viewing::{Versions, file_viewer};
-use crate::shared::items::handed::is_table;
+use crate::shared::items::handed::{is_table, whole_path};
 use crate::shared::thread::save_pictures::saves;
 
 /// What each file of the thread's was last changed by, by its whole path.
@@ -71,6 +76,17 @@ enum Open {
     File(ShownFile),
 }
 
+/// Where the document open beside the thread is, and what the task changed in it.
+struct Located {
+    whole: String,
+    version: String,
+    found: FoundWatch,
+    /// The file it was found to be, whose change is read.
+    changed: Option<(String, Watch<ChangedFile>)>,
+    /// Its pictures are read again as it is.
+    _follow: ImagesFollow,
+}
+
 /// The pictures at full size: the set, the one it opened on, and which opening it is, as each starts afresh.
 #[derive(Clone)]
 struct Pictures {
@@ -90,6 +106,9 @@ struct Beside {
     open: RefCell<Option<Open>>,
     /// A document just opened is read again, whatever was read of it before: its panel shows it as it is now.
     reopened: Cell<bool>,
+    /// The task's first worktree, which a path a card shows is from.
+    worktree: RefCell<Option<String>>,
+    located: RefCell<Option<Located>>,
     scope: Scope,
     own_app: Option<Rc<OwnApp>>,
     away: Cell<bool>,
@@ -116,6 +135,8 @@ impl ThreadHost {
             openings: Cell::default(),
             open: RefCell::default(),
             reopened: Cell::default(),
+            worktree: RefCell::default(),
+            located: RefCell::default(),
             own_app: OwnApp::new(workspace.clone(), Some(thread_id), false, scope).map(Rc::new),
             away: Cell::new(true),
             workspace,
@@ -128,6 +149,14 @@ impl ThreadHost {
             }
         });
         host
+    }
+
+    /// The task's first worktree, where it has one.
+    pub fn set_worktree(&self, worktree: Option<&str>) {
+        let mut kept = self.0.worktree.borrow_mut();
+        if kept.as_deref() != worktree {
+            *kept = worktree.map(str::to_owned);
+        }
     }
 
     /// Whether the thread's files are elsewhere, as those of a task at work on a worker are, or it has none of its own.
@@ -168,6 +197,7 @@ impl ThreadHost {
     }
 
     fn shut(&self) -> bool {
+        self.0.located.take();
         let was = self.0.open.borrow_mut().take().is_some();
         if was {
             self.0.scope.changed();
@@ -246,7 +276,7 @@ impl ThreadHost {
         }
         let open = self.0.open.borrow().clone()?;
         let panel = match open {
-            Open::Document(doc) => self.document(doc, version),
+            Open::Document(doc) => self.document(doc, version, window, cx),
             Open::Table(table) => self.table(&table, version),
             Open::File(file) => self.file(&file, version, window, cx),
         };
@@ -295,11 +325,21 @@ impl ThreadHost {
     }
 
     /// A document as it was when it opened, then as it is now.
-    fn document(&self, mut doc: DocRef, version: VersionOf<'_>) -> AnyElement {
+    fn document(
+        &self,
+        mut doc: DocRef,
+        version: VersionOf<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let closes = self.clone();
         let source = doc.source.clone().or_else(|| doc.path.clone());
         let mut props = DocPanelProps::default();
         let mut id = SharedString::from("document");
+        // Its pictures and links are beside it, where it is.
+        let mut path = (doc.path.as_ref())
+            .filter(|path| !path.starts_with('/'))
+            .map(ToString::to_string);
         if let Some(source) = source {
             id = format!("document:{source}").into();
             let version = version(&source);
@@ -308,6 +348,9 @@ impl ThreadHost {
                 let key = keys::document(&self.0.thread_id, &source, &version).key;
                 self.0.workspace.reads().refetch(&key, Lane::Immediate);
             }
+            let (at, change) = self.located(&source, &version);
+            path = at.or(path);
+            props.change = change;
             if let Some(read) = read.data() {
                 doc.body = read.body.clone().into();
             } else if let Some(failed) = read.failed() {
@@ -317,14 +360,84 @@ impl ThreadHost {
         props.doc = doc;
         let open = (props.doc.source.as_ref().or(props.doc.path.as_ref()))
             .and_then(|source| self.in_editor(source));
-        let panel = DocPanel::new(id, props, move |_, _| {
+        let mut panel = DocPanel::new(id.clone(), props, move |_, _| {
             closes.shut();
         });
+        if let Some(path) = path {
+            let names = self.0.code.clone();
+            panel = panel.file(MarkdownFile {
+                folder: (path
+                    .rsplit_once('/')
+                    .map_or("", |(folder, _)| folder)
+                    .to_owned())
+                .into(),
+                image: Some(pictures(
+                    SharedString::from(format!("pictures:{id}")),
+                    &self.0.workspace,
+                    &self.0.scope,
+                    &self.0.thread_id,
+                    window,
+                    cx,
+                )),
+                // A file it links to opens on top of it, with Back, as one named in the document's words does.
+                open: Some(Rc::new(move |path, _, _| names.open_over(path))),
+                ..MarkdownFile::default()
+            });
+        }
         match open {
             Some(open) => panel.on_open(move |window, cx| open(window, cx)),
             None => panel,
         }
         .into_any_element()
+    }
+
+    /// Which file a document is where the thread's agent works, by its path from the top of its repository, and what the task
+    /// changed in the whole of it: a task of several repositories names its files by their repository's name, and a card
+    /// shows a path from the first one's worktree, so neither is the path read by.
+    fn located(&self, source: &str, version: &str) -> (Option<String>, Option<Vec<DiffLine>>) {
+        let whole = whole_path(source, self.0.worktree.borrow().as_deref());
+        if !is_markdown_path(&whole) {
+            self.0.located.take();
+            return (None, None);
+        }
+        let reads = self.0.workspace.reads();
+        let mut kept = self.0.located.borrow_mut();
+        let same = |at: &Located| at.whole == whole && at.version == version;
+        if !kept.as_ref().is_some_and(same) {
+            let page = keys::document(&self.0.thread_id, source, version).key;
+            *kept = Some(Located {
+                found: self.0.code.find(&whole),
+                whole: whole.clone(),
+                version: version.to_owned(),
+                changed: None,
+                _follow: ImagesFollow::new(reads, page),
+            });
+        }
+        let Some(at) = kept.as_mut() else {
+            return (None, None);
+        };
+        let found = at.found.data();
+        let Some(CodeFound::CodeFile(file)) = found.as_ref().and_then(|found| found.get(&whole))
+        else {
+            return (None, None);
+        };
+        let task = (self.0.code.task()).filter(|_| file.changed.is_some());
+        match task {
+            None => at.changed = None,
+            Some(task) if (at.changed.as_ref()).is_none_or(|(path, _)| *path != file.path) => {
+                let told = self.0.scope.clone();
+                let read = change_read(&task, &file.path, version);
+                let watch = reads.watch(&read, true, move || told.changed());
+                at.changed = Some((file.path.clone(), watch));
+            }
+            Some(_) => {}
+        }
+        // One read in hunks can't be marked on its page.
+        let change = (at.changed.as_ref())
+            .and_then(|(_, watch)| watch.data())
+            .filter(|change| change.whole)
+            .map(|change| change.lines.iter().filter_map(as_kit::<DiffLine>).collect());
+        (Some(file.path.clone()), change)
     }
 
     /// A file as what it is: one sent with a message is Althar's copy of it, which never changes.

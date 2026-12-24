@@ -118,7 +118,11 @@ pub enum ThreadAct {
     OpenTask(String),
     /// Says something to the agent in the person's name.
     PassOn(String),
-    TrustBot(String),
+    /// Trusts a review or triage bot in the task's project, from the item it spoke in.
+    TrustBot {
+        item: String,
+        login: String,
+    },
     UndoFrom(String),
     /// Answers an agent's question.
     Answer {
@@ -169,6 +173,15 @@ pub struct Answering {
     pub sent: Option<QuestionAnswer>,
     pub answering: bool,
     pub error: Option<String>,
+}
+
+/// What became of trusting a bot from where it spoke.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trusting {
+    Sent,
+    Trusted,
+    /// Why it didn't go: it can be pressed again.
+    Failed(String),
 }
 
 /// What a thread's parts read as they are opened, each once while the screen stays: what a command printed, and the
@@ -321,6 +334,8 @@ pub struct Draws {
     pub undoable: HashSet<String>,
     /// The person's own answers to questions, on their way, by call.
     pub answers: BTreeMap<String, Answering>,
+    /// Bots trusted from here, by the item each spoke in.
+    pub trusting: BTreeMap<String, Trusting>,
     /// The question the person was brought here to answer.
     pub asking: Option<String>,
     /// Files open in the person's editor here.
@@ -1523,17 +1538,22 @@ impl Draws {
                 }
             });
         } else if let Some(bot) = &arrival.bot {
-            let said = if bot.trusted {
-                text.bot.heard(&bot.name)
-            } else {
-                text.bot.quiet(&bot.name)
+            let trusting = self.trusting.get(&block.id);
+            let said = match trusting {
+                _ if bot.trusted => text.bot.heard(&bot.name),
+                Some(Trusting::Trusted) => text.bot.trusted(&bot.name),
+                Some(Trusting::Failed(why)) => why.clone(),
+                Some(Trusting::Sent) | None => text.bot.quiet(&bot.name),
             };
-            let trust = (!bot.trusted).then(|| {
-                link(
-                    "trust-bot",
-                    text.bot.trust(&bot.name),
-                    ThreadAct::TrustBot(bot.login.clone()),
-                )
+            let offered = !bot.trusted && trusting != Some(&Trusting::Trusted);
+            let trust = offered.then(|| {
+                let sent = trusting == Some(&Trusting::Sent);
+                let label = match sent {
+                    true => text.bot.trusting.to_owned(),
+                    false => text.bot.trust(&bot.name),
+                };
+                let (item, login) = (block.id.clone(), bot.login.clone());
+                link("trust-bot", label, ThreadAct::TrustBot { item, login }).disabled(sent)
             });
             arrived = arrived.foot(move |foot| {
                 let foot = foot.child(El::new().tag("span").text(said));
