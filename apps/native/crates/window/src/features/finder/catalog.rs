@@ -1,15 +1,7 @@
-//! What the finder reads of the workspace's search catalog (`features/finder/catalog.ts`): the pure parts of its read.
-//! The renderer's `catalogRead` is a TanStack query's options; here is what it decides, for the read the window makes:
-//! what it asks first, what an answer says of the workspace, how an older workspace's pages are put together and
-//! filtered, how long it stays fresh and when it is read again.
+//! What the finder reads of the workspace's search catalog: what it asks first, what an answer says of the workspace,
+//! and what an older workspace's whole catalog (`keys::search_documents_legacy`) holds of what is asked.
 
 use althar_contract::{FinderQuery, SearchDocument, SearchDocuments};
-
-/// The key the catalog's reads are kept under, the query's own after it.
-pub const CATALOG_KEY: &str = "searchDocuments";
-
-/// How long what was read is fresh, and kept, in milliseconds.
-pub const FRESHNESS_MS: u64 = 30_000;
 
 /// How often it is read again while the workspace is still indexing, in milliseconds.
 pub const INDEXING_POLL_MS: u64 = 1000;
@@ -22,12 +14,6 @@ pub const TEXT_LIMIT: usize = 500;
 pub struct Catalog {
     pub documents: Vec<SearchDocument>,
     pub indexing: bool,
-}
-
-/// How soon to read again, in milliseconds, given what was read last: while it is indexing, soon; else never.
-pub fn refetch_interval(last: Option<&Catalog>) -> Option<u64> {
-    last.is_some_and(|one| one.indexing)
-        .then_some(INDEXING_POLL_MS)
 }
 
 /// What a workspace is first asked: the query, its text cut to what it takes.
@@ -46,26 +32,6 @@ pub fn answered(first: &SearchDocuments) -> Option<Catalog> {
         documents: first.documents.clone(),
         indexing: first.indexing == Some(true),
     })
-}
-
-/// An older workspace's whole catalog: the first answer's documents (or, with none, the first page asked for), then each
-/// page after it, until none is next. `page` asks for one, after the cursor it is given, or the first with none.
-pub fn older_catalog<E>(
-    first: Option<SearchDocuments>,
-    mut page: impl FnMut(Option<&str>) -> Result<SearchDocuments, E>,
-) -> Result<Vec<SearchDocument>, E> {
-    let start = match first {
-        Some(first) => first,
-        None => page(None)?,
-    };
-    let mut documents = start.documents;
-    let mut after = start.next;
-    while let Some(cursor) = after {
-        let more = page(Some(&cursor))?;
-        documents.extend(more.documents);
-        after = more.next;
-    }
-    Ok(documents)
 }
 
 /// What an older workspace's catalog holds of what the query asks: its project's, and its kinds.

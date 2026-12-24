@@ -24,11 +24,11 @@ use super::model::RepositoriesModel;
 use super::view::OnConnect;
 use crate::features::connections::dialog_view::Opening;
 use crate::features::connections::view::Connecting;
-use crate::features::connections::ways::service_named;
 use crate::host::Hosted;
 use crate::shared::cards::put_on_host::{PutOnHost, host_choices};
 use crate::shared::cards::put_on_host_view::put_on_host;
 use crate::shared::repositories::work_toward::WorkToward;
+use crate::shared::words::service_named;
 use crate::shared::words::{product_brand, short_folder};
 use crate::views::brands::service_mark;
 

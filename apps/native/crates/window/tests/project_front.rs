@@ -5,12 +5,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use althar_contract::{
-    BoardTask, ConnectionList, Product, ProjectRulesView, ProjectTracker, ProjectTrackerContainer,
+    BoardTask, ConnectionList, Product, ProjectTracker, ProjectTrackerContainer,
     ProjectTrackerGone, RepositoryHost,
 };
 use althar_window::features::project::front::{
-    Host, MarkGlance, PartsInput, RepositoryPart, Tracker, connected_as, host_marks_of, parts_of,
-    rules_line_of, tracker_id_of, tracker_url_of, trackers_of, trackers_with_binding,
+    Host, PartsInput, RepositoryPart, Tracker, connected_as, parts_of, tracker_id_of,
+    tracker_url_of, trackers_of, trackers_with_binding,
 };
 use althar_window::shared::words::Brand;
 use serde_json::{Value, json};
@@ -103,48 +103,6 @@ fn connection_list() -> ConnectionList {
 /// `{ ...connectionList, ...over }`.
 fn list_with(over: Value) -> ConnectionList {
     list_of(spread(connection_list_json(), over))
-}
-
-fn project_rules(over: Value) -> ProjectRulesView {
-    let base = json!({
-        "projectId": "p1",
-        "revision": 1,
-        "permissions": "rules",
-        "allowEverything": false,
-        "alwaysAsk": ["default-branch", "force-push", "many-branches", "delete-branch", "deploy", "outside"],
-        "never": [],
-        "alwaysAllow": [],
-        "commands": [],
-        "end": null,
-        "worksIn": "worktree",
-        "resolveConflicts": false,
-        "pushCommits": true,
-        "postScreenshots": false,
-        "trustedBots": [],
-        "suggestedBots": [],
-        "leadsReachWeb": true,
-        "usageLimit": "move",
-        "rotateAccounts": true,
-        "accountStrategy": "most_room",
-        "onlyAccounts": null,
-        "branchPattern": null,
-        "titlePattern": null,
-        "moveIssues": true,
-        "linkIssues": true,
-        "afterMergeReview": "major",
-        "repositoryFiles": { "writeSkills": false, "writeOpenSpec": false, "pushProtected": false },
-        "conventions": [{ "repository": "api", "branch": null, "title": null, "template": null }],
-        "sandbox": {
-            "commands": ["bunx playwright", "node scripts/e2e.ts", "ps", "env -i"],
-            "hosts": ["github.com", "registry.npmjs.org"],
-            "edits": { "commands": { "added": [], "removed": [] }, "hosts": { "added": [], "removed": [] } },
-        },
-        "tally": [
-            { "kind": "outside", "asked": 13, "allowed": 13, "refused": 0, "workedAround": 0 },
-            { "kind": "unclear", "asked": 0, "allowed": 0, "refused": 5, "workedAround": 4 },
-        ],
-    });
-    serde_json::from_value(spread(base, over)).unwrap_or_else(|error| panic!("rules: {error}"))
 }
 
 fn tracker(
@@ -801,42 +759,6 @@ fn works_out_a_keys_space_from_the_link_of_one_of_its_issues() {
 }
 
 #[test]
-fn marks_each_host_its_repositories_are_on_once_faint_while_althar_isnt_connected_there() {
-    let repositories = vec![
-        Some(on("github", "a/api", None)),
-        Some(on("github", "a/web", None)),
-        None,
-    ];
-    let hosts = |all: &[Option<RepositoryHost>]| host_marks_of(all.iter().map(Option::as_ref));
-    let mark = |brand: Brand, name: &str, faint: bool| MarkGlance {
-        id: brand,
-        name: name.to_owned(),
-        brand,
-        faint,
-    };
-    assert_eq!(
-        hosts(&repositories),
-        vec![mark(Brand::GitHub, "GitHub", true)]
-    );
-    // Connected on one of them, the mark is whole; a sign-in that stopped working doesn't count.
-    let mut connected = repositories.clone();
-    connected.push(Some(on("github", "a/ops", Some("ready"))));
-    assert_eq!(
-        hosts(&connected),
-        vec![mark(Brand::GitHub, "GitHub", false)]
-    );
-    assert_eq!(
-        hosts(&[Some(on("gitlab", "a/b", Some("reauth_required")))]),
-        vec![mark(Brand::GitLab, "GitLab", true)]
-    );
-    // A host Althar doesn't know has no mark.
-    let mut unknown = on("github", "a/b", None);
-    unknown.product = None;
-    unknown.name = "git.example.com".to_owned();
-    assert_eq!(hosts(&[Some(unknown)]), Vec::<MarkGlance>::new());
-}
-
-#[test]
 fn says_who_althar_is_connected_as_on_that_very_server() {
     let connection = spread(
         github_connection(),
@@ -866,49 +788,4 @@ fn says_who_althar_is_connected_as_on_that_very_server() {
         "connections": [spread(connection, json!({ "state": "reauth_required" }))],
     }));
     assert_eq!(connected_as(Some(&signed_out), Product::Gitlab, None), None);
-}
-
-#[test]
-fn says_its_rules_in_a_line_who_answers_and_what_always_asks_you() {
-    let line = rules_line_of(&project_rules(json!({
-        "permissions": "coordinator", "alwaysAsk": ["deploy", "default-branch"],
-    })));
-    assert_eq!(line.policy, "The coordinator decides");
-    assert_eq!(
-        line.asks,
-        "Always asks you: Pushing to the default branch, deploying and publishing."
-    );
-    let line = rules_line_of(&project_rules(json!({
-        "alwaysAsk": [],
-        "commands": [
-            { "pattern": "npm publish", "decision": "ask" },
-            { "pattern": "rm", "decision": "never" },
-        ],
-    })));
-    assert_eq!(line.policy, "Allow, except what you keep");
-    assert_eq!(line.asks, "Always asks you: “npm publish”.");
-    assert_eq!(
-        rules_line_of(&project_rules(
-            json!({ "permissions": "ask", "alwaysAsk": [] })
-        ))
-        .asks,
-        "Nothing always asks you."
-    );
-    // More than two: a count, not a list that runs on.
-    assert_eq!(
-        rules_line_of(&project_rules(json!({
-            "alwaysAsk": ["deploy", "default-branch"],
-            "commands": [{ "pattern": "npm publish", "decision": "ask" }],
-        })))
-        .asks,
-        "3 things always ask you."
-    );
-    // With everything allowed, what always asks is kept but asks nothing.
-    let line = rules_line_of(&project_rules(json!({
-        "allowEverything": true,
-        "alwaysAsk": ["deploy"],
-        "commands": [{ "pattern": "npm publish", "decision": "ask" }],
-    })));
-    assert_eq!(line.policy, "Allow everything");
-    assert_eq!(line.asks, "Nothing waits for you.");
 }

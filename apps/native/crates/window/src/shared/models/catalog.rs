@@ -8,8 +8,6 @@
 //! the person's, kept by the runtime, which starts every session on it there, or else the one it starts at by itself.
 //! Pins are only how this window lists models, so they stay in its storage (`althar.models`); until the person pins one,
 //! each agent's current model is pinned.
-//!
-//! Not ported: `useModelPrefs`' subscription (`Saved::listen` is what a view model listens to).
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -29,7 +27,6 @@ use crate::shared::words::device;
 use crate::state::Saved;
 
 /// A mark: a model's maker, or an agent's own.
-// kit: foundations/Brand once the kit is a dependency without GPUI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Brand {
     Anthropic,
@@ -52,7 +49,6 @@ pub enum Brand {
 }
 
 /// A model as the pickers list it.
-// kit: primitives/ModelInfo once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModelInfo {
     /// The model's key (`key_of`).
@@ -71,7 +67,6 @@ pub struct ModelInfo {
 }
 
 /// An agent as the pickers list it.
-// kit: composer/RuntimeInfo once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RuntimeInfo {
     pub id: String,
@@ -881,9 +876,6 @@ pub async fn move_to(
     }
     Ok(())
 }
-
-/// The worker a pick is for: the agents it has and has signed in, and the models each offers there, as its check found.
-pub type PickOn = ProjectWorker;
 
 /// Whether the worker has checked this agent and can start it now (`workerAgentUnfit` finding nothing wrong).
 fn worker_starts(worker: &ProjectWorker, agent_id: &str) -> bool {

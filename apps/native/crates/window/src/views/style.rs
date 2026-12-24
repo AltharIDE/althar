@@ -35,10 +35,6 @@ pub fn prose() -> Pixels {
     px(tokens::PROSE_SIZE)
 }
 
-pub fn prose_line() -> Pixels {
-    px(tokens::PROSE_SIZE * tokens::PROSE_LH)
-}
-
 /// A screen's title.
 pub fn lede() -> Pixels {
     px(tokens::LEDE_SIZE)
@@ -47,7 +43,6 @@ pub fn lede() -> Pixels {
 /// The placeholders' room: between rows, around a screen's edge, and the bar's height.
 pub const GAP: f32 = 8.0;
 pub const EDGE: f32 = 16.0;
-pub const BAR: f32 = 36.0;
 /// The longest a conversation's words run, as the kit's measure sets it.
 pub fn measure() -> Pixels {
     px(tokens::MEASURE)
