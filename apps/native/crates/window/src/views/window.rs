@@ -328,6 +328,7 @@ pub struct WindowView {
     drawn_in: Option<WindowId>,
     /// The whole frame drawn once the person's hand rests.
     settling: Option<Task<()>>,
+    hand: settling::Hand,
     /// When a key or the pointer was last pressed in it.
     touched: Instant,
     /// Told as the person presses a key or the pointer in it, or scrolls.
@@ -426,6 +427,7 @@ impl WindowView {
             parked: false,
             drawn_in: None,
             settling: None,
+            hand: settling::Hand::new(cx.background_executor().now()),
             touched: Instant::now(),
             used: None,
             drawn: None,
@@ -1916,7 +1918,7 @@ impl WindowView {
     ) {
         self.touched = Instant::now();
         self.used(cx);
-        self.settling = Some(settling::once_at_rest(window, cx));
+        self.settling = Some(settling::once_at_rest(&self.hand, window, cx));
         // Parked behind another in the same OS window, it isn't the one the person is pressing keys in.
         if event.action.is_some()
             || self.parked
@@ -2198,18 +2200,28 @@ impl WindowView {
         // What is pressed or dropped anywhere in it asks its own host, whatever is open over it.
         let presses = {
             let (host, me) = (self.host.clone(), cx.entity().downgrade());
-            let used = self.used.clone();
+            let (used, hand) = (self.used.clone(), self.hand.clone());
             gpui_kit::canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
                     let (down, up) = (host.clone(), host.clone());
+                    let (pressed, let_go) = (hand.clone(), hand.clone());
                     window.on_mouse_event(move |_: &gpui_kit::MouseDownEvent, phase, _, cx| {
                         if phase.capture() {
                             super::keep_host(down.clone(), cx);
+                            pressed.holds(true);
                         }
                     });
                     let used = used.clone();
+                    let moving = hand.clone();
+                    window.on_mouse_event(move |event: &gpui_kit::MouseMoveEvent, _, _, cx| {
+                        moving.moved(cx.background_executor().now());
+                        // A release the window never heard, outside it.
+                        moving.holds(event.pressed_button.is_some());
+                    });
+                    let scrolling = hand.clone();
                     window.on_mouse_event(move |_: &gpui_kit::ScrollEvent, phase, _, cx| {
+                        scrolling.moved(cx.background_executor().now());
                         if let Some(used) = used.as_ref().filter(|_| phase.capture()) {
                             used(cx);
                         }
@@ -2217,10 +2229,12 @@ impl WindowView {
                     window.on_mouse_event(move |_: &gpui_kit::MouseUpEvent, phase, window, cx| {
                         if phase.capture() {
                             super::keep_host(up.clone(), cx);
+                            let_go.holds(false);
                             let _ = me.update(cx, |this, cx| {
                                 this.touched = Instant::now();
                                 this.used(cx);
-                                this.settling = Some(settling::once_at_rest(window, cx));
+                                this.settling =
+                                    Some(settling::once_at_rest(&this.hand, window, cx));
                             });
                         }
                     });

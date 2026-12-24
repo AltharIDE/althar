@@ -170,7 +170,7 @@ impl Streams {
 }
 
 /// What tells of a change, and what is told: once for however many came before it is next asked.
-fn once_drawn() -> (impl Fn() + 'static, Told) {
+pub(crate) fn once_drawn() -> (impl Fn() + 'static, Told) {
     let (telling, told) = async_channel::unbounded::<()>();
     (
         move || {
@@ -180,11 +180,11 @@ fn once_drawn() -> (impl Fn() + 'static, Told) {
     )
 }
 
-struct Told(async_channel::Receiver<()>);
+pub(crate) struct Told(async_channel::Receiver<()>);
 
 impl Told {
     /// Once something changed; false as nothing is left to tell it.
-    async fn next(&self) -> bool {
+    pub(crate) async fn next(&self) -> bool {
         let heard = self.0.recv().await.is_ok();
         while self.0.try_recv().is_ok() {}
         heard

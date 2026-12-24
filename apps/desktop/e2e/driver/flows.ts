@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import type { App, Win } from './app'
+import type { App, Loc, Win } from './app'
 import { expect } from './driver'
 
 /*
@@ -130,6 +130,14 @@ export const say = async (window: Win, words: string) => {
   await box.click()
   await box.fill(words)
   await box.press('Enter')
+}
+
+/** That a field takes no letter past its longest: filled to one short of it, the first typed goes in and the next doesn't. */
+export const holdsTo = async (field: Loc, longest: number) => {
+  const words = 'n'.repeat(longest - 1)
+  await field.fill(words)
+  await field.pressSequentially('ab')
+  await expect(field).toHaveValue(`${words}a`)
 }
 
 /**

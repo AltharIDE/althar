@@ -1148,18 +1148,22 @@ impl RenderOnce for DockPreview {
     }
 }
 
+/// Fills the head's end.
+type Aside = Box<dyn FnOnce(El) -> El>;
+
 /// A module's page in the panel: the way back, its title, and what it holds.
 #[derive(IntoElement)]
 pub struct ControlDetail {
     id: ElementId,
     title: SharedString,
-    aside: Option<AnyElement>,
+    aside: Option<Aside>,
     beside: Option<AnyElement>,
     on_back: Option<Press>,
     back: Option<SharedString>,
     level: HeadingLevel,
     children: Vec<AnyElement>,
     style: StyleRefinement,
+    takes_focus: bool,
 }
 
 impl ControlDetail {
@@ -1174,12 +1178,27 @@ impl ControlDetail {
             level: HeadingLevel::H2,
             children: Vec::new(),
             style: StyleRefinement::default(),
+            takes_focus: false,
         }
     }
 
     /// At the head's end: how it stands, or what acts on the whole of it.
     pub fn aside(mut self, aside: impl IntoElement) -> ControlDetail {
-        self.aside = Some(aside.into_any_element());
+        let aside = aside.into_any_element();
+        self.aside = Some(Box::new(|end| end.element(aside)));
+        self
+    }
+
+    /// At the head's end, in words.
+    pub(crate) fn aside_said(mut self, aside: crate::said::Said) -> ControlDetail {
+        self.aside = Some(Box::new(|end| aside.into(end)));
+        self
+    }
+
+    /// It stands in place of what was pressed to open it, which is gone with the focus still on it: its title takes the
+    /// focus as it opens, whatever held it.
+    pub(crate) fn takes_focus(mut self, takes: bool) -> ControlDetail {
+        self.takes_focus = takes;
         self
     }
 
@@ -1230,7 +1249,10 @@ impl RenderOnce for ControlDetail {
         let opened = window.use_keyed_state(sub(&id, "opened"), cx, |_, _| false);
         if !*opened.read(cx) {
             opened.update(cx, |opened, _| *opened = true);
-            focus_where_lost(&title_focus, window, cx);
+            match self.takes_focus {
+                true => title_focus.focus(window, cx),
+                false => focus_where_lost(&title_focus, window, cx),
+            }
         }
         let mut back = IconButton::new(
             sub(&id, "back"),
@@ -1274,7 +1296,7 @@ impl RenderOnce for ControlDetail {
                         head.child(el(&STYLES, "beside").tag("span").element(beside))
                     })
                     .when_some(self.aside, |head, aside| {
-                        head.child(el(&STYLES, "detailAside").tag("span").element(aside))
+                        head.child(aside(el(&STYLES, "detailAside").tag("span")))
                     }),
             );
         for child in self.children {

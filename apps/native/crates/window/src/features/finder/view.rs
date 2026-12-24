@@ -538,7 +538,6 @@ fn box_of(shown: &Shown, on: &On, morph: &Morph, window: &mut Window, cx: &mut A
             move |back, window, cx| {
                 if !back {
                     tabs(FinderIntent::Tab, window, cx);
-                    window.refresh();
                 }
             },
             cx,
@@ -655,7 +654,6 @@ fn keys_of(
         on(intent, window, cx);
         window.prevent_default();
         cx.stop_propagation();
-        window.refresh();
     }
 }
 
