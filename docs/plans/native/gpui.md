@@ -38,7 +38,7 @@ Versions in the spike's lock: gpui 0.3.0 (git 531fd5d), gpui_platform 0.3.0, gpu
   look is shadcn's, though. The theme is a fixed struct of 137 colours plus radii and fonts, and per-instance
   `Styled` only reaches the outer box. Matching Althar's design exactly means our own kit on **gpui-base** (unstyled
   behaviour, a11y, motion, text engine), borrowing gpui-component's heavy widgets or forking their render code.
-- **Licences**: nothing is GPL, AGPL or LGPL-only. The MPL-2.0 crates are `dwrote` (in the lock, but in practice
+- **Licences**: nothing is GPL, AGPL or LGPL-only. The MPL-2.0 crates are `spellbook` (in the Linux app, unmodified, its source on crates.io), `dwrote` (in the lock, but in practice
   never compiled), `option-ext` (only inside a proc-macro) and `cbindgen` (a build tool). The crates offered under GPL or LGPL are also offered
   under MIT or Apache: `self_cell` (Apache-2.0 OR GPL-2.0) and `r-efi` (MIT/Apache OR LGPL).
 
@@ -581,7 +581,7 @@ lines.
 - **Spell checking**: `gpui-base/src/input/base/spelling.rs` is only a **`SpellChecker` trait**
   (`misspelled_words`, `guesses`, `learn`). It underlines misspelled words, and a context menu offers corrections and
   "learn". **It comes with no dictionary and no platform checker**; the only implementation is a test's word list
-  (`spelling.rs:196`). Options:
+  (`spelling.rs:196`). Ours are the system's (`crates/shell/src/spelling`), of these:
   - macOS `NSSpellChecker` through objc2-app-kit, which is already a dependency.
   - Windows `ISpellChecker` through the `windows` crate.
   - Linux `spellbook` (MPL-2.0, pure Rust, reads Hunspell dictionaries) or Hunspell itself (C, tri-licensed

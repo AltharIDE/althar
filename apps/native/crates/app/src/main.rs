@@ -60,6 +60,7 @@ mod screens;
 mod setups;
 mod signals;
 mod slow_frames;
+mod spelling;
 mod stills;
 mod task_folders;
 mod tools_here;
@@ -450,6 +451,7 @@ fn main() {
             cx,
         ));
         cx.set_global(chrome.double_click());
+        spelling::set_up(prefers(), cx);
         let shell = Rc::new(Shell {
             chrome,
             here: Here::new(runtime, workspaces.clone(), services.launch().clone()),

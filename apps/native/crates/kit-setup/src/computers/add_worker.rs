@@ -749,6 +749,7 @@ impl RenderOnce for AddWorkerDialog {
         let field = (chosen == WorkerWay::Ssh && setup.is_none() && !blocked).then(|| {
             let on_address = on_address.clone();
             let line = Field::new(sub(&id, "address-field"))
+                .spell_check(false)
                 .default_value(address.clone())
                 .placeholder(t.address_placeholder)
                 .focus_when(focus)

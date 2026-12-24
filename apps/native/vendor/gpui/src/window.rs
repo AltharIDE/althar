@@ -4800,14 +4800,23 @@ impl Window {
         style: &UnderlineStyle,
     ) -> Bounds<ScaledPixels> {
         let scale_factor = self.scale_factor();
+        let mut origin =
+            origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor)));
         let thickness = self.snap_stroke(style.thickness);
-        let height = if style.wavy {
+        let height = if style.is_spelling_mark() {
+            // The wave's middle is where Chromium was seen to put it at each scale, in a box
+            // that has all of the wave, its edges' softness too.
+            let stroke = style.thickness.0 * scale_factor;
+            let height = stroke * 4. + 2.;
+            origin.y.0 += (stroke * 1.5).ceil() + 1.5 - height / 2.;
+            ScaledPixels(height)
+        } else if style.wavy {
             ScaledPixels(thickness.0 * 3.)
         } else {
             thickness
         };
         Bounds {
-            origin: origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor))),
+            origin,
             size: size(self.snap_stroke(width), height),
         }
     }
@@ -4897,16 +4906,21 @@ impl Window {
     }
 
     fn underline(&self, origin: Point<Pixels>, width: Pixels, style: &UnderlineStyle) -> Underline {
+        let mark = style.is_spelling_mark();
         Underline {
             order: 0,
-            pad: 0,
+            mark: mark.into(),
             bounds: self.underline_bounds(origin, width, style),
             content_mask: self.snapped_content_mask(),
             color: style
                 .color
                 .unwrap_or_default()
                 .opacity(self.painted_opacity),
-            thickness: self.snap_stroke(style.thickness),
+            // A mark's is its scale, which its wave is as long by.
+            thickness: match mark {
+                true => ScaledPixels(style.thickness.0 * self.scale_factor()),
+                false => self.snap_stroke(style.thickness),
+            },
             wavy: style.wavy.into(),
             rounding: Rounding::default(),
         }
@@ -7503,7 +7517,7 @@ impl Window {
 
         self.next_frame.scene.insert_primitive(Underline {
             order: 0,
-            pad: 0,
+            mark: 0,
             bounds,
             content_mask: self.snapped_content_mask(),
             thickness,
@@ -14544,6 +14558,33 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_spelling_marks_wave_is_where_chromium_puts_it(cx: &mut TestAppContext) {
+        test_paint_at_scales(cx, |window| {
+            let scale = window.scale_factor();
+            // How far under the baseline the wave's middle is, in device pixels, as
+            // Chromium's was seen at each scale.
+            let below = match scale {
+                1.0 | 1.25 => 3.5,
+                1.5 | 2.0 => 4.5,
+                3.0 => 6.5,
+                scale => panic!("unexpected scale {scale}"),
+            };
+            let style = UnderlineStyle::spelling_mark(hsla(0., 1., 0.5, 1.));
+            let marks = paint_test_underlines(window, |window| {
+                window.paint_underline(point(px(8.), px(24.)), px(40.), &style);
+            });
+            assert_eq!(marks.len(), 1);
+            let mark = marks[0];
+            assert_eq!(mark.mark, 1);
+            assert_eq!(mark.thickness, ScaledPixels(scale));
+            assert_eq!(mark.bounds.center().y, ScaledPixels(24. * scale + below));
+            // All of the wave is in its box: its height either way, half its stroke and an
+            // edge's softness.
+            assert!(mark.bounds.size.height.0 / 2. >= scale * (1.35 + 0.5) + 0.5);
+        });
+    }
+
+    #[gpui::test]
     fn test_underline_exclusions_preserve_helvetica_warning_edge(cx: &mut TestAppContext) {
         test_paint_at_scales(cx, |window| {
             if window.scale_factor() != 2.0 {
@@ -15189,7 +15230,7 @@ mod tests {
         assert_eq!(actual.thickness, expected.thickness);
         assert_eq!(actual.wavy, expected.wavy);
         assert_eq!(actual.color, expected.color);
-        assert_eq!(actual.pad, expected.pad);
+        assert_eq!(actual.mark, expected.mark);
     }
 
     fn underline_device_columns(underlines: &[Underline]) -> Vec<i32> {

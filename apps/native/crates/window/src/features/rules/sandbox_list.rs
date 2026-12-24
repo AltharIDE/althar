@@ -224,6 +224,7 @@ impl RenderOnce for SandboxList {
         let field = {
             let adding = adding.clone();
             Field::new(field_id.clone())
+                .spell_check(false)
                 .placeholder(label)
                 .aria_label(label)
                 .description(says_words)

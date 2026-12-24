@@ -743,6 +743,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     the focus was Enter whatever it was, since patch 109. A radio, a checkbox and a switch take Space and no Enter, so
     nothing happened, and a field sent what it held. The first three are pressed by Space, and a field is given the focus
     alone, as Chromium does.
+175. **A wrong word is marked as Chromium marks it** (`gpui`, `gpui_renderer_wgpu`, `gpui_renderer_d3d11`,
+    `gpui_platform_apple`). GPUI's wave is nine pixels long and hangs from the font's descent.
+    `UnderlineStyle::spelling_mark` is Chromium's: six pixels long, begun at its top, and as far under the baseline as
+    Chromium puts it at each scale, the same under text of any size.
+176. **An input marks its wrong words as Chromium does** (`gpui-base`). With patch 175's mark, where they had an editor's
+    diagnostic.
 
 ### What the patches don't do yet
 

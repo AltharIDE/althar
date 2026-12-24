@@ -35,6 +35,7 @@ pub mod primitives;
 pub mod qrcodegen;
 pub mod seal;
 pub mod slot;
+pub mod spelling;
 pub mod text;
 pub mod theme;
 
