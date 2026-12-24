@@ -126,11 +126,11 @@ elif ask['does'] == 'shown':
     said = script('AppleScript', '''
       set saying to {}
       tell application "Finder"
-        repeat with its from 1 to (count of Finder windows)
+        repeat with one from 1 to (count of Finder windows)
           try
-            set end of saying to "folder " & POSIX path of ((target of Finder window its) as alias)
+            set end of saying to "folder " & POSIX path of ((target of Finder window one) as alias)
           on error why
-            set end of saying to "folder " & (name of Finder window its) & ": " & why
+            set end of saying to "folder " & (name of Finder window one) & ": " & why
           end try
         end repeat
         repeat with one in (selection as alias list)
