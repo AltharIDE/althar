@@ -136,17 +136,23 @@ fn selected_by_the_shell(path: &Path) -> io::Result<()> {
     use windows::core::HSTRING;
     use windows_sys::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
 
-    let name = HSTRING::from(path);
-    // SAFETY: COM is started and ended here, as the shell asks; the path is NUL-terminated and outlives the call, and the
-    // item made of it is freed once it is shown.
+    let folder = path.parent().ok_or(io::ErrorKind::NotFound)?;
+    let (folder, name) = (HSTRING::from(folder), HSTRING::from(path));
+    // SAFETY: COM is started and ended here, as the shell asks; the paths are NUL-terminated and outlive the call, and the
+    // items made of them are freed once it is shown.
     let said = unsafe {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        let item = ILCreateFromPathW(name.as_ptr());
-        // Given no items of a folder, it takes the one it is given for the item, and opens the folder it is in.
-        let said =
-            (!item.is_null()).then(|| SHOpenFolderAndSelectItems(item, 0, std::ptr::null(), 0));
-        if !item.is_null() {
-            ILFree(item);
+        let (within, item) = (
+            ILCreateFromPathW(folder.as_ptr()),
+            ILCreateFromPathW(name.as_ptr()),
+        );
+        let there = !within.is_null() && !item.is_null();
+        let chosen = [item.cast_const()];
+        let said = there.then(|| SHOpenFolderAndSelectItems(within, 1, chosen.as_ptr(), 0));
+        for made in [within, item] {
+            if !made.is_null() {
+                ILFree(made);
+            }
         }
         if com.is_ok() {
             CoUninitialize();
@@ -379,5 +385,41 @@ mod tests {
         );
         assert_eq!(download_dir_in("XDG_DOWNLOAD_DIR=\"$HOME/\"", home), None);
         assert_eq!(download_dir_in("XDG_MUSIC_DIR=\"$HOME/Music\"", home), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "opens windows of Explorer on the screen"]
+    fn a_file_is_shown_selected_in_its_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        for (name, held) in [("one.txt", "one"), ("two.zip", "PK")] {
+            let within = folder.path().join(name.replace('.', "-"));
+            std::fs::create_dir(&within).unwrap();
+            let file = within.join(name);
+            std::fs::write(&file, held).unwrap();
+            super::show_in_folder(&file);
+            let chosen = "@((New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.Document -and $_.Document.Folder } | ForEach-Object { $_.Document.Folder.Self.Path; $_.Document.SelectedItems() | ForEach-Object { 'chosen ' + $_.Path } }) -join \"`n\"";
+            let mut said = String::new();
+            for _ in 0..20 {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                let asked = Command::new("powershell")
+                    .args(["-NoProfile", "-Command", chosen])
+                    .output()
+                    .unwrap();
+                said = String::from_utf8_lossy(&asked.stdout).into_owned();
+                if said
+                    .lines()
+                    .any(|line| line.starts_with("chosen ") && line.ends_with(name))
+                {
+                    break;
+                }
+            }
+            println!("Explorer shows:\n{said}");
+            assert!(
+                said.lines()
+                    .any(|line| line.starts_with("chosen ") && line.ends_with(name)),
+                "{said}"
+            );
+        }
     }
 }
