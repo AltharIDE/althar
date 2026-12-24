@@ -169,7 +169,9 @@ const lines = (all: ReadonlyArray<Said>, whole: boolean): ReadonlyArray<string> 
       states: [...(value === '' ? [] : [`value=${JSON.stringify(value)}`]), ...facts, ...(whole ? (one.more ?? []) : [])],
     })
   }
-  return out.map(({ role, name, states }) => [role, ...(name === '' ? [] : [JSON.stringify(name.toLowerCase())]), ...states].join(' '))
+  // The words of a computer's swap, left over where its button's name says none of it (`settled`).
+  const kept = out.filter(({ role, name }) => role !== 'text' || !/^swap( [mg]b)*$/.test(name))
+  return kept.map(({ role, name, states }) => [role, ...(name === '' ? [] : [JSON.stringify(name.toLowerCase())]), ...states].join(' '))
 }
 
 /** What is said of a part beside its name, in one order. */
