@@ -644,6 +644,27 @@ Found while porting, and a change to the product apart from the port: each is pr
   letters where it is wider than a line. `icu_segmenter` could find them: its models for the four are 0.3 MB in the
   app, its dictionaries for them 1.8 MB, and the one for Chinese and Japanese, by which Ctrl+Backspace would take a
   word as Chrome's does, 2 MB (`icu_segmenter_data` 2.1.1). None is in the app; the owner decides whether one is worth it.
+- **Only what changed is painted, where the processor paints.** With no graphics card (Linux in a virtual machine, CI) each
+  frame shown paints the whole window, whatever moved in it: about 23 ms of the software driver's time at 1440x900, on our
+  Linux machine. With a dot that breathes beside a 282-item thread and nothing else moving, at 15 frames a second, the window's
+  own thread took 18 ms of each second and the driver 338 to 364; with words coming in 20 times a second, 230 and 435 to 460.
+  It is 9 and 13 frames a second there since (`loops::pace`, `loops::words_wait`), at 206 and about 270 to 320 for the driver.
+  Painting cut to a fixed box, at the old pace, to see what a frame costs and not what it shows: 50 for the dot in 40x40 px, 63
+  in 720x40, 132 in 720x450; 69 to 83 for words. A copy of the whole window each frame, which the design needs, isn't in these.
+  How it could be built, in GPUI's `wgpu` renderer (`vendor/gpui_renderer_wgpu/src/wgpu_renderer.rs`, `record_frame`):
+  - The scene about to be shown, posed for its moment, is compared with the last one shown, kind by kind: what both start with
+    and end with is the same, and the boxes of the rest, as they were and as they are, are what to paint, in a few boxes and
+    not the one round them all, as a dot and a clock can be far apart.
+  - It is painted into a texture that keeps the last frame, cut to those boxes, and that is copied to the window's, as nothing
+    says which frame the window's own next texture holds. The texture is 5 MB at 1440x900: so only where the adapter is the
+    processor (`is_software_emulated`), and a graphics card goes on as it does. What it would save there, in battery, isn't
+    measured.
+  - Whole, wherever it isn't sure: a blur or another backdrop that a box touches, another size or scale, a page's own surface,
+    the first frame after the device was lost. A tile of the atlas drawn over with something else at the same place would look
+    the same to the comparison: check that none is.
+  - A box missed leaves old pixels on the screen, the worst fault to find. So the specs' build, under `ALTHAR_STALE`, paints
+    each such frame whole beside it and compares the two, pixel by pixel, before this is on for anyone.
+  - Windows and macOS paint by renderers of their own, which this leaves as they are.
 
 ## Where it stands
 

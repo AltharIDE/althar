@@ -283,7 +283,7 @@ impl Blocks {
             item_ix: at,
             offset_in_item: lead - over,
         });
-        window.on_next_frame(|window, _| window.refresh());
+        window.refresh_before_shown();
     }
 
     /// The list's own state, for a scrollbar.

@@ -230,8 +230,9 @@ impl RenderOnce for Path {
             canvas(
                 move |bounds, window, _| {
                     let now = f32::from(bounds.size.width);
-                    if room.replace(Some(now)) != Some(now) {
-                        window.refresh();
+                    let was = room.replace(Some(now));
+                    if was != Some(now) {
+                        crate::css::measured_anew(was, now, window);
                     }
                 },
                 |_, _, _, _| {},

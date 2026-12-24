@@ -125,6 +125,9 @@ pub fn workspaces_menu(
     let connecting = given.connecting && !down;
     let chip = el(&STYLES, "chip leading")
         .tag("button")
+        .when_some(given.remote.as_ref(), |chip, remote| {
+            chip.attr("title", where_of(remote))
+        })
         .on(div()
             .id("workspaces-chip")
             .role(Role::Button)

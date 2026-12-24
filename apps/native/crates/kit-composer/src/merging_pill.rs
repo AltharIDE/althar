@@ -742,7 +742,7 @@ impl RenderOnce for MergingPill {
                     let next = rows_room(f32::from(bounds.bottom()), 0., HEAD);
                     if room.read(cx).is_none_or(|was| (was - next).abs() > 0.5) {
                         room.update(cx, |room, _| *room = Some(next));
-                        window.refresh();
+                        window.refresh_before_shown();
                     }
                 },
                 |_, _, _, _| {},
@@ -938,7 +938,7 @@ impl MergingPill {
                         }
                         if cut.read(cx).laid == 0 {
                             cut.update(cx, |cut, _| cut.laid = 1);
-                            window.refresh();
+                            window.refresh_before_shown();
                             return;
                         }
                         let first = tops[0].unwrap_or(0.);
@@ -950,7 +950,7 @@ impl MergingPill {
                             cut.measured = true;
                             cut.cut = wrapped;
                         });
-                        window.refresh();
+                        window.refresh_before_shown();
                     },
                     |_, _, _, _| {},
                 )

@@ -420,12 +420,15 @@ impl FootView {
                     .element(RunWords::new(item)),
             )
             .child(
-                el(&STYLES, "where").tag("span").text(
-                    launch
-                        .branch
-                        .clone()
-                        .unwrap_or_else(|| launch.r#where.clone()),
-                ),
+                el(&STYLES, "where")
+                    .tag("span")
+                    .attr("title", launch.r#where.clone())
+                    .text(
+                        launch
+                            .branch
+                            .clone()
+                            .unwrap_or_else(|| launch.r#where.clone()),
+                    ),
             )
     }
 
@@ -448,6 +451,7 @@ impl FootView {
             title = title.child(
                 el(&STYLES, "path")
                     .tag("span")
+                    .attr("title", terminal.folder.clone())
                     .element(Path::new("foot-folder", terminal.folder.clone())),
             );
         }
