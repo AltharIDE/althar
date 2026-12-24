@@ -76,13 +76,11 @@ test('Open on a run, among a task’s parts, opens beside its conversation even 
     await page.keyboard.press('Escape')
     await expect(page.getByRole('button', { name: /^Run\s*1 running$/ })).toBeVisible()
     await page.getByRole('button', { name: /^Parts/ }).click()
-    await page
-      .getByRole('button', { name: /npm run dev|localhost:\d+/ })
-      .last()
-      .click()
+    const parts = page.getByRole('dialog', { name: 'Parts' })
+    await parts.getByRole('button', { name: /^localhost:\d+/ }).click()
     await page.still()
     await page.screenshot({ path: 'test-results/page-link-run.png' })
-    await page.getByRole('button', { name: 'Open', exact: true }).click()
+    await parts.getByRole('button', { name: 'Open', exact: true }).click()
     await expect(page.getByRole('complementary', { name: 'Page' })).toBeVisible()
     expect(await inside.outside()).toEqual([])
   } finally {
