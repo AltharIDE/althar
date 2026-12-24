@@ -63,6 +63,9 @@ describe('markdown cut off mid-stream', () => {
   it('closes a mark left open for now, and drops one with nothing after it yet', () => {
     expect(streamable('A **bold wo')).toBe('A **bold wo**')
     expect(streamable('A *soft wo')).toBe('A *soft wo*')
+    // Cut after a space, it closes on the word before it.
+    expect(streamable('A **bold ')).toBe('A **bold** ')
+    expect(streamable('A *soft and **bold ')).toBe('A *soft and **bold*** ')
     expect(streamable('A ~~gone')).toBe('A ~~gone~~')
     expect(streamable('Run `bun te')).toBe('Run `bun te`')
     expect(streamable('A **')).toBe('A ')
@@ -82,6 +85,10 @@ describe('markdown cut off mid-stream', () => {
 
   it('holds a table back until the rule under its first row arrives', () => {
     expect(streamable('Cases:\n\n| Case | First |')).toBe('Cases:\n')
+    // Its first row ended, and nothing of the next yet.
+    expect(streamable('Cases:\n\n| Case | First |\n')).toBe('Cases:\n')
+    // A line left empty after it, and it is no table.
+    expect(streamable('Cases:\n\n| Case | First |\n\n')).toBe('Cases:\n\n| Case | First |\n\n')
     expect(streamable('Cases:\n\n| Case | First |\n| --- | -')).toBe('Cases:\n')
     expect(streamable('Cases:\n\n| Case | First |\n| --- | --- |\n')).toBe('Cases:\n\n| Case | First |\n| --- | --- |\n')
     expect(streamable('Cases:\n\n| Case | First |\n| --- | --- |\n| Not lim')).toBe('Cases:\n\n| Case | First |\n| --- | --- |\n| Not lim')

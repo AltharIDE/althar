@@ -37,6 +37,11 @@ pub fn asked() -> bool {
 
 /// Tries, and ends the process.
 pub fn run() -> ! {
+    // A package made to fail, for what is then done about it to be tried (e2e/updatesToNative.spec.ts); no release is.
+    if option_env!("ALTHAR_TRIAL_FAILS").is_some() {
+        eprintln!("Althar was built to fail its trial");
+        exit(1);
+    }
     std::thread::spawn(|| {
         std::thread::sleep(LONGEST);
         exit(SLOW);

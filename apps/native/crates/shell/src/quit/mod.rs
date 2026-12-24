@@ -15,7 +15,7 @@
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -125,13 +125,15 @@ pub struct Edge {
 
 /// How long Quit waits for the runtime's count before asking without it.
 pub const QUIT_ASK_WAIT: Duration = Duration::from_secs(4);
+/// How soon a runtime that can't tell yet is asked again.
+const ASK_AGAIN: Duration = Duration::from_millis(100);
 
 /// What quitting needs of the app around it: the runtime's count, the edge, and its windows.
 pub trait QuitHooks: Send + Sync {
     /// What the runtime counts at work, waiting at most `wait`; none where it doesn't answer in time.
     fn ask_work(&self, wait: Duration) -> Option<Value>;
-    /// Whether a runtime runs now: one gone has nothing at work.
-    fn runtime_running(&self) -> bool;
+    /// The runtime that runs now, by its process: none, as one gone has nothing at work.
+    fn runtime(&self) -> Option<u32>;
     /// Where the edge shows; none until it is drawn.
     fn edge(&self) -> Option<Edge>;
     /// The version of the update that waits to install, which quitting installs.
@@ -161,6 +163,8 @@ pub trait QuitHooks: Send + Sync {
 pub struct QuitTesting {
     pub without_asking: bool,
     pub unanswered: bool,
+    /// How long the runtime's count is waited for, in place of [`QUIT_ASK_WAIT`].
+    pub wait: Option<Duration>,
 }
 
 impl QuitTesting {
@@ -170,6 +174,7 @@ impl QuitTesting {
         QuitTesting {
             without_asking: on("ALTHAR_QUIT_WITHOUT_ASKING"),
             unanswered: on("ALTHAR_QUIT_UNANSWERED"),
+            wait: None,
         }
     }
 }
@@ -258,16 +263,10 @@ impl Quitting {
 
     fn asking(&self, answered: mpsc::Receiver<QuitAnswer>) {
         let hooks = &self.hooks;
-        let work = if self.testing.unanswered {
-            None
-        } else {
-            hooks.ask_work(QUIT_ASK_WAIT)
-        }
-        .as_ref()
-        .and_then(work_in);
+        let work = self.work_now();
         // A runtime that is gone has nothing at work; one that doesn't answer may have, so the question is asked
         // without counts.
-        let unknown = work.is_none() && hooks.runtime_running();
+        let unknown = work.is_none() && hooks.runtime().is_some();
         let mut background = false;
         let answer = if let Ok(early) = answered.try_recv() {
             early
@@ -322,6 +321,36 @@ impl Quitting {
                 }
             }
         }
+    }
+
+    /// What is at work, by the runtime's count; none where it doesn't answer in [`QUIT_ASK_WAIT`].
+    ///
+    /// A system that ends the session ends the runtime and Althar in one, with nobody there for a question: the runtime
+    /// goes as it is asked, or another has just started in its place and says at once that it can't tell yet. So one that
+    /// says so is asked again until its time is up, and one that went is asked for by the one after it.
+    fn work_now(&self) -> Option<Work> {
+        if self.testing.unanswered {
+            return None;
+        }
+        let hooks = &self.hooks;
+        let wait = self.testing.wait.unwrap_or(QUIT_ASK_WAIT);
+        let within = |wait: Duration| {
+            let until = Instant::now() + wait;
+            loop {
+                let left = until.saturating_duration_since(Instant::now());
+                let work = hooks.ask_work(left).as_ref().and_then(work_in);
+                if work.is_some() || hooks.runtime().is_none() || Instant::now() >= until {
+                    return work;
+                }
+                thread::sleep(ASK_AGAIN);
+            }
+        };
+        let runtime = hooks.runtime();
+        let work = within(wait);
+        if work.is_none() && hooks.runtime() != runtime {
+            return within(wait);
+        }
+        work
     }
 
     /// Keeps the close choice in the profile.
@@ -383,7 +412,7 @@ impl Quitting {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
     use super::*;
 
@@ -440,6 +469,9 @@ mod tests {
         stays: AtomicUsize,
         said_in_tray: AtomicUsize,
         done: Mutex<Option<Sender<()>>>,
+        /// The runtime goes as it is asked, and another starts.
+        goes: AtomicBool,
+        runtimes: AtomicU32,
     }
 
     impl App {
@@ -452,10 +484,14 @@ mod tests {
 
     impl QuitHooks for App {
         fn ask_work(&self, _wait: Duration) -> Option<Value> {
+            if self.goes.swap(false, Ordering::SeqCst) {
+                self.runtimes.fetch_add(1, Ordering::SeqCst);
+                return None;
+            }
             self.work.lock().unwrap().clone()
         }
-        fn runtime_running(&self) -> bool {
-            true
+        fn runtime(&self) -> Option<u32> {
+            Some(self.runtimes.load(Ordering::SeqCst))
         }
         fn edge(&self) -> Option<Edge> {
             Some(Edge {
@@ -520,7 +556,10 @@ mod tests {
                 app.clone(),
                 preferences.clone(),
                 log,
-                QuitTesting::default(),
+                QuitTesting {
+                    wait: Some(Duration::from_millis(300)),
+                    ..QuitTesting::default()
+                },
             ),
             preferences,
             profile,
@@ -557,6 +596,19 @@ mod tests {
         );
         assert_eq!(asked[0].update.as_deref(), Some("1.2.0"));
         assert!(!preferences.now().keep_working_on_close);
+    }
+
+    #[test]
+    fn a_runtime_that_goes_as_it_is_asked_is_asked_again_as_the_one_in_its_place() {
+        let app = Arc::new(App::default());
+        app.goes.store(true, Ordering::SeqCst);
+        *app.work.lock().unwrap() =
+            Some(json!({ "leads": 0, "reviews": 0, "runs": 0, "left": 0, "terminals": 0 }));
+        let (quitting, _, _profile, finished) = quitting_for(&app);
+        quitting.ask();
+        finished.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(app.quit.load(Ordering::SeqCst));
+        assert!(app.asked.lock().unwrap().is_empty());
     }
 
     #[test]
