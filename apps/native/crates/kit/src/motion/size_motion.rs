@@ -33,6 +33,7 @@ pub fn size_motion(id: impl Into<ElementId>) -> SizeMotion {
     SizeMotion {
         id: id.into(),
         step: None,
+        glides: true,
         content_part: None,
         style: StyleRefinement::default(),
         children: Vec::new(),
@@ -43,6 +44,7 @@ pub fn size_motion(id: impl Into<ElementId>) -> SizeMotion {
 pub struct SizeMotion {
     id: ElementId,
     step: Option<SharedString>,
+    glides: bool,
     content_part: Option<&'static str>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
@@ -53,6 +55,13 @@ impl SizeMotion {
     /// What is on show, by name: a new one fades in.
     pub fn step(mut self, step: impl Into<SharedString>) -> Self {
         self.step = Some(step.into());
+        self
+    }
+
+    /// Whether a new size glides now. One that doesn't lands at once, and is where the next that does goes from: for a
+    /// page that becomes another, whose other changes are only changes.
+    pub fn glides(mut self, glides: bool) -> Self {
+        self.glides = glides;
         self
     }
 
@@ -128,7 +137,7 @@ impl Element for SizeMotion {
         cx: &mut App,
     ) -> (LayoutId, Sized) {
         let now = cx.background_executor().now();
-        let reduced = cx.reduce_motion();
+        let reduced = cx.reduce_motion() || !self.glides;
         let step = self.step.clone();
         let (height, fade) = window.with_element_state(id.expect("keyed"), |state, _| {
             let mut sizing: Sizing = match state {
@@ -202,7 +211,7 @@ impl Element for SizeMotion {
         cx: &mut App,
     ) -> Option<ContentMask<Pixels>> {
         let now = cx.background_executor().now();
-        let reduced = cx.reduce_motion();
+        let reduced = cx.reduce_motion() || !self.glides;
         let to = window.layout_bounds(sized.inner).size.height;
         let held = window.layout_bounds(sized.clip);
         let (gliding, told) = window.with_element_state(id.expect("keyed"), |state, _| {
@@ -287,6 +296,7 @@ mod tests {
     struct Holder {
         tall: f32,
         step: &'static str,
+        glides: bool,
         holder: Rc<Cell<Option<Bounds<Pixels>>>>,
         content: Rc<Cell<Option<Bounds<Pixels>>>>,
     }
@@ -297,15 +307,18 @@ mod tests {
             div()
                 .w(px(300.))
                 .child(
-                    size_motion("held").step(self.step).child(
-                        div().h(px(self.tall)).child(
-                            canvas(
-                                move |bounds, _, _| content.set(Some(bounds)),
-                                |_, _, _, _| {},
-                            )
-                            .size_full(),
+                    size_motion("held")
+                        .step(self.step)
+                        .glides(self.glides)
+                        .child(
+                            div().h(px(self.tall)).child(
+                                canvas(
+                                    move |bounds, _, _| content.set(Some(bounds)),
+                                    |_, _, _, _| {},
+                                )
+                                .size_full(),
+                            ),
                         ),
-                    ),
                 )
                 .child(
                     canvas(
@@ -329,6 +342,7 @@ mod tests {
         let (view, cx) = app.add_window_view(|_, _| Holder {
             tall: 100.,
             step: "rows",
+            glides: true,
             holder: below.clone(),
             content: content.clone(),
         });
@@ -398,6 +412,18 @@ mod tests {
         );
         after(500, cx);
         assert_eq!(height(&below), 100.);
+    }
+
+    #[test]
+    fn glides_only_as_it_is_asked_to() {
+        let (view, cx, below, _) = holder(false);
+        set(&view, cx, |it| (it.glides, it.tall) = (false, 160.));
+        assert_eq!(height(&below), 160.);
+        // Asked, from the size it has come to.
+        set(&view, cx, |it| (it.glides, it.tall) = (true, 240.));
+        assert_eq!(height(&below), 160.);
+        after(500, cx);
+        assert_eq!(height(&below), 240.);
     }
 
     #[test]
