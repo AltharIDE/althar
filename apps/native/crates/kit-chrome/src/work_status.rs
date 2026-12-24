@@ -516,7 +516,7 @@ mod tests {
     use althar_tokens as tokens;
 
     use super::*;
-    use crate::offline::harness;
+    use crate::harness;
 
     type Opened = Rc<RefCell<Vec<String>>>;
 
@@ -602,7 +602,7 @@ mod tests {
             shown(props(0, 3), Some(Rc::new(Cell::new(0))), needs(&opened)),
         );
         let at = count(cx);
-        crate::chrome_button::harness::hover(at, cx);
+        crate::harness::hover(at, cx);
         harness::after(Duration::from_millis(170), cx);
         assert!(!has(cx, Role::List));
         harness::after(Duration::from_millis(10), cx);
@@ -624,7 +624,7 @@ mod tests {
             shown(props(0, 3), Some(yours.clone()), needs(&opened)),
         );
         let at = count(cx);
-        crate::chrome_button::harness::hover(at, cx);
+        crate::harness::hover(at, cx);
         harness::after(Duration::from_millis(180), cx);
         harness::after(tokens::ENTER, cx);
         let list = harness::nodes(cx)
@@ -633,18 +633,15 @@ mod tests {
             .expect("the preview lists what needs you");
         // Off the count, then onto the preview, within the 160 ms it lingers.
         let away = gpui_kit::point(gpui_kit::px(700.), gpui_kit::px(500.));
-        crate::chrome_button::harness::hover(away, cx);
-        crate::chrome_button::harness::hover(harness::middle(&list), cx);
+        crate::harness::hover(away, cx);
+        crate::harness::hover(harness::middle(&list), cx);
         harness::after(Duration::from_millis(500), cx);
         assert!(has(cx, Role::List));
         // Pressing the count is not pressing outside it.
         harness::click(at, cx);
         assert_eq!(yours.get(), 1);
         assert!(has(cx, Role::List));
-        crate::chrome_button::harness::hover(
-            gpui_kit::point(gpui_kit::px(700.), gpui_kit::px(500.)),
-            cx,
-        );
+        crate::harness::hover(gpui_kit::point(gpui_kit::px(700.), gpui_kit::px(500.)), cx);
         harness::after(Duration::from_millis(150), cx);
         assert!(has(cx, Role::List));
         harness::after(Duration::from_millis(10), cx);

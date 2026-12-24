@@ -32,14 +32,11 @@ Found on 24 December by reading Electron's main process, its preload and the run
 - On Linux with no desktop portal there is no file picker, which is said with what to install, where Electron drew GTK's. Of
   the Debian computers that say what they have (popcon, December 2026), 92 have a portal for every 100 with an X server. GTK's
   would be a process of its own that loads GTK. [the person's to decide]
-- A choice pressed in a select opened after typing gives focus back to its field with no ring, where Chromium's shows it: focus moved by a script shows as what had it did. [engine]
 - A link with a name in it (`https://me@host`) isn't opened, on purpose; Electron opened it. [the person's to decide]
 
 ## The web's own, the same in both
 
 Faults native has because it does what the web does, left so in both until the web's is mended.
 
-- Under a step whose agent stopped twice, a task says "Thinking" above "Stuck". Seen in `waiting--failed-step` of the whole
-  windows (`bun run windows --screens 'waiting--failed-step'`).
-- In the welcome's picture of a task's graph, "You asked" is cut to "You as…": `StepGraph.tsx` measures its markers by
-  `getBoundingClientRect` while the picture is drawn smaller. Seen in `screens-welcome--makers`.
+- With two windows open, a setting of this computer's (light or dark, a notification) changed in one holds in both, but the other's
+  Settings, open, still show the old choice, and pressing that one there does nothing. [settings]

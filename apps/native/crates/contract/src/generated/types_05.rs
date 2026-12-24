@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, LeaveOutCommitsPayload to PostScreenshotsPayload.
+//! The wire's types, LeaveMergeLinePayload to PostReviewDraftPayload.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -13,6 +13,22 @@ use serde_json::{Map, Value};
 use super::*;
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
+
+/// What `LeaveMergeLine` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct LeaveMergeLinePayload {
+    #[serde(rename = "commandId")]
+    pub command_id: CommandId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub errand: Option<String>,
+    pub press: String,
+    #[serde(rename = "taskId")]
+    pub task_id: String,
+    pub url: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
 
 /// What `LeaveOutCommits` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -1975,21 +1991,6 @@ pub struct PostReviewDraftPayload {
     pub draft_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<i64>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `PostScreenshots` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct PostScreenshotsPayload {
-    #[serde(rename = "commandId")]
-    pub command_id: CommandId,
-    #[serde(rename = "leftOut")]
-    pub left_out: Vec<String>,
-    #[serde(rename = "taskId")]
-    pub task_id: String,
-    pub url: String,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,

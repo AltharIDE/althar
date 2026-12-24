@@ -13,14 +13,6 @@
     "by": "native-kit-reads"
   },
   {
-    "case": "setup-edgemini--round-the-notch/*@*",
-    "component": "EdgeMini",
-    "rules": ["play"],
-    "saying": ["native's play stopped at step 0: *aria-hidden*: found nothing"],
-    "reason": "The play looks for [aria-hidden] by CSS (querySelector), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws",
-    "by": "native-kit-setup-places"
-  },
-  {
     "case": "screens-whatsnew*",
     "component": "YourWorkers",
     "rules": ["motion"],

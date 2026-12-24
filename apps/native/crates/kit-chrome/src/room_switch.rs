@@ -211,7 +211,7 @@ mod tests {
     use gpui_kit::{IntoElement, Role};
 
     use super::*;
-    use crate::offline::harness;
+    use crate::harness;
 
     fn names(of: &RoomOptionsOf) -> Vec<String> {
         room_options(of)

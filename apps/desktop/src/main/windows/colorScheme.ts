@@ -39,6 +39,16 @@ interface Follower {
 }
 
 /**
+ * `gdbus monitor` for as long as whoever starts it runs: killed outright, an app stops nothing it started, and a monitor left
+ * alone waits on the bus for good. Its shell becomes gdbus, once it has left a reader on its input, a pipe that only the one who
+ * started it holds: that ends with them, however they end, and the reader ends gdbus.
+ */
+const MONITOR = 'exec 3<&0; { read -r _ <&3; kill $$; } >/dev/null 2>&1 & exec "$0" monitor "$@" </dev/null 3<&-'
+
+export const startMonitor = (args: ReadonlyArray<string>, gdbus = 'gdbus'): ChildProcess =>
+  spawn('/bin/sh', ['-c', MONITOR, gdbus, ...args], { stdio: ['pipe', 'pipe', 'ignore'] })
+
+/**
  * The Settings portal watched once for every setting followed (the scheme, the accent, GNOME's button layout and theme): one
  * `gdbus monitor` child, started with the first follower and ended with the last, started again after a pause that grows if
  * it ends while anyone follows (the bus restarts, gdbus is killed).
@@ -52,9 +62,9 @@ const portalMonitor = (() => {
     restart = undefined
     let child: ChildProcess
     try {
-      child = spawn('gdbus', ['monitor', ...PORTAL], { stdio: ['ignore', 'pipe', 'ignore'] })
+      child = startMonitor(PORTAL)
     } catch {
-      // No gdbus: each follower's default stands.
+      // Nothing to run it by: each follower's default stands. With no gdbus, it ends at once, as one that fails does.
       return
     }
     monitor = child

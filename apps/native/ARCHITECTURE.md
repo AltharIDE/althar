@@ -86,29 +86,29 @@ A part's look is its CSS module, the web kit's own file: `bun run css` compiles 
 
 ## The vendored patches
 
-180 patches on 13 vendored crates, 32,309 lines added and 4,284 taken out. Ten of them (107, 74, 60, 73, 129, 43, 69, 160, 64, 55) are 41% of what is added. The next maintainer carries fewer only as GPUI, Taffy and gpui-base take some. Each was tried alone on the crates as published:
+On 24 December 2026, 187 patches on 13 vendored crates, 35,564 lines added and 4,453 taken out. Ten of them (107, 74, 184, 60, 181, 73, 129, 43, 69, 160) are 41% of what is added. The next maintainer carries fewer only as GPUI, Taffy and gpui-base take some. Each was tried alone on the crates as published:
 
 | What it is | Patches | Lines added | Apply alone | Could it be offered |
 |---|---|---|---|---|
-| **A fault of the crate's own**, which any app on it meets | 58 | 4,957 | 28 | Yes: 27 as they are, the rest once what they stand on is in, or written again without it |
-| **Something it lacks**: letter-spacing, round clips, blur, scrollbars, drags to other apps, a part of a frame kept | 88 | 24,172 | 21 | Only once its maintainers agree on the interface, a few at a time |
+| **A fault of the crate's own**, which any app on it meets | 62 | 5,243 | 31 | Yes: 30 as they are, the rest once what they stand on is in, or written again without it |
+| **Something it lacks**: letter-spacing, round clips, blur, scrollbars, drags to other apps, a part of a frame kept | 91 | 27,141 | 21 | Only once its maintainers agree on the interface, a few at a time |
 | **Chromium's way** where the crate has one of its own: boxes in 64ths, where a line breaks | 16 | 2,025 | 5 | Only behind a choice an app makes, as it moves every other app's pixels |
 | **For this app's tests**, and for building the patched crates together | 18 | 1,155 | 8 | No |
 
-The 27, some 1,400 lines, by where each would go:
+The 30, some 1,600 lines, by where each would go:
 
 | Crate | Patches |
 |---|---|
 | `taffy` | 33, 53, 57, 78, 79; then 125 and 158, which apply after them |
 | `gpui` | 12, 24, 71, 75, 91, 169 |
-| `gpui_platform_linux` | 76, 94, 115, 131, 174, 175 |
-| `gpui_platform_macos`, `gpui_platform_windows` | 83, 119; 22, 28 |
-| `gpui_renderer_wgpu`, `gpui_renderer_d3d11` | 41, 185; 63 |
+| `gpui_platform_linux` | 76, 94, 115, 131, 174, 175, 190 |
+| `gpui_platform_macos`, `gpui_platform_windows` | 83, 119; 22, 28, 191 |
+| `gpui_renderer_wgpu`, `gpui_renderer_d3d11` | 41, 185, 189; 63 |
 | `gpui-base` | 42, 52, 141 |
 
-The 28th, 34, applies too, but its test reads what patch 2 keeps. With the 27 taken and Taffy's two after them, 151 are left. Start with Taffy's: they are CSS's own rules, each has its test, and nothing else has to be in first.
+The 31st, 34, applies too, but its test reads what patch 2 keeps. With the 30 taken and Taffy's two after them, 155 are left. Start with Taffy's: they are CSS's own rules, each has its test, and nothing else has to be in first.
 
-The 27 and Taffy's two were put on the published crates together, with nothing else of ours, and the crates' own tests run on Linux: `taffy` (176), `gpui` (556), `gpui_renderer_wgpu` and `gpui_platform_linux` pass whole, and `gpui-base` but for one of 2,194: 52's own, which holds a float to its last bit until 138 mends that line, so that line goes with it. Those for a Mac and Windows (22, 28, 63, 83, 119) apply and weren't built apart.
+All of them but the last three (189, 190, 191), and Taffy's two, were put on the published crates together, with nothing else of ours, and the crates' own tests run on Linux: `taffy` (176), `gpui` (556), `gpui_renderer_wgpu` and `gpui_platform_linux` pass whole, and `gpui-base` but for one of 2,194: 52's own, which holds a float to its last bit until 138 mends that line, so that line goes with it. The last three, and those for a Mac and Windows (22, 28, 63, 83, 119), apply and weren't built apart.
 
 Whether the projects have mended any of them since the pinned versions wasn't looked at: look before offering one. A patch offered is published under the owner's name, so the owner decides.
 

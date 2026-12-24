@@ -24,8 +24,22 @@ pub use recording::*;
 
 /// Without the gallery reading, an overlay's layer is nothing to record.
 #[cfg(not(feature = "test-support"))]
-pub fn in_layer<R>(f: impl FnOnce() -> R) -> R {
-    f()
+#[derive(Clone, Copy, Default)]
+pub struct Layer;
+
+#[cfg(not(feature = "test-support"))]
+impl Layer {
+    pub fn over() -> Layer {
+        Layer
+    }
+
+    pub fn now() -> Layer {
+        Layer
+    }
+
+    pub fn within<R>(self, f: impl FnOnce() -> R) -> R {
+        f()
+    }
 }
 
 use gpui_kit::base::TestSupportExt;
@@ -1034,15 +1048,33 @@ mod recording {
         static LAYER: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
     }
 
-    /// `f`, as an overlay (a popover, a menu, a dialog) lays out what it holds: each part recorded in it is in a layer
-    /// of its own, as the web's overlays are in theirs.
-    pub fn in_layer<R>(f: impl FnOnce() -> R) -> R {
-        let (outer, drawn) = LAYER.get();
-        LAYER.set((drawn + 1, drawn + 1));
-        let result = f();
-        let (_, drawn) = LAYER.get();
-        LAYER.set((outer, drawn));
-        result
+    /// The layer a part is recorded in: the page's, or an overlay's of its own (a popover, a menu, a dialog), as the web's
+    /// overlays are in theirs.
+    #[derive(Clone, Copy, Default)]
+    pub struct Layer(usize);
+
+    impl Layer {
+        /// A new one, over all the frame has drawn so far.
+        pub fn over() -> Layer {
+            let (now, drawn) = LAYER.get();
+            LAYER.set((now, drawn + 1));
+            Layer(drawn + 1)
+        }
+
+        /// The one being drawn in: what is kept in it and drawn alone is in it still.
+        pub fn now() -> Layer {
+            Layer(LAYER.get().0)
+        }
+
+        /// `f`, laying out or drawing what is in it.
+        pub fn within<R>(self, f: impl FnOnce() -> R) -> R {
+            let (outer, drawn) = LAYER.get();
+            LAYER.set((self.0, drawn.max(self.0)));
+            let result = f();
+            let (_, drawn) = LAYER.get();
+            LAYER.set((outer, drawn));
+            result
+        }
     }
 
     fn key(window: &Window) -> u64 {
@@ -1321,7 +1353,7 @@ mod recording {
                 LEFT.set(true);
                 // The web's is at the end of the body, outside the page it left: what looks for its words there finds
                 // the item's own alone, where it has come back meanwhile.
-                in_layer(|| self.0.prepaint(window, cx));
+                Layer::over().within(|| self.0.prepaint(window, cx));
                 LEFT.set(false);
                 return;
             }

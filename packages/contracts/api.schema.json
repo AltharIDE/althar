@@ -10937,6 +10937,17 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["DiskFull"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["SnapshotRequired"],
               "type": "string"
             },
@@ -12827,6 +12838,7 @@
                       "TurnInProgress",
                       "CoordinatorUnavailable",
                       "DatabaseInUse",
+                      "DiskFull",
                       "SnapshotRequired",
                       "RequestFailed",
                       "ConnectionClosed",

@@ -177,6 +177,18 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         run: swift .github/scripts/larger-display.swift
+      # Nor has it a microphone: one that hears what the Mac plays, which the dictation of realEdge.spec.ts is tried by. Without it
+      # that one skips itself.
+      - if: runner.os == 'macOS' && contains(inputs.specs, 'realEdge')
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          brew install blackhole-2ch switchaudio-osx
+          sudo killall coreaudiod
+          for _ in $(seq 20); do SwitchAudioSource -a | grep -q 'BlackHole 2ch' && break; sleep 1; done
+          SwitchAudioSource -t output -s 'BlackHole 2ch'
+          SwitchAudioSource -t input -s 'BlackHole 2ch'
+          echo "ALTHAR_E2E_LOOPBACK=1" >> "$GITHUB_ENV"
       # A window grows no larger than the screen on Windows, and a runner's starts smaller than the specs' windows.
       - if: runner.os == 'Windows'
         shell: pwsh
@@ -260,6 +272,29 @@ jobs:
           esac
       - if: ${{ always() && inputs.electron && matrix.part == 1 && runner.os == 'macOS' }}
         run: security delete-keychain "$RUNNER_TEMP/althar-native.keychain-db" || true
+      # An agent's use of the computer, on the screen itself, as desktop.yml tries the Electron app's: two apps of the spec's own,
+      # one written in and one read, which are Electron's.
+      - if: ${{ !cancelled() && inputs.electron && matrix.part == 1 && runner.os == 'Linux' }}
+        run: sudo apt-get install -y --no-install-recommends xfwm4 wmctrl
+      - name: Computer use, on the screen itself
+        if: ${{ !cancelled() && inputs.electron && matrix.part == 1 }}
+        working-directory: apps/desktop
+        timeout-minutes: 12
+        env:
+          ALTHAR_TEST_NATIVE_COMPUTER: portable
+        run: |
+          computer=(bunx playwright test e2e/computerUse.spec.ts --trace off --reporter=list,github --output test-results/computer)
+          case "$RUNNER_OS" in
+            Linux)
+              dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24' bash -e -c '
+                xfwm4 --compositor=on &
+                manager=$!
+                trap "kill $manager 2>/dev/null || true" EXIT
+                timeout 15 bash -c "until wmctrl -m > /dev/null 2>&1; do sleep 0.2; done"
+                "$@"' computer "${computer[@]}" ;;
+            Windows) env PATH="/c/Program Files/Git/cmd:$PATH" "${computer[@]}" ;;
+            *) "${computer[@]}" ;;
+          esac
       # What the driver or a fake answers for the system in the specs above, asked of a desktop as a person has one: apart from
       # them, whose bus must have no portal, as it would say the desktop's colours to each app that asks.
       - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
@@ -276,7 +311,7 @@ jobs:
       # And on Wayland, which most Linux desktops are: what is its own there, and what reaches the desktop another way than on
       # X11; then on two screens of different fractional scales. The other specs drive the app within its own window.
       - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
-        run: sudo apt-get install -y --no-install-recommends sway grim wl-clipboard python3
+        run: sudo apt-get install -y --no-install-recommends sway foot grim wl-clipboard python3
       - name: On Wayland
         if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
         working-directory: apps/desktop
@@ -289,7 +324,7 @@ jobs:
             --trace off --reporter=list,github --output test-results/wayland-fractional
       # What the desktop itself answers there, as on X above.
       - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
-        run: sudo apt-get install -y --no-install-recommends mako-notifier
+        run: sudo apt-get install -y --no-install-recommends mako-notifier foot
       - name: On a real desktop, on Wayland
         if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
         working-directory: apps/desktop

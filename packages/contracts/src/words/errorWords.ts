@@ -205,6 +205,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return said.coordinatorUnavailable(code.name)
     case 'DatabaseInUse':
       return said.databaseInUse
+    case 'DiskFull':
+      return said.diskFull
     case 'SnapshotRequired':
       return workspace.snapshotRequired[code.why]
     case 'RequestFailed':

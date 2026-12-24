@@ -230,6 +230,7 @@ impl RenderOnce for EdgeMini {
         };
         let mini = el(&STYLES, frame)
             .tag("span")
+            .attr("aria-hidden", "true")
             .element(light(spot == EdgeSpot::WindowsTray, cx))
             .child(drawing);
         let Some(scale) = scale else {

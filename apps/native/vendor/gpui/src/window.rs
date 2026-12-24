@@ -1851,6 +1851,8 @@ pub struct Window {
     pub(crate) last_input_modality: InputModality,
     /// Whether a key was pressed since the last press of a pointer, or nothing was pressed yet.
     pub(crate) keyed_since_press: bool,
+    /// Whether a press is being heard: what it gives the focus itself doesn't show it.
+    hearing_press: bool,
     /// Whether the person moves by Tab: lists draw the rows of their overdraw for it to reach ([`Window::focus_next`]).
     tabbing: bool,
     /// Whether a list only measured rows of its overdraw, since the window was last drawn whole.
@@ -3325,6 +3327,7 @@ impl Window {
             last_input_modality: InputModality::Mouse,
             // Nothing was pressed yet: what takes the focus by itself as it opens shows it, as in a page just opened.
             keyed_since_press: true,
+            hearing_press: false,
             tabbing: false,
             measured_rows: false,
             tabs_waiting: SmallVec::new(),
@@ -3679,6 +3682,10 @@ impl Window {
 
         self.end_composition_before_focusing_native_view(handle.id, cx);
         self.focus = Some(handle.id);
+        // What prevents a press's default moves the focus itself, which shows as it did.
+        if self.hearing_press && !self.default_prevented {
+            self.keyed_since_press = false;
+        }
         self.sync_native_view_focus();
         self.focus_generation = self.focus_generation.wrapping_add(1);
         self.clear_pending_keystrokes(cx);
@@ -5157,8 +5164,9 @@ impl Window {
         self.asked_focus(crate::kept::Asked::Keyboard)
     }
 
-    /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since the last press,
-    /// or nothing was pressed in the window yet.
+    /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since a press last gave
+    /// something the focus, or none has yet. A press whose default is prevented, or on what has the focus already, keeps it:
+    /// so a menu opened by a press after typing gives the focus back to a button that shows it.
     /// Unlike [`Window::last_input_was_keyboard`], moving the mouse keeps it.
     pub fn focus_is_visible(&self) -> bool {
         self.asked_focus(crate::kept::Asked::Visible)
@@ -8770,7 +8778,7 @@ impl Window {
         let was_keyed = self.keyed_since_press;
         match &event {
             PlatformInput::KeyDown(_) => self.keyed_since_press = true,
-            PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => self.keyed_since_press = false,
+            PlatformInput::Touch(_) => self.keyed_since_press = false,
             _ => {}
         }
         // Moving by Tab ends at a press, or at a key that isn't it.
@@ -8902,6 +8910,13 @@ impl Window {
 
         if let Some(any_mouse_event) = event.mouse_event() {
             self.dispatch_mouse_event(any_mouse_event, cx);
+            // Heard by nothing that takes the focus, a browser's takes it from what has it.
+            if std::mem::take(&mut self.hearing_press)
+                && !self.default_prevented
+                && std::mem::take(&mut self.keyed_since_press)
+            {
+                self.draw_what_changed();
+            }
         } else if let Some(any_key_event) = event.keyboard_event() {
             self.dispatch_key_event(any_key_event, cx);
         } else if let Some(touch_event) = event.touch_event() {
@@ -9155,6 +9170,7 @@ impl Window {
         if event.is::<crate::MouseDownEvent>() && self.invalidator.is_dirty() {
             self.draw(cx).clear(cx);
         }
+        self.hearing_press = event.is::<crate::MouseDownEvent>();
         self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -13322,6 +13338,52 @@ mod tests {
         })
         .unwrap();
         assert_eq!(scroll.offset().y, px(0.));
+    }
+
+    /// Two things a press gives the focus, one that keeps it where it is, and room for nothing.
+    struct Takers([FocusHandle; 2]);
+
+    impl Render for Takers {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let row = || div().w_full().h(px(20.));
+            div()
+                .size_full()
+                .child(row().id("a").track_focus(&self.0[0]))
+                .child(row().id("b").track_focus(&self.0[1]))
+                .child(row().id("keeps").on_mouse_down(crate::MouseButton::Left, |_, window, _| {
+                    window.prevent_default()
+                }))
+        }
+    }
+
+    /// As Chromium's `:focus-visible`, measured: a key shows the focus, and a press puts that away as it moves the focus.
+    #[gpui::test]
+    fn a_press_puts_away_what_shows_the_focus_only_as_it_moves_it(cx: &mut TestAppContext) {
+        let handles = cx.update(|cx| [cx.focus_handle(), cx.focus_handle()]);
+        let given = handles.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Takers(given));
+        let [a, b] = handles;
+        let press = |y: f32, cx: &mut crate::VisualTestContext| {
+            cx.simulate_click(point(px(5.), px(y)), crate::Modifiers::none());
+            cx.update(|window, _| window.focus_is_visible())
+        };
+        let by_app = |to: &FocusHandle, cx: &mut crate::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.focus(to, cx);
+                window.focus_is_visible()
+            })
+        };
+        let (first, second, keeps, nothing) = (10., 30., 50., 90.);
+        assert!(!press(first, cx), "a press moved it");
+        assert!(!press(keeps, cx));
+        assert!(!by_app(&b, cx), "the app's own move shows as what was there did");
+        cx.simulate_keystrokes("x");
+        assert!(press(keeps, cx), "a press that moves nothing keeps it");
+        assert!(by_app(&a, cx));
+        assert!(press(first, cx), "on what has it already");
+        assert!(!press(second, cx));
+        cx.simulate_keystrokes("x");
+        assert!(!press(nothing, cx), "a browser takes it away there");
     }
 
     #[gpui::test]

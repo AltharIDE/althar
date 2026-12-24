@@ -39,7 +39,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit-board/src/card.rs", "OWN", Event),
     ("kit-reads/src/markdown/long.rs", "WHOLE", Observed),
     ("kit-thread/src/thread_navigator.rs", "READY", Observed),
-    ("kit/src/clock.rs", "PASSED", Observed),
+    ("words/src/clock.rs", "PASSED", Observed),
     ("kit/src/control.rs", "BEGAN_ON", Event),
     ("kit/src/control.rs", "ENDED_ON", Event),
     ("kit/src/control.rs", "FieldsetOff", Around),
@@ -65,7 +65,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/observe.rs", "FRAMES", Observed),
     ("kit/src/observe.rs", "GLIDE", Observed),
     ("kit/src/observe.rs", "LAST", Observed),
-    ("kit/src/observe.rs", "LAYER", Observed),
+    ("kit/src/observe.rs", "LAYER", Around),
     ("kit/src/observe.rs", "LEFT", Observed),
     ("kit/src/observe.rs", "MADE_UP", Observed),
     ("kit/src/observe.rs", "NAMES", Cache),
@@ -222,7 +222,7 @@ fn everything_kept_beside_the_frame_says_how_it_stands_a_part_copied() {
     let mut found = Vec::new();
     for entry in fs::read_dir(crates).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
-        if name != "kit" && !name.starts_with("kit-") && name != "window" {
+        if !["kit", "window", "words"].contains(&name.as_str()) && !name.starts_with("kit-") {
             continue;
         }
         files(&crates.join(&name).join("src"), &mut |path| {
