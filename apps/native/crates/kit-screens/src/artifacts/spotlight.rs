@@ -9,7 +9,7 @@ use althar_kit::{
     fonts::{Family, input_width},
     foundations::{Icon, IconName, keys, mod_key},
     observe::Observe as _,
-    primitives::Kbd,
+    primitives::{Kbd, LineInput},
     theme::colour,
 };
 use althar_words::words;
@@ -17,7 +17,7 @@ use gpui_kit::{
     App, ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, KeyDownEvent,
     MouseButton, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     deferred, div,
     prelude::FluentBuilder as _,
 };
@@ -139,7 +139,7 @@ pub(super) fn spotlight(
         .h_full()
         .cursor_text()
         .capture_key_down(on_key)
-        .child(Input::new(line))
+        .child(LineInput::new(line))
         .aria(Aria {
             has_popup: Some(HasPopup::Listbox),
             ..Aria::default()

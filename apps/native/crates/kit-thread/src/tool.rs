@@ -416,7 +416,10 @@ impl IntoEl for Tool {
 
         let sheet_open = open && self.sheet;
         let mut tool = el(&STYLES, "tool")
-            .class(&STYLES, state.as_str())
+            // Done has no look of its own.
+            .when(state != ToolState::Done, |tool| {
+                tool.class(&STYLES, state.as_str())
+            })
             .when(sheet_open, |tool| tool.class(&STYLES, "sheet"))
             .when(self.sheet, |tool| tool.class(&STYLES, "sheetable"))
             .attr("data-state", if open { "open" } else { "closed" })
