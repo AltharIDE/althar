@@ -22,7 +22,7 @@ import { onWayland, seat, swayAt, swayMove, swayScale, swayWindow } from './driv
  * well; here the compositor takes a copy, a move or a resize only after a press it made itself.
  */
 
-test.skip(!onWayland(), 'a Wayland session’s own (scripts/wayland.ts)')
+test.skip(!onWayland(), 'a Wayland session’s own (scripts/onWayland.sh)')
 
 const opened = async (act: (app: App, pid: number) => Promise<void>) => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
@@ -111,6 +111,9 @@ test('the window is resized by its edges and its corners, and no smaller than it
     swayMove(pid, 100, 60)
     await expect.poll(() => swayWindow(pid).rect).toEqual({ x: 100, y: 60, width: 1280, height: 840 })
     const { width, height } = swayWindow(pid).rect
+    // Its bar goes from one side to the other, but for what it always leaves beside it.
+    const drawn = async () => Math.round((await app.window.getByRole('banner').first().boundingBox())?.width ?? 0)
+    const beside = width - (await drawn())
     // What the pointer went before the compositor took the window over isn't counted, in Electron's either: about a tenth of it.
     const near = (from: number, to: number) => (at: number) => at >= from && at <= to
     dragByPointer(app, [
@@ -120,21 +123,23 @@ test('the window is resized by its edges and its corners, and no smaller than it
     await expect.poll(() => near(1175, 1200)(swayWindow(pid).rect.width)).toBe(true)
     const once = await settled(pid)
     expect(once).toEqual({ ...once, x: 100, y: 60, height: 840 })
-    // From the left, its right edge stays where it is.
+    // It is drawn as large as the compositor last said.
+    await expect.poll(drawn).toBe(once.width - beside)
+    // From the left, its right edge stays where it is, within two of the pointer’s steps: sway 1.9 takes a size the window
+    // had on the way for the container's own, beside the place it had already gone to.
     dragByPointer(app, [
       [1, height / 2],
       [81, height / 2],
     ])
     await expect.poll(() => near(160, 185)(swayWindow(pid).rect.x)).toBe(true)
     const twice = await settled(pid)
-    expect(twice.x + twice.width).toBe(once.x + once.width)
+    expect(Math.abs(twice.x + twice.width - once.x - once.width)).toBeLessThanOrEqual(20)
+    await expect.poll(drawn).toBe(twice.width - beside)
     dragByPointer(app, [
       [twice.width - 2, 838],
       [300, 200],
     ])
     await expect.poll(() => swayWindow(pid).rect).toEqual({ x: twice.x, y: 60, width: 880, height: 600 })
-    // It is drawn as large as it is.
-    await expect.poll(async () => (await app.window.getByRole('banner').first().boundingBox())?.width).toBeGreaterThan(800)
   })
 })
 
@@ -213,6 +218,26 @@ test('a page beside a conversation copies and pastes with other programs, and is
     // Typed on at once: it goes after what is pasted.
     seat('key', 'ctrl+a', ',', 'key', 'ctrl+v', ',', 'type', '!')
     await expect.poll(() => inside.run<string>('words.value')).toBe('from another program!')
+    // What is selected in the page is another program's to paste with the middle button, and the page's what is selected there.
+    const primary = () => spawnSync('wl-paste', ['--primary', '--no-newline'], { encoding: 'utf8' }).stdout
+    seat('key', 'ctrl+a')
+    await expect.poll(primary).toBe('from another program!')
+    copy('chosen elsewhere', '--primary')
+    seat('key', 'end', ',', 'press', 'middle', ',', 'release', 'middle')
+    await expect.poll(() => inside.run<string>('words.value')).toContain('chosen elsewhere')
+    // It was never the clipboard's.
+    seat('key', 'ctrl+a', ',', 'key', 'ctrl+v')
+    await expect.poll(() => inside.run<string>('words.value')).toBe('from another program')
+    // An input method composes in the page too, and what is chosen goes in its place.
+    seat('key', 'end', ',', 'compose', 'nihao', 5)
+    await expect.poll(() => inside.run<string>('words.value')).toBe('from another programnihao')
+    seat('commit', '你好')
+    await expect.poll(() => inside.run<string>('words.value')).toBe('from another program你好')
+    // A password is no one's to paste.
+    await inside.run(`words.insertAdjacentHTML('afterend', '<input id=secret type=password value=hunter2>'); secret.focus()`)
+    seat('key', 'ctrl+a', ',', 'wait', 300)
+    expect(await inside.run<string>('getSelection().toString().length + document.activeElement.id')).toMatch(/secret$/)
+    expect(primary()).toBe('from another program!chosen elsewhere')
     // A button of the page's copies too, and Althar's own field pastes it.
     await inside.run(`document.body.insertAdjacentHTML('beforeend', '<button id=copy style="position:fixed;left:0;top:150px;width:300px;height:60px">Copy</button>');
       copy.onclick = () => navigator.clipboard.writeText('by its button')`)

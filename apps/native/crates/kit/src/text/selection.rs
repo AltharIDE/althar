@@ -973,6 +973,11 @@ pub(crate) fn within() -> Option<Entity<Selection>> {
     WITHIN.with_borrow(|within| within.last().cloned())
 }
 
+/// Whether a press began a selection among the words being drawn: those it goes over are read from what was drawn of them.
+pub fn begun(cx: &App) -> bool {
+    within().is_some_and(|selection| selection.read(cx).anchor.is_some())
+}
+
 /// Says that what has `focus`, being drawn, holds words and does nothing: a table or a block of code that scrolls, which
 /// the keys reach. A press on it takes the focus, which else has a press be a control's, and selects its words all the
 /// same, as on a page.
@@ -1284,12 +1289,16 @@ impl Element for Selectable {
         let selection = self.selection.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
             if phase.bubble() && event.pressed_button == Some(MouseButton::Left) {
-                selection.update(cx, |selection, cx| {
+                // Held down on something else, a card or the window's edge, the pointer selects nothing here.
+                let selects = selection.update(cx, |selection, cx| {
                     if selection.dragging {
                         selection.drag(event.position, cx);
                     }
+                    selection.dragging
                 });
-                cx.notify(view);
+                if selects {
+                    cx.notify(view);
+                }
             }
         });
         let selection = self.selection.clone();

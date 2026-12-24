@@ -10,52 +10,18 @@ use althar_kit_chrome::attach_pull_request::{
 use althar_kit_chrome::task_menu::move_task::MoveTaskDialog;
 use althar_kit_thread::undo_turn::{ErrorKind, UndoTurnDialog};
 use althar_words::words;
-use gpui_kit::{AnyElement, Context, IntoElement, Window};
-use jiff::Timestamp;
+use gpui_kit::Context;
 use std::rc::Rc;
 
 use super::{Abandoning, Attaching, TaskScreen};
-use crate::features::task::changes_view::{OpensIn, changes};
 use crate::features::task::model::{TaskModel, ToClose, presses};
 use crate::features::task::moving;
 use crate::features::task::turn_undo::{Asked, RefusedFor};
-use crate::shared::code::picture_view::pictures;
 use crate::shared::models::catalog::on_worker;
 use crate::shared::models::view::{OnChoice, worker_choice};
 use crate::shared::words::short_folder;
 
 impl TaskScreen {
-    /// What the task changed, over it, while it is open.
-    pub(super) fn changes_dialog(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<TaskScreen>,
-    ) -> Option<AnyElement> {
-        let head = self.model.head()?;
-        let refused = self.model.turn_undo().review_files();
-        let open = self.open_in_change(&head, cx);
-        let image = self.model.changes().is_open().then(|| {
-            let model = &self.model;
-            let at = &head.thread_id;
-            pictures(
-                "change-pictures",
-                model.workspace(),
-                model.scope(),
-                at,
-                window,
-                cx,
-            )
-        });
-        let opens_in = OpensIn {
-            actions: open.0,
-            open: open.1,
-            own_app: self.opened.own_app(),
-        };
-        let now = Timestamp::now();
-        changes(&head, &self.model, &refused, now, opens_in, image)
-            .map(IntoElement::into_any_element)
-    }
-
     /// Moves the task to a place, or asks first which model its lead takes there where its own isn't offered.
     pub(super) fn move_or_ask(&mut self, place: &str, cx: &mut Context<TaskScreen>) {
         let Some(head) = self.model.head() else {

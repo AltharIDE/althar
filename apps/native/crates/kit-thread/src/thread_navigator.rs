@@ -163,7 +163,7 @@ fn tick(
             true => kept.pointed.push(at),
             false => kept.pointed.retain(|one| *one != at),
         });
-        window.on_next_frame(|window, _| window.refresh());
+        window.request_animation_frame();
     }
     let mut mark = el(&STYLES, "tick").tag("span").attr("aria-hidden", "true");
     if let Some(by) = widened(at, &kept.read(cx).pointed) {
@@ -199,10 +199,13 @@ impl IntoEl for ThreadNavigator {
         let count = self.stops.len();
         let kept: Entity<Kept> =
             window.use_keyed_state((id.clone(), "navigator"), cx, |_, _| Kept::default());
-        let button_id = |at: usize| -> ElementId { (id.clone(), format!("stop-{at}")).into() };
+        // By its message, not its place: one indexed above it, as the thread loads what is earlier, leaves the keys where they are.
+        let button_id = |stop: &ThreadStop| -> ElementId {
+            (id.clone(), SharedString::from(format!("stop-{}", stop.id))).into()
+        };
         let handles: Rc<Vec<FocusHandle>> = Rc::new(
-            (0..count)
-                .map(|at| focus_handle(&button_id(at), window, cx))
+            (self.stops.iter())
+                .map(|stop| focus_handle(&button_id(stop), window, cx))
                 .collect(),
         );
         // The stop the keys are on stays so after they leave, as the web's `focused` does.
@@ -250,7 +253,7 @@ impl IntoEl for ThreadNavigator {
                 .aria_label(label));
         for (at, stop) in stops.iter().enumerate() {
             let ready = navigation::ready(at, stop, count, reach, &touched);
-            let button = button_id(at);
+            let button = button_id(stop);
             let name: SharedString = t.jump((at + 1) as f64, &stop.prompt).into();
             let distance = navigation::distance(at, active_at);
             let current = self.active.as_ref() == Some(&stop.id);
@@ -375,13 +378,21 @@ impl IntoEl for ThreadNavigator {
                 }
             };
             nav = nav.element(
-                HoverCard::new((id.clone(), format!("preview-{at}")), opener, card, said)
-                    .focus(&focus)
-                    .placement(Placement::Left)
-                    .align(Align::Center)
-                    .width(320.)
-                    .max_width(320.)
-                    .on_open_change(shown),
+                HoverCard::new(
+                    (
+                        id.clone(),
+                        SharedString::from(format!("preview-{}", stop.id)),
+                    ),
+                    opener,
+                    card,
+                    said,
+                )
+                .focus(&focus)
+                .placement(Placement::Left)
+                .align(Align::Center)
+                .width(320.)
+                .max_width(320.)
+                .on_open_change(shown),
             );
         }
         nav.finish(move |nav| {
@@ -556,7 +567,6 @@ mod window_tests {
     }
 
     #[test]
-    #[ignore = "the stops' focus handles are keyed by position (`stop-{at}`), not by message: a message indexed above the one focused moves the focus onto it, and the preview shown is the earlier one's"]
     fn it_updates_streaming_previews_and_indexes_earlier_messages_only_when_opened() {
         let mut app = app();
         let stops: Stops = Rc::new(RefCell::new(conversation("First answer", false)));
@@ -567,7 +577,10 @@ mod window_tests {
             &Rc::default(),
             &Count::default(),
         );
+        // By the keys, which show its preview, as a press doesn't.
         focus(0, cx);
+        keys("end", cx);
+        keys("home", cx);
         *stops.borrow_mut() = conversation("The completed answer", true);
         frame(cx);
         assert_eq!(stops_of(cx).len(), 3);

@@ -268,6 +268,7 @@ impl RenderOnce for Find {
             t.find_label,
             crate::field::Line {
                 on_change: self.on_words.clone(),
+                unchecked: true,
                 ..crate::field::Line::default()
             },
             window,
@@ -299,11 +300,7 @@ impl RenderOnce for Find {
             .child(
                 el(&STYLES, "count")
                     .tag("span")
-                    .attr("aria-live", "polite")
-                    .element(althar_kit::aria::says(
-                        (self.id.clone(), "count"),
-                        said.clone(),
-                    ))
+                    .live((self.id.clone(), "count"))
                     .text(said),
             )
             .element(step("previous", IconName::Up, t.previous, shift_enter, -1))

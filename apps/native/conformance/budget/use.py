@@ -1,6 +1,6 @@
 # The CPU an app uses and the memory it holds (PSS) while it is used, by process, every so many seconds (300 unless given):
 #   python3 use.py <where to write> <electron|native> [seconds]
-# It finds the app the end-to-end driver launched. See apps/desktop/e2e/longUse.spec.ts.
+# It finds the one of the two the end-to-end driver launched, the other beside it or not. See apps/desktop/e2e/longUse.spec.ts.
 import os,sys,time,re
 out=open(sys.argv[1],'w'); kind=sys.argv[2]; TICK=os.sysconf('SC_CLK_TCK')
 def tree():
@@ -12,7 +12,10 @@ def tree():
             cmd=open(f'/proc/{p}/cmdline').read().replace('\0',' ')
             ps[int(p)]=(int(f[1]),name,(int(f[11])+int(f[12]))/TICK,cmd)
         except Exception: pass
-    root=[p for p,(pp,n,c,cmd) in ps.items() if (os.path.basename(os.path.realpath(f'/proc/{p}/exe'))=='electron' and '--type=' not in cmd and ps.get(pp,(0,'','',''))[1] in ('node','bun','MainThread','sh')) or 'release/althar-native' in cmd.split(' ')[0]]
+    program=lambda p: os.path.basename(os.path.realpath(f'/proc/{p}/exe'))
+    # Electron's first process, which a program of the end-to-end run's starts, or the native app's own.
+    electron=lambda p,pp,cmd: program(p)=='electron' and '--type=' not in cmd and ps.get(pp,(0,'',0,''))[1] in ('node','bun','MainThread','sh')
+    root=[p for p,(pp,n,c,cmd) in ps.items() if (electron(p,pp,cmd) if kind=='electron' else program(p)=='althar-native')]
     keep=set(root); grew=True
     while grew:
         grew=False

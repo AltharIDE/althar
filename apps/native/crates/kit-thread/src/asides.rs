@@ -615,6 +615,8 @@ struct Heading {
     placed: Option<Placed>,
 }
 
+impl althar_kit::primitives::Presses for Heading {}
+
 impl althar_kit::primitives::Opener for Heading {
     fn opening(self, opening: althar_kit::primitives::Opening) -> (AnyElement, bool) {
         (
@@ -904,7 +906,7 @@ impl RenderOnce for Search {
                             .observe()
                             .into_any_element()
                     })
-                    .element(LineInput::new(&field)),
+                    .element(LineInput::new(&field).spell_check(false)),
             );
         if let Some(kbd) = self.kbd.clone() {
             line = line.element(Kbd::new(kbd));

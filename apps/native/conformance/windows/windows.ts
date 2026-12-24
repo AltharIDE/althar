@@ -91,6 +91,7 @@ if (!options.lists) {
 
 const { launchElectron, ELECTRON } = await import('../../../desktop/e2e/driver/electron')
 const { launchNative, NATIVE } = await import('../../../desktop/e2e/driver/native')
+const { shoot } = await import('../../../desktop/e2e/canvasViews')
 const { readPage } = await import('../web/readPage')
 const { SCREENS } = await import('./screens')
 const { empty, ENV, seeded, SEEDED } = await import('./seed')
@@ -203,8 +204,10 @@ const capture = async (kind: 'electron' | 'native', scale: number, on: On) => {
             let [before, same] = [Buffer.alloc(0), false]
             for (let time = 0; time < 5 && !same; time += 1) {
               if (time > 0) await Bun.sleep(200)
-              if (page === undefined || paged) await (paged ? app.canvas : window).screenshot(shot)
-              else await page.screenshot({ ...shot, scale: 'device' })
+              const on = ELECTRON.get(app)
+              if (on === undefined) await (paged ? app.canvas : window).screenshot(shot)
+              else if (paged) await shoot(on.page, on.electronApp, on.page, shot.path, 'device')
+              else await on.page.screenshot({ ...shot, scale: 'device' })
               const now = readFileSync(shot.path)
               same = now.equals(before)
               before = now

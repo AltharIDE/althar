@@ -51,6 +51,7 @@ mod settings_nav;
 pub mod setup_timeline;
 pub mod setup_walk;
 mod skills;
+mod step_focus;
 mod storage;
 pub mod task_folder_place;
 pub mod task_folders;

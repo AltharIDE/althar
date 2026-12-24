@@ -91,9 +91,6 @@ impl FinderOverlay {
         let dictations = Dictations::of(&saved, &scope);
         // Enter pressed before what was typed is found opens it once it is, with no key to follow.
         cx.observe_self(|this, cx| this.go(cx)).detach();
-        // What is typed, hovered and found concerns the finder alone, which every intent of the person's notifies at once: the
-        // window under it isn't drawn again by the letter.
-        let found = scope.clone().apart();
         FinderOverlay {
             editors: EditorList::new(
                 workspace.clone(),
@@ -101,7 +98,8 @@ impl FinderOverlay {
                 Rc::new(EditorKept(PreferencesModel::new(preferences, &scope))),
                 &scope,
             ),
-            model: FinderModel::new(workspace.clone(), &saved, open, &found),
+            // What is typed and found is its own view's to draw: what is behind it isn't drawn again for a letter.
+            model: FinderModel::new(workspace.clone(), &saved, open, &scope.clone().apart()),
             workspace,
             goes,
             host,

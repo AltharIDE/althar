@@ -43,6 +43,7 @@ use jiff::Timestamp;
 
 use self::dialogs::undo_dialog;
 use super::calls_view::Take;
+use super::changes_view::{OpensIn, changes};
 use super::chosen_faces::{choose_face, chosen_face};
 use super::composer_view::{AsideParts, ComposerPane};
 use super::computer_view::ComputerHere;
@@ -77,6 +78,7 @@ use crate::navigation::{At as Where, Place};
 use crate::shared::cards::put_on_host::PutOnHost;
 use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::open_in::{EditorChoice, EditorKept, Editors, WorkspaceEditors};
+use crate::shared::code::picture_view::pictures;
 use crate::shared::code::view::{CodeBeside, editors_elsewhere, steps};
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::drafts::draft_key;
@@ -1293,6 +1295,43 @@ impl TaskScreen {
     }
 }
 
+impl TaskScreen {
+    /// What the task changed, over its window, while it is open.
+    fn changes_over(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<TaskScreen>,
+    ) -> Option<althar_kit_outputs::ChangeView> {
+        let head = self.model.head()?;
+        if !self.model.changes().is_open() {
+            return None;
+        }
+        let refused = self.model.turn_undo().review_files();
+        let (actions, open) = self.open_in_change(&head, cx);
+        let image = pictures(
+            "change-pictures",
+            self.model.workspace(),
+            self.model.scope(),
+            &head.thread_id,
+            window,
+            cx,
+        );
+        let opens_in = OpensIn {
+            actions,
+            open,
+            own_app: self.opened.own_app(),
+        };
+        changes(
+            &head,
+            &self.model,
+            &refused,
+            Timestamp::now(),
+            opens_in,
+            Some(image),
+        )
+    }
+}
+
 impl Render for TaskScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<TaskScreen>) -> impl IntoElement {
         if let Some(thread) = self.thread.clone() {
@@ -1398,14 +1437,14 @@ impl Render for TaskScreen {
             over.extend(every.map(IntoElement::into_any_element));
         }
         over.extend(self.models_browser(cx).map(IntoElement::into_any_element));
-        // Drawn apart, so what scrolls in it, and what is written there, draws none of the task under it.
+        // What it changed, in a part of its own: read through, it draws neither its task's window under it nor the bar.
         self.model.changes().look(&head);
         if self.model.changes().is_open() {
-            let part = parts::part("changes", cx, |this, window, cx| {
-                this.changes_dialog(window, cx)
-                    .unwrap_or_else(|| div().into_any_element())
+            let changes = parts::part("changes", cx, |this, window, cx| {
+                this.changes_over(window, cx)
+                    .map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
             });
-            over.push(part.into_any_element());
+            over.push(changes.into_any_element());
         }
         if let Some(asked) = self.model.turn_undo().asked()
             && !self.model.changes().is_open()
