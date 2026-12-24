@@ -652,112 +652,12 @@ mod tests {
 mod plays {
     use std::{cell::RefCell, rc::Rc};
 
-    use althar_kit::observe::Node;
-    use gpui_kit::{
-        AnyElement, App, Context, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
-        ParentElement as _, Render, Role, SharedString, Styled as _, TestAppContext,
-        TestDispatcher, VisualTestContext, Window, div, point, px,
-    };
+    use gpui_kit::{IntoElement, Role, SharedString, TestAppContext, VisualTestContext, point, px};
 
     use althar_kit::control::fieldset;
 
     use super::{RepositoryChoice, RepositoryPick, RepositoryPickProps, RepositoryPickSaid};
-
-    /// A window of GPUI's test app with the kit's theme, as the other areas' harnesses make one.
-    mod harness {
-        use super::*;
-        use althar_kit::{ActiveTheme as _, Appearance, Theme, text::Typed as _};
-
-        type Draw = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
-
-        struct Harness(Draw);
-
-        impl Render for Harness {
-            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                let theme = *cx.theme();
-                div()
-                    .size_full()
-                    .p(px(16.))
-                    .root_type(&theme)
-                    .flex()
-                    .items_start()
-                    .child((self.0)(window, cx))
-            }
-        }
-
-        pub fn app() -> TestAppContext {
-            let app = TestAppContext::build(TestDispatcher::new(0), None);
-            app.update(|cx| {
-                gpui_kit::base::init(cx);
-                althar_kit::fonts::load(cx);
-                Theme::set(Appearance::Light, cx);
-            });
-            app
-        }
-
-        pub fn open(
-            app: &mut TestAppContext,
-            draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
-        ) -> &mut VisualTestContext {
-            let (_, cx) = app.add_window_view(|_, _| Harness(Box::new(draw)));
-            frame(cx);
-            cx
-        }
-
-        pub fn frame(cx: &mut VisualTestContext) {
-            cx.update(|window, cx| {
-                althar_kit::observe::begin_frame(window);
-                window.simulate_next_frame(cx);
-                window.refresh();
-                window.draw(cx).clear(cx);
-            });
-        }
-
-        pub fn click(at: gpui_kit::Point<gpui_kit::Pixels>, cx: &mut VisualTestContext) {
-            cx.simulate_click(at, Modifiers::none());
-            frame(cx);
-        }
-
-        pub fn keys(keys: &str, cx: &mut VisualTestContext) {
-            for key in keys.split_whitespace() {
-                let keystroke = cx
-                    .update(|_, cx| Keystroke::parse_with_os(key, cx.platform_info().os).unwrap());
-                cx.simulate_event(KeyDownEvent {
-                    keystroke: keystroke.clone(),
-                    is_held: false,
-                    prefer_character_input: false,
-                });
-                cx.simulate_event(KeyUpEvent { keystroke });
-                frame(cx);
-            }
-        }
-
-        pub fn typed(words: &str, cx: &mut VisualTestContext) {
-            for letter in words.chars() {
-                let key = match letter {
-                    ' ' => "space".to_string(),
-                    letter => letter.to_string(),
-                };
-                cx.simulate_keystrokes(&key);
-                frame(cx);
-            }
-        }
-
-        pub fn nodes(cx: &mut VisualTestContext) -> Vec<Node> {
-            cx.update(|window, _| althar_kit::observe::nodes(window))
-        }
-
-        pub fn node(cx: &mut VisualTestContext, role: Role, name: &str) -> Node {
-            nodes(cx)
-                .into_iter()
-                .find(|node| node.node.role() == role && node.node.label() == Some(name))
-                .unwrap_or_else(|| panic!("no {role:?} named {name:?}"))
-        }
-
-        pub fn middle(node: &Node) -> gpui_kit::Point<gpui_kit::Pixels> {
-            node.bounds.center()
-        }
-    }
+    use crate::harness;
 
     fn choice(id: &str, name: &str, place: &str, facts: Option<&str>) -> RepositoryChoice {
         RepositoryChoice {

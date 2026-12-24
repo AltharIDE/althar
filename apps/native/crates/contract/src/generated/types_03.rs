@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, ErrorCodePairingRefusedWhy to GoalControlEdit.
+//! The wire's types, ErrorCodePairingRefused to GoalControlClear.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -13,6 +13,17 @@ use serde_json::{Map, Value};
 use super::*;
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
+
+/// Part of `ErrorCode`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ErrorCodePairingRefused {
+    #[serde(rename = "_tag")]
+    pub tag: Lit<{ lit::PAIRING_REFUSED }>,
+    pub why: ErrorCodePairingRefusedWhy,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
 
 open_literals! {
     /// Part of `ErrorCode`, as the wire has it. A newer workspace may send others: `Unknown` holds one.
@@ -1880,16 +1891,6 @@ tagged_union! {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct GoalControlClear {
     pub action: Lit<{ lit::CLEAR }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `GoalControl`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct GoalControlEdit {
-    pub action: Lit<{ lit::EDIT }>,
-    pub objective: String,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,

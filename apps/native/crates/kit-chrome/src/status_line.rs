@@ -874,7 +874,7 @@ mod tests {
     use gpui_kit::Modifiers;
 
     use super::*;
-    use crate::offline::harness;
+    use crate::harness;
 
     fn run(id: &str, name: &str, phase: RunPhase) -> StatusItem {
         StatusItem::Run {

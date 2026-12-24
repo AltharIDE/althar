@@ -787,7 +787,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     that says it copied, could still be reached and pressed. What is live in what can be pressed is read alone.
     What had the focus in the dialog gone, the focus is said to be on the dialog, not on the window.
 183. **What has the focus in a window nothing was pressed in shows it** (`gpui`). What takes the focus by itself as a window
-    opens, as the button a question starts on, matches `:focus-visible` in a page until a pointer is pressed in it.
+    opens, as the button a question starts on, matches `:focus-visible` in a page until a pointer is pressed in it. A press puts
+    that away only as it gives something the focus itself, as Chromium's does: one whose default is prevented, or on what has
+    the focus already, keeps it, so a list opened by a press after typing gives the focus back to a button that shows it.
 184. **A frame draws what it changed of the last** (`gpui`, `gpui_renderer_wgpu`), where the processor draws: with a
     graphics card it is drawn whole as ever. The window is cut into squares of 64 device px (`gpui::Squares`), all that is
     drawn in one is folded into a number in the order it is drawn, and those whose number is another are drawn again over
@@ -797,7 +799,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     the scene, another size or almost all of the window changing draws all; a group that fades as one is drawn again whole;
     a picture the atlas has put where another was is known by its upload. Frames are presented
     from a thread of their own there, and what one took is freed before the next is submitted, as Mesa's software driver has
-    both wait for the drawing. A window hidden or suspended lets go of the frame kept. `GPUI_KEEP_FRAME` says `1` or `0` over the
+    both wait for the drawing. They go
+    without waiting for the screen's beat, at once where the window can, which takes a picture less than `Mailbox`; a
+    device made after one is lost has the way the window asked for, not the lost one's. `GPUI_KEEP_FRAME` says `1` or `0` over the
     adapter, and `GPUI_CHECK_KEPT_FRAME=<file>` has the headless renderer draw every frame both ways and write whether
     they are the same, to the pixel: `GPUI_CHECK_KEPT_FRAME=out.log althar-gallery capture …` does that over the stories.
 185. **An old software Vulkan comes after OpenGL** (`gpui_renderer_wgpu`). Mesa's Vulkan on the processor before 25, as

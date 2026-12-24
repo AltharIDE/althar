@@ -174,10 +174,6 @@ test('goes dark and light as the computer does', async () => {
 })
 
 test('says what stopped a message on a full disk, keeps its words, and takes them once there is', async () => {
-  test.skip(
-    process.platform === 'win32',
-    'a fault of the runtime’s, in both apps: git still finds room there, the store has none, and the conversation is “Thinking” for good (docs/plans/native/shell.md)',
-  )
   const disk = smallDisk(900)
   try {
     const home = join(disk.at, 'home')

@@ -11530,6 +11530,25 @@ pub struct DataNotMovedText {
     pub show: &'static str,
     pub stopped_by: &'static str,
     pub report: &'static str,
+    /// A newer Althar moved the data on, and this one can’t read it: which one opened it last, where that is known.
+    pub older: KitScreensDataNotMovedOlder,
+}
+
+/// `kit.screens.dataNotMoved.older`
+#[derive(Clone, Copy)]
+pub struct KitScreensDataNotMovedOlder {
+    pub title: &'static str,
+    pub(crate) said: fn(Option<&str>) -> String,
+    pub(crate) get: fn(Option<&str>) -> String,
+}
+impl KitScreensDataNotMovedOlder {
+    pub fn said(&self, version: Option<&str>) -> String {
+        crate::js::Whole::whole((self.said)(version))
+    }
+
+    pub fn get(&self, version: Option<&str>) -> String {
+        crate::js::Whole::whole((self.get)(version))
+    }
 }
 
 /// Home: the window you come back to.
