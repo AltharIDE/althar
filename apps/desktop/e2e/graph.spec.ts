@@ -7,7 +7,7 @@ import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { expect, launch } from './driver/driver'
-import { connectGitHub, openFirstProject, say, shown, toConversation } from './driver/flows'
+import { askAboutMore, connectGitHub, openFirstProject, say, shown, startTask, toConversation } from './driver/flows'
 
 /*
  * A task's Graph face (ADR-054), in a real window with the fake agents and
@@ -84,6 +84,7 @@ test('a task’s steps as a graph: a lane for each agent, a card’s report, and
     await graph.getByRole('button', { name: /Review 2/ }).click()
     const report = page.getByRole('dialog', { name: 'Review 2' })
     await expect(report).toBeVisible()
+    await expect(report.getByText('The change holds.')).toBeVisible()
     await expect(report.getByRole('button', { name: 'Show in the conversation' })).toBeVisible()
     await page.screenshot({ path: 'test-results/graph-report.png', animations: 'disabled' })
     // Its way to the conversation: the review's line there, in view, focused and opened.
@@ -111,6 +112,36 @@ test('a task’s steps as a graph: a lane for each agent, a card’s report, and
     await expect(shown(page, 'Ready to accept', { exact: true })).toBeVisible()
     await page.mouse.move(1400, 880)
     await graph.screenshot({ path: 'test-results/graph-shipped.png', animations: 'disabled' })
+  } finally {
+    await app.close()
+  }
+})
+
+test('a step that waits on a permission is answered from the graph by its keys', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home)
+  const page = app.window
+  try {
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repository(home))
+    await askAboutMore(page)
+    await startTask(page, 'Deploy the checkout', '[lead:permission] [lead:finish]')
+    await page.getByRole('button', { name: /^Answer/ }).click()
+    await expect(page.getByRole('radiogroup', { name: 'Face' })).toBeVisible()
+    await page.getByRole('radiogroup', { name: 'Face' }).getByRole('radio', { name: /Graph/ }).click()
+    const graph = page.getByRole('region', { name: 'The task’s steps' })
+    await graph.getByRole('button', { name: /Implement/ }).click()
+    const step = page.getByRole('dialog', { name: /Implement/ })
+    await expect(step.getByText('make deploy').first()).toBeVisible()
+    await page.still()
+    await page.screenshot({ path: 'test-results/graph-permission.png', animations: 'disabled' })
+    await page.keyboard.press('3')
+    await expect(step.getByRole('radio', { name: /No, and never allow/ })).toBeChecked()
+    await page.keyboard.press('1')
+    await expect(step.getByRole('radio', { name: /Yes, this once/ })).toBeChecked()
+    await page.keyboard.press('Enter')
+    await expect(step.getByRole('button', { name: /^Allow/ })).toHaveCount(0)
+    await expect(graph.getByRole('button', { name: /Implement/ })).not.toContainText('asks you')
   } finally {
     await app.close()
   }
