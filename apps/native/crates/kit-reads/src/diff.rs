@@ -1133,6 +1133,7 @@ impl RenderOnce for Diff {
                 .when(cut, |root| root.style("overflow", "clip"))
                 .children(drawing.rows(&rows, &mut under, window, cx));
         }
+        root = root.when(cut, |root| root.style("overflow", "visible"));
         let ruled = matches!(rows.first(), Some(Row::Gap { .. }))
             || matches!(rows.first(), Some(Row::Line { at }) if drawing.lines[*at].kind() == DiffLineKind::Hunk);
         let (opens, ends) = (rows.first().cloned(), rows.last().cloned());
