@@ -1,8 +1,21 @@
 //! Where each display stands among the others, from the primary's top left, as Electron's `screen.getAllDisplays` says it.
 //! GPUI's Mac displays all say they start at nothing, as it places a window from its display's own corner.
 
+use std::rc::Rc;
+
 use althar_shell::edge::Rect;
-use gpui_kit::{App, DisplayId};
+use gpui_kit::{App, DisplayId, PlatformDisplay, point, px};
+
+/// The primary display. Wayland has none: there it is the one the others are placed from, else the first, as Chromium's is.
+pub fn primary(cx: &App) -> Option<Rc<dyn PlatformDisplay>> {
+    cx.primary_display().or_else(|| {
+        let displays = cx.displays();
+        let first = displays
+            .iter()
+            .position(|one| one.bounds().origin == point(px(0.), px(0.)));
+        displays.into_iter().nth(first.unwrap_or(0))
+    })
+}
 
 /// Each display, and where it stands.
 pub fn places(cx: &App) -> Vec<(DisplayId, Rect)> {

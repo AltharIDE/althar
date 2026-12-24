@@ -48,7 +48,7 @@ use althar_kit_thread::thread::ThreadMeasure;
 use althar_kit_thread::thread_skeleton::ThreadSkeleton;
 use althar_kit_thread::undo_turn::{ErrorKind, UndoTurnDialog};
 use althar_kit_thread::virtual_blocks::{
-    Block as KitBlock, Blocks, DrawnOf, Ending, VirtualBlocks,
+    Block as KitBlock, Blocks, DrawnOf, Ending, SaysItself, VirtualBlocks,
 };
 use althar_store::screens::{Board, Thread};
 use althar_store::wire::CollectionKey;
@@ -81,7 +81,9 @@ use super::outputs::has_outputs;
 use super::outputs_view::{PutOn, Shown, outputs};
 use super::parts_view::{Act, PartsActions, task_parts};
 use super::review_outcomes::ReviewOutcomes;
-use super::rounds_view::{Revealed, Reviewing, Rounds, Started, items_in, reviewing_line};
+use super::rounds_view::{
+    DrawnBlock, Revealed, Reviewing, Rounds, Started, items_in, reviewing_line,
+};
 use super::small_change::{self, Findings};
 use super::small_change_view::{self, planned};
 use super::standing::{
@@ -225,17 +227,21 @@ impl MadeOf {
 /// What a row of its thread is drawn from.
 struct Row {
     of: Rc<RowsOf<ThreadSnapshot, Vec<ThreadItem>>>,
-    rounds: Rc<Rounds>,
-    at: usize,
+    /// Its own block, and no other of the thread's: a row keeps what it was measured from for as long as the thread is open.
+    block: DrawnBlock,
     /// The review last shown, opened in the thread, and how often one was.
     revealed: Option<(String, usize)>,
 }
 
 impl PartialEq for Row {
     fn eq(&self, other: &Row) -> bool {
-        self.of == other.of
-            && self.revealed == other.revealed
-            && self.rounds.draws_as(self.at, &other.rounds, other.at)
+        self.of == other.of && self.says_the_same(other)
+    }
+}
+
+impl SaysItself for Row {
+    fn says_the_same(&self, other: &Row) -> bool {
+        self.block == other.block && self.revealed == other.revealed
     }
 }
 
@@ -981,6 +987,12 @@ impl TaskScreen {
         screen.within = true;
         (screen.composer).update(cx, |composer, _| composer.within = true);
         screen
+    }
+
+    /// The person's own chat on no project (`TaskAside`'s `own`): its composer offers nothing of a board.
+    pub fn own(self, cx: &mut Context<TaskScreen>) -> TaskScreen {
+        (self.composer).update(cx, |composer, _| composer.own = true);
+        self
     }
 
     /// The workspace it is on, by name, where that is another computer's.
@@ -1986,14 +1998,14 @@ impl TaskScreen {
                     let block = rows_drawn.blocks.get(at).map(Rc::as_ref);
                     matches!(block, Some(RoundBlock::Block(Block::You(_))))
                 };
-                ((1..=count).contains(&at) && !moves(at - 1)).then(|| {
-                    DrawnOf::new(Row {
-                        of: rows.clone(),
-                        rounds: rows_drawn.clone(),
-                        at: at - 1,
-                        revealed: revealed.clone(),
-                    })
-                })
+                if !(1..=count).contains(&at) || moves(at - 1) {
+                    return None;
+                }
+                Some(DrawnOf::around(Row {
+                    of: rows.clone(),
+                    block: rows_drawn.block(at - 1)?,
+                    revealed: revealed.clone(),
+                }))
             })
             .ending(ending)
             .roomed(roomed)

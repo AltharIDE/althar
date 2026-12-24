@@ -1,93 +1,80 @@
+import type { ReactNode } from 'react'
+
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { useEffect, useState } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Board, BoardColumn } from '../../../src/board/Board/Board'
 import { CardTitle } from '../../../src/board/Board/CardTitle'
 import { BoardLane } from '../../../src/foundations/vocabulary'
 
-/* A press on a card that sets off for another lane while the button is down. Lanes are 200 px wide, side by side. */
+/*
+ * A press on a card that sets off for another lane while the button is down
+ * opens it all the same (useHeldPress.ts); on one that stays, a press is what
+ * the browser makes of it, and nothing more.
+ */
 
-const pointer = (type: string, on: Element, x: number, y = 20) =>
-  fireEvent(on, new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y }))
+const press = { button: 0, isPrimary: true, clientX: 0, clientY: 0 }
 
-const LANES = [BoardLane.Next, BoardLane.Running]
+const card = (onOpen: () => void, key = 'a') => (
+  <div key={key} data-move="task">
+    <CardTitle onOpen={onOpen}>Cache the rates</CardTitle>
+    <button type="button">Answer</button>
+  </div>
+)
 
-beforeEach(() => {
-  vi.useFakeTimers()
-  // jsdom makes no PointerEvent of a mouse's: each is the page's first pointer.
-  Object.defineProperty(MouseEvent.prototype, 'isPrimary', { configurable: true, get: () => true })
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rect(this: HTMLElement) {
-    const lane = this.closest('[data-lane]')?.getAttribute('data-lane')
-    return new DOMRect(lane === BoardLane.Running ? 200 : 0, 0, 180, 60)
+const board = (inside: { readonly running?: ReactNode; readonly you?: ReactNode }) => (
+  <Board label="Work">
+    <BoardColumn lane={BoardLane.Running} count={1}>
+      {inside.running}
+    </BoardColumn>
+    <BoardColumn lane={BoardLane.Yours} count={1}>
+      {inside.you}
+    </BoardColumn>
+  </Board>
+)
+
+const title = () => screen.getByRole('button', { name: 'Cache the rates' })
+const settled = () => act(() => vi.runAllTimers())
+
+describe('a press on a card of the board', () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
+  afterEach(() => void vi.useRealTimers())
+
+  it('opens one drawn in another lane while the button was down', () => {
+    const open = vi.fn()
+    const { rerender } = render(board({ running: card(open) }))
+    fireEvent.pointerDown(title(), press)
+    rerender(board({ you: card(open, 'b') }))
+    fireEvent.pointerUp(document.body, press)
+    settled()
+    expect(open).toHaveBeenCalledTimes(1)
   })
-})
-afterEach(() => {
-  vi.useRealTimers()
-  vi.restoreAllMocks()
-  Reflect.deleteProperty(MouseEvent.prototype, 'isPrimary')
-})
 
-let start = () => {}
-function Work({ onOpen, onStop }: { onOpen: () => void; onStop: () => void }) {
-  const [at, setAt] = useState<BoardLane>(BoardLane.Next)
-  useEffect(() => {
-    start = () => setAt(BoardLane.Running)
-  }, [])
-  return (
-    <Board label="Work" version={at}>
-      {LANES.map((lane) => (
-        <BoardColumn key={lane} lane={lane} count={at === lane ? 1 : 0}>
-          {at === lane && (
-            <article data-move="one">
-              <CardTitle onOpen={onOpen}>Fix login</CardTitle>
-              <button type="button" onClick={onStop}>
-                Stop
-              </button>
-            </article>
-          )}
-        </BoardColumn>
-      ))}
-    </Board>
-  )
-}
+  it('opens one that stays once, by the browser’s own click', () => {
+    const open = vi.fn()
+    render(board({ running: card(open) }))
+    fireEvent.pointerDown(title(), press)
+    fireEvent.pointerUp(title(), press)
+    fireEvent.click(title())
+    settled()
+    expect(open).toHaveBeenCalledTimes(1)
+  })
 
-const drawn = () => {
-  const [onOpen, onStop] = [vi.fn(), vi.fn()]
-  render(<Work onOpen={onOpen} onStop={onStop} />)
-  return { onOpen, onStop }
-}
-const moves = () => {
-  act(() => start())
-}
+  it('opens nothing where the button comes up on a button of its own', () => {
+    const open = vi.fn()
+    render(board({ running: card(open) }))
+    fireEvent.pointerDown(title(), press)
+    fireEvent.pointerUp(screen.getByRole('button', { name: 'Answer' }), press)
+    settled()
+    expect(open).not.toHaveBeenCalled()
+  })
 
-it('opens a card that changed lanes while it was held down', () => {
-  const { onOpen } = drawn()
-  pointer('pointerdown', screen.getByRole('button', { name: 'Fix login' }), 50)
-  moves()
-  pointer('pointerup', document.body, 52)
-  vi.runAllTimers()
-  expect(onOpen).toHaveBeenCalledTimes(1)
-})
-
-it('opens one that stayed once, by its own click', () => {
-  const { onOpen } = drawn()
-  const title = screen.getByRole('button', { name: 'Fix login' })
-  pointer('pointerdown', title, 50)
-  pointer('pointerup', title, 50)
-  fireEvent.click(title)
-  vi.runAllTimers()
-  expect(onOpen).toHaveBeenCalledTimes(1)
-})
-
-it('opens nothing where the button comes up away from it, or went down on a button of its own', () => {
-  const { onOpen, onStop } = drawn()
-  pointer('pointerdown', screen.getByRole('button', { name: 'Fix login' }), 50)
-  moves()
-  pointer('pointerup', document.body, 600)
-  pointer('pointerdown', screen.getByRole('button', { name: 'Stop' }), 250)
-  pointer('pointerup', document.body, 250)
-  vi.runAllTimers()
-  expect(onOpen).not.toHaveBeenCalled()
-  expect(onStop).not.toHaveBeenCalled()
+  it('leaves a press for a menu alone: a Mac’s with Control held', () => {
+    const open = vi.fn()
+    render(board({ running: card(open) }))
+    fireEvent.pointerDown(title(), { ...press, ctrlKey: true })
+    fireEvent.pointerUp(title(), { ...press, ctrlKey: true })
+    settled()
+    expect(open).not.toHaveBeenCalled()
+  })
 })

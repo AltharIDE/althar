@@ -274,10 +274,10 @@ export const NothingToOpen: Story = {
 export const OpensAReport: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    const card = await c.findByRole('button', { name: /Review 1/ })
+    const card = await c.findByRole('button', { name: /Review 2/ })
     await userEvent.click(card)
-    const panel = await within(canvasElement.ownerDocument.body).findByRole('dialog', { name: 'Review 1' })
-    await expect(panel).toHaveTextContent('The report of review-1')
+    const panel = await within(canvasElement.ownerDocument.body).findByRole('dialog', { name: 'Review 2' })
+    await expect(panel).toHaveTextContent('The report of review-2')
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(within(canvasElement.ownerDocument.body).queryByRole('dialog')).toBeNull())
     await expect(card).toHaveFocus()
