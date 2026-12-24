@@ -2145,7 +2145,8 @@ impl Render for WindowView {
         loops::drawn_by(window);
         let page = self.page(window, cx);
         match self.launching(cx) {
-            Some(launch) => page.relative().child(launch),
+            // Over the bar too, which stands before the rest of the window.
+            Some(launch) => page.relative().child(InFront::new(launch)),
             None => page,
         }
     }
