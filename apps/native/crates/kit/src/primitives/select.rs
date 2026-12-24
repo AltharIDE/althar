@@ -471,6 +471,7 @@ impl RenderOnce for Select {
             });
 
         let pop = Pop::sample((id.clone(), "pop"), shown, window, cx);
+        let pop = if shown { pop } else { pop.heard() };
         // Gone, focus goes back to the field, as a menu's to its button, unless it was put somewhere since.
         if (shown || !pop.shown)
             && let Some(was) = select_kept.update(cx, |kept, _| kept.giving_back.take())

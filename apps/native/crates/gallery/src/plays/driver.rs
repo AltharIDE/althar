@@ -332,7 +332,7 @@ impl<'a, H: Host> Driver<'a, H> {
                     match tried {
                         Ok(()) => break,
                         Err(Stop::Play(why)) if self.elapsed >= until => return fails(why),
-                        Err(Stop::Play(_)) => self.wait_for_change()?,
+                        Err(Stop::Play(_)) => self.wait_for_change(false)?,
                         Err(capture) => return Err(capture),
                     }
                 }
@@ -423,7 +423,7 @@ impl<'a, H: Host> Driver<'a, H> {
             if why.is_none() || !patient || self.elapsed >= until {
                 return Ok(why);
             }
-            self.wait_for_change()?;
+            self.wait_for_change(false)?;
         }
     }
 
@@ -449,7 +449,7 @@ impl<'a, H: Host> Driver<'a, H> {
             if self.elapsed >= until {
                 return self.query(target, optional)?.map_err(Stop::Play);
             }
-            self.wait_for_change()?;
+            self.wait_for_change(true)?;
         }
     }
 
@@ -527,7 +527,7 @@ impl<'a, H: Host> Driver<'a, H> {
     }
 
     /// The clock moved on by `by`, then a frame.
-    fn frame_after(&mut self, by: Duration) -> Run<usize> {
+    pub(super) fn frame_after(&mut self, by: Duration) -> Run<usize> {
         self.op(Op::Tick(by))?;
         self.frame()
     }
@@ -543,22 +543,24 @@ impl<'a, H: Host> Driver<'a, H> {
         Ok(())
     }
 
+    /// The page's nodes, each by its id, its role and its name: what a change to it comes or goes among.
+    pub(super) fn named(&self) -> Vec<(u64, gpui_kit::Role, Option<String>)> {
+        let nodes = &self.window.published().nodes;
+        let named = nodes.iter().map(|node| {
+            (
+                node.id,
+                node.node.role(),
+                node.node.label().map(str::to_owned),
+            )
+        });
+        named.collect()
+    }
+
     /// Time passing until a check is tried again: 50 ms on, or as soon as what the page shows changes, as Testing
     /// Library watches the page for it (a tip that opens 180 ms after it is pointed at is found then, and what a
     /// menu covered as soon as the menu is gone).
-    fn wait_for_change(&mut self) -> Run<()> {
-        let holds = |driver: &Self| {
-            let nodes = &driver.window.published().nodes;
-            let holds = nodes.iter().map(|node| {
-                (
-                    node.id,
-                    node.node.role(),
-                    node.node.label().map(str::to_owned),
-                )
-            });
-            holds.collect::<Vec<_>>()
-        };
-        let before = holds(self);
+    fn wait_for_change(&mut self, finding: bool) -> Run<()> {
+        let before = self.named();
         let mut left = INTERVAL;
         while !left.is_zero() {
             let mut step = left.min(self.next_frame());
@@ -575,8 +577,13 @@ impl<'a, H: Host> Driver<'a, H> {
                     return Ok(());
                 }
             }
+            althar_kit::motion::take_shut();
             self.frame()?;
-            if holds(self) != before {
+            if finding && althar_kit::motion::take_shut() > 0 {
+                // What a select's list covered is there as soon as its exit has ended, in the frame that ends it.
+                althar_kit::motion::hearing_shut(|| self.frame())?;
+            }
+            if self.named() != before {
                 return Ok(());
             }
         }
