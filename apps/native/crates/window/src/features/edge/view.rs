@@ -21,7 +21,6 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, Task, WeakEntity, Window, div,
 };
-use jiff::Timestamp;
 
 use super::model::EdgeModel;
 use crate::data::boards::HomeAsked;
@@ -102,7 +101,7 @@ pub(crate) fn glance_of(model: &EdgeModel) -> HomeGlance {
                     has_summary: glance.summary.is_some(),
                 }
             },
-            now: Timestamp::now(),
+            now: althar_words::clock::now(),
         },
     )
 }

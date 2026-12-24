@@ -5,7 +5,7 @@
 use gpui_kit::{
     App, BorderStyle, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId,
     LayoutId, Pixels, Position, SharedString, Style, TextAlign, Window, baseline_in_line, point,
-    px, quad, size, transparent_black,
+    px, quad, rounded_heights, size, transparent_black,
 };
 
 use super::value::ListType;
@@ -131,7 +131,7 @@ impl Element for Marker {
             // a third of the ascent across, its top half the rest of the ascent's two thirds below the ascent's.
             ListType::Disc | ListType::Circle | ListType::Square => {
                 // In device pixels, as Chromium zooms for them, its font's ascent a whole number of them.
-                let ascent = f32::from(ascent.round()) as i32;
+                let ascent = f32::from(rounded_heights(ascent, descent).0) as i32;
                 let device = |length: i32| px(length as f32 / scale);
                 let (offset, side) = (ascent * 2 / 3, (ascent * 2 / 3 + 1) / 2);
                 let shape = Bounds::new(

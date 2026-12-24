@@ -598,6 +598,23 @@ impl RenderOnce for Table {
                 .inset_0(),
             );
         }
+        // Measured, its columns share the room there is as it changes: a window made narrower, a pane beside it.
+        if phase == 2 && !fixed {
+            wrap = wrap.element(
+                canvas(
+                    move |bounds, window, cx| {
+                        let room = f32::from(bounds.size.width);
+                        if (measured.read(cx).room - room).abs() > 0.01 {
+                            measured.update(cx, |measured, _| measured.room = room);
+                            window.refresh_before_shown();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+        }
         wrap
     }
 }
@@ -667,6 +684,52 @@ mod tests {
         let first = height();
         assert!(first.is_some());
         assert_eq!(height(), first);
+    }
+
+    /// A table drawn already shares the room there is once that changes, in the frame that shows it.
+    #[test]
+    fn its_columns_share_the_room_as_it_changes() {
+        use std::{cell::Cell as Shown, rc::Rc};
+
+        use gpui_kit::{AnyElement, IntoElement as _, ParentElement as _};
+
+        use crate::harness::{app, open};
+
+        let room = Rc::new(Shown::new(466.));
+        let given = room.clone();
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| -> AnyElement {
+            let table = Table::new(
+                "banks",
+                vec!["Bank".into(), "Rounds".into(), "At".into()],
+                vec![vec![
+                    "Kite".into(),
+                    "half to even".into(),
+                    "each line".into(),
+                ]],
+            );
+            let flat = table.flat(true);
+            div().w(px(given.get())).child(flat).into_any_element()
+        });
+        // Read in the update that draws it: the last draw is what shows.
+        let mut columns = || -> f32 {
+            cx.update(|window, cx| {
+                althar_kit::observe::begin_frame(window);
+                window.refresh();
+                window.draw(cx).clear(cx);
+                (althar_kit::observe::nodes(window).iter().rev())
+                    .filter(|one| one.node.role() == Role::ColumnHeader)
+                    .take(3)
+                    .map(|one| f32::from(one.bounds.size.width))
+                    .sum()
+            })
+        };
+        assert!((columns() - 466.).abs() < 0.1);
+        for width in [306., 520.] {
+            room.set(width);
+            let shared = columns();
+            assert!((shared - width).abs() < 0.1, "{shared} in {width}");
+        }
     }
 
     /// Columns of data keep a cell for each, and a value longer than its column's width in characters says itself

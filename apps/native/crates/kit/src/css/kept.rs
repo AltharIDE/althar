@@ -779,4 +779,52 @@ mod tests {
         assert_eq!(drawn.get(), 0, "what the part is in isn't drawn for it");
         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
     }
+
+    /// Rows under some room, which `over` elements make up, each row a kept part drawn apart.
+    struct Apart {
+        over: usize,
+        drawn: Rc<Cell<usize>>,
+    }
+
+    impl Render for Apart {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Apart>) -> impl IntoElement {
+            let high = format!("{}px", 40 / self.over.max(1));
+            let over = (0..self.over).map(|_| El::new().style("height", high.clone()));
+            let mut rows = El::new().id("rows").style("--signal", "red").children(over);
+            for at in 0..3usize {
+                let drawn = self.drawn.clone();
+                rows = rows.element_apart(kept(("row", at), (), move |_, _| {
+                    drawn.set(drawn.get() + 1);
+                    El::new().style("color", "var(--signal)").text("row")
+                }));
+            }
+            rows
+        }
+    }
+
+    #[test]
+    fn a_part_drawn_apart_stays_as_others_come_and_go_beside_it() {
+        let mut app = app();
+        let (rows, cx) = app.add_window_view(|_, _| Apart {
+            over: 1,
+            drawn: Rc::default(),
+        });
+        let mut over = |over| {
+            rows.update(cx, |rows, cx| {
+                rows.over = over;
+                rows.drawn.set(0);
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            let drawn = rows.read_with(cx, |rows, _| rows.drawn.get());
+            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+            drawn
+        };
+        over(1);
+        // The room is as high, of however many elements it is made: what is under it is drawn from the last frame.
+        for elements in [1, 4, 2, 5, 1] {
+            assert_eq!(over(elements), 0, "{elements} over them");
+        }
+    }
 }

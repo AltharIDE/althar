@@ -40,8 +40,8 @@ or Windows unless said:
 
 ## What a computer goes through while Althar is open
 
-Both apps side by side on Linux, 24 December, each brought about for real but where said. A spec named here runs on macOS and Windows
-too; nothing else of it was tried there.
+Both apps side by side on Linux, 24 December, each brought about for real but where said. `thisComputer.spec` runs on macOS and Windows
+too, with the native app alone. Not tried there: sleep, a second monitor, the graphics device, text size, the clock and the network.
 
 | What happens | How it was tried | What a person sees |
 | --- | --- | --- |
@@ -49,12 +49,14 @@ too; nothing else of it was tried there.
 | A monitor unplugged with the window on it, plugged in at another scale, all of them gone | Sway's outputs, native alone | The window goes to the screen left and is as sharp at each scale |
 | The same on X11 | Two outputs of an Xorg server, under openbox | The same in both: unplugged under it, a window is left with an edge on the screen, by the window manager, and stays there when the monitor is back; a smaller screen leaves it its size; one scale for all monitors, which is X11's. Native opens 13 px higher there, first shown with a title bar and then without: left so |
 | The graphics device lost | A Vulkan layer that loses it when told, native alone | Mended (patch 189): where only software was left the last frame stayed for good. Windows' TDR and a Mac's GPUs: read, not tried |
-| Light or dark | The portal's setting | The same in both, at once |
+| Light or dark | The portal's setting; on macOS and Windows the system's own, native alone, by `thisComputer.spec` | The same in both, at once |
+| A smaller screen, and the larger one again | `thisComputer.spec`, on macOS and Windows, native alone | The window goes on, drawn and answering |
 | Text size and scale | `Xft.dpi` and XSETTINGS on X11 | Mended (patch 190): native kept the size it started with. On Wayland by the screen's scale. By the resource alone, which Electron doesn't hear, native follows too |
 | Language, how dates and numbers are written, the week's first day | Read | The same in both: the language and its dates are read once, at the start. Numbers and the first day never come from the system |
 | Another time zone | `thisComputer.spec` | Mended: times are said anew within 2 s, where they took minutes. Electron's stay as they were until something else draws them |
 | Clock a day ahead, an hour back | libfaketime | The same in both |
-| The disk full | A disk of its own filled: a message sent, Settings opened, a task started, then room again; the task by `thisComputer.spec` too | The same in both: the message goes, Settings says 0.0 GB is left, and a task started with no room says why and keeps its words in the composer |
+| The disk full | A disk of its own filled: a message sent, Settings opened, a task started, then room again; the task by `thisComputer.spec` too | The same in both: the message goes, Settings says 0.0 GB is left, and a task started with no room says what git couldn't write and keeps its words in the composer. Newer gits don't say that the disk is full, so neither does Althar, in both apps: left |
+| The disk nearly full | From 128 to 512 KB left on Linux, and a full one on Windows, where git still finds room | A fault of the runtime's, in both apps on Linux, left: the message goes, the store fails partway through `StartSession` or the turn ("database or disk is full", in runtime.log), and the conversation is "Thinking" from then on, after there is room again too. `thisComputer.spec` skips its full disk on Windows for it |
 | The network gone and back | Links and addresses taken away in a network of the app's own | Mended: native was online by a link with no address, as a container's half or a cable to nothing. "Offline" shows within 2 s, Electron's at once |
 | A connection gone without a word | The heartbeat's unit tests | Another computer's is found dead by its next ping, as Electron's |
 | The proxy set, changed, taken away | `thisComputer.spec`, by a proxy of its own | Pages follow at once in both. The runtime's own calls: mended, as native kept the proxy it started with, so an office's was still asked at home; Electron's go by none. On a Mac and Windows they go by the environment's alone. The app's calls to code hosts follow within 20 s: read |
@@ -77,6 +79,10 @@ release on the person's own folders, updated into the native package by its own 
 - Secrets sealed with the keychain, DPAPI or the keyring, so workspaces elsewhere and accounts stay signed in.
   `scripts/moves/sealing.ts`, on the three systems; and a paired workspace, by `pairing.spec`: paired in Electron, it opens
   in the native app as the same device, on Linux and Windows with their own keyrings, on CI.
+- A task with its pull request, a schedule, a paired phone, a sign-in and a draft, from a folder elsewhere (`ALTHAR_PROFILE`) with a
+  space and letters that aren't Latin in its path; and all of it again in an Electron app with the same migrations, with a task made
+  in the native one. Spec, and by hand from 0.13.0's own source. Electron writes no draft at such a path in a session whose
+  locale isn't UTF-8.
 - Dictation's model, which isn't downloaded again. Spec, with a stand-in for the model.
 
 **Noticed**
@@ -101,7 +107,7 @@ release on the person's own folders, updated into the native package by its own 
 
 **Going back**, tried with the last release, 0.12.1, installed over the native app:
 
-- It opens no window. The native app's runtime moves the store on (from migration 120 to 129 today), and an older release refuses
+- It opens no window; nor does 0.13.0, for one migration alone (0130, which main hasn't). The native app's runtime moves the store on (from migration 120 to 130 today), and an older release refuses
   a store newer than it knows (`DatabaseSchemaTooNew`), saying only that its runtime keeps stopping. The same happens between two
   Electron releases with a migration between them.
 - With the copy Althar keeps from before the move (`backups/althar-0120-….sqlite` in the profile) put in the store's place, it
@@ -827,7 +833,7 @@ the first signed release.
 | typed address: scheme kept, http for local hosts, https elsewhere, words with spaces refused | yes |  | web/src/addresses.rs:159 | rules:reads_a_typed_address…; e2e browser | Linux, in the app |
 | sign-in pages of Claude, GitHub, GitLab, Linear recognised by host + path | yes | same table | web/src/addresses.rs:262 | rules:finds_claudes_githubs…; e2e browser, leadDrivesPage | Linux, in the app |
 | shown address in the bar (no https://, no lone /) | yes |  | web/src/addresses.rs:273 | rules:shows_an_address…; pane.rs unit; e2e browser | Linux, in the app |
-| outsideOf: only web addresses go to the person's browser | yes | wired check is refusal_of / an http(s) prefix rather than outside_of | web/src/addresses.rs:97 (pure fn only in tests); the wired equivalents are web/src/beside.rs:800 and web-view/src/lib.rs:482 | rules:is_any_web_pages_address…, is_never_a_file… | its unit tests: Linux, macOS, Windows |
+| outsideOf: only web addresses go to the person's browser | yes | wired check is refusal_of / an http(s) prefix rather than outside_of | web/src/addresses.rs:97 (pure fn only in tests); the wired equivalents are web/src/beside/bar.rs and web-view/src/lib.rs:482 | rules:is_any_web_pages_address…, is_never_a_file… | its unit tests: Linux, macOS, Windows |
 
 ### browser/guards.ts
 
@@ -877,7 +883,7 @@ the first signed release.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| window's PageState, line kinds, move words | yes | `run` is kept window-side (app/src/page_runs.rs) | web/src/beside.rs:75,94,113 | live:the_person_s_bar… | engine alone: Linux, macOS, Windows |
+| window's PageState, line kinds, move words | yes | `run` is kept window-side (app/src/page_runs.rs) | web/src/beside/standing.rs, bar.rs | live:the_person_s_bar… | engine alone: Linux, macOS, Windows |
 | runKnownOf: untrusted run facts over IPC | not needed | no IPC between window and pages |  |  |  |
 
 ### browser/bridge.ts
@@ -904,7 +910,7 @@ the first signed release.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| page opens beside a conversation, in its owner's profile, sandboxed, with no bridge | yes | CEF helper process; CEF is downloaded once a project is open and the window has rested a minute (never on battery or a metered connection), or at the first need, which says how far it is (app/src/engine_ahead.rs) | web/src/beside.rs:889; app/src/pages.rs:731 | live:an_owner_s_page…, a_page_runs_in_chromiums_sandbox*; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
+| page opens beside a conversation, in its owner's profile, sandboxed, with no bridge | yes | CEF helper process; CEF is downloaded once a project is open and the window has rested a minute (never on battery or a metered connection), or at the first need, which says how far it is (app/src/engine_ahead.rs) | web/src/beside/bar.rs; app/src/pages.rs:731 | live:an_owner_s_page…, a_page_runs_in_chromiums_sandbox*; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | redirect or in-page link refused where the page was, and said | yes |  | web-helper/src/schemes.rs:373 | live guards test; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | sign-in goes to the person's browser at what was asked for: on a REDIRECT, the address the navigation set out for | yes |  | schemes.rs:405; web-view/src/lib.rs:482 | live:a_page_beside… | engine alone on Linux: not run on macOS or Windows since |
 | same, when nothing shows the page (out of sight, other conversation) | yes |  | beside.rs:1047 (line only) | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
@@ -1299,7 +1305,7 @@ the first signed release.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | File/folder measured (50 MB, 2,000 files) and granted; too_large, too_many_files, unreadable | yes |  | shell/places/attachments.rs:32; app/window_host.rs:548 | ut:attachments.rs; wt:composer_adding; files.spec | Linux, in the app |
-| Files copied in the file manager and pasted (linux) | yes | by the kit’s own patch of GPUI, from another session | kit-composer/src/composer/mod.rs:828-862 | files.spec (puts paths on the clipboard itself, so doesn't catch it) | not looked at here |
+| Files copied in the file manager and pasted (linux) | yes | by the kit’s own patch of GPUI, from another session | kit-composer/src/composer/added.rs | files.spec (puts paths on the clipboard itself, so doesn't catch it) | not looked at here |
 | A pasted picture file comes with its bytes, to go as an image (linux) | yes | Read by its path, as a dropped one is | app/window_host.rs | wt:composer_adding, items_images; e2e mustWork "a picture’s file copied…", "a screenshot pasted…" | Linux, in the app |
 
 ### places/savePicture.ts
