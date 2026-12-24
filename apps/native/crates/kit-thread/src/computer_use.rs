@@ -2,8 +2,6 @@
 //! in its lead's words, and what a yes lets it do, until its turn ends; Not now, or Allow for this turn. Once allowed,
 //! a quiet card in a run's language: its dot, what it is doing now, Take over and Stop beside it, and the last picture
 //! it took, which opens full size. Once it ends, the card stays, saying why.
-//!
-//! Not ported: the ask's `aria-describedby` (the scope's words), which `AskCard` has no way to carry.
 
 use std::rc::Rc;
 

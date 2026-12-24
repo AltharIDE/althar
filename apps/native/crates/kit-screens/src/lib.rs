@@ -2,7 +2,7 @@
 //! the web.
 //!
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
-//! says how one is ported and shown to match.
+//! says how it is made from it and shown to match.
 
 pub mod account_door;
 pub mod artifacts;

@@ -298,7 +298,7 @@ pub(crate) fn record_text(
     // Where a scale it is painted at puts it.
     let bounds = window.paint_scale().map_bounds(bounds);
     let clipped = bounds
-        .intersect(&window.content_mask().bounds)
+        .intersect(&window.shown_mask().bounds)
         .intersect(&Bounds::new(Default::default(), window.viewport_size()));
     let text = TextSnapshot {
         path,
@@ -619,7 +619,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
             .compute_style(id, paint.0.as_ref(), window, cx);
         let shown = window.paint_scale().map_bounds(bounds);
         let clipped = shown
-            .intersect(&window.content_mask().bounds)
+            .intersect(&window.shown_mask().bounds)
             .intersect(&Bounds::new(Default::default(), window.viewport_size()));
         let focused = self.focused(window, cx);
         {

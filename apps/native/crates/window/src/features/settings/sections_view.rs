@@ -887,6 +887,9 @@ pub fn about(
     if let Some(version) = host.app_version() {
         head = head.version(version);
     }
+    if let Some(licences) = host.licences() {
+        head = head.on_licences(move |_, _| licences());
+    }
     let mut parts = vec![head.into_any_element()];
     if let Some(storage) = storage {
         let (showing, again) = (storage.clone(), storage.clone());

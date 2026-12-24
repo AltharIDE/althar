@@ -19,6 +19,8 @@ export default defineConfig({
     outDir: join(import.meta.dirname, '../desktop/dist/viewer'),
     emptyOutDir: true,
     target: 'chrome140',
+    // For the licences of what is in it (apps/native/scripts/package/notices.ts); no package carries it.
+    sourcemap: 'hidden',
     chunkSizeWarningLimit: 2_000,
     rollupOptions: {
       output: { charset: 'ascii' },
