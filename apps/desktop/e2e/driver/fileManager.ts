@@ -122,13 +122,15 @@ elif ask['does'] == 'save':
       end run''', ask['folder'])
     print('null')
 elif ask['does'] == 'shown':
-    # A window with no folder of its own, as Recents, has no path to say.
+    # A window with no folder of its own, as Recents, has no path: it says why instead.
     said = script('AppleScript', '''
       set saying to {}
       tell application "Finder"
-        repeat with one in Finder windows
+        repeat with its from 1 to (count of Finder windows)
           try
-            set end of saying to "folder " & POSIX path of (target of one as alias)
+            set end of saying to "folder " & POSIX path of ((target of Finder window its) as alias)
+          on error why
+            set end of saying to "folder " & (name of Finder window its) & ": " & why
           end try
         end repeat
         repeat with one in (selection as alias list)

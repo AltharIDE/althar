@@ -784,6 +784,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     out. A conversation's wide picture begins at the middle of its column and is moved back by half of itself, so the
     conversation scrolled sideways and kept the room of a scrollbar at its foot, where its last line was cut. A style says
     how far its transform moves it at rest (`Style::moved`), and what holds it scrolls by that.
+191. **Work asked for as Windows ends the process is let be** (`gpui_platform_windows`). A value a thread keeps for itself is
+    dropped as the process ends, and may ask for work or a timer as it goes. The thread pool raises an exception at that
+    (0xC000000D), by which an app that quit as it was asked to had crashed: Windows reported it, and Althar's next launch
+    said so.
 
 ### What the patches don't do yet
 
