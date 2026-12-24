@@ -1,29 +1,42 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 20:01:33 +0000
+Date: Thu, 24 Dec 2026 08:33:20 +0000
 Subject: [PATCH] On macOS a mark for the direction takes no room
 
 CoreText gives a mark its font lacks (U+200F, U+200E, U+061C) the room of a space, so a paragraph of Hebrew or Arabic that begins
 with one stood 3.6 px in from its edge. What a mark is given is taken back from all that follows it, and it takes no letter
-spacing, as in a browser.
+spacing, as in a browser. The spaces that end a line read from its right hang before 0, though the line's width counts them, so
+its right end was a space too far: the line starts at 0 with them.
 ---
- gpui_platform_apple/src/text_system.rs | 80 ++++++++++++++++++++++++--
- 1 file changed, 74 insertions(+), 6 deletions(-)
+ gpui_platform_apple/src/text_system.rs | 112 +++++++++++++++++++++++--
+ 1 file changed, 106 insertions(+), 6 deletions(-)
 
 diff --git a/gpui_platform_apple/src/text_system.rs b/gpui_platform_apple/src/text_system.rs
-index e172586..3958599 100644
+index e172586..64a7a7e 100644
 --- a/gpui_platform_apple/src/text_system.rs
 +++ b/gpui_platform_apple/src/text_system.rs
-@@ -762,6 +762,8 @@ impl AppleTextSystemState {
+@@ -762,6 +762,20 @@ impl AppleTextSystemState {
          };
          let mut spacing_offset = 0.0f32;
          let mut previous_cluster: Option<(usize, f32)> = None;
 +        // The room given to marks nobody sees, taken back from what follows them.
 +        let mut unseen = 0.0f32;
++        // The spaces that end a line read from its right hang at its left, before 0, though its width counts them: the
++        // line starts where they do.
++        let hung = glyph_runs.iter().next().map_or(0.0, |run| {
++            let space = (run.string_indices().first())
++                .and_then(|&ix| text.encode_utf16().nth(usize::try_from(ix).ok()?))
++                .and_then(|unit| char::from_u32(unit.into()))
++                .is_some_and(char::is_whitespace);
++            match run.positions().first() {
++                Some(first) if space && first.x < 0.0 => -first.x as f32,
++                _ => 0.0,
++            }
++        });
          for run in glyph_runs.into_iter() {
              let attributes = run.attributes().unwrap();
              let font = unsafe {
-@@ -784,10 +786,21 @@ impl AppleTextSystemState {
+@@ -784,10 +798,21 @@ impl AppleTextSystemState {
                      &mut runs.last_mut().unwrap().glyphs
                  }
              };
@@ -47,7 +60,7 @@ index e172586..3958599 100644
                  .zip(run.string_indices().iter())
              {
                  let glyph_utf16_ix = usize::try_from(glyph_utf16_ix).unwrap();
-@@ -796,6 +809,10 @@ impl AppleTextSystemState {
+@@ -796,6 +821,10 @@ impl AppleTextSystemState {
                      ix_converter = StringIndexConverter::new(text);
                  }
                  ix_converter.advance_to_utf16_ix(glyph_utf16_ix);
@@ -58,7 +71,7 @@ index e172586..3958599 100644
                  if has_spacing {
                      match previous_cluster {
                          Some((ix, _)) if ix == glyph_utf16_ix => {}
-@@ -803,17 +820,28 @@ impl AppleTextSystemState {
+@@ -803,17 +832,28 @@ impl AppleTextSystemState {
                              if let Some((_, spacing)) = previous_cluster {
                                  spacing_offset += spacing;
                              }
@@ -77,7 +90,7 @@ index e172586..3958599 100644
 -                    position: point(position.x as f32 + spacing_offset, position.y as f32)
 -                        .map(px),
 +                    position: point(
-+                        position.x as f32 + spacing_offset - unseen,
++                        position.x as f32 + hung + spacing_offset - unseen,
 +                        position.y as f32,
 +                    )
 +                    .map(px),
@@ -90,7 +103,7 @@ index e172586..3958599 100644
              }
          }
          let typographic_bounds = line.get_typographic_bounds();
-@@ -821,7 +849,7 @@ impl AppleTextSystemState {
+@@ -821,7 +861,7 @@ impl AppleTextSystemState {
          LineLayout {
              runs,
              font_size,
@@ -99,7 +112,7 @@ index e172586..3958599 100644
              ascent: max_ascent.into(),
              descent: max_descent.into(),
              len: text.len(),
-@@ -830,6 +858,15 @@ impl AppleTextSystemState {
+@@ -830,6 +870,15 @@ impl AppleTextSystemState {
      }
  }
  
@@ -115,7 +128,7 @@ index e172586..3958599 100644
  #[derive(Debug, Clone)]
  struct StringIndexConverter<'a> {
      text: &'a str,
-@@ -1353,6 +1390,47 @@ mod tests {
+@@ -1353,6 +1402,57 @@ mod tests {
          assert_eq!(layout.runs[0].glyphs[1].id, GlyphId(69u32)); // b
      }
  
@@ -136,24 +149,34 @@ index e172586..3958599 100644
 +                let len = text.len();
 +                fonts.layout_line(text, px(16.), &[FontRun { font_id, len }])
 +            };
-+            let bare = f32::from(laid("one two").width);
-+            for marked in [
-+                "\u{200f}one two",
-+                "one\u{200e} two",
-+                "one two\u{200f}",
-+                "\u{61c}one two",
-+                "\u{202a}one two\u{202c}",
-+                "\u{200e}\u{202d}one two\u{202c}",
-+                "\u{2066}one two\u{2069}",
-+                "\u{202e}one two\u{202c}",
-+                "\u{200f}\u{202e}one two\u{202c}",
-+                "\u{200f}\u{202e}one two",
++            for (bare, marked) in [
++                ("one two", "\u{200f}one two"),
++                ("one two", "one\u{200e} two"),
++                ("one two", "one two\u{200f}"),
++                ("one two", "\u{61c}one two"),
++                ("one two", "\u{202a}one two\u{202c}"),
++                ("one two", "\u{200e}\u{202d}one two\u{202c}"),
++                ("one two", "\u{2066}one two\u{2069}"),
++                ("one two", "\u{202e}one two\u{202c}"),
++                ("one two", "\u{200f}\u{202e}one two\u{202c}"),
++                ("one two", "\u{200f}\u{202e}one two"),
++                // The spaces a line ends in are at its left where it reads from the right.
++                ("one two ", "\u{200f}\u{202e}one two "),
++                ("one two ", "\u{200f}\u{202e}one two\u{202c} "),
++                ("one two ", "\u{200f}\u{202e}one two \u{202c}"),
 +            ] {
++                let bare = f32::from(laid(bare).width);
 +                let layout = laid(marked);
 +                let marked_width = f32::from(layout.width);
 +                assert!(
 +                    (marked_width - bare).abs() < 0.01,
 +                    "{marked:?}: {marked_width}, not {bare}, as {:?}",
++                    layout.runs
++                );
++                let starts = f32::from(layout.runs[0].glyphs[0].position.x);
++                assert!(
++                    starts.abs() < 0.01,
++                    "{marked:?} starts at {starts}, as {:?}",
 +                    layout.runs
 +                );
 +            }

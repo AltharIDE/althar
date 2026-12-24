@@ -376,12 +376,17 @@ pub fn review(id: &ElementId, instant: bool, window: &mut Window, cx: &mut App) 
         cx,
     );
     let (read, fixed, aside, sealed) = (passed >= 1, passed >= 2, passed >= 3, passed >= 4);
-    // Shown from a frame after the scene arrives, though it arrives finished: the web's effect sets it once mounted,
-    // so the line rises in there too.
+    // A scene that arrives finished has the line rise in all the same, from its first frame: the web's effect shows it once
+    // mounted, ahead of the first paint. A transition here would start a frame later, from the first drawn.
     let now = motion::now(cx);
-    let arrived = window.use_keyed_state(sub(id, "arrived"), cx, |_, _| now);
-    let sealed = sealed && *arrived.read(cx) < now;
-    if *arrived.read(cx) == now {
+    let arrived = *window
+        .use_keyed_state(sub(id, "arrived"), cx, |_, _| now)
+        .read(cx);
+    let rise = (instant && !motion::reduced_motion(cx))
+        .then(|| now.saturating_duration_since(arrived))
+        .filter(|elapsed| !motion::ENTER.done(*elapsed))
+        .map(|elapsed| motion::ENTER.progress(elapsed));
+    if rise.is_some() {
         window.request_animation_frame();
     }
     let review = Review::new(
@@ -412,6 +417,14 @@ pub fn review(id: &ElementId, instant: bool, window: &mut Window, cx: &mut App) 
             .on(div().id(sub(id, "sealed-line")))
             .finish(|line| line.part("sealed").into_any_element())
             .when(sealed, |line| line.attr("data-shown", "true"))
+            .when_some(rise, |line, progress| {
+                line.style("transition", "none")
+                    .style("opacity", progress.to_string())
+                    .style(
+                        "transform",
+                        format!("translateY({}px)", 8. * (1. - progress)),
+                    )
+            })
             .when(!sealed, |line| line.attr("aria-hidden", "true"))
             .element(PullChip::new(PullChipProps {
                 host: Some(CodeHost {

@@ -15,6 +15,7 @@ scenario's interaction where it has one.
 | `native.ts` | The native app, launched by its command and driven through its driver (`crates/app/src/hooks.rs`) |
 | `memory.ts` | What a process holds, as each platform counts it, and on Linux each page counted once |
 | `result.ts` | A run's result, its table, and the two apps held to the budget |
+| `launch.ts`, `opening.ts` | How long each app takes to open, and to take a press |
 
 ## Running it
 
@@ -137,6 +138,28 @@ views are never drawn for it, and it shows 30 frames a second at most, 9 where t
 limit of its own like it, as its light drifts for as long as its window is the active one, and an idea
 turns there every 24 s, at the display's own rate: 36 a second. A window put away shows none. The processor's time takes in the drawing itself on a runner with no graphics card, so its limit with
 work running is wide there. Written to `out/budget/frames.json`.
+
+## Launch
+
+`bun run budget:launch` (`launch.ts`, `opening.ts`) times both apps from their program's start, on ten-tasks' profile: until
+the window shows, until its first screen is read, and until a press on it does something. The launch's veil is over the first
+screen in both, so the press is what a person waits for: it is made again and again until what it opens shows, with neither
+driver waiting for its part to be pressable. On Home, whose press goes to its project, and on a project with Home closed,
+whose press goes to its settings; cold, with neither V8's compiled code nor Mesa's shaders, and warm. It is held to nothing,
+as a runner's times move too much; where native's median is the slower, its line says so.
+
+On 24 December, on Linux with 4 cores and no graphics card, in ms, the medians of 7 warm launches and 3 cold:
+
+| | Electron, cold | Native, cold | Electron, warm | Native, warm |
+|---|---|---|---|---|
+| The window | 515 | 136 | 433 | 127 |
+| Home read | 2,484 | 1,550 | 2,171 | 1,288 |
+| Home takes a press | 2,749 | 1,841 | 2,430 | 1,669 |
+| A project read | 2,487 | 1,781 | 2,045 | 1,592 |
+| A project takes a press | 2,514 | 2,033 | 2,102 | 1,806 |
+
+Native was built as `release` there, not as it ships, and Electron starts through Playwright, whose loader and inspector are
+in its times. The agents are the specs' fakes, which say at once who is signed in.
 
 ## Reading a result
 
