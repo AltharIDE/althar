@@ -64,14 +64,6 @@
     "by": "native-window-rooms"
   },
   {
-    "case": "thread-gallery--grouped/*@*",
-    "component": "Gallery",
-    "rules": ["motion"],
-    "saying": ["at 0 ms, img *: dy 24 → 0 *"],
-    "reason": "In the web's first frame the pictures stand 24 px lower than they settle, at an opacity of 0; from the next they stand where native has them from the first. Nothing of it shows",
-    "by": "native-window-rooms"
-  },
-  {
     "case": "thread-gallery--recording/*@*",
     "component": "Gallery",
     "rules": ["motion"],
