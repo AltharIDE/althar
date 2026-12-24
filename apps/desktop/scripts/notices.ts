@@ -238,7 +238,8 @@ const OWN: ReadonlyArray<{
 ]
 
 const personOf = (author: unknown): string | undefined => {
-  if (typeof author === 'string') return author.replaceAll(/\s*[<(].*?[>)]/g, '') || undefined
+  // `Their name <their address> (their page)`: what stands before either.
+  if (typeof author === 'string') return author.split(/[<(]/, 1)[0]!.trim() || undefined
   return typeof author === 'object' && author !== null && 'name' in author ? String(author.name) : undefined
 }
 
