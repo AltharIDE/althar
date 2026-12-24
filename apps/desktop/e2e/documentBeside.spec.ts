@@ -92,3 +92,47 @@ test('draws a document beside the thread with its pictures, links and changes, a
     await app.close()
   }
 })
+
+/** A grey bitmap `width` by `height`, which takes three bytes a pixel, whatever is in it. */
+const bitmap = (width: number, height: number) => {
+  const row = Math.ceil((width * 3) / 4) * 4
+  const bytes = Buffer.alloc(54 + row * height, 0x80)
+  bytes.fill(0, 0, 54)
+  bytes.write('BM')
+  bytes.writeUInt32LE(bytes.length, 2)
+  bytes.writeUInt32LE(54, 10)
+  bytes.writeUInt32LE(40, 14)
+  bytes.writeInt32LE(width, 18)
+  bytes.writeInt32LE(height, 22)
+  bytes.writeUInt16LE(1, 26)
+  bytes.writeUInt16LE(24, 28)
+  return bytes
+}
+
+test('draws a picture of 68 MB beside the thread, as any other', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const projects = join(home, 'Projects')
+  mkdirSync(projects)
+  const app = await launch(home)
+  const page = app.window
+  try {
+    await openFirstProject(app, repository(projects))
+    await page.setSize(1440, 900)
+    await startTask(page, 'Draw the wall')
+    await expect(page.getByText('Ready', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /Open task/ }).click()
+    await toConversation(page)
+    const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
+    const { path } = store.prepare('SELECT path FROM folders LIMIT 1').get() as { path: string }
+    store.close()
+    writeFileSync(join(path, 'wall.bmp'), bitmap(5120, 4430))
+    await say(page, 'Is `wall.bmp` the one you drew?')
+    await page.getByRole('button', { name: 'Open wall.bmp' }).last().click()
+    const panel = page.getByRole('complementary', { name: 'wall.bmp' })
+    await expect(panel.getByRole('img', { name: 'wall.bmp' })).toBeVisible()
+    await page.still()
+    await page.screenshot({ path: 'test-results/large-picture.png' })
+  } finally {
+    await app.close()
+  }
+})

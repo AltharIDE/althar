@@ -258,6 +258,8 @@ impl MainAppSavePicture {
     }
 }
 
+/// Downloading a canvas, or one board of it.
+///
 /// `main.app.canvases`
 #[derive(Clone, Copy)]
 pub struct MainAppCanvases {

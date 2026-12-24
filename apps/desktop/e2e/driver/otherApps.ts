@@ -3,6 +3,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import type { App, Loc } from './app'
 import { ELECTRON } from './electron'
 import { NATIVE } from './native'
+import { onWayland } from './sway'
 
 /*
  * What a person brings from another app without its clipboard: words dragged in, and on Linux the words selected there, which the
@@ -37,9 +38,10 @@ export const pressMiddle = async (app: App, field: Loc): Promise<void> => {
   await ask(`hand up ${x} ${y} middle`)
 }
 
-/** The words selected in whichever app selected last, as Linux keeps them, asked of the system by `xclip`. */
+/** The words selected in whichever app selected last, as Linux keeps them, asked of the system by `xclip` or `wl-paste`. */
 export const selectedWords = (): string => {
-  const read = spawnSync('xclip', ['-o', '-selection', 'primary'], { encoding: 'utf8' })
+  const [reads, ...given] = onWayland() ? ['wl-paste', '--primary', '--no-newline'] : ['xclip', '-o', '-selection', 'primary']
+  const read = spawnSync(reads!, given, { encoding: 'utf8' })
   if (read.error !== undefined) throw read.error
   return read.status === 0 ? read.stdout : ''
 }
@@ -47,7 +49,8 @@ export const selectedWords = (): string => {
 /** Another app selects `words`; it holds them until the next one does. */
 export const selectElsewhere = (words: string): Promise<void> =>
   new Promise((done, fail) => {
-    const holds = spawn('xclip', ['-i', '-selection', 'primary'], { stdio: ['pipe', 'ignore', 'ignore'] })
+    const [keeps, ...given] = onWayland() ? ['wl-copy', '--primary'] : ['xclip', '-i', '-selection', 'primary']
+    const holds = spawn(keeps!, given, { stdio: ['pipe', 'ignore', 'ignore'] })
     holds.once('error', fail)
     // It goes on in the background once it holds them.
     holds.once('exit', (code) => (code === 0 ? done() : fail(new Error(`xclip ended with ${code}`))))

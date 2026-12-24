@@ -739,6 +739,14 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     `gpui_platform_macos`). Explorer makes a file of a dragged link only where the drag offers one, named and with its
     contents, as Chromium's do: let go on the desktop or in a folder, one of ours made nothing. An address with a line's end
     in it is offered none. Finder kept one by its address, and names it now by the words it was shown with.
+171. **A press by assistive technology is the one its part takes** (`gpui`). A screen reader's press on a part that takes
+    the focus was Enter whatever it was, since patch 109. A radio, a checkbox and a switch take Space and no Enter, so
+    nothing happened, and a field sent what it held. The first three are pressed by Space, and a field is given the focus
+    alone, as Chromium does.
+173. **A picture copied on Wayland is offered as one** (`gpui_platform_linux`). Whatever was copied was offered to other
+    programs as words alone, so a picture, which has none, pasted as nothing.
+174. **A screen on Wayland is as large as it is under a fractional scale** (`gpui_platform_linux`). A display's bounds were
+    its pixels over its whole-number scale, which 1.25 is rounded up from: they are asked of the compositor (xdg-output).
 
 ### What the patches don't do yet
 

@@ -86,6 +86,10 @@ wrap_app! {
                 features.push(',');
             }
             features.push_str("SpareRendererForSitePerProcess");
+            // On Wayland Chromium takes a page's scale from the surface it is on, and a page drawn windowless has none: it
+            // would be drawn at 1 and stretched. Without these it takes the one it is given.
+            #[cfg(target_os = "linux")]
+            features.push_str(",WaylandFractionalScaleV1,WaylandPerSurfaceScale");
             command_line.append_switch_with_value(Some(&list), Some(&CefString::from(features.as_str())));
             // Chromium's own camera and microphone, there on any machine, for a spec that asks a page for one.
             if std::env::var_os("ALTHAR_WEB_FAKE_MEDIA").is_some() {

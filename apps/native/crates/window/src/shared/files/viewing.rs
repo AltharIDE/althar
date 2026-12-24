@@ -28,8 +28,8 @@ use crate::features::browser::host::{self, FileAt, FilePieces};
 /// How much of a file is read at a time (the contract's `FILE_PIECE`).
 const PIECE: i64 = 2 * 1024 * 1024;
 
-/// The largest picture drawn here: it is held whole for it.
-const PICTURE_BYTES: i64 = 64 * 1024 * 1024;
+/// The largest picture drawn here. Electron's page has no such limit; here one is held whole, and its decoder takes no more.
+const PICTURE_BYTES: i64 = 512 * 1024 * 1024;
 
 /// A file and, for one a change was made to, the file before it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -158,6 +158,7 @@ pub async fn read_whole(
         }
         version = Some(piece.version);
         let total = piece.bytes;
+        bytes.reserve_exact((total.max(0) as usize).saturating_sub(bytes.len()));
         let part = decoded(piece.body_base64, cx)
             .await
             .map_err(|_| said.stopped)?;
