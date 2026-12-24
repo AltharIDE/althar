@@ -366,6 +366,8 @@ A case passes when:
    line's widths a little apart, and its way there is compared from it); the
    same colours; and where the web passes the value a thing settles at (a
    spring's half-percent overshoot), native passes it too, on the same side.
+   Where a thing is wholly transparent on both sides, its place then (`dx`,
+   `dy`) isn't compared, as nobody sees it.
 7. **The play ran through**, where the story has one: `case.json`'s `play`
    says how it went (its steps, how many ran, the step it stopped at and why).
    A play Storybook's user-event can't play in Chromium (it threw) is played
