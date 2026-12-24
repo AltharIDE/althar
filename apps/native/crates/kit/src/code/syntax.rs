@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{AnyWindowHandle, App, ElementId, Global, SharedString, Window};
+use gpui_kit::{App, ElementId, Global, SharedString, WeakEntity, Window};
 
 use super::{Run, shiki};
 
@@ -187,10 +187,10 @@ impl Hash for Key {
 /// What a place showing a text holds while it draws: once none hold it, it stops being coloured.
 struct Held;
 
-/// A text being coloured: its lines so far, the windows showing it, and whether any place holds it still.
+/// A text being coloured: its lines so far, the places showing it, and whether any of them holds it still.
 struct Job {
     lines: TokenLines,
-    windows: Vec<AnyWindowHandle>,
+    places: Vec<WeakEntity<Showing>>,
     held: Weak<Held>,
 }
 
@@ -234,7 +234,7 @@ struct Showing {
 
 /// A file's lines as their runs, those coloured so far, for the place `id` showing `text` as the file at `path`: `None`
 /// while none are, and for a language not coloured or a file too long to colour, which shows plain. Call it as the place
-/// draws; the window draws again as more lines come.
+/// draws; it is drawn again as more lines come.
 pub fn tokens(
     id: impl Into<ElementId>,
     text: Option<&SharedString>,
@@ -270,16 +270,12 @@ pub fn tokens(
     let started = !syntax.colouring.contains_key(&key);
     let job = syntax.colouring.entry(key.clone()).or_insert_with(|| Job {
         lines: TokenLines::default(),
-        windows: Vec::new(),
+        places: Vec::new(),
         held: Weak::new(),
     });
-    let handle = window.window_handle();
-    if !job
-        .windows
-        .iter()
-        .any(|one| one.window_id() == handle.window_id())
-    {
-        job.windows.push(handle);
+    let place = showing.downgrade();
+    if !job.places.contains(&place) {
+        job.places.push(place);
     }
     let held = job.held.upgrade().unwrap_or_else(|| {
         let held = Arc::new(Held);
@@ -352,14 +348,15 @@ fn colour(key: Key, cx: &mut App) {
                     return;
                 };
                 job.lines = job.lines.and(lines);
-                let windows = job.windows.clone();
+                let places = job.places.clone();
                 if done {
                     let lines = job.lines.clone();
                     syntax.colouring.remove(&key);
                     syntax.keep(key.clone(), lines);
                 }
-                for window in windows {
-                    window.update(cx, |_, window, _| window.refresh()).ok();
+                // Each place is drawn again, and what is around it comes from the last frame.
+                for place in places {
+                    place.update(cx, |_, cx| cx.notify()).ok();
                 }
             });
             if done {
@@ -491,7 +488,7 @@ mod tests {
                 key.clone(),
                 Job {
                     lines: TokenLines::default(),
-                    windows: Vec::new(),
+                    places: Vec::new(),
                     held: Weak::new(),
                 },
             );

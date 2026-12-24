@@ -168,6 +168,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
         "Updates",
         Cache,
     ),
+    ("window/src/shared/code/kept_lines.rs", "LINES", Cache),
     ("window/src/shared/code/view.rs", "EditorsElsewhere", Event),
     ("window/src/shared/computer.rs", "Host", Event),
     ("window/src/shared/dictation/mod.rs", "Host", Event),

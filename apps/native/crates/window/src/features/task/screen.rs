@@ -2045,9 +2045,19 @@ impl TaskScreen {
         let page = beside.is_some() || opened.is_page();
         let versions = rounds_drawn.versions.clone();
         let ran = ran_last(items);
-        let face = (self.benches).lay(face, page, window, cx, |width, window, cx| match beside {
+        let me = cx.entity();
+        let face = (self.benches).lay(face, page, window, cx, |width, _, _| match beside {
             Some(beside) => Some(opened.code().over(div().size_full().child(beside))),
-            None => opened.panel(width, now, &ran, &*versions, window, cx),
+            None => opened.is_open().then(|| {
+                let key = (width.to_bits(), ran.clone());
+                let draw =
+                    move |this: &mut TaskScreen, window: &mut Window, cx: &mut Context<_>| {
+                        this.opened
+                            .panel(width, Timestamp::now(), &ran, &*versions, window, cx)
+                            .unwrap_or_else(|| div().into_any_element())
+                    };
+                parts::part_of("beside", key, &me, draw).into_any_element()
+            }),
         });
         // What the lead names opens beside the thread, from any part of it.
         let canvas = match &self.room {
@@ -2082,6 +2092,37 @@ impl TaskScreen {
                 moving(&head.task.id, &queued, moves, face),
             ))
             .into_any_element()
+    }
+
+    /// What the task changed, over it, while it is open.
+    fn changes_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<TaskScreen>,
+    ) -> Option<AnyElement> {
+        let head = self.model.head()?;
+        let refused = self.model.turn_undo().review_files();
+        let open = self.open_in_change(&head, cx);
+        let image = self.model.changes().is_open().then(|| {
+            let model = &self.model;
+            let at = &head.thread_id;
+            pictures(
+                "change-pictures",
+                model.workspace(),
+                model.scope(),
+                at,
+                window,
+                cx,
+            )
+        });
+        let opens_in = OpensIn {
+            actions: open.0,
+            open: open.1,
+            own_app: self.opened.own_app(),
+        };
+        let now = Timestamp::now();
+        changes(&head, &self.model, &refused, now, opens_in, image)
+            .map(IntoElement::into_any_element)
     }
 
     /// Its steps, as the runtime keeps them.
@@ -3616,31 +3657,15 @@ impl Render for TaskScreen {
             over.extend(every.map(IntoElement::into_any_element));
         }
         over.extend(self.models_browser(cx).map(IntoElement::into_any_element));
-        let refused = self.model.turn_undo().review_files();
-        let open = self.open_in_change(&head, cx);
-        let image = self.model.changes().is_open().then(|| {
-            let model = &self.model;
-            let at = &head.thread_id;
-            pictures(
-                "change-pictures",
-                model.workspace(),
-                model.scope(),
-                at,
-                window,
-                cx,
-            )
-        });
-        over.extend(
-            {
-                let opens_in = OpensIn {
-                    actions: open.0,
-                    open: open.1,
-                    own_app: self.opened.own_app(),
-                };
-                changes(&head, &self.model, &refused, now, opens_in, image)
-            }
-            .map(IntoElement::into_any_element),
-        );
+        // Drawn apart, so what scrolls in it, and what is written there, draws none of the task under it.
+        self.model.changes().look(&head);
+        if self.model.changes().is_open() {
+            let part = parts::part("changes", cx, |this, window, cx| {
+                this.changes_dialog(window, cx)
+                    .unwrap_or_else(|| div().into_any_element())
+            });
+            over.push(part.into_any_element());
+        }
         if let Some(asked) = self.model.turn_undo().asked()
             && !self.model.changes().is_open()
         {
