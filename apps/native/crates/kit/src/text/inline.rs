@@ -3997,6 +3997,23 @@ mod tests {
                 }
             }
             if !wrong.is_empty() {
+                // Which letter has room it shouldn't, on a system whose shaper isn't at hand: a mark for the direction
+                // took a space's on macOS.
+                for stretch in core.stretches.iter().filter(|_| core.bidi.is_some()) {
+                    let words = &core.text[stretch.range.clone()];
+                    let letters = words.char_indices().map(|(at, letter)| {
+                        let next = at + letter.len_utf8();
+                        let room = (stretch.line.spans_of(at..next).iter())
+                            .map(|span| f32::from(span.end - span.start))
+                            .sum::<f32>();
+                        format!("{letter:?} {room:.2}")
+                    });
+                    let letters = letters.collect::<Vec<_>>().join(", ");
+                    wrong.push(format!(
+                        "as shaped, {:.2} wide: {letters}",
+                        f32::from(stretch.line.width)
+                    ));
+                }
                 failed.push(format!("{name}:\n  {}", wrong.join("\n  ")));
             }
         }
