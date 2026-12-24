@@ -101,7 +101,7 @@ jobs:
       - run: cargo test --locked -p althar-tokens -p althar-words -p althar-contract -p althar-store -p althar-shell
         working-directory: apps/native
       # What it says to a desktop's portal, to one the tests stand in for on a session bus of their own: the colour scheme, a
-      # Flatpak's secrets and its notifications.
+      # Flatpak's secrets and its notifications, and the keys that stop computer use on Wayland.
       - run: >-
           dbus-run-session -- cargo test --locked -p althar-shell --lib portal -- --ignored --test-threads=1
         working-directory: apps/native
