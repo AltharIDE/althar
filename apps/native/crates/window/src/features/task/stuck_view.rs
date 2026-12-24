@@ -16,7 +16,7 @@ use gpui_kit::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
-use super::calls_view::{CallAct, OnCall, Take};
+use super::calls_view::{CallAct, OnCall, Refused, Take};
 use super::stuck::{
     Fix, HandOn, LimitOption, Way, Ways, handed_to, held_limit, limit_options, limited_of, said_of,
     step_word, ways_for,
@@ -292,15 +292,16 @@ fn kit_options(options: &[LimitOption]) -> Vec<RateLimitOption> {
         .collect()
 }
 
-/// A stuck step's card, in its `round`.
+/// A stuck step's card, afresh after each answer that didn't go through.
 pub fn stuck_card(
     call: &AttentionRequest,
     stuck: &StuckStep,
-    round: usize,
+    refused: Refused,
     by: &StuckBy,
     now: Timestamp,
     on: &OnCall,
 ) -> AnyElement {
+    let round = refused.times;
     let text = &words().app.task.stuck;
     // A usage limit that says who could take over asks with them; one raised before it did asks as any stuck step.
     if let (Why::UsageLimit, Some(limit)) = (stuck.why, &stuck.limit) {
@@ -371,6 +372,7 @@ pub fn stuck_card(
     }
     if ways.offers(Way::Tell) {
         let (on, id) = (on.clone(), call.id.clone());
+        card = card.unsent(refused.note.map(Into::into));
         card = card.on_tell(move |note, window, cx| {
             on(
                 CallAct::Stuck {
