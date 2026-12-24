@@ -4,6 +4,9 @@
  * all that 0.12 and older can: once Althar is the native app, it names the last Electron version for good
  * (apps/native/scripts/package/olderFeeds.ts), so whoever is on an older one goes to that version first, which can tell whether
  * the native app opens here (runsHere.ts, trial.ts), and knows its store. Until then the two are the same (scripts/feeds.ts).
+ *
+ * A computer the newest version can't open on stays on the Electron app, and hears of its patches by the other feed, as every
+ * native release names the last Electron version there is (`orPatches`).
  */
 
 export const CHANNEL = 'althar'
@@ -19,4 +22,20 @@ export const follow = (updater: Follows): void => {
   updater.channel = CHANNEL
   // Naming a channel lets electron-updater go down to one's older version.
   updater.allowDowngrade = false
+}
+
+/** The feed that names the last Electron version once Althar is the native app. */
+const ELECTRONS = 'latest'
+
+/** Asks for the newest version, and where that can't be on this computer, for a patch of the Electron app's. */
+export const orPatches = async <T>(updater: Follows, ask: () => Promise<T>, cantBeHere: () => boolean): Promise<T> => {
+  const newest = await ask()
+  if (!cantBeHere()) return newest
+  updater.channel = ELECTRONS
+  updater.allowDowngrade = false
+  try {
+    return await ask()
+  } finally {
+    follow(updater)
+  }
 }
