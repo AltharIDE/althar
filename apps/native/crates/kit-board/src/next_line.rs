@@ -35,7 +35,7 @@ use std::{
 use althar_kit::{
     aria::{Aria, AriaExt as _},
     control::unfelt,
-    css::{Module, State as Css, el},
+    css::{self, Latest, Module, State as Css, el},
     forced::{self, Kind},
     foundations::IconName,
     motion::{
@@ -549,7 +549,6 @@ impl NextLine {
 
 impl RenderOnce for NextLine {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let text = &words().kit.board.next_line;
         let id = self.id;
         let props = self.props;
         let state = window.use_keyed_state((id.clone(), "line"), cx, |_, _| State {
@@ -651,6 +650,12 @@ impl RenderOnce for NextLine {
             place: self.place.clone(),
             on_move: self.on_move.clone(),
         });
+        let latest = Latest::of(
+            (id.clone(), "latest"),
+            (ctx.clone(), self.more.clone()),
+            window,
+            cx,
+        );
         // A row moved by key has been taken out of the document and put back where it goes: its grip is given the
         // focus again.
         if let Some(row) = refocus {
@@ -769,84 +774,38 @@ impl RenderOnce for NextLine {
             let body = {
                 let mut body = el(&STYLES, "body");
                 if movable || !extra.is_empty() {
-                    let label = SharedString::from(text.grip(&row.title));
-                    let mid = menu_id(&id, row_id);
-                    let grip = Grip {
-                        id: (mid.clone(), "grip").into(),
-                        label,
-                        on_click: Rc::new({
-                            let (state, row_id) = (state.clone(), row_id.clone());
-                            move |_, window: &mut Window, cx: &mut App| {
-                                state.update(cx, |kept, _| kept.menu = Some(row_id.clone()));
-                                window.refresh();
-                            }
-                        }),
-                        grips: grips.clone(),
-                        row: row_id.clone(),
+                    let last = shown.len().saturating_sub(1);
+                    let open = open_menu.as_ref() == Some(row_id);
+                    let says = GripSays {
+                        title: row.title.clone(),
                         remade: remade.get(row_id).copied().unwrap_or_default(),
                         fresh: fresh.contains(row_id),
-                        opening: None,
+                        open,
+                        goes: movable.then(|| {
+                            // Asked of the whole line, for each: only where it shows.
+                            let goes = |to: usize| !open || ctx.putting(row_id, to).is_some();
+                            [
+                                (0, goes(0)),
+                                (
+                                    index.saturating_sub(1),
+                                    index > 0 && goes(index.saturating_sub(1)),
+                                ),
+                                (index + 1, goes(index + 1)),
+                                (last, goes(last)),
+                            ]
+                        }),
+                        more: extra.len(),
                     };
-                    let mut menu = Menu::new(mid, grip, text.menu)
-                        .placement(Placement::Below)
-                        .align(Align::Start)
-                        .open(open_menu.as_ref() == Some(row_id))
-                        .on_open_change({
-                            let (state, row_id) = (state.clone(), row_id.clone());
-                            move |open, window, cx| {
-                                // Opened by its click, which a drag from it doesn't make, rather than by the press
-                                // that may start one.
-                                if open && !window.last_input_was_keyboard() {
-                                    return;
-                                }
-                                state.update(cx, |kept, _| {
-                                    kept.menu = open.then(|| row_id.clone());
-                                });
-                                window.refresh();
-                            }
-                        });
-                    if movable {
-                        let go = |to: usize| {
-                            let (ctx, row_id) = (ctx.clone(), row_id.clone());
-                            move |_, _: &mut Window, cx: &mut App| ctx.move_row(&row_id, to, cx)
-                        };
-                        let last = shown.len().saturating_sub(1);
-                        menu = menu
-                            .child(
-                                MenuItem::new(text.front)
-                                    .icon(IconName::Up)
-                                    .disabled(ctx.putting(row_id, 0).is_none())
-                                    .on_select(go(0)),
-                            )
-                            .child(
-                                MenuItem::new(text.up)
-                                    .disabled(
-                                        index == 0
-                                            || ctx
-                                                .putting(row_id, index.saturating_sub(1))
-                                                .is_none(),
-                                    )
-                                    .on_select(go(index.saturating_sub(1))),
-                            )
-                            .child(
-                                MenuItem::new(text.down)
-                                    .disabled(ctx.putting(row_id, index + 1).is_none())
-                                    .on_select(go(index + 1)),
-                            )
-                            .child(
-                                MenuItem::new(text.back)
-                                    .icon(IconName::Down)
-                                    .disabled(ctx.putting(row_id, last).is_none())
-                                    .on_select(go(last)),
-                            );
-                    }
-                    if movable && !extra.is_empty() {
-                        menu = menu.child(MenuSeparator::new());
-                    }
-                    for item in extra {
-                        menu = menu.child(item);
-                    }
-                    body = body.element(menu);
+                    let menu = GripMenu {
+                        id: menu_id(&id, row_id),
+                        row: row_id.clone(),
+                        says: says.clone(),
+                        state: state.clone(),
+                        grips: grips.clone(),
+                        latest: latest.clone(),
+                    };
+                    let kept_as = SharedString::from(format!("kept-grip-{row_id}"));
+                    body = body.element(css::kept(kept_as, says, move |_, _| menu.kit()));
                 }
                 body.element((self.render)(row_id, place, window, cx))
             };
@@ -926,6 +885,93 @@ impl RenderOnce for NextLine {
             true => list.into_any_element(),
             false => lists.root(list).into_any_element(),
         }
+    }
+}
+
+/// What a row's grip and its menu are drawn from: drawn again only as this isn't what it was, so a row dragged past the
+/// others draws none of theirs.
+#[derive(Clone, PartialEq)]
+struct GripSays {
+    title: SharedString,
+    remade: usize,
+    fresh: bool,
+    open: bool,
+    /// Where each of its moves puts it (to the front, up, down, to the back), and whether that moves it; none where
+    /// nothing moves. While the menu is shut, each does.
+    goes: Option<[(usize, bool); 4]>,
+    /// How many items are offered after them.
+    more: usize,
+}
+
+/// The grip of a row and the menu it opens.
+struct GripMenu {
+    id: ElementId,
+    row: SharedString,
+    says: GripSays,
+    state: Entity<State>,
+    grips: Grips,
+    latest: Latest<(Rc<Ctx>, Option<NextLineMore>)>,
+}
+
+impl GripMenu {
+    fn kit(&self) -> Menu {
+        let text = &words().kit.board.next_line;
+        let (row, state) = (&self.row, &self.state);
+        let grip = Grip {
+            id: (self.id.clone(), "grip").into(),
+            label: SharedString::from(text.grip(&self.says.title)),
+            on_click: Rc::new({
+                let (state, row) = (state.clone(), row.clone());
+                move |_, window: &mut Window, cx: &mut App| {
+                    state.update(cx, |kept, _| kept.menu = Some(row.clone()));
+                    window.refresh();
+                }
+            }),
+            grips: self.grips.clone(),
+            row: row.clone(),
+            remade: self.says.remade,
+            fresh: self.says.fresh,
+            opening: None,
+        };
+        let mut menu = Menu::new(self.id.clone(), grip, text.menu)
+            .placement(Placement::Below)
+            .align(Align::Start)
+            .open(self.says.open)
+            .on_open_change({
+                let (state, row) = (state.clone(), row.clone());
+                move |open, window, cx| {
+                    // Opened by its click, which a drag from it doesn't make, rather than by the press that may start one.
+                    if open && !window.last_input_was_keyboard() {
+                        return;
+                    }
+                    state.update(cx, |kept, _| {
+                        kept.menu = open.then(|| row.clone());
+                    });
+                    window.refresh();
+                }
+            });
+        if let Some([front, up, down, back]) = self.says.goes {
+            let item = |words: &'static str, (to, moves): (usize, bool)| {
+                let (latest, row) = (self.latest.clone(), row.clone());
+                MenuItem::new(words).disabled(!moves).on_select(
+                    move |_, _: &mut Window, cx: &mut App| latest.get().0.move_row(&row, to, cx),
+                )
+            };
+            menu = menu
+                .child(item(text.front, front).icon(IconName::Up))
+                .child(item(text.up, up))
+                .child(item(text.down, down))
+                .child(item(text.back, back).icon(IconName::Down));
+        }
+        let (_, more) = self.latest.get();
+        let more = more.map(|more| more(row)).unwrap_or_default();
+        if self.says.goes.is_some() && !more.is_empty() {
+            menu = menu.child(MenuSeparator::new());
+        }
+        for item in more {
+            menu = menu.child(item);
+        }
+        menu
     }
 }
 
@@ -1091,9 +1137,10 @@ fn scroll_at_edge(
             if to != was.y {
                 handle.set_offset(point(was.x, to));
             }
+            // The pointer held still away from the edge, nothing moves, and nothing is drawn.
+            cx.notify(state.entity_id());
         }
         scroll_at_edge(state, scroller, if steps { Some(at) } else { last }, window);
-        window.refresh();
     });
 }
 
