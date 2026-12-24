@@ -357,7 +357,8 @@ jobs:
             # To a file, not a pipe: a helper that stays would hold the pipe open.
             timeout 120 cargo test --locked --release -p althar-web-helper --test live -- --nocapture --test-threads=2 --exact \
               a_page_beside_the_conversation_goes_only_where_the_guards_let_it \
-              a_canvas_and_a_board_of_it_download_as_each_format > hunt/round.log 2>&1 && continue
+              a_canvas_and_a_board_of_it_download_as_each_format > hunt/round.log 2>&1 \
+              && { grep -aE 'Error|Problem' hunt/round.log | sed "s/^/Round $round: /" || true; continue; }
             echo "Round $round of $ROUNDS failed"
             tail -60 hunt/round.log
             exit 1

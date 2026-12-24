@@ -147,13 +147,40 @@ fn own(cache: &Path, within: Duration) -> Option<File> {
     let deadline = Instant::now() + within;
     loop {
         match file.try_lock() {
-            Ok(()) => return Some(file),
+            Ok(()) => {
+                while left_open(cache) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                return Some(file);
+            }
             Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(20))
             }
             Err(_) => return None,
         }
     }
+}
+
+/// Whether something still has a profile's cookies open: the process that does its requests outlives a helper ended hard for
+/// a moment, and Windows then lets no other open them. The next helper's pages were signed out of everything for as long as
+/// it ran, and kept nothing they were signed in to.
+#[cfg(windows)]
+fn left_open(cache: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let folders = std::fs::read_dir(cache).into_iter().flatten().flatten();
+    folders.into_iter().any(|profile| {
+        let cookies = profile.path().join("Network").join("Cookies");
+        // Shared with nobody, so refused while anyone has it.
+        let opened = File::options().read(true).share_mode(0).open(cookies);
+        opened.is_err_and(|why| why.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+    })
+}
+
+/// Elsewhere a file is anyone's to open, and its locks go with who had them.
+#[cfg(not(windows))]
+fn left_open(_: &Path) -> bool {
+    false
 }
 
 /// Has the system write no dump of this process, nor of the pages' it starts, as one crashes. A dump holds what the page

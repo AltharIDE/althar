@@ -37,6 +37,7 @@
     "smoke": "node scripts/package/smoke.ts",
     "release-files": "node scripts/package/releaseFiles.ts",
     "move-over": "node scripts/package/moveOver.ts",
+    "cut-short": "node scripts/package/cutShort.ts",
     "order": "bun scripts/order/record.ts",
     "plays": "bun scripts/plays.ts",
     "plays:check": "bun scripts/plays.ts --check",
