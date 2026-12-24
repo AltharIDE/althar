@@ -80,10 +80,13 @@ fn of_kinds(typed: &str, on: &[Kind]) -> async_channel::Receiver<Option<(Range<u
                 let range = result.range();
                 let range = utf8(&line, range.location..range.location + range.length);
                 let puts = result.replacementString()?.to_string();
-                // What was typed last, or the word it ended; what is before was left as it is.
+                // What was typed last, or the word it ended, for one of the person's own: what is before is left as it is, a
+                // quote typed straight before this was on among it.
                 let after = &line[range.end..];
-                let last = after.is_empty()
-                    || (after.chars().count() == 1 && !after.ends_with(char::is_alphanumeric));
+                let ended = result.resultType() == NSTextCheckingType::Replacement
+                    && after.chars().count() == 1
+                    && !after.ends_with(char::is_alphanumeric);
+                let last = after.is_empty() || ended;
                 (last && puts != line[range.clone()]).then_some((range, puts))
             });
             let _ = tell.try_send(puts);
@@ -179,6 +182,7 @@ mod tests {
         assert_eq!(put(closes, quotes), curled(20..21, "\u{201d}"));
         assert_eq!(put("It isn'", quotes), curled(6..7, "\u{2019}"));
         assert_eq!(put("He said \"hello", quotes), None);
+        assert_eq!(put("He said \"hello\" ", quotes), None);
         assert_eq!(put("Wait--", &[Kind::Dashes]), curled(4..6, "\u{2014}"));
         assert_eq!(put("Wait--", quotes), None);
     }
