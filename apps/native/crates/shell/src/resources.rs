@@ -38,6 +38,11 @@ pub fn node() -> Option<PathBuf> {
     Some(folder()?.join(NODE))
 }
 
+/// The licences of what a packaged app is made with (`scripts/package/notices.ts` gathers them).
+pub fn notices() -> Option<PathBuf> {
+    Some(folder()?.join("THIRD-PARTY-NOTICES.txt"))
+}
+
 /// A resource of a packaged app, or, in a build from source, the desktop's build of it (`apps/desktop/dist`).
 pub fn or_built(name: &str) -> PathBuf {
     match folder() {

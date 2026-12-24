@@ -1252,6 +1252,8 @@ struct Look {
     slide: Option<[value::Place; 2]>,
     /// Whether an animation or a transition of its own runs, or has just ended.
     ran: bool,
+    /// Whether one that ran eased its background or its colour.
+    inks: bool,
     /// What the scene moves it by for ever, on top of the rest.
     moved: Option<(LoopMotion, ByScene)>,
 }
@@ -1328,6 +1330,7 @@ impl Look {
             round: None,
             slide: css.extra.layers_at,
             ran: false,
+            inks: false,
             moved: None,
         }
     }
@@ -1343,6 +1346,7 @@ impl Look {
                 .and_then(|spans| spans[LEFT])
                 .map_or(0., |left| left.px + left.share),
             ran: self.ran,
+            inks: self.inks,
             sized: false,
             plays: false,
             slides: false,
@@ -1359,7 +1363,11 @@ impl Look {
 
     /// Whether it is drawn elsewhere than where it is laid out, or faded.
     fn drawn_apart(&self) -> bool {
-        self.moves() != crate::observe::Moves::default()
+        let moves = self.moves();
+        crate::observe::Moves {
+            inks: true,
+            ..moves
+        } != crate::observe::Moves::default()
     }
 
     /// Whether it is a stacking context for how it is drawn. A transition of its colours alone, running or just
@@ -1371,6 +1379,7 @@ impl Look {
         let moves = self.moves();
         crate::observe::Moves {
             ran: false,
+            inks: true,
             left: 0.,
             ..moves
         } != crate::observe::Moves::default()
@@ -1390,6 +1399,7 @@ impl Look {
         let none = Shadows(Vec::new());
         Look {
             ran: true,
+            inks: self.inks || to.inks,
             background: (self.background_colour())
                 .interpolate(&to.background_colour(), progress)
                 .0,
@@ -2414,15 +2424,19 @@ impl Build {
         };
         if let Some((id, policy)) = eased("css-background", &["background", "background-color"]) {
             let background = look.background_colour();
+            let mut inks = false;
             Colour(look.background, look.background_mixed, _) =
-                ease(ran, id, background, policy, window, cx);
+                ease(&mut inks, id, background, policy, window, cx);
+            (look.inks, *ran) = (look.inks || inks, *ran || inks);
         }
         if let Some((id, policy)) = eased("css-color", &["color"]) {
             // One that says none of its own has what it inherits, which its next eases from.
             look.colour = look
                 .colour
                 .or_else(|| Some(self.inherited_ink(node, window)));
-            look.colour = ease(ran, id, Colour::legacy(look.colour), policy, window, cx).0;
+            let (colour, mut inks) = (Colour::legacy(look.colour), false);
+            look.colour = ease(&mut inks, id, colour, policy, window, cx).0;
+            (look.inks, *ran) = (look.inks || inks, *ran || inks);
         }
         if look.decoration.is_some()
             && let Some((id, policy)) = eased(
@@ -2609,6 +2623,8 @@ impl Build {
             })
         };
         let mut now = at(progress);
+        now.inks =
+            look.inks || declared.background.contains(&true) || declared.colour.contains(&true);
         // `scale` scales what is under it, the element's own `transform` too: one it moves is that much less far.
         if frames.iter().any(|(_, css)| css.scale.is_some())
             && !declared.moved.contains(&true)
@@ -5276,6 +5292,7 @@ mod tests {
             round: None,
             slide: None,
             ran: false,
+            inks: false,
             moved: None,
         };
         let frame = |opacity: f32, dy: f32| Look {
