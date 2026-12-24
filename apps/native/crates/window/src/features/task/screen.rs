@@ -983,6 +983,12 @@ impl TaskScreen {
         screen
     }
 
+    /// The person's own chat on no project (`TaskAside`'s `own`): its composer offers nothing of a board.
+    pub fn own(self, cx: &mut Context<TaskScreen>) -> TaskScreen {
+        (self.composer).update(cx, |composer, _| composer.own = true);
+        self
+    }
+
     /// The workspace it is on, by name, where that is another computer's.
     pub fn away(mut self, name: Option<String>) -> TaskScreen {
         self.away = name;
