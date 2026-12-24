@@ -209,7 +209,7 @@ impl Issue {
                     }),
             );
         }
-        let mut card = el(&STYLES, "issue").class(&STYLES, tone);
+        let mut card = el(&STYLES, "issue").maybe_class(&STYLES, tone);
         if props.tone == IssueTone::Linear {
             card = card.child(
                 Pixels::new(

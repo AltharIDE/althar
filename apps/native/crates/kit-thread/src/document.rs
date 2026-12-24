@@ -189,7 +189,7 @@ impl RenderOnce for Document {
 
         el(&STYLES, "doc")
             .tag("article")
-            .when(open, |doc| doc.class(&STYLES, "open"))
+            .when(open, |doc| doc.maybe_class(&STYLES, "open"))
             .on(gpui_kit::div()
                 .id(id.clone())
                 .role(gpui_kit::Role::Article)

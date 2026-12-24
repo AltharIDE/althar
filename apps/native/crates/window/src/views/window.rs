@@ -2203,9 +2203,12 @@ impl WindowView {
                 |_, _, _| {},
                 move |_, _, window, _| {
                     let (down, up) = (host.clone(), host.clone());
+                    let held = me.clone();
                     window.on_mouse_event(move |_: &gpui_kit::MouseDownEvent, phase, _, cx| {
                         if phase.capture() {
                             super::keep_host(down.clone(), cx);
+                            // Not while a button is held, as something may be dragged.
+                            let _ = held.update(cx, |this, _| this.settling = None);
                         }
                     });
                     let used = used.clone();

@@ -63,6 +63,10 @@ impl Host for ElsewhereHost {
         self.here.app_version()
     }
 
+    fn licences(&self) -> Option<Rc<dyn Fn()>> {
+        self.here.licences()
+    }
+
     fn language(&self) -> Option<String> {
         self.here.language()
     }

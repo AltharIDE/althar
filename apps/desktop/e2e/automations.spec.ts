@@ -6,7 +6,7 @@ import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { expect, launch } from './driver/driver'
-import { openFirstProject, say } from './driver/flows'
+import { holdsTo, openFirstProject, say } from './driver/flows'
 import { inFront } from './driver/frame'
 
 /*
@@ -65,6 +65,7 @@ test('makes an automation by asking the coordinator, turns it on from its card, 
     await page.screenshot({ path: 'test-results/automations-5-new.png', animations: 'disabled' })
 
     // Turned on, it is made, and its own page opens.
+    await holdsTo(page.getByPlaceholder('Name it'), 60)
     await page.getByPlaceholder('Name it').fill('Changelog')
     await page.getByPlaceholder('What should each run do?').fill('Write the changelog from what merged. [lead:finish] [lead:terse]')
 

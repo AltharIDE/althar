@@ -6,15 +6,15 @@
 import type { App, Win } from '../../../desktop/e2e/driver/app'
 import { expect } from '../../../desktop/e2e/driver/driver'
 import { pastTheTour, showPanes } from '../../../desktop/e2e/driver/flows'
-import { ASKED, AUTOMATED, BROKEN, CHANGED, DRAWN, PROJECT, REVIEWED, threadOf, UNUSED } from './seed'
+import { ASKED, AUTOMATED, BROKEN, CHANGED, DRAWN, FAILING, PROJECT, REVIEWED, threadOf, UNUSED, WORKING } from './seed'
 import { named, says, WORDS } from './words'
 
 export interface Screen {
   /** Its case's name: `<area>--<screen>`, as a story's. */
   readonly name: string
   readonly what: string
-  /** The home it is opened on: the seeded one, the one with what waits on the person, or one no one has used. */
-  readonly on: 'seeded' | 'waiting' | 'empty'
+  /** The home it is opened on: the seeded one, the one with what waits on the person, the one at work, or one no one has used. */
+  readonly on: 'seeded' | 'waiting' | 'busy' | 'empty'
   readonly open: (app: App) => Promise<void>
   /** Puts away what it opened over the window. */
   readonly close?: (app: App) => Promise<void>
@@ -372,6 +372,57 @@ export const SCREENS: ReadonlyArray<Screen> = [
   { name: 'waiting--failed-step-graph', what: 'A step that failed, in its graph', on: 'waiting', open: face(BROKEN, /Graph/) },
   { name: 'waiting--empty-project', what: 'A project nothing was asked of', on: 'waiting', open: panes(true, true, UNUSED) },
   { name: 'waiting--empty-board', what: 'The board of a project nothing was asked of', on: 'waiting', open: panes(false, true, UNUSED) },
+  {
+    name: 'busy--home',
+    what: 'Home, with a task at work',
+    on: 'busy',
+    open: async ({ window }) => {
+      await window.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
+      await expect(window.getByText('2 tasks in progress')).toBeVisible()
+    },
+  },
+  { name: 'busy--project', what: 'A project with a task at work and a failed check', on: 'busy', open: panes(true, true) },
+  {
+    name: 'busy--scrolled-up',
+    what: 'A long conversation, scrolled up',
+    on: 'busy',
+    open: async (app) => {
+      await panes(true, false)(app)
+      const { window } = app
+      await window.mouse.move(700, 400)
+      for (let time = 0; time < 5; time++) {
+        await window.mouse.wheel(0, -400)
+        await window.still()
+      }
+      await expect(window.getByRole('button', { name: 'Latest', exact: true }).filter({ visible: true })).toBeVisible()
+    },
+  },
+  { name: 'busy--working', what: 'A task at work', on: 'busy', open: face(WORKING, /Conversation/) },
+  { name: 'busy--working-graph', what: 'A task at work, its graph', on: 'busy', open: face(WORKING, /Graph/) },
+  { name: 'busy--failed-check', what: 'A task whose check failed', on: 'busy', open: face(FAILING, /Conversation/) },
+  { name: 'busy--failed-check-outputs', what: 'What a task made, its check failed', on: 'busy', open: face(FAILING, /Outputs/) },
+  {
+    name: 'busy--computers',
+    what: 'Althar’s settings, computers, a worker offline',
+    on: 'busy',
+    open: async ({ window }) => {
+      await window.go('#/settings/computers')
+      await expect(window.getByRole('button', { name: /^Linux worker/ })).toBeVisible()
+    },
+  },
+  {
+    name: 'busy--worker',
+    what: 'A worker that is offline',
+    on: 'busy',
+    open: async ({ window }) => {
+      await window.go('#/settings/computers')
+      await window.getByRole('button', { name: /^Linux worker/ }).click()
+      await expect(window.getByRole('region', { name: / is offline$/ })).toBeVisible()
+    },
+    close: async ({ window }) => {
+      await window.getByRole('main').getByRole('button', { name: 'Computers' }).click()
+    },
+  },
   {
     name: 'welcome--tour',
     what: 'The welcome’s first step',

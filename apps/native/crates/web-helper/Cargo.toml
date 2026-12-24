@@ -17,7 +17,8 @@ name = "althar_web_helper"
 path = "src/lib.rs"
 
 [features]
-# What the specs reach a page's inside by: Chromium's own debugging port, on `ALTHAR_WEB_DEVTOOLS_PORT`. A release never has it.
+# What the specs reach a page's inside by: Chromium's own debugging port, on `ALTHAR_WEB_DEVTOOLS_PORT`;
+# and what a test has it take for the web's (`ALTHAR_WEB_ADDRESS_SPACES`). A release never has it.
 test-hooks = []
 
 [dependencies]

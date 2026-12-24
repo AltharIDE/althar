@@ -20,7 +20,11 @@
 //! after Node has read them; all but `NO_PROXY`, which Node's fetch reads on each call, and which only gains the names of
 //! this computer here.
 
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
+
+use super::ToRuntime;
 
 /// Where nothing goes through a proxy: this computer, by each name it has. `[::1]` is how Node's fetch matches the IPv6
 /// one, `::1` how everything else does.
@@ -136,11 +140,8 @@ pub fn found(env: &dyn Fn(&str) -> Option<String>, system: Option<System>) -> Pr
     }
 }
 
-/// What the runtime's environment says of `proxy`, beside the person's own (`env`).
-pub fn runtime_env(proxy: &Proxy, env: &dyn Fn(&str) -> Option<String>) -> ProxyEnv {
-    if proxy.http.is_none() && proxy.https.is_none() {
-        return ProxyEnv::default();
-    }
+/// The hosts Node goes to direct: those `proxy` says, the person's own (`env`), and this computer.
+fn passing(proxy: &Proxy, env: &dyn Fn(&str) -> Option<String>) -> String {
     let mut bypass: Vec<String> = Vec::new();
     let theirs = BYPASS
         .iter()
@@ -157,7 +158,15 @@ pub fn runtime_env(proxy: &Proxy, env: &dyn Fn(&str) -> Option<String>) -> Proxy
             bypass.push(host);
         }
     }
-    let bypass = bypass.join(",");
+    bypass.join(",")
+}
+
+/// What the runtime's environment says of `proxy`, beside the person's own (`env`).
+pub fn runtime_env(proxy: &Proxy, env: &dyn Fn(&str) -> Option<String>) -> ProxyEnv {
+    if proxy.http.is_none() && proxy.https.is_none() {
+        return ProxyEnv::default();
+    }
+    let bypass = passing(proxy, env);
     let mut set = Vec::new();
     for (names, value) in [
         (HTTP, proxy.http.clone()),
@@ -186,6 +195,72 @@ pub fn system(env: &dyn Fn(&str) -> Option<String>) -> Option<System> {
     // macOS (`SCDynamicStoreCopyProxies`), Windows (`WinHttpGetIEProxyConfigForCurrentUser`) and KDE (`kioslaverc`)
     // aren't read for the runtime yet: the environment says.
     gsettings(&gsettings_listed(env)?)
+}
+
+/// The proxy the desktop's settings say, read again as they change, to tell a runtime that runs: Node reads the one it is
+/// started with once. None where the runtime's is the environment's, which never changes.
+pub struct Changing {
+    /// Where the desktop keeps its settings: looked at instead of asking `gsettings` each time.
+    kept_in: Vec<PathBuf>,
+    written: Vec<Option<SystemTime>>,
+    said: ToRuntime,
+}
+
+impl Changing {
+    pub fn here() -> Option<Changing> {
+        let env = |name: &str| std::env::var(name).ok();
+        if !cfg!(target_os = "linux") || !keeps_gsettings(&env) {
+            return None;
+        }
+        let config = env("XDG_CONFIG_HOME")
+            .filter(|folder| !folder.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| Some(PathBuf::from(env("HOME")?).join(".config")))?;
+        let kept_in = vec![
+            config.join("dconf/user"),
+            config.join("glib-2.0/settings/keyfile"),
+        ];
+        Some(Changing {
+            written: written(&kept_in),
+            kept_in,
+            said: said_now(&env),
+        })
+    }
+
+    /// What is said now.
+    pub fn now(&mut self) -> ToRuntime {
+        let written = written(&self.kept_in);
+        if written != self.written {
+            self.written = written;
+            self.said = said_now(&|name| std::env::var(name).ok());
+        }
+        self.said.clone()
+    }
+}
+
+/// When each file was last written; none for one that isn't there.
+fn written(files: &[PathBuf]) -> Vec<Option<SystemTime>> {
+    files
+        .iter()
+        .map(|file| {
+            std::fs::metadata(file)
+                .and_then(|file| file.modified())
+                .ok()
+        })
+        .collect()
+}
+
+fn said_now(env: &dyn Fn(&str) -> Option<String>) -> ToRuntime {
+    said(&found(env, system(env)), env)
+}
+
+/// What a running runtime is told of `proxy`.
+fn said(proxy: &Proxy, env: &dyn Fn(&str) -> Option<String>) -> ToRuntime {
+    ToRuntime::Proxy {
+        http: proxy.http.clone(),
+        https: proxy.https.clone(),
+        bypass: passing(proxy, env),
+    }
 }
 
 /// What GSettings lists of the proxy, on a desktop that keeps it there; none elsewhere, or where it can't be asked.
@@ -474,5 +549,29 @@ org.gnome.system.proxy.socks port 0
 
         // None: Node doesn't follow the variables, and they stay as they are.
         assert_eq!(runtime_env(&Proxy::default(), &theirs), ProxyEnv::default());
+    }
+
+    #[test]
+    fn a_running_runtime_is_told_the_proxy_now_or_that_there_is_none() {
+        let env = env_of(&[("no_proxy", "corp.example")]);
+        let manual = System::Manual {
+            http: None,
+            https: Some("proxy:3128".into()),
+            bypass: vec!["*.lan".into()],
+        };
+        assert_eq!(
+            said(&found(&env, Some(manual)), &env).to_json(),
+            serde_json::json!({
+                "type": "proxy",
+                "http": null,
+                "https": "http://proxy:3128",
+                "bypass": "*.lan,corp.example,localhost,127.0.0.1,::1,[::1]",
+            })
+        );
+        let none = said(&found(&env, Some(System::Direct)), &env).to_json();
+        assert_eq!(
+            (&none["http"], &none["https"]),
+            (&serde_json::Value::Null, &serde_json::Value::Null)
+        );
     }
 }
