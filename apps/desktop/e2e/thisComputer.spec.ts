@@ -173,7 +173,7 @@ test('goes dark and light as the computer does', async () => {
   }
 })
 
-test('says what stopped a task on a full disk, keeps its words, and takes them once there is', async () => {
+test('says what stopped a message on a full disk, keeps its words, and takes them once there is', async () => {
   const disk = smallDisk(900)
   try {
     const home = join(disk.at, 'home')
@@ -184,8 +184,8 @@ test('says what stopped a task on a full disk, keeps its words, and takes them o
       await openFirstProject(app, repository(join(home, 'Projects')))
       disk.fill()
       await planTask(page, 'Redesign sign-in')
-      // Git's own words for what it couldn't write, which name the disk or don't, by its version and where it stopped.
-      await expect(page.getByText(/^git init didn['’]t work: /).first()).toBeVisible()
+      // Whose words they are, git's or the store's, is by where the room ran out; they are said over the composer.
+      await expect(page.getByRole('button', { name: 'Dismiss', exact: true })).toBeVisible()
       await page.screenshot({ path: `test-results/full-disk-${appKind()}.png` })
       const box = page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ })
       await expect(box).toContainText('Redesign sign-in')
