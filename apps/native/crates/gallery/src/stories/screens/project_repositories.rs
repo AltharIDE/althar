@@ -60,7 +60,7 @@ fn drawn(
 }
 
 /// The files dropped, as a web `File` is said by its name.
-fn files(paths: &[PathBuf]) -> Vec<Value> {
+pub(super) fn files(paths: &[PathBuf]) -> Vec<Value> {
     (paths.iter())
         .map(|path| json!({ "name": path.file_name().and_then(|name| name.to_str()) }))
         .collect()
