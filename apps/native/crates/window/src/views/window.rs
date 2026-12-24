@@ -582,7 +582,7 @@ impl WindowView {
         };
         let from = on_view(&from, room);
         self.origins.went(Some(&from), &place, by_tab);
-        let first = self.navigator.shown().is_none();
+        let first = self.navigator.is_first();
         let ready = match self.screen(&key, &place, cx) {
             Some(screen) => {
                 if let (Screen::Thread(thread), At::Thread { thread_id }) = (&screen, &place.at) {
@@ -1285,7 +1285,7 @@ impl WindowView {
     }
 
     fn look(&mut self, cx: &mut Context<WindowView>) {
-        let first = self.navigator.shown().is_none();
+        let first = self.navigator.is_first();
         let ready = (self.asked_screen()).is_some_and(|screen| screen.opens(first, cx));
         let now = self.now(cx);
         let shows = self.navigator.look(now, ready);
@@ -1309,6 +1309,13 @@ impl WindowView {
     }
 
     fn first_screen(&mut self, cx: &mut Context<WindowView>) {
+        let stands = self.navigator.is_first() && !self.navigator.opening();
+        if stands
+            && let Some(key) = self.navigator.shown()
+            && (self.screens.get(key)).is_some_and(|screen| screen.ready(cx))
+        {
+            self.navigator.came_up();
+        }
         if self.first_screen.is_none() {
             return;
         }

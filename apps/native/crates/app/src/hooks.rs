@@ -1443,7 +1443,8 @@ fn shows_itself(view: &WindowView, cx: &App) -> bool {
         && view.navigator().shown().is_some()
         && view.asked_screen().is_some_and(|screen| match screen {
             Screen::Home(home) => home.read(cx).ready(),
-            Screen::Board(board) => board.read(cx).ready(cx),
+            // It may come up before its conversation is read, as the window opens on it.
+            Screen::Board(board) => board.read(cx).opens(cx),
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),
