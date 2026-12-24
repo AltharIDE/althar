@@ -141,6 +141,47 @@ impl RenderOnce for OpenFailed {
     }
 }
 
+/// A screen that couldn't be drawn, twice in a row: Home is the way on. The native app's own, as `ProfileInUse` is laid out.
+#[derive(IntoElement)]
+pub struct Broke {
+    id: ElementId,
+    bar: TitleBarProps,
+    window: Option<TitleBarWindow>,
+    on_home: Option<Press>,
+}
+
+impl Broke {
+    pub fn new(id: impl Into<ElementId>) -> Broke {
+        Broke {
+            id: id.into(),
+            bar: TitleBarProps::default(),
+            window: None,
+            on_home: None,
+        }
+    }
+
+    pub fn on_home(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Broke {
+        self.on_home = Some(Rc::new(on));
+        self
+    }
+}
+
+impl RenderOnce for Broke {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let (t, id) = (words().main.app.window, self.id);
+        let held = el(&IN_USE, "page")
+            .child(mark(&IN_USE))
+            .child(
+                said(&IN_USE, &id, "said")
+                    .child(title(&IN_USE, &id, t.broke_title.into()))
+                    .child(line(&IN_USE, "text", t.broke)),
+            )
+            .element(button(&id, "home", t.home.into(), &self.on_home).into_any_element());
+        let named = Some(t.broke_title.into());
+        screen(&IN_USE, &id, self.bar, self.window, named, held)
+    }
+}
+
 /// Another Althar, or the command line, has the profile open: closing it puts it right.
 #[derive(IntoElement)]
 pub struct ProfileInUse {
@@ -412,4 +453,4 @@ macro_rules! dressed {
     )+};
 }
 
-dressed!(OpenFailed ProfileInUse ApiVersionMismatch DataNotMoved);
+dressed!(Broke OpenFailed ProfileInUse ApiVersionMismatch DataNotMoved);

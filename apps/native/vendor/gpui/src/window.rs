@@ -1681,6 +1681,10 @@ pub struct Window {
     pub(crate) handle: AnyWindowHandle,
     pub(crate) invalidator: WindowInvalidator,
     pub(crate) removed: bool,
+    /// It panicked as it was drawn: nothing updates it, and it closes ([`crate::Panicked`]).
+    pub(crate) given_up: bool,
+    /// A frame of it is being drawn.
+    drawing: bool,
     pub(crate) platform_window: Box<dyn PlatformWindow>,
     pub(crate) display_id: Option<DisplayId>,
     pub(crate) display_observers: SingleSubscriberSet<AnyObserver>,
@@ -3187,6 +3191,8 @@ impl Window {
             handle,
             invalidator,
             removed: false,
+            given_up: false,
+            drawing: false,
             platform_window,
             display_id,
             display_observers: SingleSubscriberSet::new(),
@@ -3849,6 +3855,15 @@ impl Window {
     /// after it has been closed
     pub fn window_bounds(&self) -> WindowBounds {
         self.platform_window.window_bounds()
+    }
+
+    /// What an update of it that panicked ended.
+    pub(crate) fn panicked(&self) -> crate::Panicked {
+        crate::Panicked {
+            window: self.handle,
+            bounds: self.window_bounds(),
+            drawing: self.drawing,
+        }
     }
 
     pub(crate) fn display_id(&self) -> Option<DisplayId> {
@@ -5127,7 +5142,10 @@ impl Window {
 
     #[profiling::function]
     fn draw_frame(&mut self, cx: &mut App) -> ArenaClearNeeded {
-        crate::touched::while_drawing(|| self.draw_frame_now(cx))
+        self.drawing = true;
+        let drawn = crate::touched::while_drawing(|| self.draw_frame_now(cx));
+        self.drawing = false;
+        drawn
     }
 
     fn draw_frame_now(&mut self, cx: &mut App) -> ArenaClearNeeded {

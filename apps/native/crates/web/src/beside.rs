@@ -32,6 +32,7 @@ use crate::drive::logs::{CAPACITY, LogKind, Logs, logs_of};
 use crate::drive::words::{PageDialog, Place, dialog_of};
 use crate::driven::Desk;
 use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
+use crate::sites;
 use crate::tunnels::{Tunnels, target_of};
 use crate::web::{Opening, PageEvent, Web};
 
@@ -1115,16 +1116,7 @@ impl Beside {
         devtools.call("Network.clearBrowserCookies", json!({}), within)?;
         devtools.call("Network.clearBrowserCache", json!({}), within)?;
         self.web.send(ToHelper::ForgetSignIns { page });
-        // Site by site: there is no asking for every one's at once.
-        let origins = locked(&desk.origins).clone();
-        for origin in origins {
-            devtools.call(
-                "Storage.clearDataForOrigin",
-                json!({ "origin": origin, "storageTypes": "all" }),
-                within,
-            )?;
-        }
-        Ok(())
+        desk.sites.clear(&devtools)
     }
 
     /// Opens an owner's page, in its own profile, keeping what it says.
@@ -1170,7 +1162,7 @@ impl Beside {
             desk.sleeps();
         }
         let asked_to_stay = desk.clone();
-        desk.shows(url);
+        desk.sites.shows(url);
         let (keep, kept) = (
             standing.clone(),
             (watchers.clone(), newest.clone(), logs.clone()),
@@ -1211,7 +1203,7 @@ impl Beside {
                             can_forward,
                             ..
                         }) => {
-                            asked_to_stay.shows(url);
+                            asked_to_stay.sites.shows(url);
                             let mut standing = locked(&keep);
                             if !url.is_empty() {
                                 standing.url = url.clone();
@@ -1359,10 +1351,11 @@ impl Beside {
         // The page's console, kept from its start for `logs`.
         if let Some(devtools) = self.web.devtools(page) {
             let logs = logs.clone();
-            let events = devtools.events();
+            let (events, hearing) = (devtools.events(), devtools.clone());
             let (said, told, desk) = (standing.clone(), watchers.clone(), desk.clone());
             std::thread::spawn(move || {
                 for event in events {
+                    sites::hears(&desk.sites, &hearing, &event);
                     match event["method"].as_str() {
                         // A link to a file on this computer, which Chromium keeps a page from following: said under
                         // the bar, as an address refused is (pages.ts's `console-message`).
@@ -1382,9 +1375,8 @@ impl Beside {
                         }
                         Some("Page.frameNavigated") => {
                             let frame = &event["params"]["frame"];
-                            desk.shows(frame["url"].as_str().unwrap_or(""));
                             // A new document: the refs of a snapshot of the last name nothing in it.
-                            if frame["parentId"].is_null() {
+                            if frame["parentId"].is_null() && event["sessionId"].is_null() {
                                 desk.documents.fetch_add(1, Ordering::SeqCst);
                             }
                         }
@@ -1421,11 +1413,12 @@ impl Beside {
                     }
                 }
             });
-            let enable = devtools.clone();
+            let enable = devtools;
             std::thread::spawn(move || {
                 let _ = enable.call("Runtime.enable", json!({}), Duration::from_secs(10));
                 let _ = enable.call("Page.enable", json!({}), Duration::from_secs(10));
                 let _ = enable.call("Log.enable", json!({}), Duration::from_secs(10));
+                sites::watches(&enable, None);
             });
         }
         locked(&self.pages).insert(
