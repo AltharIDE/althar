@@ -4,10 +4,11 @@
 //! A key's name is the renderer's, so the feed's rules (which reads a change touches) read the same here.
 
 use althar_contract::{
-    AcpCatalog, AgentTools, AppSettings, CoordinatorSnapshot, GetAgentCatalogPayload,
-    GetAgentToolsPayload, GetCoordinatorPayload, GetInstructionsPayload, GetServerDetailPayload,
-    GetThreadPayload, Instructions, ListRepositoryOwnersPayload, NoPayload, RepositoryOwner,
-    ServerDetail, SkillList, ThreadSnapshot, calls,
+    AcpCatalog, AgentTools, AppSettings, ConnectionList, CoordinatorSnapshot,
+    GetAgentCatalogPayload, GetAgentToolsPayload, GetCoordinatorPayload, GetInstructionsPayload,
+    GetServerDetailPayload, GetThreadPayload, HomeSnapshot, Instructions,
+    ListRepositoryOwnersPayload, NoPayload, ProjectList, RepositoryOwner, ServerDetail, SkillList,
+    ThreadSnapshot, calls,
 };
 
 use std::cell::RefCell;
@@ -16,8 +17,20 @@ use std::rc::Rc;
 use super::cache::{Read, ReadKey};
 
 /// The projects, as they are listed (`['projects']`).
-pub fn projects() -> Read<althar_contract::ProjectList> {
-    Read::call::<calls::ListProjects>(ReadKey::new("projects"), ())
+pub fn projects() -> Read<ProjectList> {
+    Read::call::<calls::ListProjects>(ReadKey::new("projects"), ()).compared_by(lists_the_same)
+}
+
+/// Whether two answers list the same projects, wherever in the feed each was read.
+fn lists_the_same(one: &ProjectList, other: &ProjectList) -> bool {
+    // Taken apart, so that what the contract adds is compared too, or passed over by name.
+    let ProjectList {
+        cursor: _,
+        positions: _,
+        projects,
+        extra,
+    } = one;
+    *projects == other.projects && *extra == other.extra
 }
 
 /// Where the home reads what the loop did from, for a window (`homeSince`): while the home is open, from where its
@@ -42,7 +55,7 @@ impl HomeSince {
 }
 
 /// The home (`['home']`): every project, and what the loop did since the person last left, from where `since` says.
-pub fn home(since: &HomeSince) -> Read<althar_contract::HomeSnapshot> {
+pub fn home(since: &HomeSince) -> Read<HomeSnapshot> {
     let since = since.clone();
     Read::new(ReadKey::new("home"), move |calls, lane| {
         calls.call_in::<calls::GetHome>(
@@ -54,6 +67,29 @@ pub fn home(since: &HomeSince) -> Read<althar_contract::HomeSnapshot> {
             lane,
         )
     })
+    .compared_by(tells_the_same)
+}
+
+/// Whether two answers show the same home, wherever in the feed each was read.
+fn tells_the_same(one: &HomeSnapshot, other: &HomeSnapshot) -> bool {
+    let HomeSnapshot {
+        calls,
+        cursor: _,
+        events,
+        looked,
+        positions: _,
+        projects,
+        since,
+        tasks,
+        extra,
+    } = one;
+    *calls == other.calls
+        && *events == other.events
+        && *looked == other.looked
+        && *projects == other.projects
+        && *since == other.since
+        && *tasks == other.tasks
+        && *extra == other.extra
 }
 
 /// Althar's settings, as Settings shows them.
@@ -323,8 +359,24 @@ pub fn status() -> Read<althar_contract::Status> {
 }
 
 /// The code hosts and trackers, what is connected to each, and where each project's code is (`['connections']`).
-pub fn connections() -> Read<althar_contract::ConnectionList> {
+pub fn connections() -> Read<ConnectionList> {
     Read::call::<calls::ListConnections>(ReadKey::new("connections"), ())
+        .compared_by(connects_the_same)
+}
+
+/// Whether two answers show the same connections, wherever in the feed each was read.
+fn connects_the_same(one: &ConnectionList, other: &ConnectionList) -> bool {
+    let ConnectionList {
+        connections,
+        cursor: _,
+        places,
+        products,
+        extra,
+    } = one;
+    *connections == other.connections
+        && *places == other.places
+        && *products == other.products
+        && *extra == other.extra
 }
 
 /// What a connection's sign-in can do for one project's repositories there (`['connection-check', …]`): never another
@@ -604,4 +656,55 @@ pub fn load() -> Read<althar_contract::Load> {
 /// The workspace's workers (`['workers']`), each as it stands now.
 pub fn workers() -> Read<althar_contract::WorkspaceWorkers> {
     Read::call::<calls::GetWorkers>(ReadKey::new("workers"), NoPayload)
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_contract::{FeedPositions, ProjectSummary};
+
+    use super::*;
+
+    /// Every change of the workspace moves where the feed stands: read again after one of another project's, an answer says
+    /// what it said. What it lists is compared whole.
+    #[test]
+    fn an_answer_read_further_on_in_the_feed_says_the_same() {
+        let project = serde_json::json!({
+            "id": "p1", "name": "One", "slug": "one", "ink": "teal", "lastWorkAt": null, "onlyAccounts": null,
+            "repositories": [], "repository": null, "rotateAccounts": false, "running": 0, "tasks": 0,
+            "usageLimit": "ask", "working": 0, "worktrees": null, "yours": 0,
+        });
+        let project: ProjectSummary = serde_json::from_value(project).expect("a project");
+        let listed = ProjectList {
+            cursor: 1,
+            projects: vec![project],
+            ..Default::default()
+        };
+        let mut later = ProjectList {
+            cursor: 2,
+            positions: Some(FeedPositions::default()),
+            ..listed.clone()
+        };
+        assert!(lists_the_same(&listed, &later));
+        later.projects[0].name = "Renamed".into();
+        assert!(!lists_the_same(&listed, &later));
+
+        let home = HomeSnapshot::default();
+        let mut later = HomeSnapshot {
+            cursor: 2,
+            positions: Some(FeedPositions::default()),
+            ..home.clone()
+        };
+        assert!(tells_the_same(&home, &later));
+        later.looked = Some("2026-01-01T00:00:00.000Z".into());
+        assert!(!tells_the_same(&home, &later));
+
+        let connected = ConnectionList::default();
+        let mut later = ConnectionList {
+            cursor: 2,
+            ..connected.clone()
+        };
+        assert!(connects_the_same(&connected, &later));
+        later.extra.insert("more".into(), true.into());
+        assert!(!connects_the_same(&connected, &later));
+    }
 }

@@ -163,22 +163,26 @@ export const smallDisk = (megabytes: number): SmallDisk => {
   return {
     at,
     fill: () => {
-      const file = openSync(filler, 'a')
+      mkdirSync(filler)
+      const full = (write: () => void) => {
+        try {
+          for (;;) write()
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOSPC') throw error
+        }
+      }
+      const file = openSync(join(filler, 'large'), 'a')
       try {
         // In ever smaller pieces, so nothing is left over.
-        for (let piece = 1 << 24; piece >= 512; piece /= 2) {
-          const bytes = Buffer.alloc(piece, 1)
-          try {
-            for (;;) writeSync(file, bytes)
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOSPC') throw error
-          }
-        }
+        for (let piece = 1 << 24; piece >= 512; piece /= 2) full(() => writeSync(file, Buffer.alloc(piece, 1)))
       } finally {
         closeSync(file)
       }
+      // And what a disk keeps for the names and the smallest files, as Windows' does.
+      let made = 0
+      full(() => writeFileSync(join(filler, `small-${(made += 1)}`), 'x'.repeat(400)))
     },
-    empty: () => rmSync(filler, { force: true }),
+    empty: () => rmSync(filler, { recursive: true, force: true }),
     close: () => {
       if (process.platform === 'win32') diskpart(`select vdisk file="${image}"`, 'detach vdisk')
       else if (process.platform === 'darwin') execFileSync('hdiutil', ['detach', at, '-force'])
