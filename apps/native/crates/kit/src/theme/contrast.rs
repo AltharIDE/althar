@@ -68,6 +68,7 @@ const ROLES: &[(Role, &[&str])] = &[
             "--on-ink-2",
             "--on-ink-focus",
             "--knob",
+            "--knob-off",
             "--segment-track",
             "--named-gutter",
             "--dot-cutout",
@@ -123,9 +124,6 @@ const ROLES: &[(Role, &[&str])] = &[
             "--t-1",
             "--t-2",
             "--t-3",
-            "--line",
-            "--line-2",
-            "--line-3",
             "--field-edge",
             "--field-edge-hover",
             "--signal-line",
@@ -134,7 +132,6 @@ const ROLES: &[(Role, &[&str])] = &[
             "--danger",
             "--ok",
             "--ok-ink",
-            "--knob-off",
             "--scroll-thumb",
             "--live-step",
             "--track-done",
@@ -180,7 +177,8 @@ const ROLES: &[(Role, &[&str])] = &[
             "--signal-pressed",
         ],
     ),
-    (Role::Gray, &["--t-4"]),
+    // A line is a fill too, behind a switch that is off, whose knob has to show on it and which has to look off.
+    (Role::Gray, &["--t-4", "--line", "--line-2", "--line-3"]),
     (
         Role::Highlight,
         &[
@@ -322,6 +320,9 @@ mod tests {
                 }
                 assert!(ratio(t.on_signal, t.signal_fill) >= 4.5);
                 assert!(ratio(t.on_ink, t.ink_fill) >= 4.5);
+                // A line, and a switch off: its knob on its track, which isn't the track of one on.
+                assert!(ratio(t.line_2, t.n_1) >= 3. && ratio(t.knob_off, t.line_2) >= 3.);
+                assert_ne!(t.line_2, t.ink_fill);
                 assert_eq!(t.lift_pop[0].colour, contrast.text);
             }
         }
