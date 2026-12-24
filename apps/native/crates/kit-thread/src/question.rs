@@ -23,7 +23,6 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::IconName,
     observe::Observe as _,
-    observe::ObservePart as _,
     primitives::{
         AskAnswered, AskCard, AskFoot, Button, ButtonVariant, Field, FieldError, FieldProps, Form,
         LineInput, Problem, ProblemSize, Provide, VisuallyHidden,
@@ -1071,13 +1070,7 @@ fn option_row(
         .when(on, |row| row.class(&STYLES, "on"))
         .id(named(&input_id, "label".into()))
         .on(host)
-        // a part of its own: its edge eases as it is pointed at and picked, which the web's capture samples
-        .finish(|row| {
-            row.observe()
-                .into_any_element()
-                .part("option")
-                .into_any_element()
-        })
+        .finish(|row| row.observe().into_any_element())
         .child(input(
             &input_id,
             &focus,

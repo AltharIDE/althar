@@ -170,12 +170,27 @@ pub struct Pointer {
 thread_local! {
     /// The innermost control the press now going up through the page began on.
     static BEGAN_ON: std::cell::RefCell<Option<ElementId>> = const { std::cell::RefCell::new(None) };
+    /// The innermost control the press now going up through the page is let go on.
+    static ENDED_ON: std::cell::RefCell<Option<ElementId>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The innermost control the press now being heard began on: what holds several (a card with buttons of its own) asks
 /// whose it is.
 pub fn press_began_on() -> Option<ElementId> {
     BEGAN_ON.with_borrow(Clone::clone)
+}
+
+/// The innermost control the press now being heard is let go on. A browser's click is of what holds both ends of a press:
+/// one that goes from a card's title to a button of the card's is neither's.
+pub fn press_ended_on() -> Option<ElementId> {
+    ENDED_ON.with_borrow(Clone::clone)
+}
+
+fn ends_on(id: &ElementId, cx: &mut App) {
+    ENDED_ON.with_borrow_mut(|on| {
+        on.get_or_insert_with(|| id.clone());
+    });
+    cx.defer(|_| ENDED_ON.with_borrow_mut(|on| *on = None));
 }
 
 fn begins_on(id: &ElementId, cx: &mut App) {
@@ -268,6 +283,10 @@ impl Pointer {
                 begins_on(&id, cx);
                 press(true, window, cx)
             }
+        })
+        .on_mouse_up(MouseButton::Left, {
+            let id = id.clone();
+            move |_, _, cx| ends_on(&id, cx)
         })
         // As the event goes down to it: a click that stops the event where it is heard (a step in a card's strip,
         // whose press isn't the card's) is heard before this would be on its way back up, and `:active` would stay.
