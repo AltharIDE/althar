@@ -170,6 +170,16 @@ jobs:
           eval "$ROOT bun run budget:launch --window $WINDOW --node '$(node -p process.execPath)'" | tee "$RUNNER_TEMP/launch.txt" || failed=1
           { echo '```'; cat "$RUNNER_TEMP/launch.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "${failed:-0}"
+      # What two hours of a day leave in each app, played fast (budget/day.ts): held at rest, at each hour's end. Without web
+      # pages, whose engine isn't here. Ten minutes or so.
+      - name: A day
+        if: ${{ !cancelled() && matrix.scenario == 'thread-282' }}
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          eval "$ROOT bun run budget:day --hours 2 --only tasks,turns,screens,finder,window" | tee "$RUNNER_TEMP/day.txt" || failed=1
+          { echo '```'; sed -n '/^MiB/,$p' "$RUNNER_TEMP/day.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "${failed:-0}"
       # What its window draws and what that costs while nothing is asked of it (budget/frames.ts), a budget of its own.
       # Five minutes or so. It says what it asks of the app as it asks it, in the log and not the summary, so where one stops
       # answering the last line says at what; and what of the app still runs then is said after it.
@@ -199,6 +209,7 @@ jobs:
           path: |
             apps/native/conformance/out/budget/frames*
             apps/native/conformance/out/budget/launch*
+            apps/native/conformance/out/budget/day.json
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.json
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.png
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.log

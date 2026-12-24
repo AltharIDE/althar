@@ -40,9 +40,18 @@ impl Render for Nothing {
     }
 }
 
+/// What electron-builder's AppImage starts any app with first, where the system lets a person's programs make no namespaces, as
+/// Ubuntu does since 23.10.
+const UNSANDBOXED: &str = "--no-sandbox";
+
 /// Whether this launch is a trial.
 pub fn asked() -> bool {
-    std::env::args().nth(1).is_some_and(|first| first == ASKED)
+    asked_in(std::env::args().skip(1))
+}
+
+fn asked_in(mut args: impl Iterator<Item = String>) -> bool {
+    args.find(|one| one != UNSANDBOXED)
+        .is_some_and(|first| first == ASKED)
 }
 
 /// Tries, and ends the process.
@@ -90,4 +99,19 @@ pub fn run() -> ! {
     });
     // The app's own run ended with no answer: there is nothing here to open a window on.
     exit(1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_trial_is_one_whatever_its_package_says_before_it() {
+        let asked = |args: &[&str]| asked_in(args.iter().map(|one| (*one).to_owned()));
+        assert!(asked(&[ASKED]));
+        assert!(asked(&[UNSANDBOXED, ASKED]));
+        assert!(!asked(&[]));
+        assert!(!asked(&[UNSANDBOXED]));
+        assert!(!asked(&["althar://task/1", ASKED]));
+    }
 }

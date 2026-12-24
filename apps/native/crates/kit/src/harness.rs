@@ -1,8 +1,9 @@
-//! What the primitives' tests draw in: a window of GPUI's test app with the kit's theme, showing what a test's closure
-//! makes, as the web kit's tests render a component into a page. The window is opened as the app opens its own
+//! What the kits' tests draw in: a window of GPUI's test app with the kit's theme, showing what a test's closure makes,
+//! as the web kit's tests render a component into a page. The window is opened as the app opens its own
 //! (`gpui_kit::open_window`): gpui-base set up, and the view inside its `Root`, which binds Tab and Shift-Tab to its
-//! own moves of focus, so a test presses keys as a person does in the app. Its parts' nodes are read as the gallery reads them
-//! (`crate::observe`), so run them with `--features test-support`.
+//! own moves of focus, so a test presses keys as a person does in the app. Its parts' nodes are read as the gallery reads
+//! them ([`crate::observe`]), so the kit's own are run with `--features test-support`; an area's tests build the kit with
+//! it, and add what is theirs in a `harness.rs` of their own.
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -22,6 +23,9 @@ struct Harness {
 
 impl Render for Harness {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A draw that changes what it drew from is followed by another before `frame` returns: the last is the one read.
+        #[cfg(feature = "test-support")]
+        crate::observe::begin_frame(window);
         let theme = *cx.theme();
         div()
             .size_full()
@@ -34,7 +38,7 @@ impl Render for Harness {
 }
 
 /// A test app with gpui-base set up and the kit's theme put in place, as the app's are.
-pub(crate) fn app() -> TestAppContext {
+pub fn app() -> TestAppContext {
     let app = TestAppContext::build(TestDispatcher::new(0), None);
     app.update(|cx| {
         gpui_kit::base::init(cx);
@@ -45,7 +49,7 @@ pub(crate) fn app() -> TestAppContext {
 }
 
 /// A window showing what `draw` makes, 16 px in from its top-left corner, drawn once.
-pub(crate) fn open(
+pub fn open(
     app: &mut TestAppContext,
     draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
 ) -> &mut VisualTestContext {
@@ -60,8 +64,12 @@ pub(crate) fn open(
 }
 
 /// Draws the window's next frame, as the gallery does, after what its last asked for.
-pub(crate) fn frame(cx: &mut VisualTestContext) {
+pub fn frame(cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
+        // The lines a window keeps are this frame's alone.
+        if window.keeps_painted_text() {
+            window.keep_painted_text(true);
+        }
         #[cfg(feature = "test-support")]
         crate::observe::begin_frame(window);
         window.simulate_next_frame(cx);
@@ -70,23 +78,29 @@ pub(crate) fn frame(cx: &mut VisualTestContext) {
     });
 }
 
+/// Draws the next frame with its lines of text kept, as every one after it: `observe::painted_text` reads them. A window
+/// read so is one assistive technology reads, which draws some things otherwise.
+pub fn read(cx: &mut VisualTestContext) {
+    cx.update(|window, _| window.keep_painted_text(true));
+    frame(cx);
+}
+
 /// Steps the test's clock, and draws the frame there.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
-pub(crate) fn after(by: Duration, cx: &mut VisualTestContext) {
+pub fn after(by: Duration, cx: &mut VisualTestContext) {
     cx.executor().advance_clock(by);
     cx.run_until_parked();
     frame(cx);
 }
 
 /// A press at `at`, down and up, and the frame after it.
-pub(crate) fn click(at: Point<Pixels>, cx: &mut VisualTestContext) {
+pub fn click(at: Point<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_click(at, Modifiers::none());
     frame(cx);
 }
 
 /// Keys pressed and let go, as `"tab"`, `"enter space"`, each with the frame after it. GPUI's own
 /// `simulate_keystrokes` only presses them, and a button is pressed by Enter or Space as it is let go.
-pub(crate) fn keys(keys: &str, cx: &mut VisualTestContext) {
+pub fn keys(keys: &str, cx: &mut VisualTestContext) {
     for key in keys.split_whitespace() {
         let keystroke =
             cx.update(|_, cx| Keystroke::parse_with_os(key, cx.platform_info().os).unwrap());
@@ -101,26 +115,26 @@ pub(crate) fn keys(keys: &str, cx: &mut VisualTestContext) {
 }
 
 /// A point 16 px in, plus `dx` and `dy`: where the first part drawn sits.
-pub(crate) fn inside(dx: f32, dy: f32) -> Point<Pixels> {
+pub fn inside(dx: f32, dy: f32) -> Point<Pixels> {
     point(px(16. + dx), px(16. + dy))
 }
 
 /// A counter a handler bumps.
 #[derive(Clone, Default)]
-pub(crate) struct Count(Rc<Cell<usize>>);
+pub struct Count(Rc<Cell<usize>>);
 
 impl Count {
-    pub(crate) fn bump(&self) {
+    pub fn bump(&self) {
         self.0.set(self.0.get() + 1);
     }
 
-    pub(crate) fn get(&self) -> usize {
+    pub fn get(&self) -> usize {
         self.0.get()
     }
 }
 
 /// The nodes the last frame drew with a role, as the gallery reads them.
 #[cfg(feature = "test-support")]
-pub(crate) fn nodes(cx: &mut VisualTestContext) -> Vec<crate::observe::Node> {
+pub fn nodes(cx: &mut VisualTestContext) -> Vec<crate::observe::Node> {
     cx.update(|window, _| crate::observe::nodes(window))
 }

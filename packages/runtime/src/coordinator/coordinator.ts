@@ -25,7 +25,7 @@ import { Background } from '../kit/background/background'
 import { Busy } from '../workflow/busy/busy'
 import type { Connections } from '../connections/connections'
 import { Errands } from '../connections/errands/errands'
-import { cardIn, postCard, touchCard } from '../store/threads/cards'
+import { cardIn, postCard, touchCard, touchTask } from '../store/threads/cards'
 import { Changes } from '../workflow/changes/changes'
 import { endWords, modelNamer, teamOf, withEffort } from '../sessions/briefs/coordinatorNews'
 import { words } from '../store/words/words'
@@ -625,6 +625,8 @@ export class Coordinator extends Context.Service<
             task: { taskId: child.taskId, slug: child.slug, title: child.title, threadId: row.threadId },
           })
           yield* touchCard(child.taskId)
+          // The lead's own thread moved too: its snapshot names each task it started, which a window on it reads again.
+          yield* touchTask(parent)
         })
 
       /** The title of the task a lead works on, which what it passes on is signed with. */

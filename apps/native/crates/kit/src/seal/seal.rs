@@ -3,9 +3,8 @@
 //! cobalt for a light page, the dark theme's lighter cobalt for a dark one, and the description picks with a
 //! `<picture>`. Its words are outlines ([`glyphs`](super::glyphs)), as an `<img>` can't load a font.
 //!
-//! A code host shows an image only by its address, so the site draws it from one: [`seal_url`] writes it, [`seal_of`]
-//! reads it back, and refuses anything this can't draw. Pure: the settings draw it with
-//! [`Picture`](crate::foundations::picture::Picture). Its words are the image's, in English as the site draws it.
+//! The settings draw it with [`Picture`](crate::foundations::picture::Picture), as the site draws one in a pull request.
+//! Its words are the image's, in English as the site draws it.
 
 use std::fmt::Write as _;
 
@@ -69,9 +68,6 @@ pub struct SealFacts {
     /// The day it passed, as YYYY-MM-DD.
     pub date: String,
 }
-
-/// Where the site draws seals.
-pub const SEAL_ORIGIN: &str = "https://althar.ai";
 
 /// The longest reviewer's name a seal sets.
 pub const MODEL_MAX: usize = 32;
@@ -147,105 +143,6 @@ pub fn sealable(facts: &SealFacts) -> bool {
         _ => return false,
     };
     year >= 100 && (1..=days).contains(&day)
-}
-
-/// `application/x-www-form-urlencoded`, as `URLSearchParams` writes a value.
-fn form_encoded(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => {
-                out.push(byte as char)
-            }
-            b' ' => out.push('+'),
-            _ => {
-                let _ = write!(out, "%{byte:02X}");
-            }
-        }
-    }
-    out
-}
-
-/// A form-encoded value read back, as `URLSearchParams` reads one; bytes that aren't UTF-8 read as U+FFFD.
-fn form_decoded(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let digit = |byte: u8| (byte as char).to_digit(16).map(|digit| digit as u8);
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'+' => out.push(b' '),
-            b'%' => {
-                match (
-                    bytes.get(at + 1).and_then(|b| digit(*b)),
-                    bytes.get(at + 2).and_then(|b| digit(*b)),
-                ) {
-                    (Some(high), Some(low)) => {
-                        out.push(high * 16 + low);
-                        at += 2;
-                    }
-                    _ => out.push(b'%'),
-                }
-            }
-            byte => out.push(byte),
-        }
-        at += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// The address the site draws a seal at. Every fact is in it, so each commit's seal is its own, and a cache keeps it
-/// for good.
-pub fn seal_url(style: SealStyle, facts: &SealFacts, ink: SealInk, origin: &str) -> String {
-    let mut query = format!(
-        "model={}&sha={}&passes={}&date={}",
-        form_encoded(&facts.model),
-        form_encoded(short(&facts.sha)),
-        facts.passes,
-        form_encoded(&facts.date)
-    );
-    if ink == SealInk::Dark {
-        query.push_str("&ink=dark");
-    }
-    format!("{origin}/seal/{}.svg?{query}", style.as_str())
-}
-
-/// What a seal's address asks for, or none where it asks for something a seal can't say.
-pub fn seal_of(url: &str) -> Option<(SealStyle, SealFacts, SealInk)> {
-    // The path and query of an absolute address: what follows its host.
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let rest = rest.find('/').map_or("/", |at| &rest[at..]);
-    let rest = rest.split_once('#').map_or(rest, |(before, _)| before);
-    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let style = path.strip_prefix("/seal/")?.strip_suffix(".svg")?;
-    let style = SEAL_STYLES
-        .into_iter()
-        .find(|known| known.as_str() == style)?;
-    // The first value of each name, as `URLSearchParams.get` reads it.
-    let get = |name: &str| {
-        query
-            .split('&')
-            .filter(|pair| !pair.is_empty())
-            .map(|pair| pair.split_once('=').unwrap_or((pair, "")))
-            .find(|(key, _)| form_decoded(key) == name)
-            .map(|(_, value)| form_decoded(value))
-    };
-    let ink = match get("ink").as_deref() {
-        None | Some("light") => SealInk::Light,
-        Some("dark") => SealInk::Dark,
-        Some(_) => return None,
-    };
-    let passes = get("passes").unwrap_or_default();
-    if passes.is_empty() || passes.len() > 2 || !passes.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let facts = SealFacts {
-        model: get("model").unwrap_or_default(),
-        sha: get("sha").unwrap_or_default(),
-        passes: passes.parse().ok()?,
-        date: get("date").unwrap_or_default(),
-    };
-    (sealable(&facts) && facts.sha.len() == 7).then_some((style, facts, ink))
 }
 
 /// Why a seal couldn't be drawn: its facts are ones it can't say. Check them with [`sealable`] first.
@@ -769,55 +666,37 @@ mod tests {
     }
 
     #[test]
-    fn is_read_back_from_the_address_it_is_drawn_at_in_either_ink() {
-        for style in SEAL_STYLES {
-            for ink in [SealInk::Light, SealInk::Dark] {
-                assert_eq!(
-                    seal_of(&seal_url(style, &facts(), ink, SEAL_ORIGIN)),
-                    Some((style, facts(), ink))
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn names_only_the_commit_s_first_seven_digits_in_its_address() {
-        let full = SealFacts {
-            sha: "2f67c42a0b1c2d3e4f5061728394a5b6c7d8e9f0".into(),
-            ..facts()
+    fn refuses_what_it_cant_say() {
+        let with = |change: fn(&mut SealFacts)| {
+            let mut facts = facts();
+            change(&mut facts);
+            sealable(&facts)
         };
-        assert_eq!(
-            seal_url(SealStyle::Ring, &full, SealInk::Light, SEAL_ORIGIN),
-            "https://althar.ai/seal/ring.svg?model=GPT-6.1+Sol&sha=2f67c42&passes=3&date=2026-10-31"
-        );
-    }
-
-    #[test]
-    fn refuses_an_address_that_asks_for_what_it_can_t_say() {
-        let asked = |query: &str, path: &str| seal_of(&format!("https://althar.ai{path}?{query}"));
-        let good = "model=GPT-6.1+Sol&sha=2f67c42&passes=3&date=2026-10-31";
-        let ring = "/seal/ring.svg";
-        assert!(asked(good, ring).is_some());
-        assert!(asked(good, "/seal/stamp.svg").is_none());
-        assert!(asked(good, "/seal/ring.png").is_none());
-        assert!(asked(&format!("{good}&ink=sepia"), ring).is_none());
-        for (from, to) in [
-            ("2f67c42", "2F67C42"),
-            ("2f67c42", "2f67c4"),
-            ("2f67c42", "2f67c42a"),
-            ("passes=3", "passes=0"),
-            ("passes=3", "passes=100"),
-            ("passes=3", "passes=2.5"),
-            ("2026-10-31", "2026-02-30"),
-            ("2026-10-31", "31-10-2026"),
-            ("GPT-6.1+Sol", ""),
-            ("GPT-6.1+Sol", "Mod%C3%A8le"),
-            ("GPT-6.1+Sol", "+GPT"),
-        ] {
-            assert!(asked(&good.replace(from, to), ring).is_none(), "{to}");
+        assert!(with(|_| {}));
+        assert!(with(|it| it.model = "<script>".into()));
+        for model in ["", "Modèle", " GPT", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"] {
+            let facts = SealFacts {
+                model: model.into(),
+                ..facts()
+            };
+            assert!(!sealable(&facts), "{model}");
         }
-        assert!(asked(&good.replace("GPT-6.1+Sol", &"x".repeat(33)), ring).is_none());
-        assert!(asked(&good.replace("GPT-6.1+Sol", "%3Cscript%3E"), ring).is_some());
+        for sha in ["2F67C42", "2f67c4"] {
+            let facts = SealFacts {
+                sha: sha.into(),
+                ..facts()
+            };
+            assert!(!sealable(&facts), "{sha}");
+        }
+        assert!(!with(|it| it.passes = 0));
+        assert!(!with(|it| it.passes = PASSES_MAX + 1));
+        for date in ["2026-02-30", "31-10-2026"] {
+            let facts = SealFacts {
+                date: date.into(),
+                ..facts()
+            };
+            assert!(!sealable(&facts), "{date}");
+        }
     }
 
     #[test]

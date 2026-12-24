@@ -631,7 +631,6 @@ mod tests {
         usage: CloudUse,
         calls: &Calls,
     ) -> &'a mut VisualTestContext {
-        app.update(gpui_kit::base::init);
         let calls = calls.clone();
         let cx = open(app, move |_, _| {
             let (auto, limit, leave) =

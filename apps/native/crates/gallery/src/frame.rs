@@ -285,3 +285,13 @@ fn inline_root(element: &crate::data::Element) -> bool {
         _ => html::is_inline(element) || element.is_html() && &*element.name == "button",
     }
 }
+
+/// Has the renderer draw this frame too, where `GPUI_CHECK_KEPT_FRAME` asks it to hold what it draws over the frame before
+/// to the frame drawn whole (vendor/README.md, 184): a story draws a picture of its last alone.
+pub fn check_kept(window: &mut gpui_kit::Window) {
+    static CHECKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *CHECKS.get_or_init(|| std::env::var_os("GPUI_CHECK_KEPT_FRAME").is_some()) {
+        // The window that reads a story has nothing to draw with.
+        let _ = window.render_to_image();
+    }
+}

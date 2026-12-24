@@ -65,8 +65,8 @@ mod tests {
 
     use super::KeyValues;
     use crate::{
+        harness::{app, nodes, open},
         observe::Observe,
-        primitives::harness::{app, nodes, open},
     };
 
     /// The module's `grid-template-columns: var(--key) 1fr; gap: 5px 14px`, each pair's `div` out of the way
