@@ -73,6 +73,7 @@ pub(crate) const ERRORS: Errors = Errors {
             turn_in_progress: "The lead is still on its last turn.",
             coordinator_unavailable: crate::generated::en::errors::general::general_codes_coordinator_unavailable,
             database_in_use: "Another copy of Althar is using this profile.",
+            disk_full: "The disk Althar keeps its data on is full, so it couldn’t save that. Free some space, then try again.",
             request_failed: "Althar could not complete this action.",
             connection_closed: "The Althar connection closed.",
             open_elsewhere: crate::generated::en::errors::general::general_codes_open_elsewhere,

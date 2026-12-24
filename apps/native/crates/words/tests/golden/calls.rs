@@ -4110,6 +4110,7 @@ pub fn keys(w: &Words) -> Vec<(String, &'static str, Value)> {
         ("errors.general.codes.commandIdReused", "text", Value::from(w.errors.general.codes.command_id_reused)),
         ("errors.general.codes.turnInProgress", "text", Value::from(w.errors.general.codes.turn_in_progress)),
         ("errors.general.codes.databaseInUse", "text", Value::from(w.errors.general.codes.database_in_use)),
+        ("errors.general.codes.diskFull", "text", Value::from(w.errors.general.codes.disk_full)),
         ("errors.general.codes.requestFailed", "text", Value::from(w.errors.general.codes.request_failed)),
         ("errors.general.codes.connectionClosed", "text", Value::from(w.errors.general.codes.connection_closed)),
         ("errors.general.gone.project", "text", Value::from(w.errors.general.gone.project)),
