@@ -8,7 +8,7 @@ import { expect, test } from 'vite-plus/test'
 import { from } from '../../../native/scripts/package/olderFeeds'
 import { feedsMissing, updaterLacks } from '../../../native/scripts/package/storeKnown'
 import { FEEDS, nameBoth, ourName } from '../../scripts/feeds'
-import { follow } from '../../src/main/updates/channel'
+import { follow, orPatches } from '../../src/main/updates/channel'
 
 /* Which version each Althar is told of, asked by electron-updater's own code as an installed app asks it, of releases made here. */
 
@@ -101,6 +101,34 @@ test('0.12.1 and a 0.13.0 that reads only latest*.yml both go to the last Electr
 test('an Electron release tells every app of itself', async () => {
   for (const app of ['old', 'new'] as const)
     expect(await told('v0.13.0', electron('0.13.0'), 'linux', app)).toEqual({ version: '0.13.0', url: 'v0.13.0/Althar-0.13.0.AppImage' })
+})
+
+test('a computer the native app can’t open on hears of the last Electron version’s patches, and of nothing else', async () => {
+  const updater = { channel: null as string | null, allowDowngrade: true }
+  follow(updater)
+  const asked: Array<string | null> = []
+  const asks = (cant: boolean) =>
+    orPatches(
+      updater,
+      () => {
+        asked.push(updater.channel)
+        expect(updater.allowDowngrade).toBe(false)
+        return told('v0.15.1', native('0.15.1', '0.14.1'), 'linux', updater.channel === 'althar' ? 'new' : 'old', '0.14.0')
+      },
+      () => cant,
+    )
+  expect((await asks(false)).version).toBe('0.15.1')
+  expect(await asks(true)).toEqual({ version: '0.14.1', url: 'v0.14.1/Althar-0.14.1.AppImage' })
+  expect(asked).toEqual(['althar', 'althar', 'latest'])
+  // The newest is asked for first again, after one that failed too.
+  await expect(
+    orPatches(
+      updater,
+      () => (updater.channel === 'althar' ? Promise.resolve() : Promise.reject(new Error('offline'))),
+      () => true,
+    ),
+  ).rejects.toThrow('offline')
+  expect(updater).toEqual({ channel: 'althar', allowDowngrade: false })
 })
 
 test('an app that reads our feed still takes nothing older than itself', () => {
