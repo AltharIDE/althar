@@ -1140,12 +1140,6 @@ impl WaylandWindowStatePtr {
                     state.tiling = configure.tiling;
                     let visibility_changed = state.visibility != configure.visibility;
                     state.visibility = configure.visibility;
-                    if visibility_changed
-                        && !configure.visibility.is_visible()
-                        && let Some(renderer) = state.renderer.as_mut()
-                    {
-                        renderer.let_go_of_frame();
-                    }
                     // Limit interactive resizes to once per vblank
                     let throttled = configure.resizing && state.resize_throttle;
                     if throttled {

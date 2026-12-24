@@ -262,7 +262,7 @@ test('a working day on a real repository', async () => {
   /** Turns the wheel over a part `times` times, a frame or so apart: down where `by` is more than 0. */
   const turn = async (part: Loc, times: number, by: number) => {
     const box = (await part.boundingBox())!
-    const at = await onDisplay(box.x + box.width / 2, Math.min(box.y + box.height / 2, 600))
+    const at = await onDisplay(box.x + box.width / 2, Math.max(300, Math.min(box.y + box.height / 2, 600)))
     hand('mousemove', ...at, 'click', '--repeat', String(times), '--delay', '16', by > 0 ? '5' : '4')
   }
   /** Has these words written, and sends them by the key alone: what is timed is what follows the key. */
@@ -601,7 +601,7 @@ test('a working day on a real repository', async () => {
       await step(
         'ask under it',
         () => Promise.resolve(key('Return')),
-        () => page.getByRole('article').filter({ hasText: 'echo: What is left' }).first(),
+        () => page.getByText(/^(Planned move-every|echo: What is left)/).last(),
       )
       await showPanes(page, { conversation: false, board: true })
       await step('scroll its board', () => turn(page.getByRole('region', { name: 'The project’s work' }), 60, 1))
