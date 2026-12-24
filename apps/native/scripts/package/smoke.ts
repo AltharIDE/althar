@@ -352,14 +352,17 @@ check('Althar opens, its first screen drawn from its runtime', opened)
   // On Linux it unpacks itself, saying so for each file, in a folder of its own: another start of the same one shares the open
   // Althar's, and takes it away as it ends.
   const apart = mkdtempSync(join(home, 'trial-'))
+  // An AppImage passes it on after `--no-sandbox` on a computer such as a runner (crates/app/src/trial.rs).
+  const untouched = join(apart, 'profile')
   const { status, signal, stderr, error } = spawnSync(installed.program, ['--althar-trial'], {
-    env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', TMPDIR: apart },
+    env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', TMPDIR: apart, ALTHAR_PROFILE: untouched },
     encoding: 'utf8',
     stdio: ['ignore', 'ignore', 'pipe'],
     timeout: 150_000,
     maxBuffer: 1 << 30,
   })
   check('tried, it says it opens here', status === 0, `${status ?? signal} ${error?.message ?? ''} ${stderr.trim().split('\n').at(-1)}`)
+  check('and is no Althar of anybody’s: it starts no profile', !existsSync(untouched))
 }
 if (!windows && !mac) {
   // Unpacked, every start of it shares its files: one that only comes to the open Althar leaves them there.
