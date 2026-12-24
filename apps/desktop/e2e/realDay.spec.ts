@@ -11,7 +11,18 @@ import { test } from '@playwright/test'
 
 import { author } from '../tests/repository'
 import { appKind, expect, launch, type App, type Loc, type Win } from './driver/driver'
-import { backToWork, openFirstProject, projectSettings, say, showPanes, shown, startTask, toConversation } from './driver/flows'
+import {
+  backToWork,
+  layoutItem,
+  openFirstProject,
+  openLayout,
+  projectSettings,
+  say,
+  showPanes,
+  shown,
+  startTask,
+  toConversation,
+} from './driver/flows'
 
 /*
  * A working day on a real repository, in either app: opened from its folder, an idea asked on Home, tasks planned and started,
@@ -25,6 +36,7 @@ import { backToWork, openFirstProject, projectSettings, say, showPanes, shown, s
  * The repository is cloned, so nothing is done to it. REAL_DAY_BUILD names another build of the app, and REAL_DAY_PARTS the
  * parts of the day to go through, of `idea,files,diagram,finder,review,board,automation,again`, all of them where it says none.
  * REAL_DAY_WEB is a `profile/web` kept from another run of the native app, its web engine unpacked already.
+ * REAL_DAY_TASKS is how many tasks the board part starts, 30 where it says none.
  * What it times is pressed, typed and scrolled by the display's own pointer and keys (`xdotool`), so both apps hear the same,
  * and neither is charged for how its driver presses.
  */
@@ -33,7 +45,7 @@ const REPOSITORY = process.env.REAL_DAY
 const PARTS = process.env.REAL_DAY_PARTS?.split(',')
 const on = (part: string) => PARTS === undefined || PARTS.includes(part)
 const OUT = 'test-results'
-const TASKS = 30
+const TASKS = Number(process.env.REAL_DAY_TASKS ?? 30)
 const FILES = 50
 const LINES = 100
 const BIG = 'Move every surface to the new tokens'
@@ -242,6 +254,12 @@ test('a working day on a real repository', async () => {
     const at = await onDisplay(box.x + box.width / 2, Math.min(box.y + box.height / 2, 600))
     hand('mousemove', ...at, 'click', '--repeat', String(times), '--delay', '16', by > 0 ? '5' : '4')
   }
+  /** Has these words written, and sends them by the key alone: what is timed is what follows the key. */
+  const written = async (words: string) => {
+    await writing().click()
+    await writing().fill(words)
+    await page.still()
+  }
   const back = () =>
     page
       .getByRole('button', { name: /^Back to harbour/ })
@@ -307,9 +325,10 @@ test('a working day on a real repository', async () => {
         'day/notebook.ipynb',
         'packages/contracts/api.schema.json',
       ]
+      await written(files.map((one) => `\`${one}\``).join(', '))
       await step(
         'names its files',
-        () => say(page, files.map((one) => `\`${one}\``).join(', ')),
+        () => Promise.resolve(key('Return')),
         () => page.getByRole('button', { name: `Open ${files.at(-1)}` }).last(),
       )
       for (const file of files) {
@@ -481,13 +500,16 @@ test('a working day on a real repository', async () => {
       await showPanes(page, { conversation: true, board: false })
       await step(`${TASKS} tasks`, async () => {
         for (let i = 1; i < TASKS; i++)
-          await startTask(page, `Tidy part ${i} of the settings`, i % 3 === 0 ? '[lead:wait]' : '[lead:finish]')
+          // One it couldn't press Start on is a plan on the board all the same, and the day goes on.
+          await startTask(page, `Tidy part ${i} of the settings`, i % 3 === 0 ? '[lead:wait]' : '[lead:finish]').catch(() => undefined)
       })
+      await openLayout(page)
       await step(
         'the board',
-        () => showPanes(page, { conversation: false, board: true }),
+        () => press(layoutItem(page, 'Board')),
         () => page.getByRole('region', { name: 'The project’s work' }),
       )
+      await showPanes(page, { conversation: false, board: true })
       await step('scroll the board', () => turn(page.getByRole('region', { name: 'The project’s work' }), 60, 1))
       await step('ten seconds with work running', () => sleep(10_000))
       await step(
@@ -535,6 +557,37 @@ test('a working day on a real repository', async () => {
       )
       await expect(page.getByRole('heading', { name: 'harbour', level: 1 })).toBeVisible()
     }
+  } finally {
+    await app.close()
+  }
+})
+
+/*
+ * The same repository opened the next morning, with the tasks a day left: REAL_DAY_HOME is the folder such a day kept (its
+ * `althar-day-…`, which it leaves), opened as it stands, as often as asked, so two builds open the very same.
+ */
+test('a day opened again', async () => {
+  const home = process.env.REAL_DAY_HOME
+  test.skip(home === undefined, 'Set REAL_DAY_HOME to the folder of a day gone by')
+  // oxlint-disable-next-line althar/spec-time -- As above: a project of a hundred tasks opened by hand.
+  test.setTimeout(600_000)
+  const began = performance.now()
+  const since = () => Math.round(performance.now() - began)
+  const app = await launch(home ?? '', {}, process.env.REAL_DAY_BUILD === undefined ? {} : { build: process.env.REAL_DAY_BUILD })
+  try {
+    const page = app.window
+    // oxlint-disable-next-line althar/spec-time -- How long is what it measures: minutes, where each card asks git.
+    const long = { timeout: 300_000 }
+    const project = page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^harbour/ })
+    await project.waitFor(long)
+    const window = since()
+    await page.setSize(1440, 900)
+    await project.click()
+    await page.getByRole('heading', { name: 'harbour', level: 1 }).waitFor(long)
+    const opened = since()
+    // The day leaves the board on show, so it is what the project opens on.
+    await page.getByRole('article').first().waitFor(long)
+    process.stdout.write(`${JSON.stringify({ app: appKind(), window, project: opened, board: since() })}\n`)
   } finally {
     await app.close()
   }
