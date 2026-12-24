@@ -12,6 +12,7 @@ conformance/
   budget/     C4's memory budget: each app's window side on the same seeded scenarios
   held.json   stories that never settle, and when each is read
   accepted.json   differences accepted, each with its reason; it may only shrink
+  elsewhere.json  stories the gallery doesn't draw, each with the window of the app compared in its place
   out/        captures, reports and budget results (not kept in git)
 ```
 
@@ -381,6 +382,11 @@ who accepted it and the component it belongs to. A component's entries are
 frozen when it is marked done, and from then on may only shrink. The report
 lists every case with what failed, and a side-by-side picture: web, native and
 their difference.
+
+No story goes uncounted. The comparison says how many of the web's it skipped,
+which the gallery doesn't draw, and fails on one `elsewhere.json` doesn't name:
+its window (`bun run windows`), which holds what the story shows in the app
+itself, and why it is no story here.
 
 ```jsonc
 [

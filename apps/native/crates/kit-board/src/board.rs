@@ -337,7 +337,8 @@ impl RenderOnce for Board {
             .and_then(|ease| easing_columns(&ease, &to, now(cx), window, cx));
         // `safe center`: columns wider than the board start at its left edge (the engine centres what overflows).
         let least = |tracks: &[Track]| tracks.iter().map(|track| track[0]).sum::<f32>();
-        let overflows = width > 0. && least(eased.as_ref().unwrap_or(&to)) > width + 0.5;
+        // One with no width at all overflows too.
+        let overflows = least(eased.as_ref().unwrap_or(&to)) > width + 0.5;
         let controlled = self.folds.is_some();
         let fold: Fold = {
             let (kept, folds, on) = (kept.clone(), folds.clone(), self.on_folds_change.clone());
