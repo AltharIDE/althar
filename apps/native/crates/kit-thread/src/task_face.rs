@@ -10,7 +10,6 @@ use althar_kit::{
     dom::{
         floats::{floats_host, hosting},
         stick::{SLACK, stick_to_bottom},
-        virtual_thread::VirtualThread as _,
     },
 };
 use gpui_kit::{
