@@ -310,7 +310,7 @@ mod tests {
     use gpui_kit::{IntoElement, Role};
 
     use super::LinkButton;
-    use crate::primitives::harness::{Count, app, click, inside, nodes, open};
+    use crate::harness::{Count, app, click, inside, nodes, open};
 
     /// `aria-busy` is only said: the web's link is still a button a press reaches, and its consumer leaves the press
     /// out while it is busy.

@@ -75,6 +75,10 @@ pub fn watch(log: MainLog, window: &mut Window, cx: &App) {
     let cx = cx.to_async();
     window.on_took(move |took| {
         #[cfg(feature = "test-hooks")]
+        if let Took::Frame(_) = took {
+            crate::hooks::felt::drawn();
+        }
+        #[cfg(feature = "test-hooks")]
         if let Took::Press {
             event,
             press,

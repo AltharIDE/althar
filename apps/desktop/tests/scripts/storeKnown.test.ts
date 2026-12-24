@@ -4,7 +4,13 @@ import { lastElectron, older, unknownTo } from '../../../native/scripts/package/
 
 /* Whether a native release may be cut: the last Electron release has to know every migration of its store. */
 
-const release = (tag_name: string, given: { readonly draft?: boolean; readonly prerelease?: boolean } = {}) => ({
+interface Given {
+  readonly draft?: boolean
+  readonly prerelease?: boolean
+  readonly assets?: ReadonlyArray<{ readonly name: string; readonly id: number }>
+}
+
+const release = (tag_name: string, given: Given = {}) => ({
   tag_name,
   draft: false,
   prerelease: false,
@@ -24,6 +30,13 @@ test('the last Electron release is the newest published one of the app, by versi
   expect(lastElectron([release('v1.1.0'), release('v1.0.0'), ...releases], '1.0.0')).toBe('v0.12.1')
   expect(lastElectron([release('host-v0.5.0')], null)).toBeUndefined()
   expect([older('0.9.0', '0.12.0'), older('v1.0.0', 'v0.12.0'), older('0.12.0', '0.12.0')]).toEqual([true, false, false])
+})
+
+test('a native release is never the last Electron one, once the switch is taken back too', () => {
+  const native = release('v0.15.0', { assets: [{ name: 'Althar-0.15.0-linux-x64-symbols.tar.gz', id: 1 }] })
+  const releases = [native, release('v0.14.0', { assets: [{ name: 'Althar-0.14.0.AppImage', id: 2 }] })]
+  expect(lastElectron(releases, null)).toBe('v0.14.0')
+  expect(lastElectron([release('v0.16.0'), ...releases], '0.17.0')).toBe('v0.16.0')
 })
 
 test('names each migration that release lacks, wherever in the order it is, and nothing else in the folder', () => {

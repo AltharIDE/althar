@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use althar_client::{HERE, Workspace};
+use althar_client::{HERE, Workspace, limits};
 use althar_contract::{
     AgentModels, AttachedFile, AttachedFileKind, LineComment, Picture, SentCanvasComment, SentFile,
 };
@@ -23,9 +23,9 @@ use super::drafts::Drafts;
 use super::history::{Step, put_back};
 use crate::host::{AddedFrom, Hosted, ImageRefused};
 use crate::model::{Scope, State};
-use crate::shared::items::files::{self, Attached, MESSAGE_FILES_COUNT, meta_of, refused_text};
+use crate::shared::items::files::{self, Attached, meta_of, refused_text};
 use crate::shared::items::images::{
-    MESSAGE_IMAGES_COUNT, Previews, ReadImage, SentImage, picture_of, picture_url, sent_of,
+    Previews, ReadImage, SentImage, picture_of, picture_url, sent_of,
 };
 
 /// The agent a message would go to: its name, and whether it takes images (none where it hasn't said).
@@ -437,7 +437,7 @@ impl Attachments {
     /// the line says where there was not room. Gives the id of each chip made, in order.
     pub fn begin_images(&self, names: &[String]) -> Vec<String> {
         // Clipboard reads can finish after another paste or drop has added attachments.
-        let room = MESSAGE_IMAGES_COUNT.saturating_sub(self.waiting().len());
+        let room = limits::IMAGES.saturating_sub(self.waiting().len());
         if names.len() > room {
             self.set_note(Some(crate::shared::items::images::too_many()));
         }
@@ -503,7 +503,7 @@ impl Attachments {
     /// Files are being added, named `names`: each shows at once as one being measured, up to the room the message has.
     /// Gives the id of each chip made, in order.
     pub fn begin_files(&self, names: &[String]) -> Vec<String> {
-        let room = (MESSAGE_FILES_COUNT as usize).saturating_sub(self.waiting_files().len());
+        let room = (limits::FILES).saturating_sub(self.waiting_files().len());
         if names.len() > room {
             self.set_note(Some(files::too_many()));
         }
@@ -615,11 +615,11 @@ impl Attachments {
         }
         // More than a message carries, as after one given back beside others added meanwhile: none is dropped, and the
         // person picks.
-        if waiting.len() > MESSAGE_IMAGES_COUNT {
+        if waiting.len() > limits::IMAGES {
             self.set_note(Some(crate::shared::items::images::too_many()));
             return None;
         }
-        if files.len() > MESSAGE_FILES_COUNT as usize {
+        if files.len() > limits::FILES {
             self.set_note(Some(files::too_many()));
             return None;
         }
@@ -750,11 +750,11 @@ impl Attachments {
             .iter()
             .filter(|picture| picture.digest.is_some())
             .count();
-        if self.waiting().len() + kept > MESSAGE_IMAGES_COUNT {
+        if self.waiting().len() + kept > limits::IMAGES {
             self.set_note(Some(crate::shared::items::images::no_room()));
             return false;
         }
-        if self.waiting_files().len() + said.files.len() > MESSAGE_FILES_COUNT as usize {
+        if self.waiting_files().len() + said.files.len() > limits::FILES {
             self.set_note(Some(files::no_room()));
             return false;
         }

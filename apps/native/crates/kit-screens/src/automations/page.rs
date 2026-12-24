@@ -256,10 +256,10 @@ impl RenderOnce for Naming {
             .default_value(self.name.to_string())
             .invalid(self.missing)
             .focus_when(self.focus)
+            .max_length(LONGEST)
             .on_change(move |name, window, cx| {
                 if let Some(on) = &on {
-                    let name: String = name.chars().take(LONGEST).collect();
-                    on(name.into(), window, cx);
+                    on(name.clone(), window, cx);
                 }
             });
         let naming = el(&STYLES, "naming").state(State::Focus, focused);
@@ -441,10 +441,11 @@ impl AutomationPage {
             .aria_label(t.name)
             .default_value(draft.to_string())
             .focus_when(focus)
+            .max_length(LONGEST)
             .on_change(move |name, _, cx| {
-                let name: String = name.chars().take(LONGEST).collect();
+                let name = name.clone();
                 typing.update(cx, |kept, cx| {
-                    kept.renaming = Some(name.into());
+                    kept.renaming = Some(name);
                     cx.notify();
                 });
             });

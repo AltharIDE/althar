@@ -144,13 +144,6 @@ fn hash(seed: &str) -> u32 {
     })
 }
 
-/// Murmur3's finaliser: every bit of the hash stirred into every other, so its low bits are as good as its high.
-fn mix(h: u32) -> u32 {
-    let h = (h ^ (h >> 16)).wrapping_mul(0x85ebca6b);
-    let h = (h ^ (h >> 13)).wrapping_mul(0xc2b2ae35);
-    h ^ (h >> 16)
-}
-
 /// Mulberry32: numbers from 0 to 1, the same run for the same start.
 struct Random(u32);
 
@@ -190,27 +183,11 @@ pub fn composition(seed: &str) -> [MarkCell; 4] {
     [cells[0], cells[1], cells[2], cells[3]]
 }
 
-/// An ink for a project nobody has given one. The seed chooses where to start, so the same seed gets the same ink; an
-/// ink in `taken`, such as the other projects' inks, is passed over while a free one is left.
-///
-/// Keep what this returns. Choose the ink once, when the project is made, with the inks of the projects that exist
-/// then, and store it with the project; after that, read it, never work it out again. Worked out on every render, it
-/// would change whenever another project is added, removed or listed in a different order, and differ between devices:
-/// the opposite of a mark you learn by sight.
-pub fn project_ink(seed: &str, taken: &[ProjectInk]) -> ProjectInk {
-    let inks = ProjectInk::ALL;
-    let start = mix(hash(seed)) as usize % inks.len();
-    (0..inks.len())
-        .map(|i| inks[(start + i) % inks.len()])
-        .find(|ink| !taken.contains(ink))
-        .unwrap_or(inks[start])
-}
-
 #[cfg(test)]
 mod tests {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
 
-    use super::{CellFill, CellShape, MarkCell, ProjectInk, composition, project_ink};
+    use super::{CellFill, CellShape, MarkCell, composition};
 
     fn seeds() -> Vec<String> {
         (0..400).map(|i| format!("project-{i}")).collect()
@@ -220,7 +197,7 @@ mod tests {
         MarkCell { shape, fill, turn }
     }
 
-    /// What the web kit draws for the same seeds (`composition`, `projectInk` run in Bun), so the two give a project the
+    /// What the web kit draws for the same seeds (`composition` run in Bun), so the two give a project the
     /// same mark.
     #[test]
     fn draws_what_the_web_draws() {
@@ -253,16 +230,6 @@ mod tests {
                 cell(Square, Deep, 1)
             ]
         );
-        for (seed, ink) in [
-            ("kestrel", ProjectInk::Olive),
-            ("halyard", ProjectInk::Plum),
-            ("tessera", ProjectInk::Slate),
-            ("b", ProjectInk::Slate),
-            ("project-7", ProjectInk::Brick),
-            ("é😀x", ProjectInk::Indigo),
-        ] {
-            assert_eq!(project_ink(seed, &[]), ink, "{seed}");
-        }
     }
 
     #[test]
@@ -291,32 +258,5 @@ mod tests {
             assert!(cells.iter().filter(|c| c.fill == CellFill::Paper).count() <= 1);
             assert!(cells.iter().all(|c| c.turn <= 3));
         }
-    }
-
-    #[test]
-    fn gives_the_same_seed_the_same_ink_and_spreads_seeds_evenly() {
-        assert_eq!(project_ink("kestrel", &[]), project_ink("kestrel", &[]));
-        let seeds = seeds();
-        let mut counts: HashMap<ProjectInk, usize> = HashMap::new();
-        for seed in &seeds {
-            *counts.entry(project_ink(seed, &[])).or_default() += 1;
-        }
-        let even = seeds.len() as f64 / ProjectInk::ALL.len() as f64;
-        for ink in ProjectInk::ALL {
-            let count = *counts.get(&ink).unwrap_or(&0) as f64;
-            assert!(count > even * 0.4 && count < even * 1.6, "{ink:?}: {count}");
-        }
-    }
-
-    #[test]
-    fn passes_over_inks_already_taken_while_one_is_free() {
-        let own = project_ink("kestrel", &[]);
-        assert_ne!(project_ink("kestrel", &[own]), own);
-        let all_but: Vec<ProjectInk> = ProjectInk::ALL
-            .into_iter()
-            .filter(|ink| *ink != ProjectInk::Rose)
-            .collect();
-        assert_eq!(project_ink("kestrel", &all_but), ProjectInk::Rose);
-        assert_eq!(project_ink("kestrel", &ProjectInk::ALL), own);
     }
 }

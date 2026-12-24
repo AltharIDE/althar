@@ -477,8 +477,12 @@ mod tests {
         let caught = std::sync::Arc::new(std::sync::Mutex::new(None));
         let kept = caught.clone();
         let before = std::panic::take_hook();
+        // The hook is the whole process's: another test's panic, meant there, isn't this one's.
+        let this = std::thread::current().id();
         std::panic::set_hook(Box::new(move |info| {
-            *kept.lock().unwrap() = Some(panic_thrown(info))
+            if std::thread::current().id() == this {
+                *kept.lock().unwrap() = Some(panic_thrown(info))
+            }
         }));
         let _ = std::panic::catch_unwind(|| panic!("the store went away"));
         std::panic::set_hook(before);

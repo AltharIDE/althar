@@ -519,6 +519,16 @@ impl X11Connection {
         let screen = &xcb_connection.setup().roots[x_root_index];
         let compositor_gpu = detect_compositor_gpu(&xcb_connection, screen);
 
+        // Where the desktop says its text's size, and with it the scale (`Xft.dpi`), as it changes.
+        check_reply(
+            || "Failed to listen to the root window's properties",
+            xcb_connection.change_window_attributes(
+                screen.root,
+                &xproto::ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+            ),
+        )
+        .log_err();
+
         let xcb_connection = Rc::new(xcb_connection);
 
         let ximc = X11rbClient::init(Rc::clone(&xcb_connection), x_root_index, None).ok();
@@ -908,6 +918,36 @@ impl X11Client {
         }
     }
 
+    /// The desktop's resources changed: every window is drawn at the scale they say now.
+    fn rescale(&self) {
+        let (windows, scale_factor) = {
+            let mut state = self.0.borrow_mut();
+            let Some(resource_database) =
+                x11rb::resource_manager::new_from_default(&*state.xcb_connection).log_err()
+            else {
+                return;
+            };
+            let scale_factor = get_scale_factor(
+                &state.xcb_connection,
+                &resource_database,
+                state.x_root_index,
+            );
+            state.resource_database = resource_database;
+            if (scale_factor - state.scale_factor).abs() < 0.001 || !valid_scale_factor(scale_factor)
+            {
+                return;
+            }
+            state.scale_factor = scale_factor;
+            let windows: Vec<_> = (state.windows.values())
+                .map(|window| window.window.clone())
+                .collect();
+            (windows, scale_factor)
+        };
+        for window in windows {
+            window.rescale(scale_factor).log_err();
+        }
+    }
+
     pub(crate) fn get_window(&self, win: xproto::Window) -> Option<X11WindowStatePtr> {
         let state = self.0.borrow();
         state
@@ -1113,6 +1153,11 @@ impl X11Client {
                     .set_bounds(bounds)
                     .context("X11: Failed to set window bounds")
                     .log_err();
+            }
+            Event::PropertyNotify(event)
+                if event.atom == u32::from(xproto::AtomEnum::RESOURCE_MANAGER) =>
+            {
+                self.rescale();
             }
             Event::PropertyNotify(event) => {
                 let window = self.get_window(event.window)?;

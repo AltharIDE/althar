@@ -29,28 +29,58 @@ pub struct Layers {
     pub em: f32,
 }
 
-/// The pictures worked out so far, by what they are and their size in device pixels.
+/// The pictures worked out so far, by what they are and their box's size in device pixels, each with where in its box it
+/// starts: what is clear round it isn't kept.
 #[derive(Default)]
-struct Drawn(Pictures<(u64, u32, u32)>);
+struct Drawn(Pictures<(u64, u32, u32), (u32, u32)>);
 
 impl Global for Drawn {}
 
-/// The picture for `key`, kept or worked out now.
+/// The picture for `key` and where it starts, kept or worked out now: all of it, or as `cut`, only what shows.
 fn drawn(
     key: (u64, u32, u32),
+    cut: bool,
     work: impl FnOnce() -> Vec<u8>,
     window: &Window,
     cx: &mut App,
-) -> Option<Arc<RenderImage>> {
+) -> Option<(Arc<RenderImage>, (u32, u32))> {
     let kept = &mut cx.default_global::<Drawn>().0;
-    if let Some(image) = kept.drawn(&key) {
-        return Some(image);
+    if let Some(found) = kept.drawn_with(&key) {
+        return Some(found);
     }
     let (_, width, height) = key;
-    let buffer = image::RgbaImage::from_raw(width, height, work())?;
+    let whole = image::RgbaImage::from_raw(width, height, work())?;
+    let (buffer, start) = match cut {
+        true => shown(whole),
+        false => (whole, (0, 0)),
+    };
     let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-    kept.keep(key, image.clone(), most(window));
-    Some(image)
+    kept.keep_with(key, image.clone(), start, most(window));
+    Some((image, start))
+}
+
+/// The part of a picture that isn't clear, and where in it that starts: a line at the head of a tall box is a line. Of one
+/// all clear, a pixel.
+fn shown(whole: image::RgbaImage) -> (image::RgbaImage, (u32, u32)) {
+    let (width, height) = whole.dimensions();
+    let (mut left, mut right, mut top, mut bottom) = (width, 0, height, 0);
+    for (y, row) in (0..).zip(whole.as_raw().chunks_exact(4 * width as usize)) {
+        let shows = |pixel: &[u8; 4]| pixel[3] != 0;
+        let (pixels, _) = row.as_chunks::<4>();
+        if let Some(first) = pixels.iter().position(shows) {
+            let last = pixels.iter().rposition(shows).unwrap_or(first);
+            (left, right) = (left.min(first as u32), right.max(last as u32 + 1));
+            (top, bottom) = (top.min(y), y + 1);
+        }
+    }
+    if right == 0 {
+        (left, right, top, bottom) = (0, 1, 0, 1);
+    }
+    if (right - left, bottom - top) == (width, height) {
+        return (whole, (0, 0));
+    }
+    let part = image::imageops::crop_imm(&whole, left, top, right - left, bottom - top);
+    (part.to_image(), (left, top))
 }
 
 /// How many pictures are kept.
@@ -126,7 +156,15 @@ impl Element for Layers {
         ];
         let mut hasher = DefaultHasher::new();
         (&self.layers, &self.masks).hash(&mut hasher);
-        (border.map(f32::to_bits), self.em.to_bits(), scale.to_bits()).hash(&mut hasher);
+        // Round corners are its box's, so one that has them is kept whole.
+        let whole = self.radius.iter().any(Option::is_some);
+        (
+            border.map(f32::to_bits),
+            self.em.to_bits(),
+            scale.to_bits(),
+            whole,
+        )
+            .hash(&mut hasher);
         let work = || {
             let area = (width, height);
             layers::pixels(
@@ -139,14 +177,16 @@ impl Element for Layers {
                 area,
             )
         };
-        let Some(image) = drawn((hasher.finish(), width, height), work, window, cx) else {
+        let key = (hasher.finish(), width, height);
+        let Some((image, (left, top))) = drawn(key, !whole, work, window, cx) else {
             return;
         };
+        let part = image.size(0).map(|side| i32::from(side) as f32);
         let at = Bounds::new(
-            point(px(x / scale), px(y / scale)),
-            gpui_kit::size(px(width as f32 / scale), px(height as f32 / scale)),
+            point(px((x + left as f32) / scale), px((y + top as f32) / scale)),
+            gpui_kit::size(px(part.width / scale), px(part.height / scale)),
         );
-        let side = at.size.width.min(at.size.height);
+        let side = px(width.min(height) as f32 / scale);
         let [top_left, top_right, bottom_right, bottom_left] = self.radius.map(|radius| {
             match radius {
                 Some(Len::Percent(share)) => side * share,
@@ -162,5 +202,29 @@ impl Element for Layers {
             bottom_left,
         };
         let _ = window.paint_image(at, at, corners, image, 0, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_what_shows_of_a_picture() {
+        let picture = |shows: &[(u32, u32)]| {
+            let mut picture = image::RgbaImage::new(40, 30);
+            for (x, y) in shows {
+                picture.put_pixel(*x, *y, image::Rgba([9, 8, 7, 1]));
+            }
+            picture
+        };
+        let (part, start) = shown(picture(&[(4, 2), (30, 2), (12, 5)]));
+        assert_eq!((part.dimensions(), start), ((27, 4), (4, 2)));
+        assert_eq!(part.get_pixel(8, 3).0, [9, 8, 7, 1]);
+        assert_eq!(part.get_pixel(0, 1).0, [0; 4]);
+        let (part, start) = shown(picture(&[(0, 0), (39, 29)]));
+        assert_eq!((part.dimensions(), start), ((40, 30), (0, 0)));
+        let (part, start) = shown(picture(&[]));
+        assert_eq!((part.dimensions(), start), ((1, 1), (0, 0)));
     }
 }

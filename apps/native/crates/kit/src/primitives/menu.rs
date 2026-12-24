@@ -498,11 +498,6 @@ impl RenderOnce for Menu {
                     outside_changer.change(false, window, cx);
                 }
             }));
-            let changer = changer.clone();
-            layer.on_close(
-                Rc::new(move |window, cx| changer.change(false, window, cx)),
-                cx,
-            );
         }
 
         let (anchor, placed, hovered, pressed) = {
@@ -1881,10 +1876,8 @@ mod plays {
     };
 
     use super::{Menu, MenuItem, MenuProps, MenuRadioGroup, MenuRadioItem};
-    use crate::primitives::{
-        Button, Dialog,
-        harness::{after, app, click, keys, nodes, open},
-    };
+    use crate::harness::{after, app, click, keys, nodes, open};
+    use crate::primitives::{Button, Dialog};
 
     fn named(
         role: accesskit::Role,
@@ -2234,8 +2227,8 @@ mod keys {
     };
 
     use super::{Menu, MenuItem};
+    use crate::harness::{Count, after, app, click, inside, keys, open};
     use crate::primitives::Button;
-    use crate::primitives::harness::{Count, after, app, click, inside, keys, open};
 
     fn letter(letter: &str, cx: &mut VisualTestContext) {
         cx.simulate_event(KeyDownEvent {

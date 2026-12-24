@@ -39,7 +39,18 @@ pub fn part_by<V: 'static, K: PartialEq + 'static, E: IntoElement>(
     cx: &Context<V>,
     draw: impl Fn(&mut V, &mut Window, &mut Context<V>) -> E + 'static,
 ) -> Kept<(u64, K)> {
-    let view = cx.entity();
+    part_of(id, key, &cx.entity(), draw)
+}
+
+/// [`part_by`], of a view drawing with no context of its own at hand: what stands beside a conversation, laid out by its
+/// workbench. Scrolled, it draws itself, and none of the conversation.
+pub fn part_of<V: 'static, K: PartialEq + 'static, E: IntoElement>(
+    id: impl Into<ElementId>,
+    key: K,
+    view: &Entity<V>,
+    draw: impl Fn(&mut V, &mut Window, &mut Context<V>) -> E + 'static,
+) -> Kept<(u64, K)> {
+    let view = view.clone();
     kept(id, (moved(), key), move |window, cx| {
         view.update(cx, |view, cx| draw(view, window, cx).into_any_element())
     })
