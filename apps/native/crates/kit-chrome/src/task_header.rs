@@ -10,7 +10,7 @@
 //! room for, pointing or focusing says that. A task that waits for other tasks says when it starts, and its words are
 //! a button: they open what it waits for and what waits for it ([`TaskWaits`]).
 //!
-//! The words are the kit's (`words().kit.chrome.task_header`); the web's `text` override is not ported.
+//! The words are the kit's (`words().kit.chrome.task_header`).
 
 use std::rc::Rc;
 

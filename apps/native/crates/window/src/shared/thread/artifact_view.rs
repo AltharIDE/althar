@@ -83,6 +83,14 @@ impl RenderOnce for InThread {
 }
 
 impl Draws {
+    /// How long ago an artifact's newest version was drawn, as its picture says it.
+    pub(super) fn artifact_when(&self, artifact: &ArtifactItemContent) -> Option<String> {
+        let chat = self.reads.on_board(&artifact.task_id);
+        let canvases = self.reads.canvases(&artifact.project_id).data()?;
+        let summary = canvas_of(&canvases, &artifact.task_id, chat.as_ref())?;
+        Some(ago(&summary.latest.at, self.now))
+    }
+
     /// An artifact started in the thread, as it is now.
     pub(super) fn artifact(
         &self,
@@ -118,7 +126,7 @@ impl Draws {
                 Some(TaskPhase::Running | TaskPhase::Planned | TaskPhase::Drafting)
             ),
             asks: phase == Some(TaskPhase::Waiting),
-            when: latest.map(|latest| ago(&latest.at, self.now).into()),
+            when: self.artifact_when(artifact).map(Into::into),
             picture: latest.and_then(picture_of).map(Into::into),
             note: latest
                 .and_then(|latest| latest.note.clone())

@@ -103,7 +103,7 @@ whether to host a copy, some 800 MB a version, before a build is taken down ther
 
 **Who can't be reached:** someone whose native app doesn't stay open for the ten seconds until it checks. They are told nothing, and
 download 0.14.0 by hand: it opens on what the native app left, as long as no migration came between. The trial before the move is there to
-make them few; it opens a window, but not the runtime. **What tells us:** crash reports and usage data, which say the version, from
+make them few: it opens a window and has the runtime answer on an empty folder. A store of theirs the runtime can't move is told in the app itself. **What tells us:** crash reports and usage data, which say the version, from
 whoever shares them. **The owner decides** what is bad enough to stop, before publishing.
 
 ## Found and mended on this walk
