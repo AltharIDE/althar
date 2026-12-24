@@ -22,6 +22,7 @@ import { join } from 'node:path'
 
 import { defaultProfile } from '../../../../packages/runtime/src/kit/files/locations.ts'
 import { macBuild } from '../../../desktop/scripts/archs.ts'
+import { signer } from './mac.ts'
 import { desktop, productName, version } from './stage.ts'
 import { FIRST_NATIVE, lastElectron } from './storeKnown.ts'
 
@@ -127,6 +128,14 @@ const install = async () => {
   renameSync(released(`${productName}-${before}.AppImage`), program)
   chmodSync(program, 0o755)
   return true
+}
+
+/** What a Mac's signature says any newer version of an app has to be (`codesign -d -r-`). */
+const requirementOf = (app: string) => {
+  const said = spawnSync('codesign', ['-d', '-r-', app], { encoding: 'utf8' })
+  const found = /designated => (.+)/.exec(`${said.stdout}${said.stderr}`)?.[1]
+  if (found === undefined) throw new Error(`${app} says no requirement: ${said.stderr}`)
+  return found
 }
 
 const start = (env: NodeJS.ProcessEnv, ...args: ReadonlyArray<string>) => {
@@ -360,8 +369,16 @@ await throughElectron(feed?.url)
 
 if (mac) {
   // As dragging the new one onto the old does: the old goes whole.
+  const theirs = requirementOf(macApp)
   rmSync(macApp, { recursive: true })
   execFileSync('ditto', ['-x', '-k', join(dist, macBuild(productName, version, process.arch).zip), applications])
+  // What a Mac knows an app by: its permissions (the microphone, notifications, folders) stay with one that meets the requirement
+  // they were given to, and Squirrel lets no other in its place. Only a release is signed so.
+  if (signer() === '-') process.stdout.write("      signed by nobody, so not held to the old app's requirement\n")
+  else {
+    const met = spawnSync('codesign', ['--verify', '-R', `=${theirs}`, macApp], { encoding: 'utf8' })
+    check('a Mac takes it for the same app, with what it was allowed', met.status === 0, `${theirs}\n${met.stderr}`)
+  }
 } else check('the native app is in its place', await until(() => existsSync(program) && statSync(program).ctimeMs !== was, 120))
 if (windows) await until(() => !spawnSync('tasklist', { encoding: 'utf8' }).stdout.toLowerCase().includes('-setup'), 120)
 if (process.platform !== 'linux') {

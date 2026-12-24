@@ -6,7 +6,7 @@
 //! Blocking where it waits (a DevTools call), so it is called from a thread of the shell's own, never one that answers
 //! the person; opening, input and closing never wait.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -125,6 +125,8 @@ struct Inner {
     life: Mutex<Lifetime>,
     pages: Mutex<HashMap<PageId, Page>>,
     next: AtomicU32,
+    /// The profiles a page was opened with since Althar started.
+    opened: Mutex<HashSet<String>>,
     /// Counts helpers started, so a late end of one isn't taken for the next's.
     started: AtomicU64,
     /// Whether the helper running said it was ready.
@@ -178,6 +180,7 @@ impl Web {
                 life: Mutex::new(Lifetime::new()),
                 pages: Mutex::new(HashMap::new()),
                 next: AtomicU32::new(1),
+                opened: Mutex::default(),
                 started: AtomicU64::new(0),
                 ready: AtomicBool::new(false),
                 dark: AtomicBool::new(false),
@@ -391,6 +394,9 @@ impl Web {
                 }
             },
         };
+        let fresh = profile
+            .as_ref()
+            .is_some_and(|one| locked(&self.inner.opened).insert(one.clone()));
         process.send(&ToHelper::Open {
             page,
             url: opening.url,
@@ -400,6 +406,7 @@ impl Web {
             purpose: opening.purpose,
             frames: path.to_string_lossy().into_owned(),
             profile,
+            fresh,
             listening: opening.listening,
             allowed: opening.allowed,
             ways,
@@ -412,13 +419,28 @@ impl Web {
         // it for a windowless page on Chromium 158: `FileSelectHelper::RunFileChooserOnUIThread` now ends a request
         // whose page isn't visible in a window of a least size before it makes the dialog, and CEF asks the handler
         // only as the dialog is made.
+        // A canvas's page and a worker's run in a window of its own ask the same way.
+        let choosers = [
+            ("Page.enable", json!({})),
+            (
+                "Page.setInterceptFileChooserDialog",
+                json!({ "enabled": true }),
+            ),
+        ];
+        let asks = |(method, params): (&str, Value)| {
+            process.send(&ToHelper::Devtools {
+                page,
+                message: json!({ "id": unheard(), "method": method, "params": params }).to_string(),
+            });
+        };
+        if matches!(
+            opening.purpose,
+            Purpose::Beside | Purpose::Canvas | Purpose::Preview
+        ) {
+            choosers.into_iter().for_each(&asks);
+        }
         if opening.purpose == Purpose::Beside {
-            for (method, params) in [
-                ("Page.enable", json!({})),
-                (
-                    "Page.setInterceptFileChooserDialog",
-                    json!({ "enabled": true }),
-                ),
+            asks(
                 // A site that asks for a name and password (HTTP authentication) shows its own answer, as in Electron,
                 // where nothing gives one: left to Chrome's own code, the load ends for a prompt no windowless page has.
                 // Heard so only of what is held on its way: documents, each let on at once ([`lets_on`]).
@@ -433,15 +455,23 @@ impl Web {
                         "handleAuthRequests": true,
                     }),
                 ),
-            ] {
-                process.send(&ToHelper::Devtools {
-                    page,
-                    message: json!({ "id": unheard(), "method": method, "params": params })
-                        .to_string(),
-                });
-            }
+            );
         }
         Ok(page)
+    }
+
+    /// Dismisses what a page no one sees asks (an alert as it loads), which would hold it: no one is there to answer.
+    /// Whether that is what was heard.
+    pub(crate) fn dismisses(&self, event: &PageEvent) -> bool {
+        let PageEvent::Said(FromHelper::Dialog { page, .. }) = event else {
+            return false;
+        };
+        self.send(ToHelper::Answer {
+            page: *page,
+            accept: false,
+            text: None,
+        });
+        true
     }
 
     fn process(&self) -> Option<Arc<Process>> {
@@ -559,6 +589,7 @@ impl Web {
             | FromHelper::Address { page, .. }
             | FromHelper::Title { page, .. }
             | FromHelper::Cursor { page, .. }
+            | FromHelper::Dragging { page, .. }
             | FromHelper::Failed { page, .. }
             | FromHelper::Devtools { page, .. }
             | FromHelper::Popup { page, .. }

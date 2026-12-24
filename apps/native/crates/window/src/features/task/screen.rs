@@ -1873,12 +1873,13 @@ impl TaskScreen {
             })
             .composer(parts::view(&self.composer));
         // Code opened since takes a canvas's place, as a canvas opened takes its.
-        if self.canvas.is_some() && self.opened.is_open() {
+        let on_top = self.opened.code().is_on_top();
+        if self.canvas.is_some() && self.opened.is_open() && !on_top {
             self.canvas = None;
             self.beside = None;
         }
         // And a page's, which the app still has: `p` shows it again.
-        if self.beside.is_some() && self.opened.is_open() {
+        if self.beside.is_some() && self.opened.is_open() && self.canvas.is_none() {
             self.beside = None;
             hide(&head.task.id, cx);
         }
@@ -1896,7 +1897,8 @@ impl TaskScreen {
                 }))
             }
         });
-        let (beside, opened) = (self.beside.clone(), self.opened.clone());
+        // Code a canvas names is over it, until it goes back.
+        let (beside, opened) = (self.beside.clone().filter(|_| !on_top), self.opened.clone());
         opened.code().set_steps(opened.code().is_open().then(|| {
             let steps = cx.entity().downgrade();
             Steps {
@@ -1910,7 +1912,7 @@ impl TaskScreen {
         let versions = rounds_drawn.versions.clone();
         let ran = ran_last(items);
         let face = (self.benches).lay(face, page, window, cx, |width, window, cx| match beside {
-            Some(beside) => Some(div().size_full().child(beside).into_any_element()),
+            Some(beside) => Some(opened.code().over(div().size_full().child(beside))),
             None => opened.panel(width, now, &ran, &*versions, window, cx),
         });
         // What the lead names opens beside the thread, from any part of it.
@@ -2768,6 +2770,11 @@ impl TaskScreen {
             return None;
         };
         if only.remote.is_some() {
+            return None;
+        }
+        // An older workspace doesn't let a window on another computer.
+        let calls = self.live.read(cx).workspace().calls().clone();
+        if !(calls.can_call("ListRepositoryOwners") && calls.can_call("PublishRepository")) {
             return None;
         }
         let list = self.connections.data();

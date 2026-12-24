@@ -5,10 +5,11 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { macBuild, wrongArchs } from '../../../desktop/scripts/archs.ts'
-import { joinFeeds, refresh } from '../../../desktop/scripts/feed.ts'
+import { joinFeeds, refresh, withNeeds } from '../../../desktop/scripts/feed.ts'
 import { NOT_NOTARIZING, notarize, notaryAuth } from '../../../desktop/scripts/notarize.ts'
 import { agedWords } from '../order/age.ts'
 import { layOut, signApp, signDmg, signer } from './mac.ts'
+import { assertGlibc, needsOn } from './needs.ts'
 import { buildProgram, PROFILE } from './program.ts'
 import { assertStoreKnown } from './storeKnown.ts'
 import { assertResources, buildBundles, description, desktop, productName, stageResources, version } from './stage.ts'
@@ -250,6 +251,7 @@ for (const arch of arches) {
         ['althar-web-helper', 'althar-web-helper'],
       ] as const) {
         cpSync(join(programs, built), join(app, name))
+        assertGlibc(join(app, name))
         stripped(join(app, name))
         chmodSync(join(app, name), 0o755)
       }
@@ -264,12 +266,14 @@ for (const arch of arches) {
       const name = names.find((one) => one.endsWith(end) || one === end.replace('.yml', `-${arch}.yml`))
       if (name === undefined) throw new Error(`The packages are missing ${end}`)
       process.stdout.write(`${join(dist, name)}\n`)
+      if (end.endsWith('.yml'))
+        writeFileSync(join(dist, name), withNeeds(readFileSync(join(dist, name), 'utf8'), needsOn(process.platform)))
     }
   }
 }
 if (mac && !folderOnly) {
   const feed = join(dist, 'latest-mac.yml')
-  writeFileSync(feed, joinFeeds(macFeeds))
+  writeFileSync(feed, withNeeds(joinFeeds(macFeeds), needsOn(process.platform)))
   if (!existsSync(feed)) throw new Error('The packages are missing latest-mac.yml')
   process.stdout.write(`${feed}\n`)
 }

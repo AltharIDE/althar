@@ -369,8 +369,38 @@ impl Passwords for Keychain {
     }
 }
 
+/// The mock Keychain Playwright gives the Electron app (`use-mock-keychain`), for the native one under the specs' driver:
+/// a spec's home holds no keychain, and a Mac asks about that in a dialog nobody answers. Its password is Chromium's, so
+/// either app opens what the other sealed. A spec of the real one says so (`ALTHAR_NATIVE_KEYRING`), as in Electron, and
+/// no release has it.
+#[cfg(all(target_os = "macos", feature = "test-hooks"))]
+struct MockKeychain;
+
+#[cfg(all(target_os = "macos", feature = "test-hooks"))]
+impl MockKeychain {
+    fn wanted() -> bool {
+        std::env::var_os("ALTHAR_DRIVER").is_some()
+            && std::env::var_os("ALTHAR_NATIVE_KEYRING").is_none_or(|real| real != "1")
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "test-hooks"))]
+impl Passwords for MockKeychain {
+    fn password(&mut self, _make: bool) -> Result<Option<String>, Failure> {
+        Ok(Some("mock_password".to_owned()))
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub fn system_keyring(_window: &std::path::Path) -> Box<dyn Keyring> {
+    #[cfg(feature = "test-hooks")]
+    if MockKeychain::wanted() {
+        return Box::new(PasswordKeyring::new(
+            MockKeychain,
+            b"v10",
+            oscrypt::MAC_ROUNDS,
+        ));
+    }
     let passwords = Keychain {
         service: format!("{APP_NAME} Safe Storage"),
         account: format!("{APP_NAME} Key"),

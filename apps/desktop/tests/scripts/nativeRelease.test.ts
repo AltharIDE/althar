@@ -5,7 +5,9 @@ import { join } from 'node:path'
 
 import { expect, test } from 'vite-plus/test'
 
+import { entriesOf, withNeeds } from '../../scripts/feed'
 import { developerIdIn } from '../../../native/scripts/package/mac'
+import { glibcIn, needsOn } from '../../../native/scripts/package/needs'
 import { EVERY, filesFor, updaterTakes, wrongIn } from '../../../native/scripts/package/releaseFiles'
 import { shipsNative } from '../../../native/scripts/package/storeKnown'
 import { pinsIn } from '../../../native/scripts/package/webEngine'
@@ -57,6 +59,26 @@ test('a release is every system’s files and nothing else, each feed saying wha
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }
+})
+
+test('a feed says what its version needs of a computer, and is read as before', () => {
+  const feed = `version: ${version}\nfiles:\n  - url: a.AppImage\n    sha512: abc\n    size: 3\npath: a.AppImage\nsha512: abc\n`
+  const said = withNeeds(feed, needsOn('linux'))
+  expect(said).toBe(`${feed}minimumGlibc: '2.34'\n`)
+  expect(entriesOf(said)).toEqual(entriesOf(feed))
+  expect(withNeeds(feed, needsOn('darwin'))).toContain("minimumSystemVersion: '22.6.0'")
+  expect(withNeeds(feed, needsOn('win32'))).toBe(feed)
+})
+
+test('a program needs the newest glibc it asks for, but for what it can do without', () => {
+  const said = [
+    '  0x0040: Version: 1  File: libc.so.6  Cnt: 3',
+    '  0x0050:   Name: GLIBC_2.39  Flags: WEAK  Version: 24',
+    '  0x0060:   Name: GLIBC_2.4  Flags: none  Version: 2',
+    '  0x0070:   Name: GLIBC_2.34  Flags: none  Version: 3',
+  ].join('\n')
+  expect(glibcIn(said)).toBe('2.34')
+  expect(glibcIn('')).toBe('0')
 })
 
 test('electron-updater takes each system’s package from its feed, and the site’s Download none of the symbols', () => {

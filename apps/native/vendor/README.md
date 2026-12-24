@@ -658,13 +658,15 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
      showing where (`App::active_drag_of`), as a paste does. On Linux and FreeBSD what is selected in a field, by the pointer
      or the keys, is the primary selection, but never a password's, and the middle button pastes it where it is pressed.
 147. **On macOS a mark for the direction takes no room** (`gpui_platform_apple`). CoreText gives one its font lacks (U+200F,
-    U+200E, U+061C) the room of a space, so a paragraph of Hebrew that begins with one stood 3.6 px in from its edge. That
-    room is taken back from what follows, and the mark takes no letter spacing.
+    U+200E, U+061C, and those that embed, override and isolate) the room of a space, so a paragraph of Hebrew that begins
+    with one stood 3.6 px in from its edge. That room is taken back from what follows, and the mark takes no letter spacing.
 148. **What the elements of a hidden view keep is held** (`gpui`). An element's state goes with the first frame it isn't in,
     so a screen left for another lost what was picked, unfolded and scrolled in it. `Kept::holding` keeps the states of a
     view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
     it. A state that acts as it is let go of, or for as long as it is asked for, is made with `Window::use_passing_state`
     and goes as ever: a tooltip's life is one, and what a test finds an element by (`gpui-component`, `gpui-base`).
+    What a pointer does to an element that hasn't scrolled isn't held, nor where a transition was (`gpui-base`): most of a
+    screen's states are those, and nothing of them is there once it is hidden.
 149. **The Dock is heard whatever is open, and a window comes forward by a token given for it** (`gpui`,
     `gpui_platform_macos`, `gpui_platform_linux`). A press on the Dock's icon was passed on only with no window open, and
     AppKit counts a panel round the notch as one, so it opened nothing. And a notification's daemon or a launcher on Wayland
@@ -687,6 +689,23 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     What a Mac's alert and Windows' task dialog say, their words and buttons, is put together by a function of its own, so
     a test reads it with no box on the screen: on a Mac in a program of its own (`tests/question.rs`), as AppKit makes one
     on the main thread alone.
+157. **What scrolls does by the middle button** (`gpui`), on Windows, as Chromium has it there alone
+     (`App::set_middle_button_scrolls`). Pressed over a box with room to scroll, its content goes the way the pointer is from
+     the press, at Chromium's speed for how far, until the next press, which presses nothing else, or Escape; let go further
+     off than 15 px, it ends there. A press that something stops starts none. The cursor is the system's own for
+     sizing up and down, or across: Chromium's, with a dot between its arrows, is a picture of its own.
+158. **A grid item's baseline is where it is at its columns' width** (`taffy`). It was measured at its least width before
+    any column was sized, and never again: a name that may break anywhere wrapped to a line a letter there, and what
+    stood beside it by its baseline was set by the last of them.
+159. **A Mac's pickers are sheets of the window they are asked from** (`gpui_platform_macos`), as Electron has them: the
+     app's main window, where it has no sheet over it already, else by themselves as they were. What an alias stands for is
+     picked, not the alias. `tests/panel.rs` holds the sheet, on a real window.
+
+160. **A drag goes out of the app to others, on every system** (`gpui`, and each `gpui_platform_*`). X11 and Windows took none
+     out, macOS and Wayland only files. `Window::drag_out` hands the system what would be copied
+     (`ExternalDragPayload::Item`): a file, a web address as a link, words with their HTML. X11 is spoken to as XDND's
+     source has it (`x11/drag_out.rs`), the window with the button down telling each it goes over; Windows drags with the
+     shell's own object and loop. A payload an element already gave by `external_drag_payload` goes out there too.
 
 ### What the patches don't do yet
 

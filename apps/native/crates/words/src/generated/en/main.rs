@@ -44,6 +44,11 @@ pub(crate) const MAIN: Main = Main {
             stopped: crate::generated::en::main::app::runtime_stopped,
             start_local_first: "Start the local workspace before connecting to the worker.",
         },
+        unopened: MainAppUnopened {
+            title: "Althar couldn’t open its window",
+            body: "This computer’s graphics driver can’t draw Althar. Your projects are as you left them.",
+            body_on_linux: "Althar draws with Vulkan, and this computer has no driver for it. On most systems the package is mesa-vulkan-drivers. Your projects are as you left them.",
+        },
         windows: MainAppWindows {
             local_services_unavailable: "This connection cannot use files, previews or credentials on this computer. Use a local window for them.",
         },
