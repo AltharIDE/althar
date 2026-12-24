@@ -2061,7 +2061,7 @@ impl Core {
         // Chromium draws no line under it, nor through it.
         (run.underline, run.strikethrough) = (None, None);
         let shaped = (window.text_system()).shape_line(ellipsis, root.size, &[run], None);
-        let wide = shaped.width;
+        let wide = self.snapped(shaped.width);
         let mut keep = line.frags.len();
         let mut after = None;
         for index in (0..line.frags.len()).rev() {
