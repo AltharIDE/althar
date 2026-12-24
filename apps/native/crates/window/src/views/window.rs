@@ -28,9 +28,9 @@ use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Context, Div, Entity, FontWeight, HeldStates,
-    InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent,
-    ModifiersChangedEvent, ParentElement, Render, Role, SharedString, Stateful,
+    AnyElement, AnyView, App, AppContext, Context, Div, Entity, FocusHandle, FontWeight,
+    HeldStates, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
+    KeystrokeEvent, ModifiersChangedEvent, ParentElement, Render, Role, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, WindowId, div,
     px,
 };
@@ -246,6 +246,10 @@ pub struct WindowView {
     news: Rc<News>,
     /// The first screen, while this computer has no project yet, and over the one made on its way until it opens it.
     start: Option<(Entity<StartScreen>, Subscription)>,
+    /// Where the page under the bar starts, which Tab can go on from, and whether it is to: the welcome's Open went
+    /// with the welcome.
+    page_start: FocusHandle,
+    into_page: bool,
     /// Which project's coordinator is asked for, in each workspace: Home says words to one, its project's screen takes
     /// them.
     coordinators: HashMap<String, Coordinators>,
@@ -381,6 +385,8 @@ impl WindowView {
             host,
             news,
             start: None,
+            page_start: cx.focus_handle(),
+            into_page: false,
             coordinators: HashMap::new(),
             bar_ends: HashMap::new(),
             finders: HashMap::new(),
@@ -1149,6 +1155,9 @@ impl WindowView {
         self.begin_elsewhere(cx);
         if let Some((start, _)) = &self.start {
             if start.read(cx).ended() {
+                if start.read(cx).opened() {
+                    self.into_page = true;
+                }
                 self.start = None;
                 cx.notify();
             }
@@ -2110,6 +2119,16 @@ impl WindowView {
         Some(Launch::new("launch").ready(ready).quick(comes_back))
     }
 
+    /// Where the page starts, under the bar: nothing to see or to reach, but where Tab goes on from once what was
+    /// pressed on the welcome has gone, as a browser goes on from where it was. It is let go once a frame has had it.
+    fn page_start(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> Div {
+        if std::mem::take(&mut self.into_page) {
+            window.focus(&self.page_start, cx);
+            window.on_next_frame(|window, cx| window.blur(cx));
+        }
+        div().absolute().size_0().track_focus(&self.page_start)
+    }
+
     /// All the window shows.
     fn page(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> Stateful<Div> {
         #[cfg(feature = "test-hooks")]
@@ -2271,6 +2290,7 @@ impl WindowView {
                         .test_support(),
                 )
             })
+            .child(self.page_start(window, cx))
             .child(div().flex_1().min_h_0().child(body))
             // Over the window, out of its flow: the box and its scrim take no room among the screens.
             .children(self.finder_over(&workspace).map(|finder| {
