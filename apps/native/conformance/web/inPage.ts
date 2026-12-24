@@ -289,6 +289,35 @@ export const settle = async ({ rounds, scriptWait }: { rounds: number; scriptWai
     looping = await asking()
   }
   step()
+  // Held as styles: a paused animation is painted by the compositor, now and then from before its pause.
+  const rules: string[] = []
+  for (const animation of paused) {
+    const effect = animation.effect
+    if (animation.playState !== 'paused' || !(effect instanceof KeyframeEffect) || effect.target === null) continue
+    const { target, pseudoElement } = effect
+    if (pseudoElement === null) {
+      try {
+        animation.commitStyles()
+        animation.cancel()
+      } catch {
+        // Of an element that isn't drawn.
+      }
+      continue
+    }
+    // A pseudo-element has no style of its own to write to: a rule has all its animations' properties.
+    const now = getComputedStyle(target, pseudoElement)
+    const moved = target
+      .getAnimations({ subtree: true })
+      .map((one) => one.effect)
+      .filter((one): one is KeyframeEffect => one instanceof KeyframeEffect && one.target === target && one.pseudoElement === pseudoElement)
+      .flatMap((one) => one.getKeyframes().flatMap((keyframe) => Object.keys(keyframe)))
+      .filter((name) => !['offset', 'computedOffset', 'easing', 'composite'].includes(name))
+      .map((name) => name.replaceAll(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`))
+    const held = [...new Set(moved)].map((name) => `${name}: ${now.getPropertyValue(name)} !important;`)
+    target.setAttribute(`data-held-${rules.length}`, '')
+    rules.push(`[data-held-${rules.length}]${pseudoElement} { animation: none !important; ${held.join(' ')} }`)
+  }
+  if (rules.length > 0) document.head.append(Object.assign(document.createElement('style'), { textContent: rules.join('\n') }))
   await frame()
   await frame()
   return { settled: still && !looping && running().length === 0, infinite: paused.size, looping }

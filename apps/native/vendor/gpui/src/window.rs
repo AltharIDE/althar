@@ -1758,6 +1758,7 @@ pub struct Window {
     default_prevented: bool,
     /// What the keys nothing takes scroll.
     pub(crate) scrolls_by_key: crate::elements::ScrollsByKey,
+    pub(crate) middle_scroll: Option<crate::elements::MiddleScroll>,
     pub(crate) mouse_position: Point<Pixels>,
     mouse_hit_test: HitTest,
     pub(crate) modifiers: Modifiers,
@@ -2952,6 +2953,9 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);
+                        if !active {
+                            window.end_middle_scroll(cx);
+                        }
                         if active && let Some(tabs) = window.platform_window.tabbed_windows() {
                             SystemWindowTabController::sync_tab_group(cx, tabs);
                         }
@@ -3214,6 +3218,7 @@ impl Window {
             focus_lost_path: SmallVec::new(),
             default_prevented: true,
             scrolls_by_key: Default::default(),
+            middle_scroll: None,
             mouse_position,
             mouse_hit_test: HitTest::default(),
             modifiers,
@@ -8501,12 +8506,13 @@ impl Window {
         subscription
     }
 
-    fn reset_cursor_style(&self, cx: &mut App) {
+    pub(crate) fn reset_cursor_style(&self, cx: &mut App) {
         // Set the cursor only if we're the active window.
         if self.is_window_hovered() {
             // A drag can start before the next paint records its cursor in the frame.
             let style = cx
                 .active_drag_cursor_style()
+                .or_else(|| self.middle_scroll.as_ref().map(|scroll| scroll.cursor()))
                 .or_else(|| self.rendered_frame.cursor_style(self))
                 .unwrap_or(CursorStyle::Arrow);
             cx.platform.set_cursor_style(style);
@@ -8561,6 +8567,14 @@ impl Window {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         self.press_came(&event, cx);
+        if self.middle_scroll_hears(&event, cx) {
+            #[cfg(feature = "profiler")]
+            self.window_profiler.end_input(false);
+            return DispatchEventResult {
+                propagate: false,
+                default_prevented: true,
+            };
+        }
         let update_count_before = self.invalidator.update_count();
         // Track input modality for focus-visible styling. Hover doesn't go by it: it stays through typing.
         let old_modality = self.last_input_modality;
@@ -8639,9 +8653,7 @@ impl Window {
             // Translate dragging and dropping of external files from the operating system
             // to internal drag and drop events.
             PlatformInput::FileDrop(file_drop) => match file_drop {
-                FileDropEvent::Entered { position, paths } => {
-                    self.dragged_in(position, paths, cx)
-                }
+                FileDropEvent::Entered { position, paths } => self.dragged_in(position, paths, cx),
                 FileDropEvent::TextEntered { position, text } => {
                     self.dragged_in(position, text, cx)
                 }
@@ -8988,6 +9000,13 @@ impl Window {
                 self.blur(cx);
             }
             self.scrolls_by_key.pressed(self.focus_generation);
+            if let Some(down) = event.downcast_ref::<crate::MouseDownEvent>()
+                && down.button == MouseButton::Middle
+                && cx.propagate_event
+            {
+                // What takes the focus prevents the default, so only one kept to itself starts none.
+                self.middle_scroll_starts(down.position, cx);
+            }
         }
 
         if cx.has_active_drag() {
@@ -11137,14 +11156,14 @@ mod tests {
     use crate::{
         AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
         ContentMask, Context, Corners, CursorStyle, DevicePixels, DispatchPhase, DragMoveEvent,
-        Empty, Entity, ExternalDragPayload, ExternalPaths, ExternalText, FileDragPaths, FileDropEvent,
-        FocusHandle, FontId, GlyphId, InputEvent as _, InteractiveElement as _, IntoElement,
-        KeyDownEvent, Keystroke, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-        MouseUpEvent, ParentElement, Pixels, PlatformAtlas as _, PlatformInput, Point, Render,
-        RenderGlyphParams, RenderImage, RenderSvgParams, RequestFrameOptions, ScaledPixels,
-        SharedString, StatefulInteractiveElement as _, Styled, TestAppContext, ThermalState,
-        TouchDragEvent, TouchEvent, TouchId, TouchPhase, Underline, UnderlineStyle, Window,
-        WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
+        Empty, Entity, ExternalDragPayload, ExternalPaths, ExternalText, FileDragPaths,
+        FileDropEvent, FocusHandle, FontId, GlyphId, InputEvent as _, InteractiveElement as _,
+        IntoElement, KeyDownEvent, Keystroke, LongPressEvent, MouseButton, MouseDownEvent,
+        MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, PlatformAtlas as _, PlatformInput,
+        Point, Render, RenderGlyphParams, RenderImage, RenderSvgParams, RequestFrameOptions,
+        ScaledPixels, SharedString, StatefulInteractiveElement as _, Styled, TestAppContext,
+        ThermalState, TouchDragEvent, TouchEvent, TouchId, TouchPhase, Underline, UnderlineStyle,
+        Window, WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
         prelude::FluentBuilder as _, px, size,
     };
 

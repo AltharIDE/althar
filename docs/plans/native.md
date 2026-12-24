@@ -552,6 +552,8 @@ What must be true before a native release is cut, apart from its specs and budge
   packaging a release runs it first (CI without `--unsigned`). Once native has shipped,
   `FIRST_NATIVE` there names its first version, so that Electron's last stays the one asked, and a migration after that is
   the end of going back: the owner's to decide then.
+- **Nobody is moved to an app their computer can't open.** The native app needs macOS 13.5 or glibc 2.34, and its feed says so. An
+  Electron app reads Linux' only from the version that has `updates/runsHere.ts`, so that goes out in 0.13, before the switch.
 - **A crash can be named.** The app ships with no symbols, so a panic says each place by how far into the program it is.
   Packaging keeps that build's own symbols in `out/symbols`, in no package, and the release carries them as
   `Althar-<version>-<system>-<processor>-symbols.tar.gz` beside its installers. Unpacked,
@@ -608,6 +610,8 @@ What only the owner can settle, none of it needing a new secret:
 
 No runner presses what these need pressed, nor signs in to a desktop. Each is tried once on the draft, by someone at that machine:
 
+- **Moving over**, on a Mac and Windows: Electron pinned to the Dock or taskbar, used, then updated into the native app: the pin
+  opens it, and on a Mac dictating, a notification and a project in Documents ask for nothing again.
 - **Windows**: a notification left until its banner goes, then pressed in the notification centre, opens its thread; a picture
   kept in a folder with a space in its name is shown selected in Explorer.
 - **A Mac**: with the island round the notch open and every window closed, a press on the Dock's icon opens the window; the
