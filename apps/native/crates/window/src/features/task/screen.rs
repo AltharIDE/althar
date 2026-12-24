@@ -41,7 +41,7 @@ use gpui_kit::{
 };
 
 use self::dialogs::undo_dialog;
-use super::calls_view::Take;
+use super::calls_view::{Refused, Take};
 use super::changes_view::{OpensIn, changes};
 use super::chosen_faces::{choose_face, chosen_face};
 use super::composer_view::{AsideParts, ComposerPane};
@@ -243,7 +243,7 @@ pub struct TaskScreen {
     /// Bots trusted from the thread, by the item each spoke in.
     trusting: BTreeMap<String, Trusting>,
     /// Answers that didn't go through, by call: its card starts afresh.
-    refused: HashMap<String, usize>,
+    refused: HashMap<String, Refused>,
     /// The local causes its coordinator was asked to fix here, from the press on.
     fixing: Vec<String>,
     renaming: bool,
