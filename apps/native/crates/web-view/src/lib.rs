@@ -31,27 +31,30 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use althar_kit::ActiveTheme as _;
+use althar_kit::files::picker::answered;
 use althar_kit::primitives::Field;
 use althar_tokens::Rgba as TokenRgba;
 use althar_web::accepts::{Accepted, Family, accepted};
 use althar_web::accessible::{Part, Tree};
 use althar_web::canvases::pan::{self, Hold, Panning};
+use althar_web::clipboard::{self, Clipboard, Contents};
 use althar_web::install::{Installer, State};
 use althar_web::protocol::{
     Button, DragKind, FromHelper, KeyKind, MouseKind, PageId, Purpose, ToHelper,
 };
 use althar_web::tunnels::Way;
-use althar_web::web::{Opening, PageEvent, Web};
+use althar_web::web::{Holding, Opening, PageEvent, Web};
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyWindowHandle, App, Bounds, ClipboardEntry, ClipboardItem, Context, Corners, CursorStyle,
     DispatchPhase, DragMoveEvent, ElementInputHandler, EntityInputHandler, ExternalDragPayload,
-    ExternalPaths, ExternalText, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, PathKind, PathPromptOptions, Pixels, Point, Render, RenderImage, Rgba, Role,
-    ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Task,
-    TestSupportExt, UTF16Selection, Window, canvas, div, px,
+    ExternalPaths, ExternalText, FocusHandle, Focusable, Global, Hsla, Image, ImageFormat,
+    InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathKind, PathPromptOptions,
+    Pixels, Point, Render, RenderImage, Rgba, Role, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement, Styled, Task, TestSupportExt, UTF16Selection, Window, canvas, div,
+    px,
 };
 
 /// What a page drags, as another app would take it: the picture it is, else the link, else the words.
@@ -75,6 +78,54 @@ fn for_others(
             }
         }
     })
+}
+
+/// What keeps the pages' clipboard and the system's one, where Chromium has its own (`althar_web::clipboard`).
+struct Shared(Clipboard);
+
+impl Global for Shared {}
+
+/// Has what is copied in a page on the system's clipboard, and what other programs copy pasted in pages.
+pub fn share_clipboard(web: &Web, cx: &mut App) {
+    let (tell, copied) = async_channel::unbounded::<Contents>();
+    cx.set_global(Shared(Clipboard::new(web.clone(), move |contents| {
+        let _ = tell.try_send(contents);
+    })));
+    cx.spawn(async move |cx| {
+        while let Ok(contents) = copied.recv().await {
+            cx.update(|cx| cx.write_to_clipboard(item_of(contents)));
+        }
+    })
+    .detach();
+}
+
+fn item_of(contents: Contents) -> ClipboardItem {
+    if contents.text.is_empty() && !contents.png.is_empty() {
+        return ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, contents.png));
+    }
+    ClipboardItem::new_string_with_html(contents.text, contents.html)
+}
+
+/// What a page may be given of the system's clipboard: words, or a PNG where there are none.
+fn contents_of(item: &ClipboardItem) -> Contents {
+    let text = item.text().unwrap_or_default();
+    let png = (item.entries.iter()).find_map(|entry| match entry {
+        ClipboardEntry::Image(image) if image.format == ImageFormat::Png => {
+            Some(image.bytes.clone())
+        }
+        _ => None,
+    });
+    Contents {
+        png: png.filter(|_| text.is_empty()).unwrap_or_default(),
+        html: item.html().unwrap_or_default().to_owned(),
+        text,
+    }
+}
+
+/// Whether a key pastes, as Chromium has it off a Mac.
+fn pastes(stroke: &Keystroke) -> bool {
+    let held = &stroke.modifiers;
+    (stroke.key == "v" && held.control && !held.alt) || (stroke.key == "insert" && held.shift)
 }
 
 /// How the page stands, as its bar shows it.
@@ -502,19 +553,13 @@ impl PageView {
                                 .parent()
                                 .filter(|folder| folder.is_dir())
                                 .map(std::path::Path::to_path_buf);
-                            let folder = folder
-                                .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
-                                .unwrap_or_default();
+                            let folder = folder.or_else(std::env::home_dir).unwrap_or_default();
                             let name = suggested
                                 .file_name()
                                 .map(|name| name.to_string_lossy().into_owned());
                             let asked = cx.prompt_for_new_path(&folder, name.as_deref());
-                            cx.spawn(async move |_, _| {
-                                asked
-                                    .await
-                                    .ok()
-                                    .and_then(Result::ok)
-                                    .flatten()
+                            cx.spawn(async move |_, cx| {
+                                answered(asked.await.ok(), cx)
                                     .into_iter()
                                     .collect::<Vec<_>>()
                             })
@@ -527,13 +572,8 @@ impl PageView {
                                 every_kind: Some(words().main.app.kinds_of_file.every.into()),
                                 ..Default::default()
                             });
-                            cx.spawn(async move |_, _| {
-                                asked
-                                    .await
-                                    .ok()
-                                    .and_then(Result::ok)
-                                    .flatten()
-                                    .unwrap_or_default()
+                            cx.spawn(async move |_, cx| {
+                                answered(asked.await.ok(), cx).unwrap_or_default()
                             })
                         };
                         let web = self.web.clone();
@@ -742,6 +782,7 @@ impl PageView {
     /// A press of the left button or the middle one, which gives the page the keys.
     fn held(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        let _ = self.clipboard_for(None, cx);
         if let Some(page) = self.page {
             self.web.send(ToHelper::Focus {
                 page,
@@ -864,6 +905,31 @@ impl PageView {
             text: text.to_owned(),
             modifiers,
         });
+    }
+
+    /// The person works in the page: its clipboard is the system's by the time a key pastes, which waits for it, and the keys
+    /// after it with it.
+    fn clipboard_for(&self, stroke: Option<&Keystroke>, cx: &mut Context<Self>) -> Option<Holding> {
+        if !clipboard::is_apart(&self.web) {
+            return None;
+        }
+        let shared = cx.try_global::<Shared>()?.0.clone();
+        shared.used();
+        if !stroke.is_some_and(pastes) {
+            return None;
+        }
+        let contents = contents_of(&cx.read_from_clipboard()?);
+        if shared.has(&contents) {
+            return None;
+        }
+        let (held, until) = (self.web.holds(self.page?), self.web.holds(self.page?));
+        cx.background_executor()
+            .spawn(async move {
+                shared.put(contents);
+                drop(until);
+            })
+            .detach();
+        Some(held)
     }
 
     fn key(&self, kind: KeyKind, event_key: &str, typed: Option<&str>, modifiers: u32) {
@@ -1324,6 +1390,7 @@ impl Render for PageView {
                         if the_window_s(stroke) || !this.focus.is_focused(window) {
                             return;
                         }
+                        let _held = this.clipboard_for(Some(stroke), cx);
                         this.key(
                             KeyKind::Down,
                             &stroke.key,

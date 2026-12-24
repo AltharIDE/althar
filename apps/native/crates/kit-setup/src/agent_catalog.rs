@@ -30,8 +30,8 @@ use althar_kit::{
     foundations::{Icon, IconName},
     observe::Observe as _,
     primitives::{
-        Button, ButtonSize, ButtonVariant, Dialog, Field, FieldError, HeadingLevel, Pressable,
-        Problem, ProblemSize, Skeleton, SkeletonShape, VisuallyHidden, Width,
+        Button, ButtonSize, ButtonVariant, Dialog, Field, FieldError, HeadingLevel, LineInput,
+        Pressable, Problem, ProblemSize, Skeleton, SkeletonShape, VisuallyHidden, Width,
     },
     theme::colour,
 };
@@ -40,7 +40,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
     px,
@@ -1093,7 +1093,7 @@ fn catalog_picker(picker: Picker, window: &mut Window, cx: &mut App) -> El {
                 .attr("type", "search")
                 .on(field_host)
                 .observed()
-                .element(Input::new(&find)),
+                .element(LineInput::new(&find)),
         );
 
     let mut results = el(&PICKER, "results").id((id.clone(), "results")).child({

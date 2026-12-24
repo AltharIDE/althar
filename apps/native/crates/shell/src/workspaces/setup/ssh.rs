@@ -5,7 +5,7 @@
 //!
 //! These are steps of a run ([`Run`]): they take its cancel and say what they ran as it does.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -104,10 +104,7 @@ pub fn sftp_args(target: &SshTarget) -> Vec<String> {
 fn expand(path: &str) -> String {
     match path.strip_prefix("~/") {
         Some(rest) => {
-            let home = std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(PathBuf::from)
-                .unwrap_or_default();
+            let home = std::env::home_dir().unwrap_or_default();
             home.join(rest).to_string_lossy().into_owned()
         }
         None => path.to_owned(),

@@ -65,7 +65,7 @@ use crate::pictures::Sent as SentPictures;
 use crate::task_folders::AppTaskFolders;
 use crate::updating::{Done, UpdateAsk};
 use crate::worker_copy::{AppWorkerCopies, asked};
-use crate::workers::AppWorkers;
+use crate::workers::{AppWorkers, apart};
 
 /// How long the runtime may take to grant a folder: it only keeps it, unless it is still starting.
 const GRANT_WAIT: Duration = Duration::from_secs(30);
@@ -281,8 +281,7 @@ impl AppHost {
 
 /// The person's own home, whatever folder a spec has code looked for in.
 fn home() -> PathBuf {
-    let set = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    set.map(PathBuf::from).unwrap_or_default()
+    std::env::home_dir().unwrap_or_default()
 }
 
 /// The system's picker for one folder, saying nothing of its own yet: what `picking` opens.
@@ -303,11 +302,12 @@ pub fn picking(options: PathPromptOptions, cx: &AsyncApp) -> BoxedLocal<Vec<Path
     asked_for(options, cx)
 }
 
-/// What the system's picker gives for `options`: none where the person cancels.
+/// What the system's picker gives for `options`: none where the person cancels. It opens once it's waited for: a press asks
+/// while it holds the app, which can't be taken again until it's done.
 fn asked_for(options: PathPromptOptions, cx: &AsyncApp) -> BoxedLocal<Vec<PathBuf>> {
-    let picked = cx.update(|cx| cx.prompt_for_paths(options));
     let mut cx = cx.clone();
     async move {
+        let picked = cx.update(|cx| cx.prompt_for_paths(options));
         match picked.await {
             Ok(Ok(paths)) => paths.unwrap_or_default(),
             Ok(Err(error)) => {
@@ -919,13 +919,14 @@ impl Host for AppHost {
         ]
     }
 
-    fn show_storage(&self, place: StoragePlace) -> Result<(), String> {
+    fn show_storage(&self, place: StoragePlace) -> BoxedLocal<Result<(), String>> {
         let path = match place {
             StoragePlace::Profile => self.places.profile.clone(),
             StoragePlace::Logs => self.places.logs.clone(),
             StoragePlace::Worktrees => self.task_root.now(),
         };
-        open_folder(&path).map_err(|error| error.to_string())
+        // Off the window's thread, as the system may be long to say whether it opened.
+        apart(move || open_folder(&path).map_err(|error| error.to_string()))
     }
 
     fn feature(&self, feature: Feature) -> bool {

@@ -52,6 +52,10 @@ const runtime = {
 const unopened = {
   title: 'Althar couldn’t open its window',
   body: 'This computer’s graphics driver can’t draw Althar. Your projects are as you left them.',
+  /** After either: the last version that draws another way, and the address it is downloaded from. */
+  earlier: (version: string, address: string) => `Althar ${version} may still open here: ${address}`,
+  /** The same, where the version isn’t known. */
+  earlierOnes: (address: string) => `An earlier version may still open here: ${address}`,
   bodyOnLinux:
     'Althar draws with Vulkan, and this computer has no driver for it. On most systems the package is mesa-vulkan-drivers. Your projects are as you left them.',
 }
@@ -76,6 +80,13 @@ const folders = {
   /** The native app on a Linux desktop whose portal has no file chooser, where no picker opens. */
   unopened: 'The file picker couldn’t be opened.',
   unopenedDetail: 'Install your desktop’s xdg-desktop-portal, with its file chooser, then try again.',
+}
+
+/** The native app's page in a screen's place, once drawing it failed twice in a row. */
+const window = {
+  brokeTitle: 'This screen stopped working',
+  broke: 'Althar opened it again, and it failed again. Your work goes on, and what you typed is kept.',
+  home: 'Go to Home',
 }
 
 /** Settings' row for where new tasks' folders go: its picker, and why a folder is refused. */
@@ -106,7 +117,6 @@ const savePicture = {
   failed: 'Couldn’t save it there.',
 }
 
-/** Downloading a canvas, or one board of it. */
 /** The system's picker where a page takes only some kinds of file: what each is called, then the choice of any. */
 const kindsOfFile = {
   pictures: 'Pictures',
@@ -117,6 +127,7 @@ const kindsOfFile = {
   every: 'All files',
 }
 
+/** Downloading a canvas, or one board of it. */
 const canvases = {
   /** What a canvas without a name is saved as. */
   untitled: 'Untitled',
@@ -400,6 +411,7 @@ export const app = {
   windows,
   folders,
   taskFolders,
+  window,
   savePicture,
   canvases,
   kindsOfFile,

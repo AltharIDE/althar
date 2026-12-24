@@ -269,6 +269,7 @@ fn in_a_message(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement 
         open_by_name: None,
         open_in_editor: None,
         opened: opened.read(cx).clone(),
+        sought: None,
         close: Some(Rc::new(move |_, cx| {
             close.update(cx, |opened, cx| {
                 *opened = None;

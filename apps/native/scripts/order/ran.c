@@ -2,8 +2,10 @@
 //
 // Each function's first byte is made a breakpoint before the program starts. The first to reach one puts its byte back,
 // writes its address on a line of OUT and goes on, so a function costs one stop in the program's whole life. Its
-// standard streams are the program's, whose driver is asked through them. Linux on x86-64 alone.
+// standard streams are the program's, whose driver is asked through them. Linux on x86-64 alone, and as root: the app
+// closes its memory to other processes of its user as it starts (`PR_SET_DUMPABLE`), its tracer among them.
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
@@ -100,16 +102,27 @@ static void place(pid_t pid, unsigned long base) {
 
 // Whether `pid` stopped at a function's breakpoint: it is taken out, and the function starts again. A process forked
 // off has pages of its own and meets it again, and so may a thread that reached it just before it was taken out.
-static int passed(pid_t pid, unsigned long base, FILE *out) {
+static int passed(pid_t pid, pid_t program, unsigned long base, FILE *out) {
   struct user_regs_struct registers;
   if (ptrace(PTRACE_GETREGS, pid, 0, &registers)) return 0;
   unsigned long address = registers.rip - 1;
   long i = function_at(address - base);
   if (i < 0) return 0;
   unsigned long word = address & ~7UL;
+  errno = 0;
   long held = ptrace(PTRACE_PEEKTEXT, pid, word, 0);
   ((unsigned char *)&held)[address & 7] = bytes[i];
-  ptrace(PTRACE_POKETEXT, pid, word, held);
+  // Left in, it would be met again for ever.
+  if (errno || ptrace(PTRACE_POKETEXT, pid, word, held)) {
+    int gone = errno == ESRCH;
+    if (!gone) {
+      fprintf(stderr, "ran: a breakpoint can't be taken out (%s): the program's memory is closed to its tracer, unless that is root.\n",
+              strerror(errno));
+      kill(program, SIGKILL);
+      exit(1);
+    }
+    return 1;
+  }
   registers.rip = address;
   ptrace(PTRACE_SETREGS, pid, 0, &registers);
   if (!ran[i]) {
@@ -157,7 +170,7 @@ int main(int argc, char **argv) {
       continue;
     }
     // A thread or a process just made stops once, for its tracer alone.
-    if (event || given == SIGSTOP || (given == SIGTRAP && passed(pid, base, out))) given = 0;
+    if (event || given == SIGSTOP || (given == SIGTRAP && passed(pid, program, base, out))) given = 0;
     ptrace(PTRACE_CONT, pid, 0, given);
   }
   return 0;

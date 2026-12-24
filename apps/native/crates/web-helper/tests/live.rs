@@ -340,7 +340,8 @@ mod integrity {
 
 /// One page takes the helper's own process and six of Chromium's (two it starts others from, one inside the sandbox, one
 /// that draws, the network's, the page's): none kept ready for a page that may come, and none for Chrome's own
-/// extensions, whose pages no one sees.
+/// extensions, whose pages no one sees. In Chromium's sandbox it takes two more, the sandbox's own: a second to start pages
+/// from, in namespaces of its own, and one that opens for the one that draws the few files it may read.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_page_takes_no_process_it_has_no_use_for() {
@@ -386,7 +387,14 @@ fn a_page_takes_no_process_it_has_no_use_for() {
             .collect();
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(kept.len() <= 6, "{kept:#?}");
+    // Under a filter of the calls it may make (seccomp's mode 2), one is in the sandbox.
+    let shut_in = kept.iter().any(|(id, ..)| {
+        std::fs::read_to_string(format!("/proc/{id}/status")).is_ok_and(|status| {
+            (status.lines()).any(|line| line.starts_with("Seccomp:") && line.ends_with('2'))
+        })
+    });
+    let own = if shut_in { 8 } else { 6 };
+    assert!(kept.len() <= own, "{} for {own}: {kept:#?}", kept.len());
     web.close(page);
     web.stop();
 }
@@ -918,7 +926,18 @@ fn a_proxy_script_says_how_an_address_is_reached() {
         None
     );
     std::thread::sleep(Duration::from_millis(300));
-    assert!(other.accept().is_err(), "a script reached a server");
+    if let Ok((mut stream, from)) = other.accept() {
+        use std::io::Read as _;
+        // What it asked says who did: a script, or another test's page at a port that was another server's before.
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+        let mut asked = [0; 2048];
+        let read = stream.read(&mut asked).unwrap_or(0);
+        panic!(
+            "a script reached a server, from {from}: {:?}",
+            String::from_utf8_lossy(&asked[..read])
+        );
+    }
 }
 
 /// Nothing of a canvas reaches one of Althar's own listeners by a WebSocket or WebRTC, which the handler of its requests
@@ -4532,7 +4551,17 @@ fn clearing_a_page_clears_the_sites_it_showed_in_an_earlier_launch() {
         eprintln!("skipped: no overlay at {}", overlay_path.display());
         return;
     };
-    let one = serve("<html><head><title>One</title></head><body>one</body></html>");
+    let one = serve(
+        "<html><head><title>One</title></head><body>one<script>\
+         if (parent !== self) parent.postMessage(String(eval(decodeURIComponent(location.hash.slice(1)))), '*')\
+         </script></body></html>",
+    );
+    // Holds a frame at the address after its own, and is called what that frame says.
+    let holder = serve(
+        "<html><body><script>onmessage = (said) => { document.title = said.data }; \
+         const held = document.createElement('iframe'); held.src = decodeURIComponent(location.search.slice(1)); \
+         document.body.append(held)</script></body></html>",
+    );
     let other = serve("<html><head><title>Other</title></head><body>other</body></html>");
     let owner = "task_0123456789abcdef0123456789abcdef";
     let launch = |name: &str| {
@@ -4567,7 +4596,36 @@ fn clearing_a_page_clears_the_sites_it_showed_in_an_earlier_launch() {
     last.clear(owner).unwrap();
     call(&last, json!({ "op": "open", "url": one }));
     assert_eq!(call(&last, note.clone())["text"], "null");
+    // What a frame from another site keeps goes too, on a page that isn't of it.
+    let framed = one.replace("127.0.0.1", "localhost");
+    let mut turn = 0;
+    let mut holds = |script: &str| {
+        turn += 1;
+        let script = format!("'{turn} '+({script})")
+            .replace(' ', "%2520")
+            .replace('+', "%252B");
+        let url = format!("{holder}?{framed}%23{script}");
+        call(&last, json!({ "op": "open", "url": url }));
+        let by = Instant::now() + WAIT;
+        loop {
+            let title = last.state(owner).map(|it| it.title).unwrap_or_default();
+            if let Some(said) = title.strip_prefix(&format!("{turn} ")) {
+                return said.to_owned();
+            }
+            assert!(Instant::now() < by, "the frame said nothing: {title}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    assert_eq!(holds("localStorage.note='bread'"), "bread");
+    assert_eq!(
+        holds("localStorage.note"),
+        "bread",
+        "kept by the frame's site"
+    );
+    last.clear(owner).unwrap();
+    assert_eq!(holds("localStorage.note"), "undefined");
     // Every page's at once: those open, and what owners with none open kept, but not what canvases did.
+    call(&last, json!({ "op": "open", "url": one }));
     call(
         &last,
         json!({ "op": "evaluate", "script": "localStorage.setItem('note', 'eggs')" }),
@@ -5136,7 +5194,15 @@ fn a_page_is_pointed_at_and_keeps_its_comments_pins() {
 
     // On a phone's viewport, whose page hears a finger, the person points with the mouse all the same; the page has its touch
     // back after.
-    beside.set_viewport(owner, Viewport::Phone, 1.0);
+    // A page is loaded again as it goes between a computer's and a phone's: what is asked of it next is of the new one.
+    let anew = |viewport| {
+        evaluate("window.earlier = true; 0");
+        beside.set_viewport(owner, viewport, 1.0);
+        until("the page loaded again", &|| {
+            evaluate("window.earlier === undefined && document.readyState === 'complete'") == true
+        });
+    };
+    anew(Viewport::Phone);
     until("the phone", &|| {
         evaluate("matchMedia('(pointer: coarse)').matches") == true
     });
@@ -5150,7 +5216,7 @@ fn a_page_is_pointed_at_and_keeps_its_comments_pins() {
         press();
         evaluate("touched").as_i64() > Some(0)
     });
-    beside.set_viewport(owner, Viewport::Fit, 1.0);
+    anew(Viewport::Fit);
 
     // On a page scrolled down and wider than a crop may be, the crop is of the element all the same, made smaller.
     evaluate(
@@ -5416,4 +5482,102 @@ fn the_specs_reach_a_page_on_their_port() {
     }
     let log = std::fs::read_to_string(cache.path().join("cef.log"));
     panic!("no page on port {port}: {last}\ncef.log: {log:?}");
+}
+
+/// Where Chromium has a clipboard of its own, what a page copies is heard for the system's, and what the system has is
+/// there for the page to paste, words and a picture.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_page_s_clipboard_is_kept_one_with_the_system_s() {
+    use althar_web::clipboard::{Clipboard, Contents};
+    use althar_web::protocol::modifiers::CONTROL;
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("clipboard", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let (tell, events) = mpsc::channel();
+    let opening = Opening {
+        url: serve(
+            "<body><textarea id=words style='position:absolute;left:20px;top:20px'>of the page</textarea>",
+        ),
+        width: 400,
+        height: 300,
+        scale: 1.0,
+        purpose: Purpose::Beside,
+        profile: None,
+        listening: vec![],
+        allowed: vec![],
+    };
+    let page = web
+        .open(opening, move |event| {
+            let _ = tell.send(event);
+        })
+        .unwrap();
+    wait_for(
+        &events,
+        "the page",
+        |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+    );
+    until_it_takes_a_press(&web, page, 350., 250.);
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        let params = json!({ "expression": script, "returnByValue": true });
+        devtools.call("Runtime.evaluate", params, WAIT).unwrap()["result"]["value"].clone()
+    };
+    let press = |key_code: i32| {
+        for kind in [KeyKind::Down, KeyKind::Up] {
+            web.send(ToHelper::Key {
+                page,
+                kind,
+                key_code,
+                native: 0,
+                character: None,
+                modifiers: CONTROL,
+            });
+        }
+    };
+    let until = |script: &str| {
+        let by = Instant::now() + WAIT;
+        while evaluate(script) != true {
+            assert!(
+                Instant::now() < by,
+                "never {script}: {}",
+                evaluate("words.value")
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let (copied, heard) = mpsc::channel();
+    let clipboard = Clipboard::new(web.clone(), move |contents| {
+        let _ = copied.send(contents);
+    });
+    let words = |text: &str| Contents {
+        text: text.into(),
+        ..Contents::default()
+    };
+
+    clipboard.put(words("from another program"));
+    evaluate("words.focus(); words.select()");
+    press(0x56);
+    until("words.value === 'from another program'");
+    // What was put there isn't said back.
+    evaluate("words.value = 'two\\nlines'; words.select()");
+    press(0x43);
+    assert_eq!(heard.recv_timeout(WAIT).unwrap().text, "two\nlines");
+    assert!(clipboard.has(&words("two\nlines")) && !clipboard.has(&words("else")));
+
+    evaluate(
+        "addEventListener('paste', (event) => { window.pasted = Array.from(event.clipboardData.files, (file) => file.type).join() })",
+    );
+    let png = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+        .unwrap();
+    clipboard.put(Contents {
+        png,
+        ..Contents::default()
+    });
+    press(0x56);
+    until("window.pasted === 'image/png'");
+    web.stop_now();
 }

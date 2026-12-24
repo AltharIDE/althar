@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 
 import { from } from '../../../native/scripts/package/olderFeeds'
-import { feedsMissing } from '../../../native/scripts/package/storeKnown'
+import { feedsMissing, updaterLacks } from '../../../native/scripts/package/storeKnown'
 import { FEEDS, nameBoth, ourName } from '../../scripts/feeds'
 import { follow } from '../../src/main/updates/channel'
 
@@ -58,9 +58,9 @@ const native = (version: string, last: string): Release =>
   )
 
 /** What an app is told of, and where it fetches it, while `tag` is the latest release. */
-const told = async (tag: string, release: Release, platform: string, app: 'old' | 'new') => {
+const told = async (tag: string, release: Release, platform: string, app: 'old' | 'new', current = '0.12.1') => {
   // As electron-updater starts.
-  const updater = { allowPrerelease: false, fullChangelog: false, currentVersion: { raw: '0.12.1' }, channel: null, allowDowngrade: false }
+  const updater = { allowPrerelease: false, fullChangelog: false, currentVersion: { raw: current }, channel: null, allowDowngrade: false }
   if (app === 'new') follow(updater)
   const releases = 'https://github.com/AltharIDE/althar/releases'
   const request = async ({ path }: { readonly path: string }) => {
@@ -85,6 +85,18 @@ test.each(SYSTEMS)(
     expect(await told(tag, release, platform, 'new')).toEqual({ version: '0.14.0', url: `v0.14.0/Althar-0.14.0${file}` })
   },
 )
+
+test('0.12.1 and a 0.13.0 that reads only latest*.yml both go to the last Electron version first, and from it to the native app', async () => {
+  const release = native('0.14.0', '0.13.2')
+  for (const from of ['0.12.1', '0.13.0']) {
+    const first = await told('v0.14.0', release, 'linux', 'old', from)
+    expect(first).toEqual({ version: '0.13.2', url: 'v0.13.2/Althar-0.13.2.AppImage' })
+    expect(await told('v0.14.0', release, 'linux', 'new', first.version)).toEqual({
+      version: '0.14.0',
+      url: 'v0.14.0/Althar-0.14.0.AppImage',
+    })
+  }
+})
 
 test('an Electron release tells every app of itself', async () => {
   for (const app of ['old', 'new'] as const)
@@ -114,5 +126,7 @@ test('another release’s feed is carried whole but for where its files are, and
 test('a native release waits for an Electron one that reads our feed', () => {
   const assets = (names: ReadonlyArray<string>) => ({ assets: names.map((name) => ({ name })) })
   expect(feedsMissing(assets(FEEDS))).toEqual(['althar-mac.yml', 'althar.yml', 'althar-linux.yml'])
+  expect(updaterLacks(['updater.ts', 'updates.ts'])).toEqual(['channel.ts', 'runsHere.ts', 'trial.ts'])
+  expect(updaterLacks(['channel.ts', 'runsHere.ts', 'trial.ts', 'updater.ts'])).toEqual([])
   expect(feedsMissing(assets([...FEEDS, 'althar-mac.yml', 'althar.yml', 'althar-linux.yml']))).toEqual([])
 })

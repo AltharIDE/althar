@@ -27,6 +27,7 @@ pub struct MainApp {
     pub windows: MainAppWindows,
     pub folders: MainAppFolders,
     pub task_folders: MainAppTaskFolders,
+    pub window: MainAppWindow,
     pub save_picture: MainAppSavePicture,
     pub canvases: MainAppCanvases,
     pub kinds_of_file: MainAppKindsOfFile,
@@ -150,7 +151,20 @@ impl MainAppRuntime {
 pub struct MainAppUnopened {
     pub title: &'static str,
     pub body: &'static str,
+    pub(crate) earlier: fn(&str, &str) -> String,
+    pub(crate) earlier_ones: fn(&str) -> String,
     pub body_on_linux: &'static str,
+}
+impl MainAppUnopened {
+    /// After either: the last version that draws another way, and the address it is downloaded from.
+    pub fn earlier(&self, version: &str, address: &str) -> String {
+        crate::js::Whole::whole((self.earlier)(version, address))
+    }
+
+    /// The same, where the version isn’t known.
+    pub fn earlier_ones(&self, address: &str) -> String {
+        crate::js::Whole::whole((self.earlier_ones)(address))
+    }
 }
 
 /// What a window on another computer's workspace is told where it asks for something of this computer's.
@@ -215,6 +229,16 @@ impl MainAppTaskFolders {
     }
 }
 
+/// The native app's page in a screen's place, once drawing it failed twice in a row.
+///
+/// `main.app.window`
+#[derive(Clone, Copy)]
+pub struct MainAppWindow {
+    pub broke_title: &'static str,
+    pub broke: &'static str,
+    pub home: &'static str,
+}
+
 /// A picture in a thread saved on this computer.
 ///
 /// `main.app.savePicture`
@@ -234,6 +258,8 @@ impl MainAppSavePicture {
     }
 }
 
+/// Downloading a canvas, or one board of it.
+///
 /// `main.app.canvases`
 #[derive(Clone, Copy)]
 pub struct MainAppCanvases {

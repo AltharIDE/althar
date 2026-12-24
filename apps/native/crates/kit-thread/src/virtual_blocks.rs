@@ -35,6 +35,7 @@ use althar_kit::{
     observe::Observe as _,
     text::selection::whole,
 };
+use althar_kit_reads::shell::NameAt;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FollowMode, Global,
     GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
@@ -55,6 +56,8 @@ const LEAD: f32 = 30.;
 const LEAD_AFTER_YOU: f32 = 6.;
 /// How many blocks each way of the view's top are looked at for having changed: more than show and [`OVERSCAN`] holds.
 const NEAR: usize = 40;
+/// How many of them are measured again in a frame where they say what they said, and only what is around them moved.
+const AROUND: usize = 2;
 /// Threads whose heights are kept, at most.
 const MEMORIES: usize = 40;
 
@@ -84,9 +87,15 @@ struct Inner {
     /// Where the thread was as last laid out, for its navigator.
     place: RefCell<Option<Place>>,
     /// The block to stand in the middle of the view, once it is laid out and so has a height ([`Blocks::bring_to_middle`]).
-    middle: RefCell<Option<SharedString>>,
+    middle: RefCell<Option<Middle>>,
     /// What each block was drawn from as it was last measured, by its key ([`Blocks::measure_changed`]).
     measured: RefCell<HashMap<SharedString, Of>>,
+}
+
+/// A block brought to the middle of the view: by its own, or by a name in it, once that says where it is.
+struct Middle {
+    key: SharedString,
+    name: Option<NameAt>,
 }
 
 /// Where a thread is, as its navigator says it: the message being read, and whether there is any other place to go.
@@ -205,14 +214,26 @@ impl Blocks {
         // What opens the thread goes with those near: it says it reads what came before while that comes in under it. And it
         // is measured from the start, as it is like no other block: one never laid out stands as tall as they are on average.
         let near = top.saturating_sub(NEAR)..count.min(top + NEAR);
-        let changed =
-            (0..near.start.min(1))
-                .chain(near)
-                .filter(|&at| match measured.get(&blocks[at].key) {
-                    Some(was) => *was != of(at),
-                    None => at == 0,
-                });
-        list.measure_again(changed.collect::<Vec<_>>());
+        let (mut changed, mut around) = (Vec::new(), Vec::new());
+        for at in (0..near.start.min(1)).chain(near) {
+            match (measured.get(&blocks[at].key), of(at)) {
+                (Some(was), now) if *was == now => {}
+                (Some(was), now) if says_the_same(was, &now) => {
+                    // One in view is laid out anyway.
+                    if list.bounds_for_item(at).is_none() {
+                        around.push(at);
+                    }
+                }
+                (Some(_), _) => changed.push(at),
+                (None, _) if at == 0 => changed.push(at),
+                (None, _) => {}
+            }
+        }
+        // Any model moves what is around every block, and hardly ever how tall one is: laid out all at once, dozens far out
+        // of sight held the frame up, and stayed in memory with it. Those next to the view first.
+        around.sort_by_key(|at| at.abs_diff(top));
+        changed.extend(around.into_iter().take(AROUND));
+        list.measure_again(changed);
     }
 
     pub fn len(&self) -> usize {
@@ -258,6 +279,15 @@ impl Blocks {
     /// Brings a block into the middle of the view, as `scrollIntoView({ block: 'center' })` does, wherever it is: near
     /// it at once, and in the middle by its own height once it is laid out.
     pub fn bring_to_middle(&self, key: &str) {
+        self.bring_middle(key, None);
+    }
+
+    /// Brings a name said in a block into the middle of the view: `name` holds where it is, once the block is drawn.
+    pub fn bring_name_to_middle(&self, key: &str, name: NameAt) {
+        self.bring_middle(key, Some(name));
+    }
+
+    fn bring_middle(&self, key: &str, name: Option<NameAt>) {
         let Some(at) = self.index_of(key) else {
             return;
         };
@@ -266,12 +296,15 @@ impl Blocks {
             item_ix: at,
             offset_in_item: self.0.list.viewport_bounds().size.height / -3.,
         });
-        *self.0.middle.borrow_mut() = Some(key.to_owned().into());
+        *self.0.middle.borrow_mut() = Some(Middle {
+            key: key.to_owned().into(),
+            name,
+        });
     }
 
     /// Puts what was brought to the middle there, now that it is laid out.
     fn settle_middle(&self, window: &mut Window) {
-        let Some(key) = self.0.middle.take() else {
+        let Some(Middle { key, name }) = self.0.middle.take() else {
             return;
         };
         let list = &self.0.list;
@@ -280,6 +313,15 @@ impl Blocks {
         else {
             return;
         };
+        if let Some(name) = name.and_then(|name| name.get()) {
+            let half = list.viewport_bounds().size.height / 2.;
+            list.scroll_to(ListOffset {
+                item_ix: at,
+                offset_in_item: name.center().y - block.top() - half,
+            });
+            window.on_next_frame(|window, _| window.refresh());
+            return;
+        }
         // The space over a message of the person's isn't the message.
         let lead = match self.0.blocks.borrow()[at].stop {
             Some(_) => px(self.lead(&key)).min(block.size.height),
@@ -409,6 +451,8 @@ type DrawnFrom = Rc<dyn Fn(usize) -> Option<DrawnOf>>;
 pub struct DrawnOf {
     of: Rc<dyn Any>,
     same: fn(&dyn Any, &dyn Any) -> bool,
+    /// Whether it says itself what it said, whatever is around it.
+    says: fn(&dyn Any, &dyn Any) -> bool,
     every_frame: bool,
 }
 
@@ -420,7 +464,19 @@ impl DrawnOf {
                 let (one, other) = (one.downcast_ref::<T>(), other.downcast_ref::<T>());
                 one.is_some() && one == other
             },
+            says: |_, _| false,
             every_frame: false,
+        }
+    }
+
+    /// Of what a block says itself and what is around it, told apart by [`SaysItself`].
+    pub fn around<T: SaysItself + 'static>(of: T) -> DrawnOf {
+        DrawnOf {
+            says: |one, other| {
+                let (one, other) = (one.downcast_ref::<T>(), other.downcast_ref::<T>());
+                matches!((one, other), (Some(one), Some(other)) if one.says_the_same(other))
+            },
+            ..DrawnOf::new(of)
         }
     }
 
@@ -440,8 +496,23 @@ impl PartialEq for DrawnOf {
     }
 }
 
+/// What a block is drawn from, part of which it says itself.
+pub trait SaysItself: PartialEq {
+    /// Whether it says itself what `other` did: how tall it is then changes only by what is around it, which is seldom.
+    fn says_the_same(&self, other: &Self) -> bool;
+}
+
 /// All a block's row is drawn from: what its consumer draws it from, where it stands, and how wide its column is.
 type Of = (Option<DrawnOf>, Set, bool);
+
+/// Whether a block that isn't drawn from what it was says itself, and stands, as it did.
+fn says_the_same((one, stood, was): &Of, (other, stands, is): &Of) -> bool {
+    let says = match (one, other) {
+        (Some(one), Some(other)) => (one.says)(&*one.of, &*other.of),
+        _ => false,
+    };
+    says && stood == stands && was == is
+}
 
 /// A long thread, drawn in part: the scroller, and in it each block near the view in the thread's column.
 #[derive(IntoElement)]
@@ -759,11 +830,11 @@ mod tests {
         text::Selection,
     };
     use gpui_kit::{
-        App, AppContext as _, IntoElement as _, Modifiers, ParentElement as _, Role, Styled as _,
-        Window, div, point, px,
+        App, AppContext as _, Bounds, IntoElement as _, ListOffset, Modifiers, ParentElement as _,
+        Role, Styled as _, Window, div, point, px, size,
     };
 
-    use super::{Block, Blocks, DrawnOf, Ending, VirtualBlocks};
+    use super::{AROUND, Block, Blocks, DrawnOf, Ending, NameAt, SaysItself, VirtualBlocks};
     use crate::{
         flow_test::{app, frame, keys, nodes, open, opus},
         part::{Held, IntoEl as _},
@@ -1206,6 +1277,21 @@ mod tests {
         list: Rc<RefCell<Vec<(String, f32)>>>,
         /// One drawn in every frame.
         every: Rc<Cell<Option<usize>>>,
+        /// What is around them all, where something is; and how many of them were made.
+        around: Rc<Cell<Option<u32>>>,
+        made: Rc<Cell<usize>>,
+    }
+
+    #[derive(PartialEq)]
+    struct Within {
+        tall: f32,
+        around: u32,
+    }
+
+    impl SaysItself for Within {
+        fn says_the_same(&self, other: &Within) -> bool {
+            self.tall == other.tall
+        }
     }
 
     impl Column {
@@ -1243,11 +1329,17 @@ mod tests {
             open(app, move |_, _| {
                 let (list, tall) = (column.list.clone(), column.list.clone());
                 let every = column.every.get();
+                let (around, made) = (column.around.get(), column.made.clone());
                 let blocks = VirtualBlocks::new(&column.thread, move |at, _, _| {
+                    made.set(made.get() + 1);
                     vec![Held::any(div().w_full().h(px(list.borrow()[at].1)))]
                 })
                 .drawn_from(move |at| {
-                    let of = DrawnOf::new(tall.borrow()[at].1);
+                    let tall = tall.borrow()[at].1;
+                    let of = match around {
+                        Some(around) => DrawnOf::around(Within { tall, around }),
+                        None => DrawnOf::new(tall),
+                    };
                     Some(if every == Some(at) {
                         of.every_frame()
                     } else {
@@ -1311,6 +1403,44 @@ mod tests {
         frame(cx);
         frame(cx);
         assert_eq!((most(&column), column.top("b6", cx)), (400., was));
+    }
+
+    /// What is around every block moves with any model: those out of sight are looked at a few at a time, not all in a
+    /// frame, and one that says something else itself is measured at once.
+    #[test]
+    fn what_is_around_them_all_moves_and_few_out_of_sight_are_measured_in_a_frame() {
+        let mut app = app();
+        let column = Column::new(0, 30);
+        column.around.set(Some(0));
+        let cx = column.show(&mut app);
+        let most = |column: &Column| f32::from(column.thread.0.list.max_offset_for_scrollbar().y);
+        // Every one was in view once.
+        for _ in 0..30 {
+            column.thread.scroll_by(-100.);
+            frame(cx);
+        }
+        for _ in 0..30 {
+            column.thread.scroll_by(100.);
+            frame(cx);
+        }
+        frame(cx);
+        assert_eq!(most(&column), 2200.);
+        column.made.set(0);
+        frame(cx);
+        let still = column.made.get();
+        column.around.set(Some(1));
+        frame(cx);
+        // Eight of 100 px in view, or nine with a part of one at each end.
+        assert!(
+            column.made.get() <= still + 9 + AROUND,
+            "{} made",
+            column.made.get()
+        );
+        assert_eq!(most(&column), 2200.);
+        column.around.set(Some(2));
+        column.grow("b2", 184.);
+        frame(cx);
+        assert_eq!(most(&column), 2284.);
     }
 
     /// A thread opens at its bottom, past where its first block is laid out: the scrollbar knows it all the same.
@@ -1471,6 +1601,41 @@ mod tests {
         column.thread.scroll_by(120.);
         frame(cx);
         assert!((middle(cx) - 280.).abs() < 0.5, "{}", middle(cx));
+    }
+
+    /// A name low in a block taller than the view comes to the middle itself, not the block's own middle.
+    #[test]
+    fn it_brings_a_name_in_a_tall_block_to_the_middle_of_the_view() {
+        let mut app = app();
+        let column = Column::new(0, 300);
+        column.grow("b40", 4000.);
+        let cx = column.show(&mut app);
+        column.thread.bring_to_middle("b40");
+        let settle = |cx: &mut gpui_kit::VisualTestContext| {
+            for _ in 0..3 {
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                frame(cx);
+            }
+        };
+        settle(cx);
+        // Where the name is as it is drawn, 3,900 px down the block.
+        let at = NameAt::default();
+        at.set(Some(Bounds {
+            origin: point(px(0.), px(column.top("b40", cx) + 3900.)),
+            size: size(px(40.), px(20.)),
+        }));
+        let block = (column.thread.0.list).bounds_for_item(40).expect("drawn");
+        let down = f32::from(at.get().unwrap().center().y - block.top());
+        column.thread.bring_name_to_middle("b40", at);
+        column.thread.0.list.scroll_to(ListOffset {
+            item_ix: 40,
+            offset_in_item: px(0.) - (block.top() - column.thread.0.list.viewport_bounds().top()),
+        });
+        settle(cx);
+        let list = &column.thread.0.list;
+        let block = list.bounds_for_item(40).expect("drawn");
+        let middle = list.viewport_bounds().center().y;
+        assert!((f32::from(block.top() - middle) + down).abs() < 0.5);
     }
 
     /// A message far from the view, never laid out, is gone to as one near it is; those over the view are known to be.

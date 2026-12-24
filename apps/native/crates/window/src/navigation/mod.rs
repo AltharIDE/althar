@@ -22,6 +22,8 @@ pub struct Navigator {
     opening: Option<Opening>,
     /// The projects open as tabs, in the order they were opened: each a project's place, as it opens with nothing asked.
     tabs: Vec<Place>,
+    /// Whether a screen has come up in it yet.
+    up: bool,
 }
 
 impl Navigator {
@@ -34,7 +36,19 @@ impl Navigator {
             kept,
             opening: None,
             tabs: Vec::new(),
+            up: false,
         }
+    }
+
+    /// Whether nothing has come up in it yet, as the window opens. Home stands as shown from the start, before it is read,
+    /// so what is shown doesn't say.
+    pub fn is_first(&self) -> bool {
+        !self.up
+    }
+
+    /// What stands as shown has come up: it is read, and drawn as itself.
+    pub fn came_up(&mut self) {
+        self.up = true;
     }
 
     /// The place last asked for, opening or shown.
@@ -135,6 +149,24 @@ impl Navigator {
         });
     }
 
+    /// A project of `on`'s with no tab, closed or removed, keeps no screen, nor do its tasks, but for the one on show:
+    /// brought back, it opens anew.
+    pub fn keep_tabbed(
+        &mut self,
+        on: &str,
+        open: &[String],
+        project_of: impl Fn(&str) -> Option<String>,
+    ) {
+        self.kept.keep_only(|place| {
+            let project = match &place.at {
+                At::Project { project_id, .. } => Some(project_id.clone()),
+                At::Thread { thread_id } => project_of(thread_id),
+                _ => None,
+            };
+            place.workspace != on || project.is_none_or(|id| open.contains(&id))
+        });
+    }
+
     /// The project being made is made, or let go: its page goes, but while it is on show.
     pub fn close_new(&mut self, on: &str) {
         (self.kept).keep_only(|place| place.at != At::New || place.workspace != on);
@@ -151,7 +183,7 @@ impl Navigator {
     }
 
     fn show_asked(&mut self) {
-        self.opening = None;
+        (self.opening, self.up) = (None, true);
         if let Some(shown) = self.kept.shown().map(str::to_owned) {
             self.kept.hide(&shown);
         }
@@ -195,6 +227,22 @@ mod tests {
     }
 
     #[test]
+    fn a_window_that_opens_on_a_project_has_nothing_up_until_the_project_is() {
+        let mut navigator = Navigator::new();
+        assert!(navigator.is_first(), "Home stands as shown, and isn't read");
+        navigator.go(Place::project("p1"), 0, false);
+        assert_eq!(navigator.look(200, false), Shows::Outline);
+        assert!(navigator.is_first());
+        assert_eq!(navigator.look(600, true), Shows::Screen);
+        assert!(!navigator.is_first());
+        // Opened on Home, what is gone to from there isn't the first.
+        let mut navigator = Navigator::new();
+        navigator.came_up();
+        navigator.go(Place::project("p1"), 0, false);
+        assert!(!navigator.is_first());
+    }
+
+    #[test]
     fn a_closed_tab_takes_its_screens_with_it() {
         let mut navigator = Navigator::new();
         navigator.go(Place::project("p1"), 0, true);
@@ -216,6 +264,25 @@ mod tests {
             navigator.kept().has("ws_2/project:p1"),
             "another workspace's project of that id stays"
         );
+    }
+
+    #[test]
+    fn a_project_with_no_tab_keeps_no_screen_once_it_isnt_on_show() {
+        let mut navigator = Navigator::new();
+        let project_of = |thread: &str| (thread == "t1").then(|| "p1".to_owned());
+        navigator.go(Place::thread("t1"), 0, true);
+        navigator.go(Place::project("p1"), 0, true);
+        let kept = |navigator: &Navigator| -> Vec<String> {
+            let screens = navigator.kept().screens().iter();
+            screens.map(|screen| screen.key.clone()).collect()
+        };
+        // Removed while it is on show: its screen stays until the window is elsewhere.
+        navigator.keep_tabbed("here", &["p2".to_owned()], project_of);
+        assert_eq!(kept(&navigator), ["here/home", "here/project:p1"]);
+        navigator.go(Place::home(), 0, true);
+        navigator.go(Place::project("p2"), 0, true);
+        navigator.keep_tabbed("here", &["p2".to_owned()], project_of);
+        assert_eq!(kept(&navigator), ["here/home", "here/project:p2"]);
     }
 
     #[test]

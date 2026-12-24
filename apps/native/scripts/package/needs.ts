@@ -15,9 +15,11 @@ const OLDEST_MAC_KERNEL = '22.6.0'
 /** The oldest C library on Linux: RHEL 9's, before Debian 12's and Ubuntu 22.04's. */
 export const OLDEST_GLIBC = '2.34'
 
-/** What the feed says of it, on a system. */
-export const needsOn = (platform: string): Needs =>
-  platform === 'darwin' ? { minimumSystemVersion: OLDEST_MAC_KERNEL } : platform === 'linux' ? { minimumGlibc: OLDEST_GLIBC } : {}
+/** What the feed says of it, on a system, and that the app can be tried before it is put in place (crates/app/src/trial.rs). */
+export const needsOn = (platform: string): Needs => ({
+  ...(platform === 'darwin' ? { minimumSystemVersion: OLDEST_MAC_KERNEL } : platform === 'linux' ? { minimumGlibc: OLDEST_GLIBC } : {}),
+  trial: '1',
+})
 
 /** The newest glibc a program can't start without, from what `readelf -V` says of it: a version asked for weakly is done without. */
 export const glibcIn = (said: string): string => {

@@ -207,8 +207,11 @@ pub fn resolve(data: &Data, story: &Story) -> Result<Resolved> {
             name: component.name.clone(),
             kind: match &component.module {
                 Some(module) => ElementKind::Component(module.clone()),
-                // A component of the stories file, which the export doesn't follow: drawn by its local builder.
-                None => ElementKind::Local(None),
+                // A component of the stories file: drawn by its local builder, or as its first render.
+                None => ElementKind::Local(match story.renders.is_null() {
+                    true => None,
+                    false => Some(resolver.value(&story.renders)?),
+                }),
             },
             props: args.clone(),
             display: component.display.clone(),
@@ -425,6 +428,7 @@ mod tests {
                 placing: None,
             }),
             render: Value::Null,
+            renders: Value::Null,
             ..(*kbd).clone()
         };
         let lacking: Vec<String> = lacks(&data, &story)

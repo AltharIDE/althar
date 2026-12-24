@@ -64,6 +64,7 @@ mod stills;
 mod task_folders;
 mod tools_here;
 mod tray;
+mod trial;
 mod tunnels;
 mod unopened;
 mod unstarted;
@@ -138,6 +139,10 @@ fn main() {
     };
     #[cfg(feature = "test-hooks")]
     hooks::fix_clock();
+    // Before anything of the person's is read, or an Althar that is open hears of it.
+    if trial::asked() {
+        trial::run();
+    }
     let places = Places::here();
     // One Althar for each profile: a second launch hands its arguments to the first, which comes forward, and goes.
     let launches = match instance::claim(
@@ -507,6 +512,8 @@ fn main() {
         // Opened by the system at login, Althar starts in the background with no window: the runtime and its
         // automations run, and a window opens as the person asks (Electron's `startedAtLogin`).
         if background {
+            // An agent may ask for a picture of a page meanwhile, and the runtime says once which ports no canvas may reach.
+            shell.set_up_windows(cx);
             shell.services.launch().first_screen();
             let held = shell.links.borrow_mut().windows_open();
             for does in held {
@@ -590,8 +597,8 @@ fn main() {
         if let Some(launches) = launches {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
-                while let Ok(arguments) = launches.recv().await {
-                    cx.update(|cx| shell.launched_again(arguments, cx));
+                while let Ok(launched) = launches.recv().await {
+                    cx.update(|cx| shell.launched_again(launched.heard(), cx));
                 }
             })
             .detach();
@@ -600,6 +607,9 @@ fn main() {
             let shell = shell.clone();
             cx.on_window_closed(move |cx, _| shell.closed(cx)).detach();
         }
+        // A failure in Althar's own code ends the press or the frame it was in, and nothing else (windows.rs).
+        let shell_here = shell.clone();
+        cx.carry_on_after_panics(move |panicked, cx| shell_here.panicked(panicked, cx));
         // The system's own asking (a Mac's Dock, a logout, a shutdown) is Quit's: it waits while Althar asks, and until
         // the runtime has stopped.
         cx.on_end_asked(words().kit.chrome.quit_work.may_stop, move || {
@@ -835,6 +845,13 @@ impl Shell {
             Ask::ShowBackup(_) => {}
             // Back to the window it took the place of, or, opened apart, away.
             Ask::GoBack(workspace) => self.go_back(&workspace, cx),
+            Ask::DrawAgain(workspace) => {
+                let before = self.view_of(&workspace, cx);
+                let made = self.remake(&workspace, Some(At::Home { chat: None }), cx);
+                if let (Some(before), Ok(since)) = (before, made) {
+                    windows::made_again(&before, &since);
+                }
+            }
         }
     }
 

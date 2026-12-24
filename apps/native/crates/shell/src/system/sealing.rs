@@ -18,6 +18,7 @@
 //! window's ([`Sealing`]).
 
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -149,7 +150,13 @@ pub struct PasswordKeyring<P> {
     tag: &'static [u8; 3],
     rounds: u32,
     key: Option<[u8; 16]>,
+    /// When the keyring last refused, and why: the person may have closed its question.
+    refused: Option<(Instant, String)>,
 }
+
+/// How long a keyring that refused isn't asked again for what opens by itself, as each question would be the person's to
+/// close again. What they do themselves, saving a sign-in, asks at once.
+const ASKS_AGAIN: Duration = Duration::from_secs(5 * 60);
 
 impl<P: Passwords> PasswordKeyring<P> {
     pub fn new(passwords: P, tag: &'static [u8; 3], rounds: u32) -> PasswordKeyring<P> {
@@ -158,17 +165,35 @@ impl<P: Passwords> PasswordKeyring<P> {
             tag,
             rounds,
             key: None,
+            refused: None,
         }
     }
 
     /// The key, kept for the app's life once read, as Chromium keeps it.
     fn key(&mut self, make: bool) -> Result<Option<[u8; 16]>, Failure> {
-        if self.key.is_none()
-            && let Some(password) = self.passwords.password(make)?
-        {
-            self.key = Some(oscrypt::key_from(password.as_bytes(), self.rounds));
+        if self.key.is_some() {
+            return Ok(self.key);
         }
-        Ok(self.key)
+        if let Some((at, why)) = &self.refused
+            && !make
+            && at.elapsed() < ASKS_AGAIN
+        {
+            return Err(Failure::NoKeyring(why.clone()));
+        }
+        self.refused = None;
+        match self.passwords.password(make) {
+            Ok(password) => {
+                self.key =
+                    password.map(|password| oscrypt::key_from(password.as_bytes(), self.rounds));
+                Ok(self.key)
+            }
+            Err(failure) => {
+                if let Failure::NoKeyring(why) = &failure {
+                    self.refused = Some((Instant::now(), why.clone()));
+                }
+                Err(failure)
+            }
+        }
     }
 }
 
@@ -481,19 +506,30 @@ mod local_state {
             if let Some(key) = self.key {
                 return Ok(Some(key));
             }
-            let mut state: serde_json::Value = std::fs::read_to_string(&self.file)
-                .ok()
-                .and_then(|text| serde_json::from_str(&text).ok())
+            let text = match std::fs::read_to_string(&self.file) {
+                Ok(text) => text,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+                // Held for a moment, as by what looks for viruses: never taken for one that isn't there, whose key would be
+                // made anew over the one that opens every secret kept.
+                Err(error) => return Err(Failure::NoKeyring(error.to_string())),
+            };
+            let mut state: serde_json::Value = (serde_json::from_str(&text).ok())
+                .filter(serde_json::Value::is_object)
                 .unwrap_or_else(|| serde_json::json!({}));
-            if let Some(sealed) = state["os_crypt"]["encrypted_key"].as_str() {
-                let sealed = STANDARD.decode(sealed).map_err(|_| Failure::Unreadable)?;
-                let opened = sealed
-                    .strip_prefix(DPAPI)
-                    .and_then(|blob| dpapi(false, blob))
-                    .ok_or(Failure::Unreadable)?;
-                let key: [u8; 32] = opened.try_into().map_err(|_| Failure::Unreadable)?;
-                self.key = Some(key);
-                return Ok(self.key);
+            if let Some(kept) = state["os_crypt"]["encrypted_key"].as_str() {
+                let opened: Option<[u8; 32]> = (STANDARD.decode(kept).ok())
+                    .and_then(|sealed| dpapi(false, sealed.strip_prefix(DPAPI)?))
+                    .and_then(|opened| opened.try_into().ok());
+                if opened.is_some() {
+                    self.key = opened;
+                    return Ok(self.key);
+                }
+                if !make {
+                    return Err(Failure::Unreadable);
+                }
+                // Windows can't open it, as after its password was reset: a new sign-in is sealed by a new key, or none could
+                // be kept again. The old one stays beside it.
+                state["os_crypt"]["unopened_key"] = serde_json::Value::from(kept.to_owned());
             }
             if !make {
                 return Ok(None);
@@ -601,6 +637,26 @@ mod tests {
             }
             Ok(self.0.clone())
         }
+    }
+
+    #[test]
+    fn a_keyring_that_refused_is_asked_again_only_by_the_person_for_a_while() {
+        struct Closed(std::sync::Arc<std::sync::atomic::AtomicU32>);
+        impl Passwords for Closed {
+            fn password(&mut self, _: bool) -> Result<Option<String>, Failure> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err(Failure::NoKeyring("the prompt was closed".into()))
+            }
+        }
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let mut keyring = PasswordKeyring::new(Closed(asked.clone()), b"v11", 1);
+        let sealed = oscrypt::seal(b"v11", &[0; 16], b"token");
+        for _ in 0..3 {
+            assert!(matches!(keyring.open(&sealed), Err(Failure::NoKeyring(_))));
+        }
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(keyring.seal("a new sign-in").is_err());
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[cfg(target_os = "linux")]

@@ -23,10 +23,9 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::IconName,
     observe::Observe as _,
-    observe::ObservePart as _,
     primitives::{
         AskAnswered, AskCard, AskFoot, Button, ButtonVariant, Field, FieldError, FieldProps, Form,
-        Problem, ProblemSize, Provide, VisuallyHidden,
+        LineInput, Problem, ProblemSize, Provide, VisuallyHidden,
     },
     theme::colour,
 };
@@ -35,7 +34,7 @@ use gpui_kit::{
     App, ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
     px,
@@ -860,7 +859,7 @@ impl RenderOnce for Question {
                                         ),
                                         false => shown.text(draft.words.clone()),
                                     },
-                                    false => shown.element(Input::new(&field)),
+                                    false => shown.element(LineInput::new(&field)),
                                 }),
                         );
                     if pointer.focus_visible {
@@ -1071,13 +1070,7 @@ fn option_row(
         .when(on, |row| row.class(&STYLES, "on"))
         .id(named(&input_id, "label".into()))
         .on(host)
-        // a part of its own: its edge eases as it is pointed at and picked, which the web's capture samples
-        .finish(|row| {
-            row.observe()
-                .into_any_element()
-                .part("option")
-                .into_any_element()
-        })
+        .finish(|row| row.observe().into_any_element())
         .child(input(
             &input_id,
             &focus,

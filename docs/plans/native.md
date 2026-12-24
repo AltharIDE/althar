@@ -571,13 +571,16 @@ What must be true before a native release is cut, apart from its specs and budge
   `FIRST_NATIVE` there names its first version, so that Electron's last stays the one asked, and a migration after that is
   the end of going back: the owner's to decide then.
 - **Nobody is moved to an app their computer can't open.** The native app needs macOS 13.5 or glibc 2.34, and its feed says so. An
-  Electron app reads Linux' only from the version that has `updates/runsHere.ts`, so that goes out in 0.13, before the switch.
-- **Nobody goes from 0.12 straight to it.** 0.13 and later read a feed of their own, `althar*.yml`
-  (`apps/desktop/src/main/updates/channel.ts`), and 0.12 and older can read only `latest*.yml`. A native release carries both:
-  its own version in the first, and in the second the last Electron release's feed, its files still fetched from there
-  (`scripts/package/olderFeeds.ts`). So 0.12.1 becomes 0.13, and 0.13 the native app. A native release is refused while the last
-  Electron one has no `althar*.yml` (`storeKnown.ts`), so this too has to be in 0.13. `releaseFeeds.test.ts` asks
-  electron-updater's own code which version each app is told of.
+  Electron app reads Linux' where it has `updates/runsHere.ts`. What can't be told beforehand is found by trying: with
+  `updates/trial.ts` it runs what came down once, unseen, and puts in place only one that opened
+  ([If the native app doesn't start](native/shell.md#moving-from-the-electron-app)).
+- **Everyone goes through the last Electron version**, the newest one out before the first native. It reads a feed of its own,
+  `althar*.yml` (`apps/desktop/src/main/updates/channel.ts`); any older one, 0.12.1 or a 0.13.0 cut without that, reads only
+  `latest*.yml`. A native release carries both: its own version in the first, and in the second the last Electron release's feed,
+  its files still fetched from there (`scripts/package/olderFeeds.ts`). So what an update to the native app needs of Electron has
+  to be in the last Electron version, not in every one: `channel.ts`, `runsHere.ts` and `trial.ts`. `storeKnown.ts` refuses a
+  native release while that version lacks any of them. `releaseFeeds.test.ts` asks electron-updater's own code which version each
+  is told of.
 - **A crash can be named.** The app ships with no symbols, so a panic says each place by how far into the program it is.
   Packaging keeps that build's own symbols in `out/symbols`, in no package, and the release carries them as
   `Althar-<version>-<system>-<processor>-symbols.tar.gz` beside its installers. Unpacked,
@@ -604,7 +607,7 @@ A native release then, on a tag or by hand as any release is:
    Mac job runs on macOS 15, where the native package is checked, and Electron's on macOS 26.
 3. **Is tried in each job**: installed, opened, updated from a feed there, and moved to from the last Electron release; a Mac's
    Intel build opens under Rosetta.
-4. **Carries the files an Electron release does, by the same names**, the last Electron version's feeds for 0.12 and older, and the symbols: `releaseFiles.ts` gathers them, wants
+4. **Carries the files an Electron release does, by the same names**, the last Electron version's feeds for any older one, and the symbols: `releaseFiles.ts` gathers them, wants
    each and no other, compares each feed's digests with what is beside it, and has electron-updater's own code pick its package
    out of the feed. The draft is made only once every system's are together.
 
