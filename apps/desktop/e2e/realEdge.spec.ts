@@ -12,6 +12,7 @@ import { type App, appKind, expect, launch } from './driver/driver'
 import { launchElectron } from './driver/electron'
 import { callOffBox, onScreen, openFolder, pictureScreen, systemBox } from './driver/fileManager'
 import { openFirstProject, startTask, toFirstProject } from './driver/flows'
+import { askForLessMotion, asksForLessMotion, leaveMotionAs } from './driver/systemMotion'
 
 /*
  * What Althar shows outside its windows, on the system itself: a notification of a finished task, pressed where Windows or a Mac
@@ -87,6 +88,9 @@ test('Electron’s Althar launches on the screen, filmed for the native one to b
 })
 
 test('Althar launches on the screen, and its first button takes the screen’s own pointer', async () => {
+  // In full, as Electron's above: a runner's own settings ask for less motion.
+  const less = asksForLessMotion()
+  askForLessMotion(false)
   const filmed = film('test-results/real-launch', 30)
   const app = await launch(madeHome(), { ALTHAR_LAUNCH: 'play' })
   const { window } = app
@@ -106,6 +110,7 @@ test('Althar launches on the screen, and its first button takes the screen’s o
     await expect(choose).toBeVisible()
   } finally {
     await app.close()
+    leaveMotionAs(less)
   }
 })
 
