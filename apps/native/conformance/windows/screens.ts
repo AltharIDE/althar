@@ -15,6 +15,8 @@ export interface Screen {
   /** The home it is opened on: the seeded one, the one with what waits on the person, the one at work, or one no one has used. */
   readonly on: 'seeded' | 'waiting' | 'busy' | 'empty'
   readonly open: (app: App) => Promise<void>
+  /** Opened anew at each size: where a scroll stands after a window's width changes is each engine's. */
+  readonly anew?: true
   /** Puts away what it opened over the window. */
   readonly close?: (app: App) => Promise<void>
 }
@@ -373,6 +375,11 @@ export const SCREENS: ReadonlyArray<Screen> = [
     open: async ({ window }) => {
       await window.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
       await expect(window.getByText('2 tasks in progress')).toBeVisible()
+      // Who answers, once its agent has said its models, which a window opened a moment ago may still learn again.
+      const answers = window.getByRole('button', { name: 'Chat: Claude Small Medium' })
+      await expect(answers).toBeVisible()
+      await Bun.sleep(2000)
+      await expect(answers).toBeVisible()
     },
   },
   { name: 'busy--project', what: 'A project with a task at work and a failed check', on: 'busy', open: panes(true, true) },
@@ -380,10 +387,11 @@ export const SCREENS: ReadonlyArray<Screen> = [
     name: 'busy--scrolled-up',
     what: 'A long conversation, scrolled up',
     on: 'busy',
+    anew: true,
     open: async (app) => {
       await panes(true, false)(app)
       const { window } = app
-      await window.mouse.move(700, 400)
+      await window.mouse.move(400, 300)
       for (let time = 0; time < 5; time++) {
         await window.mouse.wheel(0, -400)
         await window.still()

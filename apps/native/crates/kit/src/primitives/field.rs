@@ -12,7 +12,7 @@ use gpui_kit::{
     base::input::{InputEditorStyle, InputEvent, InputState, SelectAll, Textarea, TextareaState},
     baseline_in_line, div,
     prelude::FluentBuilder as _,
-    px, relative,
+    px, relative, rounded_heights,
 };
 use serde::Deserialize;
 
@@ -934,7 +934,10 @@ fn text_line(own: bool, window: &mut Window) -> (Pixels, Pixels) {
     let shaped = system.shape_line(" ".into(), size, &[text.to_run(1)], None);
     let (ascent, descent) = (shaped.ascent * scale, shaped.descent * scale);
     let line_height = match own {
-        true => (ascent.round() + descent.round()) / scale,
+        true => {
+            let (above, below) = rounded_heights(ascent, descent);
+            (above + below) / scale
+        }
         false => system.layout_line_height(&text, rem, scale),
     };
     (
