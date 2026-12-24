@@ -8,7 +8,8 @@
 //!   made the first time as Chromium makes it; sealed `v11`. Where there is no Secret Service it fails as a missing
 //!   keyring, never falling back to plain text, as Althar's Electron refuses `basic_text`. In a Flatpak it is sealed `v12`
 //!   with the Secret portal's key for the app ([`secret_portal`](super::secret_portal)), and only where there is none
-//!   with the keyring's. A `v10`, Chromium's fixed key, is never opened.
+//!   with the keyring's. A `v10`, Chromium's fixed key, is never opened. Started with `--password-store=kwallet`, KWallet
+//!   is asked by its own calls ([`kwallet`](super::kwallet)), as Electron asks it then.
 //! - **macOS** (unverified, no runner): the Keychain's generic password, service `Althar Safe Storage`, account
 //!   `Althar Key`, sealed `v10` with 1003 rounds. Which account name Electron 44 uses wasn't confirmed on a Mac.
 //! - **Windows** (unverified, no runner, not compiled here): the AES-256 key in Electron's `Local State` in the
@@ -266,6 +267,9 @@ impl Passwords for SecretService {
 pub fn system_keyring(_window: &std::path::Path) -> Box<dyn Keyring> {
     if std::env::var_os("FLATPAK_ID").is_some() {
         return Box::new(PortalKeyring::new());
+    }
+    if let Some(kwallet) = super::kwallet::KWallet::asked(std::env::args()) {
+        return Box::new(PasswordKeyring::new(kwallet, b"v11", oscrypt::LINUX_ROUNDS));
     }
     Box::new(secret_service())
 }

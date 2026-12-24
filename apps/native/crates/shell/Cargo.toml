@@ -75,7 +75,8 @@ libc = "=0.2.192"
 # PulseAudio's libraries, opened as someone dictates, so the app is built and starts without them.
 libloading = "=0.8.9"
 oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
-zbus = "=6.8.0"
+# `p2p` for the services its tests stand in for, with no session bus (system/kwallet.rs).
+zbus = { version = "=6.8.0", features = ["p2p"] }
 
 # The microphone, while someone dictates: Core Audio and WASAPI. Not on Linux, where it would need ALSA to build.
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]

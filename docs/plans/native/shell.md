@@ -205,7 +205,7 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | App name "Althar", app id/taskbar grouping | yes |  | app/src/main.rs:300; app/src/windows.rs:201 | none | nowhere |
 | Menu bar hidden off a Mac, shortcuts kept (win/linux) | yes |  | app/src/menus.rs:131-154 | menu.rs keeps_a_trimmed_menu_off_a_mac_for_its_accelerators | its unit tests: Linux, macOS, Windows |
-| Password-store switch for unrecognised desktops (linux) | yes | always asks the Secret Service (v11). `--password-store` typed by the person is not read | shell/src/system/sealing.rs:254 | none seen here | nowhere |
+| Password-store switch for unrecognised desktops (linux) | yes | asks the Secret Service (v11), and KWallet by its own calls where the person types `--password-store=kwallet` | shell/src/system/sealing.rs:254 | none seen here | nowhere |
 | Window folder (userData): own profile's `window`, else app data | yes |  | app/src/places.rs:114-117 | places.rs tests | its unit tests: Linux, macOS, Windows |
 | Native crashes kept locally, never uploaded, said at the next launch | yes | a marker file, no minidump | shell/src/services.rs:222-223, shell/src/diagnostics/crashes.rs | e2e crashReports (native test) | Linux, in the app |
 | One Althar per profile; a second launch hands over its arguments, brings the first forward and ends; other profiles run beside it | yes | where the lock can't be read (or the first doesn't answer in 5 s) native opens anyway | app/src/instance.rs:36,119; app/src/main.rs:137-147,522-530 | instance.rs a_second_launch_hands_its_arguments_to_the_first; e2e profileInUse | Linux, in the app |
@@ -1401,7 +1401,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | Flatpak: seals with the Secret portal's per-app key (v12), session keyring as fallback (linux Flatpak) | yes | waits for a native Flatpak: that a real portal's key opens what Electron's Flatpak sealed. The key and the seal's layout are held to Chromium's source by fixed vectors | shell/system/sealing.rs:171 | oscrypt.rs makes_a_flatpaks_key…; sealing.rs a_flatpak_seals…; secret_portal.rs (2, on a bus of their own) | Linux, on a session bus whose portal is a test |
-| Chooses gnome-libsecret on unrecognised desktops, KDE, Flatpak; honours --password-store (linux) | not needed | Chromium switches; native always asks the Secret Service | shell/system/sealing.rs:254 |  |  |
+| Chooses gnome-libsecret on unrecognised desktops, KDE, Flatpak; honours --password-store (linux) | not needed | Chromium switches; native asks the Secret Service, and KWallet where the person says so | shell/system/sealing.rs:254 |  |  |
 | Remote connection keys sealed the same way, own words | yes |  | shell/system/sealing.rs:100 | ut:sealing.rs; shell/tests/workspaces_credentials.rs | its unit tests: Linux, macOS, Windows |
 
 ### system/sessionBus.ts
