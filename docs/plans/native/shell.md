@@ -107,6 +107,9 @@ Native putting Electron back by itself was weighed and left out.
 
 **What the last Electron version must carry**, whichever one that is. All of it is in `apps/desktop` and the release workflow, and
 needs nothing of the native app, so it can go to main as one pull request; until it has, `storeKnown.ts` refuses a native release.
+It is asked of the last Electron release's own tag and files, so every Electron release from here on carries all of it, one whose
+draft is put together by hand too: `althar.yml`, `althar-mac.yml` and `althar-linux.yml` beside the three `latest*.yml`, each a copy
+of its own. One published without them leaves its people on Electron, told of nothing newer.
 
 | What | Files | Commits |
 | --- | --- | --- |

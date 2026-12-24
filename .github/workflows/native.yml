@@ -1,12 +1,10 @@
 name: native
 
 # The native app (apps/native; docs/plans/native.md). What it generates from the TypeScript sources is current (the
-# kit's tokens, the words, the contract and the client store's vectors), its scripts pass the workspace's checks, and
+# kit's tokens and styles, the words, the contract and the client store's vectors), its scripts pass the workspace's checks, and
 # the crates with no GPUI in them are formatted, linted and tested, so a token, a word, a call or a store rule can't
 # change on one side only. The GPUI crates and the conformance suite get jobs of their own as the kit is ported.
 on:
-  # From queue.yml, for a pull request in the merge queue.
-  workflow_call:
   # By hand, on any branch: all of it, or, where specs are named, those alone, which takes a build and minutes:
   #   gh api -X POST repos/{owner}/{repo}/actions/workflows/native.yml/dispatches \
   #     -f ref=<branch> -f 'inputs[specs]=dragOut contrast' -f 'inputs[systems]=["macos-15"]'
@@ -29,18 +27,12 @@ on:
   # often to build on three platforms each time.
   push:
     branches: [claude/native-ci]
+  # Only one that touches the native app itself, and never from the merge queue: until it ships, nobody at work on the Electron
+  # app waits for it. What the two share is checked on main after a merge (native-generated.yml).
   pull_request:
     paths:
       - 'apps/native/**'
-      - 'packages/ui/src/**/*.css'
-      - 'packages/ui/src/lib/motion/**'
-      - 'packages/ui/tests/tokens.test.ts'
-      - 'packages/words/src/**'
-      - 'packages/contracts/api.schema.json'
-      - 'packages/client-store/src/**'
-      - 'package.json'
-      - 'bun.lock'
-      - 'rust-toolchain.toml'
+      - '.github/actions/native/**'
       - '.github/workflows/native.yml'
       - '.github/workflows/native-specs.yml'
 
@@ -78,19 +70,8 @@ jobs:
       # The conformance suite's own helpers.
       - run: bun test conformance
         working-directory: apps/native
-      - run: bun run tokens:check
-        working-directory: apps/native
-      - run: bun run css:check
-        working-directory: apps/native
-      - run: bun run words:check
-        working-directory: apps/native
-      - run: bun run contract:check
-        working-directory: apps/native
-      - run: bun run store-vectors --check
-        working-directory: apps/native
-      - run: bun run news:check
-        working-directory: apps/native
-      - run: bun run dates:check
+      # Every file kept from a generator, each named with the command that mends it.
+      - run: bun run generated:check
         working-directory: apps/native
       - run: rustup show
       - run: cargo fmt --all -- --check
@@ -100,10 +81,17 @@ jobs:
       # The shell's end-to-end test starts the runtime from a desktop build, which this job doesn't make: it is ignored here.
       - run: cargo test --locked -p althar-tokens -p althar-words -p althar-contract -p althar-store -p althar-shell
         working-directory: apps/native
+      # Each run of tests by name goes through ran.py, which fails one that ran none: Cargo passes it.
       # What it says to a desktop's portal, to one the tests stand in for on a session bus of their own: the colour scheme, a
       # Flatpak's secrets and its notifications.
       - run: >-
-          dbus-run-session -- cargo test --locked -p althar-shell --lib portal -- --ignored --test-threads=1
+          dbus-run-session -- python3 ../../.github/scripts/ran.py portal --
+          cargo test --locked -p althar-shell --lib portal -- --ignored --test-threads=1
+        working-directory: apps/native
+      # And on a bus with no desktop on it, a panel's tray that comes and goes.
+      - run: >-
+          dbus-run-session -- python3 ../../.github/scripts/ran.py a_tray_that_comes_or_goes --
+          cargo test --locked -p althar-shell --lib a_tray_that_comes_or_goes -- --ignored
         working-directory: apps/native
       # The app as a release has it, without the tests' hooks, which bring GPUI's own test support with them: what only
       # they reach is dead here, and what only they have is missing, long before a package is built.
@@ -168,14 +156,24 @@ jobs:
         run: cargo test --locked --release -p althar-shell --no-fail-fast
       # Whether this computer's connection is counted, as the system says it here: read by eye, as no test can know it.
       - if: ${{ !cancelled() && runner.os != 'Linux' }}
-        run: cargo test --locked --release -p althar-shell --lib this_computers_connection_is_read_in_time -- --nocapture
+        run: >-
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} ../../.github/scripts/ran.py this_computers_connection_is_read_in_time --
+          cargo test --locked --release -p althar-shell --lib this_computers_connection_is_read_in_time -- --nocapture
       # A notification Windows itself takes, and what it says became of it.
       - if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: cargo test --locked --release -p althar-shell --lib toasts -- --ignored --nocapture
+        run: >-
+          python ../../.github/scripts/ran.py toasts --
+          cargo test --locked --release -p althar-shell --lib toasts -- --ignored --nocapture
       # The app's own: among them one Althar for each profile, where on Windows a second launch finds the first by the port
       # and the secret it left, and hands over its arguments (`instance`).
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-native
+      # The monitors there are, followed as one comes, on an X server of its own.
+      - if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: >-
+          sudo apt-get install -y --no-install-recommends xvfb xauth &&
+          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" python3 ../../.github/scripts/ran.py a_monitor_that_comes --
+          cargo test --locked --release -p althar-native a_monitor_that_comes -- --ignored
       # Each suite runs whatever the one before it did, so one failing never hides another's.
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-kit --features test-support
@@ -291,17 +289,22 @@ jobs:
       - run: cargo test --locked --release -p althar-native --features test-hooks --test launch --no-run
       - timeout-minutes: 8
         run: >-
+          python ../../.github/scripts/ran.py --
           cargo test --locked --release -p althar-native --features test-hooks --test launch -- --ignored --nocapture
           --test-threads=1
       # A window as a panel on Windows, asked of the system itself: the pointer let through it (the window under a
       # point), drawn all the same (the screen's pixel), and its shadow off and on. Real windows, so by name and last.
       - if: ${{ !cancelled() }}
-        run: cargo test --locked --release -p althar-kit --features test-support --test panel -- --ignored --nocapture
+        run: >-
+          python ../../.github/scripts/ran.py --
+          cargo test --locked --release -p althar-kit --features test-support --test panel -- --ignored --nocapture
       # What Direct3D draws, read back from a real window: its shaders are written apart from the other platforms'.
       - if: ${{ !cancelled() }}
         env:
           ALTHAR_DRAWN: ${{ runner.temp }}\drawn.png
-        run: cargo test --locked --release -p althar-kit --features test-support --test drawn -- --ignored --nocapture
+        run: >-
+          python ../../.github/scripts/ran.py --
+          cargo test --locked --release -p althar-kit --features test-support --test drawn -- --ignored --nocapture
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
@@ -312,11 +315,15 @@ jobs:
       # DirectWrite's own tests again, saying what they measured: which of Windows' variable fonts widened with each
       # weight, and by how much (a passing test's words are kept back where the kit's whole suite runs).
       - if: ${{ !cancelled() }}
-        run: cargo test --locked --release -p althar-kit --features test-support --test directwrite -- --nocapture
+        run: >-
+          python ../../.github/scripts/ran.py --
+          cargo test --locked --release -p althar-kit --features test-support --test directwrite -- --nocapture
       # And GPUI's own tests of it, which no other job runs: where the glyphs of words from the right stand, and tabs among them;
       # and the clipboard's HTML.
       - if: ${{ !cancelled() }}
-        run: python vendor/tests/run.py gpui_platform_windows -- direct_write clipboard dragged_in prompt
+        run: >-
+          python ../../.github/scripts/ran.py direct_write clipboard dragged_in prompt --
+          python vendor/tests/run.py gpui_platform_windows -- direct_write clipboard dragged_in prompt
 
   # The app itself on a Mac, by the same tests: started on Althar's real runtime, drawn, and asked to end as the Dock and
   # a logout ask it, by AppKit's own call for it (osascript's), which waits while Althar asks the person.
@@ -346,15 +353,22 @@ jobs:
       - run: cargo test --locked --release -p althar-native --features test-hooks --test launch --no-run
       - timeout-minutes: 8
         run: >-
+          python3 ../../.github/scripts/ran.py --
           cargo test --locked --release -p althar-native --features test-hooks --test launch -- --ignored --nocapture
           --test-threads=1
+      # The shell's own host over the same runtime, whose one pipe serves its windows.
+      - if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: >-
+          python3 ../../.github/scripts/ran.py hosts_the_real_runtime --
+          cargo test --locked --release -p althar-shell --test runtime -- --ignored --nocapture
       # The clipboard as GPUI reads it there, by its own tests (vendor/tests): files as programs copy them now and as they did,
       # and then what Finder's own Copy leaves.
       - if: ${{ !cancelled() }}
-        run: python3 vendor/tests/run.py gpui_platform_macos pasteboard
+        run: python3 ../../.github/scripts/ran.py pasteboard -- python3 vendor/tests/run.py gpui_platform_macos pasteboard
       # Its lines of text: a mark for the direction takes no room.
       - if: ${{ !cancelled() }}
-        run: python3 vendor/tests/run.py gpui_platform_apple layout_line
+        run: python3 ../../.github/scripts/ran.py layout_line -- python3 vendor/tests/run.py gpui_platform_apple layout_line
       - if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: vendor/tests/finder.sh
@@ -414,7 +428,8 @@ jobs:
     uses: ./.github/workflows/native-specs.yml
     with:
       os: ${{ matrix.os }}
-      # Each skips itself where the system hasn't what it tries, as full screen's room for a Mac's traffic lights.
+      # Each skips itself where the system hasn't what it tries, as full screen's room for a Mac's traffic lights. One missing here is
+      # refused by apps/native/conformance/specs.test.ts, which says why each that runs elsewhere does.
       specs: >-
         ${{ inputs.specs || '
         smoke window quit language newProject panes fullScreen
@@ -437,7 +452,7 @@ jobs:
         smallChangeTeam startup stopped suspended switching tables taskFolderPlace taskMerge tools trello unplanned unread
         usage waiting waitingForPerson webReach welcome workspaceSetup workspaceTerminal workspaceTools workspaceWork
         workspaces
-        readAhead threadPlace zoom readAloud copiedWords
+        readAhead threadPlace zoom readAloud copiedWords conversationDay documentBeside threadStreams realBoxes
         ' }}
       # Windows takes longest, and a spec that fails there waits four minutes, twice.
       parts: ${{ inputs.specs && '[1]' || matrix.os == 'windows-2025' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' }}
@@ -471,4 +486,18 @@ jobs:
           # Its first run makes no user where it is given root: a fresh one's default, as Althar meets it.
           # Named without its folder, which Git's bash would make a Windows path of.
           wsl.exe --distribution "$ALTHAR_WSL_DISTRO" --user root --exec true
-      - run: cargo test --locked --release -p althar-shell --test wsl_live -- --ignored --nocapture
+      - run: python ../../.github/scripts/ran.py -- cargo test --locked --release -p althar-shell --test wsl_live -- --ignored --nocapture
+
+  # Whether a run was all of it, and passed: what release.yml asks for by this job's name, as a run of a few specs, of an older
+  # build or on fewer systems passes too, and a pull request's runs two jobs. A job above that failed or was left out leaves this
+  # one out.
+  whole:
+    name: The native suites, whole
+    needs: [verify, windows-checked, gpui, kit-areas, vendored, window, windows-app, mac-app, moves, specs, wsl]
+    if: >-
+      ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' && !inputs.specs && !inputs.built &&
+      contains(inputs.systems, 'ubuntu-24.04') && contains(inputs.systems, 'macos-15') && contains(inputs.systems, 'windows-2025') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo 'Every suite of the native app passed on every system.'
