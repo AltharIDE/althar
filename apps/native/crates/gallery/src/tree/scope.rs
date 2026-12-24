@@ -2,7 +2,7 @@
 //! GPUI's text style doesn't (custom properties, `text-transform`, the `data-*` attributes a part reads from its
 //! host), and where a decorator's `$story` goes.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use althar_kit::{Appearance, text::Case};
 use gpui_kit::{ElementId, Pixels, SharedString, Size};
@@ -42,6 +42,9 @@ pub struct Drawing {
     pub calls: CallLog,
     pub pseudo: Pseudo,
     pub counts: Rc<RefCell<Counts>>,
+    /// The focus of its plain fields (`<input aria-label="Note" />`), by their names, where a component of it gives
+    /// one focus.
+    pub fields: RefCell<HashMap<Rc<str>, gpui_kit::FocusHandle>>,
 }
 
 /// What a `$story` draws where it is: the story itself, or the decorator inside the one it is in.

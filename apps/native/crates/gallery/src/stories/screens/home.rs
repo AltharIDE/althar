@@ -63,7 +63,7 @@ pub fn register(registry: &mut Registry) {
         ),
         (
             "src/screens/Home/Home.stories.module.css#toggle",
-            "position: absolute; left: 16px; bottom: 16px",
+            "position: absolute; left: 16px; bottom: 16px; z-index: 1",
         ),
     ] {
         registry.class(class, css);

@@ -1,5 +1,5 @@
-//! The update feed, as electron-builder writes it and electron-updater reads it: `latest-linux.yml` (and
-//! `latest-linux-arm64.yml`), `latest-mac.yml` or `latest.yml` (Windows') on the repository's latest GitHub Release, naming the version and its files, each with its
+//! The update feed, as electron-builder writes it and electron-updater reads it: `althar-linux.yml` (and
+//! `althar-linux-arm64.yml`), `althar-mac.yml` or `althar.yml` (Windows') on the repository's latest GitHub Release, naming the version and its files, each with its
 //! SHA-512 (base64) and size. electron-builder writes a plain YAML: scalars, a list of maps under `files`. Only that is
 //! read here.
 
@@ -110,10 +110,10 @@ pub fn parse(text: &str) -> Result<Feed, String> {
 /// one for each processor, with no suffix for x64.
 pub fn channel_file(platform: &str, arch: &str) -> String {
     match (platform, arch) {
-        ("darwin", _) => "latest-mac.yml".to_owned(),
-        ("win32", _) => "latest.yml".to_owned(),
-        (_, "x64") => "latest-linux.yml".to_owned(),
-        (_, other) => format!("latest-linux-{other}.yml"),
+        ("darwin", _) => "althar-mac.yml".to_owned(),
+        ("win32", _) => "althar.yml".to_owned(),
+        (_, "x64") => "althar-linux.yml".to_owned(),
+        (_, other) => format!("althar-linux-{other}.yml"),
     }
 }
 
@@ -218,10 +218,10 @@ releaseDate: '2026-12-01T10:00:00.000Z'
 
     #[test]
     fn names_the_feed_by_architecture_and_finds_its_files_beside_it() {
-        assert_eq!(channel_file("linux", "x64"), "latest-linux.yml");
-        assert_eq!(channel_file("linux", "arm64"), "latest-linux-arm64.yml");
-        assert_eq!(channel_file("darwin", "arm64"), "latest-mac.yml");
-        assert_eq!(channel_file("win32", "x64"), "latest.yml");
+        assert_eq!(channel_file("linux", "x64"), "althar-linux.yml");
+        assert_eq!(channel_file("linux", "arm64"), "althar-linux-arm64.yml");
+        assert_eq!(channel_file("darwin", "arm64"), "althar-mac.yml");
+        assert_eq!(channel_file("win32", "x64"), "althar.yml");
         assert_eq!(
             resolve("http://127.0.0.1:4100/feed/", "a.AppImage"),
             "http://127.0.0.1:4100/feed/a.AppImage"

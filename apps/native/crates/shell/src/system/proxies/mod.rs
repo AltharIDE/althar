@@ -4,7 +4,7 @@
 //! does there.
 //!
 //! Each is a list tried in turn: `http://host:port` for one that tunnels, `socks5://host:port`, or [`DIRECT`]. Blocking:
-//! a script is fetched and run. Signing in to a proxy as the system's own account (NTLM, Kerberos) isn't done.
+//! a script is fetched and run.
 
 #[cfg(target_os = "linux")]
 pub mod linux;

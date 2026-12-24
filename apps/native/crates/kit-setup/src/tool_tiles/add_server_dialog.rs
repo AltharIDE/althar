@@ -14,7 +14,7 @@ use althar_kit::{
     css::{El, el},
     forced::{self, Kind},
     foundations::{BrandMark, Icon, IconName},
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::{
         Button, ButtonVariant, Dialog, Field, FieldError, IconButton, IconButtonSize, LinkButton,
         Pressable, Problem, Segmented, SegmentedOption,
@@ -698,8 +698,11 @@ impl RenderOnce for AddServerDialog {
                         .on(root)
                         .finish(|pick| pick.observe().into_any_element())
                         .child(
+                            // Named as the web's motion names it: it fades as its agent is left out.
                             el(&STYLES, "pickMark")
                                 .tag("span")
+                                .on(div().id("mark"))
+                                .finish(|mark| mark.part("pickMark").into_any_element())
                                 .attr("aria-hidden", "true")
                                 .element(match agent.brand {
                                     Some(brand) => {

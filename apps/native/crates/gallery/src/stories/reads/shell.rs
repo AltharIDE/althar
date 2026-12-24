@@ -90,6 +90,7 @@ fn provider(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             open_by_name: None,
             open_in_editor: None,
             opened: opened.read(cx).clone(),
+            sought: None,
             close: Some(Rc::new(move |_, cx| {
                 if let Some(call) = &close_call {
                     call.call(());

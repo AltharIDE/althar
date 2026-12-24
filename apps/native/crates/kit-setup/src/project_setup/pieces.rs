@@ -6,7 +6,7 @@ use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     aria::{Aria, AriaExt as _},
-    control::{Pointer, focus_as_drawn, focus_handle},
+    control::{Pointer, fieldset_disabled, focus_as_drawn, focus_handle},
     css::{El, el},
     forced::{self, Kind},
     foundations::{BrandMark, Icon, IconName, brands::Brand},
@@ -286,7 +286,7 @@ impl SetupPick {
             Some(note) => format!("{} {note}", self.title).into(),
             None => self.title.clone(),
         };
-        let disabled = self.disabled;
+        let disabled = self.disabled || fieldset_disabled(cx);
         let mut host = div()
             .id(head_id.clone())
             .role(Role::RadioButton)
@@ -542,6 +542,8 @@ impl RenderOnce for SetupWays {
         let t = self.text;
         let id = self.id;
         let way = self.way;
+        // In a form being sent: nothing moves the way.
+        let off = fieldset_disabled(cx);
         let ids: Vec<ElementId> = WAYS
             .iter()
             .map(|one| sub(&id, format!("way-{}", one.as_str())))
@@ -562,6 +564,9 @@ impl RenderOnce for SetupWays {
             .role(Role::RadioGroup)
             .aria_label(t.ways.clone())
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                if off {
+                    return;
+                }
                 let step = match event.keystroke.key.as_str() {
                     "right" | "down" => 1,
                     "left" | "up" => WAYS.len() - 1,
@@ -617,11 +622,11 @@ impl RenderOnce for SetupWays {
                 .role(Role::RadioButton)
                 .aria_label(format!("{title} {note}"))
                 .aria_toggled(toggled(on))
-                .cursor_pointer()
+                .when(!off, |host| host.cursor_pointer())
                 // One stop in the tab order: the way chosen.
-                .track_focus(&focuses[at].clone().tab_stop(on));
+                .track_focus(&focuses[at].clone().tab_stop(on && !off));
             host = Pointer::track(&ids[at], host, window, cx);
-            if let Some(on_way) = self.on_way.clone() {
+            if let Some(on_way) = self.on_way.clone().filter(|_| !off) {
                 host = host.on_click(move |_, window, cx| on_way(one, window, cx));
             }
             row = row.child(
@@ -639,8 +644,16 @@ impl RenderOnce for SetupWays {
                 .attr("data-way", one.as_str())
                 .id(ids[at].clone())
                 .pointer(pointer)
+                .disabled(off)
                 .on(host)
-                .observed()
+                .finish(move |host| {
+                    host.aria(Aria {
+                        disabled: off,
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
+                })
                 .child(el(&STYLES, "wayArt").tag("span").child(art))
                 .child(el(&STYLES, "wayTitle").tag("span").text(title))
                 .child(el(&STYLES, "wayNote").tag("span").text(note)),
@@ -777,7 +790,7 @@ pub struct SetupSource {
     name: SharedString,
     place: SharedString,
     facts: Option<SharedString>,
-    line: Option<(SetupLineTone, IconName, AnyElement)>,
+    line: Option<(SetupLineTone, IconName, El)>,
     on_change: Option<Then>,
     filling: bool,
     text: ProjectSetupText,
@@ -817,13 +830,8 @@ impl SetupSource {
     }
 
     /// What git is in it, or what is wrong with it, with what puts it right.
-    pub fn line(
-        mut self,
-        tone: SetupLineTone,
-        icon: IconName,
-        said: impl IntoElement,
-    ) -> SetupSource {
-        self.line = Some((tone, icon, said.into_any_element()));
+    pub fn line(mut self, tone: SetupLineTone, icon: IconName, said: El) -> SetupSource {
+        self.line = Some((tone, icon, said));
         self
     }
 
@@ -918,7 +926,7 @@ impl RenderOnce for SetupSource {
                     )
                     .tag("p")
                     .child(El::new().tag("svg").styling(Icon::new(icon).size(13.)))
-                    .child(El::new().tag("span").inline(said)),
+                    .child(said),
                 )
             })
             .when(filling, |card| card.child(el(&STYLES, "fill").tag("span")))
@@ -927,9 +935,14 @@ impl RenderOnce for SetupSource {
 
 #[cfg(test)]
 mod tests {
+    use althar_kit::css::El;
+    use althar_kit::observe::Observe as _;
+    use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
+
     use std::{cell::RefCell, rc::Rc};
 
     use althar_kit::{
+        control::fieldset,
         foundations::{Icon, IconName, brands::Brand},
         observe::Node,
         primitives::Button,
@@ -1161,6 +1174,48 @@ mod tests {
     }
 
     #[test]
+    fn in_a_form_being_sent_nothing_of_the_setup_is_pressed_or_moved() {
+        let (chosen, ways, off) = (
+            Count::default(),
+            Count::default(),
+            Rc::new(std::cell::Cell::new(true)),
+        );
+        let mut app = app();
+        let (picked, moved, sending) = (chosen.clone(), ways.clone(), off.clone());
+        let cx = open(&mut app, move |_, _| {
+            let (picked, moved) = (picked.clone(), moved.clone());
+            let ways = SetupWays::new("ways", SetupWay::Folder, vec![], 100.)
+                .on_way(move |_, _, _| moved.bump())
+                .child(
+                    SetupPick::new("pick", false, div().child("M"), "Stay here")
+                        .on_choose(move |_, _| picked.bump()),
+                )
+                .child(Button::new("add", "Add a folder"));
+            fieldset(sending.get(), ways).into_any_element()
+        });
+        let radio = named(cx, Role::RadioButton, "Stay here").expect("the pick");
+        let way = named(cx, Role::RadioButton, "Clone").expect("a way");
+        let add = named(cx, Role::Button, "Add a folder").expect("the button");
+        assert!(radio.node.is_disabled(), "pick");
+        assert!(way.node.is_disabled(), "way");
+        assert!(add.node.is_disabled(), "add");
+        click(radio.bounds.center(), cx);
+        click(way.bounds.center(), cx);
+        // No Tab stop is left in it, so the arrows have nothing to move.
+        keys("tab right down", cx);
+        assert_eq!((chosen.get(), ways.get()), (0, 0));
+
+        // Refused, the form is the person's again.
+        off.set(false);
+        frame(cx);
+        let radio = named(cx, Role::RadioButton, "Stay here").expect("the pick");
+        assert!(!radio.node.is_disabled());
+        click(radio.bounds.center(), cx);
+        click(way.bounds.center(), cx);
+        assert_eq!((chosen.get(), ways.get()), (1, 1));
+    }
+
+    #[test]
     fn a_disabled_pick_is_not_chosen_by_a_press() {
         let chosen = Count::default();
         let mut app = app();
@@ -1219,7 +1274,11 @@ mod tests {
                         )
                         .owner("kestrel")
                         .facts("New")
-                        .line(SetupLineTone::Bad, IconName::Info, "Not a git repository")
+                        .line(
+                            SetupLineTone::Bad,
+                            IconName::Info,
+                            El::new().tag("span").text("Not a git repository"),
+                        )
                         .filling(filling)
                         .when(!filling, |source| {
                             source.on_change(move |_, _| heard.bump())
@@ -1279,5 +1338,34 @@ mod tests {
             let said = cx.update(|window, cx| althar_kit::css::titled::said(window, cx));
             assert_eq!(said.as_deref(), Some(title));
         }
+    }
+
+    /// What is said under it goes on over as many lines as it takes, inside the card.
+    #[test]
+    fn what_is_said_under_a_folder_wraps_in_its_card() {
+        let tall = |said: &'static str| {
+            let mut one = app();
+            let cx = open(&mut one, move |_, _| {
+                let said = El::new().tag("span").text(said);
+                let source = SetupSource::new("source", div(), "atlas", "~/code/atlas")
+                    .on_change(|_, _| {})
+                    .line(SetupLineTone::Fine, IconName::Reload, said);
+                div()
+                    .id("card")
+                    .role(Role::Group)
+                    .aria_label("card")
+                    .w(gpui_kit::px(300.))
+                    .child(source)
+                    .observe()
+                    .into_any_element()
+            });
+            named(cx, Role::Group, "card")
+                .expect("the card")
+                .bounds
+                .size
+                .height
+        };
+        let long = "atlas was removed from Althar. It comes back as it was, with its own name, colour and settings.";
+        assert!(tall(long) > tall("Short.") + gpui_kit::px(15.));
     }
 }

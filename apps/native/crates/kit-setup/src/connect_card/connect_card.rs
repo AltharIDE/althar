@@ -198,7 +198,6 @@ impl RenderOnce for ConnectCard {
         }
         // A step replaced the one before: it fades in where it is, 4px up into its place, before it is first drawn.
         let now = cx.background_executor().now();
-        let stepped = walk.read(cx).stepped.is_some();
         let fade = walk.read(cx).stepped.and_then(|since| {
             let elapsed = now.saturating_duration_since(since);
             (!motion::ENTER.done(elapsed)).then(|| {
@@ -287,12 +286,8 @@ impl RenderOnce for ConnectCard {
             // Always in the same wrapper, so what the card holds is one thing across a fade.
             .around(move |card| {
                 let card = div().child(card);
-                // Named as the web's motion names it, by its class, once a step has replaced another: the web lists
-                // it only for the fade, not for a size of its own that changes.
-                let card = match stepped {
-                    true => card.part("card").into_any_element(),
-                    false => card.into_any_element(),
-                };
+                // Named as the web's motion names it, by its class.
+                let card = card.played_part("card", fade.is_some());
                 moved(div().child(card), fade.unwrap_or(Transform::NONE)).into_any_element()
             })
             .child(top)

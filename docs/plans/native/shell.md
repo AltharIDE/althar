@@ -67,8 +67,8 @@ release on the person's own folders, updated into the native package by its own 
 
 | What | On | How it stands | Held by |
 | --- | --- | --- | --- |
-| A system too old for the native app | a Mac before 13.5, Linux before glibc 2.34 (Ubuntu 20.04, Debian 11, RHEL 8) | The feed says what a version needs, and 0.13 and later leave it alone, saying nothing is newer. **0.12.1 and older read a Mac's and not Linux'**: their AppImage is replaced by one that can't start | runsHere.test.ts, nativeRelease.test.ts; packaging refuses a program that needs a newer glibc |
-| No driver to draw with | Linux without Vulkan, where Electron drew by itself | The system says why in a box of its own and Althar quits; before 23 December it ran on unseen | tried by hand on Linux; the boxes of a Mac and Windows nowhere |
+| A system too old for the native app | a Mac before 13.5, Linux before glibc 2.34 (Ubuntu 20.04, Debian 11, RHEL 8) | The feed says what a version needs, and the last Electron version leaves it alone, saying nothing is newer. Any older one is told only of that version | runsHere.test.ts, nativeRelease.test.ts, releaseFeeds.test.ts; packaging refuses a program that needs a newer glibc |
+| No driver to draw with | Linux without Vulkan, where Electron drew by itself | The trial fails, and the Electron app stays. Installed by hand, the system says why in a box of its own, with where the last Electron version is, and Althar quits | trial.test.ts; the trial and the box by hand on Linux; the boxes of a Mac and Windows nowhere |
 | Permissions: microphone, notifications, folders | a Mac | Kept by an app that meets the old one's signing requirement, which is asked of the package | `move-over`, in a signed release alone; that nothing is asked again, a person |
 | The login item | a Mac, Windows | One, of the app that is there | `scripts/moves/login.ts`; `move-over` (Windows) |
 | althar:// links | all | Open the app that is there | `move-over` (Windows); the package's smoke |
@@ -85,6 +85,25 @@ release on the person's own folders, updated into the native package by its own 
 - An Electron app with the same migrations opens on all of it, what was done in the native app too. Spec. So going back works
   whole only to an Electron release that has every migration the native one has, which a native release is refused without
   ([Before the first release](../native.md#before-the-first-release)).
+
+**If the native app doesn't start.** Nothing could bring the Electron one back once it is replaced: electron-updater deletes the
+AppImage before it puts the new one there, Windows' installer removes the old program files, and Squirrel keeps the old bundle only
+until the new one is in its place. So it is tried first, by what the last Electron version updates with
+(`apps/desktop/src/main/updates/trial.ts`, trial.test.ts):
+
+- **The native app run with `--althar-trial`** opens a window's surface on this computer's graphics, which nobody sees, and ends
+  (`crates/app/src/trial.rs`). It reads and writes nothing of the person's, starts no runtime and is no second Althar. It ends with 0
+  where the window opened, and with 75 where it was still at it after two minutes, which says nothing of whether it can. Anything
+  else, a crash too, means it can't. It doesn't try the runtime, nor draw a frame.
+- **An AppImage** is run where it came down. **A Mac's zip** is unpacked beside it and run once its signature meets the running
+  app's requirement; Squirrel is asked for it only after. **Windows' installer** unpacks and tries the app before it removes the old
+  one (`scripts/package/installer.nsh`), and opens the old one again where it was asked to open the new.
+- **Where it can't open**, the person stays on Electron, which says nothing is newer, and a crash report goes where they share them.
+  It is tried again when Althar is next opened, on Windows only with the next version. Too slow to say, it is tried again and
+  nothing is reported.
+- **The box where no window can be drawn** names the last Electron version and the address it is downloaded from.
+
+Native putting Electron back by itself was weighed and left out.
 
 **Left behind, on purpose**: the native app clears nothing of Electron's in its first releases, so that a person can go back. In the
 window folder stay what Electron's window kept (`Local Storage`, `Preferences`), Chromium's caches and, for pages beside,
@@ -1140,7 +1159,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| PostHog/reports/updates go through the system's proxy (mac, win, linux KDE/PAC) | yes | The first proxy said that can be used is taken, where Chromium went on to the next if it failed. A Linux desktop's script is run by the engine, so by none until it is downloaded | shell/net.rs; shell/system/proxies | ut:net.rs, proxies | its unit tests: Linux, macOS, Windows |
+| PostHog/reports/updates go through the system's proxy (mac, win, linux KDE/PAC) | yes | Of several proxies said the first that answers is taken, and one that didn't is tried last for five minutes, as Chromium had it. One that asks is signed in to as the system's account (Negotiate; NTLM on Windows). A Linux desktop's script is run by the engine, so by none until it is downloaded | shell/net.rs; shell/net_sign_in; shell/system/proxies | ut:net.rs, net_sign_in, proxies | its unit tests: Linux, macOS, Windows |
 
 ## logs
 

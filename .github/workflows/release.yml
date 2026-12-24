@@ -161,6 +161,25 @@ jobs:
         run: |
           python3 .github/scripts/wait-for-runs.py native.yml native-package.yml --error \
             "{workflow} hasn't passed on ${GITHUB_SHA::8}. Start one (gh workflow run {workflow} --ref $GITHUB_REF_NAME), then re-run this."
+      # The order the native app's functions are laid out in, as recorded from this commit when its packages were tried
+      # (native-package.yml), so it can't be old. Without it the packages take the repository's, and say so where that is.
+      - id: order
+        name: The native app's functions' order, from its packages' run
+        if: ${{ steps.what.outputs.native == 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run="$(gh run list --workflow native-package.yml --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+          gh run download "$run" --name native-functions-order --dir "$RUNNER_TEMP/order"
+          echo "path=$RUNNER_TEMP/order/functions.txt" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        if: ${{ steps.order.outputs.path != '' }}
+        with:
+          name: native-functions-order
+          path: ${{ steps.order.outputs.path }}
+          if-no-files-found: error
+          retention-days: 14
 
   # Althar for Apple silicon and for Intel, two builds, each with only its own processor's Electron, Node and agents (a
   # universal app would hold every binary twice): each signed with the Developer ID, notarized, stapled and checked by
@@ -195,6 +214,13 @@ jobs:
         if: ${{ needs.check.outputs.native == 'true' }}
         with:
           targets: x86_64-apple-darwin
+      - name: The native app's functions' order, as recorded from this commit
+        if: ${{ needs.check.outputs.native == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v6
+        with:
+          name: native-functions-order
+          path: apps/native/scripts/order
       # The App Store Connect key is a secret's text; notarytool takes a file, kept only for this job.
       - name: The notary key, as a file
         env:
@@ -366,6 +392,13 @@ jobs:
           binary: ${{ needs.check.outputs.native == 'true' && 'false' || 'true' }}
       - uses: ./.github/actions/native
         if: ${{ needs.check.outputs.native == 'true' }}
+      - name: The native app's functions' order, as recorded from this commit
+        if: ${{ needs.check.outputs.native == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v6
+        with:
+          name: native-functions-order
+          path: apps/native/scripts/order
       - name: Package
         env:
           ALTHAR_POSTHOG_KEY: ${{ secrets.ALTHAR_POSTHOG_KEY }}
@@ -540,12 +573,19 @@ jobs:
           merge-multiple: true
           path: release
       - uses: actions/setup-node@v5
-        if: ${{ needs.check.outputs.native == 'true' }}
         with:
           node-version-file: .node-version
+      # An app that has our feed reads althar*.yml, and an older one latest*.yml (apps/desktop/src/main/updates/channel.ts).
+      - name: An Electron release's feeds, by both their names
+        if: ${{ needs.check.outputs.native != 'true' }}
+        run: node apps/desktop/scripts/feeds.ts release
       - name: Every system's files are there, and its feeds say so
         if: ${{ needs.check.outputs.native == 'true' }}
         run: node apps/native/scripts/package/releaseFiles.ts --all release
+      # An app older than the last Electron version is told of that one alone, and goes on from there.
+      - name: What a native release says to an older app
+        if: ${{ needs.check.outputs.native == 'true' }}
+        run: node apps/native/scripts/package/olderFeeds.ts release
       - name: The draft release
         run: |
           notes="apps/desktop/release-notes/$VERSION.md"

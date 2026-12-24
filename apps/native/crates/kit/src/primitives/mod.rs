@@ -28,6 +28,7 @@ mod icon_button;
 mod ink_swatches;
 mod kbd;
 mod key_values;
+mod line_input;
 mod link_button;
 mod live_dot;
 mod load;
@@ -78,7 +79,7 @@ pub use choices::{ChoiceOption, Choices, ChoicesLayout};
 pub use code::Code;
 pub use copy_button::{Copied, CopyButton, CopyButtonProps, CopyText, CopyTone};
 pub use countdown_ring::CountdownRing;
-pub use dialog::{Dialog, DialogProps, Form, submit_form};
+pub use dialog::{Dialog, DialogProps, DialogWas, Form, submit_form};
 pub use field::{Field, FieldError, FieldProps, FieldSize, FirstInvalid};
 pub use file_changes::{ChangedFile, Delta, DiffStat, FileChanges, bar_of};
 pub use file_chips::{FileChips, HandedFile};
@@ -92,6 +93,7 @@ pub use icon_button::{IconButton, IconButtonProps, IconButtonSize, IconButtonTon
 pub use ink_swatches::{InkSwatches, ink_name};
 pub use kbd::Kbd;
 pub use key_values::KeyValues;
+pub use line_input::LineInput;
 pub use link_button::{LinkButton, LinkButtonProps};
 pub use live_dot::{LiveDot, LiveDotProps};
 pub use load::{
