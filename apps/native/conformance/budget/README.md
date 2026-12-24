@@ -133,8 +133,9 @@ project, Settings and a task, with work running in view, the same with less moti
 and on the first run's first screen. Each is counted over ten idle seconds by the driver's `idle`: how many times the
 window's views were drawn anew, how many frames it showed, and the processor's time. Where nothing moves nothing is
 drawn. What moves for as long as work runs is moved by the scene alone (`crates/kit/src/foundations/looped.rs`): its
-views are never drawn for it, and it shows 30 frames a second at most, 20 where the processor draws them. Home has a
-limit of its own like it, as its light drifts for as long as its window is the active one. A window put away shows none. The processor's time takes in the drawing itself on a runner with no graphics card, so its limit with
+views are never drawn for it, and it shows 30 frames a second at most, 9 where the processor draws them. Home has a
+limit of its own like it, as its light drifts for as long as its window is the active one, in 20 frames a second, and an idea
+turns there every 24 s, at the display's own rate. A window put away shows none. The processor's time takes in the drawing itself on a runner with no graphics card, so its limit with
 work running is wide there. Written to `out/budget/frames.json`.
 
 ## Reading a result
