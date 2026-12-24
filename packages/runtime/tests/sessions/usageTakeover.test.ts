@@ -1317,10 +1317,13 @@ describe('an account the person paused', () => {
     let release = () => {}
     let armed = false
     let waiting = false
-    const gate = new Promise<void>((resolve) => (release = resolve))
+    let gate = Promise.resolve()
     return {
+      // A fresh gate for each run of the test, which the stress run repeats in one process.
       arm: () => {
         armed = true
+        waiting = false
+        gate = new Promise<void>((resolve) => (release = resolve))
       },
       waiting: () => waiting,
       release: () => release(),
