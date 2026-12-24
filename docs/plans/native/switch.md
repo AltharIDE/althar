@@ -1,0 +1,128 @@
+# The switch
+
+How everyone goes from the Electron app to the native one, in order: what does each step, what the owner does by hand or decides, and
+what no one has tried. Walked on 24 December 2026, nothing published. The reasons are in
+[Before the first release](../native.md#before-the-first-release) and [Moving from the Electron app](shell.md#moving-from-the-electron-app).
+
+**Where it stands.** 0.13.0 is out, from 7af5e89fd. It has every migration (0129) and none of what an update to the native app needs, so
+it isn't the last Electron version. Below, that one is **0.14.0** and the first native one **0.15.0**; the numbers are the owner's.
+
+| | Who has it | Reads | Goes to |
+| --- | --- | --- | --- |
+| 0.13.0 and older | everyone today | `latest*.yml` | 0.14.0, then the native app at its next check, ten seconds after 0.14.0 opens |
+| 0.14.0 | whoever updated | `althar*.yml` | the native app, tried first |
+| 0.14.0 where the native app can't open | macOS 13.0 to 13.4, glibc before 2.34, no driver to draw with | both | stays, and hears of 0.14.1 and later (below) |
+| The native app | | `althar*.yml` | the next version, whichever app it is |
+
+## 1. Main takes the native app
+
+**In two pull requests, each from a fresh branch with one commit:** the squash would else carry the messages of 3,200 commits, 700 KB.
+
+1. **The app itself:** `apps/native`, `.github/workflows/native*.yml`, `.github/actions/native`, `.github/scripts`, `bun.lock`,
+   `Cargo.toml`, `vite.config.ts`. Some 3,660 files, none that Electron's app is built from. Tried on main as it is: it installs from
+   the lockfile, and the measures and the updater's tests pass.
+2. **Everything else:** some 520 files, which every check sees.
+
+In one, #1617 changes 4,185 files, and GitHub starts no workflow for files past the first 3,000: `harness`, `ui`, `host`, `site`,
+`brand` and `report` last ran on it on 22 December, and the gate on a pull request, which reads the same list, wouldn't miss them. The
+merge queue reads git and would run them, then for the first time. `gh workflow run post-merge.yml --ref <branch>` runs it all before.
+
+**By hand:** the review and the merge. **After it:** `native-generated` runs on each merge, and the packages, the budget and the web
+content each Sunday. `release.json` names no version, so a release stays Electron's.
+
+## 2. The last Electron release, 0.14.0
+
+**Before:** cut `release/0.13` at v0.13.0 (`gh workflow run cascade.yml -f cut=release/0.13 -f at=v0.13.0`). It isn't there yet, and
+until it is a 0.13.1 is cut from main, with all of the above in it.
+
+**It carries** what [the table](shell.md#moving-from-the-electron-app) lists, once step 1's second part is in: `channel.ts`,
+`runsHere.ts`, `trial.ts`, both names of each feed. And, found on this walk, `orPatches` in `channel.ts`: a computer the native app can't
+open on is told of a later 0.14.x. Without it, no fix would ever reach those people, and it can't be added afterwards.
+
+**How:** as any release, from main ([Cutting a release](../../../apps/desktop/README.md#cutting-a-release)). Publish it as the latest,
+then cut `release/0.14`. From here to 0.15.0 **main takes no migration**: `storeKnown.ts` refuses a native release whose store 0.14.0 can't open.
+
+**Wait** until most people are on it. Whoever isn't goes through it anyway, one update later.
+
+**The owner decides** how long 0.14.x is patched for those who can't leave it. A patch is published as not the latest and reaches them
+with the next native release, whose `latest*.yml` names the newest Electron version.
+
+## 3. The first native release, 0.15.0
+
+1. **The host's release first,** if `apps/host`'s version was raised: `release.yml` refuses an app whose workers' release isn't out. As
+   it is today, with either app.
+2. **One pull request:** the version 0.15.0, its notes, the site's changelog, and `firstNative: "0.15.0"` in `apps/native/release.json`. The Mac's
+   needs too, in the site's docs and the cask's page: 13.5. Homebrew knows only whole versions (`:ventura`), so on 13.0 to 13.4 it
+   installs an app that doesn't open.
+3. **On that commit, by hand,** each whole: `gh workflow run <workflow> --ref main` for `native.yml`, `native-package.yml`,
+   `native-web.yml` and `native-budget.yml`, some hours of runners. `release.yml` waits for them beside `post-merge`, and asks that the CDN has
+   the web engine. Main must hold still: a later commit wants its own.
+4. **The tag** `v0.15.0`, and the reviewers' approval of the `release` environment. No new secret.
+5. **The draft:** 23 files. Beside each installer, its symbols, by which a crash is named
+   (`scripts/package/symbols.ts`); `althar*.yml` naming 0.15.0; `latest*.yml` naming 0.14.0, its files fetched from its own release.
+6. **On a real Mac and a real Windows computer,** the draft's installers, and [what only a person can try](../native.md#what-only-a-person-can-try).
+7. **Publish as a pre-release first.** No updater, no Download and no Homebrew sees one; testers take it from the Releases page. When it
+   holds, untick the pre-release and set it as the latest. That is the moment it reaches everyone: published releases here are immutable,
+   but [both flags can still change](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases).
+   Homebrew hears only a release being published, so then run `gh workflow run homebrew-tap.yml --ref main -f tag=v0.15.0`.
+
+**The web engine** is fetched from CEF's CDN when a page is first opened; all four archives were there today. **The owner decides**
+whether to host a copy, some 800 MB a version, before a build is taken down there. Until then an app that hasn't fetched it depends on it.
+
+## 4. What each person gets
+
+| From | Linux (AppImage) | Windows | A Mac |
+| --- | --- | --- | --- |
+| 0.12.1, to a later Electron version by a native release's feed | tried here, as published | the same code, not tried | not tried |
+| 0.13.0 as published, straight to the native app, a harder move than it will make | tried here | `move-over`, in CI | by hand in CI, as only Althar's own signature passes |
+| An app with 0.14.0's updater, to the native one | in the package's own spec, by hand | that spec passed in CI on 24 December | passed in CI, both signed by one made up there |
+| The same, where the native app can't open | tried | in CI | in CI |
+
+- **deb and rpm** don't update themselves, before or after: they are downloaded again. The native deb takes the Electron one's place.
+- **A beta person: there is none.** Althar has no beta channel, and `release.yml` takes no version such as 0.15.0-beta.1. A tester is
+  whoever installs step 3.7's pre-release by hand; published as it is, it is 0.15.0, so nothing more comes until 0.15.1.
+- **It reaches everyone whose Althar is open within four hours of being the latest,** as each next checks. electron-updater can hold a feed to a share of
+  people (`stagingPercentage`), but a published feed can't be changed, so widening it takes another release. Not built. **The owner decides** if the
+  pre-release is enough.
+
+**Not tried by anyone:** a Mac's update with Althar's real signature, which only the first draft has; Windows' installer with SmartScreen, unsigned as today.
+
+## 5. Taking it back
+
+**Stop it: a minute.** `gh release edit v0.14.0 --latest`. Every updater, the site's Download and, once its workflow is run with
+`-f tag=v0.14.0`, Homebrew go by the latest release. Whoever hasn't updated stays. An update already brought down still goes in at the next quit.
+
+**Reach those who have it.** The native app keeps asking, so any version newer than 0.15.0 reaches it:
+
+- **A fix, 0.15.1,** native: as any release.
+- **The Electron app again, 0.16.0:** set `firstNative` to null, raise the version, release. Its feed is read by both apps, and the native
+  updater puts it in place as it would its own. Tried whole today with 0.13.0, on Linux as published and on Windows in CI: it opens on the
+  same profile, with the draft Electron had. `move-over` tries it on each system's packages, a Mac's only in a signed release.
+  What was done in the native app is kept, as the store is the same; drafts and tabs are as Electron left them.
+  Main may have taken migrations by then, and 0.16.0 has them.
+
+**Who can't be reached:** someone whose native app doesn't stay open for the ten seconds until it checks. They are told nothing, and
+download 0.14.0 by hand: it opens on what the native app left, as long as no migration came between. The trial before the move is there to
+make them few; it opens a window, but not the runtime. **What tells us:** crash reports and usage data, which say the version, from
+whoever shares them. **The owner decides** what is bad enough to stop, before publishing.
+
+## Found and mended on this walk
+
+- **On Ubuntu 23.10 and later, no AppImage would have moved.** There the package says `--no-sandbox` before what it was asked, so the
+  trial wasn't seen as one: the whole native app opened on the person's own profile, was stopped after 150 seconds, and the Electron app
+  stayed, at every update. The app now reads past it (`trial.rs`).
+- With the switch undone, the guards took 0.15.0 for the last Electron release.
+- Those who can't leave Electron would have heard of no patch (step 2).
+- **Electron's own end-to-end run had never run on the branch,** as #1617 is a draft. Run today, seven specs failed: one lost the fake camera to
+  the tests' shared driver, one needs ImageMagick on the runner, four were races in the specs, one passed on its retry. No fault of the app's
+  was among them, and all but the last are mended.
+
+## What is left
+
+| Before | What | Who |
+| --- | --- | --- |
+| 1 | The two pull requests; a whole `post-merge` on what they hold | the lead, then the owner |
+| 2 | `release/0.13` cut; 0.14.0's notes and release | the owner |
+| 3 | `native.yml` last passed whole on 23 December, at 02:20, on fewer specs than it has now; `native-budget`'s thread of 282 failed on Linux in the morning's run, and its mend is in but not yet run there | the native sessions |
+| 3 | The numbers, the copy of the web engine, how long 0.14.x lives, what stops it | the owner |
+| 3 | A Mac's real update, and what only a person can try, on the draft | the owner, or a tester |
