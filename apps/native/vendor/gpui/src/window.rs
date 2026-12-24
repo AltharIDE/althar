@@ -5905,11 +5905,11 @@ impl Window {
         stood: Option<crate::taffy::Stood>,
         input: Option<taffy::LayoutInput>,
         cx: &mut App,
-    ) {
-        if let Some(mut engine) = self.layout_engine.take() {
-            engine.lay_out_in_place(was, now, stood, input, self, cx);
-            self.layout_engine = Some(engine);
-        }
+    ) -> Option<[f32; 2]> {
+        let mut engine = self.layout_engine.take()?;
+        let takes = engine.lay_out_in_place(was, now, stood, input, self, cx);
+        self.layout_engine = Some(engine);
+        takes
     }
 
     /// How opaque what is drawn now is, as it is laid out and as it is painted.

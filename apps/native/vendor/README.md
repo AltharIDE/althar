@@ -685,6 +685,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     tall as it was at the last, not as tall as the items are on average.
 153. **A line's "…" has no letter-spacing** (`gpui`). Chromium shapes the "…" of a line it cuts by the font alone; it was
     measured and drawn with the words' own spacing, so where that is negative a line kept a letter more than the web's.
+154. **A list's row that comes to take more room is laid out with its list** (`gpui`). A part drawn alone is laid out in the
+    room it has, and nothing around a list's row says what room that is: one that came to be taller or shorter left the
+    rows under it where they were until something else drew the window. The layout says what room it takes now, and one
+    that takes another is drawn with its list; one that takes what it did is drawn alone still.
 156. **The system's box for a question is made apart from being shown** (`gpui_platform_macos`, `gpui_platform_windows`).
     What a Mac's alert and Windows' task dialog say, their words and buttons, is put together by a function of its own, so
     a test reads it with no box on the screen: on a Mac in a program of its own (`tests/question.rs`), as AppKit makes one
