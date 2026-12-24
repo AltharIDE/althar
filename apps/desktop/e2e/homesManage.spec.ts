@@ -7,7 +7,7 @@ import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { expect, launch } from './driver/driver'
-import { openFirstProject } from './driver/flows'
+import { holdsTo, openFirstProject } from './driver/flows'
 
 /*
  * The workspaces in this computer's window, with a workspace saved and no SSH host to
@@ -80,6 +80,7 @@ test('leads the bar with this computer once a workspace is saved, and Manage wor
 
     await manage.getByRole('button', { name: 'hetzner-01, more' }).click()
     await app.window.getByRole('menuitem', { name: 'Rename' }).click()
+    await holdsTo(manage.getByLabel('Name', { exact: true }), 120)
     await manage.getByLabel('Name', { exact: true }).fill('Discard this name')
     await app.window.still()
     await manage.screenshot({ path: 'test-results/homes-manage-rename.png' })
@@ -91,6 +92,7 @@ test('leads the bar with this computer once a workspace is saved, and Manage wor
     await manage.getByRole('button', { name: 'hetzner-01, more' }).click()
     await app.window.getByRole('menuitem', { name: 'Edit connection' }).click()
     await expect(manage.getByLabel('SSH host', { exact: true })).toBeFocused()
+    await holdsTo(manage.getByLabel('SSH host', { exact: true }), 4096)
     await manage.getByLabel('SSH host', { exact: true }).fill('me@hetzner-02.invalid')
     await app.window.still()
     await manage.screenshot({ path: 'test-results/homes-manage-03-edit.png' })

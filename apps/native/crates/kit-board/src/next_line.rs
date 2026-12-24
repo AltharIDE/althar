@@ -298,13 +298,13 @@ impl Ctx {
                         if ok {
                             settle_later(&state, key, cx)
                         }
-                        cx.refresh_windows();
+                        moved_on(&state, cx);
                     },
                     cx,
                 );
             }
         }
-        cx.refresh_windows();
+        moved_on(&self.state, cx);
     }
 
     /// A row let go, or moved by key: before the row it names, at the end where none.
@@ -335,7 +335,7 @@ impl Ctx {
                 if let Some(landing) = landing {
                     this.land(landing, cx);
                 }
-                cx.refresh_windows();
+                moved_on(&this.state, cx);
             });
         });
         self.state.update(cx, |state, _| state.landing = Some(task));
@@ -359,6 +359,11 @@ impl Ctx {
     }
 }
 
+/// Has the line drawn again, by what it keeps.
+fn moved_on(state: &Entity<State>, cx: &mut App) {
+    state.update(cx, |_, cx| cx.notify());
+}
+
 /// Where the line given rules again, should the runtime never say the move.
 fn settle_later(state: &Entity<State>, key: u64, cx: &mut App) {
     let kept = state.clone();
@@ -370,7 +375,7 @@ fn settle_later(state: &Entity<State>, key: u64, cx: &mut App) {
                     state.put = None;
                 }
             });
-            cx.refresh_windows();
+            moved_on(&kept, cx);
         });
     });
     state.update(cx, |state, _| state.settling = Some(task));
@@ -453,7 +458,7 @@ impl RenderOnce for Grip {
 }
 
 /// The line up next.
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct NextLine {
     id: ElementId,
     props: NextLineProps,
@@ -464,6 +469,8 @@ pub struct NextLine {
     more: Option<NextLineMore>,
     scroller: Option<ScrollHandle>,
     lists: Option<Lists>,
+    /// Which line it is of those given: its rows are drawn anew with each.
+    given: Rc<()>,
     #[cfg(test)]
     sink: Option<Grips>,
 }
@@ -486,6 +493,7 @@ impl NextLine {
             more: None,
             scroller: None,
             lists: None,
+            given: Rc::new(()),
             #[cfg(test)]
             sink: None,
         }
@@ -549,10 +557,28 @@ impl NextLine {
     }
 }
 
+/// What is never what it was.
+struct Anew;
+
+impl PartialEq for Anew {
+    fn eq(&self, _: &Anew) -> bool {
+        false
+    }
+}
+
 impl RenderOnce for NextLine {
-    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let id = self.id;
-        let props = self.props;
+    /// A part of its own, drawn anew with what it is in, and by itself as its own state moves: a row dragged draws the line,
+    /// a frame at a time, and none of the board around it.
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let id = ElementId::from((self.id.clone(), "part"));
+        css::kept(id, Anew, move |window, cx| self.clone().drawn(window, cx))
+    }
+}
+
+impl NextLine {
+    fn drawn(mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let id = self.id.clone();
+        let props = self.props.clone();
         let state = window.use_keyed_state((id.clone(), "line"), cx, |_, _| State {
             put: None,
             menu: None,
@@ -704,6 +730,7 @@ impl RenderOnce for NextLine {
         let open_menu = state.read(cx).menu.clone();
         let pointed = state.read(cx).pointed.clone();
 
+        let line = Rc::new(self);
         let mut rows = Vec::new();
         for (index, row_id) in shown.iter().enumerate() {
             let Some(row) = given.get(row_id) else {
@@ -711,154 +738,96 @@ impl RenderOnce for NextLine {
             };
             let group = group_of.get(row_id).cloned().flatten();
             let lifted = dragging.as_ref().is_some_and(|drag| drag.id == *row_id);
-            let extra = self
-                .more
-                .as_ref()
-                .map(|more| more(row_id))
-                .unwrap_or_default();
+            let more = (line.more.as_ref()).map_or(0, |more| more(row_id).len());
             let before = index
                 .checked_sub(1)
                 .and_then(|at| shown.get(at))
                 .and_then(|one| group_of.get(one));
             let head = match (&group, before) {
                 (Some(group), Some(before)) if before.as_ref() != Some(group) => {
-                    self.heads.get(group).map(|head| head(window, cx))
+                    line.heads.get(group).cloned()
                 }
                 _ => None,
             };
-            let shift = match &dragging {
-                None => 0.,
-                Some(drag) if drag.id == *row_id => drag.offset,
-                Some(drag) => drag.shifts.get(row_id).copied().unwrap_or(0.),
+            let open = open_menu.as_ref() == Some(row_id);
+            let says = RowSays {
+                given: line.given.clone(),
+                id: row_id.clone(),
+                index,
+                head: head.is_some().then_some(group).flatten(),
+                lifted,
+                settling: lifted && dragging.as_ref().is_some_and(|drag| drag.settling),
+                shift: match &dragging {
+                    None => 0.,
+                    Some(drag) if drag.id == *row_id => drag.offset,
+                    Some(drag) => drag.shifts.get(row_id).copied().unwrap_or(0.),
+                },
+                // Held, a row has the pointer to itself, as the web's capture gives it: none it is moved over is pointed at.
+                pointed: match &dragging {
+                    Some(drag) if !drag.settling => lifted,
+                    _ => pointed.as_ref() == Some(row_id),
+                },
+                grip: (movable || more > 0).then(|| GripSays {
+                    title: row.title.clone(),
+                    remade: remade.get(row_id).copied().unwrap_or_default(),
+                    fresh: fresh.contains(row_id),
+                    open,
+                    goes: movable.then(|| {
+                        let last = shown.len().saturating_sub(1);
+                        // Asked of the whole line, for each: only where it shows.
+                        let goes = |to: usize| !open || ctx.putting(row_id, to).is_some();
+                        [
+                            (0, goes(0)),
+                            (
+                                index.saturating_sub(1),
+                                index > 0 && goes(index.saturating_sub(1)),
+                            ),
+                            (index + 1, goes(index + 1)),
+                            (last, goes(last)),
+                        ]
+                    }),
+                    more,
+                }),
             };
-            let settling = lifted && dragging.as_ref().is_some_and(|drag| drag.settling);
-            let host = div()
-                .id((id.clone(), SharedString::from(format!("row-{row_id}"))))
-                .role(Role::ListItem)
-                .on_hover({
-                    let (state, row_id) = (state.clone(), row_id.clone());
-                    move |on, window, cx| {
-                        let on = *on && !unfelt();
-                        let was = state.read(cx).pointed.as_ref() == Some(&row_id);
-                        if on != was {
-                            state.update(cx, |kept, _| kept.pointed = on.then(|| row_id.clone()));
-                            window.refresh();
-                        }
-                    }
-                })
-                // Ahead of the grip's own: ⌥⇧↓ must not open its menu.
-                .capture_key_down({
-                    let (ctx, row_id) = (ctx.clone(), row_id.clone());
-                    let state = state.clone();
-                    move |event: &KeyDownEvent, window, cx| {
-                        let key = &event.keystroke;
-                        // Not the menu's, which is the row's too in the tree.
-                        let menu = state.read(cx).menu.as_ref() == Some(&row_id);
-                        if menu {
-                            return;
-                        }
-                        let others = key.modifiers.control || key.modifiers.platform;
-                        let landing = state.read(cx).reorder.key(
-                            &row_id,
-                            &key.key,
-                            key.modifiers.alt,
-                            key.modifiers.shift,
-                            others,
-                        );
-                        let Some(landing) = landing else { return };
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        state.update(cx, |kept, _| kept.refocus = Some(row_id.clone()));
-                        ctx.land(landing, cx);
-                    }
-                });
-            let place = index + 1;
-            let body = {
-                let mut body = el(&STYLES, "body");
-                if movable || !extra.is_empty() {
-                    let last = shown.len().saturating_sub(1);
-                    let open = open_menu.as_ref() == Some(row_id);
-                    let says = GripSays {
-                        title: row.title.clone(),
-                        remade: remade.get(row_id).copied().unwrap_or_default(),
-                        fresh: fresh.contains(row_id),
-                        open,
-                        goes: movable.then(|| {
-                            // Asked of the whole line, for each: only where it shows.
-                            let goes = |to: usize| !open || ctx.putting(row_id, to).is_some();
-                            [
-                                (0, goes(0)),
-                                (
-                                    index.saturating_sub(1),
-                                    index > 0 && goes(index.saturating_sub(1)),
-                                ),
-                                (index + 1, goes(index + 1)),
-                                (last, goes(last)),
-                            ]
-                        }),
-                        more: extra.len(),
-                    };
-                    let menu = GripMenu {
-                        id: menu_id(&id, row_id),
-                        row: row_id.clone(),
-                        says: says.clone(),
-                        state: state.clone(),
-                        grips: grips.clone(),
-                        latest: latest.clone(),
-                    };
-                    let kept_as = SharedString::from(format!("kept-grip-{row_id}"));
-                    body = body.element(css::kept(kept_as, says, move |_, _| menu.kit()));
-                }
-                body.element((self.render)(row_id, place, window, cx))
+            let of = Row {
+                line: line.clone(),
+                says: says.clone(),
+                head,
+                state: state.clone(),
+                grips: grips.clone(),
+                latest: latest.clone(),
             };
-            let mut item = el(&STYLES, "item")
-                .when(head.is_some(), |item| item.class(&STYLES, "headed"))
-                .when(lifted, |item| item.class(&STYLES, "lifted"))
-                .when(settling, |item| item.class(&STYLES, "settling"))
-                .tag("li")
-                .state(Css::Hover, pointed.as_ref() == Some(row_id))
-                // The same row as it lifts and lands, whatever its classes say.
-                .id((id.clone(), SharedString::from(format!("item-{row_id}"))))
-                .attr("data-row", row_id.clone())
-                .attr("data-move", row_id.clone())
-                .on(host)
-                .element({
-                    let (layout, row_id) = (layout.clone(), row_id.clone());
-                    canvas(
-                        move |bounds, _, _| layout.borrow_mut().items.push((row_id, bounds)),
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .inset_0()
-                })
-                .when_some(head, |item, head| {
-                    item.child(el(&STYLES, "head").element(head))
-                })
-                .child(body);
-            if shift != 0. {
-                item = item.style("transform", format!("translateY({shift}px)"));
-            }
-            let lists = lists.clone();
-            let key = row_id.clone();
+            let kept_as = (id.clone(), SharedString::from(format!("kept-row-{row_id}")));
+            let layout = layout.clone();
+            let measured = row_id.clone();
+            // Where it is laid out, however it is moved from there.
+            let place = canvas(
+                move |bounds, _, _| layout.borrow_mut().items.push((measured, bounds)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0();
             // Behind a row as it slides past the others, the first paint the web finds behind it: the board's sheet, or
             // paper for a line on its own.
             let paper = colour(match outer {
                 true => cx.theme().tokens.n_2,
                 false => cx.theme().tokens.paper,
             });
-            rows.push(item.finish(move |host| {
-                // Moved as a whole, which its own box, the row's, is not a part of.
+            let drawn = css::kept(ElementId::from(kept_as), says, move |window, cx| {
+                of.drawn(window, cx)
+            });
+            // Moved as a whole, which its own box, the row's, is not a part of.
+            rows.push(
                 lists
-                    .item(key, div().child(host.observe()))
+                    .item(row_id.clone(), div().relative().child(drawn).child(place))
                     .held(held)
-                    .backdrop(paper)
-                    .into_any_element()
-            }));
+                    .backdrop(paper),
+            );
         }
 
         let sorting = dragging.is_some();
         let hearing = {
-            let (ctx, state, scroller) = (ctx.clone(), state.clone(), self.scroller.clone());
+            let (ctx, state, scroller) = (ctx.clone(), state.clone(), line.scroller.clone());
             move |bounds: Bounds<Pixels>, window: &mut Window| {
                 hear(&ctx, &state, scroller.as_ref(), bounds, window)
             }
@@ -881,12 +850,136 @@ impl RenderOnce for NextLine {
                 )
                 .absolute()
                 .inset_0(),
-            )
-            .children(rows);
+            );
+        let list = rows.into_iter().fold(list, |list, row| list.element(row));
         match outer {
             true => list.into_any_element(),
             false => lists.root(list).into_any_element(),
         }
+    }
+}
+
+/// What a row is drawn from: drawn again only as this isn't what it was, so a drag draws the row held and those that make
+/// way for it, as they do.
+#[derive(Clone)]
+struct RowSays {
+    given: Rc<()>,
+    id: SharedString,
+    index: usize,
+    /// The group whose heading it has over it.
+    head: Option<SharedString>,
+    lifted: bool,
+    settling: bool,
+    shift: f32,
+    pointed: bool,
+    grip: Option<GripSays>,
+}
+
+impl PartialEq for RowSays {
+    fn eq(&self, other: &RowSays) -> bool {
+        Rc::ptr_eq(&self.given, &other.given)
+            && self.id == other.id
+            && self.index == other.index
+            && self.head == other.head
+            && self.lifted == other.lifted
+            && self.settling == other.settling
+            && self.shift == other.shift
+            && self.pointed == other.pointed
+            && self.grip == other.grip
+    }
+}
+
+/// A row of the line, with its grip.
+struct Row {
+    line: Rc<NextLine>,
+    says: RowSays,
+    head: Option<NextLineHead>,
+    state: Entity<State>,
+    grips: Grips,
+    latest: Latest<(Rc<Ctx>, Option<NextLineMore>)>,
+}
+
+impl Row {
+    fn drawn(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let (id, says, state) = (&self.line.id, &self.says, &self.state);
+        let row_id = &says.id;
+        let host = div()
+            .id((id.clone(), SharedString::from(format!("row-{row_id}"))))
+            .role(Role::ListItem)
+            .on_hover({
+                let (state, row_id) = (state.clone(), row_id.clone());
+                move |on, window, cx| {
+                    let on = *on && !unfelt();
+                    let was = state.read(cx).pointed.as_ref() == Some(&row_id);
+                    if on != was {
+                        state.update(cx, |kept, _| kept.pointed = on.then(|| row_id.clone()));
+                        if state.read(cx).reorder.dragging().is_none() {
+                            window.refresh();
+                        }
+                    }
+                }
+            })
+            // Ahead of the grip's own: ⌥⇧↓ must not open its menu.
+            .capture_key_down({
+                let (latest, row_id) = (self.latest.clone(), row_id.clone());
+                let state = state.clone();
+                move |event: &KeyDownEvent, window, cx| {
+                    let key = &event.keystroke;
+                    // Not the menu's, which is the row's too in the tree.
+                    let menu = state.read(cx).menu.as_ref() == Some(&row_id);
+                    if menu {
+                        return;
+                    }
+                    let others = key.modifiers.control || key.modifiers.platform;
+                    let landing = state.read(cx).reorder.key(
+                        &row_id,
+                        &key.key,
+                        key.modifiers.alt,
+                        key.modifiers.shift,
+                        others,
+                    );
+                    let Some(landing) = landing else { return };
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    state.update(cx, |kept, _| kept.refocus = Some(row_id.clone()));
+                    latest.get().0.land(landing, cx);
+                }
+            });
+        let mut body = el(&STYLES, "body");
+        if let Some(grip) = &says.grip {
+            let menu = GripMenu {
+                id: menu_id(id, row_id),
+                row: row_id.clone(),
+                says: grip.clone(),
+                state: state.clone(),
+                grips: self.grips.clone(),
+                latest: self.latest.clone(),
+            };
+            let kept_as = SharedString::from(format!("kept-grip-{row_id}"));
+            body = body.element(css::kept(kept_as, grip.clone(), move |_, _| menu.kit()));
+        }
+        let body = body.element((self.line.render)(row_id, says.index + 1, window, cx));
+        let head = self.head.as_ref().map(|head| head(window, cx));
+        let mut item = el(&STYLES, "item")
+            .when(head.is_some(), |item| item.class(&STYLES, "headed"))
+            .when(says.lifted, |item| item.class(&STYLES, "lifted"))
+            .when(says.settling, |item| item.class(&STYLES, "settling"))
+            .tag("li")
+            .state(Css::Hover, says.pointed)
+            // The same row as it lifts and lands, whatever its classes say.
+            .id((id.clone(), SharedString::from(format!("item-{row_id}"))))
+            .attr("data-row", row_id.clone())
+            .attr("data-move", row_id.clone())
+            .on(host)
+            .observed()
+            .when_some(head, |item, head| {
+                item.child(el(&STYLES, "head").element(head))
+            })
+            .child(body);
+        if says.shift != 0. {
+            item = item.style("transform", format!("translateY({}px)", says.shift));
+        }
+        item.into_any_element()
     }
 }
 
@@ -1761,8 +1854,8 @@ mod tests {
         press(grip, cx);
         // Up and off the row at once, into the lane's margin.
         drag_to(point(px(-10.), grip.y - px(40.)), cx);
-        // The last row has no gap after it: the others give way by its height alone.
-        let pitch = 40.;
+        // The others give way by its height, the rule over it too, as Chromium measures it.
+        let pitch = 41.;
         after(Duration::from_millis(300), cx);
         assert!(top_of("d", cx) < tops[3], "the row follows");
         drag_to(point(px(-10.), px(-200.)), cx);
@@ -2042,7 +2135,7 @@ mod tests {
         drag_to(below(from, -90.), cx);
         after(Duration::from_millis(300), cx);
         assert!(
-            (top_of("a", cx) - (tops[0] + 40.)).abs() < 0.5,
+            (top_of("a", cx) - (tops[0] + 41.)).abs() < 0.5,
             "a gives way to c"
         );
         release(below(from, -90.), cx);

@@ -3,10 +3,11 @@
  * (apps/desktop/e2e/driver/flows.ts) with their fake agents and their fake GitHub: a project with a task that was
  * reviewed, fixed and has its draft pull request, one that kept an artifact, one that changed several files, and an
  * automation, paused. A second home has what waits on the person: a question, a step that failed, a project with nothing in
- * it yet.
+ * it yet. A third is at work: a task whose lead works on, a pull request whose check failed, a long conversation with the
+ * coordinator, and a worker that has dropped.
  *
  * What it says of when is moved three days back once the app is closed, so "3 days ago" is the same however long after
- * one app the other is opened. It is kept in out/windows/seed.tar (waiting.tar) and put back in the same place before each launch, as
+ * one app the other is opened. It is kept in out/windows/seed.tar (waiting.tar, busy.tar) and put back in the same place before each launch, as
  * its worktrees and its store name it by its path; --reseed makes it again.
  */
 
@@ -16,14 +17,17 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
+import { testAgentWorker } from '../../../../packages/worker-protocol/integration/workerAgentClient'
 import { expect } from '../../../desktop/e2e/driver/driver'
 import { launchElectron } from '../../../desktop/e2e/driver/electron'
+import { enrollWorker, takesWorkers } from '../../../desktop/e2e/driver/enrolledWorker'
 import { connectGitHub, openFirstProject, say, showPanes, startTask, toConversation } from '../../../desktop/e2e/driver/flows'
+import { type Exchange, seedHistory } from '../../../desktop/e2e/driver/longHistory'
 import { author, repository } from '../../../desktop/tests/repository'
 import { PLAIN, says, WORDS } from './words'
 
 /** Raised when what is seeded changes, so a kept home is seeded again. */
-const SEED_VERSION = 4
+const SEED_VERSION = 5
 
 export const PROJECT = says('project')
 /** Reviewed, a finding fixed, reviewed again, its draft pull request open. */
@@ -35,8 +39,8 @@ export const CHANGED = says('changed')
 /** An automation, paused: one that is on would be due once what is said of when is moved back. */
 export const AUTOMATED = says('automated')
 
-/** The homes seeded: the project worked in, and what waits on the person. */
-export const SEEDED = ['seeded', 'waiting'] as const
+/** The homes seeded: the project worked in, what waits on the person, and what is at work. */
+export const SEEDED = ['seeded', 'waiting', 'busy'] as const
 type Seeded = (typeof SEEDED)[number]
 /** Its lead asks the person, who hasn't answered. */
 export const ASKED = says('asked')
@@ -44,18 +48,40 @@ export const ASKED = says('asked')
 export const BROKEN = says('broken')
 /** A project nothing was asked of. */
 export const UNUSED = says('unused')
+/** Its lead works on, for as long as the app is open. */
+export const WORKING = says('working')
+/** Its pull request's required check failed. */
+export const FAILING = says('failing')
 
 const HOME = join(tmpdir(), 'althar-windows', 'home')
 const WAITING = join(tmpdir(), 'althar-windows', 'waiting')
+const BUSY = join(tmpdir(), 'althar-windows', 'busy')
 /** The home put back last, whose threads `threadOf` finds. */
 let last = HOME
 /** An empty home, for the welcome. */
 const EMPTY = join(tmpdir(), 'althar-windows', 'empty')
 const REMOTE = join(HOME, 'api.git')
 
-/** What each app is started with, besides what every spec's app has: the fake GitHub's repository, a computer always as busy, and the idea Home draws. */
-/** Its load is between two of the meter's bars, never on the edge of one, which either app may round either way. */
-export const ENV = { ALTHAR_FAKE_REMOTE: REMOTE, ALTHAR_FAKE_LOAD: '0.35', ALTHAR_FAKE_DRAW: '0.5' }
+/**
+ * What each app is started with, besides what every spec's app has: a computer always as busy, and the idea Home draws. Its
+ * load is between two of the meter's bars, never on the edge of one, which either app may round either way.
+ */
+const ALWAYS = { ALTHAR_FAKE_LOAD: '0.35', ALTHAR_FAKE_DRAW: '0.5' }
+/** The fake GitHub's repository, of the home worked in. */
+const ENV = { ...ALWAYS, ALTHAR_FAKE_REMOTE: REMOTE }
+/** The same, where the check a pull request needs fails. */
+const BUSY_ENV = {
+  ...ALWAYS,
+  ALTHAR_FAKE_REMOTE: join(BUSY, 'api.git'),
+  ALTHAR_FAKE_CHECKS: JSON.stringify([
+    { name: 'lint', state: 'passed' },
+    { name: 'test', state: 'failed' },
+  ]),
+  ALTHAR_FAKE_RULES: JSON.stringify({ requiredChecks: ['test'], needs: [] }),
+}
+
+/** What the app on each home is started with. */
+export const envOf = (on: Seeded | 'empty') => (on === 'busy' ? BUSY_ENV : ENV)
 
 const git = (cwd: string, ...args: ReadonlyArray<string>) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...author } })
@@ -77,14 +103,20 @@ const write = (under: string, files: Readonly<Record<string, string>>) => {
   }
 }
 
-const seed = async () => {
-  const repo = repository(HOME, PLAIN.project)
+/** The shop's repository in `home`, and the fake GitHub's of it, `remote`. */
+const shop = (home: string, remote: string) => {
+  const repo = repository(home, PLAIN.project)
   write(repo, FILES)
   git(repo, 'add', '.')
   git(repo, 'commit', '-q', '-m', 'Checkout and refunds')
-  git(HOME, 'init', '-q', '--bare', '-b', 'main', REMOTE)
+  git(home, 'init', '-q', '--bare', '-b', 'main', remote)
   git(repo, 'remote', 'add', 'origin', 'https://github.test/kestrel/api.git')
-  git(repo, 'push', '-q', REMOTE, 'main')
+  git(repo, 'push', '-q', remote, 'main')
+  return repo
+}
+
+const seed = async () => {
+  const repo = shop(HOME, REMOTE)
   const app = await launchElectron(HOME, ENV, {})
   const { window } = app
   try {
@@ -191,6 +223,68 @@ const seedWaiting = async () => {
   }
 }
 
+/** A long talk with the coordinator, its answers of several kinds and heights. */
+const TALK: ReadonlyArray<readonly [string, string]> = [
+  [
+    'What did we decide about partial refunds?',
+    'They go back to the card they came from, never to store credit. The partner’s share is taken from its next payout.',
+  ],
+  [
+    'Which files would a second currency touch?',
+    'Three, and a test for each:\n\n- `src/checkout.ts`, which adds prices up as if they were all in euros\n- `src/refunds.ts`, which gives back `order.total`\n- the partners’ report, which has **no currency at all**',
+  ],
+  [
+    'Show me how checkout adds up today.',
+    'It reduces the items to a sum:\n\n```ts\nconst total = cart.items.reduce((sum, item) => sum + item.price, 0)\nreturn pay(total)\n```\n\nPrices are floats, so three items at 0.1 come to 0.30000000000000004.',
+  ],
+  ['Is that worth fixing now?', 'Yes. Two partners have asked why a payout was a cent short.'],
+  [
+    'How do the banks round?',
+    '| Bank | Rounds | At |\n| --- | --- | --- |\n| Kite | half to even | each line |\n| Harbour | half up | the total |\n\nWe follow Kite, as it takes most of the payments.',
+  ],
+  [
+    'What would you do first, and what can wait until after the release? I would rather not hold it up for the reports.',
+    '1. Count in cents, from the cart to the bank\n2. Round each line half to even\n3. Leave the reports as they are until after the release\n\n> Nothing a customer sees changes, but for the cent.',
+  ],
+]
+const talk: Exchange = (i) => {
+  const [asked, answered] = TALK[(i - 1) % TALK.length]!
+  return { asked, answered }
+}
+
+const seedBusy = async () => {
+  const certificate = await takesWorkers(BUSY)
+  const repo = shop(BUSY, BUSY_ENV.ALTHAR_FAKE_REMOTE)
+  const app = await launchElectron(BUSY, BUSY_ENV, {})
+  const { window } = app
+  try {
+    await window.setSize(1280, 840)
+    await openFirstProject(app, repo)
+    await connectGitHub(window)
+    await startTask(window, PLAIN.failing, '[lead:finish] [lead:edit]')
+    await expect(window.getByText('PR #1')).toBeVisible({ timeout: 120_000 })
+    await startTask(window, PLAIN.working, '[lead:wait]')
+    await showPanes(window, { conversation: true, board: true })
+    await expect(window.getByRole('region', { name: 'The project’s work' }).getByText(PLAIN.working)).toBeVisible({ timeout: 120_000 })
+
+    // It connects, and drops: offline since then, not one that never came.
+    const { hello, port } = await enrollWorker(BUSY, certificate)
+    const worker = testAgentWorker(port, certificate, 'enrolled', 60_000)
+    expect((await worker.hello(hello))?.case).toBe('hello')
+    worker.close()
+    await window.go('#/settings/computers')
+    await expect(
+      window
+        .getByRole('main')
+        .getByText(/Offline/)
+        .first(),
+    ).toBeVisible({ timeout: 60_000 })
+  } finally {
+    await app.close()
+  }
+  seedHistory(BUSY, 48, talk)
+}
+
 /** All the words the store of `home` keeps, as `change` has each: the value, and the table and column it is of. */
 const rewrite = (home: string, change: (words: string, table: string, column: string) => string) => {
   const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'))
@@ -262,6 +356,7 @@ const DAYS = 24 * 60 * 60 * 1000
 const HOMES: Readonly<Record<Seeded, { readonly home: string; readonly kept: string; readonly seed: () => Promise<void> }>> = {
   seeded: { home: HOME, kept: 'seed', seed },
   waiting: { home: WAITING, kept: 'waiting', seed: seedWaiting },
+  busy: { home: BUSY, kept: 'busy', seed: seedBusy },
 }
 
 /** A seeded home, as it was left, in its place. */

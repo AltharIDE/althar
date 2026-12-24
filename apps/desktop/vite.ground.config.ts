@@ -17,6 +17,8 @@ export default defineConfig({
     outDir: 'dist/overlay',
     emptyOutDir: false,
     target: 'chrome140',
+    // For the licences of what is in it (apps/native/scripts/package/notices.ts); no package carries it.
+    sourcemap: 'hidden',
     // It carries React and the kit's controls now: small to read in again on every load of a canvas of boards.
     minify: true,
     rollupOptions: {

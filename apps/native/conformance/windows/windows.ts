@@ -101,7 +101,7 @@ const { launchNative, NATIVE } = await import('../../../desktop/e2e/driver/nativ
 const { shoot } = await import('../../../desktop/e2e/canvasViews')
 const { readPage } = await import('../web/readPage')
 const { SCREENS } = await import('./screens')
-const { empty, ENV, seeded, SEEDED } = await import('./seed')
+const { empty, envOf, seeded, SEEDED } = await import('./seed')
 type On = 'empty' | (typeof SEEDED)[number]
 type App = Awaited<ReturnType<typeof launchElectron>>
 
@@ -176,13 +176,18 @@ const capture = async (kind: 'electron' | 'native', scale: number, on: On) => {
   const home = on === 'empty' ? empty() : await seeded(on, options.out, options.reseed && !reseeded.has(on))
   reseeded.add(on)
   if (kind === 'native') engine()
-  const app = await (kind === 'electron' ? launchElectron : launchNative)(home, ENV, scale === 1 ? {} : { scale })
+  // What is at work says for how long: the window's clock stands, at two hours and a half after the lead takes its work up
+  // again, so both say the same however long each took to open.
+  const clock = on === 'busy' ? Date.now() + 2.5 * 60 * 60 * 1000 : undefined
+  const env = { ...envOf(on), ...(clock === undefined ? {} : { ALTHAR_WINDOW_CLOCK: String(clock) }) }
+  const app = await (kind === 'electron' ? launchElectron : launchNative)(home, env, scale === 1 ? {} : { scale })
   const { window } = app
   try {
-    // Home's idea is the same in both, not one at random: the native app is told by its environment (ENV).
+    // Home's idea is the same in both, not one at random: the native app is told by its environment (envOf).
     const page = ELECTRON.get(app)?.page
     if (page !== undefined) {
-      await page.addInitScript((draw) => void (Math.random = () => draw), Number(ENV.ALTHAR_FAKE_DRAW))
+      await page.addInitScript((draw) => void (Math.random = () => draw), Number(envOf(on).ALTHAR_FAKE_DRAW))
+      if (clock !== undefined) await page.clock.setFixedTime(clock)
       await window.reload()
     }
     // What moves for as long as it is there rests, on both.
