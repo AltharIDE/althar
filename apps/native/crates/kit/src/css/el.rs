@@ -3721,7 +3721,13 @@ impl Build {
                 })),
                 focus: None,
                 hears: hears(&css),
-                child: component(dress),
+                // Its states forced are the control's it draws too.
+                child: match part.kept().map(crate::forced::on) {
+                    Some(forced) if crate::observe::READS && forced.any() => {
+                        crate::forced::stood(forced, component(dress))
+                    }
+                    _ => component(dress),
+                },
             }
             .into_any_element(),
             (Host::Stateful(host), followed, _) => {
