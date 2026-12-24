@@ -5136,7 +5136,15 @@ fn a_page_is_pointed_at_and_keeps_its_comments_pins() {
 
     // On a phone's viewport, whose page hears a finger, the person points with the mouse all the same; the page has its touch
     // back after.
-    beside.set_viewport(owner, Viewport::Phone, 1.0);
+    // A page is loaded again as it goes between a computer's and a phone's: what is asked of it next is of the new one.
+    let anew = |viewport| {
+        evaluate("window.earlier = true; 0");
+        beside.set_viewport(owner, viewport, 1.0);
+        until("the page loaded again", &|| {
+            evaluate("window.earlier === undefined && document.readyState === 'complete'") == true
+        });
+    };
+    anew(Viewport::Phone);
     until("the phone", &|| {
         evaluate("matchMedia('(pointer: coarse)').matches") == true
     });
@@ -5150,7 +5158,7 @@ fn a_page_is_pointed_at_and_keeps_its_comments_pins() {
         press();
         evaluate("touched").as_i64() > Some(0)
     });
-    beside.set_viewport(owner, Viewport::Fit, 1.0);
+    anew(Viewport::Fit);
 
     // On a page scrolled down and wider than a crop may be, the crop is of the element all the same, made smaller.
     evaluate(
