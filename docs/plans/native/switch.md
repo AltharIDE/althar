@@ -47,6 +47,11 @@ open on is told of a later 0.14.x. Without it, no fix would ever reach those peo
 **How:** as any release, from main ([Cutting a release](../../../apps/desktop/README.md#cutting-a-release)). Publish it as the latest,
 then cut `release/0.14`. From here to 0.15.0 **main takes no migration**: `storeKnown.ts` refuses a native release whose store 0.14.0 can't open.
 
+**0.14.0 is the first version there is a way back to.** It has migration 0130, which 0.13.0 hasn't and the native app needs, so from
+the native app a person goes back to 0.14.0 or later, never to 0.13.0. And it is the first to say what stands in the way: opened on data
+a newer Althar moved on, it says "This Althar is older than your data", which version opened it last and where to download that one, and
+leaves the data as it is. The native app says the same.
+
 **Wait** until most people are on it. Whoever isn't goes through it anyway, one update later.
 
 **The owner decides** how long 0.14.x is patched for those who can't leave it. A patch is published as not the latest and reaches them
@@ -107,9 +112,18 @@ whether to host a copy, some 800 MB a version, before a build is taken down ther
   Main may have taken migrations by then, and 0.16.0 has them.
 
 **Who can't be reached:** someone whose native app doesn't stay open for the ten seconds until it checks. They are told nothing, and
-download 0.14.0 by hand: it opens on what the native app left, as long as no migration came between. The trial before the move is there to
+download 0.14.0 by hand, never 0.13.0: it opens on what the native app left, as long as no migration came between, and says which version to install where one did. The trial before the move is there to
 make them few: it opens a window and has the runtime answer on an empty folder. A store of theirs the runtime can't move is told in the app itself. **What tells us:** crash reports and usage data, which say the version, from
 whoever shares them. **The owner decides** what is bad enough to stop, before publishing.
+
+**Going back by hand,** whatever way they came:
+
+| Back to | From the native app | What a person finds |
+| --- | --- | --- |
+| 0.14.0 or a later Electron version | even where 0.14.0 was never opened, as from 0.13.0 straight to the native app | Everything, what was done in the native app too, but drafts and tabs, which are as Electron left them. Tried on 24 December: 0.13.0 built from its tag, the native app, then this branch's Electron app, which has 0130 |
+| 0.13.0 or older | | It doesn't open, and says only "Althar's runtime keeps stopping (code 1). Open Althar again to carry on." That can't be mended, as it is out. Nothing is lost: 0.14.0 opens the same data. Never tell anyone to go back to it |
+
+`update.spec` holds the words, in both apps, and that the data is left as it was; `movesFromElectron.spec` the way there and back.
 
 ## Found and mended on this walk
 
@@ -119,24 +133,21 @@ whoever shares them. **The owner decides** what is bad enough to stop, before pu
 - With the switch undone, the guards took 0.15.0 for the last Electron release.
 - Those who can't leave Electron would have heard of no patch (step 2).
 - **The trial never started the runtime,** the one failure nobody could be reached after. It does now.
-- **Half of main's checks had never run on the branch,** nor Electron's end-to-end run. By 24 December's third `post-merge` that run passes
-  whole. Mended on the way: a fake camera lost to the tests' shared driver, ImageMagick missing on the runner, a runner's swap read out,
-  three races in tests, a worker that waited three minutes on the pipes of an app ended by a signal, and a test that didn't know migration 0130.
-
+- **Half of main's checks had never run on the branch,** nor Electron's end-to-end run. On 24 December `post-merge` passed whole there for the
+  first time, at bf14d1e89 (run 51660703343).
 - **What the person sent and its answer could come in out of view,** in the Electron app, with no scrolling of theirs. Two faults: the
   browser's own move up was taken for the reader's (`endsSeen`, packages/ui/src/lib/dom/ends.ts), and earlier turns put back a place the
   thread had left (`EarlierTurns.tsx`, as main has it). `threadPlace` and `sentPictures` failed on them now and then.
 - **Killed outright, either app left what watches the desktop's settings running,** Electron's its crash handler too. The Electron app's
-  mend, e735bb26d, applies to main as it is.
+  mend, e735bb26d with its test's in 38f0adacc, can go to main by itself.
 
-**Not mended.** `floating` says a wheel over the conversations' pill scrolls the thread, as in Chromium: there it does only some of the time.
-With its author.
+**Not explained.** `scrollKeys` failed both its tries in one run, just after the first mend of the thread's end, and in none of the runs before or
+since. A hole found in that mend since, at the very top of a thread, may have been why: it never failed where it could be looked at.
 
 ## What is left
 
 | Before | What | Who |
 | --- | --- | --- |
-| 1 | What isn't mended above | the native sessions |
 | 1 | The two pull requests; a whole `post-merge` on what they hold | the lead, then the owner |
 | 2 | `release/0.13` cut; 0.14.0's notes and release | the owner |
 | 3 | `native.yml` last passed whole on 23 December, at 02:20, on fewer specs than it has now; `native-budget`'s thread of 282 failed on Linux in the morning's run, and its mend is in but not yet run there | the native sessions |

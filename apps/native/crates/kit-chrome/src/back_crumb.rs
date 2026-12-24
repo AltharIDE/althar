@@ -518,7 +518,7 @@ mod tests {
     use gpui_kit::Role;
 
     use super::*;
-    use crate::offline::harness;
+    use crate::harness;
 
     const TITLE: &str = "Add a retry";
 

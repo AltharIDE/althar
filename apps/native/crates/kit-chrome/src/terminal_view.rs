@@ -517,7 +517,7 @@ mod tests {
     use gpui_kit::ParentElement as _;
 
     use super::*;
-    use crate::offline::harness;
+    use crate::harness;
 
     /// A terminal that says what it was asked.
     #[derive(Default)]
