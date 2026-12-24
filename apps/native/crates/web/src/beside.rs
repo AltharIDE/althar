@@ -402,6 +402,11 @@ impl Beside {
         locked(&self.pages).get(owner).map(|held| held.page)
     }
 
+    /// Whether an owner has a page, open or asleep: one asleep opens again where it was as it is shown.
+    pub fn has(&self, owner: &str) -> bool {
+        self.page_of(owner).is_some() || self.is_asleep(owner)
+    }
+
     /// Watches an owner's page: its frames and lines from now, the newest frame first.
     pub fn watch(&self, owner: &str) -> Option<(PageId, Receiver<PageEvent>)> {
         let pages = locked(&self.pages);
@@ -812,19 +817,20 @@ impl Beside {
         let pages = locked(&self.pages);
         let Some(held) = pages.get(owner) else {
             let asleep = locked(&self.asleep);
-            let stopped = asleep.get(owner).filter(|asleep| asleep.stopped)?;
+            let kept = asleep.get(owner)?;
             return Some(PageState {
-                address: if stopped.url == BLANK {
+                address: if kept.url == BLANK {
                     String::new()
                 } else {
-                    stopped.url.clone()
+                    kept.url.clone()
                 },
-                title: stopped.title.clone(),
+                title: kept.title.clone(),
                 loading: false,
                 back: false,
                 forward: false,
-                viewport: stopped.viewport,
-                line: Some(Line::Gone),
+                viewport: kept.viewport,
+                // Asleep, it says nothing: it opens again as it is gone to.
+                line: kept.stopped.then_some(Line::Gone),
                 working: false,
                 pointing: false,
                 preview_files: None,
@@ -857,7 +863,6 @@ impl Beside {
         let Some(named) = owner_of_str(owner) else {
             return Ok(false);
         };
-        let run = target_of(address).is_some();
         let Some(address) = self.through(owner, address) else {
             // A run whose tunnel can't be made didn't answer.
             if self.held(owner).is_none() {
@@ -884,11 +889,14 @@ impl Beside {
         match (typed, verdict) {
             (None, _) | (_, None) => self.say(owner, Some(Line::Refused(Refusal::Address))),
             (_, Some((Some(refusal), _))) => self.say(owner, Some(Line::Refused(refusal))),
-            (Some(_), Some((None, Some(service)))) => self.say(owner, Some(Line::SignIn(service))),
+            (Some(typed), Some((None, Some(service)))) => {
+                self.goes_outside(&typed);
+                self.say(owner, Some(Line::SignIn(service)));
+            }
             (Some(typed), Some((None, None))) => {
                 locked(&held.1).line = None;
-                // A run opened again loads again, as it may have started since.
-                if opened_already && (run || locked(&held.1).url != typed) {
+                // Where it is already, it loads again: what didn't answer may have started since.
+                if opened_already {
                     self.go(owner, held.0, &typed);
                 }
                 self.changed(owner);
@@ -910,13 +918,6 @@ impl Beside {
             return Ok(false);
         }
         self.person_open(owner, address)
-    }
-
-    /// The sign-in the person's browser opens instead, where what they typed is one.
-    pub fn sign_in(address: &str) -> Option<String> {
-        let typed = typed_address(address)?;
-        (refusal_of(&typed, FrameKind::Top).is_none() && sign_in_of(&typed).is_some())
-            .then_some(typed)
     }
 
     /// Sends an owner's page back, forward, to load again or to stop loading (pages.ts's `going`).

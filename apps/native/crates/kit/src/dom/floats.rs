@@ -27,11 +27,15 @@ pub struct FloatsHost {
 }
 
 impl FloatsHost {
-    fn set(&self, height: f32, cx: &mut App) {
-        if self.height.replace(height) != height {
-            let moved = self.moved.clone();
-            cx.defer(move |cx| moved.update(cx, |_, cx| cx.notify()));
+    /// Whether it was another, and which.
+    fn set(&self, height: f32, cx: &mut App) -> Option<f32> {
+        let was = self.height.replace(height);
+        if was == height {
+            return None;
         }
+        let moved = self.moved.clone();
+        cx.defer(move |cx| moved.update(cx, |_, cx| cx.notify()));
+        Some(was)
     }
 }
 
@@ -83,9 +87,12 @@ pub fn telling_floats(
     let own = told.entity_id();
     told.update(cx, |told, _| *told = host.clone());
     let measure = canvas(
-        move |bounds, _, cx| {
+        move |bounds, window, cx| {
             host.by.set(Some(own));
-            host.set(f32::from(bounds.size.height).round(), cx);
+            let now = f32::from(bounds.size.height).round();
+            if let Some(was) = host.set(now, cx) {
+                crate::css::measured_anew(Some(was), now, window);
+            }
         },
         |_, _, _, _| {},
     );

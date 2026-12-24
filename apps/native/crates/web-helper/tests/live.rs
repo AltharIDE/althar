@@ -1468,6 +1468,25 @@ fn a_screenshot_is_taken_offscreen_as_the_runtime_asks_for_it() {
         (200, 150),
         "scaled down whole"
     );
+    // An element below what shows is pictured where it is on the page, not at the top of it; and a page that asks as it
+    // loads, with no one to answer, is drawn all the same.
+    let tall = serve(
+        "<html><body style='margin:0;background:#fff'><script>alert('hello')</script><div style='height:1500px'></div>\
+         <div id=low style='width:120px;height:60px;background:#f00'></div><div style='height:1500px'></div></body></html>",
+    );
+    let low = take(&web, &shot(json!({ "url": tall, "width": 400, "height": 300, "fullPage": false, "selector": "#low", "origins": [] })), &[], WITHIN).unwrap();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&low.png)
+        .unwrap();
+    let mut read = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .unwrap();
+    let mut pixels = vec![0; read.output_buffer_size().unwrap()];
+    let info = read.next_frame(&mut pixels).unwrap();
+    assert_eq!(
+        (info.width, info.height, &pixels[..3]),
+        (120, 60, &[255, 0, 0][..])
+    );
     // One that sets off for what is no web page as it is drawn isn't what was asked for, and one that never loads says so.
     let straying = serve(
         "<html><body><script>onload = () => setTimeout(() => { location.href = 'althar-canvas://c1/v1/' }, 1)</script></body></html>",
@@ -3050,6 +3069,17 @@ fn a_canvas_and_a_board_of_it_download_as_each_format() {
     }
     assert_eq!(picture(&png, 700, 600), (1440, 1500, vec![255, 0, 0, 255]));
     assert_eq!(picture(&png, 1439, 1400).2, [0, 0, 255, 255]);
+    // One as tall as the window first, which asks something as it loads, is as tall in the picture: the window it is laid
+    // out in doesn't grow with it.
+    let first = "<!doctype html><body style='margin:0'><script>alert('hello')</script><div style='height:100vh;background:#f00'></div>\
+         <div style='height:300px;background:#00f'></div>";
+    let full = save(
+        &canvas(7, &[("index.html", first, "text/html")]),
+        DownloadFormat::Png,
+        "png",
+    );
+    assert_eq!(picture(&full, 700, 850), (1440, 1200, vec![255, 0, 0, 255]));
+    assert_eq!(picture(&full, 700, 950).2, [0, 0, 255, 255]);
     let pdf = std::fs::read(save(&page, DownloadFormat::Pdf, "pdf")).unwrap();
     assert!(pdf.starts_with(b"%PDF"));
     let files = canvases
@@ -3854,6 +3884,11 @@ fn pages_not_on_show_past_the_few_kept_sleep_and_wake_where_they_were() {
         .count();
     assert_eq!(awake, KEPT_HIDDEN);
     assert!(beside.is_asleep(&owners[0]) && beside.is_asleep(&owners[1]));
+    // Asleep, it is its conversation's page still, by its address and its title, and nothing is wrong with it.
+    let asleep = beside.state(&owners[0]).expect("it has a page");
+    assert!(beside.has(&owners[0]) && !beside.has("task_ffffffffffffffffffffffffffffffff"));
+    assert_eq!((asleep.title.as_str(), asleep.line), ("Kept", None));
+    assert_eq!(asleep.address, format!("{url}{}", owners[0]));
     let deadline = Instant::now() + WAIT;
     while web.pages() > KEPT_HIDDEN && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
@@ -4264,7 +4299,7 @@ fn an_owner_s_page_keeps_its_cookies_in_its_own_profile_across_helpers() {
         .unwrap()
         .call(
             "Runtime.evaluate",
-            json!({ "expression": "document.cookie = 'kept=yes; max-age=3600'" }),
+            json!({ "expression": "document.cookie = 'kept=yes; max-age=3600'; document.cookie = 'session=on'" }),
             WAIT,
         )
         .unwrap();
@@ -4276,7 +4311,7 @@ fn an_owner_s_page_keeps_its_cookies_in_its_own_profile_across_helpers() {
     // owner's cookie is there, and another's profile hasn't it.
     web.stop();
     let (again, _events) = open(&web, "task-0123456789abcdef0123456789abcdef");
-    assert_eq!(cookie(&web, again), "kept=yes");
+    assert_eq!(cookie(&web, again), "kept=yes; session=on");
     let (other, _other_events) = open(&web, "task-ffffffffffffffffffffffffffffffff");
     assert_eq!(cookie(&web, other), "");
     assert!(
@@ -4286,6 +4321,11 @@ fn an_owner_s_page_keeps_its_cookies_in_its_own_profile_across_helpers() {
             .is_dir()
     );
     web.stop();
+    // Althar started again: a session's cookie went with the last, as a browser's does.
+    let next = web_for("profile", cache.path()).unwrap();
+    let (later, _later_events) = open(&next, "task-0123456789abcdef0123456789abcdef");
+    assert_eq!(cookie(&next, later), "kept=yes");
+    next.stop();
 }
 
 #[test]
@@ -4662,7 +4702,22 @@ fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
     beside.dismiss(owner);
     assert_eq!(beside.state(owner).unwrap().line, None);
 
-    // A sign-in to one of Althar's services stays in the person's browser; the page stays where it was.
+    // Where it is already, it loads again, as what didn't answer may have started since.
+    evaluate("window.before = true");
+    beside.person_open(owner, &second).unwrap();
+    let deadline = Instant::now() + WAIT;
+    while evaluate("String(window.before)") != "undefined" {
+        assert!(Instant::now() < deadline, "it never loaded again");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    until("the page there again", &|state| !state.loading);
+
+    // A sign-in to one of Althar's services opens in the person's browser; the page stays where it was.
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let keep = sent.clone();
+    beside.set_outside(Arc::new(move |address: &str| {
+        keep.lock().unwrap().push(address.to_owned())
+    }));
     beside
         .person_open(owner, "https://claude.ai/login")
         .unwrap();
@@ -4671,8 +4726,8 @@ fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
         Some(Line::SignIn(SignInService::Claude))
     );
     assert_eq!(
-        Beside::sign_in("https://claude.ai/login").as_deref(),
-        Some("https://claude.ai/login")
+        std::mem::take(&mut *sent.lock().unwrap()),
+        ["https://claude.ai/login"]
     );
     assert_eq!(
         beside.outside(owner, false).as_deref(),
@@ -4680,11 +4735,6 @@ fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
     );
 
     // One the page goes to itself opens there too, with no view of the page to open it.
-    let sent = Arc::new(Mutex::new(Vec::new()));
-    let keep = sent.clone();
-    beside.set_outside(Arc::new(move |address: &str| {
-        keep.lock().unwrap().push(address.to_owned())
-    }));
     beside.dismiss(owner);
     evaluate("setTimeout(() => { location.href = 'https://claude.ai/login?own' }, 0)");
     let state = until("the page's own sign-in", &|state| state.line.is_some());

@@ -52,6 +52,9 @@ pub struct Over {
 /// The window's own line for a page as it stands now; none where the page's own holds.
 pub type Overs = Rc<dyn Fn(Option<&PageState>, &App) -> Option<Over>>;
 
+/// How the bar says a page's address, where the address itself doesn't say where it is.
+pub type SaysAddress = Rc<dyn Fn(&PageState) -> Option<String>>;
+
 /// Whether something holds of a page as it stands.
 pub type Holds = Rc<dyn Fn(&PageState, &App) -> bool>;
 /// Asks about a host.
@@ -164,6 +167,7 @@ pub struct PagePane {
     on_close: Option<Act>,
     on_change_keep: Option<Act>,
     overs: Option<Overs>,
+    says_address: Option<SaysAddress>,
     ask_lead: Option<AskLead>,
     dock: Option<(Docked, Act)>,
     comments: Option<Rc<dyn PageComments>>,
@@ -320,6 +324,7 @@ impl PagePane {
             on_close: None,
             on_change_keep: None,
             overs: None,
+            says_address: None,
             ask_lead: None,
             dock: None,
             comments: None,
@@ -535,6 +540,12 @@ impl PagePane {
         self
     }
 
+    /// Says its address in the bar as `says` has it, where that says one.
+    pub fn says_address(mut self, says: SaysAddress) -> PagePane {
+        self.says_address = Some(says);
+        self
+    }
+
     /// The window's own line, over what the page says.
     pub fn overs(mut self, overs: Overs) -> Self {
         self.overs = Some(overs);
@@ -660,9 +671,6 @@ impl PagePane {
 
     /// An address the person typed: the page goes there, or its line says why not; a sign-in opens in their browser.
     fn navigate(&mut self, typed: &str, cx: &mut Context<Self>) {
-        if let Some(outside) = Beside::sign_in(typed) {
-            althar_kit::links::outside(&outside, cx);
-        }
         let (beside, owner) = (self.beside.clone(), self.owner.clone());
         let typed = typed.to_owned();
         // Off the window's thread: a page opened first may start the helper.
@@ -788,6 +796,9 @@ impl Render for PagePane {
         let state = self.state();
         self.pin(state.as_ref(), cx);
         let (address, full) = bar_address(state.as_ref());
+        let address = (self.says_address.as_ref().zip(state.as_ref()))
+            .and_then(|(says, state)| says(state))
+            .unwrap_or(address);
         let viewport = state.as_ref().map_or(Viewport::Fit, |state| state.viewport);
         let loaded = state
             .as_ref()
