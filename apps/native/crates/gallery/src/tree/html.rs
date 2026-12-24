@@ -191,8 +191,14 @@ pub fn read(element: &Element, at: &Scope) -> Read {
     if let Some(style) = style {
         read.css.read_style(style, &reading);
     }
+    if let Some(said) = at.attr(WITHIN) {
+        read.css.read_text(&said, &reading);
+    }
     read
 }
+
+/// What the class of the element this one stands directly in says of it ([`super::registry::Registry::within`]).
+pub const WITHIN: &str = "gallery-within";
 
 /// The classes an element's `className` names (`src/…/Icon.stories.module.css#cell`).
 pub fn classes(props: &Value) -> impl Iterator<Item = &str> {
@@ -220,8 +226,12 @@ pub fn draw(
         return div().hidden().into_any_element();
     }
 
-    // What it passes down that GPUI's text style doesn't.
+    // What it passes down that GPUI's text style doesn't, and what its classes say of what is directly in it.
     let mut inner = at.clone();
+    let within = classes(&element.props).find_map(|class| registry().within_of(class));
+    if within.is_some() || at.attr(WITHIN).is_some() {
+        inner = inner.with_attr(WITHIN.into(), within.unwrap_or_default().into());
+    }
     for (name, value) in &css.vars {
         inner = inner.with_var(name.clone(), value.clone());
     }
@@ -931,6 +941,27 @@ fn placing_css(element: &Element, at: &Scope) -> Css {
         );
     }
     css
+}
+
+/// A component's root as the class of the element it stands directly in has it: in a box of that, which it fills.
+pub fn within(drawn: AnyElement, said: &str, at: &Scope) -> AnyElement {
+    let drawing = at.drawing();
+    let var = |name: &str| at.var(name);
+    let mut css = Css::default();
+    css.read_text(
+        said,
+        &Reading {
+            theme: drawing.appearance.tokens(),
+            var: &var,
+            viewport: (
+                f32::from(drawing.frame.viewport.width),
+                f32::from(drawing.frame.viewport.height),
+            ),
+        },
+    );
+    (css.apply_box(div(), 16.).flex().flex_col())
+        .child(div().flex_1().min_h_0().flex().flex_col().child(drawn))
+        .into_any_element()
 }
 
 /// The box an inline-level element sits in where a component lays it out ([`super::draw`]), as wide as it is: with what

@@ -8,7 +8,7 @@ import { onWayland, seat, swayAt, swayFocus, swayWindow } from './sway'
 /* The window as the system holds it: its size, the smallest it goes, and the pointer of the system's own over it. */
 
 /** The native app's window on the X display. */
-const xWindow = (app: App) => {
+export const xWindow = (app: App) => {
   const window = X_WINDOW.get(app)
   if (window === undefined) throw new Error('Not a native app of the driver')
   return window()

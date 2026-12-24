@@ -27,10 +27,9 @@ use regex::Regex;
 use super::blocks::{ArrivalBlock, Block, DividerBlock, Streaming, ThreadSource, blocks_of};
 use super::lines::fold_lines::{Foldable, LinesBlock};
 use super::model::{ToolKind, ToolState, carried_on, relayed};
-use super::parts::{
-    Doing, NoticePart, Part, SetupStanding, doing_of, length, millis, setup_standing,
-};
+use super::parts::{Doing, NoticePart, Part, SetupStanding, doing_of, millis, setup_standing};
 use super::turn_time::{Spent, duration, spent_of, turn_of_items};
+use super::writing::{AtWork, hear_in};
 use crate::shared::items::handed::{Handed, PartHanded, handed_by};
 use crate::shared::items::model::id_of;
 use crate::shared::words::took_between;
@@ -410,51 +409,26 @@ fn is_empty(part: &Part) -> bool {
     }
 }
 
-/// The round its lead's turn runs in, as it was last made: what streams on in it is put in it, and it alone is made again.
-pub struct AtWork {
+/// The round its lead's turn runs in, as it was last made (`writing`).
+pub struct RoundAtWork {
     gathered: Gathering,
     at: HashMap<String, String>,
     worktree: Option<String>,
 }
 
-impl AtWork {
-    /// The round's id.
-    pub fn id(&self) -> &str {
-        &self.gathered.id
+impl AtWork for RoundAtWork {
+    type Made = Round;
+
+    fn hear(&mut self, id: &str, was: &str, text: &str) -> bool {
+        let parts = self.gathered.steps.iter_mut();
+        let parts = parts.filter_map(|step| match step {
+            WorkStep::Part(part) => Some(part),
+            WorkStep::Aside { .. } => None,
+        });
+        hear_in(parts, id, was, text)
     }
 
-    /// Puts in how far a message or a thought of it has come, which said `was`: whether that is all it changes of the
-    /// thread. Not where it said nothing until now or says nothing any more, as a round holds only what a person could see;
-    /// nor where the round didn't show what was heard of it, as the store was ahead.
-    pub fn hear(&mut self, id: &str, was: &str, text: &str) -> bool {
-        if was.trim().is_empty() || text.trim().is_empty() || length(text) < length(was) {
-            return false;
-        }
-        let held = self
-            .gathered
-            .steps
-            .iter_mut()
-            .rev()
-            .find_map(|step| match step {
-                WorkStep::Part(Part::Message(message)) if message.id == id => {
-                    Some(&mut message.text)
-                }
-                WorkStep::Part(Part::Thought(thought)) if thought.id == id => {
-                    Some(&mut thought.text)
-                }
-                _ => None,
-            });
-        match held {
-            Some(held) if held == was => {
-                text.clone_into(held);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// The round as of `now`.
-    pub fn round(&self, now: &str) -> Round {
+    fn made(&self, now: &str) -> Round {
         // Where its time went is said once it is over.
         let spending = |_: Vec<&str>| None;
         let worktree = self.worktree.as_deref();
@@ -492,7 +466,7 @@ pub fn rounds_at_work(
     streaming: &Streaming,
     ago: &dyn Fn(&str) -> String,
     now: &str,
-) -> (Vec<RoundBlock>, Option<AtWork>) {
+) -> (Vec<RoundBlock>, Option<RoundAtWork>) {
     let items = source.items;
     let (turn_running, worktree) = (source.turn_running, source.worktree);
     let mut at: HashMap<String, String> = HashMap::new();
@@ -851,7 +825,7 @@ pub fn rounds_at_work(
         }
     }
     close(&mut open, &live_id, &mut out);
-    let at_work = at_work.map(|gathered| AtWork {
+    let at_work = at_work.map(|gathered| RoundAtWork {
         gathered,
         at,
         worktree: worktree.map(str::to_owned),

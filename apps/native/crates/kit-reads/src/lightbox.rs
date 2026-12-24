@@ -16,7 +16,7 @@ use althar_kit::{
     css::{El, Module, el},
     foundations::{
         IconName,
-        picture::{Picture, addressed},
+        picture::{Picture, addressed, still},
     },
     observe::{Observe as _, ObservePart as _},
     primitives::{
@@ -182,10 +182,17 @@ impl ImageView {
         }
         let failed = image.status == Some(ImageStatus::Failed);
         let shown = match (&src, failed) {
-            (Some(src), false) => Some(match addressed(src) {
-                Some(shot) => Some(Drawn::Shot(Box::new(shot))),
-                None => svg_of(src).map(Drawn::Document),
-            }),
+            // One that moves, with no poster of its own, is its first frame until the person plays it.
+            (Some(src), false) => Some(
+                match if image.animated {
+                    still(src)
+                } else {
+                    addressed(src)
+                } {
+                    Some(shot) => Some(Drawn::Shot(Box::new(shot))),
+                    None => svg_of(src).map(Drawn::Document),
+                },
+            ),
             _ => None,
         };
         match shown {
@@ -600,6 +607,7 @@ impl Lightbox {
                 picture
                     .style("width", format!("{}px", w * scale))
                     .style("height", format!("{}px", h * scale))
+                    // The frame has a height of its own here, which would squash a tall one to it.
                     .style("max-height", "none")
             }
             _ => picture,
@@ -1163,6 +1171,31 @@ mod tests {
         let at = button(name, cx).expect(name).bounds.center();
         click(at, cx);
         after(Duration::from_millis(20), cx);
+    }
+
+    /// Its size known only as it came, a picture taller than its frame keeps its shape, and is cut at the frame's foot.
+    #[test]
+    fn a_tall_picture_measured_as_it_came_keeps_its_shape() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let tall = ImageRef {
+                src: Some("data:image/svg+xml,<svg width=\"390\" height=\"1200\"></svg>".into()),
+                width: Some(390.),
+                height: None,
+                ..shot("Tall")
+            };
+            Lightbox::new("shots", vec![tall], |_, _| {}).into_any_element()
+        });
+        settle(cx);
+        let picture = cx
+            .update(|window, _| althar_kit::observe::dom(window))
+            .into_iter()
+            .find(|element| element.tag.as_ref() == "img")
+            .expect("its picture")
+            .bounds
+            .size;
+        let shape = f32::from(picture.height) / f32::from(picture.width);
+        assert!((shape - 1200. / 390.).abs() < 0.01, "{picture:?}");
     }
 
     #[test]
