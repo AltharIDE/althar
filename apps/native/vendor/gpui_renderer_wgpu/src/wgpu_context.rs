@@ -139,6 +139,11 @@ impl WgpuContext {
         Self::new_with_options(instance, surface, config, compositor_gpu, false)
     }
 
+    /// Whether software draws, there being no GPU, or none taken.
+    pub fn is_software(&self) -> bool {
+        self.adapter.get_info().device_type == wgpu::DeviceType::Cpu
+    }
+
     #[cfg(not(target_family = "wasm"))]
     pub fn new_rejecting_software(
         instance: wgpu::Instance,

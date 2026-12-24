@@ -5,8 +5,7 @@
 use serde_json::Value;
 
 use crate::driving::{
-    Chosen, Described, Failed, Filled, Found, Layout, Located, Point, Scrolled, ScrolledTo,
-    Snapshot,
+    Chosen, Failed, Filled, Found, Layout, Located, Point, Scrolled, ScrolledTo, Snapshot,
 };
 use crate::picked::{BoxRect, is_record, picked_of, text_in, units};
 
@@ -178,17 +177,6 @@ pub fn chosen_of(value: &Value) -> Option<Chosen> {
         .map(|one| text_in(Some(one), 500).map(str::to_string))
         .collect::<Option<Vec<_>>>()?;
     Some(Ok(chosen))
-}
-
-pub fn described_of(value: &Value) -> Option<Described> {
-    if !is_record(value) {
-        return None;
-    }
-    if let Some(failed) = failure(value) {
-        return failed.map(Err);
-    }
-    let picked = picked_of(value.get("picked")?)?;
-    is_true(value).then_some(Ok(picked))
 }
 
 /// The driver's plain yes or no, `{ ok: true }` or `{ ok: false, why }`.

@@ -2,6 +2,9 @@ mod backdrop;
 mod cosmic_text_system;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod fontconfig_fallback;
+mod kept_frame;
+#[cfg(not(target_family = "wasm"))]
+mod presenter;
 mod wgpu_atlas;
 mod wgpu_context;
 mod wgpu_renderer;
