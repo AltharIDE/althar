@@ -43,18 +43,18 @@ elif ask['does'] == 'open':
     # Its files as icons, large and where they are put, with nothing else in the window.
     x, y, width, height = ask['at']
     script('AppleScript', '''
-      on run {folder, x, y, w, h, named}
+      on run {itsPath, itsLeft, itsTop, itsWidth, itsHeight, itsFile}
         tell application "Finder"
           activate
-          set shown to make new Finder window to (POSIX file folder as alias)
-          set toolbar visible of shown to false
-          set statusbar visible of shown to false
-          set current view of shown to icon view
-          set bounds of shown to {x as integer, y as integer, (x as integer) + (w as integer), (y as integer) + (h as integer)}
-          set arrangement of icon view options of shown to not arranged
-          set icon size of icon view options of shown to 96
+          set itsWindow to make new Finder window to (POSIX file itsPath as alias)
+          set toolbar visible of itsWindow to false
+          set statusbar visible of itsWindow to false
+          set current view of itsWindow to icon view
+          set bounds of itsWindow to {itsLeft as integer, itsTop as integer, (itsLeft as integer) + (itsWidth as integer), (itsTop as integer) + (itsHeight as integer)}
+          set arrangement of icon view options of itsWindow to not arranged
+          set icon size of icon view options of itsWindow to 96
           delay 1
-          set position of item named of shown to {100, 80}
+          set position of item itsFile of itsWindow to {100, 80}
           delay 1
         end tell
       end run''', ask['folder'], *(str(round(one)) for one in (x, y, width, height)), ask['item'])
@@ -81,6 +81,7 @@ elif ask['does'] == 'picture':
 /** Windows', by its shell's own list of Explorer's windows, what it says of itself to a screen reader, and the pointer. */
 const WINDOWS = `
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $ask = $env:ALTHAR_ASKED | ConvertFrom-Json
 $user = Add-Type -PassThru -Name Screen -Namespace Althar -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential)] public struct Point { public int X; public int Y; }
