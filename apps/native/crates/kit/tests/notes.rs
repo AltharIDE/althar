@@ -138,6 +138,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/css/gradient.rs", "Drawn", Cache),
     ("kit/src/css/titled.rs", "Titles", Event),
     ("kit/src/dom/virtual_thread.rs", "Threads", Stays),
+    ("kit/src/editing.rs", "Editing", Stays),
     ("kit/src/engine.rs", "EngineComing", Event),
     ("kit/src/files/picker.rs", "FilesPicked", Observed),
     ("kit/src/foundations/light/mod.rs", "Grains", Cache),
