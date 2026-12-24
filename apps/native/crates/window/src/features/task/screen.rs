@@ -205,6 +205,8 @@ pub struct TaskScreen {
     board: Option<Arc<Board>>,
     /// A task its lead started counts down to starting.
     counting: bool,
+    /// Of how many it was found.
+    counted: usize,
     shown: bool,
     views_made: u64,
     blocks: Blocks,
@@ -514,6 +516,7 @@ impl TaskScreen {
             project: None,
             board: None,
             counting: false,
+            counted: 0,
             shown: false,
             views_made: 0,
             blocks,
@@ -816,15 +819,22 @@ impl TaskScreen {
             .is_some_and(|was| Arc::ptr_eq(was, &board))
         {
             self.board = Some(board);
-            self.counting = (self.model.head()).is_some_and(|head| {
-                let started = head.started.as_deref().unwrap_or_default();
-                !started.is_empty()
-                    && board_of(&self.model, project)
-                        .is_some_and(|board| counts_down(&board, started))
-            });
+            if let Some(head) = self.model.head() {
+                self.count(&head);
+            }
             // `heard` moves as this is told, so its rounds are made again.
             cx.notify();
         }
+    }
+
+    /// Finds whether a task its lead started counts down, by the board as it stands. Again as `head` names another: the board
+    /// may have had its card before.
+    fn count(&mut self, head: &ThreadSnapshot) {
+        let started = head.started.as_deref().unwrap_or_default();
+        self.counted = started.len();
+        self.counting = !started.is_empty()
+            && board_of(&self.model, &head.project.id)
+                .is_some_and(|board| counts_down(&board, started));
     }
 
     /// The person scrolled: within a view of the top, the next earlier page is read, where there is one. A page that failed is read
@@ -1369,6 +1379,9 @@ impl Render for TaskScreen {
             && let Some(item) = take_for(&self.thread_id)
         {
             self.show_item(&item, cx);
+        }
+        if self.counted != head.started.as_ref().map_or(0, Vec::len) {
+            self.count(&head);
         }
         self.ticks.shown(self.shown, self.moves(&head));
         if self.shown {
