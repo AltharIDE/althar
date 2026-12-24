@@ -314,6 +314,8 @@ export const runtimeProcess = (options: RuntimeOptions) => {
     start,
     /** The runtime's process, while one runs. */
     current: () => runtime,
+    /** Whether it couldn't open the store: it runs, and nothing of the person's runs in it, nor will. */
+    unopened: () => storeFailure !== undefined,
     /** Tells the runtime something, while one runs. */
     post: (message: unknown) => runtime?.postMessage(message),
     /** Has `listener` hear each message of the runtime's of `type`, after main's own reading of it. */
