@@ -114,8 +114,9 @@ whoever shares them. **The owner decides** what is bad enough to stop, before pu
 - With the switch undone, the guards took 0.15.0 for the last Electron release.
 - Those who can't leave Electron would have heard of no patch (step 2).
 - **Electron's own end-to-end run had never run on the branch,** as #1617 is a draft. Run today, seven specs failed: one lost the fake camera to
-  the tests' shared driver, one needs ImageMagick on the runner, four were races in the specs, one passed on its retry. No fault of the app's
-  was among them, and all but the last are mended.
+  the tests' shared driver, one needs ImageMagick on the runner, one read out the runner's swap, three were races in the specs and one passed on its
+  retry. None was the app's fault, and all but the last are mended. The last part's worker also took over three minutes to close,
+  which fails a run by itself: not explained yet.
 
 ## What is left
 

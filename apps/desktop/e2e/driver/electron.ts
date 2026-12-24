@@ -22,6 +22,8 @@ import {
   still,
   windowIdOf,
 } from '../support'
+import { aloudInPage } from './aloud'
+import { keepsSteps, step } from './steps'
 import type {
   App,
   AppMenu,
@@ -111,6 +113,22 @@ const held = async (page: Page, paths: ReadonlyArray<string>) => {
   }, input)
 }
 
+/** A page's window kept as it is before `what` (steps.ts). */
+const before = (page: Page, what: string) =>
+  step(what, {
+    still: () => still(page),
+    screenshot: (path) => page.screenshot({ path, scale: 'css', animations: 'disabled' }),
+    aloud: () => aloudInPage(page, true),
+  })
+
+/** The same, once what is pressed is there and in view, where Playwright scrolls to it. */
+const beforePress = async (locator: Locator, what: string) => {
+  if (!keepsSteps) return
+  await locator.waitFor().catch(() => {})
+  await locator.scrollIntoViewIfNeeded({ timeout: budget.small }).catch(() => {})
+  await before(locator.page(), what)
+}
+
 const loc = (locator: Locator): Loc => {
   const made: Loc = {
     ...scope(locator),
@@ -120,11 +138,17 @@ const loc = (locator: Locator): Loc => {
     nth: (index) => loc(locator.nth(index)),
     filter: ({ has, ...options }) => loc(locator.filter({ ...options, ...(has ? { has: locatorOf(has) } : {}) })),
     or: (other) => loc(locator.or(locatorOf(other))),
-    click: (options) => locator.click(options),
+    click: async (options) => {
+      if (options?.trial !== true) await beforePress(locator, 'click')
+      await locator.click(options)
+    },
     hover: () => locator.hover(),
     focus: () => locator.focus(),
     fill: (text) => locator.fill(text),
-    press: (chord) => locator.press(chord),
+    press: async (chord) => {
+      await beforePress(locator, `press ${chord}`)
+      await locator.press(chord)
+    },
     pressSequentially: (text) => locator.pressSequentially(text),
     selectWords: () =>
       locator.evaluate((node) => {
@@ -202,7 +226,13 @@ const scroller = (page: Page) =>
 /** The driver on one of the app's pages: a window's, or the tray's sheet. */
 const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
   ...scope(page),
-  keyboard: { press: (chord) => page.keyboard.press(chord), type: (text) => page.keyboard.type(text) },
+  keyboard: {
+    press: async (chord) => {
+      await before(page, `key ${chord}`)
+      await page.keyboard.press(chord)
+    },
+    type: (text) => page.keyboard.type(text),
+  },
   blur: () => page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined)),
   mouse: {
     move: (x, y, options) => page.mouse.move(x, y, options),
@@ -221,7 +251,10 @@ const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
   emulate: (media) => page.emulateMedia(media),
   appearance: async () => ((await page.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light'),
   still: () => still(page).then(() => {}),
-  screenshot: (options) => page.screenshot({ ...options, scale: 'css' }).then(() => {}),
+  screenshot: async (options) => {
+    await before(page, 'shot')
+    await page.screenshot({ ...options, scale: 'css' })
+  },
   kept: (key) => page.evaluate((key) => localStorage.getItem(key), key),
   keep: (key, value) => page.evaluate(([key, value]) => localStorage.setItem(key, value), [key, value] as const),
   reload: () => page.reload().then(() => {}),

@@ -903,10 +903,20 @@ impl RenderOnce for PlaceButton {
     }
 }
 
-fn status(id: ElementId, classes: &'static str, words_of: SharedString) -> El {
+fn status(
+    id: ElementId,
+    classes: &'static str,
+    title: Option<SharedString>,
+    words_of: SharedString,
+) -> El {
     el(&STYLES, classes)
         .tag("span")
-        .on(div().id(id).role(Role::Status))
+        .on(div()
+            .id(id)
+            .role(Role::Status)
+            // Its title names it, as the web's does.
+            .when_some(title.clone(), |status, title| status.aria_label(title)))
+        .when_some(title, |status, title| status.attr("title", title))
         // `role="status"`, read out politely.
         .finish(|host| {
             host.aria(Aria {
@@ -1805,6 +1815,7 @@ impl RenderOnce for TaskLaunch {
             let mut foot = foot.child(estimate()).child(status(
                 named(&id, "when"),
                 "when",
+                None,
                 if ended == LaunchEnded::Discarded {
                     text.discarded.into()
                 } else {
@@ -1835,6 +1846,7 @@ impl RenderOnce for TaskLaunch {
                 foot.child(
                     el(&STYLES, "when phase")
                         .tag("span")
+                        .live(named(&id, "phase"))
                         .element(LiveDot::new(named(&id, "phase-dot")))
                         .child(roll(&mut arrivals, format!("phase-{phase}")).text(phase)),
                 )
@@ -1857,7 +1869,7 @@ impl RenderOnce for TaskLaunch {
             };
             let foot = foot
                 .child(noted(self.foot_note.take(), estimate()))
-                .child(status(named(&id, "when"), "when", line));
+                .child(status(named(&id, "when"), "when", None, line));
             if held {
                 foot.element(
                     button("start", text.start, false, start.clone())
@@ -1868,12 +1880,12 @@ impl RenderOnce for TaskLaunch {
             }
         } else if let Some(queued) = props.queued.clone().filter(|_| !held) {
             foot.child(noted(self.foot_note.take(), estimate()))
-                .child(
-                    status(named(&id, "when"), "when", queued)
-                        .when_some(props.queued_title.clone(), |status, title| {
-                            status.attr("title", title)
-                        }),
-                )
+                .child(status(
+                    named(&id, "when"),
+                    "when",
+                    props.queued_title.clone(),
+                    queued,
+                ))
                 .element(button("hold", text.hold, true, hold.clone()))
         } else {
             let mut foot = foot.child(noted(self.foot_note.take(), estimate()));
@@ -1882,7 +1894,8 @@ impl RenderOnce for TaskLaunch {
             }
             foot = foot.child(el(&STYLES, "when").tag("span").text(when));
             // That it starts on its own is said once, when it is first seen; the region stays.
-            foot = foot.child(El::new().tag("span").when(!held && !started, |live| {
+            let says = El::new().tag("span").live(named(&id, "says"));
+            foot = foot.child(says.when(!held && !started, |live| {
                 live.element(VisuallyHidden::new(text.announce(f64::from(wait))))
             }));
             if !held {

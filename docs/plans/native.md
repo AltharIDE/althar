@@ -675,7 +675,7 @@ Found while porting, and a change to the product apart from the port: each is pr
   three through its voice processing unit (`kAudioUnitSubType_VoiceProcessingIO`), which `cpal` doesn't open; on Windows a stream
   said to be for communications (`AudioCategory_Communications`) gets what the driver has, often nothing on a desktop computer;
   Linux has only what PipeWire is set up with. The same everywhere is WebRTC's own module (`webrtc-audio-processing`, C++, built
-  with each app), given what the speakers play too, for the echo.
+  with each app, or `sonora`, in Rust), given what the speakers play too, for the echo.
   **Measured on 24 December:** only the echo matters. 666 English words read by 31 people (LibriSpeech), mixed with a made-up
   fan and with other voices as a loudspeaker in a room gives them back, through Althar's model (Parakeet v3, int8). Words
   wrong, of a hundred, by what the microphone gives, by Chromium's `getUserMedia` as Electron's recorder asks for it (headless
@@ -693,8 +693,11 @@ Found while porting, and a change to the product apart from the port: each is pr
   either canceller; of a fan alone, none on any path. A few words' difference is chance: each was run once. `sonora` is
   BSD-3-Clause, adds 0.64 MB and takes about 1% of a core; its noise suppression and gain made it hear worse beside a
   loudspeaker. A canceller takes out only what it is told is played. Natively that is the pages of the web helper alone (the
-  browser, audio and video outputs), which can be muted while the person dictates, at no weight; another app's sound would
-  need the system's own output recorded. Whether Electron's cancels another app's sound isn't checked.
+  browser, audio and video outputs), so these make no sound while the person dictates (`Web::hush`), at no weight, and
+  sound again as it ends, however it does. Another app's sound is still heard: taking it out would need the system's own
+  output recorded, and a canceller. Whether Electron's takes another app's sound out isn't checked.
+- **A wrong word's corrections in a right-click menu**, which neither app has: the line alone is drawn. gpui-base's inputs
+  have the hooks (`SpellChecker::guesses` and `learn`, `CorrectSpelling`, `LearnSpelling`, `context_menu_misspelling`).
 - **Thai, Lao, Khmer and Burmese break only at spaces, natively.** They put no space between words, and Chromium finds
   where one ends in ICU's data; the native app has none, so a long run of Thai goes to the next line whole, and between
   letters where it is wider than a line. `icu_segmenter` could find them: its models for the four are 0.3 MB in the

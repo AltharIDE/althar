@@ -37,7 +37,7 @@ pub(crate) type PlatformScreenCaptureFrame =
     objc2_core_foundation::CFRetained<objc2_core_video::CVImageBuffer>;
 
 use crate::animated_image::{AnimatedFormat, AnimatedImage};
-use crate::fitted_image::FittedImage;
+use crate::fitted_image::{FittedImage, may_be_decoded};
 use crate::{
     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
@@ -3750,6 +3750,7 @@ pub(crate) fn decode_static_image_from_decoder(
 
 /// The picture of these bytes: one that moves decodes its frames as it shows them.
 pub(crate) fn decode_image(bytes: &[u8], format: image::ImageFormat) -> Result<RenderImage> {
+    may_be_decoded(bytes, format)?;
     let animated = match format {
         image::ImageFormat::Gif => Some(AnimatedFormat::Gif),
         image::ImageFormat::WebP => Some(AnimatedFormat::WebP),

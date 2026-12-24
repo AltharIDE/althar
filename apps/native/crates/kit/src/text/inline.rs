@@ -587,6 +587,15 @@ enum Kind {
     Tab,
 }
 
+/// What of a context is read out, in order: words, a box by its place among the boxes, or the part over a span, by its place
+/// among those.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Read {
+    Words(String),
+    Atom(usize),
+    Host(usize),
+}
+
 /// A piece of the context, in order: `at..end` is its place in the context's text.
 struct Piece {
     kind: Kind,
@@ -2886,21 +2895,63 @@ impl Core {
         }
     }
 
-    /// What is read out of it: its words between its boxes, without those that aren't.
-    fn said(&self) -> Vec<String> {
+    /// What is read out of it, in the order it stands: its words, without those that aren't read, its boxes, and the
+    /// parts over its spans (`hosts`, by their spans), each after what is in it. A span its margin sets apart is apart as
+    /// it is read too, as a page's is, whose words are read as a text of their own.
+    fn reading(&self, hosts: &[usize]) -> Vec<Read> {
         let unsaid = |at: usize| self.unsaid.iter().any(|range| range.contains(&at));
-        let mut said = Vec::new();
+        // The outermost span around `span` with a part over it: what is in it is read before it.
+        let around = |mut span: usize| {
+            let mut found = None;
+            while span != ROOT {
+                if hosts.contains(&span) {
+                    found = Some(span);
+                }
+                span = self.spans[span].parent;
+            }
+            found
+        };
+        let mut read = Vec::new();
         let mut words = String::new();
-        for (at, letter) in self.text.char_indices() {
-            match letter {
-                '\u{fffc}' => said.push(std::mem::take(&mut words)),
-                _ if unsaid(at) => {}
-                '\n' => words.push(' '),
-                _ => words.push(letter),
+        let mut parted = false;
+        let flush = |words: &mut String, read: &mut Vec<Read>| {
+            if !words.is_empty() {
+                read.push(Read::Words(std::mem::take(words)));
+            }
+        };
+        for piece in &self.pieces {
+            match piece.kind {
+                Kind::Open => parted |= self.spans[piece.span].margin.0 > Pixels::ZERO,
+                Kind::Close => {
+                    parted |= self.spans[piece.span].margin.1 > Pixels::ZERO;
+                    if around(piece.span) == Some(piece.span) {
+                        flush(&mut words, &mut read);
+                        let over =
+                            (0..hosts.len()).filter(|at| around(hosts[*at]) == Some(piece.span));
+                        read.extend(over.map(Read::Host));
+                    }
+                }
+                Kind::Atom(atom) => {
+                    flush(&mut words, &mut read);
+                    read.push(Read::Atom(atom));
+                }
+                Kind::Text | Kind::Break | Kind::Tab => {
+                    let text = &self.text[piece.at..piece.end];
+                    for (at, letter) in text.char_indices() {
+                        if unsaid(piece.at + at) {
+                            continue;
+                        }
+                        let ends = words.chars().next_back().is_some_and(|last| last != ' ');
+                        if std::mem::take(&mut parted) && ends && !letter.is_whitespace() {
+                            words.push(' ');
+                        }
+                        words.push(if letter == '\n' { ' ' } else { letter });
+                    }
+                }
             }
         }
-        said.push(words);
-        said
+        flush(&mut words, &mut read);
+        read
     }
 
     /// The lines at a width, laid out once for each width asked.
@@ -3173,30 +3224,6 @@ impl Element for Inline {
         for drawn in &mut self.drawn {
             drawn.shown = false;
         }
-        // Its words are read out in their order among its boxes, which say what they hold themselves.
-        let said = match window.is_a11y_active() {
-            true => (self.layout.0.borrow().as_ref()).map_or_else(Vec::new, Core::said),
-            false => Vec::new(),
-        };
-        let mut said = said.into_iter();
-        for (atom, origin) in places {
-            if let Some(words) = said.next() {
-                window.accessible_text(&words, bounds);
-            }
-            let DrawnAtom {
-                element,
-                inherits,
-                shown,
-                ..
-            } = &mut self.drawn[atom];
-            *shown = true;
-            inheriting(window, inherits, &mut |window| {
-                element.prepaint_at(origin, window, cx);
-            });
-        }
-        for words in said {
-            window.accessible_text(&words, bounds);
-        }
         // Each span's host over its boxes on every line it reaches, as a browser boxes a link that wraps: from
         // its first line's top to its last's bottom, as wide as the widest reach of its lines.
         let boxes: Vec<Option<Bounds<Pixels>>> = {
@@ -3216,18 +3243,47 @@ impl Element for Inline {
                 .collect()
         };
         self.hosted = vec![false; self.hosts.len()];
-        for ((_, host, inherits), (at, hosted)) in self
-            .hosts
-            .iter_mut()
-            .zip(boxes.into_iter().zip(&mut self.hosted))
-        {
-            let Some(at) = at else {
-                continue;
-            };
-            *hosted = true;
-            inheriting(window, inherits, &mut |window| {
-                host.prepaint_as_root(at.origin, at.size.map(AvailableSpace::Definite), window, cx);
-            });
+        // Its words are read out in their order among its boxes and its spans' parts, which say what they hold themselves.
+        let reading = {
+            let spans: Vec<usize> = self.hosts.iter().map(|(span, ..)| *span).collect();
+            (self.layout.0.borrow().as_ref()).map_or_else(Vec::new, |core| core.reading(&spans))
+        };
+        for read in reading {
+            match read {
+                Read::Words(words) => window.accessible_text(&words, bounds),
+                Read::Atom(atom) => {
+                    // One past where its line was cut short isn't there.
+                    let Some((_, origin)) = places.iter().find(|(placed, _)| *placed == atom)
+                    else {
+                        continue;
+                    };
+                    let DrawnAtom {
+                        element,
+                        inherits,
+                        shown,
+                        ..
+                    } = &mut self.drawn[atom];
+                    *shown = true;
+                    inheriting(window, inherits, &mut |window| {
+                        element.prepaint_at(*origin, window, cx);
+                    });
+                }
+                Read::Host(host) => {
+                    let Some(at) = boxes[host] else {
+                        continue;
+                    };
+                    self.hosted[host] = true;
+                    let (_, host, inherits) = &mut self.hosts[host];
+                    inheriting(window, inherits, &mut |window| {
+                        host.prepaint_as_root(
+                            at.origin,
+                            at.size.map(AvailableSpace::Definite),
+                            window,
+                            cx,
+                        );
+                    });
+                }
+            }
         }
         clicks
     }
@@ -4227,6 +4283,53 @@ mod tests {
         };
         assert_eq!(cut_at(170.703_12), "Phone pairs with this Mac ov…");
         assert_eq!(cut_at(171.), "Phone pairs with this Mac ove…");
+    }
+
+    /// What stands over a span, as a link's part over its words, is read where it stands among the words.
+    #[test]
+    fn a_part_over_a_span_is_read_among_the_words() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        let mut link = Span::new();
+        link.unsaid = true;
+        let inline = Inline::new()
+            .text("Read ")
+            .open(link)
+            .text("the runbook")
+            .close()
+            .text(" first");
+        let read = cx.update(|window, cx| {
+            let layout = inline.layout().clone();
+            let mut element = inline.into_any_element();
+            element.layout_as_root(AvailableSpace::min_size(), window, cx);
+            layout.0.borrow().as_ref().map(|core| core.reading(&[0]))
+        });
+        let words = |words: &str| Read::Words(words.to_owned());
+        let wanted = vec![words("Read "), Read::Host(0), words(" first")];
+        assert_eq!(read, Some(wanted));
+    }
+
+    /// A span its margin sets apart is read apart from the words before it; one that touches them is read as one word.
+    #[test]
+    fn what_a_margin_sets_apart_is_read_apart() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        let read = |margin: f32, cx: &mut gpui_kit::VisualTestContext| {
+            let inline = Inline::new()
+                .text("PR 12")
+                .open(Span::new().ml(px(margin)))
+                .text("kestrel/api")
+                .close();
+            cx.update(|window, cx| {
+                let layout = inline.layout().clone();
+                let mut element = inline.into_any_element();
+                element.layout_as_root(AvailableSpace::min_size(), window, cx);
+                layout.0.borrow().as_ref().map(|core| core.reading(&[]))
+            })
+        };
+        let words = |words: &str| Some(vec![Read::Words(words.to_owned())]);
+        assert_eq!(read(6., cx), words("PR 12 kestrel/api"));
+        assert_eq!(read(0., cx), words("PR 12kestrel/api"));
     }
 
     /// An inline block wider than its block is no wider than it where it may be narrower: `max-width: 100%` is the

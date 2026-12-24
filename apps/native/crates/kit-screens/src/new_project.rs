@@ -906,7 +906,12 @@ fn name_field(
             .observe()
             .into_any_element()
         })
-        .element(div().w_full().min_w(px(0.)).child(LineInput::new(line)))
+        .element(
+            div()
+                .w_full()
+                .min_w(px(0.))
+                .child(LineInput::new(line).spell_check(false)),
+        )
 }
 
 /// Scrolls `scroll` to the caret at the end of `line`'s words where it is past the side's edge, as Chromium reveals a

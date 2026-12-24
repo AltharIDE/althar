@@ -22,7 +22,7 @@ const RUNTIME = 'Althar runtime'
 const shownThread = (page: Page) => page.locator('section[data-arrivals]').filter({ visible: true }).first()
 
 /** Goes to a place in the window by its address, as a link to it, a notification or the edge does. */
-const go = (page: Page, address: string) =>
+export const go = (page: Page, address: string) =>
   page.evaluate((to) => {
     location.hash = to
   }, address)
@@ -64,8 +64,13 @@ const scrollThrough = async (page: Page, first: string) => {
   )
 }
 
+/** The Electron app's driver, whose page can be asked for too (feel.ts). */
+export interface ElectronDriver extends Driver {
+  readonly page: () => Page
+}
+
 /** The Electron app on `facts`' profile, its window `size` in CSS pixels. */
-export const electronDriver = (facts: Facts, size: { readonly width: number; readonly height: number }): Driver => {
+export const electronDriver = (facts: Facts, size: { readonly width: number; readonly height: number }): ElectronDriver => {
   let app: Launched | undefined
   let runtime = new Set<number>()
   /** The task whose conversation is on show, by the last step that opened one. */
@@ -113,6 +118,7 @@ export const electronDriver = (facts: Facts, size: { readonly width: number; rea
   }
 
   return {
+    page: () => launched().page,
     launch: async () => {
       const started = performance.now()
       app = await launch(facts.home)
