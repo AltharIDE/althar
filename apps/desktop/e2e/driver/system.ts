@@ -121,9 +121,6 @@ export const scaleSteps = (): ReadonlyArray<number> => windows(`[Althar]::Steps(
 
 export const setScaleStep = (step: number): void => void windows(`[Althar]::Step(${step})`)
 
-/** Loses the graphics device as a driver that stopped answering does (TDR). */
-export const graphicsReset = (): string => execFileSync('dxcap', ['-forcetdr'], { encoding: 'utf8' })
-
 /** Puts a Mac's screen at twice the pixels for each point, as a Retina one is, or at one; gives what it was put at. */
 export const retina = (doubled: boolean): string =>
   execFileSync('swift', ['-'], {
@@ -228,9 +225,28 @@ export const processOf = (app: App): number => {
   )
 }
 
-/** What a program that doesn't answer is doing, kept where a runner reads it once the job has failed (native-specs.yml). */
-export const keepsWhatItDoes = (process: number): string =>
-  powershell(`
-    $kept = "$env:RUNNER_TEMP\\crashed"; New-Item -Force -ItemType Directory $kept | Out-Null
-    rundll32 "$env:SystemRoot\\System32\\comsvcs.dll", MiniDump ${process} "$kept\\stuck.dmp" full
-    Start-Sleep 20; Get-ChildItem $kept | Out-String`)
+/** Where Windows has the app's window, in the screen's pixels, and its scale. */
+export const windowsWindow = (process: number): string =>
+  windows(`
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Where { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, int[] r); [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr w); [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c); }'
+    [void][Where]::SetProcessDpiAwarenessContext([IntPtr](-4))
+    $window = (Get-Process -Id ${process}).MainWindowHandle; $at = New-Object int[] 4; [void][Where]::GetWindowRect($window, $at)
+    "$at $([Where]::GetDpiForWindow($window))"`)
+
+/** Keeps a Mac's clock so many hours on until it is told to stop: a runner's own host puts it right within the minute. */
+export const clockHeld = (hours: number): (() => void) => {
+  const holds = spawn(
+    'sudo',
+    [
+      '-n',
+      'sh',
+      '-c',
+      `off=$(( ${hours} * 3600 )); began=$(date +%s); up() { sysctl -n kern.monotonicclock_usecs | awk '{ printf "%d", $1 / 1000000 }'; }; from=$(up); for i in $(seq 130); do date -u $(date -u -r $(( began + off + $(up) - from )) +%m%d%H%M%Y.%S) > /dev/null; sleep 1; done`,
+    ],
+    { detached: true, stdio: 'ignore' },
+  )
+  return () => {
+    asRoot('kill', '--', `-${holds.pid}`)
+    clockMoves(-hours)
+  }
+}
