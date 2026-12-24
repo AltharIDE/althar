@@ -4,5 +4,11 @@
     "window": "project--new",
     "reason": "These are the page drawing its folders itself, which it does where it is given no side; the app always gives it one (its own setup of the project), so native has no other. What is pressed in it is held by kit-screens' new_project.rs tests, not by the window",
     "by": "native-window-home"
+  },
+  {
+    "story": "screens-projectrules--*",
+    "window": "project-settings--rules",
+    "reason": "The kit's ProjectRules isn't drawn by the app: a project's rules there are a page of the app's own (features/rules/RulesSection.tsx), which is what native has. That page and what it opens, a command being added and both lists of the sandbox, are compared as windows; what its presses do is held by the window's rules tests (rules_rules.rs, rules_sandbox_groups.rs)",
+    "by": "native-window-rooms"
   }
 ]
