@@ -63,6 +63,9 @@ wrap_app! {
                 "use-mock-keychain",
                 "no-first-run",
                 "no-default-browser-check",
+                // Nor puts a box of the system's up for a fault of its own, as Chrome does: no one sees it behind Althar, and on
+                // Windows every page waits for it to be answered.
+                "noerrdialogs",
                 "disable-component-update",
                 // Chrome's own extensions, whose hidden pages each took a process and nothing here uses.
                 "disable-component-extensions-with-background-pages",
