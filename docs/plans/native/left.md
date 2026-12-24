@@ -20,7 +20,6 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 ## Settings and setting up
 
-- "Find a repository on this computer" stands a pixel higher in its field than Electron's. [setup]
 
 ## What a browser gives by itself
 
