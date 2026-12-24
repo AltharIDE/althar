@@ -1725,15 +1725,17 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
         (false, _) => "outputsChanged",
     };
     let mut both = el(&STYLES, columns);
-    let (first, last) = match (telling && changed, shown.width <= ONE_COLUMN) {
-        (true, true) => (Some(side), None),
-        _ => (None, changed.then_some(side)),
-    };
-    both = both.children(first);
+    // Placed by its row alone, as `order` is: what it made is still read, and reached by Tab, first.
+    let stacked = telling && changed && shown.width <= ONE_COLUMN;
     if telling {
-        both = both.element(what_it_made(shown, made));
+        let place = El::new()
+            .style("min-width", "0")
+            .when(stacked, |place| place.style("grid-row", "2"));
+        both = both.child(place.element(what_it_made(shown, made)));
     }
-    both = both.children(last);
+    if changed {
+        both = both.child(side.when(stacked, |side| side.style("grid-row", "1")));
+    }
     // By an id, so it scrolls and keeps how far.
     el(&STYLES, "outputs")
         .id("task-outputs")
