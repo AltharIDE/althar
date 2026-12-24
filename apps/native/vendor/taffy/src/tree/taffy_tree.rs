@@ -1194,7 +1194,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
 mod tests {
 
     use super::*;
-    use crate::style::{Dimension, Display, FlexDirection};
+    use crate::style::{AlignItems, Dimension, Display, FlexDirection};
     use crate::style_helpers::*;
     use crate::util::sys;
 
@@ -1751,5 +1751,36 @@ mod tests {
             let widths = [long, short].map(|item| taffy.layout(item).unwrap().size.width);
             assert_eq!(widths, [200.0, 100.0], "{display:?}");
         }
+    }
+
+    /// A grid item's baseline is where it is at its column's width: words that break wrap to a line for each letter
+    /// at their least, and what stands beside them would be set by the last of those.
+    #[test]
+    fn a_grid_items_baseline_is_read_at_its_columns_width() {
+        let mut taffy: TaffyTree<f32> = TaffyTree::new();
+        // As wide as its context where it fits, wrapped into lines 10 tall where it doesn't.
+        let words = taffy.new_leaf_with_context(Style::default(), 50.0).unwrap();
+        let beside = taffy.new_leaf_with_context(Style::default(), 20.0).unwrap();
+        let grid = Style {
+            display: Display::Grid,
+            grid_template_columns: vec![minmax(length(0.0), fr(1.0)), auto()],
+            align_items: AlignItems::BASELINE,
+            size: Size { width: length(200.0), height: auto() },
+            ..Default::default()
+        };
+        let grid = taffy.new_with_children(grid, &[words, beside]).unwrap();
+        let measure = |inputs: LayoutInput, _: NodeId, wide: Option<&mut f32>, _: &Style| {
+            let wide = wide.map_or(0.0, |wide| *wide);
+            let width = inputs.known_dimensions.width.unwrap_or(match inputs.available_space.width {
+                AvailableSpace::Definite(room) => room.min(wide),
+                AvailableSpace::MinContent => 5.0,
+                AvailableSpace::MaxContent => wide,
+            });
+            let height = (wide / width.max(5.0)).ceil() * 10.0;
+            LayoutOutput::from_outer_size(Size { width, height })
+        };
+        taffy.compute_layout_with_measure(grid, Size::MAX_CONTENT, measure).unwrap();
+        assert_eq!(taffy.layout(beside).unwrap().location.y, 0.0);
+        assert_eq!(taffy.layout(grid).unwrap().size.height, 10.0);
     }
 }
