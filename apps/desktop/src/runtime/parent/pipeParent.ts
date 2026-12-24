@@ -3,6 +3,7 @@ import { Socket } from 'node:net'
 
 import { type Channels, channelsOver } from './channels'
 import type { Hearing, Parent, ParentClient } from './parent'
+import { followProxy } from './followProxy'
 import { pipeFetch } from './pipeFetch'
 
 /*
@@ -25,7 +26,7 @@ import { pipeFetch } from './pipeFetch'
  * Electron (electronParent.ts): by the system's proxies and its certificates. What else the runtime asks of the network
  * goes over Node's own, as there. The app starts Node with `--use-system-ca`, so the certificates the system trusts, a
  * company's own among them, are trusted there too, and with a proxy it found in the variables Node follows
- * (`--use-env-proxy`). What Chromium did beyond that isn't here: a client certificate, and its revocation checks.
+ * (`--use-env-proxy`), and says each change of it after (followProxy.ts). What Chromium did beyond that isn't here: a client certificate, and its revocation checks.
  */
 
 /**
@@ -114,6 +115,7 @@ const connectionSaid = (said: unknown) => {
 export const pipeParent = (channels: Channels): Parent => {
   const { control } = channels
   const calls = pipeFetch((message) => control.post(message))
+  const proxied = followProxy()
   let hearing: Hearing | undefined
   const said: Array<unknown> = []
   const clients: Array<ParentClient> = []
@@ -121,7 +123,7 @@ export const pipeParent = (channels: Channels): Parent => {
   const hand = (client: ParentClient) => (hearing === undefined ? void clients.push(client) : hearing.client(client))
 
   control.listen((message) => {
-    if (calls.heard(message)) return
+    if (calls.heard(message) || proxied(message)) return
     const connection = connectionSaid(message)
     if (connection === undefined) return say(message)
     if (connection.type === 'close-window') return channels.shut(connection.c)
