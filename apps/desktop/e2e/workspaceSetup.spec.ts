@@ -146,7 +146,8 @@ static class Starter {
     string rest = end <= 0 || end >= line.Length ? "" : line.Substring(end);
     string script = Path.ChangeExtension(me, null).Replace('\\', '/');
     string sh = Path.Combine(Environment.GetEnvironmentVariable("ProgramFiles") ?? "C:\\Program Files", "Git\\bin\\sh.exe");
-    var start = new ProcessStartInfo(sh, "\"" + script + "\"" + rest) { UseShellExecute = false };
+    // Reading none as files (below), it takes a quote inside an argument doubled, never by the backslash it came with.
+    var start = new ProcessStartInfo(sh, "\"" + script + "\"" + rest.Replace("\\\"", "\"\"")) { UseShellExecute = false };
     start.EnvironmentVariables["HOME"] = Path.GetDirectoryName(Path.GetDirectoryName(me)).Replace('\\', '/');
     // Its sh would read an argument's * as files, and rewrite what looks like a path for the programs it runs.
     start.EnvironmentVariables["MSYS"] = "noglob";

@@ -12,7 +12,7 @@ use std::{path::PathBuf, rc::Rc};
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _},
-    control::focus_as_drawn,
+    control::{focus_as_drawn, focus_handle},
     css::{El, Module, State, el},
     dom::{Scroller, drag_over::takes_files},
     foundations::{
@@ -31,9 +31,9 @@ use althar_words::{
     words,
 };
 use gpui_kit::{
-    AnyElement, App, ElementId, ExternalPaths, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    AnyElement, App, ElementId, Entity, ExternalPaths, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     base::input::{Input, InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
@@ -260,6 +260,8 @@ struct Kept {
     /// What the name's typing is told to, as the last frame has it.
     typed: Option<OnWords>,
     typing: Option<Subscription>,
+    /// A repository's Add was pressed: where it was among them, and its focus. The row goes with it.
+    refocus: Option<(usize, FocusHandle)>,
 }
 
 fn sub(id: &ElementId, name: impl Into<SharedString>) -> ElementId {
@@ -476,7 +478,15 @@ impl RenderOnce for NewProject {
                             window.refresh();
                         })
                     };
-                    below.child(found_rows(&id, &t, found, all, self.on_add.as_ref(), more))
+                    below.child(found_rows(
+                        &id,
+                        &t,
+                        found,
+                        (all, &kept),
+                        self.on_add.as_ref(),
+                        more,
+                        (window, cx),
+                    ))
                 })
         });
         let said = match (self.error, missing) {
@@ -727,14 +737,33 @@ fn section(id: &ElementId, class: &'static str, name: &'static str, title: Strin
         )))
 }
 
+/// A row added takes its button with it: the focus it had goes to the button now in its place, so the keys still have
+/// the page.
+fn refocus(kept: &Entity<Kept>, adds: &[FocusHandle], window: &mut Window, cx: &mut App) {
+    let Some((at, pressed)) = kept.read(cx).refocus.clone() else {
+        return;
+    };
+    if adds.contains(&pressed) {
+        return;
+    }
+    kept.update(cx, |kept, _| kept.refocus = None);
+    if window.focused(cx).is_some_and(|focus| focus != pressed) {
+        return;
+    }
+    if let Some(next) = adds.get(at.min(adds.len().saturating_sub(1))) {
+        focus_as_drawn(next, window, cx);
+    }
+}
+
 /// The repositories on this computer, those named like the project first; each added in one press.
 fn found_rows(
     id: &ElementId,
     t: &NewProjectText,
     found: NewProjectFound,
-    all: bool,
+    (all, kept): (bool, &Entity<Kept>),
     on_add: Option<&OnWords>,
     show_all: Then,
+    (window, cx): (&mut Window, &mut App),
 ) -> El {
     let title = match &found.like {
         None => t.found.clone(),
@@ -745,7 +774,15 @@ fn found_rows(
         .first
         .into_iter()
         .chain(found.more.into_iter().filter(|_| all));
-    let rows = shown.map(|one| {
+    let shown: Vec<NewProjectSuggestion> = shown.collect();
+    // The Add of each that has one, in the order they stand.
+    let adds: Vec<FocusHandle> = (shown.iter())
+        .filter(|one| one.project.is_none())
+        .map(|one| focus_handle(&sub(id, format!("add-{}", one.id)), window, cx))
+        .collect();
+    refocus(kept, &adds, window, cx);
+    let mut next = adds.into_iter().enumerate();
+    let rows = shown.into_iter().map(|one| {
         let row = el(&STYLES, "foundRow")
             .tag("li")
             .on(div()
@@ -769,8 +806,13 @@ fn found_rows(
                     .size(ButtonSize::Small)
                     .icon(IconName::Plus)
                     .aria_label(t.add_label(&one.name));
-                if let Some(on) = on_add.cloned() {
-                    add = add.on_click(move |_, window, cx| on(&one.id, window, cx));
+                if let (Some(on), Some((at, focus))) = (on_add.cloned(), next.next()) {
+                    add = add.track_focus(&focus);
+                    let kept = kept.clone();
+                    add = add.on_click(move |_, window, cx| {
+                        kept.update(cx, |kept, _| kept.refocus = Some((at, focus.clone())));
+                        on(&one.id, window, cx);
+                    });
                 }
                 row.element(add)
             }
@@ -792,4 +834,124 @@ fn found_rows(
                 ),
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::{Appearance, Theme, observe, primitives::Button};
+    use gpui_kit::{
+        AppContext as _, Context, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
+        Render, Role, TestAppContext, TestDispatcher, VisualTestContext, Window, div,
+    };
+
+    use super::*;
+
+    /// The page, with what is found but for what was added.
+    struct Page {
+        added: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Page>) -> impl IntoElement {
+            let added = self.added.borrow().clone();
+            let props = NewProjectProps {
+                seed: "seed".into(),
+                name: "Tide".into(),
+                ink: ProjectInk::Clay,
+                taken: Vec::new(),
+                made_of: Vec::new(),
+                reading: false,
+                found: Some(NewProjectFound {
+                    like: None,
+                    first: ["app", "site", "docs"]
+                        .into_iter()
+                        .filter(|one| !added.iter().any(|gone| gone == one))
+                        .map(|one| NewProjectSuggestion {
+                            id: one.into(),
+                            name: one.into(),
+                            place: format!("~/code/{one}").into(),
+                            project: None,
+                        })
+                        .collect(),
+                    more: Vec::new(),
+                }),
+                findings: Vec::new(),
+                creating: false,
+                create: None,
+                needs_folder: None,
+            };
+            let (heard, again) = (self.added.clone(), cx.entity().downgrade());
+            div().size_full().child(
+                NewProject::new("new", props, El::new().element(Button::new("way", "Way"))).on_add(
+                    move |id, _, cx| {
+                        heard.borrow_mut().push(id.to_string());
+                        let _ = again.update(cx, |_, cx| cx.notify());
+                    },
+                ),
+            )
+        }
+    }
+
+    fn frame(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            observe::begin_frame(window);
+            window.simulate_next_frame(cx);
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    fn enter(cx: &mut VisualTestContext) {
+        let keystroke =
+            cx.update(|_, cx| Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap());
+        cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(KeyUpEvent { keystroke });
+        frame(cx);
+        frame(cx);
+    }
+
+    #[test]
+    fn after_add_the_keys_are_on_the_add_now_in_its_place() {
+        let added: Rc<RefCell<Vec<String>>> = Rc::default();
+        let app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(|cx| {
+            gpui_kit::base::init(cx);
+            althar_kit::fonts::load(cx);
+            Theme::set(Appearance::Light, cx);
+        });
+        let mut app = app;
+        let heard = added.clone();
+        let (_, cx) = app.add_window_view(|window, cx| {
+            let page = cx.new(|_| Page { added: heard });
+            gpui_kit::base::Root::new(page, window, cx)
+        });
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(900.)));
+        frame(cx);
+        frame(cx);
+        let first = cx
+            .update(|window, _| observe::nodes(window))
+            .into_iter()
+            .find(|node| {
+                node.node.role() == Role::Button
+                    && node.node.label().is_some_and(|said| said.contains("app"))
+            })
+            .expect("the first repository's Add");
+        cx.simulate_mouse_move(first.bounds.center(), None, Modifiers::none());
+        frame(cx);
+        cx.simulate_click(first.bounds.center(), Modifiers::none());
+        frame(cx);
+        frame(cx);
+        assert_eq!(*added.borrow(), ["app"]);
+        // Its row is gone: Enter presses the one that moved up into its place.
+        enter(cx);
+        assert_eq!(*added.borrow(), ["app", "site"]);
+        enter(cx);
+        assert_eq!(*added.borrow(), ["app", "site", "docs"]);
+    }
 }

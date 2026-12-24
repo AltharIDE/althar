@@ -256,7 +256,10 @@ impl RenderOnce for Segmented {
         let kept = window.use_keyed_state((id.clone(), "segmented"), cx, |_, _| {
             SegmentedKept::default()
         });
-        let options = self.props.options;
+        let mut options = self.props.options;
+        if crate::control::fieldset_disabled(cx) {
+            options.iter_mut().for_each(|option| option.disabled = true);
+        }
         let value = self.props.value;
         let focuses: Vec<FocusHandle> = options
             .iter()
