@@ -10,21 +10,20 @@ use althar_kit::{
     css::{El, el},
     foundations::{Brand, BrandMark, Icon, IconName},
     primitives::{
-        Button, ButtonSize, ButtonVariant, Dialog, HeadingLevel, Path, Problem, ProblemSize,
-        Tooltip, VisuallyHidden, provided,
+        Button, ButtonSize, ButtonVariant, HeadingLevel, Path, Problem, ProblemSize, Tooltip,
+        VisuallyHidden,
     },
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use super::{
     STYLES,
-    server_sheet::SheetGone,
-    skill_tiles::escape_back,
-    tool_parts::{ProjectPicks, RemoveAction, RoleSwitches},
+    sheet::{Asking, Do, OnProject, OnRoles, Question, which_projects, who_gets},
+    tool_parts::RemoveAction,
     tools::{SkillTileModel, ToolAgentView, ToolHereState, ToolProjectView, ToolRoleId},
 };
 use crate::{
@@ -36,10 +35,6 @@ use crate::{
 /// SKILL.md's own keys, as the file writes them.
 const FRONT_NAME: &str = "name:";
 const FRONT_DESCRIPTION: &str = "description:";
-
-type Do = Rc<dyn Fn(&mut Window, &mut App)>;
-type OnRoles = Rc<dyn Fn(Vec<ToolRoleId>, &mut Window, &mut App)>;
-type OnProject = Rc<dyn Fn(&SharedString, bool, &mut Window, &mut App)>;
 
 /// A skill opened out: its SKILL.md, where it came from, who gets it, which projects and agents have it.
 #[derive(IntoElement)]
@@ -148,16 +143,9 @@ impl RenderOnce for SkillSheet {
             &words().kit.setup.tool_words,
         );
         let id = self.id.clone();
-        // Whether it asks to remove it; nothing until it has, so that there is no dialog to leave.
-        let asking = window.use_keyed_state((id.clone(), "asking"), cx, |_, _| None::<bool>);
-        let gone = provided::<SheetGone>().is_some();
-        if gone {
-            asking.update(cx, |asked, _| *asked = asked.map(|_| false));
-        }
-        let asked = *asking.read(cx);
-        if gone && asked.is_none() {
+        let Some(asking) = Asking::of(&id, window, cx) else {
             return div().absolute().into_any_element();
-        }
+        };
         let skill = self.skill;
         let path: SharedString = match &skill.home {
             None => "SKILL.md".into(),
@@ -210,47 +198,17 @@ impl RenderOnce for SkillSheet {
                 },
             ));
         }
+        list = list.rows(who_gets(
+            &id,
+            &skill.name,
+            &skill.roles,
+            self.on_roles.clone(),
+        ));
+        let on_project = self.on_project.filter(|_| skill.repository.is_none());
+        if let Some(row) =
+            which_projects(&id, &skill.name, &self.projects, &skill.off_in, on_project)
         {
-            let (name, roles, on_roles) = (
-                skill.name.clone(),
-                skill.roles.clone(),
-                self.on_roles.clone(),
-            );
-            let switches_id = (id.clone(), "roles");
-            list = list.rows(SettingRow::new(
-                (id.clone(), "who-gets"),
-                tw.who_gets_label,
-                move |_, _, _| {
-                    let mut switches = RoleSwitches::new(switches_id, name, roles, tw);
-                    if let Some(on_roles) = on_roles {
-                        switches = switches
-                            .on_change(move |roles, window, cx| on_roles(roles, window, cx));
-                    }
-                    switches.into_any_element()
-                },
-            ));
-        }
-        if skill.repository.is_none() && self.projects.len() > 1 && self.on_project.is_some() {
-            let (name, projects, off_in, on_project) = (
-                skill.name.clone(),
-                self.projects.clone(),
-                skill.off_in.clone(),
-                self.on_project.clone(),
-            );
-            let picks_id = (id.clone(), "projects");
-            list = list.rows(SettingRow::new(
-                (id.clone(), "projects-row"),
-                tw.projects_label,
-                move |_, _, _| {
-                    let mut picks = ProjectPicks::new(picks_id, name, projects, off_in, tw);
-                    if let Some(on_project) = on_project {
-                        picks = picks.on_change(move |project, on, window, cx| {
-                            on_project(project, on, window, cx)
-                        });
-                    }
-                    picks.into_any_element()
-                },
-            ));
+            list = list.rows(row);
         }
         {
             let (agents, here, list_id, id) = (
@@ -354,14 +312,9 @@ impl RenderOnce for SkillSheet {
         let mut body = El::new().style("display", "grid").style("gap", "24px");
         body = body.element(list).child(file);
         if skill.from.is_some() && skill.repository.is_none() && self.on_remove.is_some() {
-            let asking = asking.clone();
+            let ask = asking.ask();
             body = body.element(
-                RemoveAction::new((id.clone(), "remove"), t.remove).on_click(move |_, cx| {
-                    asking.update(cx, |asking, cx| {
-                        *asking = Some(true);
-                        cx.notify();
-                    })
-                }),
+                RemoveAction::new((id.clone(), "remove"), t.remove).on_click(move |_, cx| ask(cx)),
             );
         }
         let on_back = self.on_back.clone();
@@ -377,56 +330,15 @@ impl RenderOnce for SkillSheet {
             let on_back = on_back.clone();
             drill = drill.on_back(move |window, cx| on_back(window, cx));
         }
-        let mut opened = el(&STYLES, "opened").on(div()
-            .id((id.clone(), "opened"))
-            .on_key_down(escape_back(on_back)));
-        opened = opened.element(drill);
-        if let Some(open) = asked
-            && let Some(on_remove) = self.on_remove.clone()
-        {
-            let close = {
-                let asking = asking.clone();
-                move |cx: &mut App| {
-                    asking.update(cx, |asking, cx| {
-                        *asking = Some(false);
-                        cx.notify();
-                    })
-                }
-            };
-            let cancel = {
-                let close = close.clone();
-                Button::new((id.clone(), "cancel"), t.cancel)
-                    .variant(ButtonVariant::Quiet)
-                    .on_click(move |_, _, cx| close(cx))
-            };
-            let confirm = Button::new((id.clone(), "confirm"), t.remove_confirm)
-                .variant(ButtonVariant::Danger)
-                .busy(self.removing)
-                .on_click(move |_, window, cx| on_remove(window, cx));
-            let mut dialog = Dialog::new(
-                (id.clone(), "remove-dialog"),
-                t.remove_title(&skill.name),
-                move |_, cx| close(cx),
-            )
-            .description(t.remove_what)
-            .open(open)
-            .holding(self.removing)
-            .actions([cancel.into_any_element(), confirm.into_any_element()]);
-            // The dialog keeps its body's place where there is nothing to say in it, as the web's does.
-            dialog = match self.remove_error.clone() {
-                Some(error) => dialog.child(Problem::new((id.clone(), "remove-error"), error)),
-                None => dialog.child(div()),
-            };
-            if gone {
-                // Under the ids it was drawn under, so that it is the same dialog.
-                return El::new()
-                    .style("position", "absolute")
-                    .on(div().id((id.clone(), "opened")))
-                    .element(dialog)
-                    .into_any_element();
-            }
-            opened = opened.element(dialog);
-        }
-        opened.into_any_element()
+        let question = self.on_remove.map(|on_remove| Question {
+            title: t.remove_title(&skill.name),
+            what: Some(t.remove_what.into()),
+            cancel: t.cancel,
+            confirm: t.remove_confirm,
+            removing: self.removing,
+            error: self.remove_error,
+            on_remove,
+        });
+        asking.opened(&id, drill, Some(on_back), question, cx)
     }
 }

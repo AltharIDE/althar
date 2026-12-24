@@ -792,8 +792,8 @@ impl Rows {
         self.names.get(id).cloned().unwrap_or_else(|| id.to_owned())
     }
 
-    /// One row of Up next at its place: what it waits for, and what it continues with.
-    fn row(&self, work: &Task, index: usize) -> AnyElement {
+    /// All that one row of Up next at its place is drawn from: what it waits for, and what it continues with.
+    fn says(&self, work: &Task, index: usize) -> RowSays {
         let t = text();
         let starts_at = work
             .plan
@@ -884,17 +884,21 @@ impl Rows {
             line: teams.lines.get(&work.task_id).cloned(),
             starting: (work.plan.as_ref()).is_some_and(|plan| teams.starting.contains(&plan.id)),
         });
-        let says = (work.clone(), props.clone(), team.clone(), held);
+        (work.clone(), props, team, held)
+    }
+
+    fn row(&self, work: &Task, index: usize) -> AnyElement {
+        let says = self.says(work, index);
+        let (work, props, team, held) = says.clone();
+        let kept_as = format!("kept-next-{}", work.task_id);
         let row = Row {
             draw: self.draw.clone(),
-            work: work.clone(),
+            work,
             props,
             team,
             held,
         };
-        kept(format!("kept-next-{}", work.task_id), says, move || {
-            row.kit()
-        })
+        kept(kept_as, says, move || row.kit())
     }
 }
 
@@ -905,6 +909,9 @@ struct Team {
     /// Its plan is starting or being held: it offers neither until it has.
     starting: bool,
 }
+
+/// What a row says, with whether it is held back ([`Row`]).
+type RowSays = (Task, NextRowProps, Option<Team>, bool);
 
 /// One row of Up next, as it is drawn: with what it says alone, as it is kept while the rest of the line changes.
 struct Row {
@@ -1273,7 +1280,7 @@ fn next_line(
             }
         }),
     };
-    let drawn = rows.clone();
+    let (drawn, told) = (rows.clone(), rows.clone());
     let waiting_ids: Vec<String> = waiting_rows
         .iter()
         .map(|work| work.task_id.clone())
@@ -1288,6 +1295,9 @@ fn next_line(
             None => div().into_any_element(),
         },
     )
+    .told_by(move |id, place| {
+        (told.tasks.get(id)).map(|work| told.says(work, place.saturating_sub(1)))
+    })
     .scroller(scroller)
     .lists(draw.lists.clone())
     .head("planned", move |_, _| divider(text().planned, None, false))

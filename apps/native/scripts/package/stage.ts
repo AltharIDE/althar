@@ -14,7 +14,8 @@ import {
   speechPackage,
 } from '../../../desktop/scripts/binaries.ts'
 import { fetchNode, NODE_IN_APP, nodeProgram } from '../../../desktop/scripts/node.ts'
-import { NOTICES, writeNotices } from './notices.ts'
+import { NOTICES } from '../../../desktop/scripts/notices.ts'
+import { writeNotices } from './notices.ts'
 
 /*
  * What a packaged native Althar carries beside its program (crates/shell/src/resources.rs finds it): the runtime, dictation's and the

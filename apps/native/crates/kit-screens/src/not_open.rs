@@ -316,6 +316,8 @@ impl RenderOnce for ApiVersionMismatch {
 pub enum StoppedAt {
     Moving,
     Copying,
+    /// Neither: a newer Althar moved it on already, and this one can't read it.
+    Newer,
 }
 
 /// An update couldn't move the person's data to its new shape: it is safe, where the copy from before the update is, what
@@ -330,6 +332,9 @@ pub struct DataNotMoved {
     show: Option<SharedString>,
     bar: TitleBarProps,
     window: Option<TitleBarWindow>,
+    /// With `Newer`, the version that opened the data last, where that is known.
+    version: Option<SharedString>,
+    on_get: Option<Press>,
     on_show_backup: Option<Press>,
     on_report: Option<Press>,
 }
@@ -351,6 +356,8 @@ impl DataNotMoved {
             show: None,
             bar: TitleBarProps::default(),
             window: None,
+            version: None,
+            on_get: None,
             on_show_backup: None,
             on_report: None,
         }
@@ -358,6 +365,18 @@ impl DataNotMoved {
 
     pub fn show(mut self, show: impl Into<SharedString>) -> DataNotMoved {
         self.show = Some(show.into());
+        self
+    }
+
+    /// With `Newer`, the version that opened the data last.
+    pub fn version(mut self, version: Option<SharedString>) -> DataNotMoved {
+        self.version = version;
+        self
+    }
+
+    /// With `Newer`, goes to where that version is downloaded from.
+    pub fn on_get(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> DataNotMoved {
+        self.on_get = Some(Rc::new(on));
         self
     }
 
@@ -390,11 +409,14 @@ fn part(id: &ElementId, name: &'static str, label: &'static str) -> El {
 impl RenderOnce for DataNotMoved {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (t, id) = (words().kit.screens.data_not_moved, self.id);
-        let safe = match (self.stopped, &self.backup) {
-            (StoppedAt::Copying, _) => t.not_copied,
-            (StoppedAt::Moving, None) => t.untouched,
-            (StoppedAt::Moving, Some(_)) => t.copied,
+        let (newer, version) = (self.stopped == StoppedAt::Newer, self.version.as_deref());
+        let safe: SharedString = match (self.stopped, &self.backup) {
+            (StoppedAt::Newer, _) => t.older.said(version).into(),
+            (StoppedAt::Copying, _) => t.not_copied.into(),
+            (StoppedAt::Moving, None) => t.untouched.into(),
+            (StoppedAt::Moving, Some(_)) => t.copied.into(),
         };
+        let heading = if newer { t.older.title } else { t.title };
         let copy = self.backup.map(|backup| {
             let show = self.show.unwrap_or(t.show.into());
             part(&id, "copy", t.copy)
@@ -409,7 +431,11 @@ impl RenderOnce for DataNotMoved {
                     )
                 })
         });
-        let report = self.on_report.is_some().then(|| {
+        let get = (newer && self.on_get.is_some()).then(|| {
+            let get = t.older.get(version).into();
+            el(&NOT_MOVED, "report").styling(button(&id, "get", get, &self.on_get))
+        });
+        let report = (!newer && self.on_report.is_some()).then(|| {
             el(&NOT_MOVED, "report").styling(button(
                 &id,
                 "report",
@@ -421,17 +447,20 @@ impl RenderOnce for DataNotMoved {
             .child(mark(&NOT_MOVED))
             .child(
                 said(&NOT_MOVED, &id, "said")
-                    .child(title(&NOT_MOVED, &id, t.title.into()))
+                    .child(title(&NOT_MOVED, &id, heading.into()))
                     .child(line(&NOT_MOVED, "safe", safe)),
             )
             .when_some(copy, |page, copy| page.child(copy))
-            .child(part(&id, "stopped", t.stopped_by).child(line(
-                &NOT_MOVED,
-                "reason",
-                self.reason,
-            )))
+            .when(!newer, |page| {
+                page.child(part(&id, "stopped", t.stopped_by).child(line(
+                    &NOT_MOVED,
+                    "reason",
+                    self.reason,
+                )))
+            })
+            .when_some(get, |page, get| page.child(get))
             .when_some(report, |page, report| page.child(report));
-        let named = Some(t.title.into());
+        let named = Some(heading.into());
         screen(&NOT_MOVED, &id, self.bar, self.window, named, held)
     }
 }

@@ -131,6 +131,8 @@ enum Child {
         inline: bool,
         /// What a selector knows it as ([`El::element_like`]).
         like: Option<Box<Node>>,
+        /// Whether it stands beside none of the others ([`El::element_apart`]).
+        apart: bool,
     },
 }
 
@@ -192,6 +194,14 @@ impl El {
             debug_assert!(sheet.has_class(name), "no class .{name} in {}", sheet.path);
             self.node.class(sheet, name);
         }
+        self
+    }
+
+    /// Adds a class whose rules, for what is in the parts drawn in it, say nothing that isn't drawn otherwise: the parts it
+    /// changes have it in their key, and the others stay as it comes and goes.
+    pub fn class_aside(mut self, module: &'static Module, class: &'static str) -> El {
+        self = self.class(module, class);
+        self.node.aside.push((module.sheet().id, class));
         self
     }
 
@@ -393,6 +403,7 @@ impl El {
             element: element.into_any_element(),
             inline: false,
             like: None,
+            apart: false,
         });
         self
     }
@@ -405,6 +416,20 @@ impl El {
             element: element.into_any_element(),
             inline: false,
             like: Some(Box::new(like.node)),
+            apart: false,
+        });
+        self
+    }
+
+    /// [`El::element`], a part with an id of its own ([`super::kept()`]) that no selector sees beside the others, nor them
+    /// beside it: it is the only child of its parent that it sees. So one of many that come and go around it, as what
+    /// scrolls has them, stays as it is drawn as they do.
+    pub fn element_apart(mut self, element: impl IntoElement) -> El {
+        self.children.push(Child::Any {
+            element: element.into_any_element(),
+            inline: false,
+            like: None,
+            apart: true,
         });
         self
     }
@@ -415,6 +440,7 @@ impl El {
             element: element.into_any_element(),
             inline: true,
             like: None,
+            apart: false,
         });
         self
     }
@@ -1719,7 +1745,9 @@ impl Type {
                 // Neither inherits: they are the block's own, which [`Build::emit`] says.
                 ellipsis: false,
                 clamp: None,
-                selects: css.extra.selects.or(self.run.selects),
+                // Of no matter where no words are to be selected: what is under it isn't another for it.
+                selects: (crate::text::selection::within())
+                    .and(css.extra.selects.or(self.run.selects)),
             },
         }
     }
@@ -2022,17 +2050,25 @@ impl Build {
                     element,
                     inline,
                     like,
+                    apart,
                 } => {
                     // To a selector, an element it knows nothing of: it counts among its siblings, and the first
                     // element of an `El` drawn inside it stands in its place.
                     let like = like.map_or_else(|| Node::new(""), |like| *like);
-                    let slot = self.tree().add(Some(node), like);
+                    let slot = match apart {
+                        true => self.tree().hang(node, like),
+                        false => self.tree().add(Some(node), like),
+                    };
+                    let name = match apart {
+                        true => ("apart", 0),
+                        false => ("slot", index),
+                    };
                     Kid::Any {
                         element,
                         inline,
                         slot,
                         named: (below.as_ref())
-                            .map(|(id, path)| (id.clone(), beneath(*path, "slot", index))),
+                            .map(|(id, path)| (id.clone(), beneath(*path, name.0, name.1))),
                         focus: None,
                         pointer: None,
                     }
@@ -6167,6 +6203,30 @@ mod tests {
         let third = bounds_of(cx, Role::Note);
         assert_eq!(f32::from(second.origin.y - first.origin.y), 14.);
         assert_eq!(f32::from(third.origin.y - second.origin.y), 14.);
+    }
+
+    /// A grid taller than its rows ask for, by its own `min-height` or stretched in one, shares what is over among them.
+    #[test]
+    fn a_grid_stretched_in_another_stretches_its_rows() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let grid = || El::new().style("display", "grid");
+            let rows = grid()
+                .style("gap", "8px")
+                .child(grid().style("align-items", "center").child(seen(
+                    "first",
+                    Role::Heading,
+                    "30px",
+                )))
+                .child(seen("second", Role::Image, "196px"));
+            div()
+                .w(px(300.))
+                .child(grid().style("min-height", "236px").element(rows))
+                .into_any_element()
+        });
+        let first = bounds_of(cx, Role::Heading);
+        let second = bounds_of(cx, Role::Image);
+        assert_eq!(f32::from(second.origin.y - first.origin.y), 38.5);
     }
 
     /// A row that aligns its items by their baselines (`align-items: baseline`, `align-self: baseline`) stands each

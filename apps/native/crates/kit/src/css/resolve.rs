@@ -17,7 +17,6 @@
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
 };
@@ -26,6 +25,7 @@ use althar_tokens as tokens;
 
 use super::{
     Css, Reading,
+    lately::Lately,
     select::Of,
     sheet::{self, Cmp, Condition, Declaration, Sheet, Term},
     tree::{GLOBAL, Tree},
@@ -239,7 +239,7 @@ enum Kept {
 }
 
 thread_local! {
-    static STYLES: RefCell<HashMap<Key, Kept>> = RefCell::new(HashMap::new());
+    static STYLES: RefCell<Lately<Key, Kept>> = RefCell::new(Lately::new(KEPT));
 }
 
 /// The size of the container `node` is in (its pseudo-element is in `node` itself), as [`CONTAINER`] says it: the
@@ -270,8 +270,8 @@ fn container_size(tree: &Tree, node: u32, pseudo: bool, media: &Media) -> (f32, 
     )
 }
 
-/// How many styles are kept before they are all dropped: more than a window of the app shows.
-const KEPT: usize = 8192;
+/// How many styles are kept, at some 2 KB each: more than a window of the app shows, and what the screens left lately use.
+const KEPT: usize = 4096;
 
 /// `node`'s style (its pseudo-element's, where `pseudo` names one), with the custom properties above it in `above`;
 /// and the custom properties in its reach, for what is under it.
@@ -330,13 +330,12 @@ pub fn resolve(
     };
     let mut key: Key = key.into();
     let mut by_container = false;
-    match STYLES.with_borrow(|styles| styles.get(&key).cloned()) {
+    match STYLES.with_borrow_mut(|styles| styles.used(&key)) {
         Some(Kept::Style(css, vars)) => return (css, vars),
         Some(Kept::ByContainer) => {
             by_container = true;
             key = sized(&key);
-            if let Some(Kept::Style(css, vars)) =
-                STYLES.with_borrow(|styles| styles.get(&key).cloned())
+            if let Some(Kept::Style(css, vars)) = STYLES.with_borrow_mut(|styles| styles.used(&key))
             {
                 return (css, vars);
             }
@@ -354,14 +353,11 @@ pub fn resolve(
     );
     let found = (Rc::new(css), vars);
     STYLES.with_borrow_mut(|styles| {
-        if styles.len() >= KEPT {
-            styles.clear();
-        }
         if asked.get() && !by_container {
             let by_size = sized(&key);
-            styles.insert(std::mem::replace(&mut key, by_size), Kept::ByContainer);
+            styles.keep(std::mem::replace(&mut key, by_size), Kept::ByContainer);
         }
-        styles.insert(key, Kept::Style(found.0.clone(), found.1.clone()));
+        styles.keep(key, Kept::Style(found.0.clone(), found.1.clone()));
     });
     found
 }
@@ -643,7 +639,7 @@ fn colour_key(colour: Option<gpui_kit::Hsla>) -> [u64; 3] {
 type Frames = Rc<Vec<(f32, Css)>>;
 
 thread_local! {
-    static FRAMES: RefCell<HashMap<[u64; 7], Frames>> = RefCell::new(HashMap::new());
+    static FRAMES: RefCell<Lately<[u64; 7], Frames>> = RefCell::new(Lately::new(KEPT));
 }
 
 /// The frames of the `@keyframes` an `animation` of `node`'s names, each with what it declares, read with the custom
@@ -677,7 +673,7 @@ pub fn keyframes(tree: &Tree, node: u32, name: &str, media: &Media) -> Option<Fr
         hs,
         la,
     ];
-    if let Some(frames) = FRAMES.with_borrow(|frames| frames.get(&key).cloned()) {
+    if let Some(frames) = FRAMES.with_borrow_mut(|frames| frames.used(&key)) {
         return Some(frames);
     }
     let current = own.colour.map(written);
@@ -703,12 +699,7 @@ pub fn keyframes(tree: &Tree, node: u32, name: &str, media: &Media) -> Option<Fr
             })
             .collect(),
     );
-    FRAMES.with_borrow_mut(|kept| {
-        if kept.len() >= KEPT {
-            kept.clear();
-        }
-        kept.insert(key, frames.clone());
-    });
+    FRAMES.with_borrow_mut(|kept| kept.keep(key, frames.clone()));
     Some(frames)
 }
 

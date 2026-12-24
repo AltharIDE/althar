@@ -17,7 +17,7 @@
 //! Call [`init`] once, before the first window opens.
 
 pub mod aria;
-pub mod clock;
+pub use althar_words::clock;
 pub mod code;
 pub mod control;
 pub mod css;

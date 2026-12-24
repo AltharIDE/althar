@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { createServer } from 'node:http'
 import { type AddressInfo } from 'node:net'
 import { networkInterfaces, tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { test } from '@playwright/test'
 
@@ -83,14 +83,14 @@ test('a report with nowhere to go is saved in Downloads, and shown there chosen'
     const dialog = page.getByRole('dialog', { name: 'Report a problem' })
     await dialog.getByRole('textbox', { name: 'What happened?' }).fill('The project opened, then nothing moved')
     await dialog.getByRole('button', { name: /^Send/ }).click()
-    let shown = inFileManager()
-    // All it shows, for a failure to say.
+    // Of this run's own Downloads: what an earlier test had chosen stands in a window of its own still.
+    const own = join(home, 'Downloads')
+    let chosen: ReadonlyArray<string> = []
     await expect
-      .poll(() => (shown = inFileManager()))
-      .toMatchObject({ chosen: [expect.stringMatching(/\.zip$/)] })
+      .poll(() => (chosen = inFileManager().chosen.filter((at) => dirname(at) === own)))
+      .toEqual([expect.stringMatching(/\.zip$/)])
       .finally(() => pictureScreen('test-results/real-outside-report.png'))
-    const [at = ''] = shown.chosen
-    expect(basename(dirname(at))).toBe('Downloads')
+    const [at = ''] = chosen
     expect(readFileSync(at).subarray(0, 2).toString()).toBe('PK')
   } finally {
     await app.close()
