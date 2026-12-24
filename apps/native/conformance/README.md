@@ -380,7 +380,10 @@ A case passes when:
    tree's (`diverged`).
 
 A case that fails is fixed, or listed in `accepted.json` with its reason,
-who accepted it and the component it belongs to. A component's entries are
+who accepted it and the component it belongs to. An entry says what differs
+(`saying`) or where (`area`), so that a fault of ours in the same story still
+fails; one that can say neither gives why as `whole`, and `compare` refuses one
+without. A component's entries are
 frozen when it is marked done, and from then on may only shrink. The report
 lists every case with what failed, and a side-by-side picture: web, native and
 their difference.
@@ -396,7 +399,7 @@ itself, and why it is no story here.
     "case": "primitives-button--busy/*@*",  // a case's key, or a glob over keys
     "component": "Button",
     "rules": ["pixels"],      // the rules whose failure it accepts, of which
-    "saying": ["a spot at *"],  // only the differences that say one of these, globs, where it is there; or, in their place,
+    "saying": ["a spot at *"],  // only the differences that say one of these, globs; or, in their place,
     "threshold": 0.02,        // the share of the judged pixels that may differ, and with
     "area": { "x": 0, "y": 0, "width": 24, "height": 24 },  // an area (frame CSS px), only there
     "reason": "The spinner's arc is drawn by each engine's own path rasteriser",
