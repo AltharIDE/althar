@@ -7,7 +7,7 @@ use althar_kit::foundations::ProjectInk;
 use gpui_kit::{ParentElement as _, Role, TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::offline::harness;
+use crate::harness;
 
 fn tab(id: &str, name: &str, running: bool, yours: u32) -> ProjectTab {
     ProjectTab {
