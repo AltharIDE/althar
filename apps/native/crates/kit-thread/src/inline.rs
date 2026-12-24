@@ -82,12 +82,12 @@ impl IntoEl for FileRef {
         };
         let body = move |root: El| {
             root.child(
-                el(&STYLES, "icon")
+                El::new()
                     .tag("svg")
                     .styling(Icon::new(IconName::File).size(11.)),
             )
             .child({
-                let words = el(&STYLES, "name").tag("span").text(name);
+                let words = El::new().tag("span").text(name);
                 match at {
                     Some(line) => {
                         words.child(el(&STYLES, "line").tag("span").text(format!(":{line}")))

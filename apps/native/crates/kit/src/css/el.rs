@@ -195,8 +195,8 @@ impl El {
         self
     }
 
-    /// `className={styles[name]}` where `name` is made of data: what of `class` the module has, and no class where it
-    /// has none, as the web's `styles.name` is `undefined` there.
+    /// `className={styles[name]}` where `name` is made of data, or is one the web names and no rule of the module does:
+    /// what of `class` the module has, and no class where it has none, as the web's `styles.name` is `undefined` there.
     pub fn maybe_class(mut self, module: &'static Module, class: &'static str) -> El {
         let sheet = module.sheet();
         for name in class.split_ascii_whitespace() {
@@ -2210,19 +2210,24 @@ impl Build {
         let focus = State::Focus as u16 | State::FocusVisible as u16;
         let within = State::FocusWithin as u16;
         // A handle kept from one frame to the next, and whether the focus was in what it was drawn around. Drawn
-        // for the first time it can't say yet, so another frame follows.
+        // for the first time it can't say yet: once it is, it is drawn again where the focus is in it.
         let kept = |key: ElementId, window: &mut Window, cx: &mut App| {
             let handle = window
                 .use_keyed_state(key, cx, |window, cx| {
-                    window.request_animation_frame();
-                    cx.focus_handle()
+                    let handle = cx.focus_handle();
+                    let (around, this) = (handle.clone(), cx.entity().downgrade());
+                    window.on_next_frame(move |window, cx| {
+                        if crate::primitives::overlay::focus_within(&around, window, cx) {
+                            let _ = this.update(cx, |_, cx| cx.notify());
+                        }
+                    });
+                    handle
                 })
                 .read(cx)
                 .clone();
             let holds = crate::primitives::overlay::focus_within(&handle, window, cx);
             (handle, holds)
         };
-        let keyboard = crate::control::focus_shows(window);
         let tree =
             Rc::get_mut(&mut self.tree).expect("a part's tree changes only before it is drawn");
         for part in &mut self.parts {
@@ -2278,7 +2283,11 @@ impl Build {
                 for (state, on) in [
                     (State::FocusWithin, holds),
                     (State::Focus, holds),
-                    (State::FocusVisible, holds && (text || keyboard)),
+                    (
+                        State::FocusVisible,
+                        // Asked only of what has the focus: a part is drawn anew as the answer changes.
+                        holds && (text || crate::control::focus_shows(window)),
+                    ),
                 ] {
                     if asked & followed & state as u16 != 0 {
                         states = states.with(state, on);
@@ -2320,7 +2329,10 @@ impl Build {
                 let states = (node.states)
                     .with(State::FocusWithin, holds)
                     .with(State::Focus, holds)
-                    .with(State::FocusVisible, holds && keyboard);
+                    .with(
+                        State::FocusVisible,
+                        holds && crate::control::focus_shows(window),
+                    );
                 changed |= states != node.states;
                 node.states = states;
             }

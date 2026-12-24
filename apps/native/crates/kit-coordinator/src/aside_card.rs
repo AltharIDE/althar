@@ -184,7 +184,7 @@ impl RenderOnce for AsideCard {
         });
         el(&STYLES, "card")
             .tag("article")
-            .class(&STYLES, state.class())
+            .maybe_class(&STYLES, state.class())
             .attr("data-rhythm", Rhythm::Card.name())
             .on(div()
                 .id(id.clone())

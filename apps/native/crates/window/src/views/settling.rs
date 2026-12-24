@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use gpui_kit::{App, Context, Task, Window};
 
-/// How long the hand rests before the frame: past the click after a press, and the next letter of a word.
-const RESTS: Duration = Duration::from_millis(400);
+/// How long the hand rests before the frame: past the click after a press, the next letter, and a pause between two words,
+/// since a letter typed as it is drawn waits for the whole of it.
+const RESTS: Duration = Duration::from_secs(3);
 
 /// Draws the window whole once nothing has been pressed in it for [`RESTS`], unless what it gives is dropped: by the next
 /// press, which waits anew.

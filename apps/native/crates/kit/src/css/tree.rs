@@ -78,13 +78,20 @@ pub struct Worn {
 }
 
 impl Node {
-    /// Hashes what it is to a selector.
-    fn seen(&self, hasher: &mut impl Hasher) {
+    /// Hashes what it is to a selector: to one after it, with what a component drew in its place.
+    fn seen(&self, drawn: bool, hasher: &mut impl Hasher) {
         self.tag.hash(hasher);
         self.classes.hash(hasher);
         self.attrs.hash(hasher);
-        self.inline.hash(hasher);
-        self.worn.get().hash(hasher);
+        // How it is moved or fades is its own box's: nothing under it or beside it reads it, and it may change each frame.
+        for (name, value) in &self.inline {
+            if !matches!(&**name, "transform" | "opacity") {
+                (name, value).hash(hasher);
+            }
+        }
+        if drawn {
+            self.worn.get().hash(hasher);
+        }
         (
             self.states,
             self.settled,
@@ -318,7 +325,8 @@ impl Tree {
     }
 
     /// Hashes what a selector, or a style inherited, can read from `node`'s place: it and each element above it as it is,
-    /// with those beside each.
+    /// with those beside each. What a component drew in a place is told of those before alone: those after are yet to be
+    /// drawn the first time, and are no other to what stands here once they are.
     pub(super) fn stands(&self, node: u32, hasher: &mut impl Hasher) {
         let nearest = self.node(node).parent.map(|parent| self.node(parent));
         if let Some(parent) = nearest {
@@ -327,22 +335,22 @@ impl Tree {
             (parent.vars.hash(), parent.items).hash(hasher);
         }
         for at in std::iter::successors(Some(node), |at| self.node(*at).parent) {
-            self.node(at).seen(hasher);
-            let beside = |way: fn(&Node) -> Option<u32>, hasher: &mut dyn Hasher| {
+            self.node(at).seen(false, hasher);
+            let beside = |way: fn(&Node) -> Option<u32>, drawn, hasher: &mut dyn Hasher| {
                 let mut count = 0u32;
                 for at in std::iter::successors(way(self.node(at)), |at| way(self.node(*at))) {
                     // How many are beside it, and what the nearest are: no rule of the kit's asks more of one further off.
                     if count < 2 {
                         let mut own = DefaultHasher::new();
-                        self.node(at).seen(&mut own);
+                        self.node(at).seen(drawn, &mut own);
                         hasher.write_u64(own.finish());
                     }
                     count += 1;
                 }
                 hasher.write_u32(count);
             };
-            beside(|node| node.prev, hasher);
-            beside(|node| node.next, hasher);
+            beside(|node| node.prev, true, hasher);
+            beside(|node| node.next, false, hasher);
         }
     }
 

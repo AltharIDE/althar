@@ -2,6 +2,8 @@
 //! and its items: MenuItem, MenuRadioGroup with MenuRadioItem, MenuCheckboxItem, MenuGroup, MenuSeparator,
 //! MenuSegments, MenuSwitchItem.
 
+use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
+
 use althar_kit::{
     foundations::{Icon, IconName},
     primitives::{
@@ -96,8 +98,10 @@ fn group(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-fn separator(_: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    MenuSeparator::new().into_any_element()
+/// Each of a story's is made here, so it is told apart by the element it stands for.
+fn separator(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    let nth = BuildHasherDefault::<DefaultHasher>::default().hash_one(props.id());
+    MenuSeparator::new().nth(nth as usize).into_any_element()
 }
 
 fn segments(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {

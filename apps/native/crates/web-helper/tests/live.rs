@@ -5670,6 +5670,98 @@ fn a_canvas_whose_load_failed_isnt_seen_until_it_loads() {
     web.close(page);
 }
 
+/// A page of the web beside a conversation reads from this computer, as in Electron, which never asks: Chromium does, and
+/// would refuse it without a word. In a test of its own process, whose environment says which address is the web's.
+#[cfg(feature = "test-hooks")]
+#[test]
+fn a_page_of_the_web_beside_the_conversation_reads_from_this_computer() {
+    const SPACES: &str = "ALTHAR_WEB_ADDRESS_SPACES";
+    let Ok(spaces) = std::env::var(SPACES) else {
+        let (free, port) = listener();
+        drop(free);
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_page_of_the_web_beside_the_conversation_reads_from_this_computer",
+                "--nocapture",
+            ])
+            .env(SPACES, format!("127.0.0.1:{port}=public"))
+            .status()
+            .unwrap();
+        assert!(ran.success(), "with a page of the web: {ran}");
+        return;
+    };
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("near", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let answers = |server: std::net::TcpListener, body: &'static str| {
+        answering(server, move |mut connection| {
+            use std::io::{Read as _, Write as _};
+            let _ = connection.read(&mut [0u8; 4096]);
+            let _ = write!(
+                connection,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        });
+    };
+    let of_the_web = spaces.trim_end_matches("=public").to_string();
+    answers(
+        std::net::TcpListener::bind(&of_the_web).unwrap(),
+        "<html><head><title>Of the web</title></head><body>Here</body></html>",
+    );
+    let (here, port) = listener();
+    answers(here, "from this computer");
+    // What a page of each purpose reads from it: one shot offscreen is granted nothing, which says the page is taken for
+    // one of the web.
+    let reads = |purpose: Purpose, profile: Option<String>| {
+        let (tell, events) = mpsc::channel();
+        let page = web
+            .open(
+                Opening {
+                    url: format!("http://{of_the_web}/"),
+                    width: 400,
+                    height: 300,
+                    scale: 1.0,
+                    purpose,
+                    profile,
+                    listening: vec![],
+                    allowed: vec![format!("http://{of_the_web}/")],
+                },
+                move |event| {
+                    let _ = tell.send(event);
+                },
+            )
+            .unwrap();
+        wait_for(
+            &events,
+            "the page of the web",
+            |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+        );
+        let script =
+            format!("fetch('http://127.0.0.1:{port}/').then(it => it.text(), () => 'refused')");
+        let read = web
+            .devtools(page)
+            .unwrap()
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true, "awaitPromise": true }),
+                WAIT,
+            )
+            .unwrap();
+        web.close(page);
+        read["result"]["value"].clone()
+    };
+    assert_eq!(reads(Purpose::Shot, None), "refused");
+    assert_eq!(
+        reads(Purpose::Beside, Some("task-near".into())),
+        "from this computer"
+    );
+    web.stop();
+}
+
 /// The specs read what a page shows over Chromium's own debugging, on the port they give the app: in a test of its own
 /// process, which alone has the port in its environment.
 #[cfg(feature = "test-hooks")]
