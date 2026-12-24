@@ -168,6 +168,7 @@ struct Recorder {
 /// window stays open while any of it changes between two samples.
 fn said(published: &Published) -> u64 {
     let mut hasher = DefaultHasher::new();
+    crate::frame::forces().hash(&mut hasher);
     for one in &published.dom {
         (&one.tag, &one.classes, &one.attrs, &one.text).hash(&mut hasher);
     }
@@ -460,6 +461,19 @@ impl Recorder {
             left -= until;
             self.sample(tree)?;
         }
+    }
+
+    /// [`Self::advance`] to a frame, which the web's clock draws before a timer due at the same time rings.
+    fn advance_to_frame(&mut self, by: Duration, tree: &mut Tree) -> Result<()> {
+        // A sample due by then sees to it itself.
+        if self.until_sample() <= by {
+            return self.advance(by, tree);
+        }
+        let short = Duration::from_nanos(1).min(by);
+        self.advance(by - short, tree)?;
+        self.now += short;
+        self.behind += short;
+        Ok(())
     }
 
     /// The window's clock moved on. What a timer changes on the way shows from the first frame drawn after.
@@ -801,7 +815,7 @@ pub fn capture(
         } else {
             // A sample due as the frame is, takes that frame: it isn't drawn twice.
             let sampled = recorder.samples.len();
-            recorder.advance(frame, &mut tree)?;
+            recorder.advance_to_frame(frame, &mut tree)?;
             if recorder.samples.len() == sampled {
                 tree.apply(&Op::Frame)?;
                 recorder.watch(tree.published());
@@ -970,7 +984,44 @@ fn file(
             }
             // In something still scaled as it went (a card that shrinks away), it is read there, its own move alone undone.
             // What left its list is scaled by the list, itself.
-            if let (Some(moves), Some(last)) = (rest.moves, drawn.last())
+            // One that only loops, as a dot that pulses, has the scale of its loop as its own.
+            let pulses = (rest.looped)
+                .filter(|looped| !looped.pseudo)
+                .and_then(|looped| looped.scale);
+            let moves = match (rest.moves, pulses) {
+                (moves, Some(scale)) if moves.is_none_or(|moves| moves.scale == 1.) => {
+                    Some(Moves {
+                        scale,
+                        ..moves.unwrap_or_default()
+                    })
+                }
+                (moves, _) => moves,
+            };
+            // One whose own scale isn't said: what it is in is, by how that was scaled as it was last drawn.
+            let shrunk = (recorder.samples.iter().rev())
+                .find(|(_, read)| read.contains_key(key))
+                .and_then(|(_, read)| {
+                    std::iter::successors(recorder.parents.get(key), |one| {
+                        recorder.parents.get(*one)
+                    })
+                    .take(64)
+                    .filter_map(|above| read.get(above))
+                    .filter(|above| above.laid.size.width > px(0.))
+                    .map(|above| above.bounds.size.width / above.laid.size.width)
+                    .find(|scale| (*scale - 1.).abs() > 0.0005 && *scale > 0.)
+                });
+            let own = moves.filter(|moves| moves.shift != [0.; 4] || moves.scale != 1.);
+            let moves = match (own, shrunk, drawn.last()) {
+                (None, Some(shrunk), Some(last)) if rest.looped.is_some_and(|one| !one.pseudo) => {
+                    let whole = f32::from(last.laid.size.width) * shrunk;
+                    Some(Moves {
+                        scale: f32::from(last.bounds.size.width) / whole.max(f32::EPSILON),
+                        ..Moves::default()
+                    })
+                }
+                _ => moves,
+            };
+            if let (Some(moves), Some(last)) = (moves, drawn.last())
                 && !recorder.leaving.contains(key)
             {
                 let side = f32::from(last.laid.size.width) * moves.scale;
@@ -1072,6 +1123,11 @@ fn file(
                         match looped.scale {
                             Some(own) if !stays && looped.pseudo => {
                                 own * looped.starts.unwrap_or(1.)
+                            }
+                            // Where the clock stopped for good, against the size its round had got to there.
+                            Some(own) if recorder.held && !looped.pseudo => {
+                                let stopped = rest.looped.and_then(|looped| looped.scale);
+                                own / stopped.filter(|scale| *scale > 0.).unwrap_or(1.)
                             }
                             Some(own) => own,
                             None if looped.pseudo || turning.contains(key) => 1.,

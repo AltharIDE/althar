@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
-    control::press_began_on,
+    control::{press_began_on, press_ended_on},
     css::{El, Module, State, el},
     forced::{self, Kind},
     motion::list_motion::{HeldPress, Lists},
@@ -49,6 +49,8 @@ pub enum Shape {
 thread_local! {
     /// Whether a button of a card's own took the press now going up through it.
     static OWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the last press on a card began on the card, and not on a button of its own.
+    static BEGAN: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 /// Said by a button of a card's own (a strip's next step, a corner's Done) as it takes a press, so the card doesn't
@@ -85,21 +87,25 @@ pub(crate) fn moving_card(
         .when_some(on_open, |host, open| {
             let opens = open.clone();
             let down = held.clone();
+            let own = title.clone();
+            let its = move |on: Option<ElementId>| on.is_none_or(|on| on == title);
             host.on_click(move |_, window, cx| {
                 if let Some(lists) = &held {
                     lists.heard(cx);
                 }
-                if !OWN.with(|own| own.replace(false)) {
+                let whole = BEGAN.get() && press_ended_on().is_none_or(|on| on == own);
+                if !OWN.with(|own| own.replace(false)) && whole {
                     open(window, cx)
                 }
             })
-            .when_some(down, |host, lists| {
-                // A press on it, not on a button of its own, opens it though it sets off for another lane while held.
-                host.on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                    if press_began_on().is_none_or(|began| began == title) {
-                        lists.press(event.position, opens.clone(), cx);
-                    }
-                })
+            // A press on it, not on a button of its own, opens it though it sets off for another lane while held.
+            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                BEGAN.set(its(press_began_on()));
+                if BEGAN.get()
+                    && let Some(lists) = &down
+                {
+                    lists.press(event.position, opens.clone(), cx);
+                }
             })
         });
     el(
@@ -278,6 +284,18 @@ mod tests {
         let none = Modifiers::none();
         cx.simulate_click(on, none);
         assert_eq!(opened.get(), 1, "one that stays, once");
+
+        // From it to a button of its own, or back, it is a press of neither.
+        let stop = cx.update(|window, _| {
+            let nodes = althar_kit::observe::nodes(window);
+            let stop = nodes.iter().find(|one| one.node.label() == Some("Stop"));
+            stop.expect("its button").bounds.center()
+        });
+        for (from, to) in [(on, stop), (stop, on)] {
+            cx.simulate_mouse_down(from, MouseButton::Left, none);
+            cx.simulate_mouse_up(to, MouseButton::Left, none);
+            assert_eq!(opened.get(), 1, "from {from:?} to {to:?}");
+        }
 
         cx.simulate_mouse_down(on, MouseButton::Left, none);
         lane.set(1);

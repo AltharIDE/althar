@@ -53,7 +53,7 @@ EOF
   dbus-update-activation-environment WAYLAND_DISPLAY
   mako &
   # Its pointer and its keyboard, there throughout as a computer's are.
-  "$python" "$(dirname "$0")/../e2e/fixtures/waylandHand.py" &
+  "$python" "$(dirname "$0")/../e2e/driver/seat.py" serve >/dev/null &
 else
   dbus-update-activation-environment DISPLAY XAUTHORITY
   openbox &

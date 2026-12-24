@@ -172,6 +172,7 @@ pub fn set_up(profile: &Path, cx: &mut App) {
     cx.set_global(Pages {
         web: core.web.clone(),
     });
+    althar_web_view::share_clipboard(&core.web, cx);
     // Pages and canvases are light or dark as Althar is.
     core.web.set_dark(is_dark(cx));
     cx.observe_global::<Theme>(|cx| {

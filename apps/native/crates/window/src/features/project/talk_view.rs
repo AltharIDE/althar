@@ -29,7 +29,7 @@ use althar_kit_thread::task_face::{TaskFace, clear};
 use althar_kit_thread::thread::ThreadMeasure;
 use althar_kit_thread::thread_skeleton::ThreadSkeleton;
 use althar_kit_thread::virtual_blocks::{
-    Block as KitBlock, Blocks, DrawnOf, Ending, VirtualBlocks,
+    Block as KitBlock, Blocks, DrawnOf, Ending, SaysItself, VirtualBlocks,
 };
 use althar_kit_thread::you::You;
 use althar_store::screens::Thread;
@@ -180,8 +180,8 @@ impl Made {
 /// What a row of the conversation is drawn from.
 struct Row {
     of: Rc<RowsOf<CoordinatorSnapshot, Vec<ThreadItem>>>,
-    made: Rc<Made>,
-    at: usize,
+    /// Its own block, and no other of the conversation's: a row keeps what it was measured from for as long as it is open.
+    block: Rc<Block>,
     /// Whether it is the last turn or wait, and what the failed last one holds.
     last: bool,
     held: bool,
@@ -189,14 +189,13 @@ struct Row {
 
 impl PartialEq for Row {
     fn eq(&self, other: &Row) -> bool {
-        self.of == other.of
-            && match (
-                self.made.blocks.get(self.at),
-                other.made.blocks.get(other.at),
-            ) {
-                (Some(one), Some(other)) => Rc::ptr_eq(one, other) || one == other,
-                (one, other) => one.is_none() && other.is_none(),
-            }
+        self.of == other.of && self.says_the_same(other)
+    }
+}
+
+impl SaysItself for Row {
+    fn says_the_same(&self, other: &Row) -> bool {
+        (Rc::ptr_eq(&self.block, &other.block) || self.block == other.block)
             && (self.last, self.held) == (other.last, other.held)
     }
 }
@@ -1559,10 +1558,9 @@ impl Render for TalkScreen {
                 )
             };
             ((1..=count).contains(&at) && !moves(at - 1)).then(|| {
-                DrawnOf::new(Row {
+                DrawnOf::around(Row {
                     of: rows.clone(),
-                    made: rows_made.clone(),
-                    at: at - 1,
+                    block: rows_made.blocks[at - 1].clone(),
                     last: Some(at - 1) == last,
                     held: rows_held.contains(&(at - 1)),
                 })

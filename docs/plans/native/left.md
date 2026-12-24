@@ -5,15 +5,6 @@ host member, kit prop and view model of Electron's. A line is one thing a person
 Whoever closes one takes its line out, with the comment in the code that said it. "To check" is one read in the code but
 not yet seen to happen. Automations are left out, as they are being moved to main's newer ones.
 
-## The conversation
-
-- Shift with a click extends nothing after a plain click, nor do the arrows with Shift. [talk]
-- Copying a selection made across messages never drawn leaves those out (to check). [talk]
-
-## The composer
-
-- A chat on no project offers commands that need a board: Scratch, Board, Make it a change, Run (to check). [talk]
-
 ## Home, the board, the edge and the finder
 
 - The words of the idea over Home's composer fade as they change; Electron's blur too, which GPUI has none of for a part. [window-home]
@@ -37,6 +28,5 @@ Found on 24 December by reading Electron's main process, its preload and the run
 - On Linux, sign-ins kept by an Althar started with `--password-store=kwallet` aren't found. [platforms]
 - On a Mac, an account that isn't an administrator's gets no updates, where Electron's asked for a password. [platforms]
 - On a Mac, Edit has no Speech or Substitutions. [platforms]
-- A picture over 64 MB doesn't open in the viewer (to check). [window-task]
 - A public page beside a conversation that reads from this computer is refused without a word (to check in both). [platforms]
 - A link with a name in it (`https://me@host`) isn't opened, on purpose; Electron opened it. [the person's to decide]

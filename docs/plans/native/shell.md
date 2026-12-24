@@ -86,8 +86,8 @@ release on the person's own folders, updated into the native package by its own 
   whole only to an Electron release that has every migration the native one has, which a native release is refused without
   ([Before the first release](../native.md#before-the-first-release)).
 
-**If the native app doesn't start.** Nothing could bring the Electron one back once it is replaced: electron-updater deletes the
-AppImage before it puts the new one there, Windows' installer removes the old program files, and Squirrel keeps the old bundle only
+**If the native app doesn't start.** Nothing could bring the Electron one back once it is replaced: on Linux the old
+AppImage is gone once the new one has its place (in one step, `updates/appImage.ts`, where electron-updater removed it first), Windows' installer removes the old program files, and Squirrel keeps the old bundle only
 until the new one is in its place. So it is tried first, by what the last Electron version updates with
 (`apps/desktop/src/main/updates/trial.ts`, trial.test.ts):
 
@@ -103,6 +103,11 @@ until the new one is in its place. So it is tried first, by what the last Electr
   nothing is reported.
 - **The box where no window can be drawn** names the last Electron version and the address it is downloaded from.
 
+From the native app on, an update can't leave a computer with no Althar: a new AppImage takes the old one's place in one step,
+brought beside it first where it comes from another disk, and a Mac's two bundles change names at once (`updates/install.rs`).
+Tried on Linux with the package itself: its disk full, its folder read-only, the network lost and Althar quit as it came down, and
+Althar ended as it was put in place, each opened again after. Windows' installer still removes the old files first.
+
 Native putting Electron back by itself was weighed and left out.
 
 **What the last Electron version must carry**, whichever one that is. All of it is in `apps/desktop` and the release workflow, and
@@ -113,6 +118,7 @@ needs nothing of the native app, so it can go to main as one pull request; until
 | Leaves alone what this computer is too old for | `src/main/updates/runsHere.ts`, its line in `updater.ts`; `tests/main/updates/runsHere.test.ts` | 82f504a0f |
 | Reads `althar*.yml`, and its release carries it beside `latest*.yml` | `src/main/updates/channel.ts`, its line in `updater.ts`; `scripts/feeds.ts`; in `release.yml`, the draft's step that names both and Node set up for every release; `tests/scripts/releaseFeeds.test.ts`; `README.md`, `docs/decisions/packaging.md` | d05928092 |
 | Tries a version before it is put in place | `src/main/updates/trial.ts`, `updater.ts`, `left` in `updates.ts`, what `main.ts` gives `updates.start`; `cantOpen` in `src/main/diagnostics/crashReports.ts`; `tests/main/updates/trial.test.ts` | 103f9abd6, 948195f54 |
+| Quits as its session ends, though its runtime went first: not needed for the move, a fault of its own | `src/main/quit/quit.ts`; `tests/main/quit/quit.test.ts` | 706afd33a, which applies to main by itself |
 | Every migration of the native app's store | `packages/persistence-sqlite/src/migrations`; main has them | none |
 
 **The move, tried whole**: `ALTHAR_PACKAGED_MOVE=1 bunx playwright test e2e/updatesToNative.spec.ts --trace off` in `apps/desktop`,
