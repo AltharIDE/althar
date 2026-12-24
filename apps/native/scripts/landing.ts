@@ -23,7 +23,13 @@ const NATIVE = 'land/native'
 const MOST_FILES = 3_000
 
 /** The native app itself, what only it runs, and the release, which reads from its folder which app goes out. */
-const OWN = [/^apps\/native\//, /^\.github\/workflows\/(?:native[^/]*|release)\.yml$/, /^\.github\/actions\/native\//]
+const OWN = [
+  /^apps\/native\//,
+  /^\.github\/workflows\/(?:native[^/]*|release)\.yml$/,
+  /^\.github\/actions\/native\//,
+  // What only its workflows run.
+  /^\.github\/scripts\/(?:(?:test_)?ran\.py|larger-display\.swift)$/,
+]
 /** A module that opens the native app's own by an import. */
 const OPENS = /(?:from|import\()\s*'(?:\.\.\/)+native\/[^']+'/
 
