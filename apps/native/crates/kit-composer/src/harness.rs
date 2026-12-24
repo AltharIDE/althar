@@ -3,7 +3,9 @@
 #![allow(dead_code)]
 
 use althar_kit::observe::{self, Dom, Node};
-use gpui_kit::{AnyElement, App, Modifiers, Pixels, Point, Role, TestAppContext, VisualTestContext, Window};
+use gpui_kit::{
+    AnyElement, App, Modifiers, Pixels, Point, Role, TestAppContext, VisualTestContext, Window,
+};
 
 pub(crate) use althar_kit::harness::*;
 

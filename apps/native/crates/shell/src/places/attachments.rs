@@ -6,10 +6,7 @@
 use std::fs;
 use std::path::Path;
 
-/// Bytes in one file or folder sent with a message (the contract's `MESSAGE_FILES.bytes`).
-const BYTES: u64 = 50 * 1024 * 1024;
-/// Files in one folder (`MESSAGE_FILES.entries`).
-const ENTRIES: u64 = 2000;
+use althar_client::limits::{FILE_BYTES, FOLDER_ENTRIES};
 
 /// What a file or folder on disk is, as a message may carry it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +29,7 @@ pub enum Refused {
 pub fn measure(path: &Path) -> Result<Measured, Refused> {
     let top = fs::metadata(path).map_err(|_| Refused::Unreadable)?;
     if top.is_file() {
-        return if top.len() > BYTES {
+        return if top.len() > FILE_BYTES {
             Err(Refused::TooLarge)
         } else {
             Ok(Measured {
@@ -58,10 +55,10 @@ pub fn measure(path: &Path) -> Result<Measured, Refused> {
             } else if found.is_file() {
                 entries += 1;
                 bytes += found.len();
-                if entries > ENTRIES {
+                if entries > FOLDER_ENTRIES {
                     return Err(Refused::TooManyFiles);
                 }
-                if bytes > BYTES {
+                if bytes > FILE_BYTES {
                     return Err(Refused::TooLarge);
                 }
             }
@@ -123,12 +120,12 @@ mod tests {
         let place = tempfile::tempdir().expect("a folder");
         let large = place.path().join("large.bin");
         fs::File::create(&large)
-            .and_then(|file| file.set_len(BYTES + 1))
+            .and_then(|file| file.set_len(FILE_BYTES + 1))
             .expect("made");
         assert_eq!(measure(&large), Err(Refused::TooLarge));
         assert_eq!(measure(place.path()), Err(Refused::TooLarge));
         fs::remove_file(&large).expect("gone");
-        for at in 0..=ENTRIES {
+        for at in 0..=FOLDER_ENTRIES {
             fs::write(place.path().join(at.to_string()), "").expect("written");
         }
         assert_eq!(measure(place.path()), Err(Refused::TooManyFiles));
