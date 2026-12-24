@@ -732,7 +732,7 @@ mod tests {
     use althar_tokens as tokens;
 
     use super::*;
-    use crate::offline::harness;
+    use crate::harness;
 
     fn project(id: &str, name: &str, yours: u32, running: u32) -> ProjectSummary {
         ProjectSummary {
