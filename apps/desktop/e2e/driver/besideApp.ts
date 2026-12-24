@@ -127,6 +127,11 @@ elif ask['does'] == 'mark':
     x, y, w, h = at[0]
     press(x + w / 2, y + h / 2)
     print('null')
+elif ask['does'] == 'film':
+    for number in range(ask['pictures']):
+        subprocess.run(['screencapture', '-x', f"{ask['to']}-{number:02}.png"], check=True)
+        time.sleep(0.05)
+    print('null')
 elif ask['does'] == 'press':
     press(*ask['at'])
     print('null')
@@ -238,6 +243,13 @@ switch ($ask.does) {
     Press-Part $mark
     'null'
   }
+  'film' {
+    for ($number = 0; $number -lt $ask.pictures; $number++) {
+      Picture ('{0}-{1:00}.png' -f $ask.to, $number)
+      Start-Sleep -Milliseconds 50
+    }
+    'null'
+  }
   'press' { Press $ask.at[0] $ask.at[1]; 'null' }
   'front' {
     $process = [uint32]0
@@ -279,6 +291,9 @@ export const pressNotice = (title: string, picture: string): Promise<void> =>
 
 /** Presses Althar's mark, in the menu bar or the tray. */
 export const pressMark = (app: App, picture: string): Promise<void> => ask({ does: 'mark', pid: pidOf(app), picture })
+
+/** Pictures of the whole screen, one after another, as `to`-00.png and on: what a person sees while something passes. */
+export const film = (to: string, pictures: number): Promise<void> => ask({ does: 'film', to, pictures })
 
 /** Presses a place on the screen, in whatever is there. */
 export const pressOnScreen = (at: readonly [x: number, y: number]): Promise<void> => ask({ does: 'press', at })
