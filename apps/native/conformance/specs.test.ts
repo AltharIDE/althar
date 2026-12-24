@@ -15,6 +15,7 @@ const ELSEWHERE: Readonly<Record<string, string>> = {
   realTimings: 'by hand, with a real agent',
   realTools: 'by hand, with a real agent',
   updatesToNative: 'native-package.yml, with both apps packaged',
+  wayland: 'by hand, on a Wayland session of its own',
   workerLab: 'by hand, with a Linux machine over SSH',
 }
 
