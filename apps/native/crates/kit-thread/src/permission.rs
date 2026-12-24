@@ -23,6 +23,7 @@ use std::{
 use althar_kit::{
     control::{Pointer, focus_handle},
     css::{El, Module, el},
+    dom::Rhythm,
     forced::{self, Kind},
     foundations::{
         Brand, BrandMark, Icon, IconName,
@@ -44,6 +45,8 @@ use gpui_kit::{
     accesskit, div, prelude::FluentBuilder as _,
 };
 use serde::{Deserialize, Serialize};
+
+use crate::part::IntoEl;
 
 static STYLES: Module = Module::new("thread/Permission/Permission.module.css");
 /// `primitives/Ask`'s module, which an answered line's note is drawn on where it holds more than words.
@@ -1482,6 +1485,7 @@ pub struct Allowed {
     id: ElementId,
     props: AllowedProps,
     text: PermissionText,
+    says: Option<(SharedString, SharedString)>,
 }
 
 impl Allowed {
@@ -1490,19 +1494,44 @@ impl Allowed {
             id: id.into(),
             props,
             text: words().kit.thread.permission,
+            says: None,
         }
+    }
+
+    /// How many were allowed, and by whom, in its host's own words.
+    pub fn says(mut self, count: impl Into<SharedString>, who: impl Into<SharedString>) -> Allowed {
+        self.says = Some((count.into(), who.into()));
+        self
+    }
+
+    /// What its line says: how many were allowed, and by whom.
+    fn line(&self) -> (SharedString, SharedString) {
+        self.says.clone().unwrap_or_else(|| {
+            let items = &self.props.items;
+            let total = items.len();
+            let rules = items.iter().filter(|it| it.by == AllowedBy::Rule).count();
+            let who =
+                self.text
+                    .allowed_who(rules as f64, (total - rules) as f64, &self.props.project);
+            (self.text.allowed_count(total as f64).into(), who.into())
+        })
+    }
+}
+
+impl IntoEl for Allowed {
+    fn into_el(self, window: &mut Window, cx: &mut App) -> El {
+        El::new()
+            .attr("data-rhythm", Rhythm::Allowed.name())
+            .element(self.render(window, cx))
     }
 }
 
 impl RenderOnce for Allowed {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let Allowed { id, props, text: t } = self;
-        let rules = props
-            .items
-            .iter()
-            .filter(|it| it.by == AllowedBy::Rule)
-            .count();
-        let total = props.items.len();
+        let (count, who) = self.line();
+        let Allowed {
+            id, props, text: t, ..
+        } = self;
         let press = named(&id, "row");
         let row = el(&STYLES, "allowedRow")
             .tag("button")
@@ -1511,22 +1540,11 @@ impl RenderOnce for Allowed {
                     .tag("svg")
                     .styling(Icon::new(IconName::Lock).size(11.)),
             )
-            .child(
-                el(&STYLES, "said")
-                    .tag("span")
-                    .text(t.allowed_count(total as f64)),
-            )
-            .child(el(&STYLES, "saidNote").tag("span").text(format!(
-                "· {}",
-                t.allowed_who(rules as f64, (total - rules) as f64, &props.project)
-            )))
+            .child(el(&STYLES, "said").tag("span").text(count.clone()))
+            .child(el(&STYLES, "saidNote").tag("span").text(format!("· {who}")))
             .child(el(&STYLES, "rule").tag("span").attr("aria-hidden", "true"))
             .element(Caret::new());
-        let name = format!(
-            "{} · {}",
-            t.allowed_count(total as f64),
-            t.allowed_who(rules as f64, (total - rules) as f64, &props.project)
-        );
+        let name = format!("{count} · {who}");
         let trigger = OpenWith(Box::new(move |opening| {
             let mut host = div()
                 .id(press.clone())
@@ -1645,6 +1663,29 @@ mod tests {
         assert_eq!(phase_at(true, Duration::ZERO), Some(Phase::OutNo));
         assert_eq!(phase_at(true, OUT), None);
         assert!(refuses(Decision::DenyAlways) && !refuses(Decision::AllowAlways));
+    }
+
+    #[test]
+    fn what_was_allowed_is_said_in_its_hosts_words_where_it_gives_them() {
+        let allowed = || {
+            let props = serde_json::from_str(
+                r#"{ "project": "Kestrel", "items": [{ "id": "a", "cmd": "ls", "by": "rule" }] }"#,
+            )
+            .unwrap();
+            Allowed::new("allowed", props)
+        };
+        let t = words().kit.thread.permission;
+        assert_eq!(
+            allowed().line(),
+            (
+                t.allowed_count(1.).into(),
+                t.allowed_who(1., 0., "Kestrel").into()
+            )
+        );
+        assert_eq!(
+            allowed().says("Allowed 1 request", "by us").line(),
+            ("Allowed 1 request".into(), "by us".into())
+        );
     }
 
     #[test]

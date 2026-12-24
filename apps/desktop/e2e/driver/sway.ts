@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 
 /*
- * The native app's window on Wayland, as a headless sway holds it (scripts/wayland.ts), in place of what xdotool and ImageMagick do
+ * The native app's window on Wayland, as a headless sway holds it (scripts/onWayland.sh), in place of what xdotool and ImageMagick do
  * on X: found by its process, shot by grim, its keys and its pointer the seat's (seat.py). A Wayland client can ask none of
  * this of its compositor for itself, so only sway has it said.
  */

@@ -11,17 +11,21 @@
 use std::rc::Rc;
 
 use althar_client::elsewhere::model::{Reach, RemoteWorkspace, WorkspaceSetup, WorkspacesOverview};
+use althar_kit::aria::{Aria, AriaExt as _};
 use althar_kit::css::{El, Module, el};
+use althar_kit::forced::{self, Kind};
 use althar_kit::foundations::{Icon, IconName, chord, keys};
+use althar_kit::observe::Observe as _;
 use althar_kit::primitives::{
-    Align, Button, ButtonSize, Menu, MenuGroup, MenuItem, MenuSeparator, Spinner, SpinnerSize,
+    Align, Button, ButtonSize, Menu, MenuGroup, MenuItem, MenuSeparator, Opener, Opening,
+    Pressable, Presses, Spinner, SpinnerSize,
 };
 use althar_kit_chrome::chrome_button::ChromeButton;
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, InteractiveElement as _, IntoElement, ParentElement, Role,
-    StatefulInteractiveElement as _, Window, div,
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Window, div,
 };
 
 use super::manage::{opened_ago, where_of};
@@ -86,6 +90,100 @@ fn glyph_of(workspace: &RemoteWorkspace) -> IconName {
     }
 }
 
+/// Where a workspace is, under its name: an address in its own type, a distro's place in words.
+fn address(workspace: &RemoteWorkspace) -> El {
+    let words = matches!(workspace.reach, Reach::Wsl { .. });
+    el(&STYLES, "target")
+        .tag("span")
+        .when(words, |at| at.attr("data-words", "true"))
+        .text(where_of(workspace))
+}
+
+/// The chip at the bar's start: the window's workspace, and its connection where it dropped. It opens the menu.
+#[derive(IntoElement)]
+struct Chip {
+    /// Its name for a screen reader, with how its connection stands.
+    label: SharedString,
+    name: SharedString,
+    /// Where the workspace is, as its title.
+    at: Option<SharedString>,
+    glyph: IconName,
+    down: bool,
+    connecting: bool,
+    /// Something waits on the person in another workspace.
+    elsewhere: bool,
+    opening: Option<Opening>,
+}
+
+impl Presses for Chip {}
+
+impl Opener for Chip {
+    fn opening(mut self, opening: Opening) -> (AnyElement, bool) {
+        self.opening = Some(opening);
+        (self.into_any_element(), true)
+    }
+}
+
+impl RenderOnce for Chip {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let text = &words().app.connections.workspace_menu;
+        let id = "workspaces-chip";
+        let (focus, popup, expanded) = match self.opening {
+            Some(opening) => (Some(opening.focus), opening.popup, opening.expanded),
+            None => (None, None, None),
+        };
+        let (root, pointer) = Pressable {
+            focus,
+            expanded,
+            description: self.elsewhere.then(|| text.elsewhere.into()),
+            ..Pressable::new(id.into(), self.label, forced::take(Kind::new("button")))
+        }
+        .build(window, cx);
+        el(&STYLES, "chip leading")
+            .tag("button")
+            .id(id)
+            .pointer(pointer)
+            .attr("aria-expanded", (expanded == Some(true)).to_string())
+            .when_some(self.at, |chip, at| chip.attr("title", at))
+            .on(root)
+            .finish(move |host| {
+                let opens = Aria {
+                    has_popup: popup,
+                    ..Aria::default()
+                };
+                host.aria(opens).observe().into_any_element()
+            })
+            .when(self.down, |chip| chip.attr("data-down", "true"))
+            .map(|chip| match self.connecting {
+                true => chip.element(
+                    Spinner::new("workspaces-chip-spinner")
+                        .size(SpinnerSize::Small)
+                        .into_any_element(),
+                ),
+                false => chip.child(
+                    El::new()
+                        .tag("svg")
+                        .styling(Icon::new(self.glyph).size(15.)),
+                ),
+            })
+            .child(el(&STYLES, "chipName").tag("span").text(self.name))
+            .when(self.down, |chip| {
+                chip.child(el(&STYLES, "chipDown").tag("span").text(text.disconnected))
+            })
+            .when(self.connecting, |chip| {
+                chip.child(el(&STYLES, "chipQuiet").tag("span").text(text.reconnecting))
+            })
+            .child(
+                el(&STYLES, "chev")
+                    .tag("svg")
+                    .styling(Icon::new(IconName::ChevronD).size(12.)),
+            )
+            .when(self.elsewhere, |chip| {
+                chip.child(el(&STYLES, "elsewhere").tag("span"))
+            })
+    }
+}
+
 /// The menu, from its chip or its plug; `open`, as the window holds it, since ⌘⇧H opens it too.
 pub fn workspaces_menu(
     given: WorkspacesMenu,
@@ -123,42 +221,16 @@ pub fn workspaces_menu(
         Some(remote) => glyph_of(remote),
     };
     let connecting = given.connecting && !down;
-    let chip = el(&STYLES, "chip leading")
-        .tag("button")
-        .when_some(given.remote.as_ref(), |chip, remote| {
-            chip.attr("title", where_of(remote))
-        })
-        .on(div()
-            .id("workspaces-chip")
-            .role(Role::Button)
-            .aria_label(text.chip(name, state, text.label))
-            .when(elsewhere, |chip| chip.aria_description(text.elsewhere)))
-        .id("workspaces-chip")
-        .observed()
-        .when(down, |chip| chip.attr("data-down", "true"))
-        .map(|chip| match connecting {
-            true => chip.element(
-                Spinner::new("workspaces-chip-spinner")
-                    .size(SpinnerSize::Small)
-                    .into_any_element(),
-            ),
-            false => chip.child(El::new().tag("svg").styling(Icon::new(glyph).size(15.))),
-        })
-        .child(el(&STYLES, "chipName").tag("span").text(name.to_owned()))
-        .when(down, |chip| {
-            chip.child(el(&STYLES, "chipDown").tag("span").text(text.disconnected))
-        })
-        .when(connecting, |chip| {
-            chip.child(el(&STYLES, "chipQuiet").tag("span").text(text.reconnecting))
-        })
-        .child(
-            el(&STYLES, "chev")
-                .tag("svg")
-                .styling(Icon::new(IconName::ChevronD).size(12.)),
-        )
-        .when(elsewhere, |chip| {
-            chip.child(el(&STYLES, "elsewhere").tag("span"))
-        });
+    let chip = Chip {
+        label: text.chip(name, state, text.label).into(),
+        name: name.to_owned().into(),
+        at: given.remote.as_ref().map(|remote| where_of(remote).into()),
+        glyph,
+        down,
+        connecting,
+        elsewhere,
+        opening: None,
+    };
     let saved = overview
         .map(|overview| overview.workspaces.clone())
         .unwrap_or_default();
@@ -192,7 +264,7 @@ pub fn workspaces_menu(
             None => item,
         };
         match target {
-            Some(target) => item.description(where_of(target)),
+            Some(target) => item.description_as(address(target), where_of(target)),
             None => item,
         }
     };
@@ -202,16 +274,14 @@ pub fn workspaces_menu(
         ))
         .hint(text.this_window);
     if let Some(remote) = &given.remote {
-        here = here.description(where_of(remote));
+        here = here.description_as(address(remote), where_of(remote));
     }
     let mut group = MenuGroup::new(text.workspaces).child(here);
     for one in others {
         group = group.child(item(one));
     }
     let menu = match leads {
-        true => {
-            Menu::new("workspaces-menu", chip.into_any_element(), text.label).align(Align::Start)
-        }
+        true => Menu::new("workspaces-menu", chip, text.label).align(Align::Start),
         false => Menu::new(
             "workspaces-menu",
             ChromeButton::new("workspaces-plug", IconName::Plug, text.label)

@@ -8,7 +8,7 @@ use gpui_kit::{
 use markdown::mdast::Node;
 
 use super::{
-    draw::{Drawing, safe_href},
+    draw::{Drawing, TAGS_DEEP, safe_href},
     html::{self, Piece, Stands, Tag, tag_of},
 };
 
@@ -409,7 +409,7 @@ impl Drawing<'_> {
         }
         let base = std::mem::replace(&mut self.base, 3);
         let end = match tag_of(&token.value) {
-            Some((name, Stands::Open)) => closed_by(nodes, at, &name),
+            Some((name, Stands::Open)) if self.tags < TAGS_DEEP => closed_by(nodes, at, &name),
             _ => None,
         };
         let drawn = match (end, &nodes[end.unwrap_or(at)]) {
@@ -418,8 +418,10 @@ impl Drawing<'_> {
                 let shell =
                     html::read(&format!("{}{HOLDS}{}", token.value, close.value), self.dark);
                 let before = self.held.replace(nodes[at + 1..end].to_vec());
+                self.tags += 1;
                 let parent =
                     (shell.iter()).fold(parent, |parent, piece| self.html_piece(parent, piece));
+                self.tags -= 1;
                 self.held = before;
                 (parent, Some(end + 1))
             }

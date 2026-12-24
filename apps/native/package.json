@@ -7,8 +7,10 @@
   "type": "module",
   "scripts": {
     "windows": "bun conformance/windows/windows.ts",
+    "steps": "bun conformance/steps/steps.ts",
     "budget": "bun conformance/budget/budget.ts",
     "budget:frames": "bun conformance/budget/frames.ts",
+    "budget:feel": "bun conformance/budget/feel.ts",
     "budget:launch": "bun conformance/budget/launch.ts",
     "check": "vp check",
     "fix": "vp check --fix",
@@ -38,6 +40,7 @@
     "older-linux": "node scripts/package/olderLinux.ts",
     "release-files": "node scripts/package/releaseFiles.ts",
     "move-over": "node scripts/package/moveOver.ts",
+    "cut-short": "node scripts/package/cutShort.ts",
     "order": "bun scripts/order/record.ts",
     "plays": "bun scripts/plays.ts",
     "plays:check": "bun scripts/plays.ts --check",

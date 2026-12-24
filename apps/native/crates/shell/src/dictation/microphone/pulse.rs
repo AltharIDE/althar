@@ -309,7 +309,7 @@ mod tests {
         assert!(found.iter().all(|one| !one.id.ends_with(".monitor")));
         for chosen in [Some(&*source), None, Some("no-such-microphone")] {
             let (tell, frames) = mpsc::channel();
-            let recording = Recording::start(open, chosen, move |frame| {
+            let recording = Recording::start(open, chosen, Box::new(()), move |frame| {
                 let _ = tell.send(frame);
             })
             .map(Box::new)

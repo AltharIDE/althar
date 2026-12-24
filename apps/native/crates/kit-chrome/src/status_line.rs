@@ -21,16 +21,16 @@ use althar_kit::{
     foundations::{Icon, IconName},
     observe::{Observe as _, ObservePart as _},
     primitives::{
-        Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, LiveDot, Placement,
-        Popover, Pressable, Spinner, SpinnerSize,
+        Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, LiveDot, Opener,
+        Opening, Placement, Popover, Pressable, Presses, Spinner, SpinnerSize,
     },
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, DispatchPhase, ElementId, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, DispatchPhase, ElementId, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas,
+    div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -469,39 +469,12 @@ impl RenderOnce for Item {
             StatusItem::Run { .. } => t.stop_run(&name).into(),
             StatusItem::Terminal { .. } => t.close_terminal.into(),
         };
-        let x = {
-            let close_id = (id.clone(), "close");
-            let (root, pointer) = Pressable {
-                // A press is the popover's: it asks to open, which is `close` below.
-                expanded: Some(held),
-                description: Some(close_name.clone()),
-                ..Pressable::new(
-                    close_id.clone().into(),
-                    close_name.clone(),
-                    Default::default(),
-                )
-            }
-            .build(window, cx);
-            el(&STYLES, "close")
-                .tag("button")
-                .attr("title", close_name)
-                .id(close_id)
-                .pointer(pointer)
-                .on(root)
-                .finish(|button| {
-                    button
-                        .aria(Aria {
-                            has_popup: Some(HasPopup::Dialog),
-                            ..Aria::default()
-                        })
-                        .observe()
-                        .into_any_element()
-                })
-                .child(
-                    El::new()
-                        .tag("svg")
-                        .styling(Icon::new(IconName::Close).size(10.)),
-                )
+        // A press is the popover's: it asks to open, which is `close` below.
+        let x = Dismiss {
+            id: (id.clone(), "close").into(),
+            name: close_name,
+            held,
+            focus: None,
         };
         let (keep, stop) = {
             let (shut, dismiss, item) = (asking.clone(), self.on_dismiss.clone(), item.clone());
@@ -543,7 +516,7 @@ impl RenderOnce for Item {
                     .element(stop.into_any_element()),
             );
         let (shut, open) = (asking.clone(), close.clone());
-        let popover = Popover::new((id.clone(), "ask"), x.into_any_element(), label)
+        let popover = Popover::new((id.clone(), "ask"), x, label)
             .placement(Placement::Above)
             .align(Align::Start)
             .width(280.)
@@ -844,6 +817,56 @@ impl HeightEdge {
     }
 }
 
+/// The X of an item, which opens the ask where closing stops something, and has the focus again as that goes.
+#[derive(IntoElement)]
+struct Dismiss {
+    id: ElementId,
+    name: SharedString,
+    held: bool,
+    focus: Option<FocusHandle>,
+}
+
+impl Presses for Dismiss {}
+
+impl Opener for Dismiss {
+    fn opening(mut self, opening: Opening) -> (AnyElement, bool) {
+        self.focus = Some(opening.focus);
+        (self.into_any_element(), true)
+    }
+}
+
+impl RenderOnce for Dismiss {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (root, pointer) = Pressable {
+            focus: self.focus,
+            expanded: Some(self.held),
+            description: Some(self.name.clone()),
+            ..Pressable::new(self.id.clone(), self.name.clone(), Default::default())
+        }
+        .build(window, cx);
+        el(&STYLES, "close")
+            .tag("button")
+            .attr("title", self.name)
+            .id(self.id)
+            .pointer(pointer)
+            .on(root)
+            .finish(|button| {
+                button
+                    .aria(Aria {
+                        has_popup: Some(HasPopup::Dialog),
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
+            })
+            .child(
+                El::new()
+                    .tag("svg")
+                    .styling(Icon::new(IconName::Close).size(10.)),
+            )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
@@ -1003,6 +1026,20 @@ mod tests {
         harness::keys("delete", cx);
         assert_eq!(heard.borrow().dismissed, ["ios", "t1"]);
         assert!(names(cx, Role::Dialog).is_empty());
+    }
+
+    /// The ask left by Escape, the X that opened it has the focus: Enter asks again.
+    #[test]
+    fn the_ask_gives_the_focus_back_to_the_x() {
+        let (heard, mut app) = (Rc::<RefCell<Heard>>::default(), harness::app());
+        let cx = harness::open(&mut app, line(items(), None, &heard));
+        click(cx, "Close Storybook");
+        for (key, asked) in [("escape", false), ("enter", true)] {
+            harness::after(althar_tokens::ENTER, cx);
+            harness::keys(key, cx);
+            harness::after(althar_tokens::ENTER, cx);
+            assert_eq!(!names(cx, Role::Dialog).is_empty(), asked, "{key}");
+        }
     }
 
     /// It asks before closing stops something, and closes it only once told to.
