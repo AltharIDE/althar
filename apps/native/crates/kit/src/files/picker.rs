@@ -1,8 +1,9 @@
-//! The system's file picker, as a page's file input opens it: files and folders, several at once.
+//! The system's file picker, as a page's file input opens it: files, several at once.
 
 use std::{path::PathBuf, rc::Rc};
 
-use gpui_kit::{App, Global, PathPromptOptions, Task, Window};
+use althar_words::words;
+use gpui_kit::{App, AsyncApp, Global, PathPromptOptions, PromptButton, PromptLevel, Task, Window};
 
 use crate::css::El;
 
@@ -11,21 +12,48 @@ pub struct FilesPicked(pub Vec<PathBuf>);
 
 impl Global for FilesPicked {}
 
-/// The files and folders the person picks; none where they cancel.
+/// The files the person picks; none where they cancel, or where the system has no picker, which is said.
 pub fn pick_files(cx: &App) -> Task<Vec<PathBuf>> {
     if let Some(picked) = cx.try_global::<FilesPicked>() {
         return Task::ready(picked.0.clone());
     }
     let picked = cx.prompt_for_paths(PathPromptOptions {
         files: true,
-        directories: true,
+        // Beside files, Linux and Windows would ask for folders instead.
         multiple: true,
         ..Default::default()
     });
-    cx.foreground_executor().spawn(async move {
-        let answered = picked.await.ok().and_then(Result::ok).flatten();
+    cx.spawn(async move |cx| {
+        let answered = answered(picked.await.ok(), cx);
         answered.unwrap_or_default()
     })
+}
+
+/// What the system's picker answered: none where the person cancelled, or where it couldn't open, which is said.
+pub fn answered<T, E: std::fmt::Display>(
+    said: Option<Result<Option<T>, E>>,
+    cx: &AsyncApp,
+) -> Option<T> {
+    match said? {
+        Ok(picked) => picked,
+        Err(error) => {
+            eprintln!("the file picker didn't open: {error}");
+            cx.update(|cx| {
+                let main = &words().main.app;
+                let said = main.folders;
+                let ok = [PromptButton::ok(main.updates.ok)];
+                let Some(window) = cx.active_window().or_else(|| cx.windows().first().copied())
+                else {
+                    return;
+                };
+                let _ = window.update(cx, |_, window, cx| {
+                    let (level, why) = (PromptLevel::Critical, Some(said.unopened_detail));
+                    drop(window.prompt(level, said.unopened, why, &ok, cx));
+                });
+            });
+            None
+        }
+    }
 }
 
 /// What a page does with the files picked for it.
