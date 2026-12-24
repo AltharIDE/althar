@@ -829,6 +829,8 @@ impl Shell {
     fn follow_chrome(self: &Rc<Shell>, cx: &mut App) {
         let (changed, changes) = async_channel::bounded(1);
         self.chrome.follow(changed);
+        // What the desktop said since the accent was first shown, before anything heard it.
+        window_host::show_accent(accent_source(&self.services), self.chrome.accent(), cx);
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             while changes.recv().await.is_ok() {
