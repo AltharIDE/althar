@@ -38,6 +38,7 @@ pub struct AboutHeader {
     notes: Option<SharedString>,
     community: Option<SharedString>,
     on_notes: Option<Do>,
+    on_licences: Option<Do>,
     on_report: Option<Do>,
     on_check: Option<Do>,
     checking: bool,
@@ -53,6 +54,7 @@ impl AboutHeader {
             notes: None,
             community: None,
             on_notes: None,
+            on_licences: None,
             on_report: None,
             on_check: None,
             checking: false,
@@ -90,6 +92,12 @@ impl AboutHeader {
     /// What's new, in the window: where given, it opens there rather than the notes in the browser.
     pub fn on_notes(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> AboutHeader {
         self.on_notes = Some(Rc::new(on));
+        self
+    }
+
+    /// Opens the licences of what Althar is made with; without it, the app carries none to show.
+    pub fn on_licences(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> AboutHeader {
+        self.on_licences = Some(Rc::new(on));
         self
     }
 
@@ -186,6 +194,12 @@ impl RenderOnce for AboutHeader {
             window,
             cx,
         );
+        let licences = self.on_licences.map(|licences| {
+            Button::new((id.clone(), "licences"), t.licences)
+                .variant(ButtonVariant::Quiet)
+                .size(ButtonSize::Small)
+                .on_click(move |_, window, cx| licences(window, cx))
+        });
         let report = self.on_report.map(|report| {
             Button::new((id.clone(), "report"), t.report)
                 .variant(ButtonVariant::Quiet)
@@ -206,6 +220,7 @@ impl RenderOnce for AboutHeader {
                     .when_some(website, |ways, link| ways.child(link))
                     .when_some(notes, |ways, notes| ways.element(notes))
                     .when_some(community, |ways, link| ways.child(link))
+                    .when_some(licences, |ways, licences| ways.element(licences))
                     .when_some(report, |ways, report| ways.element(report)),
             )
     }

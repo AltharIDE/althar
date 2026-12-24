@@ -11064,6 +11064,8 @@ pub struct AboutHeaderText {
     pub website: &'static str,
     pub notes: &'static str,
     pub community: &'static str,
+    /// Opens the licences of what Althar is made with.
+    pub licences: &'static str,
     pub report: &'static str,
     pub check: &'static str,
     pub checking: &'static str,

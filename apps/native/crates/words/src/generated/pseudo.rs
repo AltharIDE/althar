@@ -498,7 +498,7 @@ marked!(KitSetupAccountStrategiesRandom: label note);
 marked!(KitSetupAccountStrategiesInOrder: label note);
 marked!(AccountSignInText: fresh cancel leave in_terminal_way terminal sign_in_again or code copy_link paste_code r#continue empty_paste another in_terminal run_it not_yet unclear checking_again terminal_again check_again finish_terminal waiting_code copy_code open_page add_key empty_key key_billed choose add_it checking_key name_field empty_name add done same_how try_again);
 marked!(KitSetupGitHubChoice: r#continue use_enterprise in_terminal in_browser placeholder address submit use_git_hub empty hint);
-marked!(AboutHeaderText: stage website notes community report check checking);
+marked!(AboutHeaderText: stage website notes community licences report check checking);
 marked!(HelpImproveText: title note usage crashes do_not_track);
 marked!(AppVersionText: notes);
 marked!(ControlCenterText: label);
