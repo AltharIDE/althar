@@ -91,7 +91,7 @@ mod tests {
     use gpui_kit::{AppContext as _, InteractiveElement as _, ParentElement as _, canvas, div, px};
 
     use super::*;
-    use crate::primitives::harness::{after, app, frame, open};
+    use crate::harness::{after, app, frame, open};
 
     type Seen = Rc<RefCell<HashMap<SharedString, f32>>>;
 

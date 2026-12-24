@@ -17,7 +17,7 @@ use gpui_kit::{
     SharedString, StyleRefinement, Styled, Window, div, point, px,
 };
 
-pub use drawing::{CellFill, CellShape, MarkCell, ProjectInk, composition, project_ink};
+pub use drawing::{CellFill, CellShape, MarkCell, ProjectInk, composition};
 
 use super::{
     looped::Flipped,

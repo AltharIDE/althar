@@ -196,12 +196,12 @@ mod tests {
     };
 
     use super::*;
+    use crate::harness::app;
     use crate::{
         css::El,
         foundations::IconName,
         primitives::{
             IconButton, Tooltip,
-            harness::app,
             provide::{Provide, provided},
         },
         theme::Appearance,

@@ -824,10 +824,8 @@ mod tests {
     };
 
     use super::Dialog;
-    use crate::primitives::{
-        Button, Field, Select, SelectOption,
-        harness::{Count, after, app, click, keys, nodes, open},
-    };
+    use crate::harness::{Count, after, app, click, keys, nodes, open};
+    use crate::primitives::{Button, Field, Select, SelectOption};
 
     fn named(
         role: accesskit::Role,

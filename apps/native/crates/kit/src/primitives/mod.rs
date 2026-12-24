@@ -20,8 +20,6 @@ mod filtered;
 mod fold;
 mod form_row;
 mod handlers;
-#[cfg(test)]
-pub(crate) mod harness;
 mod heading;
 mod hover_card;
 mod icon_button;
@@ -74,7 +72,7 @@ pub use branch_select::{
 };
 pub use button::{Button, ButtonProps, ButtonSize, ButtonVariant};
 pub use check_list::{CheckItem, CheckList};
-pub use checks::{ChangeCheck, Checks, passed_of, skipped_last};
+pub use checks::{ChangeCheck, Checks, skipped_last};
 pub use choices::{ChoiceOption, Choices, ChoicesLayout};
 pub use code::Code;
 pub use copy_button::{Copied, CopyButton, CopyButtonProps, CopyText, CopyTone};
@@ -99,7 +97,7 @@ pub use live_dot::{LiveDot, LiveDotProps};
 pub use load::{
     AgentsWhy, LoadAgents, LoadGlance, LoadPoint, LoadRow, LoadSwap, LoadWorker, STEPS,
     WorkerAgents, WorkerState, fewer_of, fewer_words, frees_up_words, held_back_words, held_steps,
-    percent, strained, worker_standing,
+    percent, strained,
 };
 pub use load_peek::LoadReadings;
 pub use menu::{
@@ -119,10 +117,8 @@ pub use overlay::{
     overlaid,
 };
 pub use panel::Panel;
-pub use path::{Path, spoken_path, visible_path};
-pub use popover::{
-    HOVER_CLOSE, HOVER_OPEN, InitialFocus, Popover, PopoverClose, PopoverProps, PopoverRoom,
-};
+pub use path::{Path, spoken_path};
+pub use popover::{HOVER_CLOSE, HOVER_OPEN, InitialFocus, Popover, PopoverProps, PopoverRoom};
 pub use pressable::{ClickHandler, Pressable};
 pub use problem::{Problem, ProblemProps, ProblemSize, ProblemWords};
 pub use provide::{Provide, provided, providing};
