@@ -33,7 +33,8 @@ const opens = async (app: App, press: () => Promise<void>, picture: string) => {
 
 test('the system’s picker opens for a folder and for files, does nothing when it is called off, and gives what is chosen', async () => {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'althar-e2e-')))
-  mkdirSync(join(home, 'Projects'))
+  // Windows' picker opens on the person's Desktop, and puts a box over itself where they have none.
+  for (const folder of ['Projects', 'Desktop', 'Documents']) mkdirSync(join(home, folder))
   const checkout = repository(join(home, 'Projects'))
   const log = join(home, 'refunds.log')
   writeFileSync(log, 'error: refund timed out after 30 s\n')
@@ -50,6 +51,7 @@ test('the system’s picker opens for a folder and for files, does nothing when 
 
     gone = await opens(app, () => folder.click(), 'folder-again')
     chooseInBox(app, checkout)
+    pictureScreen('test-results/real-box-folder-chosen.png')
     await gone()
     const found = page.getByRole('list', { name: 'Repositories for the project' }).getByRole('checkbox', { checked: true })
     await expect(found.first()).toBeVisible()
@@ -64,6 +66,7 @@ test('the system’s picker opens for a folder and for files, does nothing when 
     await expect(added).toHaveCount(0)
     gone = await opens(app, () => files.click(), 'files-again')
     chooseInBox(app, log)
+    pictureScreen('test-results/real-box-files-chosen.png')
     await gone()
     await expect(added.getByText('refunds.log', { exact: true })).toBeVisible()
   } finally {
