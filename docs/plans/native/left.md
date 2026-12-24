@@ -53,7 +53,6 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 ## What a browser gives by itself
 
-- Dragging a picture, a link or words out of a page into another app. [platforms]
 - H.264 and AAC, so most .mp4 and .m4a files don't play ([shell.md](shell.md)): a licence. [the person's to decide]
 - A proxy that signs in with the system's account (NTLM, Kerberos): reports, usage and updates don't go through it. [window-computers]
 - Spelling, underlined and corrected. [engine]

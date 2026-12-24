@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::{os::windows::ffi::OsStrExt as _, sync::LazyLock};
 
 use anyhow::Result;
 use gpui_util::collections::FxHashMap;
@@ -14,12 +14,13 @@ use windows::Win32::{
         Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
         Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT},
     },
-    UI::Shell::{DragQueryFileW, HDROP},
+    UI::Shell::{DROPFILES, DragQueryFileW, HDROP},
 };
 use windows::core::{Owned, PCWSTR};
 
 use gpui::{
-    ClipboardEntry, ClipboardItem, ClipboardString, ExternalPaths, Image, ImageFormat, hash,
+    ClipboardEntry, ClipboardItem, ClipboardString, ExternalDragPayload, ExternalPaths, Image,
+    ImageFormat, hash,
 };
 
 const DRAGDROP_GET_FILES_COUNT: u32 = 0xFFFFFFFF;
@@ -30,6 +31,8 @@ static CLIPBOARD_METADATA_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("GPUI internal metadata")));
 static CLIPBOARD_HTML_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("HTML Format")));
+static LINK_FORMAT: LazyLock<u32> =
+    LazyLock::new(|| register_clipboard_format(windows::core::w!("UniformResourceLocatorW")));
 static CLIPBOARD_SVG_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("image/svg+xml")));
 static CLIPBOARD_GIF_FORMAT: LazyLock<u32> =
@@ -149,18 +152,69 @@ where
     }
 }
 
-fn set_clipboard_bytes<T>(data: &[T], format: u32) -> Result<()> {
+/// Memory of the system's own with a copy of `data`, whose the caller is.
+fn global_of<T>(data: &[T]) -> Result<Owned<HGLOBAL>> {
     unsafe {
         let global = Owned::new(GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of_val(data))?);
         let ptr = GlobalLock(*global);
         anyhow::ensure!(!ptr.is_null(), "GlobalLock returned null");
         std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as _, data.len());
         GlobalUnlock(*global).ok();
-        SetClipboardData(format, Some(HANDLE(global.0)))?;
-        // SetClipboardData succeeded — the system now owns the memory.
-        std::mem::forget(global);
+        Ok(global)
     }
+}
+
+fn set_clipboard_bytes<T>(data: &[T], format: u32) -> Result<()> {
+    let global = global_of(data)?;
+    unsafe { SetClipboardData(format, Some(HANDLE(global.0)))? };
+    // SetClipboardData succeeded — the system now owns the memory.
+    std::mem::forget(global);
     Ok(())
+}
+
+/// What a drag out offers other apps, each by its format: its files, its link's address, its HTML and its words.
+pub(crate) fn dragged_out(payload: &ExternalDragPayload) -> Result<Vec<(u16, HGLOBAL)>> {
+    let item = payload.item();
+    let mut formats = Vec::new();
+    let mut offer = |format: u32, global: Owned<HGLOBAL>| {
+        // The data object's to free, once it is set.
+        formats.push((format as u16, *global));
+        std::mem::forget(global);
+    };
+    let mut names: Vec<u16> = (item.entries().iter())
+        .filter_map(|entry| match entry {
+            ClipboardEntry::ExternalPaths(paths) => Some(paths.paths()),
+            _ => None,
+        })
+        .flatten()
+        .flat_map(|path| path.as_os_str().encode_wide().chain(Some(0)))
+        .collect();
+    if !names.is_empty() {
+        // Ended by a name that is empty, after a head that says where the names start and that they are wide.
+        names.push(0);
+        let head = [size_of::<DROPFILES>() as u32, 0, 0, 0, 1];
+        let mut list: Vec<u8> = head.iter().flat_map(|part| part.to_le_bytes()).collect();
+        list.extend(names.iter().flat_map(|unit| unit.to_le_bytes()));
+        offer(CF_HDROP.0 as u32, global_of(&list)?);
+    }
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
+    if let Some(link) = payload.link() {
+        offer(*LINK_FORMAT, global_of(&wide(&link))?);
+    }
+    if let Some(html) = item.html() {
+        offer(
+            *CLIPBOARD_HTML_FORMAT,
+            global_of(html_format(html).as_bytes())?,
+        );
+    }
+    if let Some(text) = payload.words() {
+        let text = text
+            .replace('\0', " ")
+            .replace("\r\n", "\n")
+            .replace('\n', "\r\n");
+        offer(CF_UNICODETEXT.0 as u32, global_of(&wide(&text))?);
+    }
+    Ok(formats)
 }
 
 fn get_clipboard_string(format: u32) -> Option<String> {

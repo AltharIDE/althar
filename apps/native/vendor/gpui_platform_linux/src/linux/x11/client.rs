@@ -269,6 +269,7 @@ pub struct X11ClientState {
     pub(crate) clipboard: Clipboard,
     pub(crate) clipboard_item: Option<ClipboardItem>,
     pub(crate) xdnd_state: Xdnd,
+    pub(super) drag_out: Option<super::drag_out::DragOut>,
 }
 
 #[derive(Clone)]
@@ -585,6 +586,7 @@ impl X11Connection {
                 clipboard,
                 clipboard_item: None,
                 xdnd_state: Xdnd::default(),
+                drag_out: None,
             })
         })));
         // From here on, `Drop` removes whatever was registered if a later step fails.
@@ -991,6 +993,12 @@ impl X11Client {
                         })
                 }
 
+                if event.type_ == state.atoms.XdndStatus || event.type_ == state.atoms.XdndFinished
+                {
+                    drop(state);
+                    self.drag_out_answered(event.type_, atom, arg1);
+                    return Some(());
+                }
                 if event.type_ == state.atoms.XdndEnter {
                     state.xdnd_state.other_window = atom;
                     if (arg1 & 0x1) == 0x1 {
@@ -1058,6 +1066,7 @@ impl X11Client {
                     self.0.borrow_mut().xdnd_state = Xdnd::default();
                 }
             }
+            Event::SelectionRequest(event) => self.drag_out_asked(event),
             Event::SelectionNotify(event) => {
                 let window = self.get_window(event.requestor)?;
                 let state = self.0.borrow_mut();
@@ -1363,6 +1372,8 @@ impl X11Client {
                     }
                 }
             }
+            Event::XinputButtonRelease(event)
+                if event.detail == 1 && self.drag_out_falls(event.time) => {}
             Event::XinputButtonRelease(event) => {
                 let window = self.get_window(event.event)?;
                 let mut state = self.0.borrow_mut();
@@ -1389,6 +1400,12 @@ impl X11Client {
                     None => {}
                 }
             }
+            Event::XinputMotion(event)
+                if self.drag_out_moves(
+                    (event.root_x >> 16) as i16,
+                    (event.root_y >> 16) as i16,
+                    event.time,
+                ) => {}
             Event::XinputMotion(event) => {
                 let window = self.get_window(event.event)?;
                 let mut state = self.0.borrow_mut();
