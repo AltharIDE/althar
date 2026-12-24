@@ -322,6 +322,7 @@ pub struct Inline {
     items: Vec<Item>,
     atoms: Vec<Option<Atom>>,
     align: Option<TextAlign>,
+    left: bool,
     indent: Pixels,
     white_space: Option<WhiteSpace>,
     word_break: WordBreak,
@@ -452,6 +453,12 @@ impl Inline {
     /// `text-align`; the text style's where it isn't set.
     pub fn text_align(mut self, align: TextAlign) -> Self {
         self.align = Some(align);
+        self
+    }
+
+    /// `text-align: left`: a line that reads from the right is at the left too, where one is at its start otherwise.
+    pub fn at_left(mut self, left: bool) -> Self {
+        self.left = left;
         self
     }
 
@@ -746,6 +753,7 @@ struct Core {
     atoms: Vec<AtomBox>,
     stops: Vec<Stop>,
     align: TextAlign,
+    left: bool,
     indent: Pixels,
     /// Which way each byte reads, where any of them reads from the right.
     bidi: Option<Bidi>,
@@ -1283,6 +1291,7 @@ impl Core {
                 atoms: Vec::new(),
                 stops: Vec::new(),
                 align: inline.align.unwrap_or(root.text_align),
+                left: inline.left,
                 indent: inline.indent,
                 bidi: None,
                 tab_size: inline.tab_size,
@@ -2978,6 +2987,7 @@ impl Core {
             // Its indent is at its right, and a line too wide for the block runs past the left of it.
             return match self.align {
                 TextAlign::Center => free.max(px(0.)) / 2.,
+                TextAlign::Left if self.left => free.min(px(0.)),
                 TextAlign::Left | TextAlign::Right => free,
             };
         }
