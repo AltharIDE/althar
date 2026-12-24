@@ -2,7 +2,7 @@ import { deepEqual, equal } from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { Picture } from '../compare/png'
-import { changes, paired } from './lines'
+import { changes, movedApart, paired } from './lines'
 import { spotsApart } from './pictures'
 
 /** A white window with dark boxes in it. */
@@ -47,4 +47,8 @@ test('the lines read otherwise stand side by side', () => {
     ['b', 'x'],
     ['', 'e'],
   ])
+})
+
+test('a line read in another place is told from one that isn’t read', () => {
+  deepEqual(movedApart(changes(['a', 'b', 'c'], ['b', 'x', 'a'])), { moved: ['a'], rest: [['c', 'x']] })
 })

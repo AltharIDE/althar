@@ -1203,7 +1203,12 @@ fn controls(
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
         .observed()
         .element(button("zoom-out", "\u{2212}", Some(t.zoom_out), zoom_out))
-        .child(el(&STYLES, "percent").tag("span").text(t.zoom(percent)))
+        .child(
+            el(&STYLES, "percent")
+                .tag("span")
+                .live((id.clone(), "percent"))
+                .text(t.zoom(percent)),
+        )
         .element(button("zoom-in", "+", Some(t.zoom_in), zoom_in))
         .child(El::new().tag("i").attr("aria-hidden", "true"))
         .element(button("fit", t.fit, None, fit))

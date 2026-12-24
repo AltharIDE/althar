@@ -21,7 +21,7 @@ import { parseArgs } from 'node:util'
 
 import { decodePng, encodePng } from '../compare/png'
 import { sideBySide } from '../compare/pixels'
-import { changes, paired } from './lines'
+import { changes, movedApart, paired } from './lines'
 import { spotsApart, type Spot } from './pictures'
 
 const { values } = parseArgs({
@@ -106,6 +106,12 @@ const CHANCE = [
   { x: 12, y: 54, width: 28, height: 26 },
 ]
 
+/**
+ * How many pixels two windows may be apart and still show the same thing: past it one app was a moment ahead of the other,
+ * and what it says is of that moment.
+ */
+const SAME_MOMENT = 400
+
 const specsOf = (app: string) => (existsSync(join(out, app)) ? readdirSync(join(out, app)) : [])
 
 const compare = (spec: string): ReadonlyArray<Apart> => {
@@ -177,20 +183,28 @@ const report = (steps: ReadonlyArray<Apart>, specs: number) => {
     const where = step.spots.slice(0, 4).map(({ box, pixels }) => `${pixels} at ${box.x},${box.y} ${box.width}×${box.height}`)
     lines.push(`  ${name} ${step.spec} ${step.electron}${step.electron === step.native ? '' : ` / ${step.native}`}: ${where.join('; ')}`)
   }
-  const said = new Map<string, { count: number; readonly first: string; readonly specs: Set<string> }>()
-  for (const step of steps)
-    for (const [electron, native] of step.said) {
-      const key = `Electron: ${electron === '' ? '(nothing)' : electron}\n  native:   ${native === '' ? '(nothing)' : native}`
-      const held = said.get(key) ?? { count: 0, first: `${step.spec} ${step.electron}`, specs: new Set<string>() }
-      held.count += 1
-      held.specs.add(step.spec)
-      said.set(key, held)
-    }
-  lines.push('', 'READ ALOUD, what most tests meet first')
-  for (const [key, held] of [...said].toSorted(([, a], [, b]) => b.specs.size - a.specs.size || b.count - a.count))
-    lines.push(`  ${key}\n    in ${held.specs.size} tests, ${held.count} steps; first ${held.first}`)
+  const alike = steps.filter((step) => pixels(step) <= SAME_MOMENT)
+  const read = alike.map((step) => ({ step, ...movedApart(step.said) }))
+  /** How often each is met, those of the most tests first. */
+  const met = (of: (one: (typeof read)[number]) => ReadonlyArray<string>) => {
+    const all = new Map<string, { count: number; readonly first: string; readonly specs: Set<string> }>()
+    for (const one of read)
+      for (const key of of(one)) {
+        const held = all.get(key) ?? { count: 0, first: `${one.step.spec} ${one.step.electron}`, specs: new Set<string>() }
+        held.count += 1
+        held.specs.add(one.step.spec)
+        all.set(key, held)
+      }
+    return [...all]
+      .toSorted(([, a], [, b]) => b.specs.size - a.specs.size || b.count - a.count)
+      .map(([key, held]) => `  ${key}\n    in ${held.specs.size} tests, ${held.count} steps; first ${held.first}`)
+  }
+  const or = (line: string) => (line === '' ? '(nothing)' : line)
+  const said = met(({ rest }) => rest.map(([electron, native]) => `Electron: ${or(electron)}\n  native:   ${or(native)}`))
+  lines.push('', `READ ALOUD otherwise, in the ${alike.length} steps that look alike; what most tests meet first`, ...said)
+  lines.push('', 'READ ALOUD in another place', ...met(({ moved }) => moved))
   writeFileSync(join(out, 'report.txt'), `${lines.join('\n')}\n`)
-  process.stdout.write(`${lines[0]} ${said.size} differences read aloud. ${join(out, 'report.txt')}\n`)
+  process.stdout.write(`${lines[0]} ${said.length} differences read aloud. ${join(out, 'report.txt')}\n`)
 }
 
 if (values.share === undefined && !values['no-run']) await run()

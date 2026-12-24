@@ -318,6 +318,24 @@ impl El {
         self
     }
 
+    /// `aria-live="polite"`: what changes in it is read out as it does. It stands from the start, whatever it holds, as
+    /// what comes with its region is no change.
+    pub fn live(self, id: impl Into<ElementId>) -> El {
+        self.attr("aria-live", "polite")
+            .on(gpui_kit::div().id(id))
+            .finish(|region| {
+                use crate::{aria::AriaExt as _, observe::Observe as _};
+                let live = Some(gpui_kit::accesskit::Live::Polite);
+                (region
+                    .aria(crate::aria::Aria {
+                        live,
+                        ..Default::default()
+                    })
+                    .observe())
+                .into_any_element()
+            })
+    }
+
     /// Draws it, dressed, in what `around` makes of it: what measures where it stands, or glides it there. It takes the
     /// element's place in its line or its grid, so it is laid out as the element is. For one that is a box, not words
     /// in a line.

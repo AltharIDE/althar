@@ -2886,12 +2886,28 @@ impl Core {
         }
     }
 
-    /// What is read out of it: its words between its boxes, without those that aren't.
+    /// What is read out of it: its words between its boxes, without those that aren't. A span its margin sets apart is
+    /// apart as it is read too, as a page's is, whose words are read as a text of their own.
     fn said(&self) -> Vec<String> {
         let unsaid = |at: usize| self.unsaid.iter().any(|range| range.contains(&at));
+        let mut apart = (self.pieces.iter())
+            .filter(|piece| match piece.kind {
+                Kind::Open => self.spans[piece.span].margin.0 > Pixels::ZERO,
+                Kind::Close => self.spans[piece.span].margin.1 > Pixels::ZERO,
+                _ => false,
+            })
+            .map(|piece| piece.at)
+            .peekable();
         let mut said = Vec::new();
         let mut words = String::new();
         for (at, letter) in self.text.char_indices() {
+            let mut parted = false;
+            while apart.next_if(|edge| *edge <= at).is_some() {
+                parted = true;
+            }
+            if parted && !words.is_empty() && !words.ends_with(' ') && !letter.is_whitespace() {
+                words.push(' ');
+            }
             match letter {
                 '\u{fffc}' => said.push(std::mem::take(&mut words)),
                 _ if unsaid(at) => {}
@@ -4200,6 +4216,28 @@ mod tests {
         };
         assert_eq!(cut_at(170.703_12), "Phone pairs with this Mac ov…");
         assert_eq!(cut_at(171.), "Phone pairs with this Mac ove…");
+    }
+
+    /// A span its margin sets apart is read apart from the words before it; one that touches them is read as one word.
+    #[test]
+    fn what_a_margin_sets_apart_is_read_apart() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        let read = |margin: f32, cx: &mut gpui_kit::VisualTestContext| {
+            let inline = Inline::new()
+                .text("PR 12")
+                .open(Span::new().ml(px(margin)))
+                .text("kestrel/api")
+                .close();
+            cx.update(|window, cx| {
+                let layout = inline.layout().clone();
+                let mut element = inline.into_any_element();
+                element.layout_as_root(AvailableSpace::min_size(), window, cx);
+                layout.0.borrow().as_ref().map(Core::said)
+            })
+        };
+        assert_eq!(read(6., cx), Some(vec!["PR 12 kestrel/api".to_owned()]));
+        assert_eq!(read(0., cx), Some(vec!["PR 12kestrel/api".to_owned()]));
     }
 
     /// An inline block wider than its block is no wider than it where it may be narrower: `max-width: 100%` is the

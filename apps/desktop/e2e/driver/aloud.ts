@@ -53,6 +53,7 @@ const BOXES = new Set([
 const ROLES: Readonly<Record<string, string>> = {
   StaticText: 'text',
   Label: 'text',
+  GenericContainer: 'generic',
   TextRun: 'box',
   DefaultButton: 'button',
   DisclosureTriangle: 'button',
@@ -120,6 +121,7 @@ const settled = (words: string) =>
   words
     .replaceAll(/\s+/g, ' ')
     .replaceAll(/\/[^\s'"“”]*?althar-e2e-\w+/g, 'HOME')
+    .replaceAll(/\balthar-e2e-(?:\w+-)?\w{6}\b/g, 'HOME')
     .replaceAll(/\b(?:Clay|Ochre|Sand|Olive|Moss|Teal|Slate|Indigo|Plum|Rose|Brick|Umber)(?:, kestrel’s)?(?!\w)/g, 'COLOUR')
     .replaceAll(/\b(?:just now|\d+[smhd] ago)\b/g, 'WHEN')
     .replaceAll(/\bsince [A-Z][a-z]{2}\b/g, 'since MONTH')
@@ -265,10 +267,11 @@ type Ask = (command: string) => Promise<unknown>
 
 const ofNative = async (ask: Ask): Promise<ReadonlyArray<Said>> => {
   const { nodes } = (await ask('aloud')) as { nodes: ReadonlyArray<Aloud> }
-  // The option a field's keys are on is said as what has the focus: the field has it, as in a page.
-  const chooses = nodes.some((node) => node.focused && node.role === 'ListBoxOption')
-  const focused = (node: Aloud) =>
-    chooses ? FIELDS.has(ROLES[node.role] ?? node.role.toLowerCase()) && node.expanded === true : node.focused && node.role !== 'Window'
+  // The option a field's keys are on is said as what has the focus: the field has it, as in a page. A list with no field
+  // open over it gives the focus to its options themselves.
+  const field = (node: Aloud) => FIELDS.has(ROLES[node.role] ?? node.role.toLowerCase()) && node.expanded === true
+  const chooses = nodes.some((node) => node.focused && node.role === 'ListBoxOption') && nodes.some(field)
+  const focused = (node: Aloud) => (chooses ? field(node) : node.focused && node.role !== 'Window')
   return nodes.map((node) => ({
     depth: node.depth,
     role: node.role,

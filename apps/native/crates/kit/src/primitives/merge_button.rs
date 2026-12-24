@@ -21,6 +21,7 @@ use crate::{
     aria::{Aria, AriaExt as _, Live},
     control::{edge, shadows},
     css::{El, Module, el},
+    dom::Unsaid,
     foundations::{Icon, IconName},
     motion::{self, Transform, moved},
     observe::{self, Observe as _, ObservePart as _},
@@ -703,11 +704,11 @@ impl RenderOnce for Answer {
                     pressed.bg(colour(theme.paper)).shadow(lifted)
                 }
             })
-            // Its words, out of sight, keep its width where it wasn't pressed here.
+            // Its words, out of sight and not read, keep its width where it wasn't pressed here.
             .child({
                 let mut room = div().child(self.words);
                 room.style().visibility = Some(Visibility::Hidden);
-                room
+                Unsaid::new(room)
             })
             // `grid-area: 1 / 1; place-items: center`: the check over where its words were.
             .child(
@@ -1024,6 +1025,25 @@ mod plays {
             MergeButton::new("merge").into_any_element()
         });
         assert!(!any(accesskit::Role::Button, cx));
+    }
+
+    /// Merging, what it said before keeps its width and isn't read.
+    #[test]
+    fn merging_reads_that_alone() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            MergeButton::new("merge")
+                .words("Accept it")
+                .standing(Some(MergeStanding::Merging))
+                .into_any_element()
+        });
+        let tree = cx.update(|window, cx| window.read_accessibility_tree(cx));
+        let read: Vec<String> = (tree.expect("the tree").nodes.iter())
+            .filter_map(|(_, node)| node.value().map(str::to_owned))
+            .collect();
+        let merging = althar_words::words().kit.primitives.merge_button.merging;
+        assert!(read.iter().any(|words| words == merging), "{read:?}");
+        assert!(!read.iter().any(|words| words == "Accept it"), "{read:?}");
     }
 
     /// `shows where it stands in its place, with nothing to press again`; in the queue, bypassing it is still a menu
