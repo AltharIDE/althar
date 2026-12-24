@@ -47,7 +47,7 @@ pub fn checker(languages: &[String], places: &[PathBuf]) -> Option<impl Fn(&str)
         known.extend(opened(&path));
         read.push(path);
     }
-    (!known.is_empty()).then(|| {
+    (!known.is_empty()).then_some({
         move |word: &str| {
             let mut asked = (known.iter())
                 .filter(|(_, script)| written_in(word, *script))
