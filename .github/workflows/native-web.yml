@@ -6,7 +6,8 @@ name: native-web
 # page opens, and the live tests start the helper as a package lays it out: in a folder that holds no CEF on Windows
 # (found through PATH), in its app bundles on macOS.
 #
-# Run from the branches the work is on until it passes on all three; then on pull requests, as native.yml's jobs are.
+# Run from the branches the work is on, by hand, as on the commit a native release is tagged on (release.yml asks for a pass on
+# it), and every week on main until the native app ships: what it stands on moves there too.
 # Each push gets a run of its own: several agents push to one branch, and a run cancelled by the next push shows nothing.
 on:
   # By hand, on any branch: two live tests over and over on Windows alone, four runners at once, until the helper hangs, which it
@@ -15,13 +16,15 @@ on:
   workflow_dispatch:
     inputs:
       rounds:
-        description: How many times each runner runs them.
+        description: How many times each runner runs them; left empty, the whole run instead.
         type: string
-        default: '100'
+        default: ''
       test:
         description: A test that goes its rounds itself (ALTHAR_WEB_ROUNDS), instead of those the helper hung in.
         type: string
         default: ''
+  schedule:
+    - cron: '20 5 * * 0'
   push:
     branches:
       - claude/native-ci
@@ -61,8 +64,9 @@ jobs:
     env:
       CARGO_INCREMENTAL: '0'
       RUST_BACKTRACE: '1'
-      # The live tests, said as they go: a skipped one says so, and the helper's own errors land beside it, with what
-      # each page said and what Chromium told the helper of its popups.
+      # The live tests, said as they go: the helper's own errors land beside each, with what each page said and what Chromium
+      # told the helper of its popups. One that skips itself fails the run (ran.py), but where a step says it may.
+      RAN: ${{ startsWith(matrix.os, 'windows') && 'python' || 'python3' }} ../../.github/scripts/ran.py
       LIVE: cargo test --locked --release -p althar-web-helper --test live -- --nocapture --test-threads=2
       ALTHAR_WEB_DEBUG: '1'
     steps:
@@ -71,7 +75,7 @@ jobs:
       # display for its own platform there, and xclip for the clipboard's test.
       - if: runner.os == 'Linux'
         run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build xvfb xclip libnss3
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build xvfb xclip pulseaudio libnss3
           libgbm1 libxkbcommon0 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxcomposite1
           libxdamage1 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2
       - if: runner.os == 'macOS'
@@ -138,8 +142,7 @@ jobs:
             !apps/native/target/release/libcef.dll
           key: native-web-built-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
 
-      # The in-page driver the agents' tests run in a page, as Electron's build makes it; a test that needs it is
-      # skipped, saying so, where it didn't build.
+      # The in-page driver the agents' tests run in a page, as Electron's build makes it.
       - if: ${{ !cancelled() }}
         uses: oven-sh/setup-bun@v2
         with:
@@ -149,12 +152,10 @@ jobs:
         with:
           node-version-file: .node-version
       - if: ${{ !cancelled() }}
-        continue-on-error: true
         uses: ./.github/actions/electron
         with:
           binary: 'false'
       - if: ${{ !cancelled() }}
-        continue-on-error: true
         working-directory: apps/desktop
         run: bun run vp build --config vite.overlay.config.ts && bun run vp build --config vite.ground.config.ts && ls -l dist/overlay
       # What draws the app's mermaid diagrams in the helper.
@@ -176,8 +177,7 @@ jobs:
           ALTHAR_WEB_SANDBOX: '1'
         run: |
           # An X server starts itself anew as its last client leaves, whoever is connecting then turned away.
-          xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' $LIVE 2>&1 | tee live.log
-          if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
+          xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' $RAN -- $LIVE
 
       # Windows: the helper as a package has it, CEF's starter with the helper as its DLL, which alone gives a page Chromium's
       # sandbox; in a folder that holds no more of CEF, so `libcef.dll` is found through PATH where the download unpacked it.
@@ -191,8 +191,7 @@ jobs:
           packaged="${RUNNER_TEMP//\\//}/packaged"
           bun scripts/package/windowsHelper.ts "$packaged"
           ls "$packaged"
-          ALTHAR_WEB_HELPER="$packaged/althar-web-helper.exe" $LIVE 2>&1 | tee live.log
-          if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
+          ALTHAR_WEB_HELPER="$packaged/althar-web-helper.exe" $RAN -- $LIVE
 
       # Two that each ran out of time once here and passed the next time, over and over beside each other: a wait that hangs
       # one time in ten is a fault, whichever side has it.
@@ -207,9 +206,9 @@ jobs:
           failed=0
           for time in 1 2 3 4 5 6 7 8 9 10; do
             echo "== $time of 10"
-            $LIVE --exact a_page_beside_the_conversation_goes_only_where_the_guards_let_it \
-              a_canvas_and_a_board_of_it_download_as_each_format 2>&1 | tee "over.log" || failed=$((failed + 1))
-            grep -q '2 passed' over.log || grep -q 'FAILED' over.log || { echo 'the two tests were not run'; exit 1; }
+            $RAN a_page_beside_the_conversation_goes_only_where_the_guards_let_it a_canvas_and_a_board_of_it_download_as_each_format -- \
+              $LIVE --exact a_page_beside_the_conversation_goes_only_where_the_guards_let_it \
+              a_canvas_and_a_board_of_it_download_as_each_format || failed=$((failed + 1))
           done
           echo "$failed of 10 failed"
           [ "$failed" = 0 ]
@@ -233,8 +232,7 @@ jobs:
         env:
           ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
         run: |
-          $LIVE 2>&1 | tee live.log
-          if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
+          $RAN -- $LIVE
       - name: Live on macOS, the helper in app bundles
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         timeout-minutes: 20
@@ -243,8 +241,7 @@ jobs:
         run: |
           helper=$(crates/web-helper/macos/bundles.sh target/release/althar-web-helper "$RUNNER_TEMP/packaged/Althar.app/Contents/Frameworks")
           find "$RUNNER_TEMP/packaged" -maxdepth 6
-          ALTHAR_WEB_HELPER="$helper" $LIVE 2>&1 | tee live.log
-          if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
+          ALTHAR_WEB_HELPER="$helper" $RAN -- $LIVE
       - name: Live on macOS, the bundles signed with the hardened runtime
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         timeout-minutes: 20
@@ -253,8 +250,7 @@ jobs:
         run: |
           helper=$(crates/web-helper/macos/bundles.sh target/release/althar-web-helper "$RUNNER_TEMP/hardened/Althar.app/Contents/Frameworks" hardened)
           codesign -dvvv --entitlements - "$RUNNER_TEMP/hardened/Althar.app/Contents/Frameworks/Althar Web Helper.app" 2>&1 || true
-          ALTHAR_WEB_HELPER="$helper" $LIVE 2>&1 | tee live.log
-          if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
+          ALTHAR_WEB_HELPER="$helper" $RAN -- $LIVE
       # The hardened runtime with no entitlement, which is expected to refuse a framework Althar didn't sign: one test,
       # and the run says which way it went.
       - name: On macOS, the hardened runtime without the entitlements
@@ -280,9 +276,9 @@ jobs:
         run: |
           on=()
           if [ "$RUNNER_OS" = Linux ]; then on=(xvfb-run -a -s '-screen 0 1280x1024x24 -noreset'); fi
-          ${on[@]+"${on[@]}"} cargo test --locked --release -p althar-web-helper --features test-hooks --test live -- \
-            --exact the_specs_reach_a_page_on_their_port --nocapture 2>&1 | tee port.log
-          if grep -q 'skipped: ALTHAR_CEF_DIR' port.log; then echo 'the test was skipped'; exit 1; fi
+          ${on[@]+"${on[@]}"} $RAN the_specs_reach_a_page_on_their_port -- \
+            cargo test --locked --release -p althar-web-helper --features test-hooks --test live -- \
+            --exact the_specs_reach_a_page_on_their_port --nocapture
 
   hunt:
     name: Until the helper hangs (${{ matrix.runner }})
