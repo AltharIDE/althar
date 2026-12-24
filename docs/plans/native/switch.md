@@ -4,8 +4,8 @@ How everyone goes from the Electron app to the native one, in order: what does e
 what no one has tried. Walked on 24 December 2026, nothing published. The reasons are in
 [Before the first release](../native.md#before-the-first-release) and [Moving from the Electron app](shell.md#moving-from-the-electron-app).
 
-**Where it stands.** 0.13.0 is out, from 7af5e89fd. It has every migration (0129) and none of what an update to the native app needs, so
-it isn't the last Electron version. Below, that one is **0.14.0** and the first native one **0.15.0**; the numbers are the owner's.
+**Where it stands.** 0.13.0 is out, from 7af5e89fd. It has none of what an update to the native app needs, and not the newest migration
+(0130, on the branch since 24 December), so it isn't the last Electron version. Below, that one is **0.14.0** and the first native one **0.15.0**; the numbers are the owner's.
 
 | | Who has it | Reads | Goes to |
 | --- | --- | --- | --- |
