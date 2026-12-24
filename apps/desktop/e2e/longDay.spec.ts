@@ -38,9 +38,9 @@ const only = process.env.LONG_DAY_ONLY?.split(',')
 const plays = (part: (typeof PARTS)[number]) => only === undefined || only.includes(part)
 
 /** A page of a person's work: words, a table and a picture of its own colours. */
-const pageOf = (hour: number) => `<!doctype html><meta charset="utf-8"><title>Refunds , hour ${hour}</title>
+const pageOf = (hour: number) => `<!doctype html><meta charset="utf-8"><title>Refunds, hour ${hour}</title>
 <style>body{margin:0;font:15px/1.5 sans-serif}main{padding:24px}td{padding:6px 12px;border:1px solid #ddd}</style>
-<main><h1>Refunds , hour ${hour}</h1><canvas id="c" width="900" height="500"></canvas><table>${Array.from(
+<main><h1>Refunds, hour ${hour}</h1><canvas id="c" width="900" height="500"></canvas><table>${Array.from(
   { length: 200 },
   (_, row) => `<tr><td>re_${row}<td>order ${88_000 + row}<td>€${row}.00</tr>`,
 ).join('')}</table></main><script>

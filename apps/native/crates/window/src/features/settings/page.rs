@@ -781,7 +781,7 @@ impl SettingsScreen {
                 let section = self.account.get_or_init(|| {
                     AccountSection::new(state.workspace.clone(), state.host.clone(), &self.scope)
                 });
-                section.draw(own)
+                section.draw(own, || state.at_top())
             }
             "agents" => {
                 let own = self.own.clone();
