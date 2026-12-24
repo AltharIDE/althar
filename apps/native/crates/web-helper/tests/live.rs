@@ -340,7 +340,8 @@ mod integrity {
 
 /// One page takes the helper's own process and six of Chromium's (two it starts others from, one inside the sandbox, one
 /// that draws, the network's, the page's): none kept ready for a page that may come, and none for Chrome's own
-/// extensions, whose pages no one sees.
+/// extensions, whose pages no one sees. In Chromium's sandbox it takes two more, the sandbox's own: a second to start pages
+/// from, in namespaces of its own, and one that opens for the one that draws the few files it may read.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_page_takes_no_process_it_has_no_use_for() {
@@ -386,7 +387,14 @@ fn a_page_takes_no_process_it_has_no_use_for() {
             .collect();
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(kept.len() <= 6, "{kept:#?}");
+    // Under a filter of the calls it may make (seccomp's mode 2), one is in the sandbox.
+    let shut_in = kept.iter().any(|(id, ..)| {
+        std::fs::read_to_string(format!("/proc/{id}/status")).is_ok_and(|status| {
+            (status.lines()).any(|line| line.starts_with("Seccomp:") && line.ends_with('2'))
+        })
+    });
+    let own = if shut_in { 8 } else { 6 };
+    assert!(kept.len() <= own, "{} for {own}: {kept:#?}", kept.len());
     web.close(page);
     web.stop();
 }
