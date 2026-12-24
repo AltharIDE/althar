@@ -682,6 +682,7 @@ impl ChangeView {
         };
         let on_escape: althar_kit::primitives::OnEscape = {
             let (close, kept, box_focus) = (close.clone(), kept.downgrade(), box_focus.clone());
+            let content = content.clone();
             Rc::new(move |_, window, cx| {
                 // Escape in a comment's box leaves the box, not the view.
                 if box_focus.contains_focused(window, cx) {
@@ -689,6 +690,8 @@ impl ChangeView {
                         kept.picking = None;
                         kept.editing = None;
                     });
+                    // Its focus goes to the view, as below.
+                    content.focus(window, cx);
                     window.refresh();
                 } else {
                     close(window, cx);
@@ -1603,12 +1606,25 @@ impl Body<'_> {
                 .child(one.alone(self.file.path.clone()))
                 .into_any_element()
         };
+        // The box goes, and the view takes its focus back, as Radix's `FocusScope` does: Tab would else go on from the
+        // window's first control, behind the view.
+        let focus_back: Act = {
+            let (view, inside) = (self.view_focus.clone(), self.box_focus.clone());
+            Rc::new(move |window, cx| {
+                if let Some(view) = &view
+                    && inside.contains_focused(window, cx)
+                {
+                    view.focus(window, cx);
+                }
+            })
+        };
         for one in &self.comments {
             let Some(line) = one.line else { continue };
             let node = match (&editing, &self.on_edit) {
                 (Some(editing), Some(on_edit)) if *editing == one.id => {
                     let (id, on_edit, submit) = (one.id.clone(), on_edit.clone(), kept.clone());
                     let cancel = kept.clone();
+                    let (sent, left) = (focus_back.clone(), focus_back.clone());
                     let mut editor = LineCommentBox::new(
                         parts.child(&format!("edit-{}", one.id)),
                         ct.lines(
@@ -1620,10 +1636,12 @@ impl Body<'_> {
                         move |note, window, cx| {
                             on_edit(&id, note, window, cx);
                             submit.update(cx, |kept, _| kept.editing = None);
+                            sent(window, cx);
                             window.refresh();
                         },
                         move |window, cx| {
                             cancel.update(cx, |kept, _| kept.editing = None);
+                            left(window, cx);
                             window.refresh();
                         },
                     )
@@ -1632,9 +1650,11 @@ impl Body<'_> {
                     .text(ct);
                     if let Some(remove) = parts.on_remove.clone() {
                         let (id, kept) = (one.id.clone(), kept.clone());
+                        let gone = focus_back.clone();
                         editor = editor.on_remove(move |window, cx| {
                             remove(&id, window, cx);
                             kept.update(cx, |kept, _| kept.editing = None);
+                            gone(window, cx);
                             window.refresh();
                         });
                     }
@@ -1667,6 +1687,7 @@ impl Body<'_> {
             (pick_range, picked, self.on_comment.clone())
         {
             let (path, submit, cancel) = (self.file.path.clone(), kept.clone(), kept.clone());
+            let (sent, left) = (focus_back.clone(), focus_back.clone());
             let lines_words =
                 ct.lines(side_of(picked.side), picked.start as f64, picked.end as f64);
             // Keyed by the line it stands under, as the web's box is drawn anew where the range takes it to another, and
@@ -1686,10 +1707,12 @@ impl Body<'_> {
                         cx,
                     );
                     submit.update(cx, |kept, _| kept.picking = None);
+                    sent(window, cx);
                     window.refresh();
                 },
                 move |window, cx| {
                     cancel.update(cx, |kept, _| kept.picking = None);
+                    left(window, cx);
                     window.refresh();
                 },
             )
@@ -1864,6 +1887,7 @@ impl Body<'_> {
                 let section = with_gone(section, gone).child(
                     el(&STYLES, "diff")
                         .style("min-width", format!("{width}px"))
+                        .holding()
                         .styling(diff),
                 );
                 match truncated {
@@ -1947,7 +1971,10 @@ mod tests {
         time::Duration,
     };
 
-    use althar_kit::observe;
+    use althar_kit::{
+        observe,
+        theme::{ActiveTheme as _, colour},
+    };
     use gpui_kit::{Modifiers, MouseButton, VisualTestContext, accesskit, div, point};
     use serde_json::json;
 
@@ -2099,6 +2126,11 @@ mod tests {
                     .collect::<Vec<_>>()
                     .join("\n")
             })
+        }
+
+        /// Whether the view, or something in it, has the focus.
+        fn has_the_focus(&mut self) -> bool {
+            self.cx.update(|window, cx| window.focused(cx).is_some())
         }
 
         fn keys(&mut self, typed: &str) {
@@ -2423,9 +2455,21 @@ mod tests {
         shown.press(R::Button, "line 3");
         assert!(shown.has(R::Form, "Comment on"));
         shown.press(R::MultilineTextInput, "Comment on");
-        shown.keys("j escape");
+        shown.keys("j");
+        // The box has the focus, and the change it is in no ring: four bars, each quad as wide as what it is round.
+        let ringed = shown.cx.update(|window, cx| {
+            let ring = colour(cx.theme().tokens.signal);
+            let quads = window.painted_quads();
+            (quads.iter())
+                .filter(|quad| quad.border_color == ring && quad.bounds.size.width.as_f32() > 1200.)
+                .count()
+        });
+        assert_eq!(ringed, 0);
+        shown.keys("escape");
         assert!(!shown.has(R::Form, "Comment on"));
         assert_eq!(shown.heard.all(), Vec::<String>::new());
+        // The view has the focus its box had: Tab goes on in it, not from the window's first control.
+        assert!(shown.has_the_focus());
     }
 
     /// Its lines are dragged over and copied, their numbers and signs left out, and its keys still work.

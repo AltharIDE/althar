@@ -6,6 +6,7 @@ use ropey::Rope;
 use sum_tree::Bias;
 
 use super::{InputBaseState, RopeExt as _, cursor::CursorSelection};
+use crate::input::rope_ext::unspaced_word;
 use crate::text_boundary::word_range_from_chars;
 
 /// Unique identifier for a cursor/selection.
@@ -138,6 +139,9 @@ impl TextSelector {
             offset -= last.len_utf8();
         }
         let char = text.char_at(offset)?;
+        if let Some(word) = unspaced_word(text, offset) {
+            return Some(word);
+        }
 
         let end = offset + char.len_utf8();
         let prev_chars = text.chars_at(offset).reversed().take(128);

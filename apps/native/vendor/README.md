@@ -837,6 +837,25 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     at many sizes stood a pixel lower than its, and a row of two sizes on one baseline was a pixel taller. The app says where
     it is so (`gpui::keep_descenders`), which the gallery's captures, set as headless Chromium sets them, don't. What
     is kept of a painted line for a test says its baseline by the display's pixels, as it is drawn.
+195. **Letters are set apart by clusters, and not where they join** (`cosmic-text`, `gpui`, `gpui_platform_apple`,
+    `gpui_platform_windows`). Letter-spacing was added after each glyph on Linux, so that an accent or a Thai vowel was
+    pushed off its letter; it is added once a cluster, after its last glyph, as the other two systems already had it. On all
+    three none is set between letters of a script whose letters join (Arabic, Syriac and nine more), nor beside the figures
+    and the points among them, but after a space, as a browser sets it (CSS Text, "cursive scripts": `letters_join`).
+196. **A face with no bold is thickened as much as Chromium does** (`gpui_renderer_wgpu`). Its outline grew by a 24th to a
+    32nd of the size on each side, twice Skia's, and up and to the right alone: it grows by half that on either side.
+197. **A sign with a skin tone is one emoji** (`gpui_renderer_wgpu`). ✍🏾 was a sign, as ✍ is by itself, and a box.
+198. **A field's tabs stop every eight spaces** (`gpui-base`). They stopped every two, which an editor of code indents by; a
+    browser's field has `tab-size: 8` (`tab_stops`).
+199. **A line breaks where Chromium's ICU breaks it** (`gpui`). By Unicode 17's rules, `line-break: normal`: Japanese before a
+    small kana and before `ー`, Chinese around its quotes and Hebrew after its hyphens. And between the words of Thai, Lao,
+    Khmer and Burmese, where the app says how to find them (`find_words_with`): GPUI has no list of their words.
+200. **What a frame does after it is drawn goes by what changed** (`gpui`). Four things were done in every frame for all that
+    is in the window. A scene in which something stacks out of the order it was painted in, or a group has one thing over
+    another, was put together as it was painted and then again: after a frame that had to be, the next keeps only its
+    operations until it is finished (`Scene::put_together_once`). It was put together in new room each time, and is now in
+    what the last one left. Every entity read was told off and told again, and every element's state was moved from one
+    frame's table to the next's: now only those that came or went are.
 
 ### What the patches don't do yet
 

@@ -804,11 +804,15 @@ impl Reads {
             };
             let was = watcher.shown;
             watcher.shown = shown;
-            // Shown again: what the feed marked meanwhile is read now.
+            // Shown again: what the feed marked meanwhile is read now, and what failed, as only what shows is read again when
+            // the workspace is back.
             let comes = shown && !was;
             (
                 comes,
-                comes && entry.stale && !entry.reading && entry.fetch.is_some(),
+                comes
+                    && (entry.stale || entry.failed.is_some())
+                    && !entry.reading
+                    && entry.fetch.is_some(),
             )
         };
         if read {

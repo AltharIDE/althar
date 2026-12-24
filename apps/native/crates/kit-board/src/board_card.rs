@@ -492,7 +492,11 @@ impl RenderOnce for BoardCard {
                 |shell, task| shell.child(started_by(&id, task, self.on_open_started_by.clone())),
             )
             .when(!self.next.is_empty(), |shell| {
-                shell.child(el(&BOARD, "strip").styling(NextSteps::new().children(self.next)))
+                shell.child(
+                    el(&BOARD, "strip")
+                        .holding()
+                        .styling(NextSteps::new().children(self.next)),
+                )
             })
             .when_some(self.corner, |shell, corner| {
                 shell.child(el(&STYLES, "corner").element(corner))
