@@ -25,6 +25,7 @@ use super::{
     picture::{Picture, css},
 };
 use crate::{
+    motion::Moved,
     observe::{Moves, READS, styled_part},
     theme::{ActiveTheme, colour},
 };
@@ -228,6 +229,14 @@ impl RenderOnce for ProjectMark {
                     .into_any_element()
                 }
             };
+            // `translate(-50%, -50%)` from the mark's middle, which Chromium puts on a whole pixel before it moves it.
+            let scale = window.scale_factor();
+            let ring = Moved::new(ring, point(px(0.), px(0.)), 1.).placed(move |laid| {
+                laid.center().map(|middle| {
+                    let middle = f32::from(middle) * scale;
+                    px(((middle + 0.5).floor() - middle) / scale)
+                })
+            });
             mark = mark.child(
                 div()
                     .absolute()

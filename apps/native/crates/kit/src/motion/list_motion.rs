@@ -124,6 +124,8 @@ struct Update {
     number: u64,
     /// Drawn in another list than before.
     travelled: HashSet<SharedString>,
+    /// Drawn in the list they were in, after other items than before: they are to slide.
+    pushed: HashSet<SharedString>,
     shifted: bool,
 }
 
@@ -264,6 +266,16 @@ impl State {
             .filter(|(key, list)| before.get(*key).is_some_and(|was| was != *list))
             .map(|(key, _)| key.clone())
             .collect();
+        let mut pushed = HashSet::new();
+        for (list, keys) in lists {
+            let Some((_, had)) = was.iter().find(|(was, _)| was == list) else {
+                continue;
+            };
+            let same = keys.iter().zip(had).take_while(|(now, was)| now == was);
+            let same = same.count();
+            let after = keys.iter().skip(same).filter(|key| had.contains(key));
+            pushed.extend(after.cloned());
+        }
         if came.len() <= FRESH {
             for key in &came {
                 self.entering.insert(key.clone(), (now, number));
@@ -312,6 +324,7 @@ impl State {
         self.update = Some(Update {
             number,
             travelled,
+            pushed,
             shifted: false,
         });
     }
@@ -571,6 +584,20 @@ impl HeldPress {
 }
 
 impl Lists {
+    /// Whether an item is on its way to its place in its list, or is to set off in this frame, as its lists were just
+    /// told: what its CSS says of it as it slides.
+    pub fn slides(&self, key: &SharedString, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        let going = state.journeys.get(key).is_some_and(|it| {
+            let by = it.by_at(super::now(cx));
+            !it.travel && by.is_some()
+        });
+        going
+            || !state.still
+                && !state.reduced
+                && (state.update.as_ref()).is_some_and(|update| update.pushed.contains(key))
+    }
+
     /// A line within that keeps an order of its own (a row moved by a key, or dragged), said as it is drawn: its items slide
     /// as that changes, though these lists were told nothing, and are a drag's while `still`, as is the update that ends it.
     pub fn line(
