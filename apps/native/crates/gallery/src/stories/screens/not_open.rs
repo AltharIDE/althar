@@ -83,5 +83,6 @@ fn data_not_moved(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         screen = screen.show(show);
     }
     screen = screen.version(props.get("version"));
-    wired!(props, screen, on_get "onGet", on_show_backup "onShowBackup", on_report "onReport").into_any_element()
+    wired!(props, screen, on_get "onGet", on_show_backup "onShowBackup", on_report "onReport")
+        .into_any_element()
 }
