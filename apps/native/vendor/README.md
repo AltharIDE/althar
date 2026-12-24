@@ -784,6 +784,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     out. A conversation's wide picture begins at the middle of its column and is moved back by half of itself, so the
     conversation scrolled sideways and kept the room of a scrollbar at its foot, where its last line was cut. A style says
     how far its transform moves it at rest (`Style::moved`), and what holds it scrolls by that.
+187. **What the app gives the focus can be scrolled to** (`gpui`). A browser scrolls to what a page focuses itself, and only
+    what Tab reached was (`Window::reveal_focus`).
 
 ### What the patches don't do yet
 
