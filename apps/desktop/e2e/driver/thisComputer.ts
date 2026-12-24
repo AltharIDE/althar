@@ -35,9 +35,9 @@ export const inZone = (zone: Zone): (() => void) => {
 }
 
 /** What an app started on `home` is told of the desktop, so it reads the proxy where `throughProxy` sets it. */
-export const proxyDesktop: Readonly<Record<string, string>> =
+export const proxyDesktop = (home: string): Readonly<Record<string, string>> =>
   // GNOME's settings, in a file of the app's own home rather than the person's: no service writes it, which would have another home.
-  process.platform === 'linux' ? { XDG_CURRENT_DESKTOP: 'GNOME', GSETTINGS_BACKEND: 'keyfile' } : {}
+  process.platform === 'linux' ? { XDG_CURRENT_DESKTOP: 'GNOME', GSETTINGS_BACKEND: 'keyfile', XDG_CONFIG_HOME: join(home, '.config') } : {}
 
 const INTERNET = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'
 
@@ -65,9 +65,8 @@ export const throughProxy = (home: string, port: number | null): void => {
     }
     return
   }
-  const { XDG_CONFIG_HOME: _, ...rest } = process.env
   const set = (schema: string, key: string, value: string) =>
-    execFileSync('gsettings', ['set', schema, key, value], { env: { ...rest, HOME: home, ...proxyDesktop } })
+    execFileSync('gsettings', ['set', schema, key, value], { env: { ...process.env, HOME: home, ...proxyDesktop(home) } })
   if (port !== null)
     for (const scheme of ['http', 'https']) {
       set(`org.gnome.system.proxy.${scheme}`, 'host', '127.0.0.1')
