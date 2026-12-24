@@ -28,3 +28,4 @@ pub mod view;
 pub mod r#virtual;
 #[cfg(feature = "views")]
 pub mod workbench_view;
+pub mod writing;

@@ -72,13 +72,23 @@ pub fn draw(
             let drawn = match &element.kind {
                 ElementKind::Html => html::draw(element, at, slotted, window),
                 ElementKind::Component(module) => {
+                    // A component with a root of its own takes what its parent's class says; a provider draws none.
+                    let said = at
+                        .attr(html::WITHIN)
+                        .filter(|said| !said.is_empty() && !element.name.ends_with("Provider"));
+                    let mut placed = at.with_placed(false);
+                    if said.is_some() {
+                        placed = placed.with_attr(html::WITHIN.into(), "".into());
+                    }
                     match registry().component_of(module, &element.name) {
                         // What it is given, it lays out itself.
-                        Some(build) => build(
-                            &Props::new(&element.props, at.with_placed(false)),
-                            window,
-                            cx,
-                        ),
+                        Some(build) => {
+                            let drawn = build(&Props::new(&element.props, placed), window, cx);
+                            match said {
+                                Some(said) => html::within(drawn, &said, at),
+                                None => drawn,
+                            }
+                        }
                         None => missing(format!("{} ({module})", element.name)),
                     }
                 }

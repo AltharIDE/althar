@@ -40,19 +40,108 @@ const motionValues: readonly { name: string; read: (entry: MotionValues) => numb
   { name: 'rotate', read: (entry) => entry.rotate, floor: motionFloor.degrees },
 ]
 
+/** A part's name without its number among those of the name (`line span#4`). */
+const nameOf = (part: string) => part.replace(/#\d+$/, '')
+/** Its number: the first has none. */
+const numberOf = (part: string) => Number(/#(\d+)$/.exec(part)?.[1] ?? 1)
+
+/**
+ * Native's motion with its parts of one name numbered as the web's are. Parts are numbered as they are first drawn,
+ * which a frame's difference in when one comes changes for all after it: so those at rest (drawn in the last sample)
+ * are paired by where they rest, the nearest two first, and those gone by then in their order. Where the two sides have
+ * another number of a name at rest, that is a difference, and what is left has no pair.
+ */
+const numberedAsWeb = (web: Motion, native: Motion): { native: Motion; differences: string[] } => {
+  const differences: string[] = []
+  const named = (motion: Motion) => {
+    const all = new Map<string, Map<string, MotionValues>>()
+    motion.samples.forEach((sample, at) => {
+      for (const entry of sample.nodes) {
+        if (entry.part === undefined || entry.index !== undefined) continue
+        const group = all.get(nameOf(entry.part)) ?? new Map<string, MotionValues>()
+        all.set(nameOf(entry.part), group.set(entry.part, entry))
+      }
+      if (at < motion.samples.length - 1) return
+      const here = new Set(sample.nodes.map((entry) => entry.part))
+      for (const group of all.values()) for (const part of group.keys()) if (here.has(part)) resting.add(`${ids.get(motion)} ${part}`)
+    })
+    return all
+  }
+  const ids = new Map([
+    [web, 'web'],
+    [native, 'native'],
+  ])
+  const resting = new Set<string>()
+  const ours = named(web)
+  const theirs = named(native)
+  const renamed = new Map<string, string>()
+  for (const [name, webGroup] of ours) {
+    const nativeGroup = theirs.get(name)
+    if (!nativeGroup || (webGroup.size < 2 && nativeGroup.size < 2)) continue
+    const split = (group: ReadonlyMap<string, MotionValues>, side: string) => {
+      const parts = [...group.keys()]
+      const rests = (part: string) => resting.has(`${side} ${part}`)
+      return { rest: parts.filter(rests), gone: parts.filter((part) => !rests(part)) }
+    }
+    const one = split(webGroup, 'web')
+    const two = split(nativeGroup, 'native')
+    // Some say no box (what a script turns): those go by their numbers alone.
+    if ([...one.rest.map((part) => webGroup.get(part)), ...two.rest.map((part) => nativeGroup.get(part))].some((part) => !part?.box))
+      continue
+    // Where as many rest on each side, by their places among themselves: all of them may stand off by as much (what only a
+    // screen reader reads, in a view that scrolls).
+    const middle = (parts: readonly string[], group: ReadonlyMap<string, MotionValues>, axis: 'x' | 'y') =>
+      one.rest.length === two.rest.length && parts.length > 0
+        ? parts.reduce((sum, part) => sum + group.get(part)!.box![axis], 0) / parts.length
+        : 0
+    const dx = middle(two.rest, nativeGroup, 'x') - middle(one.rest, webGroup, 'x')
+    const dy = middle(two.rest, nativeGroup, 'y') - middle(one.rest, webGroup, 'y')
+    const away = (a: string, b: string) => {
+      const [x, y] = [webGroup.get(a)!.box!, nativeGroup.get(b)!.box!]
+      return Math.hypot(x.x + dx - y.x, x.y + dy - y.y) + Math.abs(x.width - y.width) + Math.abs(x.height - y.height)
+    }
+    // Two in one place, to half a pixel (lines out of sight, not laid out), are told apart by their numbers.
+    const pairs = one.rest
+      .flatMap((a) => two.rest.map((b) => ({ a, b, away: Math.round(away(a, b) * 2), order: Math.abs(numberOf(a) - numberOf(b)) })))
+      .toSorted((a, b) => a.away - b.away || a.order - b.order)
+    const free = { web: new Set(one.rest), native: new Set(two.rest) }
+    for (const { a, b } of pairs) {
+      if (!free.web.has(a) || !free.native.has(b)) continue
+      free.web.delete(a)
+      free.native.delete(b)
+      renamed.set(b, a)
+    }
+    two.gone.forEach((part, at) => renamed.set(part, one.gone[at] ?? `${part} (native’s)`))
+    if (one.rest.length === two.rest.length) continue
+    const alone = [...[...free.web].map((part) => `the web's "${part}"`), ...[...free.native].map((part) => `native's "${part}"`)]
+    differences.push(`${one.rest.length} parts "${name}" rest on the web and ${two.rest.length} on native: ${alone.join(', ')} has no pair`)
+    for (const part of free.native) renamed.set(part, `${part} (native’s)`)
+  }
+  const samples = native.samples.map((sample) => ({
+    ...sample,
+    nodes: sample.nodes.map((entry): typeof entry => {
+      if (entry.part === undefined || entry.index !== undefined) return entry
+      const { index: _, ...rest } = entry
+      return { ...rest, part: renamed.get(entry.part) ?? entry.part }
+    }),
+  }))
+  return { native: { ...native, samples }, differences }
+}
+
 /*
  * Rule 6: the same samples, and at each, the same things drawn with the same values: opacity within 0.02, each other
  * value within 1% of its range over the web's samples of that thing (with a floor for rounding; the size it settles
  * at may be 0.25 px off, and its way there is compared from it), and the same colours where both give them. A thing is a node by its index or a part by its name. Where the web passes the value
  * it settles at (a spring's overshoot, often under 1% of the range), native must pass it too, on the same side.
  * Where a thing is wholly transparent on both sides (its opacity is what it is painted at, all it is in counted), its
- * place there, `dx` and `dy`, isn't compared: nobody sees it. Seen on either side, it is.
+ * place there, `dx` and `dy`, isn't compared: nobody sees it. Seen on either side, it is. A part so transparent that
+ * only one side draws in a sample isn't a difference there either, but at rest it is.
  */
-export const compareMotion = (web: Motion | null, native: Motion | null, nodes: readonly CaseNode[]): string[] => {
-  if (!web && !native) return []
+export const compareMotion = (web: Motion | null, drawn: Motion | null, nodes: readonly CaseNode[]): string[] => {
+  if (!web && !drawn) return []
   if (!web) return ["native has motion.json and the web hasn't"]
-  if (!native) return ['motion.json is missing on native']
-  const differences: string[] = []
+  if (!drawn) return ['motion.json is missing on native']
+  const { native, differences } = numberedAsWeb(web, drawn)
   if (web.trigger !== native.trigger) differences.push(`the trigger is ${web.trigger} on the web and ${native.trigger} on native`)
   const label = (entry: MotionKey) => {
     if (entry.index === undefined) return `part "${entry.part}"`
@@ -88,7 +177,10 @@ export const compareMotion = (web: Motion | null, native: Motion | null, nodes: 
   }
   const webEnds = ends(web)
   const nativeEnds = ends(native)
+  // Drawn on one side alone, a part nobody sees yet, or any more, is no difference; but at rest it is.
+  const rest = web.samples.at(-1)
   for (const sample of web.samples) {
+    const unseenAlone = (entry: MotionValues) => entry.opacity === 0 && sample !== rest
     const other = native.samples.find((one) => one.t === sample.t)
     if (!other) {
       differences.push(`native has no sample at ${sample.t} ms`)
@@ -100,6 +192,7 @@ export const compareMotion = (web: Motion | null, native: Motion | null, nodes: 
       const twin = theirs.get(key)
       theirs.delete(key)
       if (!twin) {
+        if (unseenAlone(entry) && entry.part !== undefined) continue
         differences.push(`at ${sample.t} ms, ${label(entry)} is drawn on the web and not on native`)
         continue
       }
@@ -138,7 +231,10 @@ export const compareMotion = (web: Motion | null, native: Motion | null, nodes: 
       }
       if (off.length > 0) differences.push(`at ${sample.t} ms, ${label(entry)}: ${off.join(', ')}`)
     }
-    for (const entry of theirs.values()) differences.push(`at ${sample.t} ms, native draws ${label(entry)}, which the web doesn't`)
+    for (const entry of theirs.values()) {
+      if (unseenAlone(entry) && entry.part !== undefined) continue
+      differences.push(`at ${sample.t} ms, native draws ${label(entry)}, which the web doesn't`)
+    }
   }
   const extra = native.samples.filter((sample) => !web.samples.some((one) => one.t === sample.t)).map((sample) => `${sample.t}`)
   if (extra.length > 0) differences.push(`native has samples the web hasn't, at ${extra.join(', ')} ms`)

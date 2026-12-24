@@ -10,9 +10,12 @@ mod coming_next;
 mod home;
 mod launch;
 mod not_open;
+mod project_home;
+mod project_repositories;
 mod project_task_rules;
 mod welcome;
 mod whats_new;
+mod windows;
 mod workspace_welcome;
 mod your_account;
 
@@ -26,9 +29,12 @@ pub fn register(registry: &mut Registry) {
     home::register(registry);
     launch::register(registry);
     not_open::register(registry);
+    project_home::register(registry);
+    project_repositories::register(registry);
     project_task_rules::register(registry);
     welcome::register(registry);
     whats_new::register(registry);
+    windows::register(registry);
     workspace_welcome::register(registry);
     your_account::register(registry);
 }
