@@ -1056,15 +1056,21 @@ impl<NodeContext> TaffyTree<NodeContext> {
                 continue;
             }
             let after = if floats { Rect::ZERO } else { layout.margin + padding };
-            let shown = self.shown_to((*id).into());
-            end.width = end.width.max(layout.location.x - border.left + shown.width.max(layout.size.width + after.right));
-            end.height =
-                end.height.max(layout.location.y - border.top + shown.height.max(layout.size.height + after.bottom));
+            let (shown, at) = (self.shown_to((*id).into()), self.shown_at((*id).into()));
+            end.width = end.width.max(at.x - border.left + shown.width.max(layout.size.width + after.right));
+            end.height = end.height.max(at.y - border.top + shown.height.max(layout.size.height + after.bottom));
         }
         Size {
             width: (end.width - inside.width + gutter(style.overflow.y)).max(0.0),
             height: (end.height - inside.height + gutter(style.overflow.x)).max(0.0),
         }
+    }
+
+    /// Where a node's corner is shown in what holds it: where it is laid out, and moved from there by its transform.
+    fn shown_at(&self, node: NodeId) -> Point<f32> {
+        let data = &self.nodes[node.into()];
+        let (at, size, moved) = (data.unrounded_layout.location, data.unrounded_layout.size, data.style.moved);
+        Point { x: at.x + moved.x.0 * size.width + moved.x.1, y: at.y + moved.y.0 * size.height + moved.y.1 }
     }
 
     /// How far right and down of a node's own corner what it shows reaches: its box, and along an axis it doesn't
@@ -1081,7 +1087,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
             if child.style.display == Display::None {
                 continue;
             }
-            let (at, shown) = (child.unrounded_layout.location, self.shown_to(*id));
+            let (at, shown) = (self.shown_at(*id), self.shown_to(*id));
             if visible.x {
                 end.width = end.width.max(at.x + shown.width);
             }
@@ -1221,7 +1227,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
 mod tests {
 
     use super::*;
-    use crate::style::{AlignItems, Dimension, Display, FlexDirection};
+    use crate::style::{AlignItems, Dimension, Display, FlexDirection, Position};
     use crate::style_helpers::*;
     use crate::util::sys;
 
@@ -1809,5 +1815,61 @@ mod tests {
         taffy.compute_layout_with_measure(grid, Size::MAX_CONTENT, measure).unwrap();
         assert_eq!(taffy.layout(beside).unwrap().location.y, 0.0);
         assert_eq!(taffy.layout(grid).unwrap().size.height, 10.0);
+    }
+
+    /// A box is scrolled to where its transform shows it: one as wide as its room, begun at the middle and moved back by half
+    /// of itself, overflows nothing, itself or through what holds it.
+    #[test]
+    fn what_a_transform_moves_is_scrolled_to_where_it_is_shown() {
+        for (moved, over) in [((-0.5, 0.0), 0.0), ((0.0, 0.0), 45.0), ((0.0, -30.0), 15.0)] {
+            let mut taffy: TaffyTree<()> = TaffyTree::new();
+            let sized = |width: f32| Style {
+                size: Size { width: length(width), height: length(10.0) },
+                flex_shrink: 0.0,
+                ..Default::default()
+            };
+            let wide = Style {
+                margin: Rect { left: length(50.0), right: length(0.0), top: length(0.0), bottom: length(0.0) },
+                moved: Point { x: moved, y: (0.0, 0.0) },
+                ..sized(95.0)
+            };
+            let wide = taffy.new_leaf(wide).unwrap();
+            let column = taffy.new_with_children(sized(100.0), &[wide]).unwrap();
+            let scroller = taffy.new_with_children(sized(100.0), &[column]).unwrap();
+            taffy.compute_layout(scroller, Size::MAX_CONTENT).unwrap();
+            assert_eq!(taffy.scroll_range(scroller).width, over, "{moved:?}");
+            assert_eq!(taffy.scroll_range(column).width, over, "{moved:?}");
+        }
+    }
+
+    /// A box set out of the flow past an edge is scrolled to where it can be, at the right and the bottom, moved or not; past
+    /// the left and the top it can't be reached. Under what clips between, none of it counts.
+    #[test]
+    fn what_stands_past_an_edge_is_scrolled_to_where_it_can_be_reached() {
+        let past = |side: f32, moved: f32, clip: Overflow| {
+            let mut taffy: TaffyTree<()> = TaffyTree::new();
+            let floating = Style {
+                position: Position::Absolute,
+                size: Size { width: length(40.0), height: length(10.0) },
+                inset: Rect { left: length(side), right: auto(), top: length(0.0), bottom: auto() },
+                moved: Point { x: (0.0, moved), y: (0.0, 0.0) },
+                ..Default::default()
+            };
+            let floating = taffy.new_leaf(floating).unwrap();
+            let sized = |overflow: Overflow| Style {
+                size: Size { width: length(100.0), height: length(50.0) },
+                overflow: Point { x: overflow, y: overflow },
+                ..Default::default()
+            };
+            let column = taffy.new_with_children(sized(clip), &[floating]).unwrap();
+            let scroller = taffy.new_with_children(sized(Overflow::Hidden), &[column]).unwrap();
+            taffy.compute_layout(scroller, Size::MAX_CONTENT).unwrap();
+            taffy.scroll_range(scroller).width
+        };
+        assert_eq!(past(80.0, 0.0, Overflow::Visible), 20.0);
+        assert_eq!(past(-20.0, 0.0, Overflow::Visible), 0.0);
+        assert_eq!(past(80.0, -20.0, Overflow::Visible), 0.0);
+        assert_eq!(past(-20.0, 90.0, Overflow::Visible), 10.0);
+        assert_eq!(past(80.0, 0.0, Overflow::Hidden), 0.0);
     }
 }
