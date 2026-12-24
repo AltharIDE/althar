@@ -23,8 +23,64 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The order the packages' functions are laid out in (apps/native/scripts/order), recorded from this very commit's app as
+  # it runs, so it is never as old as the file in the repository. A Mac's package takes it too, and release.yml, for the
+  # commit this passed on. Where it can't be recorded the packages take the repository's, and say so where that is old.
+  order:
+    name: The functions' order
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+      - uses: ./.github/actions/native
+      # Chromium's own sandbox, as the end-to-end run lets it start.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # What the Linux package's last build left: its crates are built alike, but for the app's own.
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/native/target
+            !apps/native/target/dist/libcef.so
+            !apps/native/target/dist/libcef.dll
+          key: native-package-built-symbols-ubuntu-24.04-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: native-package-built-symbols-ubuntu-24.04-
+      - run: bun run build
+        working-directory: apps/desktop
+      # The driver reads the store with `node:sqlite`, which the Bun the repository is pinned to lacks.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun run order
+      - uses: actions/upload-artifact@v6
+        with:
+          name: native-functions-order
+          path: apps/native/scripts/order/functions.txt
+          if-no-files-found: error
+          # As long as a release may be tagged on a commit whose packages were tried.
+          retention-days: 90
+
   package:
     name: Native package (${{ matrix.os }})
+    needs: order
+    # Whatever became of the order.
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -68,6 +124,13 @@ jobs:
             !apps/native/target/dist/libcef.dll
           key: native-package-built-symbols-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: native-package-built-symbols-${{ matrix.os }}-
+      - name: The functions' order, as recorded from this commit
+        if: runner.os != 'Windows'
+        continue-on-error: true
+        uses: actions/download-artifact@v6
+        with:
+          name: native-functions-order
+          path: apps/native/scripts/order
       - id: package
         # A Mac's two builds and their one feed as release.yml makes them, less who signs.
         run: ${{ runner.os == 'macOS' && 'node ../desktop/scripts/release.ts --native --unsigned' || 'bun run package --unsigned' }}
