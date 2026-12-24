@@ -778,6 +778,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     What had the focus in the dialog gone, the focus is said to be on the dialog, not on the window.
 183. **What has the focus in a window nothing was pressed in shows it** (`gpui`). What takes the focus by itself as a window
     opens, as the button a question starts on, matches `:focus-visible` in a page until a pointer is pressed in it.
+187. **A window whose GPU doesn't come back is drawn by software** (`gpui_renderer_wgpu`). Once a device was lost, only another
+    GPU was taken for it, looked for each frame for as long as it took: a computer whose GPU is gone (an external one
+    unplugged, a driver that stays down), or that never had one, showed its last frame for good. Software is taken after ten
+    tries, or at once where it was software that drew, as Chromium goes over to it.
 
 ### What the patches don't do yet
 
