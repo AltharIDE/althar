@@ -5,6 +5,8 @@ import { join } from 'node:path'
 
 import { expect, test } from 'vite-plus/test'
 
+import { from } from '../../../native/scripts/package/olderFeeds'
+import { feedsMissing } from '../../../native/scripts/package/storeKnown'
 import { FEEDS, nameBoth, ourName } from '../../scripts/feeds'
 import { follow } from '../../src/main/updates/channel'
 
@@ -47,6 +49,14 @@ const electron = (version: string): Release => {
   }
 }
 
+const native = (version: string, last: string): Release =>
+  Object.fromEntries(
+    SYSTEMS.flatMap(({ feed, file }) => [
+      [ourName(feed), feedOf(version, file)],
+      [feed, from(`v${last}`, electron(last)[feed] ?? '')],
+    ]),
+  )
+
 /** What an app is told of, and where it fetches it, while `tag` is the latest release. */
 const told = async (tag: string, release: Release, platform: string, app: 'old' | 'new') => {
   // As electron-updater starts.
@@ -66,6 +76,16 @@ const told = async (tag: string, release: Release, platform: string, app: 'old' 
   return { version: info.version, url: provider.resolveFiles(info).map(({ url }) => url.href.replace(`${releases}/download/`, ''))[0] }
 }
 
+test.each(SYSTEMS)(
+  'on $platform, an app older than 0.13 is told of the last Electron version by a native release, and a later one of the native',
+  async ({ platform, file }) => {
+    const tag = 'v0.14.0'
+    const release = native('0.14.0', '0.13.2')
+    expect(await told(tag, release, platform, 'old')).toEqual({ version: '0.13.2', url: `v0.13.2/Althar-0.13.2${file}` })
+    expect(await told(tag, release, platform, 'new')).toEqual({ version: '0.14.0', url: `v0.14.0/Althar-0.14.0${file}` })
+  },
+)
+
 test('an Electron release tells every app of itself', async () => {
   for (const app of ['old', 'new'] as const)
     expect(await told('v0.13.0', electron('0.13.0'), 'linux', app)).toEqual({ version: '0.13.0', url: 'v0.13.0/Althar-0.13.0.AppImage' })
@@ -81,4 +101,18 @@ test('an app that reads our feed still takes nothing older than itself', () => {
   }
   follow(updater as { channel: string | null; allowDowngrade: boolean })
   expect(updater.allowDowngrade).toBe(false)
+})
+
+test('another release’s feed is carried whole but for where its files are, and only that release’s', () => {
+  const feed = `${feedOf('0.13.2', '.AppImage')}minimumGlibc: '2.31'\n`
+  expect(from('v0.13.2', feed)).toBe(feed.replaceAll(/: (Althar-)/g, ': ../v0.13.2/$1'))
+  expect(() => from('v0.13.1', feed)).toThrow('another version')
+  expect(() => from('v0.13.2', from('v0.13.2', feed))).toThrow('elsewhere')
+  expect(() => from('v0.13.2', 'version: 0.13.2\n')).toThrow('names no file')
+})
+
+test('a native release waits for an Electron one that reads our feed', () => {
+  const assets = (names: ReadonlyArray<string>) => ({ assets: names.map((name) => ({ name })) })
+  expect(feedsMissing(assets(FEEDS))).toEqual(['althar-mac.yml', 'althar.yml', 'althar-linux.yml'])
+  expect(feedsMissing(assets([...FEEDS, 'althar-mac.yml', 'althar.yml', 'althar-linux.yml']))).toEqual([])
 })
