@@ -280,9 +280,12 @@ jobs:
           security import signs.p12 -k signs.keychain-db -P "$password" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" signs.keychain-db > /dev/null
           security list-keychains -d user -s signs.keychain-db login.keychain-db
-          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain signs.crt
+          # Where its key is: another copy of the certificate alone would be found first, and sign nothing.
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k "$HOME/Library/Keychains/signs.keychain-db" signs.crt
           rm -f signs.key signs.p12
           security find-identity -v -p codesigning
+          # It signs, before the hour the packages take.
+          cp /bin/ls signed && codesign --force --sign "$name" --timestamp --options runtime signed && codesign -dvv signed && rm signed
           echo "ALTHAR_MAC_IDENTITY=$name" >> "$GITHUB_ENV"
           echo 'ALTHAR_MAC_NO_TEAM=1' >> "$GITHUB_ENV"
       # Not as a release's, which CI has signed and notarized by Althar's own.
