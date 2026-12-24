@@ -178,22 +178,7 @@ fn set_clipboard_bytes<T>(data: &[T], format: u32) -> Result<()> {
 }
 
 /// The name a link's shortcut is given: the words it was shown with, or its address, less what no file's name may hold.
-fn shortcut_name(html: Option<&str>, link: &str) -> String {
-    let mut words = String::new();
-    let mut in_tag = false;
-    for letter in html.unwrap_or_default().chars() {
-        match letter {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => words.push(letter),
-            _ => {}
-        }
-    }
-    let words = (words.replace("&lt;", " ").replace("&gt;", " "))
-        .replace("&quot;", " ")
-        .replace("&nbsp;", " ")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&");
+fn shortcut_name(words: Option<&str>, link: &str) -> String {
     let clean = |words: &str| -> String {
         let kept: String = (words.chars())
             .map(|letter| match letter {
@@ -207,7 +192,7 @@ fn shortcut_name(html: Option<&str>, link: &str) -> String {
         short.trim_matches([' ', '.']).to_owned()
     };
     let (_, address) = link.split_once("://").unwrap_or(("", link));
-    [clean(&words), clean(address)]
+    [clean(words.unwrap_or_default()), clean(address)]
         .into_iter()
         .find(|name| !name.is_empty())
         .unwrap_or_else(|| "Link".into())
@@ -269,7 +254,8 @@ pub(crate) fn dragged_out(payload: &ExternalDragPayload) -> Result<Vec<(u16, HGL
     let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
     if let Some(link) = payload.link() {
         offer(*LINK_FORMAT, global_of(&wide(&link))?);
-        if let Some((files, contents)) = shortcut_of(&shortcut_name(item.html(), &link), &link) {
+        let name = shortcut_name(payload.link_words().as_deref(), &link);
+        if let Some((files, contents)) = shortcut_of(&name, &link) {
             offer(*FILES_FORMAT, global_of(&files)?);
             offer(*CONTENTS_FORMAT, global_of(&contents)?);
         }
@@ -579,8 +565,10 @@ mod tests {
     fn a_link_dragged_to_a_folder_is_a_shortcut_named_by_its_words() {
         use super::{shortcut_name, shortcut_of};
         let link = "https://example.com/refunds?of=1";
-        let html = "<a href=\"https://example.com/\"><b>Refunds &amp; returns</b>: how?</a>";
-        let name = shortcut_name(Some(html), link);
+        let html = format!("<a href=\"{link}\"><b>Refunds &amp; returns</b>: how?</a>");
+        let shown = ExternalDragPayload::Item(ClipboardItem::new_string_with_html(link.into(), html));
+        assert_eq!(shown.link_words().as_deref(), Some("Refunds & returns: how?"));
+        let name = shortcut_name(shown.link_words().as_deref(), link);
         assert_eq!(name, "Refunds & returns how");
         assert_eq!(shortcut_name(None, link), "example.com refunds of=1");
         let (files, contents) = shortcut_of(&name, link).unwrap();
