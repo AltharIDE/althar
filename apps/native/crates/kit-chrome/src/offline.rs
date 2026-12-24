@@ -282,12 +282,15 @@ pub(crate) mod harness {
         cx
     }
 
-    /// Draws the window's next frame, as the gallery does.
+    /// Draws the window's next frame, as the gallery does: once what its last asked for is done, and what that told of is
+    /// heard, so the frame drawn has it.
     pub(crate) fn frame(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
         cx.update(|window, cx| {
             althar_kit::observe::begin_frame(window);
             window.keep_painted_text(true);
-            window.simulate_next_frame(cx);
             window.refresh();
             window.draw(cx).clear(cx);
         });
