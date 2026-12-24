@@ -398,7 +398,7 @@ export const SCREENS: ReadonlyArray<Screen> = [
       await window.still()
       await window.mouse.move(400, 300)
       for (let time = 0; time < 5; time++) {
-        await window.mouse.wheel(0, -400)
+        await window.mouse.wheel(0, -410)
         await window.still()
       }
       await expect(latest).toBeVisible()
