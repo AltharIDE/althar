@@ -28,8 +28,8 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::on_its_way::{OnItsWay, message_on_its_way};
 use crate::model::{Scope, State, Task};
-use crate::models::thread::{OnItsWay, message_on_its_way};
 use crate::shared::composer::attachments::{Outgoing, sent_with};
 use crate::shared::models::{Choice, running_on, upcoming_on};
 

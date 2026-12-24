@@ -3,6 +3,8 @@
 //! time or changed, a login refused, a step that said it failed). Also what OpenSSH makes of a target (`ssh -G`), the
 //! machine's own key read for the person to compare, and the public key a login used.
 
+use crate::workspaces::setup::Program;
+use crate::workspaces::setup::ssh::remote_args;
 use crate::workspaces::setup::ssh::{CHANGED, DENIED, KEY_TYPE, SCRIPT, UNKNOWN};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,8 +13,8 @@ use std::time::Duration;
 use althar_contract::transport::ssh::{SshTarget, quote};
 use serde_json::{Value, json};
 
-use super::lines::{for_the_log, ssh_address_of, worker_ssh_args};
-use super::system::{Program, WorkerLog, WorkerSystem};
+use super::lines::{for_the_log, ssh_address_of};
+use super::system::{WorkerLog, WorkerSystem};
 use crate::workspaces::run::{Cancel, Ran, RunOptions};
 use crate::workspaces::setup::steps::{
     Event, UnknownKey, fingerprint_of, host_of, last_words, logged_in_with, worker_events_in,
@@ -139,7 +141,7 @@ impl Over {
             event,
             late,
         } = call;
-        let mut command = worker_ssh_args(target, verbose).map_err(Fail::Other)?;
+        let mut command = remote_args(target, verbose).map_err(Fail::Other)?;
         let words: Vec<String> = std::iter::once(operation)
             .chain(args.iter().map(String::as_str))
             .map(quote)

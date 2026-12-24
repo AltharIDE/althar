@@ -56,14 +56,6 @@ pub fn where_of(task_title: Option<&str>) -> String {
         .to_string()
 }
 
-/// A plain task that finished, or a review answered, or one that finished with no draft to post: it waits in Needs you,
-/// as Finished, counted as any work ready, until the person settles it (Done) or keeps it for later. Opening it moves
-/// nothing.
-pub fn is_finished(kind: &str, phase: &str, reviewing: Option<Reviewing>) -> bool {
-    (kind == "plain" || (kind == "review" && (is_answered(reviewing) || is_undrafted(reviewing))))
-        && phase == "ready"
-}
-
 /// Whether a task is the person's to settle with Done or Keep for later: a finished task that isn't a change, or a change
 /// that built nothing (Done only), waiting in Needs you or kept for later. A review with a draft only keeps: it settles
 /// as its draft is posted.

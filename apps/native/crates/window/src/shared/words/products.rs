@@ -4,7 +4,6 @@
 use althar_contract::Product;
 
 /// A brand's mark (`Brand`).
-// kit: foundations/Brand once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Brand {
     GitHub,
@@ -43,7 +42,6 @@ pub fn product_brand(product: Product) -> Brand {
 }
 
 /// An issue's status, as the kit draws one.
-// kit: foundations/IssueStatus once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IssueStatus {
     Backlog,
@@ -66,7 +64,6 @@ pub fn issue_status(category: &str) -> Option<IssueStatus> {
 }
 
 /// An issue's priority, as the kit draws one.
-// kit: foundations/IssuePriority once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IssuePriority {
     None,

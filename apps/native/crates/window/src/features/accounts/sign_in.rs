@@ -31,7 +31,6 @@ use crate::shared::models::agents::{sign_in_words_of, ways_from};
 const POLL: u64 = 1_000;
 
 /// A way to sign an account in, of those offered here (keys and the provider's console aren't yet).
-// kit: foundations/vocabulary::SignInWay once the kit is a dependency without GPUI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
     Browser,
@@ -41,7 +40,6 @@ pub enum Way {
 }
 
 /// Where a sign-in stands.
-// kit: setup/AccountSignInStep once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
     Choose {
