@@ -43,6 +43,15 @@ export const Published: Story = {
   },
 }
 
+/** A name and a note with no space to break at: the name is cut, the note broken, and the thread is no wider for them. */
+export const LongWords: Story = {
+  args: { title: 'ScreensForTheStoreListing'.repeat(8), note: 'https://partners.example/screens/'.repeat(8) },
+  play: async ({ canvasElement }) => {
+    const picture = within(canvasElement).getByRole('figure')
+    await expect(picture.scrollWidth).toBeLessThanOrEqual(picture.clientWidth)
+  },
+}
+
 /** Its chat at work on the next version: the latest still shows, the caption says what is coming. */
 export const DrawingNext: Story = {
   args: { version: 2, drawing: true },
