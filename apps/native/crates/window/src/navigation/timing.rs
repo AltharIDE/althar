@@ -27,6 +27,19 @@ pub enum Shows {
     Screen,
 }
 
+impl Shows {
+    /// Whether the window is up, for what the launch holds until it is, `ready` being whether the place's screen is. An
+    /// outline is: what the place reads may itself be held until then (a coordinator's agent, whose sign-in is asked
+    /// about once the window is up), and would never come.
+    pub fn is_up(self, ready: bool) -> bool {
+        match self {
+            Shows::Before => false,
+            Shows::Outline => true,
+            Shows::Screen => ready,
+        }
+    }
+}
+
 /// A place opening, since a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Opening {
@@ -112,6 +125,14 @@ impl Resting {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_that_opens_on_a_place_still_read_is_up_once_its_outline_shows() {
+        let mut opening = Opening::new(0);
+        assert!(!opening.look(PENDING_AFTER - 1, false).is_up(false));
+        assert!(opening.look(PENDING_AFTER, false).is_up(false));
+        assert!(Shows::Screen.is_up(true) && !Shows::Screen.is_up(false));
+    }
 
     #[test]
     fn keeps_the_screen_before_while_the_new_one_is_read_quickly() {

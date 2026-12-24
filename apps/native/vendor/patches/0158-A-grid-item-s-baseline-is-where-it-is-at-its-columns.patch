@@ -1,0 +1,164 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 23:31:15 +0000
+Subject: [PATCH] A grid item's baseline is where it is at its columns' width
+
+It was measured at its least width before any column was sized, and never again: a name
+that may break anywhere wrapped to a line a letter there, and what stood beside it by its
+baseline was set by the last of them.
+---
+ taffy/src/compute/grid/mod.rs          | 13 ++++++++--
+ taffy/src/compute/grid/track_sizing.rs | 22 +++++++++++++----
+ taffy/src/tree/taffy_tree.rs           | 33 +++++++++++++++++++++++++-
+ 3 files changed, 61 insertions(+), 7 deletions(-)
+
+diff --git a/taffy/src/compute/grid/mod.rs b/taffy/src/compute/grid/mod.rs
+index fe0a54f..1cf7dcd 100644
+--- a/taffy/src/compute/grid/mod.rs
++++ b/taffy/src/compute/grid/mod.rs
+@@ -22,7 +22,8 @@ use explicit_grid::{AutoRepeatStrategy, compute_explicit_grid_size_in_axis, init
+ use implicit_grid::compute_grid_size_estimate;
+ use placement::{ItemPlacement, place_grid_items};
+ use track_sizing::{
+-    determine_if_item_crosses_flexible_or_intrinsic_tracks, resolve_item_track_indexes, track_sizing_algorithm,
++    determine_if_item_crosses_flexible_or_intrinsic_tracks, resolve_item_baselines, resolve_item_track_indexes,
++    track_sizing_algorithm,
+ };
+ use types::{CellOccupancyMatrix, GridAreasMap, GridTrack, NamedLineResolver};
+ 
+@@ -455,6 +456,11 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
+ 
+     items.iter_mut().for_each(|item| item.grid_area_size_cache = None);
+ 
++    // The columns are sized, so each item's baseline is read again at the width it has there.
++    if has_baseline_aligned_item {
++        resolve_item_baselines(tree, AbstractAxis::Inline, &mut items, inner_node_size, Some(&columns));
++    }
++
+     // Run track sizing algorithm for Block axis
+     track_sizing_algorithm(
+         tree,
+@@ -587,8 +593,11 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
+             &mut rows,
+             &mut items,
+             |track: &GridTrack, _, _| Some(track.base_size),
+-            has_baseline_aligned_item,
++            false,
+         );
++        if has_baseline_aligned_item {
++            resolve_item_baselines(tree, AbstractAxis::Inline, &mut items, inner_node_size, Some(&columns));
++        }
+ 
+         // The column widths may have changed, so the items' intrinsic height contributions need to be recomputed
+         // (unless row sizing is being re-run anyway, in which case the caches have already been cleared).
+diff --git a/taffy/src/compute/grid/track_sizing.rs b/taffy/src/compute/grid/track_sizing.rs
+index f9178de..25dd1fc 100644
+--- a/taffy/src/compute/grid/track_sizing.rs
++++ b/taffy/src/compute/grid/track_sizing.rs
+@@ -6,7 +6,6 @@ use crate::compute::common::alignment::child_first_baseline;
+ use crate::geometry::{AbstractAxis, Line, Size};
+ use crate::style::CalcHandle;
+ use crate::style::{AlignContent, AlignContentKeyword, AvailableSpace};
+-use crate::style_helpers::TaffyMinContent;
+ use crate::tree::{LayoutPartialTree, LayoutPartialTreeExt, SizingMode};
+ use crate::util::sys::{Vec, f32_max, f32_min};
+ use crate::util::{FrontBackVecBuilder, MaybeMath, ResolveOrZero};
+@@ -284,7 +283,7 @@ pub(super) fn track_sizing_algorithm<Tree: LayoutPartialTree>(
+ 
+     // 11.5.1 Shim item baselines
+     if has_baseline_aligned_item {
+-        resolve_item_baselines(tree, axis, items, inner_node_size);
++        resolve_item_baselines(tree, axis, items, inner_node_size, None);
+     }
+ 
+     // If all tracks have a fixed min track sizing function and base_size = growth_limit,
+@@ -451,11 +450,15 @@ fn initialize_track_sizes(
+ }
+ 
+ /// 11.5.1 Shim baseline-aligned items so their intrinsic size contributions reflect their baseline alignment.
+-fn resolve_item_baselines(
++///
++/// An item's baseline is where it is at the width it has: its columns', once they are sized (`columns`). Before
++/// that it is measured at its least, where words that break wrap to more lines than they will take.
++pub(super) fn resolve_item_baselines(
+     tree: &mut impl LayoutPartialTree,
+     axis: AbstractAxis,
+     items: &mut [GridItem],
+     inner_node_size: Size<Option<f32>>,
++    columns: Option<&[GridTrack]>,
+ ) {
+     // Sort items by track in the other axis (row) start position so that we can iterate items in groups which
+     // are in the same track in the other axis (row)
+@@ -501,11 +504,22 @@ fn resolve_item_baselines(
+                 continue;
+             }
+ 
++            let width = columns.map(|columns| {
++                let area: f32 = columns[item.track_range_excluding_lines(AbstractAxis::Inline)]
++                    .iter()
++                    .map(|track| track.base_size)
++                    .sum();
++                let margin = item.margin.resolve_or_zero(Some(area), |val, basis| tree.calc(val, basis));
++                f32_max(area - margin.horizontal_axis_sum(), 0.0)
++            });
+             let measured_size_and_baselines = tree.perform_child_layout(
+                 item.node,
+                 Size::NONE,
+                 inner_node_size,
+-                Size::MIN_CONTENT,
++                Size {
++                    width: width.map_or(AvailableSpace::MinContent, AvailableSpace::Definite),
++                    height: AvailableSpace::MinContent,
++                },
+                 SizingMode::InherentSize,
+                 Line::FALSE,
+             );
+diff --git a/taffy/src/tree/taffy_tree.rs b/taffy/src/tree/taffy_tree.rs
+index 5344cbd..9d06a35 100644
+--- a/taffy/src/tree/taffy_tree.rs
++++ b/taffy/src/tree/taffy_tree.rs
+@@ -1194,7 +1194,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
+ mod tests {
+ 
+     use super::*;
+-    use crate::style::{Dimension, Display, FlexDirection};
++    use crate::style::{AlignItems, Dimension, Display, FlexDirection};
+     use crate::style_helpers::*;
+     use crate::util::sys;
+ 
+@@ -1752,4 +1752,35 @@ mod tests {
+             assert_eq!(widths, [200.0, 100.0], "{display:?}");
+         }
+     }
++
++    /// A grid item's baseline is where it is at its column's width: words that break wrap to a line for each letter
++    /// at their least, and what stands beside them would be set by the last of those.
++    #[test]
++    fn a_grid_items_baseline_is_read_at_its_columns_width() {
++        let mut taffy: TaffyTree<f32> = TaffyTree::new();
++        // As wide as its context where it fits, wrapped into lines 10 tall where it doesn't.
++        let words = taffy.new_leaf_with_context(Style::default(), 50.0).unwrap();
++        let beside = taffy.new_leaf_with_context(Style::default(), 20.0).unwrap();
++        let grid = Style {
++            display: Display::Grid,
++            grid_template_columns: vec![minmax(length(0.0), fr(1.0)), auto()],
++            align_items: AlignItems::BASELINE,
++            size: Size { width: length(200.0), height: auto() },
++            ..Default::default()
++        };
++        let grid = taffy.new_with_children(grid, &[words, beside]).unwrap();
++        let measure = |inputs: LayoutInput, _: NodeId, wide: Option<&mut f32>, _: &Style| {
++            let wide = wide.map_or(0.0, |wide| *wide);
++            let width = inputs.known_dimensions.width.unwrap_or(match inputs.available_space.width {
++                AvailableSpace::Definite(room) => room.min(wide),
++                AvailableSpace::MinContent => 5.0,
++                AvailableSpace::MaxContent => wide,
++            });
++            let height = (wide / width.max(5.0)).ceil() * 10.0;
++            LayoutOutput::from_outer_size(Size { width, height })
++        };
++        taffy.compute_layout_with_measure(grid, Size::MAX_CONTENT, measure).unwrap();
++        assert_eq!(taffy.layout(beside).unwrap().location.y, 0.0);
++        assert_eq!(taffy.layout(grid).unwrap().size.height, 10.0);
++    }
+ }

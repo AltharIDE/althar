@@ -148,6 +148,12 @@ const loc = (locator: Locator): Loc => {
       return () => locator.dispatchEvent('drop', { dataTransfer })
     },
     boundingBox: () => locator.boundingBox(),
+    boxNow: () =>
+      locator.evaluateAll(([first]) => {
+        if (first === undefined) return null
+        const { x, y, width, height } = first.getBoundingClientRect()
+        return { x, y, width, height }
+      }),
     held: async () => {
       const part = await locator.elementHandle()
       if (part === null) throw new Error('No part to hold')

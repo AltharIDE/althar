@@ -45,14 +45,37 @@ use althar_web::web::{Opening, PageEvent, Web};
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Context, Corners, CursorStyle, DispatchPhase, DragMoveEvent,
-    ElementInputHandler, EntityInputHandler, ExternalPaths, FocusHandle, Focusable, Hsla,
-    InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, PathKind, PathPromptOptions, Pixels, Point,
-    Render, RenderImage, Rgba, Role, ScrollDelta, ScrollEvent, SharedString,
-    StatefulInteractiveElement, Styled, Task, TestSupportExt, UTF16Selection, Window, canvas, div,
-    px,
+    AnyWindowHandle, App, Bounds, ClipboardEntry, ClipboardItem, Context, Corners, CursorStyle,
+    DispatchPhase, DragMoveEvent, ElementInputHandler, EntityInputHandler, ExternalDragPayload,
+    ExternalPaths, ExternalText, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, PathKind, PathPromptOptions, Pixels, Point, Render, RenderImage, Rgba, Role,
+    ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Task,
+    TestSupportExt, UTF16Selection, Window, canvas, div, px,
 };
+
+/// What a page drags, as another app would take it: the picture it is, else the link, else the words.
+fn for_others(
+    text: String,
+    html: String,
+    link: String,
+    file: Option<String>,
+) -> ExternalDragPayload {
+    ExternalDragPayload::Item(match file {
+        Some(file) => ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                [file.into()].into_iter().collect(),
+            ))],
+        },
+        None => {
+            let words = if link.is_empty() { text } else { link };
+            match html.is_empty() {
+                true => ClipboardItem::new_string(words),
+                false => ClipboardItem::new_string_with_html(words, html),
+            }
+        }
+    })
+}
 
 /// How the page stands, as its bar shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,8 +117,10 @@ pub struct PageView {
     asked_to_say: bool,
     /// The wait before the tree is asked for again, once the page has stopped scrolling.
     again: Option<Task<()>>,
-    /// Files are dragged over the page.
-    files_over: bool,
+    /// Files, or words, are dragged over the page.
+    dragged_over: bool,
+    /// What the page drags of its own, as another app would take it, until the button is let go.
+    dragging: Option<ExternalDragPayload>,
     /// The left button or the middle one went down on the page and hasn't come up.
     pressed: Option<MouseButton>,
     /// What the middle button does on a canvas of boards: moves around, and is heard by none of its pages.
@@ -178,7 +203,8 @@ impl PageView {
             marked: None,
             caret: None,
             cursor: CursorStyle::Arrow,
-            files_over: false,
+            dragged_over: false,
+            dragging: None,
             said: Tree::default(),
             saying: false,
             asked_to_say: false,
@@ -248,7 +274,8 @@ impl PageView {
             marked: None,
             caret: None,
             cursor: CursorStyle::Arrow,
-            files_over: false,
+            dragged_over: false,
+            dragging: None,
             said: Tree::default(),
             saying: false,
             asked_to_say: false,
@@ -532,6 +559,17 @@ impl PageView {
                             return;
                         }
                     }
+                    FromHelper::Dragging {
+                        text,
+                        html,
+                        link,
+                        file,
+                        ..
+                    } => {
+                        let held = self.pressed.is_some();
+                        self.dragging = held.then(|| for_others(text, html, link, file));
+                        return;
+                    }
                     FromHelper::Cursor { cursor, .. } => {
                         self.cursor = match cursor.as_str() {
                             "pointer" => CursorStyle::PointingHand,
@@ -710,6 +748,10 @@ impl PageView {
                 focused: true,
             });
         }
+        if event.button == MouseButton::Middle {
+            // The page scrolls by it itself, or takes it as it likes.
+            cx.stop_propagation();
+        }
         self.pressed = Some(event.button);
         self.mouse(
             MouseKind::Down,
@@ -722,6 +764,7 @@ impl PageView {
 
     fn let_go(&mut self, event: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.pressed = None;
+        self.dragging = None;
         self.mouse(
             MouseKind::Up,
             event.position,
@@ -738,8 +781,19 @@ impl PageView {
         }
     }
 
-    /// Moved off the page with a button pressed on it: the page hears it, as a drag goes on past its edge.
-    fn dragged_off(&mut self, event: &MouseMoveEvent) {
+    /// Moved off the page with a button pressed on it: the page hears it, as a drag goes on past its edge. What it drags
+    /// goes to the system out of the window, for other apps to take, and is over for the page.
+    fn dragged_off(&mut self, event: &MouseMoveEvent, window: &Window) {
+        let in_window = Bounds::new(Point::default(), window.viewport_size());
+        if self.pressed.is_some()
+            && !in_window.contains(&event.position)
+            && let Some(dragged) = self.dragging.take()
+            && window.drag_out(&dragged)
+        {
+            self.pressed = None;
+            self.dragged(DragKind::Out, event.position, &[], "", 0);
+            return;
+        }
         if self.pressed.is_some() && self.pressed == event.pressed_button {
             self.mouse(
                 MouseKind::Move,
@@ -786,15 +840,16 @@ impl PageView {
         self.said.parts()
     }
 
-    /// Files dragged over the page from outside Althar, as the window hears them.
+    /// Files, or words, dragged over the page from outside Althar, as the window hears them.
     fn dragged(
         &mut self,
         kind: DragKind,
         at: Point<Pixels>,
         files: &[std::path::PathBuf],
+        text: &str,
         modifiers: u32,
     ) {
-        self.files_over = kind == DragKind::Over;
+        self.dragged_over = kind == DragKind::Over;
         let Some(page) = self.page else { return };
         let (x, y) = self.inside(at);
         self.web.send(ToHelper::Drag {
@@ -806,6 +861,7 @@ impl PageView {
                 .iter()
                 .map(|path| path.to_string_lossy().into_owned())
                 .collect(),
+            text: text.to_owned(),
             modifiers,
         });
     }
@@ -1026,9 +1082,9 @@ impl Render for PageView {
         self.say_accessible(listened);
         let nodes = (self.said.parts().filter(|_| self.saying))
             .map(|page| accessible::node(&page, (0., 0.)));
-        // The files went out of the window, which the window says only by drawing again without them.
-        if self.files_over && !cx.has_active_drag() {
-            self.dragged(DragKind::Leave, window.mouse_position(), &[], 0);
+        // What was dragged went out of the window, which the window says only by drawing again without them.
+        if self.dragged_over && !cx.has_active_drag() {
+            self.dragged(DragKind::Leave, window.mouse_position(), &[], "", 0);
         }
         // The frames drawn before the newest leave the atlas now that it is drawn in their place.
         for old in self.stale.drain(..) {
@@ -1127,9 +1183,9 @@ impl Render for PageView {
                 if let Some(frame) = frame {
                     let _ = window.paint_image(bounds, bounds, Corners::default(), frame, 0, false);
                 }
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && !bounds.contains(&event.position) {
-                        let _ = off.update(cx, |this, _| this.dragged_off(event));
+                        let _ = off.update(cx, |this, _| this.dragged_off(event, window));
                     }
                 });
                 // An input method's composition and commits come to the page while it has the window's focus.
@@ -1183,15 +1239,31 @@ impl Render for PageView {
                             let held = keys::flags(&event.event.modifiers);
                             if event.bounds.contains(&at) {
                                 let files = event.drag(cx).paths().to_vec();
-                                this.dragged(DragKind::Over, at, &files, held);
-                            } else if this.files_over {
-                                this.dragged(DragKind::Leave, at, &[], held);
+                                this.dragged(DragKind::Over, at, &files, "", held);
+                            } else if this.dragged_over {
+                                this.dragged(DragKind::Leave, at, &[], "", held);
                             }
                         },
                     ))
                     .on_drop(cx.listener(|this, files: &ExternalPaths, window, _| {
                         let at = window.mouse_position();
-                        this.dragged(DragKind::Drop, at, files.paths(), 0);
+                        this.dragged(DragKind::Drop, at, files.paths(), "", 0);
+                    }))
+                    .on_drag_move(cx.listener(
+                        |this, event: &DragMoveEvent<ExternalText>, _, cx| {
+                            let at = event.event.position;
+                            let held = keys::flags(&event.event.modifiers);
+                            if event.bounds.contains(&at) {
+                                let words = event.drag(cx).0.clone();
+                                this.dragged(DragKind::Over, at, &[], &words, held);
+                            } else if this.dragged_over {
+                                this.dragged(DragKind::Leave, at, &[], "", held);
+                            }
+                        },
+                    ))
+                    .on_drop(cx.listener(|this, words: &ExternalText, window, _| {
+                        let at = window.mouse_position();
+                        this.dragged(DragKind::Drop, at, &[], &words.0, 0);
                     }))
                     .on_mouse_up(
                         MouseButton::Right,

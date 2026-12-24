@@ -279,7 +279,17 @@ impl Shell {
                     let frame = root.read(cx).frame.clone();
                     shell.os_window_opened(OsWindow { handle, frame }, &id, cx);
                 }),
-                Err(error) => eprintln!("Althar's window didn't open: {error}"),
+                Err(error) => {
+                    let said = [("error", error.to_string().into())];
+                    (shell.services.log()).error("Althar's window didn't open", &said);
+                    // With another open, it is seen; with none, nobody would know it runs.
+                    if shell.windows.open.borrow().is_empty() {
+                        (cx.background_executor())
+                            .spawn(async { crate::unopened::say() })
+                            .await;
+                        cx.update(|cx| shell.quit(cx));
+                    }
+                }
             }
         })
         .detach();

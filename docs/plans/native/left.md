@@ -20,19 +20,13 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 ## Settings and setting up
 
-- New project can be changed while it is being made. [setup]
-- After Add on a repository found here, in New project, the keys go nowhere. [setup]
-- Connect a workspace: one page takes another's place at once, where Electron's morphs. [window-computers]
 - The welcome's scenes are uncovered without the pencil sketch traced under them first. [setup]
 - Tab after Open on the welcome's last step starts at the window's bar, where Electron's goes on into the project. [setup]
 - "Find a repository on this computer" stands a pixel higher in its field than Electron's. [setup]
 
 ## What a browser gives by itself
 
-- Dragging a picture, a link or words out of a page into another app. [platforms]
 - H.264 and AAC, so most .mp4 and .m4a files don't play ([shell.md](shell.md)): a licence. [the person's to decide]
 - A proxy that signs in with the system's account (NTLM, Kerberos): reports, usage and updates don't go through it. [window-computers]
-- On a Mac, a folder's picker is a window of its own, not a sheet, and doesn't follow an alias. [platforms]
 - Spelling, underlined and corrected. [engine]
-- On Windows the middle button doesn't scroll (to check). [no one yet]
-- Windows' contrast themes ([native.md](../native.md)). [no one yet]
+- Windows' contrast themes ([native.md](../native.md)). [platforms]

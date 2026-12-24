@@ -2516,6 +2516,7 @@ fn a_page_drags_what_it_has_and_takes_files_dropped_on_it() {
         <div id=tray style='position:absolute;left:200px;top:20px;width:80px;height:100px;background:#eee'></div>\
         <p id=words style='position:absolute;left:20px;top:140px;margin:0'>one two three</p>\
         <a id=away href='https://example.com/' style='position:absolute;left:20px;top:80px;width:80px;height:30px;background:#0a0'></a>\
+        <input id=field style='position:absolute;left:200px;top:140px;width:80px;height:24px;border:0'>\
         <script>var log=[];\
         card.ondragstart=e=>e.dataTransfer.setData('text/plain','the card');\
         card.ondragend=e=>log.push('end '+e.dataTransfer.dropEffect);\
@@ -2643,6 +2644,41 @@ fn a_page_drags_what_it_has_and_takes_files_dropped_on_it() {
     until("given up", "log.join(', ')", "left, end none");
     mouse(MouseKind::Up, 240.0, 60.0);
 
+    // Taken out of the window: what another app could take of it was said, and for the page it is over.
+    evaluate("log=[]");
+    let _ = events.try_iter().count();
+    pull((60.0, 40.0), (240.0, 60.0));
+    let said = wait_for(&events, "what is dragged", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Dragging { .. }))
+    });
+    let PageEvent::Said(FromHelper::Dragging {
+        text, link, file, ..
+    }) = said
+    else {
+        unreachable!()
+    };
+    assert_eq!((&*text, &*link, file), ("the card", "", None));
+    web.send(ToHelper::Drag {
+        page,
+        kind: DragKind::Out,
+        x: 400.0,
+        y: 60.0,
+        files: vec![],
+        text: String::new(),
+        modifiers: 0,
+    });
+    until("over for the page", "log.join(', ')", "left, end none");
+    // A link is its address.
+    pull((60.0, 95.0), (150.0, 180.0));
+    let said = wait_for(&events, "the link dragged", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Dragging { .. }))
+    });
+    let PageEvent::Said(FromHelper::Dragging { link, .. }) = said else {
+        unreachable!()
+    };
+    assert_eq!(link, "https://example.com/");
+    mouse(MouseKind::Up, 150.0, 180.0);
+
     // Files from the person's desktop: out again, then let go on the tray.
     evaluate("log=[]");
     let file = cache.path().join("notes.txt");
@@ -2654,6 +2690,7 @@ fn a_page_drags_what_it_has_and_takes_files_dropped_on_it() {
             x,
             y,
             files: vec![file.display().to_string()],
+            text: String::new(),
             modifiers: 0,
         });
         std::thread::sleep(Duration::from_millis(60));
@@ -2669,6 +2706,21 @@ fn a_page_drags_what_it_has_and_takes_files_dropped_on_it() {
         "log.join(', ')",
         "left, took notes.txt: buy milk",
     );
+
+    // Words, or a link's address, from another app: in the field they are let go on.
+    for kind in [DragKind::Over, DragKind::Drop] {
+        web.send(ToHelper::Drag {
+            page,
+            kind,
+            x: 240.0,
+            y: 152.0,
+            files: vec![],
+            text: "https://example.com/".into(),
+            modifiers: 0,
+        });
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    until("the words taken", "field.value", "https://example.com/");
 
     // Where the page takes nothing, neither a file nor its own link opens in its place, and nothing is said of it.
     files(DragKind::Over, 150.0, 180.0);

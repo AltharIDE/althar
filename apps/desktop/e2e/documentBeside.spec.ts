@@ -54,7 +54,7 @@ test('draws a document beside the thread with its pictures, links and changes, a
     await expect(guide.getByRole('img', { name: 'The plan' })).toBeVisible()
     await page.still()
     await page.screenshot({ path: 'test-results/document-beside.png' })
-    await guide.getByText('the notes').click()
+    await guide.getByRole('button', { name: 'the notes' }).click()
     const notes = page.getByRole('complementary', { name: 'notes.md' })
     await expect(notes.getByText('Partners were asked.')).toBeVisible()
     await notes.getByRole('button', { name: 'Back' }).click()
