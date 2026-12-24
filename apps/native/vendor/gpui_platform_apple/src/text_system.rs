@@ -36,7 +36,7 @@ use gpui::{
     Bounds, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontMetrics, FontRun,
     FontStyle, FontWeight, GlyphId, LineLayout, Pixels, PlatformTextSystem, RenderGlyphParams,
     Result, SUBPIXEL_VARIANTS_X, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString, Size,
-    TextRenderingMode, point, px, size, swap_rgba_pa_to_bgra,
+    TextRenderingMode, letter_start, letters_join, point, px, size, swap_rgba_pa_to_bgra,
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use objc2_core_text::{CTParagraphStyle, CTParagraphStyleSetting, CTParagraphStyleSpecifier};
@@ -754,7 +754,8 @@ impl AppleTextSystemState {
         let mut runs = <Vec<ShapedRun>>::with_capacity(glyph_runs.len() as usize);
         let mut ix_converter = StringIndexConverter::new(text);
         // Letter spacing follows every cluster, the last one's too: a glyph whose string index
-        // is the previous glyph's is of the same cluster.
+        // is the previous glyph's is of the same cluster, and so is an accent. Letters that join are
+        // left together.
         let has_spacing = spacings.iter().any(|&(_, spacing)| spacing != 0.0);
         let spacing_at = |utf16_ix: usize| {
             let run_ix = spacings.partition_point(|&(end, _)| end <= utf16_ix);
@@ -826,18 +827,20 @@ impl AppleTextSystemState {
                     .next()
                     .is_some_and(is_direction_mark);
                 if has_spacing {
+                    // An accent may be named by its own place, and then is of its letter's cluster.
+                    let cluster = letter_start(text, ix_converter.utf8_ix);
                     match previous_cluster {
-                        Some((ix, _)) if ix == glyph_utf16_ix => {}
+                        Some((ix, _)) if ix == cluster => {}
                         _ => {
                             if let Some((_, spacing)) = previous_cluster {
                                 spacing_offset += spacing;
                             }
-                            let spacing = if is_mark {
+                            let spacing = if is_mark || letters_join(text, ix_converter.utf8_ix) {
                                 0.0
                             } else {
                                 spacing_at(glyph_utf16_ix)
                             };
-                            previous_cluster = Some((glyph_utf16_ix, spacing));
+                            previous_cluster = Some((cluster, spacing));
                         }
                     }
                 }
@@ -1400,6 +1403,33 @@ mod tests {
         // There's no glyph for \u{feff}
         assert_eq!(layout.runs[0].glyphs[0].id, GlyphId(68u32)); // a
         assert_eq!(layout.runs[0].glyphs[1].id, GlyphId(69u32)); // b
+    }
+
+    /// Once a cluster, an accent staying on its letter, and not among letters that join.
+    #[test]
+    fn test_layout_line_spaces_clusters_and_not_joined_letters() {
+        let fonts = AppleTextSystem::new();
+        let width = |words: &str, spacing: f32| {
+            let mut helvetica = font("Helvetica");
+            helvetica.letter_spacing = px(spacing);
+            let font_id = fonts.font_id(&helvetica).unwrap();
+            let len = words.len();
+            f32::from(
+                fonts
+                    .layout_line(words, px(10.), &[FontRun { font_id, len }])
+                    .width,
+            )
+        };
+        for (words, times) in [
+            ("abcde", 5.),
+            ("e\u{301}\u{302}e", 2.),
+            ("\u{62a}\u{62d}\u{62f}\u{64a}\u{62f}", 0.),
+            ("\u{62a}\u{62d} 10", 1.),
+            ("\u{5de}\u{5db}\u{5d9}", 3.),
+        ] {
+            let wider = width(words, 1.) - width(words, 0.);
+            assert!((wider - times).abs() < 0.01, "{words:?}: {wider}");
+        }
     }
 
     /// A mark for the direction takes no room, wherever it stands and however the letters are spaced.

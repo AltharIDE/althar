@@ -1302,11 +1302,15 @@ mod tests {
     fn a_choice_pressed_after_typing_shows_the_focus_it_gives_back() {
         let app = Box::leak(Box::new(app()));
         let cx = open(app, |_, _| {
+            // Kept from frame to frame, as in the app: it is drawn again only as something it asked changes.
+            let select = crate::css::kept("kept", (), |_, _| {
+                Select::new("choice", options(5), Some("1".into())).label("Choice")
+            });
             div()
                 .flex()
                 .flex_col()
                 .child(crate::primitives::Button::new("before", "Before"))
-                .child(Select::new("choice", options(5), Some("1".into())).label("Choice"))
+                .child(select)
                 .into_any_element()
         });
         for typed in [false, true] {
@@ -1322,8 +1326,21 @@ mod tests {
             let third = named(accesskit::Role::ListBoxOption, "Choice 3", cx).bounds;
             cx.simulate_mouse_move(third.center(), None, gpui_kit::Modifiers::none());
             after(Duration::from_millis(100), cx);
-            click(third.center(), cx);
-            after(Duration::from_secs(1), cx);
+            cx.simulate_click(third.center(), gpui_kit::Modifiers::none());
+            // Only what asked for a frame draws one, as in the app, till it has gone and the field has the focus.
+            for _ in 0..40 {
+                cx.executor().advance_clock(Duration::from_millis(16));
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                });
+            }
+            assert_eq!(
+                cx.update(|window, cx| window.stale_in_frame(cx)),
+                None,
+                "typed: {typed}"
+            );
+            after(Duration::from_millis(16), cx);
             assert!(cx.update(|window, cx| window.focused(cx)).is_some());
             let shows = cx.update(|window, _| crate::control::focus_shows(window));
             assert_eq!(shows, typed);

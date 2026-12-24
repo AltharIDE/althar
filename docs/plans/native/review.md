@@ -1,0 +1,70 @@
+# A review of the native half
+
+The crates only the native app has (`app`, `shell`, `client`, `store`, `contract`, `web`, `web-helper`, `web-view`, `terminal`), read whole on 24 December 2026 for faults and not for style, by a session that wrote none of them: what is lost as Althar is killed at each step that writes, two of the same thing at once, an answer that comes too late, what others send taken on trust, locks held over waits, queues with no end, `unsafe`, and errors nobody hears of. The shared half is reviewed apart.
+
+Most were found by reading. The run's secret given to a page was also seen on the engine: the live test failed before the mend. Each mend has a test, but where it says none.
+
+## Lost, or let out
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| The window's state (`window-state.json`: drafts, tabs, lanes) that couldn't be read for a moment was taken for a first launch: Electron's copy, as old as the move, was read again and written over it. One that was damaged was written over with nothing. | Every draft and tab since the move gone, without a word. | Tried again, then put beside as `….damaged-<when>`, said in main.log, and never taken for a first launch (`window/src/state/disk.rs`). |
+| Electron's storage that couldn't be read at the first launch was never read again. | Drafts and tabs not moved, for good. | Tried at each launch until it is read, what was written here since kept over it. |
+| A write of the state that failed (a full disk, a file another program holds) was dropped. | The last words typed gone at the next launch. | Kept, tried again, and said once in the log. Writes rest half a second between them, which is the most a crash loses. |
+| `desktop.json` that couldn't be read was written anew with the one key changed. | Every other preference gone. | Left alone where it can't be read; put beside where it is damaged. Electron's main still writes over it: not changed. |
+| Small files took their name before their bytes were on the disk: the state, `desktop.json`, and on Windows the key that opens every secret. | After a power cut, an empty file. | One way to write them, `althar_client::kept`. |
+| A page beside a conversation could give its own navigation a run's secret, by `window.open` or `history.back()` to an address the person had typed. | A site they went on to could send the run on their worker a request, though not read its answer. | Only what Althar itself asked for carries it (`web-helper/src/schemes.rs`). |
+| Trusting a worker's host key read `known_hosts` and wrote it anew. One that couldn't be read was replaced by one line. | Every host trusted before unknown again; with no `~/.ssh`, "Running" for ever. | Added to its end, and said where it can't be. Electron does the same: not changed. |
+
+## Stops, or never starts
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| A server or proxy answering a code host's call with a status outside 200–599 threw in the runtime, which took it for the app gone. | Every agent stopped; Althar quit after four in a minute. | That call fails alone, at both ends of the pipe. |
+| After Althar was killed, the next one found the profile held by the runtime still stopping, and said another Althar had it open. A runtime that hung as it stopped held it until ended by hand. | Nothing to close, and nothing to do. | It waits out the runtime an earlier Althar left (`runtime.pid` in the profile), and a runtime whose app has gone ends within 20 seconds. |
+| Opening Althar while it quit was heard by the one quitting, and opened nothing; after five seconds of it, a second Althar opened with no lock on the profile. | Althar closed and didn't come back, or two wrote over each other. | The launch waits for the first to go, and takes its place. |
+| A restart into an update that couldn't go in quit, and opened nothing. | Althar gone. | The version there is opens again. |
+| One environment variable or argument that isn't Unicode ended Althar as it started. | No window, at each launch. | Left out, or read without that letter. |
+| Trying again on a profile in use, once the runtime that said so had gone, started nothing. | The opening screen for ever. | A runtime starts. |
+
+## Freezes, or grows without end
+
+| What was wrong | Now |
+| --- | --- |
+| The window's thread wrote to the engine's helper itself: one reading nothing held the window, and couldn't be ended. | Written on a thread of its own, the pointer's moves waiting as one. |
+| Screenshots and downloads held each frame painted until they were done: 4 MB each, many a second. | None is held. |
+| A line that isn't UTF-8 from the speech process ended the hearing of it, and then dictation and quitting waited on it for ever. | Read by bytes, and ended before it is waited for. |
+| A canvas's or a screenshot's page whose renderer crashed was waited for until its time ran out. | Said at once. |
+| A page the engine never made couldn't be closed, and kept the helper up. | Closed. |
+| Two asks at once for a page asleep opened two, one never closed. | One. |
+| `/dev/shm` full ended Althar or the helper at the first frame. | The page is refused. |
+| A call the runtime called off waited for ever on a server that said nothing; an `https://` proxy that never showed who it is, likewise. | A minute, and 20 seconds. |
+| One letter with a million marks over it was shaped again at each draw; a link was looked for in a line however long. | Sixteen marks; a line too long isn't written out. |
+| A text of more than 20,000 different words was spell-checked over and over. | Once. |
+
+## Not heard, or not said
+
+- A workspace elsewhere was never heard again, in notifications or the Dock's count, once its window was closed and opened again. It is now, on each connection made.
+- Letting go of a workspace's connection left it open under what watched it: an `ssh` after its last window closed, and the relay after the account was turned off. It closes now.
+- A read that failed while its screen was hidden stayed failed once the workspace was back.
+- An agent's sign-in on a worker went deaf after one byte that isn't UTF-8.
+- On Linux, notifications shown before the desktop's own server was up couldn't be clicked until Althar restarted.
+- While finding in a terminal, the match chosen stayed where it was as its text moved up.
+- A file manager that hangs no longer keeps Report a problem waiting.
+- A certificate with a malformed date no longer panics whoever reads it.
+
+## Mended with no test
+
+- A worker's preview still opening as its window closes is closed (`app/src/previews.rs`).
+- The engine's files are on the disk before the install is marked whole: only a power cut tells.
+- On Windows, the keeper of a WSL distro ends with an Althar that crashed. Its test runs a stand-in on Unix: nobody has seen it with WSL.
+- The key file on Windows and a Mac's reopening after an update that couldn't go in: read, never run there.
+- What a worker's setup called off may still say is checked under the setup's lock.
+
+## Left
+
+- **A worker's preview whose page crashes** keeps its last frame, with no word and no way to load it again. It needs words and a look.
+- **A terminal's repeat escape** (`CSI n b`) turns eight bytes into 65,535 letters on the window's thread. Not measured.
+- **A call called off after its connection is made** may still be sent, so a comment said to have failed can arrive.
+- **Two profiles share the updater's folder**: one's download can take away the other's. Electron does the same.
+- **An AppImage's install as Althar quits** is waited for with no limit.

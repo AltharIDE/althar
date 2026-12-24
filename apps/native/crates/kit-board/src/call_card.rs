@@ -178,7 +178,9 @@ impl RenderOnce for CallCard {
             )
         };
         let strip = match self.next {
-            Some(next) => el(&BOARD, "strip").styling(NextSteps::new().child(next)),
+            Some(next) => el(&BOARD, "strip")
+                .holding()
+                .styling(NextSteps::new().child(next)),
             None => el(&BOARD, "strip").styling(
                 NextSteps::new().child(NextStep::new((id.clone(), "decide"), decide).signal(true)),
             ),

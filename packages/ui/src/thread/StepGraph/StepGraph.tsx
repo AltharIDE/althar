@@ -126,12 +126,11 @@ const STEP_ZOOM = 1.2
 /** The dot grid's spacing, before zooming. */
 const DOTS = 18
 
-/** How wide it is laid out, padding and all: on the screen it is smaller where the graph is drawn smaller, as in the welcome's picture. */
-const widthOf = (element: HTMLElement) => {
-  const { width, paddingLeft, paddingRight } = getComputedStyle(element)
-  // None of them is a number where nothing is laid out.
-  return [width, paddingLeft, paddingRight].reduce((sum, one) => sum + (parseFloat(one) || 0), 0)
-}
+/**
+ * How wide it is laid out, its padding in it, as every box's is here (base.css): on the screen it is smaller where the graph is
+ * drawn smaller, as in the welcome's picture. Not a number where nothing is laid out.
+ */
+const widthOf = (element: Element) => parseFloat(getComputedStyle(element).width) || 0
 
 const LOOKS: readonly EdgeLook[] = ['done', 'next', 'live', 'you', 'round']
 /** Each look's line and head, by class. */
@@ -179,7 +178,7 @@ export function StepGraph({ lanes, rounds, steps, detail, open, onOpenChange, on
         const marker = list.children[index]?.firstElementChild
         if (!(marker instanceof HTMLElement)) return
         const full = Math.ceil(widthOf(marker))
-        const tail = round.after === undefined ? 0 : Math.ceil(widthOf(marker.lastElementChild as HTMLElement)) + MARKER_GAP
+        const tail = round.after === undefined ? 0 : Math.ceil(widthOf(marker.lastElementChild!)) + MARKER_GAP
         next[round.id] = { full, bare: full - tail }
       })
       setSizes((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next))

@@ -68,7 +68,7 @@ const quitOn = (tray: boolean, kept: Partial<AppPreferences> = {}, runtime?: Qui
     return Promise.resolve({ place: 'menu', notch: false, platform: process.platform, tray })
   }
   const quit = askingToQuit({
-    runtime: runtime ?? { current: () => undefined, ask: () => Promise.resolve(null) },
+    runtime: runtime ?? { current: () => undefined, ask: () => Promise.resolve(null), unopened: () => false },
     windows: { all: () => new Set(), count: () => state.open, bringForward },
     edge,
     update: () => null,
@@ -176,6 +176,7 @@ describe('quitting as the session ends, which ends the runtime too', () => {
       false,
       {},
       {
+        unopened: () => false,
         current: () => now,
         ask: () => {
           if (now === processes[1]) return Promise.resolve(IDLE)
@@ -194,11 +195,25 @@ describe('quitting as the session ends, which ends the runtime too', () => {
   it('asks one that has only just started again, once it can tell', async () => {
     vi.useFakeTimers()
     let asks = 0
-    const { quit } = quitOn(false, {}, { current: () => processes[1], ask: () => Promise.resolve(++asks < 5 ? null : IDLE) })
+    const { quit } = quitOn(
+      false,
+      {},
+      { current: () => processes[1], ask: () => Promise.resolve(++asks < 5 ? null : IDLE), unopened: () => false },
+    )
     const asked = quit.ask()
     await vi.advanceTimersByTimeAsync(1_000)
     await asked
     expect(electron.quits).toBe(1)
     expect(asks).toBe(5)
+  })
+})
+
+describe('quitting where the store couldn’t be opened, as with one a newer Althar moved on', () => {
+  it('quits at once: nothing runs in it, and its page has no place for a question', async () => {
+    const running = {} as unknown as ReturnType<QuitOptions['runtime']['current']>
+    const { quit, bringForward } = quitOn(false, {}, { current: () => running, ask: () => Promise.resolve(null), unopened: () => true })
+    await quit.ask()
+    expect(electron.quits).toBe(1)
+    expect(bringForward).not.toHaveBeenCalled()
   })
 })
