@@ -22739,6 +22739,7 @@ D margin-top 9px
 S setup/FirstConnections/FirstConnections.module.css 257
 R - .card
 D display grid
+D grid-template-columns minmax(0, 1fr)
 D gap 10px
 D padding 18px 20px 12px
 D border-radius 14px

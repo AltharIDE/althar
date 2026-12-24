@@ -538,10 +538,16 @@ fn short_version() -> &'static str {
 }
 
 /// Where an entry of the archive goes in the unpacked folder: what is under `Release/` or `Resources/` (one folder
-/// below the archive's own), flattened into one; none for anything else, or a path that would leave the folder.
+/// below the archive's own), flattened into one, with its licence and its credits; none for anything else, or a path that would leave the folder.
 pub fn runtime_path(path: &Path) -> Option<PathBuf> {
     let mut parts = path.components();
     let _top = parts.next()?;
+    // Its licence, and the credits of all that Chromium is made with, which are to go with it.
+    if let [Component::Normal(name)] = parts.clone().collect::<Vec<_>>()[..]
+        && (name == "LICENSE.txt" || name == "CREDITS.html")
+    {
+        return Some(PathBuf::from(name));
+    }
     let Some(Component::Normal(kind)) = parts.next() else {
         return None;
     };
@@ -583,6 +589,13 @@ mod tests {
             None
         );
         assert_eq!(runtime_path(Path::new(&format!("{top}/Release/"))), None);
+        for kept in ["LICENSE.txt", "CREDITS.html"] {
+            assert_eq!(
+                runtime_path(Path::new(&format!("{top}/{kept}"))),
+                Some(PathBuf::from(kept))
+            );
+        }
+        assert_eq!(runtime_path(Path::new(&format!("{top}/README.txt"))), None);
         assert_eq!(
             runtime_path(Path::new(&format!("{top}/Release/../../etc/passwd"))),
             None

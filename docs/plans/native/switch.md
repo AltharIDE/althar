@@ -16,14 +16,19 @@ what no one has tried. Walked on 24 December 2026, nothing published. The reason
 
 ## 1. Main takes the native app
 
-**In two pull requests, each from a fresh branch with one commit:** the squash would else carry the messages of 3,200 commits, 700 KB.
+**In two pull requests, of one commit each:** the squash would else carry the messages of 3,200 commits, 700 KB.
+`node apps/native/scripts/landing.ts` makes both branches here from the port's, again whenever it or main moves, and pushes nothing.
 
-1. **The app itself:** `apps/native`, `.github/workflows/native*.yml`, `.github/actions/native`, `.github/scripts`, `bun.lock`,
-   `Cargo.toml`, `vite.config.ts`. Some 3,660 files, none that Electron's app is built from. Tried on main as it is: it installs from
-   the lockfile, and the measures and the updater's tests pass.
-2. **Everything else:** some 520 files, which every check sees.
+1. **`land/shared`,** on main: what the native app shares with the Electron app, some 550 files, so every check sees each of them.
+   Tried on main as it is: it installs from the lockfile, nothing fails in lint, types, the measures or CI's scripts, and the desktop
+   app's 5,014 tests pass, its coverage over its gate. The rest of it is what `post-merge` ran on the port's branch.
+2. **`land/native`,** on that: `apps/native`, its workflows, `release.yml`, which reads there which app goes out, and six tests that
+   open its files. Some 3,700 files, and the tree is the port's own.
 
-In one, #1617 changes 4,185 files, and GitHub starts no workflow for files past the first 3,000: `harness`, `ui`, `host`, `site`,
+Not the app first: `native.yml` runs on any pull request with `apps/native` in it, and drives the app through the shared half. No release
+is cut between the two.
+
+In one, #1617 changes some 4,250 files, and GitHub starts no workflow for files past the first 3,000: `harness`, `ui`, `host`, `site`,
 `brand` and `report` last ran on it on 22 December, and the gate on a pull request, which reads the same list, wouldn't miss them. The
 merge queue reads git and would run them, then for the first time. `gh workflow run post-merge.yml --ref <branch>` runs it all before.
 
@@ -35,7 +40,7 @@ content each Sunday. `release.json` names no version, so a release stays Electro
 **Before:** cut `release/0.13` at v0.13.0 (`gh workflow run cascade.yml -f cut=release/0.13 -f at=v0.13.0`). It isn't there yet, and
 until it is a 0.13.1 is cut from main, with all of the above in it.
 
-**It carries** what [the table](shell.md#moving-from-the-electron-app) lists, once step 1's second part is in: `channel.ts`,
+**It carries** what [the table](shell.md#moving-from-the-electron-app) lists, once step 1 is in: `channel.ts`,
 `runsHere.ts`, `trial.ts`, both names of each feed. And, found on this walk, `orPatches` in `channel.ts`: a computer the native app can't
 open on is told of a later 0.14.x. Without it, no fix would ever reach those people, and it can't be added afterwards.
 
@@ -103,7 +108,7 @@ whether to host a copy, some 800 MB a version, before a build is taken down ther
 
 **Who can't be reached:** someone whose native app doesn't stay open for the ten seconds until it checks. They are told nothing, and
 download 0.14.0 by hand: it opens on what the native app left, as long as no migration came between. The trial before the move is there to
-make them few; it opens a window, but not the runtime. **What tells us:** crash reports and usage data, which say the version, from
+make them few: it opens a window and has the runtime answer on an empty folder. A store of theirs the runtime can't move is told in the app itself. **What tells us:** crash reports and usage data, which say the version, from
 whoever shares them. **The owner decides** what is bad enough to stop, before publishing.
 
 ## Found and mended on this walk
@@ -113,20 +118,24 @@ whoever shares them. **The owner decides** what is bad enough to stop, before pu
   stayed, at every update. The app now reads past it (`trial.rs`).
 - With the switch undone, the guards took 0.15.0 for the last Electron release.
 - Those who can't leave Electron would have heard of no patch (step 2).
-- **Electron's own end-to-end run had never run on the branch,** as #1617 is a draft. Run twice today, it failed twice. Mended: a fake camera lost to
-  the tests' shared driver, ImageMagick missing on the runner, a runner's swap read out, two races in the specs, and a worker that waited three
-  minutes on the pipes of an app ended by a signal, which failed the run by itself.
+- **The trial never started the runtime,** the one failure nobody could be reached after. It does now.
+- **Half of main's checks had never run on the branch,** nor Electron's end-to-end run. By 24 December's third `post-merge` that run passes
+  whole. Mended on the way: a fake camera lost to the tests' shared driver, ImageMagick missing on the runner, a runner's swap read out,
+  three races in tests, a worker that waited three minutes on the pipes of an app ended by a signal, and a test that didn't know migration 0130.
 
-**Not mended.** `threadPlace` fails now and then by a fault of the Electron app's: a conversation at its end lets go of it when a tall draft
-takes its room just as an answer settles, as the browser's own move is taken for the reader's. Whether main has it isn't tried. `floating` and
-`sentPictures` failed, retry too, in the second run and not in the first: not looked into. And an Electron app ended outright leaves its
-`gdbus monitor` running, by the same code on main.
+**Not mended.**
+
+- **Four of the runtime's tests** fail since a thread shows its cards as last written (c72f0495b), with its author.
+- **A conversation at its end lets go of it** in the Electron app, with no scrolling of the person's, so what they send and its answer can
+  come in below the view: `threadPlace` and `sentPictures` fail on it now and then. Whether main has it isn't tried.
+- **`floating`** says a wheel over the conversations' pill scrolls the thread, as in Chromium: there it does only some of the time.
+- An Electron app ended outright leaves its `gdbus monitor` running, by the same code on main.
 
 ## What is left
 
 | Before | What | Who |
 | --- | --- | --- |
-| 1 | `threadPlace`, `floating` and `sentPictures`, as `post-merge` fails on any of them | the native sessions |
+| 1 | What isn't mended above, but the last | the native sessions |
 | 1 | The two pull requests; a whole `post-merge` on what they hold | the lead, then the owner |
 | 2 | `release/0.13` cut; 0.14.0's notes and release | the owner |
 | 3 | `native.yml` last passed whole on 23 December, at 02:20, on fewer specs than it has now; `native-budget`'s thread of 282 failed on Linux in the morning's run, and its mend is in but not yet run there | the native sessions |
