@@ -40,22 +40,26 @@ or Windows unless said:
 
 ## What a computer goes through while Althar is open
 
-Both apps side by side on Linux, 24 December, each brought about for real but where said. Nothing of it was tried on a Mac or on
-Windows, beyond the specs named elsewhere here.
+Both apps side by side on Linux, 24 December, each brought about for real but where said. A spec named here runs on macOS and Windows
+too; nothing else of it was tried there.
 
 | What happens | How it was tried | What a person sees |
 | --- | --- | --- |
 | Sleep and wake | Every process of the app stopped for 100 s with a lead at work, not a computer's own sleep | The same in both: the lead goes on, times catch up, a new message is queued |
-| A monitor unplugged with the window on it, plugged in at another scale, all of them gone | Sway's outputs, native alone | The window goes to the screen left and is as sharp at each scale. On X11: not tried |
+| A monitor unplugged with the window on it, plugged in at another scale, all of them gone | Sway's outputs, native alone | The window goes to the screen left and is as sharp at each scale |
+| The same on X11 | Two outputs of an Xorg server, under openbox | The same in both: unplugged under it, a window is left with an edge on the screen, by the window manager, and stays there when the monitor is back; a smaller screen leaves it its size; one scale for all monitors, which is X11's. Native opens 13 px higher there, first shown with a title bar and then without: left so |
 | The graphics device lost | A Vulkan layer that loses it when told, native alone | Mended (patch 189): where only software was left the last frame stayed for good. Windows' TDR and a Mac's GPUs: read, not tried |
 | Light or dark | The portal's setting | The same in both, at once |
 | Text size and scale | `Xft.dpi` and XSETTINGS on X11 | Mended (patch 190): native kept the size it started with. On Wayland by the screen's scale. By the resource alone, which Electron doesn't hear, native follows too |
-| Language | Not tried: a Linux session's is set as it starts | |
-| Clock a day ahead, an hour back | libfaketime | The same in both. Another time zone is followed within some minutes, as it is read again: not tried |
+| Language, how dates and numbers are written, the week's first day | Read | The same in both: the language and its dates are read once, at the start. Numbers and the first day never come from the system |
+| Another time zone | `thisComputer.spec` | Mended: times are said anew within 2 s, where they took minutes. Electron's stay as they were until something else draws them |
+| Clock a day ahead, an hour back | libfaketime | The same in both |
 | The disk full | A disk of its own filled: a message sent, Settings opened, a task started, then room again | The same in both: the message goes, Settings says 0.0 GB is left, and a task started with no room says why and keeps its words in the composer |
 | The network gone and back | Links and addresses taken away in a network of the app's own | Mended: native was online by a link with no address, as a container's half or a cable to nothing. "Offline" shows within 2 s, Electron's at once |
 | A connection gone without a word | The heartbeat's unit tests | Another computer's is found dead by its next ping, as Electron's |
-| The proxy changed | Read | Followed within 20 s |
+| The proxy set, changed, taken away | `thisComputer.spec`, by a proxy of its own | Pages follow at once in both. The runtime's own calls: mended, as native kept the proxy it started with, so an office's was still asked at home; Electron's go by none. On a Mac and Windows they go by the environment's alone. The app's calls to code hosts follow within 20 s: read |
+| A proxy that asks for a password | The same | The same in both: nobody is asked for it, and what goes through it fails. One in the environment's address is used for the app's calls to code hosts: read |
+| A keyring locked, on GNOME | Found by the proxy's spec | Mended: the first page asked for its password and waited; Electron's never do |
 | The session ended with a task at work | `quit.spec` | Quits at once, unasked, and the work is there at the next start |
 
 ## Moving from the Electron app
