@@ -130,6 +130,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
         "SHARED",
         Stays,
     ),
+    ("window/src/shared/models/model_names.rs", "MADE", Cache),
     ("window/src/views/chrome.rs", "ASKED", Observed),
     ("window/src/views/chrome.rs", "MAXIMIZED", Observed),
     // Globals, by their type.
