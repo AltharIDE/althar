@@ -279,6 +279,13 @@ pub fn draw(
         });
     }
 
+    let field = (element.props.get("aria-label").and_then(Value::str))
+        .filter(|_| matches!(tag, "input" | "textarea"))
+        .and_then(|name| at.drawing().fields.borrow().get(name).cloned());
+    if let Some(field) = field {
+        part = part.track_focus(&field);
+    }
+
     let part = accessible(part, tag, element, &inner, slotted);
     let part = match (css.zoom, css.scale) {
         (Some(zoom), _) => zoomed(part, &css, zoom, em),
