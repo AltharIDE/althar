@@ -10,6 +10,7 @@ use althar_client::reads::Watch;
 use althar_client::reads::keys;
 use althar_contract::{CoordinatorSnapshot, ProjectList, ProjectSummary};
 
+use super::rooms::{Room, is_home};
 use crate::model::Scope;
 use crate::shared::conversation::{Conversation, ConversationOf};
 
@@ -104,5 +105,12 @@ impl ProjectModel {
         self.conversation
             .error()
             .or_else(|| self.projects.failed().map(|failed| failed.words()))
+    }
+
+    /// What its page says over its panes, in `room`: why the projects couldn't be read, on its home. What failed in the
+    /// conversation is said over its composer, beside the board or under it, and nowhere else.
+    pub fn said_over(&self, room: Room) -> Option<String> {
+        self.error()
+            .filter(|_| is_home(room) && self.conversation.error().is_none())
     }
 }
