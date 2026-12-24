@@ -850,6 +850,7 @@ impl RenderOnce for NewCommand {
         let props = self.props;
         let width_of = props.value.clone();
         let mut field = Field::new(self.id.clone())
+            .spell_check(false)
             .invalid(props.invalid)
             .default_value(props.value.to_string());
         if let Some(label) = props.aria_label {

@@ -579,6 +579,7 @@ impl RenderOnce for Composer {
                     },
                     caret: colour(theme.t_1),
                     selection: colour(theme.selection),
+                    diagnostics: althar_kit::spelling::marks(),
                     ..InputEditorStyle::default()
                 });
                 if shown != placeholder {
@@ -719,8 +720,9 @@ impl RenderOnce for Composer {
             );
         }
         let caret = {
+            let focused = state.read(cx).focus_handle(cx).is_focused(window);
+            althar_kit::spelling::follow(&state, true, focused, window, cx);
             let input = state.read(cx);
-            let focused = input.focus_handle(cx).is_focused(window);
             (focused && input.selected_range().is_empty()).then(|| input.cursor())
         };
         let put: commanding::Put = {
@@ -754,6 +756,7 @@ impl RenderOnce for Composer {
                     muted_foreground: colour(if recording_now { theme.t_2 } else { theme.t_3 }),
                     caret: colour(theme.t_1),
                     selection: colour(theme.selection),
+                    diagnostics: althar_kit::spelling::marks(),
                     ..InputEditorStyle::default()
                 });
             });
@@ -1169,7 +1172,9 @@ impl RenderOnce for Composer {
             .when_some(following, El::element)
             .when_some(command_words, |field, words| field.child(words))
             .when_some(picked_words, |field, words| field.child(words))
-            .child(textarea);
+            .child(textarea)
+            // As tall as its words from the frame they are typed in, as the web's script holds it.
+            .finish(|field| field.sized_part("field").into_any_element());
 
         // The send button, the stop, or the key that takes a suggestion or focuses the composer.
         let action: Option<AnyElement> = if finishing {

@@ -312,7 +312,7 @@ impl RenderOnce for Finder {
             // The `<input>`'s box, which is a line of its own type high (below).
             .h_full()
             .cursor_text()
-            .child(LineInput::new(&line))
+            .child(LineInput::new(&line).spell_check(false))
             .aria(Aria {
                 has_popup: Some(HasPopup::Listbox),
                 ..Aria::default()

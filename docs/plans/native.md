@@ -694,6 +694,8 @@ Found while porting, and a change to the product apart from the port: each is pr
   browser, audio and video outputs), so these make no sound while the person dictates (`Web::hush`), at no weight, and
   sound again as it ends, however it does. Another app's sound is still heard: taking it out would need the system's own
   output recorded, and a canceller. Whether Electron's takes another app's sound out isn't checked.
+- **A wrong word's corrections in a right-click menu**, which neither app has: the line alone is drawn. gpui-base's inputs
+  have the hooks (`SpellChecker::guesses` and `learn`, `CorrectSpelling`, `LearnSpelling`, `context_menu_misspelling`).
 - **Thai, Lao, Khmer and Burmese break only at spaces, natively.** They put no space between words, and Chromium finds
   where one ends in ICU's data; the native app has none, so a long run of Thai goes to the next line whole, and between
   letters where it is wider than a line. `icu_segmenter` could find them: its models for the four are 0.3 MB in the

@@ -1469,6 +1469,12 @@ the first signed release.
 | Icon on the Dock at start and as chosen; Cobalt the moment a season ends (mac) | yes |  | app/main.rs:1139; app/dock.rs:77; app/window_host.rs:755 | dock.rs a_seasons_icon_gives_way…, appkit_reads_every_icon (mac); christmasIcons.spec (mac) | compiled for a Mac; runs there in native-ci |
 | An editor's own icon, by id, in Settings › Editor (mac (where bundles exist)) | yes |  | window/features/settings/sections_view.rs:292 (`picture: None`) | editor_icons.rs an_editor_is_found_in_either_folder…, finder_draws_its_own_icon… (mac) | compiled for a Mac; runs there in native-ci |
 
+### Chromium's own: spelling
+
+| Feature | Ported | What differs | In the native app | Tested by | Seen |
+| --- | --- | --- | --- | --- | --- |
+| The red line under a wrong word, in the composer and every field without `spellCheck={false}`, from when it is first focused; no menu, as Electron has none. A path, a link and code are words too, as in Electron | yes | On Linux with the Hunspell dictionaries installed, in the system's languages; without one for any of them there is no line, where Electron downloaded its own. Nothing is downloaded and nothing shipped | shell/spelling; app/spelling.rs; kit/spelling.rs; patches 176, 180 | ut:spelling/mod.rs, hunspell.rs; kit spelling.rs a_field_is_checked_once_it_is_focused; gpui's a_spelling_marks_wave_is_where_chromium_puts_it | Linux, in the app, with an English dictionary; the line beside Chromium's; the Mac's and Windows' checkers type-checked for them, nowhere run |
+
 ## updates
 
 ### updates/updates.ts
