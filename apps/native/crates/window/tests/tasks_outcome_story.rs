@@ -1,6 +1,4 @@
 //! What a task came to, as its Outputs page tells it: the part of its story that says what it is apart from the rest.
-//!
-//! Not ported: "a piece of evidence" (`pieceOf`, of `shared/thread/evidence`, the thread's) in this file's TS.
 
 use althar_window::shared::tasks::{Story, split_story};
 

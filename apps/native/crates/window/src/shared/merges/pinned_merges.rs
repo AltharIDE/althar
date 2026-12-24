@@ -16,7 +16,6 @@ use crate::model::{Scope, State, Task};
 /// How long a pill shows all in before it goes.
 pub const HOLD: u64 = 1800;
 /// How long a pill takes to leave, once it goes.
-// kit: lib/MOTION once ported
 pub const EXIT: u64 = 200;
 
 /// Where a pill that saw its merges in stands.
@@ -32,7 +31,6 @@ pub fn pill_of(group: &MergingGroup) -> String {
 }
 
 /// A pill on the composer's edge.
-// kit: composer/MergingPill once ported
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pill {
     pub id: String,

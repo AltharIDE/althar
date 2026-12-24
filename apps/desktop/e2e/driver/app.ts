@@ -266,6 +266,8 @@ export interface LaunchOptions {
   readonly own?: boolean
   /** Another build of the app than this checkout's: Electron's folder with its package.json, or the native program. */
   readonly build?: string
+  /** Device pixels to a logical one, as a screen of that density has: the display's own otherwise. On Linux alone for the native app. */
+  readonly scale?: number
 }
 
 /** A notification as the system would show it. */
@@ -392,8 +394,8 @@ export interface App {
   putAway(): Promise<void>
   /** Whether a window of its is before the person. */
   inFront(): Promise<boolean>
-  /** Starts the app again on the same profile, as a person does or, on a link, as the system does; answers the code it ends with. */
-  launchAgain(link?: string): Promise<number | null>
+  /** Starts the app again on the same profile, as a person does or, on a link, as the system does, given `more` of its environment; answers the code it ends with. */
+  launchAgain(link?: string, more?: Record<string, string>): Promise<number | null>
   /** Pastes a file or a folder on disk into `field`, as copied in the file manager. */
   pasteFile(field: Loc, path: string): Promise<void>
   /** The words on the system's clipboard. */

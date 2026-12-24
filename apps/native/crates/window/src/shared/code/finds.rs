@@ -66,8 +66,6 @@ pub fn found_name(found: &CodeFound) -> &str {
         CodeFound::CodeFile(file) => &file.name,
         CodeFound::Missing(missing) => &missing.name,
         CodeFound::Several(several) => &several.name,
-        #[allow(unreachable_patterns)]
-        _ => "",
     }
 }
 

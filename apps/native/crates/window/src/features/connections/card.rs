@@ -12,9 +12,8 @@ use althar_words::words;
 use jiff::{Timestamp, tz::TimeZone};
 
 use super::walk::Shown;
-use super::ways::{
-    StepKind, Way, WayKind, host_of, hosts_code, owner_of, places_at, places_of, service_name,
-};
+use super::ways::{StepKind, Way, WayKind, host_of, owner_of, places_at, places_of};
+use crate::shared::words::{hosts_code, service_name};
 
 pub fn text() -> &'static AppConnectionsConnectFlow {
     &words().app.connections.connect_flow

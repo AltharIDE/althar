@@ -3,6 +3,19 @@
   position: relative;
   flex: none;
 }
+/* What couldn't be closed, over the line it is back on. */
+.problem {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 4px 0 12px;
+  border-top: 1px solid var(--line-2);
+  background: var(--chrome);
+}
+.why {
+  flex: 1;
+  align-items: center;
+}
 .name {
   min-width: 0;
   overflow: hidden;

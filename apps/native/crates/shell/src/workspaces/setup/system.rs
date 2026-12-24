@@ -5,8 +5,7 @@
 //!
 //! Every method blocks, and a setup calls them on a thread of its own, never the window's. Not as in the TS: a promise's
 //! rejection is a `Result`, an `AbortSignal` is a [`Cancel`], and the scratch folder is made and taken away by two calls
-//! rather than a closure that removes it. Not ported: `canSetUp` (the Flatpak check, which the shell's own caller makes
-//! where it decides whether to offer setting up) and `runProgram`, which is [`run_program`] already.
+//! rather than a closure that removes it.
 
 use std::fs;
 use std::io::{Read as _, Write as _};

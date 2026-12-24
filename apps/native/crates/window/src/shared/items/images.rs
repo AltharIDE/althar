@@ -2,9 +2,8 @@
 //! window drew a sent image from (its own bytes, the newest few), the images a message was sent with as the thread draws
 //! them, and what goes for an image.
 //!
-//! Not ported here: `readImage` (a `File`'s bytes believed, hashed and drawn smaller on a canvas) and `shrinkInWindow`
-//! (the canvas). Both serve the Chromium page the bytes came into; what native reads a dropped or pasted file with is
-//! the host's (`crate::host`), which hands the composer its bytes whole. `ReadImage` is what it hands back.
+//! What reads a dropped or pasted file is the host (`crate::host`), which hands the composer its bytes whole, as a
+//! `ReadImage`.
 
 use std::collections::VecDeque;
 
@@ -19,10 +18,6 @@ pub const INPUT_LIMIT: u64 = 50 * 1024 * 1024;
 
 /// Images in one message (the contract's `MESSAGE_IMAGES.count`).
 pub const MESSAGE_IMAGES_COUNT: usize = 10;
-/// Bytes in one image, as sent (the contract's `MESSAGE_IMAGES.bytes`).
-pub const MESSAGE_IMAGES_BYTES: usize = 5 * 1024 * 1024;
-/// Pixels on an image's long side that are sent as they are (the contract's `MESSAGE_IMAGES.edge`).
-pub const MESSAGE_IMAGES_EDGE: u32 = 2000;
 
 /// The words of an image's sending: the images' own, and those that count.
 pub fn too_many() -> String {
@@ -97,7 +92,6 @@ pub struct ReadImage {
 }
 
 /// What a message's image or file chip is.
-// kit: foundations/AttachmentKind once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachmentKind {
     Image,
@@ -107,7 +101,6 @@ pub enum AttachmentKind {
 }
 
 /// One attachment as the kit's You draws it.
-// kit: thread/MessageAttachment once ported.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MessageAttachment {
     pub id: String,

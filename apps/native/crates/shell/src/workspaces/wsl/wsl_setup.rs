@@ -6,8 +6,7 @@
 //!
 //! Both scripts are embedded as the TS imports them (`?raw`). Each function here only makes wsl.exe's arguments and the
 //! script to pipe to its stdin; running them is the setup's (`setup::wsl`). A target WSL wouldn't take is refused as the
-//! contract refuses it, in its words. Not ported: `wslFailure`'s own message and code table of the transport package:
-//! only its reason is read here ([`wsl_trouble_of`]), as the TS reads only that.
+//! contract refuses it, in its words.
 
 use std::sync::LazyLock;
 

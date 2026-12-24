@@ -34,7 +34,7 @@ use super::model::{TaskModel, WORKSPACE};
 use super::outputs::Accept;
 use crate::data::merges::MergeStanding;
 use crate::features::project::worker_placement::worker_name_of;
-use crate::shared::tasks::running::address_of;
+use crate::shared::tasks::run_address::address_of;
 use crate::shared::tasks::standing::{
     CheckFailures, MergeNow, check_failures_of, offers_merge_when_green,
 };

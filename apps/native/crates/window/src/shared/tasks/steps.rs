@@ -1,8 +1,5 @@
 //! A task's steps as its card and its header show them (`shared/tasks/steps.ts`): the plan's steps, less any it skips,
 //! and the one it is on.
-//!
-//! Not ported: `trackFor`, which makes the kit's `TrackItem`s (`trackOf`), and `stepText.stopped`, the kit's word, both
-//! until the kit is a dependency; the pure parts they stand on are here.
 
 use althar_contract::{PlanStep, PlanStepKey, SettingChangerKind, TaskStopped, TaskStoppedBy};
 use althar_words::words;

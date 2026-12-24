@@ -6,7 +6,6 @@ use althar_words::words;
 use super::tool_words::plain_title;
 
 /// What a tool call did.
-// kit: foundations/ToolKind once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ToolKind {
     Read,
@@ -29,7 +28,6 @@ pub enum ToolKind {
 }
 
 /// A tool call's progress.
-// kit: foundations/ToolState once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ToolState {
     Running,
@@ -74,7 +72,6 @@ pub enum StreamedKind {
 }
 
 /// A plan step's state.
-// kit: foundations/PlanState once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PlanState {
     Done,
