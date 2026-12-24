@@ -1771,7 +1771,15 @@ impl RenderOnce for TaskLaunch {
         let noted = |note: Option<AnyElement>, span: El| match note {
             Some(note) => span
                 .when(props.estimate.is_some(), |span| span.text(" · "))
-                .element(note),
+                // What is offered there is set in the middle of the line (PresetOffer.module.css, `.offer`), which an
+                // element can't say itself.
+                .child(
+                    El::new()
+                        .tag("span")
+                        .style("display", "inline-flex")
+                        .style("vertical-align", "middle")
+                        .element(note),
+                ),
             None => span,
         };
         let button = |what: &'static str, words_of: &'static str, quiet: bool, act: Act| {
