@@ -4420,6 +4420,59 @@ fn counted(web: &Web, page: althar_web::protocol::PageId, when: &str) {
     }
 }
 
+/// Says what there is to know of a profile whose cookies didn't come: all Chromium counted of them and of what seals them, and each
+/// file they are in, its size, and whether this process may open it alone.
+fn describe(web: &Web, page: althar_web::protocol::PageId, cache: &std::path::Path, when: &str) {
+    let devtools = web.devtools(page).unwrap();
+    for name in [
+        "Cookie.",
+        "OSCrypt",
+        "Sql.",
+        "AppBound",
+        "NetworkService",
+        "SQLite",
+    ] {
+        let asked = json!({ "query": name });
+        let answer = devtools.call("Browser.getHistograms", asked, WAIT).unwrap();
+        for one in answer["histograms"].as_array().into_iter().flatten() {
+            // How long each took is no one's fault.
+            if one["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("Time"))
+            {
+                continue;
+            }
+            let buckets = one["buckets"].as_array().into_iter().flatten();
+            let counts: Vec<String> = buckets
+                .map(|bucket| format!("{} x{}", bucket["low"], bucket["count"]))
+                .collect();
+            eprintln!("{when}: {} {}", one["name"], counts.join(", "));
+        }
+    }
+    let log = std::fs::read(cache.join("cef.log")).unwrap_or_default();
+    let log = String::from_utf8_lossy(&log);
+    let lines: Vec<&str> = log.lines().collect();
+    for line in &lines[lines.len().saturating_sub(12)..] {
+        eprintln!("{when}: cef.log {line}");
+    }
+    let mut folders = vec![cache.join("task-signed-in")];
+    while let Some(folder) = folders.pop() {
+        for one in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = one.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.to_string_lossy().contains("Cookies") {
+                let mut opens = std::fs::File::options();
+                #[cfg(windows)]
+                std::os::windows::fs::OpenOptionsExt::share_mode(&mut opens, 0);
+                let alone = opens.read(true).open(&path).map(drop);
+                let size = one.metadata().map(|about| about.len());
+                eprintln!("{when}: {} {size:?} {alone:?}", path.display());
+            }
+        }
+    }
+}
+
 /// Ends a helper as a crash or the task manager does, nothing of it run on the way out.
 fn killed(id: u32) {
     let mut ends = if cfg!(windows) {
@@ -4497,7 +4550,20 @@ fn a_sign_in_outlives_a_helper_killed_as_it_writes() {
             .unwrap_or_default()
             .to_owned();
         if !cookies.split("; ").any(|one| one == "signed=in") {
+            describe(
+                &web,
+                page,
+                cache.path(),
+                &format!("round {round}, signed out"),
+            );
+            std::thread::sleep(Duration::from_secs(2));
+            eprintln!(
+                "round {round}, two seconds on: {:?}",
+                run("document.cookie")
+            );
             lost.push((round, cookies));
+        } else if round == 1 {
+            describe(&web, page, cache.path(), "round 1, signed in");
         }
         // Another owner's page for the first time, whose profile is made as this one is written.
         let _other = open(&format!("task-other-{round}"));
