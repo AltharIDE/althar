@@ -390,7 +390,8 @@ impl TaffyLayoutEngine {
     }
 
     /// Lays out `now` where `was` was laid out this frame, with what `was` was, `input`: its nodes are most often the same,
-    /// asked for again. What is around it stays as it is laid out.
+    /// asked for again. What is around it stays as it is laid out, and so does the room `now` has in it: the room it takes
+    /// now, where it was laid out again.
     pub(crate) fn lay_out_in_place(
         &mut self,
         was: LayoutId,
@@ -399,7 +400,7 @@ impl TaffyLayoutEngine {
         input: Option<taffy::LayoutInput>,
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Option<[f32; 2]> {
         if was != now {
             self.put_in_place(stood, now);
             self.taffy.take_layout_of(now.0, was.0);
@@ -410,11 +411,14 @@ impl TaffyLayoutEngine {
         {
             let scale_factor = window.scale_factor();
             let contexts = &mut self.contexts;
-            self.taffy
+            let laid = self
+                .taffy
                 .layout_again_with_measure(now.0, input, |input, id, _, style| {
                     lay_out_leaf(contexts, input, id, style, scale_factor, window, cx)
                 });
+            return Some([laid.size.width, laid.size.height]);
         }
+        None
     }
 
     /// Where `id` stands, for [`Self::put_in_place`]: read before its nodes are asked for again, as what then holds other

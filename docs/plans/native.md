@@ -143,10 +143,13 @@ flowchart LR
   control messages are the ones main and the runtime say today (sealing,
   folder grants, screenshots, pages, computer use, state, shutdown), typed
   once in the contract so both ends are generated.
-- **The runtime's own requests leave through Node**, not Electron's `net`:
-  the shell resolves the system's proxies and certificate store and passes
-  them in (`--use-system-ca`, proxy settings), so a company proxy or a
-  private root still works.
+- **The runtime's calls to code hosts and trackers leave through the
+  shell's client**, as they left through Electron's `net`: over the control
+  channel, so with no port and no secret, by the proxies the system says for
+  each address, a script's among them, signed in to as the system's account
+  (`runtime/fetching.rs`, `pipeFetch.ts`). What else it asks leaves through
+  Node, which trusts the system's certificates (`--use-system-ca`) and
+  follows the proxy found as it starts.
 - **Secrets stay sealed with the device.** Today Electron's `safeStorage`
   seals them; the shell seals with the platform keychain (Keychain, DPAPI,
   libsecret) and the last Electron release hands them over (wave 6).
@@ -569,6 +572,12 @@ What must be true before a native release is cut, apart from its specs and budge
   the end of going back: the owner's to decide then.
 - **Nobody is moved to an app their computer can't open.** The native app needs macOS 13.5 or glibc 2.34, and its feed says so. An
   Electron app reads Linux' only from the version that has `updates/runsHere.ts`, so that goes out in 0.13, before the switch.
+- **Nobody goes from 0.12 straight to it.** 0.13 and later read a feed of their own, `althar*.yml`
+  (`apps/desktop/src/main/updates/channel.ts`), and 0.12 and older can read only `latest*.yml`. A native release carries both:
+  its own version in the first, and in the second the last Electron release's feed, its files still fetched from there
+  (`scripts/package/olderFeeds.ts`). So 0.12.1 becomes 0.13, and 0.13 the native app. A native release is refused while the last
+  Electron one has no `althar*.yml` (`storeKnown.ts`), so this too has to be in 0.13. `releaseFeeds.test.ts` asks
+  electron-updater's own code which version each app is told of.
 - **A crash can be named.** The app ships with no symbols, so a panic says each place by how far into the program it is.
   Packaging keeps that build's own symbols in `out/symbols`, in no package, and the release carries them as
   `Althar-<version>-<system>-<processor>-symbols.tar.gz` beside its installers. Unpacked,
@@ -595,7 +604,7 @@ A native release then, on a tag or by hand as any release is:
    Mac job runs on macOS 15, where the native package is checked, and Electron's on macOS 26.
 3. **Is tried in each job**: installed, opened, updated from a feed there, and moved to from the last Electron release; a Mac's
    Intel build opens under Rosetta.
-4. **Carries the files an Electron release does, by the same names**, and the symbols: `releaseFiles.ts` gathers them, wants
+4. **Carries the files an Electron release does, by the same names**, the last Electron version's feeds for 0.12 and older, and the symbols: `releaseFiles.ts` gathers them, wants
    each and no other, compares each feed's digests with what is beside it, and has electron-updater's own code pick its package
    out of the feed. The draft is made only once every system's are together.
 

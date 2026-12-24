@@ -5,10 +5,12 @@ import { join } from 'node:path'
 
 import { macBuild } from '../../../desktop/scripts/archs.ts'
 import { mismatches } from '../../../desktop/scripts/feed.ts'
+import { FEEDS, ourName } from '../../../desktop/scripts/feeds.ts'
 
 /*
  * The files a native release carries: the ones an Electron release does, by the same names, as the person's updater, the site's
- * Download and the Homebrew tap look for them; and each build's symbols, which name its crashes (symbols.ts).
+ * Download and the Homebrew tap look for them; its feeds as every app from 0.13 on reads them, `althar*.yml`; and each build's symbols,
+ * which name its crashes (symbols.ts). What an older app reads, `latest*.yml`, is added to the draft after (olderFeeds.ts).
  *
  *   node scripts/package/releaseFiles.ts [--arch=arm64,x64]   # after packaging: this system's, gathered in out/release and checked
  *   node scripts/package/releaseFiles.ts --all <folder>       # every system's, together, as the draft release is given them
@@ -46,15 +48,17 @@ export const filesFor = (platform: string, arches: ReadonlyArray<string>): Files
       const { dmg, zip } = macBuild(productName, version, arch)
       return [zip, dmg]
     })
-    const feed = { name: 'latest-mac.yml', packages }
+    const feed = { name: ourName('latest-mac.yml'), packages }
     return { feed, names: [...packages, ...packages.map((name) => `${name}.blockmap`), feed.name, ...symbols] }
   }
   if (platform === 'win32') {
     const setup = `${productName}-${version}-x64-setup.exe`
-    return { feed: { name: 'latest.yml', packages: [setup] }, names: [setup, `${setup}.blockmap`, 'latest.yml', ...symbols] }
+    const feed = { name: ourName('latest.yml'), packages: [setup] }
+    return { feed, names: [setup, `${setup}.blockmap`, feed.name, ...symbols] }
   }
   const packages = [`${productName}-${version}.AppImage`, `althar_${version}_amd64.deb`, `althar-${version}.x86_64.rpm`]
-  return { feed: { name: 'latest-linux.yml', packages }, names: [...packages, 'latest-linux.yml', ...symbols] }
+  const feed = { name: ourName('latest-linux.yml'), packages }
+  return { feed, names: [...packages, feed.name, ...symbols] }
 }
 
 /** Every system's, as the draft has them. */
@@ -147,6 +151,9 @@ const gather = (arches: ReadonlyArray<string>) => {
   const files = filesFor(platform, arches)
   for (const name of files.names)
     if (!name.endsWith('-symbols.tar.gz') && existsSync(join(dist, name))) copyFileSync(join(dist, name), join(folder, name))
+  // electron-builder writes the feed by the name older updaters read it by.
+  const written = FEEDS.find((name) => ourName(name) === files.feed.name)
+  if (written !== undefined && existsSync(join(dist, written))) copyFileSync(join(dist, written), join(folder, files.feed.name))
   refuse(folder, wrongIn(folder, [files]))
   assertUpdatable(folder, platform, arches, files)
   for (const name of files.names) process.stdout.write(`${join(folder, name)}\n`)

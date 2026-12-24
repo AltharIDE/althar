@@ -4,8 +4,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
-    App, ElementId, FontWeight, Hsla, IntoElement, RenderOnce, Rgba, SharedString, StyleRefinement,
-    Styled, Window, canvas,
+    App, ElementId, FontWeight, Hsla, IntoElement, Refineable as _, RenderOnce, Rgba, SharedString,
+    StyleRefinement, Styled, Window, canvas,
 };
 
 use crate::{
@@ -142,8 +142,9 @@ impl RenderOnce for Path {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let parts = parts_of(&self.path);
         let mark = ellipsis_of(&parts.folders);
-        // Each piece as the type it inherits draws it.
-        let style = window.text_style();
+        // Each piece as it is drawn: in the type it inherits, under what it is itself given.
+        let mut style = window.text_style();
+        style.refine(&self.style.text);
         let size = style.font_size.to_pixels(window.rem_size());
         let set = |text: &str, weight: Option<FontWeight>| -> f32 {
             if text.is_empty() {
@@ -254,6 +255,12 @@ impl RenderOnce for Path {
             .refine(&self.style)
             .child(shown)
             .child(whole);
+        // Cut, it is whole on the web's page all the same, its folders out of sight there: a test that reads the page's text
+        // finds it.
+        if out > 0 {
+            path =
+                (crate::observe::whole_text(self.path.clone()).into_iter()).fold(path, El::element);
+        }
         // The whole path on hover.
         if self.hover {
             path = path.attr("title", self.path);
@@ -338,12 +345,11 @@ mod tests {
         // Its room is read as it is laid out, and it is shortened in the frame after.
         frame(cx);
         frame(cx);
-        let (dom, painted) = cx.update(|window, _| {
-            let painted: Vec<String> = crate::observe::painted_text(window)
-                .into_iter()
-                .map(|line| line.text.to_string())
-                .collect();
-            (crate::observe::dom(window), painted)
+        let (dom, painted, whole) = cx.update(|window, _| {
+            let lines = crate::observe::painted_text(window);
+            let painted: Vec<String> = lines.iter().map(|line| line.text.to_string()).collect();
+            let whole: Vec<_> = lines.iter().map(crate::observe::whole_of).collect();
+            (crate::observe::dom(window), painted, whole)
         });
         let root = dom
             .iter()
@@ -365,5 +371,6 @@ mod tests {
             .collect();
         assert_eq!(seen, super::visible_path(path, out));
         assert_eq!(painted, [seen]);
+        assert_eq!(whole, [Some(path.to_owned())]);
     }
 }
