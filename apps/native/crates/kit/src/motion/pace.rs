@@ -11,7 +11,7 @@
 //! The pacer counts as JavaScript does, in UTF-16 units and in f64, so it stops where the web's stops, frame for frame
 //! (`tests/motion.rs` replays the web's own [`Pacer`] on the same arrivals).
 
-use std::time::Instant;
+use std::{cell::Cell, rc::Rc, time::Instant};
 
 use gpui_kit::{App, ElementId, SharedString, Window};
 
@@ -139,6 +139,16 @@ struct Paced {
     running: bool,
     last: Option<Instant>,
     epoch: Instant,
+    /// The frame of its run it waits for, and whether that has come: it moves on once in each, however many times the
+    /// frame is laid out before it shows, as the web's moves on in an animation frame and never as it renders.
+    frame: Rc<Cell<Frame>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Frame {
+    None,
+    Asked,
+    Come,
 }
 
 /// `text` as far as it should show now (`usePacedText`): paced while `streaming`, on the frames the window draws;
@@ -163,11 +173,13 @@ pub fn paced_text(
         running: false,
         last: None,
         epoch: now,
+        frame: Rc::new(Cell::new(Frame::None)),
     });
     let shown = state.update(cx, |it, _| {
         let ms = |at: Instant| at.saturating_duration_since(it.epoch).as_secs_f64() * 1000.;
         // A frame of the run under way: the pacer moves on by the time since the last.
-        if it.running {
+        if it.running && it.frame.get() == Frame::Come {
+            it.frame.set(Frame::None);
             let elapsed = match it.last {
                 Some(last) => ms(now) - ms(last),
                 None => FRAME,
@@ -197,8 +209,14 @@ pub fn paced_text(
         }
         it.shown
     });
-    if state.read(cx).running {
-        window.request_animation_frame();
+    let it = state.read(cx);
+    if it.running && it.frame.get() == Frame::None {
+        it.frame.set(Frame::Asked);
+        let (frame, view) = (it.frame.clone(), window.current_view());
+        window.on_next_frame(move |_, cx| {
+            frame.set(Frame::Come);
+            cx.notify(view);
+        });
     }
     if !paced {
         return text.clone();
@@ -230,7 +248,7 @@ fn byte_at(text: &str, units: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc, time::Duration};
+    use std::{cell::RefCell, time::Duration};
 
     use gpui_kit::{
         Context, IntoElement, Render, TestAppContext, TestDispatcher, VisualTestContext, div,
@@ -359,6 +377,7 @@ mod tests {
 
     fn after(ms: u64, cx: &mut VisualTestContext) {
         cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
         frame(cx);
     }
 
@@ -390,6 +409,31 @@ mod tests {
         cx.update(|_, cx| view.update(cx, |it, _| it.streaming = false));
         frame(cx);
         assert_eq!(*shown.borrow(), words.as_ref());
+    }
+
+    /// Laid out again before a frame shows, however long that took, it says what it did: what is measured by it settles.
+    #[test]
+    fn says_the_same_however_often_a_frame_is_laid_out() {
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        let shown = Rc::new(RefCell::new(String::new()));
+        let (view, cx) = app.add_window_view(|_, _| Shows {
+            text: "word0".into(),
+            streaming: true,
+            shown: shown.clone(),
+        });
+        let words: SharedString = words().into();
+        cx.update(|_, cx| view.update(cx, |it, _| it.text = words.clone()));
+        frame(cx);
+        for _ in 0..4 {
+            after(50, cx);
+            let first = shown.borrow().clone();
+            for _ in 0..3 {
+                cx.executor().advance_clock(Duration::from_millis(50));
+                frame(cx);
+                assert_eq!(*shown.borrow(), first);
+            }
+        }
+        assert!(shown.borrow().len() > 5);
     }
 
     #[test]
