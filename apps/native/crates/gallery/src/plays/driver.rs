@@ -21,6 +21,9 @@ use crate::tree::Drawing;
 
 /// How long a target a step needs is looked for, and a check given to hold.
 pub const PATIENCE: Duration = Duration::from_millis(1000);
+/// How long a story has been up as its play starts on the web: a `waitFor` that ends on what its timers bring sees as much
+/// more of them.
+const UP: Duration = Duration::from_millis(100);
 /// How often a `waitFor`, a check or a target is tried again: Testing Library's interval.
 pub const INTERVAL: Duration = Duration::from_millis(50);
 /// How long Storybook waits after a story's play (or its first render) before it looks whether animations still
@@ -202,7 +205,7 @@ impl<'a, H: Host> Driver<'a, H> {
                     // An overlay's exit was the last: focus is put down as it is drawn shut, and what then hears it has
                     // ended gives focus back or doesn't, as it finds it.
                     self.op(Op::Blur)?;
-                    self.op(Op::Tick(self.window.next_frame()))?;
+                    self.op(Op::Tick(self.next_frame()))?;
                     self.frame()?;
                     self.frame()?;
                     break true;
@@ -218,7 +221,7 @@ impl<'a, H: Host> Driver<'a, H> {
                     // The last one only where nothing it waited for goes on: a menu gives focus back as it goes, while
                     // the rows its choice moved still slide.
                     let before = self.boxes()?;
-                    self.op(Op::Tick(self.window.next_frame()))?;
+                    self.op(Op::Tick(self.next_frame()))?;
                     self.frame()?;
                     let after = self.boxes()?;
                     if !(after.iter()).any(|(id, at)| before.get(id).is_some_and(|was| was != at)) {
@@ -227,12 +230,12 @@ impl<'a, H: Host> Driver<'a, H> {
                     held = now;
                     continue;
                 }
-                let next = self.elapsed + self.window.next_frame();
+                let next = self.elapsed + self.next_frame();
                 let read = self.read_at.is_some_and(|at| next > at);
                 if animations == 0 || self.elapsed >= until || read {
                     break given && shut_at.is_some_and(|at| self.elapsed <= at + WITH_IT);
                 }
-                self.op(Op::Tick(self.window.next_frame()))?;
+                self.op(Op::Tick(self.next_frame()))?;
             };
             if !given_back {
                 self.op(Op::Blur)?;
@@ -246,10 +249,31 @@ impl<'a, H: Host> Driver<'a, H> {
         }
     }
 
-    /// Where each node is drawn now.
-    fn boxes(&mut self) -> Run<HashMap<u64, Bounds<Pixels>>> {
+    /// How long until the next frame: the window's own, but for a story read on the held clock, whose frames are that clock's.
+    fn next_frame(&self) -> Duration {
+        if self.read_at.is_none() {
+            return self.window.next_frame();
+        }
+        let next = (1..)
+            .map(crate::motion::frame_time)
+            .find(|at| *at > self.elapsed);
+        next.map_or_else(|| self.window.next_frame(), |at| at - self.elapsed)
+    }
+
+    /// Where each node is drawn now, and each part named for what moves it (a waveform's bars), by its name and its order.
+    fn boxes(&mut self) -> Run<HashMap<(&'static str, u64), Bounds<Pixels>>> {
         let nodes = &self.page()?.nodes;
-        Ok(nodes.iter().map(|node| (node.id, node.bounds)).collect())
+        let mut boxes: HashMap<_, _> = nodes
+            .iter()
+            .map(|node| (("", node.id), node.bounds))
+            .collect();
+        let mut count: HashMap<&'static str, u64> = HashMap::new();
+        for part in &self.window.published().parts {
+            let nth = count.entry(part.name).or_default();
+            *nth += 1;
+            boxes.insert((part.name, *nth), part.bounds);
+        }
+        Ok(boxes)
     }
 
     fn step(&mut self, step: &Step, patient: bool) -> Run<()> {
@@ -300,7 +324,7 @@ impl<'a, H: Host> Driver<'a, H> {
                 }
             }
             Kind::WaitFor { steps, timeout } => {
-                let until = self.elapsed + *timeout;
+                let until = self.elapsed + *timeout + UP;
                 loop {
                     let outer = std::mem::replace(&mut self.patience, Duration::ZERO);
                     let tried = steps.iter().try_for_each(|inner| self.step(inner, false));
@@ -491,6 +515,12 @@ impl<'a, H: Host> Driver<'a, H> {
         Ok(self.window.apply(op)?)
     }
 
+    /// The page as it is at this time, where it was drawn ahead of it ([`Host::draw_now`]).
+    pub(super) fn draw_now(&mut self) -> Run<()> {
+        self.page = None;
+        Ok(self.window.draw_now()?)
+    }
+
     /// A frame drawn, with what it published read: how many things asked for it.
     pub(super) fn frame(&mut self) -> Run<usize> {
         Ok(self.op(Op::Frame)?.asked)
@@ -506,7 +536,7 @@ impl<'a, H: Host> Driver<'a, H> {
     pub(super) fn advance(&mut self, by: Duration) -> Run<()> {
         let mut left = by;
         while !left.is_zero() {
-            let step = left.min(self.window.next_frame());
+            let step = left.min(self.next_frame());
             self.frame_after(step)?;
             left -= step;
         }
@@ -531,7 +561,7 @@ impl<'a, H: Host> Driver<'a, H> {
         let before = holds(self);
         let mut left = INTERVAL;
         while !left.is_zero() {
-            let mut step = left.min(self.window.next_frame());
+            let mut step = left.min(self.next_frame());
             left -= step;
             while !step.is_zero() {
                 // To each whole millisecond, which timers are set by.

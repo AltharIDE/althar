@@ -957,7 +957,7 @@ impl RenderOnce for ProjectPicks {
                         // Named as the web's motion names it, by its own class: it fades as its project is left out.
                         el(&STYLES, "pickMark")
                             .tag("svg")
-                            .finish(|mark| mark.part("mark").into_any_element())
+                            .sampled("mark", 0)
                             .styling(ProjectMark::new(project.id, project.ink).size(16.)),
                     )
                     .child(el(&STYLES, "truncate").tag("span").text(project.name)),

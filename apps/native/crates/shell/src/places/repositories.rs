@@ -67,10 +67,10 @@ pub fn places_for(home: &Path, mac: bool) -> Vec<PathBuf> {
 /// The person's home, where code is looked for: the end-to-end tests give one of their own (`ALTHAR_CODE_HOME`), so what
 /// the tester keeps isn't offered.
 pub fn code_home() -> PathBuf {
-    ["ALTHAR_CODE_HOME", "HOME", "USERPROFILE"]
-        .into_iter()
-        .find_map(|name| std::env::var_os(name).filter(|value| !value.is_empty()))
+    std::env::var_os("ALTHAR_CODE_HOME")
+        .filter(|given| !given.is_empty())
         .map(PathBuf::from)
+        .or_else(std::env::home_dir)
         .unwrap_or_default()
 }
 

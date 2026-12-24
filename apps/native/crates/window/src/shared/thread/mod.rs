@@ -14,6 +14,7 @@ pub mod kit;
 pub mod lines;
 pub mod model;
 pub mod parts;
+pub mod pasted;
 pub mod rounds;
 pub mod rows;
 #[cfg(feature = "views")]

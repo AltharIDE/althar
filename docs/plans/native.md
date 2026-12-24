@@ -143,10 +143,13 @@ flowchart LR
   control messages are the ones main and the runtime say today (sealing,
   folder grants, screenshots, pages, computer use, state, shutdown), typed
   once in the contract so both ends are generated.
-- **The runtime's own requests leave through Node**, not Electron's `net`:
-  the shell resolves the system's proxies and certificate store and passes
-  them in (`--use-system-ca`, proxy settings), so a company proxy or a
-  private root still works.
+- **The runtime's calls to code hosts and trackers leave through the
+  shell's client**, as they left through Electron's `net`: over the control
+  channel, so with no port and no secret, by the proxies the system says for
+  each address, a script's among them, signed in to as the system's account
+  (`runtime/fetching.rs`, `pipeFetch.ts`). What else it asks leaves through
+  Node, which trusts the system's certificates (`--use-system-ca`) and
+  follows the proxy found as it starts.
 - **Secrets stay sealed with the device.** Today Electron's `safeStorage`
   seals them; the shell seals with the platform keychain (Keychain, DPAPI,
   libsecret) and the last Electron release hands them over (wave 6).
@@ -466,9 +469,13 @@ The functions the app runs from its start are laid side by side in the
 program, by a list recorded from its own runs
 (`apps/native/scripts/order/functions.txt`): what is written after it was
 recorded is strewn through the program, and 171 changes to the app's crates
-held 23 MB more on Linux with ten tasks open. So **`bun run order` is run in
-`apps/native` before each release**, on Linux, and what it writes committed;
-a package says so where the list is more than 50 changes old.
+held 23 MB more on Linux with ten tasks open. So `native-package.yml` records
+it anew from the very commit it packages (`bun run order`), for Linux's package
+and the Mac's, and a release takes the list its commit's packages were tried
+with. The one in the repository is what other builds take, the memory budget's
+among them, and what a package falls back to where none was recorded: it says so
+where that one is more than 50 changes old, and `bun run order`, on Linux,
+brings it up to date.
 
 Memory is a gate; times are reported nightly, as the repository keeps
 durations out of tests.
@@ -564,7 +571,16 @@ What must be true before a native release is cut, apart from its specs and budge
   `FIRST_NATIVE` there names its first version, so that Electron's last stays the one asked, and a migration after that is
   the end of going back: the owner's to decide then.
 - **Nobody is moved to an app their computer can't open.** The native app needs macOS 13.5 or glibc 2.34, and its feed says so. An
-  Electron app reads Linux' only from the version that has `updates/runsHere.ts`, so that goes out in 0.13, before the switch.
+  Electron app reads Linux' where it has `updates/runsHere.ts`. What can't be told beforehand is found by trying: with
+  `updates/trial.ts` it runs what came down once, unseen, and puts in place only one that opened
+  ([If the native app doesn't start](native/shell.md#moving-from-the-electron-app)).
+- **Everyone goes through the last Electron version**, the newest one out before the first native. It reads a feed of its own,
+  `althar*.yml` (`apps/desktop/src/main/updates/channel.ts`); any older one, 0.12.1 or a 0.13.0 cut without that, reads only
+  `latest*.yml`. A native release carries both: its own version in the first, and in the second the last Electron release's feed,
+  its files still fetched from there (`scripts/package/olderFeeds.ts`). So what an update to the native app needs of Electron has
+  to be in the last Electron version, not in every one: `channel.ts`, `runsHere.ts` and `trial.ts`. `storeKnown.ts` refuses a
+  native release while that version lacks any of them. `releaseFeeds.test.ts` asks electron-updater's own code which version each
+  is told of.
 - **A crash can be named.** The app ships with no symbols, so a panic says each place by how far into the program it is.
   Packaging keeps that build's own symbols in `out/symbols`, in no package, and the release carries them as
   `Althar-<version>-<system>-<processor>-symbols.tar.gz` beside its installers. Unpacked,
@@ -591,7 +607,7 @@ A native release then, on a tag or by hand as any release is:
    Mac job runs on macOS 15, where the native package is checked, and Electron's on macOS 26.
 3. **Is tried in each job**: installed, opened, updated from a feed there, and moved to from the last Electron release; a Mac's
    Intel build opens under Rosetta.
-4. **Carries the files an Electron release does, by the same names**, and the symbols: `releaseFiles.ts` gathers them, wants
+4. **Carries the files an Electron release does, by the same names**, the last Electron version's feeds for any older one, and the symbols: `releaseFiles.ts` gathers them, wants
    each and no other, compares each feed's digests with what is beside it, and has electron-updater's own code pick its package
    out of the feed. The draft is made only once every system's are together.
 

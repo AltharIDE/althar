@@ -618,6 +618,29 @@ fn paint_line(
         &mut Window,
     ),
 ) -> Result<()> {
+    if window.traced.is_some() {
+        let width = align_width.unwrap_or(layout.width);
+        let mut boundaries = wrap_boundaries.iter();
+        let mut start = px(0.);
+        let mut next = boundaries.next();
+        // A row's own box is the font's ascent and descent, halved into its line, as a browser's is.
+        let height = layout.ascent + layout.descent;
+        let mut top = origin.y + (line_height - height) / 2.;
+        loop {
+            let end = next.map_or(layout.width, |wrap| {
+                layout.runs[wrap.run_ix].glyphs[wrap.glyph_ix].position.x
+            });
+            let left = aligned_origin_x(origin, width, start, &align, layout, next.as_ref());
+            let row = Bounds::new(point(left, top), size(end - start, height));
+            window.trace(row, px(0.), true);
+            let Some(_) = next else {
+                break;
+            };
+            (start, top) = (end, top + line_height);
+            next = boundaries.next();
+        }
+    }
+
     window.paint_layer(|window| {
         // Chromium draws a line's glyphs from its top rounded to a whole pixel, a half up
         // (`TextFragmentPainter`, "Round the physical y-axis to ensure the actual text glyphs
