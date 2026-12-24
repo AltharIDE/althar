@@ -4,7 +4,7 @@ import { SqlClient } from 'effect/sql'
 import { ChangeCause, Database, Ledger } from '@althar/persistence-sqlite'
 
 import { Background } from '../../kit/background/background'
-import { cardsAsOf, putCardsAsOf, putProjection } from './boardProjections'
+import { type BoardRow, cardsAsOf, putCardsAsOf, putProjection } from './boardProjections'
 import { callsIn } from './calls'
 import { type Cards, onHome } from './cards'
 import { AT_ONCE, type QueriesKit, type Store } from './kit'
@@ -15,10 +15,10 @@ const CARDS_GATHER = Duration.millis(50)
 
 /**
  * How many cards are looked at again at once with nothing recorded that moved them, for a screen that showed them as last
- * written: each starts git, so few, and none beside cards that moved but once in a while, as a round waits for all it took.
+ * written: each starts git, so few. On a loop of their own, so no card that moved waits for one, and those of a task at work,
+ * waiting on the person or on a screen first: all are as they stand within seconds of Althar opening, though its agents work.
  */
-const LOOKS_AT_ONCE = 2
-const LOOKS_APART = Duration.seconds(3)
+const LOOKS_AT_ONCE = 4
 /** How often it is written how far the cards are worked out: behind, it costs only cards worked out again as Althar opens. */
 const AS_OF_APART = Duration.seconds(5)
 
@@ -77,8 +77,8 @@ export const watchCards = (
     const cardShown = (taskId: string, calls: (projectId: string) => ReturnType<typeof callsIn>, changed: boolean) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
-        const [row] = yield* sql<{ id: string; projectId: string; state: string; createdAt: string; settledAt: string | null }>`
-          SELECT id, project_id, state, created_at, settled_at FROM tasks WHERE id = ${taskId}`
+        const [row] = yield* sql<BoardRow & { readonly projectId: string }>`
+          SELECT id, project_id, state, created_at, settled_at, kept_at FROM tasks WHERE id = ${taskId}`
         if (row === undefined) {
           standing.delete(taskId)
           projections.forget(taskId)
@@ -129,8 +129,27 @@ export const watchCards = (
         ? effect
         : Effect.provideService(effect, ChangeCause, { actorId: cause.actorId, commandId: cause.commandId })
     }
-    /** When cards were last looked at that nothing recorded moved, and when and how far it was last written that all are. */
-    let lookedAt = -Infinity
+    /**
+     * A card looked at again, git asked: kept as any card worked out is, so the round after it, which says it where it came
+     * out other than it was last written, has it at once. One that fails here fails there too, where it is tried again.
+     */
+    const lookAt = (taskId: string) =>
+      read(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [row] = yield* sql<BoardRow>`SELECT id, state, created_at, settled_at, kept_at FROM tasks WHERE id = ${taskId}`
+          if (row !== undefined) yield* cardOnBoard(row)
+        }),
+      ).pipe(
+        Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void)),
+        Effect.andThen(projections.lookedAt(taskId)),
+      )
+    /** Looks at the most pressing card asked for: `next` wakes another look where more wait. */
+    const lookAtNext = Effect.suspend(() => {
+      const taskId = projections.next((id) => standing.has(id))
+      return taskId === undefined ? Effect.void : lookAt(taskId)
+    })
+    /** When and how far it was last written that every card is worked out. */
     let writtenAt = -Infinity
     let writtenTo = 0
     const cardsMoved = (ledger: Ledger['Service'], after: number) =>
@@ -143,10 +162,7 @@ export const watchCards = (
           [...movedAt].filter(([, moved]) => moved.cursor > after).map(([id, moved]) => [id, moved.projectId]),
         )
         const now = yield* Clock.currentTimeMillis
-        if (tasks.size === 0 || now - lookedAt >= Duration.toMillis(LOOKS_APART)) {
-          lookedAt = now
-          for (const id of projections.pending(LOOKS_AT_ONCE)) if (!tasks.has(id)) tasks.set(id, undefined)
-        }
+        for (const id of projections.looked()) if (!tasks.has(id)) tasks.set(id, undefined)
         // One that failed is tried again once its wait is over, moved or not, and passed by until then, though it moved again.
         for (const [taskId, failure] of failing) {
           if (failure.at <= now) {
@@ -289,7 +305,17 @@ export const watchCards = (
     feed.readTo = Math.max(feed.readTo, at)
     causedBy.clear()
     yield* projections.movedSince([...movedAt].flatMap(([id, moved]) => (moved.cursor <= at ? [id] : [])))
-    yield* (yield* Background).run('Queries.cards', (loop) =>
+    const background = yield* Background
+    const looking = background.run('Queries.looks', (loop) =>
+      Effect.gen(function* () {
+        // Asked for from the start, though which presses most is known only once where each task stands is read.
+        yield* loop.claim(projections.asks)
+        yield* Deferred.await(primed)
+        yield* Effect.forever(Effect.andThen(loop.take(projections.asks), loop.round(lookAtNext)))
+      }),
+    )
+    for (let i = 0; i < LOOKS_AT_ONCE; i++) yield* looking
+    yield* background.run('Queries.cards', (loop) =>
       Effect.gen(function* () {
         // What wakes it is its work from the start, though it reads every task first.
         yield* loop.claim(grown)

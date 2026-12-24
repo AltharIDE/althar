@@ -40,9 +40,9 @@ export const cardReads = (kit: QueriesKit) => {
 
   /**
    * A task as its board shows it, for a read that takes the cards as the watcher last wrote them (`cached`): its card
-   * there, else worked out without asking git.
+   * there, else worked out without asking git. Looked at again after, sooner where a screen shows it.
    */
-  const getProjected = (row: BoardRow) =>
+  const getProjected = (row: BoardRow, onScreen = true) =>
     projections.read(
       row,
       Effect.provideService(
@@ -53,6 +53,7 @@ export const cardReads = (kit: QueriesKit) => {
         WorktreeDetails,
         false,
       ),
+      onScreen,
     )
 
   /**
@@ -390,7 +391,7 @@ export const cardReads = (kit: QueriesKit) => {
       const tasks = yield* readHomeCards(rows, AT_ONCE, (row) =>
         Effect.gen(function* () {
           if (!row.candidate && !active.has(row.id) && !(yield* changes.openingNext(row.id))) return []
-          const read = yield* cached ? getProjected(row) : onBoard(row)
+          const read = yield* cached ? getProjected(row, false) : onBoard(row)
           return read.flatMap((task) => (onHome(task) ? [{ ...task, projectId: row.projectId }] : []))
         }),
       )
