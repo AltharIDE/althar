@@ -129,11 +129,8 @@ whoever shares them. **The owner decides** what is bad enough to stop, before pu
 - **Killed outright, either app left what watches the desktop's settings running,** Electron's its crash handler too. The Electron app's
   mend, e735bb26d, applies to main as it is.
 
-**Not mended.**
-
-- **Four of the runtime's tests** failed since a thread shows its cards as last written (c72f0495b); its author has mended the reads since, and no
-  whole run says yet.
-- **`floating`** says a wheel over the conversations' pill scrolls the thread, as in Chromium: there it does only some of the time. With its author.
+**Not mended.** `floating` says a wheel over the conversations' pill scrolls the thread, as in Chromium: there it does only some of the time.
+With its author.
 
 ## What is left
 
