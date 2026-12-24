@@ -43,6 +43,8 @@
     "capture": "bun conformance/web/capture.ts",
     "compare": "bun conformance/compare/compare.ts",
     "ledger": "bun conformance/ledger/ledger.ts",
+    "refusals": "bun scripts/refusals.ts",
+    "refusals:check": "bun scripts/refusals.ts --check",
     "store-vectors": "bun scripts/storeVectors.ts",
     "store-vectors:check": "bun scripts/storeVectors.ts --check"
   },
