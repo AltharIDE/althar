@@ -95,6 +95,8 @@ interface Acceptance {
   readonly rules?: readonly Rule[]
   /** Only the differences that say one of these, globs over a difference's words: any other of those rules still fails. */
   readonly saying?: readonly string[]
+  /** Why it can name neither what differs (`saying`) nor where (`area`), and so accepts the whole of its rules. */
+  readonly whole?: string
   /** Where `threshold` holds, in CSS pixels of the frame; without one, it holds for all the pixels judged. */
   readonly area?: Box
   /** The share of the area's pixels (or all those judged) that may differ, in place of 0.5%. */
@@ -125,6 +127,12 @@ const acceptances: Acceptance[] = (() => {
     for (const rule of entry.rules ?? []) if (!isRule(rule)) fail(`${where}: there is no rule ${String(rule)}`)
     if (entry.saying !== undefined && (!Array.isArray(entry.saying) || !entry.saying.every(text) || !entry.rules?.length))
       fail(`${where}: saying lists what the differences of its rules say`)
+    // One that names a rule and no more would hide a fault of ours in the same story.
+    const all = (words: string) => /^[*?\s]*$/.test(words)
+    if (entry.saying?.some(all)) fail(`${where}: saying "*" is no more than its rules say`)
+    if (entry.whole !== undefined && !text(entry.whole)) fail(`${where}: whole says why it accepts the whole of its rules`)
+    if (!entry.saying?.length && !entry.area && entry.whole === undefined)
+      fail(`${where} (${entry.case}): what differs (saying), or where (area), or why it can say neither (whole)`)
     if (entry.threshold !== undefined && !(entry.threshold >= 0 && entry.threshold <= 1))
       fail(`${where}: a threshold is a share, from 0 to 1`)
     if (entry.area && !(entry.area.width > 0 && entry.area.height > 0)) fail(`${where}: an area has a width and a height`)
