@@ -31,7 +31,6 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 Found on 24 December by reading Electron's main process, its preload and the runtime's parent against the shell.
 
-- A failure in the app's own code on the window's thread closes Althar without a word, and its crash report rarely gets out first. [shell]
 - A press in the same frame as the pointer comes, as a tap is, goes to what the last frame drew: a button shown on hover misses it, where Chromium's takes it. [engine]
 - Dictation hears the microphone as it is: no noise suppression, echo cancellation or levelling. [talk]
 - On Linux without PulseAudio's or PipeWire's library, dictation can't record, where Chromium went on to ALSA. [platforms]

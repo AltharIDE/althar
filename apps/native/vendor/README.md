@@ -727,6 +727,18 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 166. **A path under a turn is clipped where it shows** (`gpui`). A quarter turn at paint time (patch 16) turns no
     path, but turned back the clip round what it does turn, and a path was cut by that: the countdown ring in a task's
     launch card, by the card's footer stood on its end. A path is cut by the clip as the window has it.
+167. **An app goes on after a panic in its own code** (`gpui`, and the three platforms' main-thread tasks). A panic
+    unwound through the platform's loop and ended the process. An app that says so (`App::carry_on_after_panics`) goes on:
+    what an update hands out is put back as the panic passes, and it ends the window's update, the effect, the listener, the
+    task or the platform's call it was in. A window that was being drawn is given up, and closes once the app was told. A
+    panic while another unwinds, a stack overflow and an abort end the process still.
+169. **What hangs under a line is drawn as the line goes off the top** (`gpui`). Whether a glyph is in sight was asked of
+    its font's box laid from the top of the line, not round the glyph's baseline, so the feet of a line's letters went a
+    few pixels before they left the window.
+170. **A link dragged out is kept by its words, on Windows as a shortcut** (`gpui`, `gpui_platform_windows`,
+    `gpui_platform_macos`). Explorer makes a file of a dragged link only where the drag offers one, named and with its
+    contents, as Chromium's do: let go on the desktop or in a folder, one of ours made nothing. An address with a line's end
+    in it is offered none. Finder kept one by its address, and names it now by the words it was shown with.
 171. **A press by assistive technology is the one its part takes** (`gpui`). A screen reader's press on a part that takes
     the focus was Enter whatever it was, since patch 109. A radio, a checkbox and a switch take Space and no Enter, so
     nothing happened, and a field sent what it held. The first three are pressed by Space, and a field is given the focus

@@ -72,7 +72,7 @@ use super::graph_view;
 use super::helper_work::HelperWork;
 use super::issues::waiting_issues;
 use super::limits::FreshLimits;
-use super::model::{Heard, Streams as Streaming, TaskModel, ToClose, doing, presses};
+use super::model::{TaskModel, ToClose, doing, presses};
 use super::moving;
 use super::no_outputs::{looked_of, nothing_of};
 use super::opening_view::{file_all, issues, reach};
@@ -143,12 +143,13 @@ use crate::shared::thread::artifact_view::newest_in_rounds;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::host_view::{KeptShell, ThreadHost};
 use crate::shared::thread::kit;
-use crate::shared::thread::rounds::RoundBlock;
+use crate::shared::thread::rounds::{RoundAtWork, RoundBlock};
 use crate::shared::thread::rows::RowsOf;
 use crate::shared::thread::view::{
     Answering, DrawSmall, Draws, PartReads, ThreadAct, Trusting, earlier_turns,
 };
 use crate::shared::thread::workbench_view::{Benches, OverBoard};
+use crate::shared::thread::writing::{Heard, Streams as Writing};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::window::read_failed::read_failed;
@@ -289,7 +290,7 @@ pub struct TaskScreen {
     rounds: Option<Rc<Rounds>>,
     made_of: Option<MadeOf>,
     /// What of them streams, and how many rounds were made again alone as a word came in.
-    streams_in: Option<Streaming>,
+    streams_in: Option<Writing<RoundAtWork>>,
     rounds_made: u64,
     /// Told how often anything it hears moved.
     heard: u64,
@@ -1572,10 +1573,10 @@ impl TaskScreen {
         }
         let round = match self.model.hears(self.streams_in.as_mut()?, items, now) {
             Heard::Nothing => return Some(rounds),
-            Heard::Round(round) => round,
-            Heard::More => return None,
+            Heard::More(round) => round,
+            Heard::Else => return None,
         };
-        let (at, rounds) = rounds.with(round)?;
+        let (at, rounds) = rounds.with(Box::new(round))?;
         self.rounds_made += 1;
         // Under what opens the thread. The message before it says how its answer begins.
         for at in at.saturating_sub(1)..=at {
@@ -1938,6 +1939,8 @@ impl TaskScreen {
                 return heads.map(Held::El).into_iter().chain(earlier).collect();
             }
             if at <= count {
+                #[cfg(feature = "test-hooks")]
+                crate::views::breaking::draw();
                 return drawn.draw(at - 1, window, cx);
             }
             let mut held: Vec<Held> = reviewing

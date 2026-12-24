@@ -36,10 +36,11 @@ use crate::shared::items::model::{
 use crate::shared::models::Choice;
 use crate::shared::models::agents::can_pick;
 use crate::shared::models::model_names::ModelNames;
-use crate::shared::thread::blocks::{Block, ThreadSource, blocks_of};
+use crate::shared::thread::blocks::{Block, ThreadSource, TurnAtWork, TurnBlock, blocks_at_work};
 use crate::shared::thread::cards::Cards;
 use crate::shared::thread::lines::fold_lines::fold_lines;
 use crate::shared::thread::turn_time::turns_by_id;
+use crate::shared::thread::writing::{Heard, Streams};
 use crate::shared::words::ago;
 
 /// The press a plan's or a run's is under way by: what it changes is read again.
@@ -442,7 +443,7 @@ impl TalkModel {
         head: &CoordinatorSnapshot,
         items: &[ThreadItem],
         now: jiff::Timestamp,
-    ) -> Vec<Block> {
+    ) -> (Vec<Block>, Streams<TurnAtWork>) {
         let session = session_of(head.session.as_ref());
         let accepting = accepting(head);
         let pending = self.conversation.pending();
@@ -468,13 +469,27 @@ impl TalkModel {
             turns: Some(&turns),
             sendings: Some(&sendings),
         };
-        let blocks = blocks_of(
-            &source,
-            &self.live.streaming(items),
-            &|iso| ago(iso, now),
-            &now.to_string(),
-        );
-        fold_lines(blocks, items, None)
+        let words = self.live.streaming(items);
+        let (blocks, at_work) =
+            blocks_at_work(&source, &words, &|iso| ago(iso, now), &now.to_string());
+        let blocks = fold_lines(blocks, items, None);
+        let streams = Streams {
+            words,
+            printed: so_far,
+            at_work,
+        };
+        (blocks, streams)
+    }
+
+    /// What streamed since its blocks were made, all else they are made of as it was (`writing`).
+    pub fn hears(
+        &self,
+        streams: &mut Streams<TurnAtWork>,
+        items: &[ThreadItem],
+        now: jiff::Timestamp,
+    ) -> Heard<TurnBlock> {
+        let (words, printed) = (self.live.streaming(items), self.live.printed(items));
+        streams.hears(words, &printed, &now.to_string())
     }
 
     /// Something of its thread moves by itself: a turn, a run, or what the person sent on its way.

@@ -607,6 +607,9 @@ fn main() {
             let shell = shell.clone();
             cx.on_window_closed(move |cx, _| shell.closed(cx)).detach();
         }
+        // A failure in Althar's own code ends the press or the frame it was in, and nothing else (windows.rs).
+        let shell_here = shell.clone();
+        cx.carry_on_after_panics(move |panicked, cx| shell_here.panicked(panicked, cx));
         // The system's own asking (a Mac's Dock, a logout, a shutdown) is Quit's: it waits while Althar asks, and until
         // the runtime has stopped.
         cx.on_end_asked(words().kit.chrome.quit_work.may_stop, move || {
@@ -842,6 +845,13 @@ impl Shell {
             Ask::ShowBackup(_) => {}
             // Back to the window it took the place of, or, opened apart, away.
             Ask::GoBack(workspace) => self.go_back(&workspace, cx),
+            Ask::DrawAgain(workspace) => {
+                let before = self.view_of(&workspace, cx);
+                let made = self.remake(&workspace, Some(At::Home { chat: None }), cx);
+                if let (Some(before), Ok(since)) = (before, made) {
+                    windows::made_again(&before, &since);
+                }
+            }
         }
     }
 
