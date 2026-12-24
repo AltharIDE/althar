@@ -5,8 +5,8 @@
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 const MAPPED_FROM: libc::c_int = 256 * 1024;
 
-/// How long after the first screen shows, or the person turns to another app, what is freed goes back: once what either
-/// set going is done.
+/// How long after the first screen shows, the person last used the app or turned to another, what is freed goes back: once
+/// what either set going is done.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 const SETTLED: std::time::Duration = std::time::Duration::from_secs(15);
 
@@ -23,20 +23,31 @@ pub fn large_things() {
 }
 
 /// Gives back what is free in the threads' heaps, which glibc keeps for good, once things have settled: what starting
-/// took, or what the person did before turning to another app. Off the window's thread, and once where asked for twice.
+/// took, or what the person did, as reading back through a long thread. Off the window's thread, and once for all that asks
+/// within [`SETTLED`] of the last.
 pub fn once_settled(cx: &gpui_kit::App) {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        static ASKED: AtomicBool = AtomicBool::new(false);
-        if ASKED.swap(true, Ordering::Relaxed) {
+        use std::sync::{Mutex, PoisonError};
+        use std::time::Instant;
+        /// When it was last asked for, until it is done.
+        static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+        let asked = || ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+        if asked().replace(Instant::now()).is_some() {
             return;
         }
         let executor = cx.background_executor().clone();
         cx.background_executor()
             .spawn(async move {
-                executor.timer(SETTLED).await;
-                ASKED.store(false, Ordering::Relaxed);
+                let mut left = SETTLED;
+                while !left.is_zero() {
+                    executor.timer(left).await;
+                    let mut last = asked();
+                    left = SETTLED.saturating_sub(last.map_or(SETTLED, |last| last.elapsed()));
+                    if left.is_zero() {
+                        *last = None;
+                    }
+                }
                 // SAFETY: malloc_trim takes each heap's own lock, as an allocation does.
                 unsafe { libc::malloc_trim(0) };
             })

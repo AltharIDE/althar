@@ -18,6 +18,8 @@ althar-kit-setup = { path = "../kit-setup" }
 althar-tokens = { path = "../tokens" }
 althar-words = { path = "../words" }
 gpui-kit.workspace = true
+# A project's name split into its letters and their accents, for the folder a new repository gets.
+icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 serde.workspace = true
 base64 = "=0.22.1"
 unicode-segmentation = "=1.14.0"
