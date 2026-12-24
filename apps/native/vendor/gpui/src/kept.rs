@@ -781,6 +781,12 @@ impl Window {
             && (self.rendered_frame.records.get(id)).is_some_and(|record| record.paint.is_some())
     }
 
+    /// Whether the last frame shows the part somewhere: one that was laid out and placed alone, as what is copied whole has
+    /// what is out of sight, has no place there to be drawn in.
+    fn is_shown(&self, facts: &Facts) -> bool {
+        (self.rendered_frame.records.get(facts.record)).is_some_and(|record| record.paint.is_some())
+    }
+
     /// What of a part has to be drawn anew for what was notified, or for what answers otherwise now.
     fn change_in(&self, facts: &Rc<Facts>) -> Change {
         let change = match self.changed_in(facts) {
@@ -825,7 +831,9 @@ impl Window {
         for (at, part) in last.inside.iter().enumerate() {
             let apart = at >= last.with;
             match self.change_in(part) {
-                Change::Own if part.can_be_alone() => anew.push((part.clone(), apart)),
+                Change::Own if part.can_be_alone() && self.is_shown(part) => {
+                    anew.push((part.clone(), apart))
+                }
                 Change::Own => return Change::Own,
                 Change::Inside(parts) => {
                     anew.extend(
@@ -3130,6 +3138,62 @@ mod tests {
         assert_eq!(change(cx, 60.3, 0xff0000), (1, 60.));
         assert_eq!(change(cx, 10.3, 0xff0000), (1, 10.));
         assert_eq!(change(cx, 10.3, 0x00ff00), (0, 10.));
+    }
+
+    /// Lays its child out and prepaints it, and shows it nowhere, as what is copied whole does what is out of sight.
+    struct Unshown(AnyElement);
+
+    impl IntoElement for Unshown {
+        type Element = crate::Canvas<()>;
+        fn into_element(mut self) -> Self::Element {
+            crate::canvas(
+                move |_, window, cx| {
+                    let room = size(crate::AvailableSpace::MinContent, px(100.).into());
+                    self.0.layout_as_root(room, window, cx);
+                    self.0.prepaint(window, cx);
+                },
+                |_, (), _, _| {},
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_part_laid_out_and_shown_nowhere_is_not_drawn_alone(cx: &mut TestAppContext) {
+        struct Copies(Entity<usize>, bool, Rc<Cell<usize>>);
+        impl Render for Copies {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (read, copies, drawn) = (self.0.clone(), self.1, self.2.clone());
+                div().size_full().child(kept("around", copies, move |_, _| {
+                    drawn.set(drawn.get() + 1);
+                    let read = read.clone();
+                    let inside = kept("inside", (), move |_, cx| {
+                        div()
+                            .size(px(10. + *read.read(cx) as f32))
+                            .bg(rgb(0xff0000))
+                    });
+                    div().size_full().when(copies, |around| {
+                        around.child(Unshown(inside.into_any_element()))
+                    })
+                }))
+            }
+        }
+        let (read, drawn) = (cx.new(|_| 0), Rc::new(Cell::new(0)));
+        let (screen, cx) = cx.add_window_view(|_, _| Copies(read.clone(), true, drawn.clone()));
+        cx.run_until_parked();
+        drawn.set(0);
+        read.update(cx, |count, cx| {
+            *count += 1;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(drawn.get() > 0, "what it is in is drawn");
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        screen.update(cx, |screen, cx| {
+            screen.1 = false;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
     }
 
     #[test]
