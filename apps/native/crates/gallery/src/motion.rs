@@ -1124,6 +1124,11 @@ fn file(
                             Some(own) if !stays && looped.pseudo => {
                                 own * looped.starts.unwrap_or(1.)
                             }
+                            // Where the clock stopped for good, against the size its round had got to there.
+                            Some(own) if recorder.held && !looped.pseudo => {
+                                let stopped = rest.looped.and_then(|looped| looped.scale);
+                                own / stopped.filter(|scale| *scale > 0.).unwrap_or(1.)
+                            }
                             Some(own) => own,
                             None if looped.pseudo || turning.contains(key) => 1.,
                             None => scale,
