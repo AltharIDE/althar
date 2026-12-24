@@ -727,6 +727,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 166. **A path under a turn is clipped where it shows** (`gpui`). A quarter turn at paint time (patch 16) turns no
     path, but turned back the clip round what it does turn, and a path was cut by that: the countdown ring in a task's
     launch card, by the card's footer stood on its end. A path is cut by the clip as the window has it.
+169. **What hangs under a line is drawn as the line goes off the top** (`gpui`). Whether a glyph is in sight was asked of
+    its font's box laid from the top of the line, not round the glyph's baseline, so the feet of a line's letters went a
+    few pixels before they left the window.
 
 ### What the patches don't do yet
 
