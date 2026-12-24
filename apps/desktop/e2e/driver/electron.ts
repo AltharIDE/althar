@@ -543,12 +543,12 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
         for (const window of BrowserWindow.getAllWindows()) window.hide()
       }),
     inFront: async () => (await showing()).length > 0,
-    launchAgain: (link) =>
+    launchAgain: (link, more) =>
       new Promise((done, fail) => {
         // As the first was launched (support.ts, `launch`).
         const root = process.getuid?.() === 0 ? ['--no-sandbox'] : []
         const second = execFile(electronPath, [app, ...root, ...displaySwitches, ...(link === undefined ? [] : [link])], {
-          env: { ...appEnv(home, env), ALTHAR_QUIET: '1' },
+          env: { ...appEnv(home, env), ...more, ALTHAR_QUIET: '1' },
         })
         second.on('error', fail)
         second.on('exit', done)

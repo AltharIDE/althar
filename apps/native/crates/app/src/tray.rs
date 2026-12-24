@@ -160,7 +160,11 @@ mod platform {
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .flat_map(|p| [p[3], p[0], p[1], p[2]])
+                .flat_map(|&[red, green, blue, alpha]| match alpha {
+                    // Nothing, as Chromium sends it: some trays (Sway's) draw what colour is under it.
+                    0 => [0; 4],
+                    _ => [alpha, red, green, blue],
+                })
                 .collect();
             vec![ksni::Icon {
                 width: width as i32,
