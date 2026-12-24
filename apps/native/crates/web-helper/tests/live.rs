@@ -4532,7 +4532,17 @@ fn clearing_a_page_clears_the_sites_it_showed_in_an_earlier_launch() {
         eprintln!("skipped: no overlay at {}", overlay_path.display());
         return;
     };
-    let one = serve("<html><head><title>One</title></head><body>one</body></html>");
+    let one = serve(
+        "<html><head><title>One</title></head><body>one<script>\
+         if (parent !== self) parent.postMessage(String(eval(decodeURIComponent(location.hash.slice(1)))), '*')\
+         </script></body></html>",
+    );
+    // Holds a frame at the address after its own, and is called what that frame says.
+    let holder = serve(
+        "<html><body><script>onmessage = (said) => { document.title = said.data }; \
+         const held = document.createElement('iframe'); held.src = decodeURIComponent(location.search.slice(1)); \
+         document.body.append(held)</script></body></html>",
+    );
     let other = serve("<html><head><title>Other</title></head><body>other</body></html>");
     let owner = "task_0123456789abcdef0123456789abcdef";
     let launch = |name: &str| {
@@ -4567,7 +4577,36 @@ fn clearing_a_page_clears_the_sites_it_showed_in_an_earlier_launch() {
     last.clear(owner).unwrap();
     call(&last, json!({ "op": "open", "url": one }));
     assert_eq!(call(&last, note.clone())["text"], "null");
+    // What a frame from another site keeps goes too, on a page that isn't of it.
+    let framed = one.replace("127.0.0.1", "localhost");
+    let mut turn = 0;
+    let mut holds = |script: &str| {
+        turn += 1;
+        let script = format!("'{turn} '+({script})")
+            .replace(' ', "%2520")
+            .replace('+', "%252B");
+        let url = format!("{holder}?{framed}%23{script}");
+        call(&last, json!({ "op": "open", "url": url }));
+        let by = Instant::now() + WAIT;
+        loop {
+            let title = last.state(owner).map(|it| it.title).unwrap_or_default();
+            if let Some(said) = title.strip_prefix(&format!("{turn} ")) {
+                return said.to_owned();
+            }
+            assert!(Instant::now() < by, "the frame said nothing: {title}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    assert_eq!(holds("localStorage.note='bread'"), "bread");
+    assert_eq!(
+        holds("localStorage.note"),
+        "bread",
+        "kept by the frame's site"
+    );
+    last.clear(owner).unwrap();
+    assert_eq!(holds("localStorage.note"), "undefined");
     // Every page's at once: those open, and what owners with none open kept, but not what canvases did.
+    call(&last, json!({ "op": "open", "url": one }));
     call(
         &last,
         json!({ "op": "evaluate", "script": "localStorage.setItem('note', 'eggs')" }),
