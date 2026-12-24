@@ -7,6 +7,7 @@
 
 use std::collections::VecDeque;
 
+use althar_client::limits;
 use althar_contract::Picture;
 use althar_words::words;
 use serde::{Deserialize, Serialize};
@@ -16,16 +17,13 @@ use super::handed::bytes_text;
 /// The largest file the window reads at all: anything larger is refused before it is read.
 pub const INPUT_LIMIT: u64 = 50 * 1024 * 1024;
 
-/// Images in one message (the contract's `MESSAGE_IMAGES.count`).
-pub const MESSAGE_IMAGES_COUNT: usize = 10;
-
 /// The words of an image's sending: the images' own, and those that count.
 pub fn too_many() -> String {
     words()
         .app
         .conversation
         .images
-        .too_many(MESSAGE_IMAGES_COUNT as f64)
+        .too_many(limits::IMAGES as f64)
 }
 
 pub fn no_room() -> String {
@@ -33,7 +31,7 @@ pub fn no_room() -> String {
         .app
         .conversation
         .images
-        .no_room(MESSAGE_IMAGES_COUNT as f64)
+        .no_room(limits::IMAGES as f64)
 }
 
 /// The scheme the window reads pictures by: `althar-picture://shot/<digest>`, with `?w=` for a smaller copy.

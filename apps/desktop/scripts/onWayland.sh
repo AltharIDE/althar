@@ -12,7 +12,9 @@ if [ "${1:-}" = --fractional ]; then
   shift
 fi
 room="$(mktemp -d)"
-trap 'rm -rf "$room"' EXIT
+# The desktop's portal, started on the bus by what a test asks, mounts a folder of its own there and may outlive it by a moment.
+# What can't be removed is left: how the command ended is what this says.
+trap 'fusermount3 -uz "$room/run/doc" 2>/dev/null || true; rm -rf "$room" 2>/dev/null || true' EXIT
 mkdir -m 700 "$room/run"
 if [ -n "$fractional" ]; then
   screens=2

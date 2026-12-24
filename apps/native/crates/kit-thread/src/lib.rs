@@ -33,7 +33,6 @@ pub mod artifact_drawing;
 pub mod artifact_head;
 pub mod artifact_picture;
 pub mod asides;
-pub mod board_download;
 pub mod boards_controls;
 pub mod canvas_chip;
 pub mod canvas_line;

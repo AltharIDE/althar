@@ -15,9 +15,9 @@ mod skill_tiles;
 mod starters;
 
 pub use tool_parts::{
-    AddTile, ProjectPicks, RemoveAction, RoleSwitches, SheetFact, StarterTile, TileGrid, TileLine,
-    TileTone, TilesFailed, TilesKind, TilesLoading, ToolGroup, ToolPlace, ToolTile, ToolsEmpty,
-    project_name, reach_of, under,
+    AddTile, ProjectPicks, RemoveAction, RoleSwitches, StarterTile, TileGrid, TileLine, TileTone,
+    TilesFailed, TilesKind, TilesLoading, ToolGroup, ToolPlace, ToolTile, ToolsEmpty, project_name,
+    reach_of, under,
 };
 pub use tools::{
     Failed, NewServerView, Reach, ServerStarter, ServerTileModel, SkillTileModel, StarterWay,

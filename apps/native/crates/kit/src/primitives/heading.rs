@@ -128,7 +128,7 @@ mod tests {
     use super::{Heading, HeadingLevel};
     use crate::{
         control::focus_handle,
-        primitives::harness::{app, frame, keys, nodes, open},
+        harness::{app, frame, keys, nodes, open},
     };
 
     const LEVELS: [HeadingLevel; 6] = [

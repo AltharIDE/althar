@@ -454,9 +454,6 @@ pub fn newer(left: &str, right: &str) -> bool {
     false
 }
 
-/// Adding a worker over SSH: its steps in order.
-pub const WORKER_STEPS: [&str; 6] = ["reach", "look", "get", "enroll", "start", "check"];
-
 /// An agent the worker has, and whether it is signed in there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -332,6 +332,8 @@ pub struct WindowView {
     touched: Instant,
     /// Told as the person presses a key or the pointer in it, or scrolls.
     used: Option<Used>,
+    /// What the app does each time it draws.
+    drawn: Option<Used>,
     _hearing: Task<()>,
     _keys: Subscription,
 }
@@ -426,6 +428,7 @@ impl WindowView {
             settling: None,
             touched: Instant::now(),
             used: None,
+            drawn: None,
             _keys: cx.observe_keystrokes(Self::heard_key),
             _hearing,
         };
@@ -456,6 +459,11 @@ impl WindowView {
     /// What to do as the person uses it: at each key, press and step of a scroll, so little.
     pub fn on_used(&mut self, used: impl Fn(&App) + 'static) {
         self.used = Some(Rc::new(used));
+    }
+
+    /// What to do each time it draws, whoever asked it to: so little too.
+    pub fn on_drawn(&mut self, drawn: impl Fn(&App) + 'static) {
+        self.drawn = Some(Rc::new(drawn));
     }
 
     /// The person used it.
@@ -2180,6 +2188,9 @@ impl WindowView {
         #[cfg(feature = "test-hooks")]
         DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.drawn_in = Some(window.window_handle().window_id());
+        if let Some(drawn) = &self.drawn {
+            drawn(cx);
+        }
         self.keep_host(cx);
         let workspace = self.navigator.asked().workspace.clone();
         super::opens::shows(window, self.goes.clone(), workspace, cx);

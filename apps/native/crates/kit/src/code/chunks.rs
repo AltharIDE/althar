@@ -1,12 +1,9 @@
-//! A long run of lines, as a file or a diff shows it, drawn in chunks (`lib/code/chunks.ts`). On the web each chunk is
-//! laid out and painted only once it comes near the screen (`content-visibility: auto`), held until then at the height
-//! its lines will take; every line is still in the page, so it is found, selected and copied as ever. A chunk takes its
-//! lines' colours once it comes near too, so a long file's colours cost the window what is seen, not the whole file.
-//!
-//! Natively each draws what is near the screen by its own strips (`kit-reads`: a diff's, a file's lines): what this keeps is
-//! the web's chunk ([`CHUNK`]) and how wide a line is.
+//! When a run of lines, as a file or a diff shows it, is long (`lib/code/chunks.ts`), and how wide a line is. On the web a
+//! long one is laid out and painted a chunk at a time, as each comes near the screen (`content-visibility: auto`). Here what
+//! shows it draws the lines about what shows and holds the rest's room (`CodeLines`, `Diff`), as every line drawn is laid out
+//! again each frame.
 
-/// Lines to a chunk; a run no longer than this is drawn whole.
+/// Lines to a chunk of the web's; a run no longer than this is drawn whole.
 pub const CHUNK: usize = 200;
 
 /// How wide a line is, in characters as monospace draws them: a tab as two, the kit's tab size. In UTF-16 units, as
@@ -17,10 +14,10 @@ pub fn width_of(line: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::width_of;
 
     #[test]
-    fn a_line_is_as_wide_as_its_characters_a_tab_two() {
+    fn a_line_is_as_wide_as_its_characters_with_a_tab_as_two() {
         assert_eq!(width_of("a\tb"), 4);
         assert_eq!(width_of("😀"), 2);
     }

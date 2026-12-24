@@ -377,7 +377,6 @@ impl RenderOnce for Select {
         }
         let layer = kept.read(cx).layer.clone();
         if let Some(layer) = &layer {
-            let closer = changer.clone();
             let (changer, anchor, select_kept) = (
                 changer.clone(),
                 kept.read(cx).anchor.clone(),
@@ -391,10 +390,6 @@ impl RenderOnce for Select {
                 }
                 changer.change(false, window, cx);
             }));
-            layer.on_close(
-                Rc::new(move |window, cx| closer.change(false, window, cx)),
-                cx,
-            );
         }
 
         let (anchor, placed, hovered, pressed) = {
@@ -1218,7 +1213,7 @@ mod tests {
     };
 
     use super::{Select, SelectOption, SelectVariant};
-    use crate::primitives::harness::{Count, after, app, click, keys, nodes, open};
+    use crate::harness::{Count, after, app, click, keys, nodes, open};
 
     fn options(count: usize) -> Vec<SelectOption> {
         (1..=count)
