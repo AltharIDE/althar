@@ -104,6 +104,11 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
   "NSColorSpace",
   # Its spell checker (spelling/mac.rs), with what it takes of Foundation.
   "NSSpellChecker",
+  # What it puts for what is typed, whose panel is a window's, and what reads aloud (words.rs).
+  "NSPanel",
+  "NSResponder",
+  "NSSpeechSynthesizer",
+  "NSWindow",
   "block2",
   "NSWorkspace",
 ] }
