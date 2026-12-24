@@ -6,7 +6,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use gpui_kit::{App, BorrowAppContext as _, Global};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -95,23 +94,7 @@ pub struct PreferenceStore {
     heard: RefCell<Vec<Weak<Scope>>>,
 }
 
-/// The one the app's open windows share, for as long as any is.
-#[derive(Default)]
-struct Shared(Weak<PreferenceStore>);
-
-impl Global for Shared {}
-
 impl PreferenceStore {
-    /// The one the windows open now share; made by the first, on its own `host`, each of which keeps the same ones.
-    pub fn shared(host: &Hosted, cx: &mut App) -> Rc<PreferenceStore> {
-        if let Some(open) = cx.default_global::<Shared>().0.upgrade() {
-            return open;
-        }
-        let store = PreferenceStore::new(host.clone());
-        cx.set_global(Shared(Rc::downgrade(&store)));
-        store
-    }
-
     pub fn new(host: Hosted) -> Rc<PreferenceStore> {
         Rc::new(PreferenceStore {
             now: RefCell::new(host.preferences()),
