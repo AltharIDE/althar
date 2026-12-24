@@ -67,6 +67,7 @@ use wayland_protocols::xdg::shell::client::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
 use wayland_protocols::xdg::system_bell::v1::client::xdg_system_bell_v1;
+use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
 use wayland_protocols::{
     wp::cursor_shape::v1::client::{wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1},
     xdg::dialog::v1::client::xdg_wm_dialog_v1::{self, XdgWmDialogV1},
@@ -92,7 +93,7 @@ use crate::linux::{
     modifiers_from_xkb, new_xkb_context, open_uri_internal, read_fd_with_timeout,
     reveal_path_internal,
     wayland::{
-        clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, HTML_MIME_TYPE, TEXT_MIME_TYPES},
+        clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES, offered_as},
         cursor::Cursor,
         serial::{ActivationContext, Serial, SerialKind, SerialTracker},
         to_shape,
@@ -241,6 +242,7 @@ pub(crate) fn take_wayland_socket_from_environment() -> Option<UnixStream> {
 pub struct Globals {
     pub qh: QueueHandle<WaylandClientStatePtr>,
     pub activation: Option<xdg_activation_v1::XdgActivationV1>,
+    pub output_manager: Option<zxdg_output_manager_v1::ZxdgOutputManagerV1>,
     pub compositor: wl_compositor::WlCompositor,
     pub cursor_shape_manager: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
     pub data_device_manager: Option<wl_data_device_manager::WlDataDeviceManager>,
@@ -266,6 +268,13 @@ pub struct Globals {
 }
 
 impl Globals {
+    /// Asks for an output's place and size as the compositor has them.
+    fn describe(&self, output: &wl_output::WlOutput) {
+        if let Some(manager) = &self.output_manager {
+            manager.get_xdg_output(output, &self.qh, output.id());
+        }
+    }
+
     fn new(
         globals: GlobalList,
         executor: ForegroundExecutor,
@@ -276,6 +285,7 @@ impl Globals {
         let dialog_v = XdgWmDialogV1::interface().version;
         Ok(Globals {
             activation: globals.bind(&qh, 1..=1, ()).ok(),
+            output_manager: globals.bind(&qh, 1..=3, ()).ok(),
             compositor: globals
                 .bind(
                     &qh,
@@ -325,6 +335,8 @@ pub struct InProgressOutput {
     scale: Option<i32>,
     position: Option<Point<DevicePixels>>,
     size: Option<Size<DevicePixels>>,
+    logical_position: Option<Point<DevicePixels>>,
+    logical_size: Option<Size<DevicePixels>>,
     subpixel: Option<wl_output::Subpixel>,
     refresh_interval: Option<Duration>,
 }
@@ -333,10 +345,12 @@ impl InProgressOutput {
     fn complete(&self) -> Option<Output> {
         if let Some((position, size)) = self.position.zip(self.size) {
             let scale = self.scale.unwrap_or(1);
+            let logical = self.logical_position.zip(self.logical_size);
             Some(Output {
                 name: self.name.clone(),
                 scale,
                 bounds: Bounds::new(position, size),
+                logical: logical.map(|(position, size)| Bounds::new(position, size)),
                 subpixel: self.subpixel,
                 refresh_interval: self.refresh_interval,
             })
@@ -351,8 +365,21 @@ pub struct Output {
     pub name: Option<String>,
     pub scale: i32,
     pub bounds: Bounds<DevicePixels>,
+    /// Where the compositor has it among the others, and how large, in its own
+    /// units: `scale` is a whole number, which a fractional scale isn't.
+    pub logical: Option<Bounds<DevicePixels>>,
     pub subpixel: Option<wl_output::Subpixel>,
     pub refresh_interval: Option<Duration>,
+}
+
+impl Output {
+    /// Its place and size in logical pixels.
+    fn placed(&self) -> Bounds<Pixels> {
+        match self.logical {
+            Some(logical) => logical.to_pixels(1.0),
+            None => self.bounds.to_pixels(self.scale as f32),
+        }
+    }
 }
 
 pub(crate) struct WaylandClientState {
@@ -1034,6 +1061,9 @@ impl WaylandConnection {
             frame_ping,
         )
         .context("failed to bind required Wayland globals")?;
+        for output in wl_outputs.values() {
+            globals.describe(output);
+        }
 
         let data_device = globals
             .data_device_manager
@@ -1259,7 +1289,7 @@ impl WaylandConnection {
                 Rc::new(WaylandDisplay {
                     id: id.clone(),
                     name: output.name.clone(),
-                    bounds: output.bounds.to_pixels(output.scale as f32),
+                    bounds: output.placed(),
                     refresh_interval: output.refresh_interval,
                 }) as Rc<dyn PlatformDisplay>
             })
@@ -1449,7 +1479,7 @@ impl WaylandConnection {
             return;
         };
         if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
-            let has_html = item.html().is_some();
+            let offered = offered_as(&item);
             state.clipboard.set_primary(item);
             let Some(serial) = state.serial_tracker.selection_serial() else {
                 log::warn!(
@@ -1458,11 +1488,8 @@ impl WaylandConnection {
                 return;
             };
             let data_source = primary_selection_manager.create_source(&state.globals.qh, ());
-            for mime_type in TEXT_MIME_TYPES {
+            for mime_type in offered {
                 data_source.offer(mime_type.to_string());
-            }
-            if has_html {
-                data_source.offer(HTML_MIME_TYPE.to_string());
             }
             data_source.offer(state.clipboard.self_mime());
             primary_selection.set_selection(Some(&data_source), serial.as_raw());
@@ -1478,7 +1505,7 @@ impl WaylandConnection {
             return;
         };
         if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
-            let has_html = item.html().is_some();
+            let offered = offered_as(&item);
             state.clipboard.set(item);
             let Some(serial) = state.serial_tracker.selection_serial() else {
                 log::warn!(
@@ -1488,11 +1515,8 @@ impl WaylandConnection {
             };
             let data_source = data_device_manager
                 .create_data_source(&state.globals.qh, DataSourceKind::Clipboard);
-            for mime_type in TEXT_MIME_TYPES {
+            for mime_type in offered {
                 data_source.offer(mime_type.to_string());
-            }
-            if has_html {
-                data_source.offer(HTML_MIME_TYPE.to_string());
             }
             data_source.offer(state.clipboard.self_mime());
             data_device.set_selection(Some(&data_source), serial.as_raw());
@@ -1646,6 +1670,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                     state
                         .in_progress_outputs
                         .insert(output.id(), InProgressOutput::default());
+                    state.globals.describe(&output);
                     state.output_globals.insert(name, output.id());
                     state.wl_outputs.insert(output.id(), output);
                 }
@@ -1673,6 +1698,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
 }
 
 delegate_noop!(WaylandClientStatePtr: ignore xdg_activation_v1::XdgActivationV1);
+delegate_noop!(WaylandClientStatePtr: ignore zxdg_output_manager_v1::ZxdgOutputManagerV1);
 delegate_noop!(WaylandClientStatePtr: ignore xdg_system_bell_v1::XdgSystemBellV1);
 delegate_noop!(WaylandClientStatePtr: ignore wl_compositor::WlCompositor);
 delegate_noop!(WaylandClientStatePtr: ignore wp_cursor_shape_device_v1::WpCursorShapeDeviceV1);
@@ -1807,6 +1833,47 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
                 this.report_displays_changed();
             }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<zxdg_output_v1::ZxdgOutputV1, ObjectId> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        described: &zxdg_output_v1::ZxdgOutputV1,
+        event: <zxdg_output_v1::ZxdgOutputV1 as Proxy>::Event,
+        id: &ObjectId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let client = this.get_client();
+        let mut state = client.borrow_mut();
+        let Some(output) = state.in_progress_outputs.get_mut(id) else {
+            // It was taken away.
+            described.destroy();
+            return;
+        };
+        match event {
+            zxdg_output_v1::Event::LogicalPosition { x, y } => {
+                output.logical_position = Some(point(DevicePixels(x), DevicePixels(y)));
+            }
+            zxdg_output_v1::Event::LogicalSize { width, height } => {
+                output.logical_size = Some(size(DevicePixels(width), DevicePixels(height)));
+            }
+            _ => return,
+        }
+        // Said after the output itself was, and again as either changes: from
+        // its third version it has no `done` of its own.
+        if output.logical_position.is_none() || output.logical_size.is_none() {
+            return;
+        }
+        if let Some(complete) = output.complete()
+            && let Some(known) = state.outputs.get_mut(id)
+            && known.logical != complete.logical
+        {
+            known.logical = complete.logical;
+            drop(state);
+            this.report_displays_changed();
         }
     }
 }
