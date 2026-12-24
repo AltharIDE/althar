@@ -1474,6 +1474,38 @@ mod window_tests {
         }
     }
 
+    /// An agent whose name says how it is reached is in a tip of its own; its name still gives way to what its step says.
+    #[test]
+    fn an_agents_name_is_cut_where_its_step_says_something_beside_it() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let mut lanes = lanes();
+            lanes.truncate(1);
+            lanes[0].who = StepGraphWho::Model {
+                model: althar_kit::primitives::ModelInfo {
+                    short: "A model with a long name".into(),
+                    ..codex()
+                },
+            };
+            let mut steps = steps();
+            steps.truncate(1);
+            steps[0].outcome = Some("Needs you".into());
+            div()
+                .w(px(1200.))
+                .h(px(600.))
+                .child(StepGraph::new("graph", lanes, rounds(), steps).detail(detail()))
+                .into_any_element()
+        });
+        frame(cx);
+        after(std::time::Duration::from_millis(600), cx);
+        // In its lane's name at the left, and on the card.
+        let names: Vec<String> = (texts(cx).into_iter())
+            .filter(|line| line.starts_with("A model"))
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names.iter().all(|name| name.ends_with('…')), "{names:?}");
+    }
+
     #[test]
     fn it_draws_each_line_and_its_head_in_its_look() {
         use althar_kit::ActiveTheme as _;

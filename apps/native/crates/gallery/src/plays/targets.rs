@@ -406,6 +406,13 @@ pub fn find(page: &Page, refs: &Refs, target: &Target, optional: bool) -> Result
                 return Ok(Found::One(None));
             };
             let Some(at) = dom_of(page, &from) else {
+                // Before a dialog is the shade it stands on, which is over all the window.
+                let dialog = matches!(&from, Element::Node(id) if page
+                    .node(*id)
+                    .is_some_and(|node| node.role == Some("dialog")));
+                if dialog && matches!(walk, Walk::Previous) {
+                    return Ok(Found::One(Some(Element::Body)));
+                }
                 return Err(
                     "native can't walk the document from it: the CSS engine didn't draw it".into(),
                 );

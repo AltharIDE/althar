@@ -20,7 +20,7 @@ import { basename, join } from 'node:path'
 
 import { macBuild } from '../../../desktop/scripts/archs.ts'
 import { agentProgramsIn } from '../../../desktop/scripts/binaries.ts'
-import { signApp, signer } from './mac.ts'
+import { OPENS, signApp, signer } from './mac.ts'
 import { productName, version } from './stage.ts'
 
 /*
@@ -120,7 +120,7 @@ const installWindows = async (): Promise<Installed> => {
   }
 }
 
-const installMac = (): Installed => {
+const installMac = async (): Promise<Installed> => {
   const applications = join(home, 'Applications')
   mkdirSync(applications)
   execFileSync('ditto', ['-x', '-k', join(dist, macBuild(productName, version, arch).zip), applications])
@@ -131,6 +131,22 @@ const installMac = (): Installed => {
   })
   const scheme = execFileSync('plutil', ['-extract', 'CFBundleURLTypes.0.CFBundleURLSchemes.0', 'raw', join(app, 'Contents', 'Info.plist')])
   check('althar:// links open Althar', scheme.toString().trim() === 'althar')
+  // By an app that only says it was opened: Althar itself would open on the profile of whoever runs this.
+  const other = join(home, 'Opened.app')
+  const opened = join(home, 'opened')
+  mkdirSync(join(other, 'Contents', 'MacOS'), { recursive: true })
+  writeFileSync(join(other, 'Contents', 'MacOS', 'Opened'), `#!/bin/sh\ntouch '${opened}'\n`, { mode: 0o755 })
+  writeFileSync(
+    join(other, 'Contents', 'Info.plist'),
+    '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Opened</string>' +
+      '<key>CFBundleIdentifier</key><string>dev.althar.smoke.opened</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>',
+  )
+  const { status, stderr, error } = spawnSync(join(app, OPENS), ['launch', other], { encoding: 'utf8' })
+  check(
+    'an Electron Althar that updated itself into it opens it, as its updater does',
+    status === 0 && (await until(() => existsSync(opened), 30)),
+    `${error?.message ?? ''}${stderr ?? ''}`,
+  )
   return { program: join(app, 'Contents', 'MacOS', 'Althar'), resources: join(app, 'Contents', 'Resources'), remove: async () => {} }
 }
 
@@ -139,9 +155,10 @@ const installLinux = (): Installed => {
   cpSync(made('.AppImage'), program)
   chmodSync(program, 0o755)
   const entry = spawnSync('dpkg-deb', ['--fsys-tarfile', made('.deb')], { maxBuffer: 1 << 30 })
-  if (entry.status === 0) {
+  // Only a system with no debs has nothing to read one with.
+  if (entry.error === undefined) {
     const desktop = spawnSync('tar', ['-xO', './usr/share/applications/althar.desktop'], { input: entry.stdout, encoding: 'utf8' }).stdout
-    check('the deb opens althar:// links', desktop.includes('x-scheme-handler/althar'), desktop)
+    check('the deb opens althar:// links', entry.status === 0 && desktop.includes('x-scheme-handler/althar'), `${entry.stderr}${desktop}`)
   }
   return { program, resources: join(dist, 'linux-unpacked', 'resources'), remove: async () => {} }
 }
@@ -253,7 +270,7 @@ const serve = async () => {
   return { url: `http://127.0.0.1:${address.port}/feed/`, name, close: () => server.close() }
 }
 
-const installed = windows ? await installWindows() : mac ? installMac() : installLinux()
+const installed = windows ? await installWindows() : mac ? await installMac() : installLinux()
 const { resources } = installed
 const node = join(resources, 'node', 'bin', windows ? 'node.exe' : 'node')
 const modules = join(resources, 'node_modules')
@@ -353,12 +370,25 @@ const opened = await drawn(first)
 check('Althar opens, its first screen drawn from its runtime', opened)
 {
   // As the Electron app and Windows' installer try it before they put it in place, with another Althar open.
-  const { status, stderr } = spawnSync(installed.program, ['--althar-trial'], {
-    env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1' },
+  // On Linux it unpacks itself, saying so for each file, in a folder of its own: another start of the same one shares the open
+  // Althar's, and takes it away as it ends.
+  const apart = mkdtempSync(join(home, 'trial-'))
+  const { status, signal, stderr, error } = spawnSync(installed.program, ['--althar-trial'], {
+    env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', TMPDIR: apart },
     encoding: 'utf8',
+    stdio: ['ignore', 'ignore', 'pipe'],
     timeout: 150_000,
+    maxBuffer: 1 << 30,
   })
-  check('tried, it says it opens here', status === 0, `${status} ${stderr}`)
+  check('tried, it says it opens here', status === 0, `${status ?? signal} ${error?.message ?? ''} ${stderr.trim().split('\n').at(-1)}`)
+}
+if (!windows && !mac) {
+  // Unpacked, every start of it shares its files: one that only comes to the open Althar leaves them there.
+  const [unpacked] = readdirSync(tmpdir()).filter((name) => name.startsWith('appimage_extracted_'))
+  const again = start(installed.program, join(home, 'profile'))
+  const ended = await until(() => again.child.exitCode !== null || again.child.signalCode !== null, 60)
+  const left = unpacked !== undefined && existsSync(join(tmpdir(), unpacked, 'resources'))
+  check('started again, it comes to the one that is open, which keeps its files', ended && left, `ended ${ended}, unpacked in ${unpacked}`)
 }
 check(`it is a packaged ${version}`, read(first.main).includes(`version=${version} `) && read(first.main).includes('packaged=true'))
 /** What `althar` on the command line says of the workspace open in the app, over the runtime's private socket. */

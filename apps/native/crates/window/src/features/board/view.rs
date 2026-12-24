@@ -36,7 +36,7 @@ use gpui_kit::{
 };
 
 use super::arrived::Arrived;
-use super::artifacts::{Question as ArtifactQuestion, canvas_of, tile_of};
+use super::artifacts::{Question as ArtifactQuestion, tile_of};
 use super::cards::RunsOn;
 use super::cards::calls::{CallCard, call_card_of};
 use super::cards::running::step_word_of;
@@ -57,7 +57,8 @@ use crate::shared::models::agents::{
     at_once_words, busy_words, held_why_words, in_line_words, reconnects_words, waits_words,
     worker_wait_words,
 };
-use crate::shared::tasks::TaskStatus;
+use crate::shared::tasks::canvas_of;
+use crate::shared::tasks::kit_status::kit_status;
 use crate::shared::tasks::standing::Tone;
 use crate::shared::tasks::waiting::ReadyTask;
 use crate::shared::tasks::{Waiting as Blocked, abandoned_blocker, blocker_words, is_folded};
@@ -286,17 +287,6 @@ fn id_of(kind: &str, key: &str) -> ElementId {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What a card is made of, on the kit's parts.
-
-fn status_of(status: TaskStatus) -> KitStatus {
-    match status {
-        TaskStatus::Running => KitStatus::Running,
-        TaskStatus::Yours => KitStatus::Yours,
-        TaskStatus::Done => KitStatus::Done,
-        TaskStatus::Paused => KitStatus::Paused,
-        TaskStatus::Queued => KitStatus::Queued,
-        TaskStatus::Stopped => KitStatus::Stopped,
-    }
-}
 
 fn kind_of(kind: Kind) -> TaskKind {
     match kind {
@@ -640,7 +630,7 @@ fn drawn_in(shown: &BoardShown<'_>) -> Version {
 fn card_kit(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card) -> BoardCard {
     let base = format!("card-{key}");
     let props = BoardCardProps {
-        status: card.status.map(status_of),
+        status: card.status.map(kit_status),
         word: card.word.clone().into(),
         kind: card.kind.map(kind_of),
         local: card.local,

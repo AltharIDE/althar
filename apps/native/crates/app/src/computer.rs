@@ -194,10 +194,11 @@ fn placed(open: bool, cx: &mut App) -> Placed {
 }
 
 /// Sets computer use up, once: no driver starts until the person has a task's ask to answer. `open_thread` brings the
-/// window forward on the conversation that asks; `can_ask` says whether a window is there to ask in.
+/// window forward on the conversation that asks; `can_ask` says whether a window is there to ask in; `in_use` is told as a task may use it.
 pub fn set_up(
     open_thread: impl Fn(&str, &mut App) + 'static,
     can_ask: impl Fn(&App) -> bool + 'static,
+    in_use: impl Fn() + 'static,
     cx: &mut App,
 ) {
     if CORE.get().is_some() {
@@ -217,6 +218,7 @@ pub fn set_up(
         channel,
     });
     cx.spawn(async move |cx: &mut AsyncApp| {
+        let mut asked = false;
         while let Ok(told) = tellings.recv().await {
             cx.update(|cx| match told {
                 Told::Place(say) => {
@@ -224,6 +226,13 @@ pub fn set_up(
                 }
                 Told::Changed(state) => {
                     let asks = (state.phase == Phase::Asking).then(|| state.thread_id.clone());
+                    // At work before the person was asked, it only looks for what is open.
+                    match state.phase {
+                        Phase::Asking => asked = true,
+                        Phase::Active if asked => in_use(),
+                        Phase::Active | Phase::Paused => {}
+                        Phase::Stopped => asked = false,
+                    }
                     computer_changed(*state, cx);
                     if let Some(thread) = asks {
                         open_thread(&thread, cx);

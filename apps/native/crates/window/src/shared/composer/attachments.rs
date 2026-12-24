@@ -4,9 +4,8 @@
 //! take them, goes as a file: the host measures and grants it, and the runtime copies it where the agent reads as the
 //! message goes (ADR-064). Where the agent hasn't said, images go.
 //!
-//! Not ported: reading a `File` into an image and asking `Host.attach` for a file's grant are the shell's (the dropped
-//! or pasted bytes never reach Rust as a DOM `File`). The composer asks [`Attachments::begin_images`] /
-//! [`Attachments::begin_files`] for the chips that show at once, "reading", and gives each its answer when the shell has
+//! The host reads what is dropped or pasted, and grants a file. The composer asks [`Attachments::begin_images`] /
+//! [`Attachments::begin_files`] for the chips that show at once, "reading", and gives each its answer when the host has
 //! it ([`Attachments::image_read`], [`Attachments::file_read`]).
 
 use std::cell::RefCell;
@@ -196,7 +195,6 @@ impl Chip for WaitingFile {
 }
 
 /// An image chip as the composer draws it.
-// kit: composer/ComposerImage once ported.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComposerImage {
     pub id: String,
@@ -206,7 +204,6 @@ pub struct ComposerImage {
 }
 
 /// A file chip as the composer draws it.
-// kit: composer/ComposerFile once ported.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComposerFile {
     pub id: String,

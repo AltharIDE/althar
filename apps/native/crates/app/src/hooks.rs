@@ -74,6 +74,8 @@
 //! - `apart <saved id>`: opens a workspace in a window of its own, beside this one;
 //! - `reopen`: a click on Althar's icon on the Dock, which opens a window where none is;
 //! - `menu report`: presses a Mac's Help › Report a problem;
+//! - `question`, `question answered`: asks one as the app does what it hasn't a part for, by the system's own box where
+//!   `ALTHAR_SYSTEM_BOXES=1`; and which of its two answers was given, none until one is;
 //! - `features`: the features the window is told are on, and whether it may change them;
 //! - `shown`: the files the app showed in the file manager, which opens nothing for a spec;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
@@ -189,6 +191,34 @@ const LOOK: Duration = Duration::from_millis(25);
 const STILL_LOOKS: u32 = 4;
 
 type Line = (String, async_channel::Sender<String>);
+
+/// The answer given to the question a spec had asked ([`asks`]).
+static ANSWERED: Mutex<Option<usize>> = Mutex::new(None);
+
+/// Asks a question over the window, Go on or Cancel, and keeps which was answered.
+fn asks(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
+    let asked = window
+        .update(cx, |_, window, cx| {
+            let answers = [
+                gpui_kit::PromptButton::ok("Go on"),
+                gpui_kit::PromptButton::cancel("Cancel"),
+            ];
+            window.prompt(
+                gpui_kit::PromptLevel::Info,
+                "Go on?",
+                Some("Asked by a spec."),
+                &answers,
+                cx,
+            )
+        })
+        .map_err(|error| error.to_string())?;
+    cx.spawn(async move |_| {
+        let answer = asked.await.ok();
+        *ANSWERED.lock().unwrap_or_else(|poison| poison.into_inner()) = answer;
+    })
+    .detach();
+    Ok(json!({}))
+}
 
 /// The files shown in the file manager, in order.
 static SHOWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -958,6 +988,11 @@ async fn run(
         ["menu", "report"] => {
             cx.update(|cx| cx.dispatch_action(&crate::menus::Report));
             Ok(json!({}))
+        }
+        ["question"] => asks(window, cx),
+        ["question", "answered"] => {
+            let answered = *ANSWERED.lock().unwrap_or_else(|poison| poison.into_inner());
+            Ok(json!({ "answered": answered }))
         }
         ["features"] => Ok(cx.update(|cx| {
             let host = view.read(cx).host();

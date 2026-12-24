@@ -15,6 +15,11 @@ use crate::shared::items::images::{AttachmentKind, MessageAttachment};
 use crate::shared::models::catalog::ModelInfo;
 use crate::shared::models::usage::UsageLine;
 
+/// A value of the wire's as the kit has it, by the names both give it; none where the kit has no such name.
+pub fn same<T: serde::de::DeserializeOwned>(value: &impl serde::Serialize) -> Option<T> {
+    serde_json::from_value(serde_json::to_value(value).ok()?).ok()
+}
+
 /// A kit name by the name data gives it.
 pub fn named<T: DeserializeOwned>(name: &str) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(name.to_owned())).ok()

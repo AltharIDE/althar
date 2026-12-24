@@ -110,15 +110,6 @@ pub fn person_pushes(change: &ChangeSummary) -> bool {
             .is_none_or(|pushing| pushing.held.is_some())
 }
 
-/// Whether the commits here go up on their own as the lead's turn ends: not the person's, and on their way.
-pub fn going_up(change: &ChangeSummary) -> bool {
-    change
-        .pushing
-        .as_ref()
-        .is_some_and(|pushing| pushing.held.is_none())
-        && !for_ship(change)
-}
-
 /// A head's checks without the skipped ones: they never ran, so they are neither passed nor missing from the total.
 pub fn ran_checks(checks: &ChecksSummary) -> (f64, f64) {
     let skipped = checks
@@ -358,7 +349,6 @@ pub fn offers_merge_when_green(change: &ChangeSummary, now: MergeNow<'_>) -> boo
 }
 
 /// A thing in the way, as a fact says it: its glyph and its tone.
-// kit: foundations/IconName once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Branch,

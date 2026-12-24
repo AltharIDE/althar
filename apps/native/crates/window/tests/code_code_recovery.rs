@@ -1,6 +1,6 @@
 //! Code references whose contents or editor cannot be read (`shared/code/codeRecovery.test.tsx`): a failed read says so
 //! and still opens the path, a binary or large file isn't read as text, an ambiguous name keeps no editor action, and a
-//! missing one opens nothing invented. The page's buttons and words are the views' to show once they are ported.
+//! missing one opens nothing invented. The page's buttons and words are the views'.
 
 mod code_fixtures;
 mod support;

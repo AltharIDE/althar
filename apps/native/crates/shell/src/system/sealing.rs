@@ -107,31 +107,6 @@ pub fn answer(keyring: &mut dyn Keyring, sealing: bool, value: &str) -> Sealed {
     }
 }
 
-/// The same sealing for a workspace's saved connection key (apps/desktop's `protectConnectionCredential`): the sealed
-/// or opened value, or the words the window says.
-pub fn protect_connection_credential(
-    keyring: &mut dyn Keyring,
-    sealing: bool,
-    value: &str,
-) -> Result<String, String> {
-    let said = althar_words::words().main.app.keyring;
-    let why = |failure: Failure| match failure {
-        Failure::NoKeyring(_) => said.unlock_to_pair.to_owned(),
-        Failure::NoPortalKey(_) => no_portal_key(),
-        Failure::Unreadable => said.key_unopened.to_owned(),
-    };
-    if sealing {
-        return keyring
-            .seal(value)
-            .map(|sealed| STANDARD.encode(sealed))
-            .map_err(why);
-    }
-    let sealed = STANDARD
-        .decode(value)
-        .map_err(|_| said.key_unopened.to_owned())?;
-    keyring.open(&sealed).map_err(why)
-}
-
 /// A new password for the keyring, as Chromium makes one: sixteen random bytes, in base64. Windows' DPAPI keeps none.
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn new_password() -> String {
@@ -720,26 +695,6 @@ mod tests {
         let mut fresh = PasswordKeyring::new(Memory(None, true), b"v11", 1);
         assert!(answer(&mut fresh, false, "djExRPOGOh0EeqrHbiN4HftxWQ==").unreadable);
         assert!(answer(&mut fresh, true, "x").value.is_some());
-    }
-
-    #[test]
-    fn seals_a_workspaces_connection_key_the_same_way_with_its_own_words() {
-        let said = althar_words::words().main.app.keyring;
-        let mut keyring = PasswordKeyring::new(Memory(None, true), b"v11", 1);
-        let sealed = protect_connection_credential(&mut keyring, true, "key").unwrap();
-        assert_eq!(
-            protect_connection_credential(&mut keyring, false, &sealed),
-            Ok("key".into())
-        );
-        assert_eq!(
-            protect_connection_credential(&mut keyring, false, "AAAA"),
-            Err(said.key_unopened.into())
-        );
-        let mut missing = PasswordKeyring::new(Memory(None, false), b"v11", 1);
-        assert_eq!(
-            protect_connection_credential(&mut missing, true, "key"),
-            Err(said.unlock_to_pair.into())
-        );
     }
 
     #[test]

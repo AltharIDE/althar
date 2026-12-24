@@ -5,12 +5,13 @@ name: native-package
 # has a Mac or a Windows machine at hand, so this is what shows that a package works there. Signed ad hoc on macOS and
 # not at all on Windows: a release's signing and notarizing are laid out in the same script and want only their secrets.
 #
-# Every night on main, so the commit a native release is tagged on has its packages tried without anyone starting it
-# (release.yml asks for a run of this on that very commit); by hand; and from the branch the native port is checked from.
+# Every week on main until the native app ships, so what breaks its packages is heard of; by hand, as on the commit a native
+# release is tagged on (release.yml asks for a run of all of this on that very commit); and from the branch the native port is
+# checked from.
 on:
   schedule:
-    # 04:00 UTC, once the nightly suites have the runners behind them (nightly.yml).
-    - cron: '0 4 * * *'
+    # Sunday, 04:00 UTC, once the nightly suites have the runners behind them (nightly.yml).
+    - cron: '0 4 * * 0'
   # By hand, on any branch: all of that; or, given `move`, the way a person gets here alone, the packaged Electron app updating
   # itself into the packaged native one (docs/plans/native/shell.md, "The move, tried whole"), on a runner, which has nobody's:
   #   gh api -X POST repos/{owner}/{repo}/actions/workflows/native-package.yml/dispatches -f ref=<branch> \
@@ -166,6 +167,11 @@ jobs:
       - id: package
         # A Mac's two builds and their one feed as release.yml makes them, less who signs.
         run: ${{ runner.os == 'macOS' && 'node ../desktop/scripts/release.ts --native --unsigned' || 'bun run package --unsigned' }}
+      # What tries the packages waits on its word that they are there, and would pass untried where it said nothing.
+      - if: ${{ steps.package.outcome == 'success' && steps.package.outputs.made != 'true' }}
+        run: |
+          echo '::error::The packages were made, and package.ts never said so: nothing below tries them.'
+          exit 1
       - if: ${{ !cancelled() && steps.package.outputs.made == 'true' && steps.built.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
@@ -221,6 +227,16 @@ jobs:
             apps/native/out/dist/*.deb
           if-no-files-found: error
           retention-days: 7
+
+  # Whether a run was all of it, and passed: what release.yml asks for by this job's name, as a run of the move alone passes too.
+  whole:
+    name: The native packages, whole
+    needs: package
+    if: ${{ !inputs.move }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo 'Every package was made, installed, updated, moved to and taken away.'
 
   # Both apps as people get them, and a native one that fails its trial, for the move.
   move-packages:
@@ -388,6 +404,19 @@ jobs:
           on=()
           if [ "$RUNNER_OS" = Windows ]; then on=(env PATH="/c/Program Files/Git/cmd:$PATH"); fi
           ${on[@]+"${on[@]}"} bunx playwright test e2e/updatesToNative.spec.ts --trace off --reporter=list,github
+      # The system opens the app an update put in place on the runner's own profile: its logs, and what macOS' updater wrote of it.
+      - if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/theirs"; cd "$RUNNER_TEMP/theirs"
+          if [ "$RUNNER_OS" = macOS ]; then
+            find "$HOME/Library/Application Support" "$HOME/Library/Logs" -iname '*.log' -ipath '*althar*' -exec cp {} . \; 2>/dev/null || true
+            find "$HOME/Library/Caches" -ipath '*ShipIt*' -type f -size -2M -exec cp {} . \; 2>/dev/null || true
+            cp "$HOME/Library/Logs/DiagnosticReports/"*lthar* . 2>/dev/null || true
+            log show --last 25m --style compact --predicate 'process CONTAINS "ShipIt" OR (eventMessage CONTAINS[c] "Althar" AND (process == "amfid" OR process == "syspolicyd" OR process == "launchservicesd" OR process == "kernel"))' 2>/dev/null | tail -400 > system.txt || true
+          else
+            find "$APPDATA" "$LOCALAPPDATA" -iname '*.log' -ipath '*althar*' -exec cp {} . \; 2>/dev/null || true
+          fi
+          ls -la
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
@@ -395,5 +424,6 @@ jobs:
           path: |
             apps/desktop/test-results
             ${{ runner.temp }}/althar-updates-*/profile/logs/*.log
+            ${{ runner.temp }}/theirs
           if-no-files-found: ignore
           retention-days: 7

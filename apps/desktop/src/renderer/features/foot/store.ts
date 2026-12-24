@@ -33,7 +33,7 @@ export interface FootState {
   readonly raised: boolean
   readonly chosen: Choice | null
   readonly height: number
-  /** A run or terminal that couldn't be closed, in words. */
+  /** Why the run or terminal last closed here is back, in words, until it is put away or another is closed. */
   readonly problem: string | null
 }
 
@@ -287,7 +287,7 @@ export const makeFootStore = (
         opening: true,
       })
       const session = sessionOf(id)
-      set({ terminals: shownTerminals(), raised: true, chosen: { kind: 'terminal', id } })
+      set({ terminals: shownTerminals(), raised: true, chosen: { kind: 'terminal', id }, problem: null })
       // Its shell starts at the size it was drawn at, or a terminal's usual where it isn't drawn soon.
       const drawn = Promise.race([session.drawn, new Promise<void>((resolve) => setTimeout(resolve, 400))])
       void drawn.then(async () => {
@@ -325,6 +325,8 @@ export const makeFootStore = (
     },
     dismiss: (choice) => {
       gone.add(choice.id)
+      // What couldn't be closed before is no longer the news.
+      state = { ...state, problem: null }
       if (choice.kind === 'terminal') {
         const failedHere = opening.get(choice.id)?.failed !== undefined
         forget(choice.id)
