@@ -319,7 +319,7 @@ impl Blocks {
                 item_ix: at,
                 offset_in_item: name.center().y - block.top() - half,
             });
-            window.on_next_frame(|window, _| window.refresh());
+            window.request_animation_frame();
             return;
         }
         // The space over a message of the person's isn't the message.
