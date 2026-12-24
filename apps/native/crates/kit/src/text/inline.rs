@@ -4160,6 +4160,36 @@ mod tests {
         assert_eq!(lines.len(), 2, "{lines:?}");
     }
 
+    /// Where Chromium cuts a line: its "…" is as wide as the font alone has it, 9.94 px here, not 9.875 as the words'
+    /// letter-spacing would, so 160.83 px of words don't fit with it in 170.70 and do in 171 (a board's folded row).
+    #[test]
+    fn an_ellipsis_is_measured_without_the_words_letter_spacing() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        cx.update(|window, _| window.keep_painted_text(true));
+        let mut cut_at = |width: f32| -> String {
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(px(900.), px(900.)).map(AvailableSpace::Definite),
+                |_, cx| {
+                    let theme = *cx.theme();
+                    let words = div()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .child("Phone pairs with this Mac over Wi-Fi");
+                    let block = div().root_type(&theme).text_size(px(11.5));
+                    block.w(px(width)).child(words)
+                },
+            );
+            let lines = cx.update(|window, _| window.take_painted_text());
+            lines[0].text.to_string()
+        };
+        assert_eq!(cut_at(170.703_12), "Phone pairs with this Mac ov…");
+        assert_eq!(cut_at(171.), "Phone pairs with this Mac ove…");
+    }
+
     /// An inline block wider than its block is no wider than it where it may be narrower: `max-width: 100%` is the
     /// block's width, and a box that cuts its own words short shrinks to it, as a title's button does.
     #[test]

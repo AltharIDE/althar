@@ -29,7 +29,7 @@ use crate::host::Hosted;
 use crate::shared::cards::put_on_host::{PutOnHost, host_choices};
 use crate::shared::cards::put_on_host_view::put_on_host;
 use crate::shared::repositories::work_toward::WorkToward;
-use crate::shared::words::{device, product_brand, short_folder};
+use crate::shared::words::{product_brand, short_folder};
 use crate::views::brands::service_mark;
 
 static STYLES: Module = Module::new("renderer/features/repositories/RepositoryPage.module.css");
@@ -47,6 +47,10 @@ pub struct RepositoryPage<'a> {
     pub toward: &'a Rc<WorkToward>,
     pub list: Option<&'a ConnectionList>,
     pub host: &'a Hosted,
+    /// Where its folder is, by name: this computer, or the other the window's workspace is on.
+    pub place: &'a str,
+    /// Whether this window may put it on a host.
+    pub publishes: bool,
     /// The form that puts it on a host, once one is chosen.
     pub putting: Option<Rc<PutOnHost>>,
     /// Puts it on a connected host, by its connection.
@@ -63,7 +67,7 @@ fn fact(id: &'static str, title: impl Into<SharedString>) -> SettingRow {
 impl RepositoryPage<'_> {
     pub fn draw(&self) -> AnyElement {
         let t = words().app.connections.repository_page;
-        let place = device().this;
+        let place = self.place;
         let one = self.repository;
         let here = match &one.path {
             None => fact("here", t.not_here(place)),
@@ -112,11 +116,12 @@ impl RepositoryPage<'_> {
             .map(|fork| fork.upstream.clone());
         let ways = match &one.host {
             Some(host) => self.host_ways(host),
-            None => self.put_on().into_any_element(),
+            None if self.publishes => self.put_on().into_any_element(),
+            None => El::new().into_any_element(),
         };
         let mut row = SettingRow::new("goes-to", t.goes_to, move |_, _, _| ways);
         row = match &one.host {
-            None => row.note(t.stays(device().this)),
+            None => row.note(t.stays(self.place)),
             Some(host) => {
                 let mut remote = el(&STYLES, "remote").tag("span");
                 if let Some(product) = host.product {

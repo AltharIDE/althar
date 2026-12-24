@@ -45,7 +45,9 @@
   color: var(--t-3);
   user-select: none;
 }
+/* what holds the words said for it, so they go with the line as it scrolls */
 .sign {
+  position: relative;
   font-weight: 700;
   color: var(--t-3);
   user-select: none;

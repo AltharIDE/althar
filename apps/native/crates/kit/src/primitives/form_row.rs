@@ -119,7 +119,7 @@ impl RenderOnce for FormRow {
                     let stacks =
                         |width: Option<f32>| width.is_some_and(|width| width <= STACKS_BELOW);
                     if stacks(before) != stacks(Some(now)) {
-                        window.refresh();
+                        window.refresh_before_shown();
                     }
                 },
                 |_, _, _, _| {},

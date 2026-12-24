@@ -60,6 +60,16 @@ pub fn windows_code(key: &str) -> i32 {
                     '\\' | '|' => 0xdc,
                     ']' | '}' => 0xdd,
                     '\'' | '"' => 0xde,
+                    '!' => 0x31,
+                    '@' => 0x32,
+                    '#' => 0x33,
+                    '$' => 0x34,
+                    '%' => 0x35,
+                    '^' => 0x36,
+                    '&' => 0x37,
+                    '*' => 0x38,
+                    '(' => 0x39,
+                    ')' => 0x30,
                     _ => 0,
                 },
                 _ => match key.strip_prefix('f').and_then(|n| n.parse::<i32>().ok()) {
@@ -69,6 +79,16 @@ pub fn windows_code(key: &str) -> i32 {
             }
         }
     }
+}
+
+/// Whether a key is one a US keyboard types with Shift. GPUI names such a key by its symbol and may not say Shift is
+/// held, and Chromium reads a page's `key` from the code and Shift: without it `!` would be a `1`.
+pub fn shifted(key: &str) -> bool {
+    let mut chars = key.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some(c), None) if "!@#$%^&*()_+{}|:\"<>?~".contains(c)
+    )
 }
 
 /// The character a key types that GPUI doesn't give as typed: Enter, Tab and Space.
@@ -94,6 +114,11 @@ mod tests {
         assert_eq!(windows_code("f5"), 0x74);
         assert_eq!(windows_code("/"), 0xbf);
         assert_eq!(windows_code("unknown"), 0);
+        // A symbol Shift types is its key's code with Shift.
+        assert_eq!((windows_code("!"), shifted("!")), (0x31, true));
+        assert_eq!((windows_code(")"), shifted(")")), (0x30, true));
+        assert_eq!((windows_code("_"), shifted("_")), (0xbd, true));
+        assert!(!shifted("1") && !shifted("-") && !shifted("enter"));
         assert_eq!(typed_by("enter"), Some('\r'));
         assert_eq!(typed_by("a"), None);
     }

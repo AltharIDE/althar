@@ -24,7 +24,7 @@ test('a task pressed before opens at its first click on what was read then', asy
     await startTask(page, 'Fix the retry', '[lead:ask]')
     await expect(page.getByRole('button', { name: '1 needs you' })).toBeVisible()
     const card = page.getByRole('region', { name: 'The project’s work' }).getByRole('button', { name: 'Fix the retry', exact: true })
-    // The card comes in from the side: measured before it rests, the press would land beside it.
+    // Come to rest where it needs the person, or the press lands where it was.
     await page.still()
     const at = (await card.boundingBox())!
     await page.mouse.move(at.x + 20, at.y + at.height / 2)
