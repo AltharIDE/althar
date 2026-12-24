@@ -3,19 +3,24 @@
 //! typed and found, over what the dialog asks: what a workspace is, how to set one up, or the form, with the steps of a
 //! setup as they go. Laid out by the renderer's own `Connect.module.css`, `SetUp.module.css` and `Workspaces.module.css`.
 //!
-//! Not as the web's: one page doesn't morph into another (a view transition).
+//! One page becomes another as a morph, as the web's view transition has it: the page before is drawn again, still,
+//! read from the model as it was ([`Connect::as_on`]), under the new one ([`PageTurn`]).
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use althar_client::elsewhere::model::WslDistro;
 use althar_kit::css::{El, Module, el};
 use althar_kit::forced::{self, Kind};
 use althar_kit::foundations::keys::{chord, keys};
 use althar_kit::foundations::{Icon, IconName, ProjectInk, ProjectMark};
-use althar_kit::observe::Observe as _;
+use althar_kit::motion::page_turn::PageTurn;
+use althar_kit::motion::size_motion::size_motion;
+use althar_kit::motion::{now, reduced_motion};
+use althar_kit::observe::{Observe as _, still_copy};
 use althar_kit::primitives::{
-    Button, ButtonVariant, Caret, Code, CopyButton, CopyTone, Dialog, Disclosure,
+    Button, ButtonVariant, Caret, Code, CopyButton, CopyTone, Dialog, DialogWas, Disclosure,
     DisclosureTrigger, Field, Fold, LinkButton, LiveDot, OpenWith, Opening, Pressable, Problem,
     ProblemSize, SegmentedOption, Spinner, SpinnerSize,
 };
@@ -27,10 +32,10 @@ use althar_words::{Part, words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Render,
-    RenderOnce, Role, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
+    RenderOnce, Role, StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
 };
 
-use super::connect::{Connect, Method, Stage, View};
+use super::connect::{Connect, Method, Page, Stage, View};
 use super::edit::OptionField;
 use super::experimental::Experimental;
 use super::setup::{BY_HAND, Other, Secondary, SetupView};
@@ -61,6 +66,8 @@ pub struct ConnectWorkspace {
     /// Whether the dialog opened on a setup under way: its first field doesn't take the focus.
     under: bool,
     drawn: Cell<bool>,
+    /// The last turn of a page shown, and since when.
+    turn: Cell<Option<(u32, Instant)>>,
     close: Press,
     opens: OpensPage,
     experimental: Experimental,
@@ -81,6 +88,7 @@ impl ConnectWorkspace {
             model,
             first,
             drawn: Cell::new(false),
+            turn: Cell::new(None),
             close: Rc::new(close),
             opens,
             experimental: Experimental::default(),
@@ -122,7 +130,7 @@ impl ConnectWorkspace {
     }
 
     /// The drawing: the two computers, and the line between them.
-    fn board(&self, setup: &SetupView) -> El {
+    fn board(&self, setup: &SetupView) -> SetupBoard {
         let t = &words().app.connections.drawing;
         let model = &self.model;
         let (view, stage) = (model.view(), model.drawn(setup));
@@ -163,7 +171,7 @@ impl ConnectWorkspace {
                 .text(t.open)
                 .into_any_element()
         });
-        el(&CONNECT, "drawing").element(SetupBoard::new("connect-board", stage, how, here, there))
+        SetupBoard::new("connect-board", stage, how, here, there)
     }
 
     fn server_card(&self, view: View) -> (SetupBoardHere, SetupBoardThere) {
@@ -924,31 +932,29 @@ pub(super) fn option_fields(
     )
 }
 
-impl Render for ConnectWorkspace {
-    fn render(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<ConnectWorkspace>,
-    ) -> impl IntoElement {
+impl ConnectWorkspace {
+    fn title(&self) -> &'static str {
         let t = &words().app.connections.connect_workspace;
-        let (model, first) = (self.model.clone(), self.first);
-        // Connected, and shown so: the dialog goes, once this frame is drawn.
-        if model.over() {
-            let close = self.close.clone();
-            window.defer(cx, move |window, cx| close(window, cx));
-        }
-        let view = model.view();
-        let setup = model.setup();
-        // The first field takes the keys as the dialog opens; a method chosen after keeps focus on its switch.
-        let opening = !self.drawn.replace(true);
-        let focus = opening && !first && !self.under && !model.switched();
-        let title = match view {
+        match self.model.view() {
             View::Intro => t.title.intro,
             View::Setup => t.title.setup,
             View::Form => t.title.form,
-        };
+        }
+    }
+
+    /// Its steps, what it set up, or WSL's distros to pick from: more of the window, its buttons kept in sight.
+    fn tall(&self, setup: &SetupView) -> bool {
+        let model = &self.model;
+        model.view() == View::Form
+            && ((model.installs() && model.method() != Method::Pair && setup.phase.is_some())
+                || model.method() == Method::Wsl)
+    }
+
+    /// What is under the drawing.
+    fn page(&self, setup: &SetupView, focus: bool) -> El {
+        let t = &words().app.connections.connect_workspace;
         let body = el(&CONNECT, "body").when_some(self.experimental.notice(&CONNECT), El::child);
-        let body = match view {
+        match self.model.view() {
             View::Intro => body.child(
                 el(&CONNECT, "intro")
                     .child(
@@ -966,11 +972,96 @@ impl Render for ConnectWorkspace {
                     .child(el(&CONNECT, "copy").tag("p").text(t.intro)),
             ),
             View::Setup => body.child(self.routes()),
-            View::Form => body.child(self.form(&setup, focus)),
+            View::Form => body.child(self.form(setup, focus)),
+        }
+    }
+
+    /// How far a press is into turning the page, and the page it turned from; none once it has settled, and with less
+    /// motion.
+    fn turning(&self, window: &mut Window, cx: &App) -> Option<(PageTurn, Page)> {
+        let (turns, from) = self.model.turned()?;
+        let since = match self.turn.get() {
+            Some((shown, since)) if shown == turns => since,
+            _ => {
+                let since = now(cx);
+                self.turn.set(Some((turns, since)));
+                since
+            }
         };
-        let tall = view == View::Form
-            && ((model.installs() && model.method() != Method::Pair && setup.phase.is_some())
-                || model.method() == Method::Wsl);
+        if reduced_motion(cx) {
+            return None;
+        }
+        let turn = PageTurn::at(now(cx).saturating_duration_since(since))?;
+        window.request_animation_frame();
+        Some((turn, from))
+    }
+}
+
+impl Render for ConnectWorkspace {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<ConnectWorkspace>,
+    ) -> impl IntoElement {
+        let (model, first) = (self.model.clone(), self.first);
+        // Connected, and shown so: the dialog goes, once this frame is drawn.
+        if model.over() {
+            let close = self.close.clone();
+            window.defer(cx, move |window, cx| close(window, cx));
+        }
+        let view = model.view();
+        let setup = model.setup();
+        // The first field takes the keys as the dialog opens; a method chosen after keeps focus on its switch.
+        let opening = !self.drawn.replace(true);
+        let focus = opening && !first && !self.under && !model.switched();
+        let turning = self.turning(window, cx);
+        // The page before, still, under the one it becomes.
+        let was = turning.map(|(turn, page)| {
+            model.as_on(page, || {
+                let still = div()
+                    .id("connect-was")
+                    .relative()
+                    .opacity(turn.page_out())
+                    .child(self.page(&setup, false))
+                    .child(div().absolute().inset_0().occlude());
+                let dialog = DialogWas {
+                    title: self.title().into(),
+                    back: page.view == View::Setup,
+                    tall: self.tall(&setup),
+                    actions: self.actions(&setup),
+                };
+                (turn, dialog, self.board(&setup), still)
+            })
+        });
+        let (dialog_was, board_was, page_was) = match was {
+            Some((turn, dialog, board, still)) => {
+                (Some((turn, dialog)), Some((turn, board)), Some(still))
+            }
+            None => (None, None, None),
+        };
+        let (shows, under) = turning.map_or((1., 0.), |(turn, _)| turn.page_in());
+        let body = size_motion("connect-body").glides(turning.is_some()).child(
+            div()
+                .relative()
+                .when_some(page_was, |body, was| {
+                    body.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .w_full()
+                            .child(still_copy(was.into_any_element())),
+                    )
+                })
+                .child(
+                    div()
+                        .relative()
+                        .top(px(under))
+                        .opacity(shows)
+                        .child(self.page(&setup, focus)),
+                ),
+        );
+        let title = self.title();
         // Closed while a workspace is being set up, the setup goes on, on the window's workspaces chip.
         let (close, submits) = (self.close.clone(), model.clone());
         let mut dialog = Dialog::new("connect-workspace", title, move |window, cx| {
@@ -978,14 +1069,18 @@ impl Render for ConnectWorkspace {
         })
         .width(660.)
         .holding(model.holding())
-        .tall(tall)
+        .tall(self.tall(&setup))
+        .turning(dialog_was)
         .on_submit(move |_, _| submits.submit())
         .actions(self.actions(&setup));
         if view == View::Setup {
             let back = model.clone();
             dialog = dialog.on_back(move |_, _| back.back(first));
         }
-        dialog.child(self.board(&setup)).child(body)
+        let board = self.board(&setup).turning(board_was);
+        dialog
+            .child(el(&CONNECT, "drawing").element(board))
+            .child(body)
     }
 }
 

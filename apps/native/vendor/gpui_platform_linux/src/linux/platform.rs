@@ -1301,6 +1301,37 @@ pub(super) fn copied_files(uri_list: &[u8]) -> Option<gpui::ClipboardItem> {
     })
 }
 
+/// What a drag out of the app offers others, each by its type, the best first: files or a link, its HTML, its words.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) fn dragged_out(payload: &gpui::ExternalDragPayload) -> Vec<(&'static str, Vec<u8>)> {
+    let item = payload.item();
+    let mut list: String = (item.entries().iter())
+        .filter_map(|entry| match entry {
+            gpui::ClipboardEntry::ExternalPaths(paths) => Some(paths.paths()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|path| url::Url::from_file_path(path).ok())
+        .map(|url| format!("{url}\r\n"))
+        .collect();
+    if let Some(link) = payload.link() {
+        list = format!("{link}\r\n");
+    }
+    let mut offers = Vec::new();
+    if !list.is_empty() {
+        offers.push(("text/uri-list", list.into_bytes()));
+    }
+    if let Some(html) = item.html() {
+        offers.push(("text/html", with_its_encoding(html.as_ref()).into_bytes()));
+    }
+    if let Some(text) = payload.words() {
+        for kind in ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"] {
+            offers.push((kind, text.clone().into_bytes()));
+        }
+    }
+    offers
+}
+
 /// What another app drags in, as `bytes` of a `text/uri-list` or of plain text: its files, else its links' addresses or
 /// its words. `None` where it holds neither.
 #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -1894,6 +1925,49 @@ mod tests {
 
     #[cfg(any(feature = "wayland", feature = "x11"))]
     #[test]
+    fn what_is_dragged_out_is_offered_as_all_it_is() {
+        let offered = |item| {
+            (dragged_out(&gpui::ExternalDragPayload::Item(item)).into_iter())
+                .map(|(kind, bytes)| (kind, String::from_utf8(bytes).unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let link = offered(gpui::ClipboardItem::new_string_with_html(
+            "https://example.com/".into(),
+            "<a href=\"https://example.com/\">See</a>".into(),
+        ));
+        assert_eq!(
+            link[0],
+            ("text/uri-list", "https://example.com/\r\n".to_owned())
+        );
+        assert!(link[1].0 == "text/html" && link[1].1.ends_with(">See</a>"));
+        assert_eq!(
+            link[2],
+            (
+                "text/plain;charset=utf-8",
+                "https://example.com/".to_owned()
+            )
+        );
+        // Words are no link for having one in them.
+        let words = offered(gpui::ClipboardItem::new_string(
+            "https://example.com/ and more".into(),
+        ));
+        assert!(words.iter().all(|(kind, _)| *kind != "text/uri-list"));
+        let file = offered(gpui::ClipboardItem {
+            entries: vec![gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
+                ["/tmp/one picture.png".into()].into_iter().collect(),
+            ))],
+        });
+        assert_eq!(
+            file,
+            [(
+                "text/uri-list",
+                "file:///tmp/one%20picture.png\r\n".to_owned()
+            )]
+        );
+    }
+
+    #[cfg(any(feature = "wayland", feature = "x11"))]
+    #[test]
     fn what_another_app_drags_in_is_its_files_or_its_words() {
         let dragged = |bytes: &[u8], uri_list| match dragged_in(bytes, uri_list, Default::default())
         {
@@ -1901,10 +1975,7 @@ mod tests {
             Some(gpui::FileDropEvent::TextEntered { text, .. }) => text.0.to_string(),
             _ => "nothing".to_owned(),
         };
-        assert_eq!(
-            dragged(b"file:///tmp/a%20b\r\n", true),
-            "[\"/tmp/a b\"]"
-        );
+        assert_eq!(dragged(b"file:///tmp/a%20b\r\n", true), "[\"/tmp/a b\"]");
         assert_eq!(
             dragged(
                 b"# links\r\nhttps://example.com/\r\nhttps://example.org/\r\n",
