@@ -376,7 +376,8 @@ impl Edge {
             (area.x..area.x + area.width).contains(&x)
                 && (area.y..area.y + area.height).contains(&y)
         };
-        let primary = cx.primary_display();
+        // Wayland names none as the primary.
+        let primary = (cx.primary_display()).or_else(|| cx.displays().into_iter().next());
         // The screen the mark is on, and the mark from where a window on that screen is placed from.
         let on = mark.and_then(|mark| {
             let (id, place) =

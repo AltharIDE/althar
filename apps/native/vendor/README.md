@@ -743,6 +743,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     the focus was Enter whatever it was, since patch 109. A radio, a checkbox and a switch take Space and no Enter, so
     nothing happened, and a field sent what it held. The first three are pressed by Space, and a field is given the focus
     alone, as Chromium does.
+172. **A press goes to what is there as the pointer comes** (`gpui`). A press was heard by what the last frame drew, so one in
+    the same frame as the pointer's coming missed a button its coming showed, and a tap, which brought no pointer before
+    it, missed every one. What changed is drawn before a press is heard, as it is before a key, and a tap brings the
+    pointer first, as a browser's does.
+175. **A keyboard with no keymap ends no app on Wayland** (`gpui_platform_linux`). A compositor may give a keyboard with no
+    keymap, as one a program makes until it presses something, and its modifiers and keys unwrapped one. They are passed
+    by, and a keymap that can't be read leaves the one before.
 
 ### What the patches don't do yet
 
