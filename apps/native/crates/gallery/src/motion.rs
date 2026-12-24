@@ -654,7 +654,12 @@ impl Host for Sampled<'_, '_> {
             self.recorder.changed = false;
             let left = self.held.map(|at| at - self.recorder.now);
             let by = left.map_or(*by, |left| left.min(*by));
-            self.recorder.advance(by, self.tree)?;
+            // To a frame, which is drawn before a timer due with it rings.
+            let to = self.recorder.now + by;
+            match frame_from(to, false) == to {
+                true => self.recorder.advance_to_frame(by, self.tree)?,
+                false => self.recorder.advance(by, self.tree)?,
+            }
             return Ok(plays::Done {
                 changed: self.recorder.changed,
                 ..plays::Done::default()
@@ -1540,8 +1545,9 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)], node: bool) -> Option<bool> {
             let (wide, tall) = size(other);
             !near(wide, width) || !near(tall, height)
         });
-    let inked = (said.iter()).any(|(moves, other)| !moves.sized && colours(other) != ink);
-    Some(faded || put || (ran && (sized || inked)))
+    let inked = (said.iter()).any(|(moves, other)| !moves.sized && colours(other) != ink)
+        && (said.iter()).any(|(moves, _)| moves.ran && moves.inks);
+    Some(faded || put || (ran && sized) || inked)
 }
 
 /// Whether a thing was only put elsewhere by the layout: it kept its size, it is painted where it is laid out as

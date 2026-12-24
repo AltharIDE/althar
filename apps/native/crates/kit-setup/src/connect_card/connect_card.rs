@@ -391,7 +391,10 @@ impl RenderOnce for ConnectWays {
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
-    use gpui_kit::{IntoElement, Role};
+    use gpui_kit::{
+        InteractiveElement as _, IntoElement, ParentElement as _, Role, ScrollHandle,
+        StatefulInteractiveElement as _, Styled as _, div, px,
+    };
 
     use super::{ConnectCard, ConnectWayOption, ConnectWays};
     use crate::harness::{app, click, frame, nodes, open, press};
@@ -422,6 +425,40 @@ mod tests {
             cx.update(|window, _| window.focus_stands()),
             "the heading has the focus"
         );
+    }
+
+    /// What takes the focus out of sight is scrolled to, as a browser does what it focuses.
+    #[test]
+    fn a_heading_that_takes_the_focus_out_of_sight_is_scrolled_to() {
+        let open_now = Rc::new(RefCell::new(false));
+        let scroll = ScrollHandle::new();
+        let mut app = app();
+        let (state, scrolls) = (open_now.clone(), scroll.clone());
+        let cx = open(&mut app, move |_, _| {
+            let opens = state.clone();
+            let page = div()
+                .id("page")
+                .h(px(120.))
+                .overflow_y_scroll()
+                .track_scroll(&scrolls);
+            match *state.borrow() {
+                true => page
+                    .child(div().h(px(600.)))
+                    .child(ConnectCard::new("card", "Connect Forgejo")),
+                false => page.child(Button::new("connect", "Connect").on_click(
+                    move |_, window, _| {
+                        *opens.borrow_mut() = true;
+                        window.refresh();
+                    },
+                )),
+            }
+            .into_any_element()
+        });
+        press("Connect", cx);
+        for _ in 0..3 {
+            frame(cx);
+        }
+        assert!(scroll.offset().y < px(-500.), "{:?}", scroll.offset());
     }
 
     #[test]
