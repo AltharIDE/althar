@@ -5,9 +5,6 @@
 //! started as a picture of its own, saying so; the earlier fold to a line that points on.
 //!
 //! Not yet as the web's:
-//! - its picture is drawn where its address carries an SVG document (`data:image/svg+xml`), as the kit's pictures
-//!   are; a raster by its path keeps its place, empty;
-//! - the title's `title` (its whole name as a tooltip, where it is cut) is not shown;
 //! - the well's height is worked out here from the picture's width, measured as it is drawn (so from the frame after
 //!   the first): Taffy takes a box with a ratio and a `max-height` as narrow as that height allows, where CSS keeps
 //!   its `width: 100%` and lets the ratio go; and the engine doesn't read `aspect-ratio: auto`, which the well with

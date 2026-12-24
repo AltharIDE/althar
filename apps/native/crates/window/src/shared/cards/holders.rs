@@ -4,7 +4,7 @@
 //! project's line can be put at its front from here. The tasks whose agents are at work aren't named: the count beside
 //! "Waiting" says enough.
 
-use althar_contract::{BackgroundCommand, Holder};
+use althar_contract::{BackgroundCommand, Holder, ThreadItem};
 
 /// A command a task left running, as the list names it: under an id of its own, since two tasks may each have left a
 /// `bg-1`.
@@ -37,6 +37,16 @@ pub fn left_of(holders: Option<&[Holder]>) -> Vec<Left> {
             })
         })
         .collect()
+}
+
+/// The thread of the newest task card waiting for a free agent, if any.
+pub fn newest_waiting(items: &[ThreadItem]) -> Option<String> {
+    items.iter().rev().find_map(|item| match item {
+        ThreadItem::TaskItem(task) if task.content.queued.is_some() => {
+            Some(task.content.thread_id.clone())
+        }
+        _ => None,
+    })
 }
 
 /// Whether the list draws at all: commands left running, or a task that can be put at the front of its line.

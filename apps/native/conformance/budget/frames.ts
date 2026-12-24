@@ -44,6 +44,8 @@ const RUNNING: Allowed = { drawn: 1, shown: 32, moves: 5, cpu: process.platform 
  * at 30 frames a second at most, and its views stay as drawn.
  */
 const DRIFTING: Allowed = { drawn: 1, shown: 32, cpu: process.platform === 'darwin' ? 100 : 500 }
+/** The same where a run's window has to be made the active one, on Linux, whose runner draws every pixel itself. */
+const IN_FRONT: Allowed = { ...DRIFTING, cpu: 1000 }
 /** A field's caret blinks, from three seconds after a word is typed until it comes to rest: twice a second, and nothing else. */
 const BLINKING: Allowed = { drawn: 3, shown: 3, moves: 1, cpu: process.platform === 'darwin' ? 100 : 250 }
 /** No one can see it. */
@@ -207,6 +209,12 @@ const types = async (app: NativeDriver) => {
   await app.ask('key backspace')
 }
 
+/** Gives the window the keys, as a window manager does the one in front: the run's own display has none. */
+const inFront = (app: NativeDriver) => {
+  const found = execFileSync('xdotool', ['search', '--onlyvisible', '--pid', String(app.root())], { encoding: 'utf8' })
+  for (const id of found.split('\n').filter((line) => line.trim() !== '')) execFileSync('xdotool', ['windowfocus', id.trim()])
+}
+
 /** Puts the window away, as a person minimises it: with no window manager on the run's own display, X takes it off itself. */
 const away = async (app: NativeDriver) => {
   if (process.platform !== 'linux') return void (await app.ask('minimise'))
@@ -237,6 +245,12 @@ try {
     ] as const) {
       await app.ask(open)
       await count(app, name, name === 'Home' ? DRIFTING : STILL)
+      // What only goes on in the active window: its light, and its ideas, one of which turns every 24 s. The rest are
+      // counted with it active too.
+      if (name === 'Home' && process.platform === 'linux') {
+        inFront(app)
+        await count(app, 'Home, its window active, an idea turning', IN_FRONT, 3000, 26)
+      }
       if (name === 'A project') await types(app)
     }
     await picture(app)

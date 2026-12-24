@@ -11,6 +11,7 @@ use althar_contract::{Draft, DraftStep, TaskCard, ThreadItem};
 use althar_window::features::project::drafting_card::{
     Ended, LaunchPhase, being_drafted, draft_of_card, ended_of, phase_of, place, stand_in_id,
 };
+use althar_window::shared::cards::holders::newest_waiting;
 use althar_window::shared::items::model::id_of;
 use board_fixtures::{decoded, over, task_json};
 use serde_json::{Value, json};
@@ -278,4 +279,23 @@ fn a_draft_is_over_only_where_it_says_so_not_where_it_says_it_isnt() {
         Some(Ended::Discarded)
     );
     assert_eq!(ended_of(&said(None, None), true), Some(Ended::Discarded));
+}
+
+#[test]
+fn what_keeps_a_place_shows_under_the_newest_card_that_waits_for_one() {
+    let queued = json!({ "atOnce": 1, "busy": 1 });
+    let waits =
+        |id: &str, thread: &str| task_item(id, json!({ "threadId": thread, "queued": queued }));
+    let runs = task_item("i3", json!({ "threadId": "th3" }));
+    let last = said("i4", "2026-10-01T10:02:00.000Z");
+    assert_eq!(
+        newest_waiting(&items(vec![
+            waits("i1", "th1"),
+            waits("i2", "th2"),
+            runs.clone(),
+            last
+        ])),
+        Some("th2".to_owned())
+    );
+    assert_eq!(newest_waiting(&items(vec![runs])), None);
 }
