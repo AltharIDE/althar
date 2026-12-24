@@ -375,6 +375,11 @@ const captureHeld = async (tab: Tab, wanted: Wanted, folder: string): Promise<Ou
   const motion = await captureMotion(tab, wanted, folder, null, undefined)
   // One whose play is still going there would be read halfway through it.
   if (!(await page.evaluate(motionPlayed))) throw new Error('its play is not done where it is held')
+  // The preview's afterEach puts focus down once a story has finished, which one a script moves for ever never does.
+  await page.evaluate(() => {
+    const finished = (window as any).__STORYBOOK_PREVIEW__?.currentRender?.phase === 'finished'
+    if (!finished && document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  })
   await read(tab, wanted, folder, { settled: true })
   return { kind: 'captured', settled: true, looping: false, ...(options.motion ? { motion } : {}) }
 }
