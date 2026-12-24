@@ -793,13 +793,6 @@ mod tests {
 
     type Changes = Rc<RefCell<Vec<SetupLines>>>;
 
-    /// A test app whose fields take keys, as the plays' harness makes one.
-    fn typing_app() -> TestAppContext {
-        let app = app();
-        app.update(gpui_kit::base::init);
-        app
-    }
-
     fn show<'a>(
         app: &'a mut TestAppContext,
         setup: Option<FolderSetup>,
@@ -872,7 +865,7 @@ mod tests {
     #[test]
     fn leaves_a_line_as_it_was_with_escape_and_the_blur_as_its_field_goes_keeps_nothing() {
         let changes = Changes::default();
-        let mut app = typing_app();
+        let mut app = app();
         let cx = show(&mut app, Some(setup()), None, &changes, &Default::default());
         press(cx, Some(FILES), ".env");
         typed(cx, ".local");
@@ -909,7 +902,7 @@ mod tests {
     #[test]
     fn takes_a_line_emptied_out() {
         let changes = Changes::default();
-        let mut app = typing_app();
+        let mut app = app();
         let cx = show(&mut app, Some(setup()), None, &changes, &Default::default());
         press(cx, Some(COMMANDS), "bun run build");
         keys("end", cx);
@@ -1042,7 +1035,7 @@ mod tests {
     #[test]
     fn keeps_a_line_changed_as_the_person_leaves_it_and_only_where_it_changed() {
         let changes = Changes::default();
-        let mut app = typing_app();
+        let mut app = app();
         let cx = show(&mut app, Some(setup()), None, &changes, &Default::default());
         // Focus is only heard leaving in the window that has it.
         cx.update(|window, _| window.activate_window());
@@ -1068,7 +1061,7 @@ mod tests {
     #[test]
     fn adds_several_to_a_step_one_after_another_and_nothing_escape_leaves() {
         let changes = Changes::default();
-        let mut app = typing_app();
+        let mut app = app();
         let cx = show(&mut app, None, None, &changes, &Default::default());
         const AFTER: &str = "As its folder goes";
         // Focus is only heard leaving in the window that has it.
