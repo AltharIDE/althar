@@ -157,14 +157,17 @@ notifications again.
 
 Tried on 24 December in containers of Ubuntu 22.04, Debian 12, RHEL 9 (AlmaLinux), Fedora 43, Arch and openSUSE with no more than
 the libraries Althar links: it opens on each with no sound, keyring, portal, desktop fonts or compositor, as root, with no
-locale, and from a home folder with spaces and accents. Where it can't, it says why:
+locale, from a home folder with spaces and accents or a path past 300 letters, beside another person's Althar on the same
+computer, and with a new Althar's folder copied to another computer under another name (one with projects and sign-ins wasn't
+tried, nor a home on NFS). Where it can't, it says why:
 
 | Missing | What happens |
 | --- | --- |
 | glibc 2.34, or a library Althar links | The AppImage says which, and where the last Electron version is (`scripts/package/beforeAppImage.ts`); a deb and an rpm aren't installed |
 | A graphics driver | A box of zenity's, KDialog's or xmessage's, else a notification, and the terminal: `mesa-vulkan-drivers` (`crates/app/src/unopened.rs`) |
 | A display, or one that answers | The terminal; it ends with 1 |
-| A home folder it may write in | A window of its own: "Althar stopped" |
+| Room, or leave to write, where it keeps its data | A box that names the folder and which it is (`crates/app/src/unstarted.rs`), where Electron says "code 1" |
+| FUSE, for a second person of the same computer | The AppImage's runtime says "Failed to extract AppImage", as Electron's does: it unpacks into one folder in `/tmp`, the first person's |
 | Newer software Vulkan than Mesa 24's | OpenGL draws it (vendor patch 185): that Vulkan shows a black window |
 
 `bun run older-linux`, in the package's workflow, opens the AppImage on RHEL 9's and Ubuntu 22.04's, reads what is on the display, and

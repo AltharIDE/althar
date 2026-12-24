@@ -45,6 +45,9 @@ const updates = {
 const runtime = {
   stoppedTitle: 'Althar stopped',
   stopped: (code: number) => `Althar's runtime keeps stopping (code ${code}). Open Althar again to carry on.`,
+  /** In place of `stopped` where what stops it is the folder its data is in. */
+  noRoom: (folder: string) => `There is no room left in ${folder}, where Althar keeps its data. Make some, then open Althar again.`,
+  noWriting: (folder: string) => `Althar can’t write in ${folder}, where it keeps its data. Allow it to, then open Althar again.`,
   startLocalFirst: 'Start the local workspace before connecting to the worker.',
 }
 
