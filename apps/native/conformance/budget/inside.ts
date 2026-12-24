@@ -1,0 +1,214 @@
+/*
+ * What feel.ts does to an app and sees of it, from inside: for a system where no program may press on the display or look
+ * at it, as a Mac's runner, which has a graphics card where Linux's has none. The same acts as seen.c's, by the same
+ * words: each app is given them as the system's events would come to it (the native app by its driver, `felt`; Electron by
+ * its inspector's `Input`), and says when each frame was handed to the system: the native app's window by its own clock,
+ * Electron's by Chromium's trace (`Swap`, its compositor's). So a frame counts whether or not it changed anything, and
+ * neither says when the screen showed it.
+ */
+
+import type { CDPSession } from 'playwright'
+
+import type { ElectronDriver } from './electron'
+import type { NativeDriver } from './native'
+
+/** What is seen of an act: seen.c's answer. */
+export interface Seen {
+  readonly first: number | null
+  readonly whole: number | null
+  readonly over: boolean
+  readonly frames: ReadonlyArray<number>
+  readonly letters: ReadonlyArray<number>
+}
+
+/** No frame for so long is as it stays: shorter than seen.c's, which can tell a frame that changed little, as a clock's. */
+const STAYS = 150
+/** Nothing drawn for so long is rest, as in felt.rs; and how long what an act changes may take to begin to show. */
+const QUIET = 350
+const FIRST = 1500
+/** A notch of the wheel, in px. */
+const NOTCH = 100
+
+const seen = (frames: ReadonlyArray<number>, letters: ReadonlyArray<number> = []): Seen => {
+  const after = frames.findIndex((at, i) => (frames[i + 1] ?? Number.POSITIVE_INFINITY) - at > STAYS)
+  return { first: frames[0] ?? null, whole: frames[after] ?? null, over: false, frames, letters }
+}
+
+const numbers = (words: ReadonlyArray<string>) => words.map(Number)
+
+/** X's names of keys, as feel.ts writes them, in each app's own. The system's own key is ⌘ on a Mac. */
+const mac = process.platform === 'darwin'
+const NATIVE: Record<string, string> = {
+  Return: 'enter',
+  BackSpace: 'backspace',
+  Escape: 'escape',
+}
+const PLAIN: Record<string, string> = { bracketleft: '[', bracketright: ']', colon: ':' }
+const nativeKey = (name: string) =>
+  name.replace(/^ctrl\+/, mac ? 'cmd-' : 'ctrl-').replace(/^\w+$/, (one) => NATIVE[one] ?? PLAIN[one] ?? one)
+const ELECTRON: Record<string, string> = { Return: 'Enter', BackSpace: 'Backspace', space: ' ' }
+const electronKey = (name: string) =>
+  name.replace(/^ctrl\+/, mac ? 'Meta+' : 'Control+').replace(/^\w+$/, (one) => ELECTRON[one] ?? PLAIN[one] ?? one)
+
+/** Acts in the native app, through its driver. */
+export const insideNative = (driver: NativeDriver) => {
+  const felt = async (what: string) => {
+    const { frames, letters } = (await driver.ask(`felt ${what}`)) as {
+      frames: number[]
+      letters: number[]
+    }
+    return seen(frames, letters)
+  }
+  return async (what: string): Promise<Seen> => {
+    const [does = '', ...rest] = what.split(' ')
+    if (does === 'key' || does === 'send') return felt(`${does === 'key' ? 'keys' : does} ${JSON.stringify(rest.map(nativeKey))}`)
+    if (does === 'type') return felt(`type ${rest[0]} ${rest[1]}`)
+    if (does === 'size') return felt(`size ${rest.slice(1).join(' ')}`)
+    if (does === 'wheel') {
+      const [notches = 0, every, x, y] = numbers(rest)
+      return felt(`wheel ${Math.abs(notches)} ${every} ${x} ${y} ${Math.sign(notches) * NOTCH}`)
+    }
+    return felt(what)
+  }
+}
+
+interface Traced {
+  readonly name: string
+  readonly ph: string
+  /** In µs. */
+  readonly ts: number
+  readonly args: { readonly event_latency?: { readonly event_type?: string } }
+}
+
+/** Acts in Electron's window, through its page's inspector. */
+export const insideElectron = async (driver: ElectronDriver) => {
+  const page = driver.page()
+  const cdp: CDPSession = await page.context().newCDPSession(page)
+  let heard: Traced[] = []
+  cdp.on('Tracing.dataCollected', ({ value }) => heard.push(...(value as unknown as Traced[])))
+  const mark = () => page.evaluate(() => performance.mark('felt')).then(() => undefined)
+  /** Sent without a wait for its answer, which comes once the page has heard it: a hand waits for nothing. */
+  const mouse = (type: 'mouseMoved' | 'mousePressed' | 'mouseReleased' | 'mouseWheel', x: number, y: number, more: object = {}) =>
+    void cdp.send('Input.dispatchMouseEvent', { type, x, y, ...more }).catch(() => undefined)
+  const LEFT = { button: 'left', buttons: 1, clickCount: 1 } as const
+  const until = (at: number) => Bun.sleep(Math.max(0, at - performance.now()))
+  const press = async (names: ReadonlyArray<string>) => {
+    for (const name of names) await page.keyboard.press(electronKey(name))
+  }
+
+  /** Until no frame came for a while: the page asks for none of its own, so they are counted as they are traced after. */
+  const does = async (what: string): Promise<{ readonly input: RegExp | undefined; readonly undo?: () => Promise<void> }> => {
+    const [act = '', ...rest] = what.split(' ')
+    if (act === 'key' || act === 'send') {
+      await mark()
+      await press(rest)
+      return { input: rest.length === 1 ? /KEY_(PRESSED|DOWN)$/ : undefined }
+    }
+    if (act === 'type') {
+      const every = Number(rest[0])
+      await mark()
+      const began = performance.now()
+      for (const [n, letter] of [...(rest[1] ?? '')].entries()) {
+        await until(began + n * every)
+        void page.keyboard.press(letter)
+      }
+      await until(began + (rest[1]?.length ?? 0) * every)
+      return { input: undefined }
+    }
+    const [a = 0, b = 0, c = 0, d = 0, e = 0] = numbers(rest)
+    if (act === 'click') {
+      mouse('mouseMoved', a, b)
+      await Bun.sleep(400)
+      await mark()
+      mouse('mousePressed', a, b, LEFT)
+      mouse('mouseReleased', a, b, { ...LEFT, buttons: 0 })
+      return { input: /MOUSE_RELEASED/ }
+    }
+    if (act === 'wheel') {
+      mouse('mouseMoved', c, d)
+      await Bun.sleep(300)
+      await mark()
+      const began = performance.now()
+      for (let n = 0; n < Math.abs(a); n++) {
+        await until(began + n * b)
+        mouse('mouseWheel', c, d, { deltaX: 0, deltaY: Math.sign(a) * NOTCH })
+      }
+      return { input: undefined }
+    }
+    if (act === 'drag') {
+      mouse('mouseMoved', a, b)
+      mouse('mousePressed', a, b, LEFT)
+      await Bun.sleep(300)
+      await mark()
+      const began = performance.now()
+      for (let along = 0; along < 1;) {
+        along = Math.min(1, (performance.now() - began) / e)
+        mouse('mouseMoved', a + (c - a) * along, b + (d - b) * along, LEFT)
+        await Bun.sleep(8)
+      }
+      return {
+        input: undefined,
+        undo: async () => {
+          await page.keyboard.press('Escape')
+          mouse('mouseReleased', c, d, { ...LEFT, buttons: 0 })
+        },
+      }
+    }
+    if (act === 'size') {
+      await mark()
+      await driver.size([b, c], [d, e], Number(rest[5]))
+      return { input: undefined }
+    }
+    if (act === 'wait' || act === 'watch') {
+      await mark()
+      await Bun.sleep(a)
+      return { input: undefined }
+    }
+    throw new Error(`Nothing inside does ${what}`)
+  }
+
+  return async (what: string): Promise<Seen> => {
+    heard = []
+    await cdp.send('Tracing.start', {
+      transferMode: 'ReportEvents',
+      traceConfig: {
+        includedCategories: ['viz', 'input', 'blink.user_timing'],
+        excludedCategories: ['*'],
+      },
+    })
+    const { input, undo } = await does(what)
+    const act = what.split(' ')[0]
+    // Longer than any of its places takes to come, as what is still to come can't be asked: the frames past its rest are cut below.
+    if (act !== 'watch' && act !== 'send') await Bun.sleep(act === 'wheel' || act === 'type' || act === 'size' ? FIRST : FIRST + 1000)
+    const ended = new Promise((done) => cdp.once('Tracing.tracingComplete', done))
+    await cdp.send('Tracing.end')
+    await ended
+    await undo?.()
+    const at = (names: (one: Traced) => boolean) =>
+      heard
+        .filter(names)
+        .map(({ ts }) => ts / 1000)
+        .toSorted((one, other) => one - other)
+    const marked = at(({ name }) => name === 'felt').at(-1)
+    if (marked === undefined) throw new Error(`Chromium traced nothing of ${what}`)
+    const events = (type: RegExp) =>
+      at(({ name, ph, args }) => name === 'EventLatency' && ph === 'b' && type.test(args.event_latency?.event_type ?? '')).filter(
+        (one) => one >= marked,
+      )
+    const began = (input === undefined ? undefined : events(input)[0]) ?? marked
+    const swaps = at(({ name }) => name === 'Swap').filter((one) => one > began)
+    const rests = swaps.findIndex((one, i) => (swaps[i + 1] ?? Number.POSITIVE_INFINITY) - one > QUIET)
+    const kept = act === 'key' || act === 'click' ? swaps.slice(0, rests + 1) : swaps
+    const letters =
+      act === 'type'
+        ? events(/KEY_PRESSED|RAW_KEY_DOWN|KEY_DOWN/).flatMap((one) => {
+            const next = swaps.find((swap) => swap > one)
+            return next === undefined ? [] : [next - one]
+          })
+        : []
+    return seen(
+      kept.map((one) => one - began),
+      letters,
+    )
+  }
+}

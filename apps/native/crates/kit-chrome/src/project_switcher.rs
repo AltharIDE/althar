@@ -157,6 +157,8 @@ struct Trigger {
     forced: Forced,
 }
 
+impl althar_kit::primitives::Presses for Trigger {}
+
 impl Opener for Trigger {
     fn opening(self, opening: Opening) -> (AnyElement, bool) {
         (

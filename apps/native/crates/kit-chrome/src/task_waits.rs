@@ -454,6 +454,8 @@ struct Beside {
     words: SharedString,
 }
 
+impl althar_kit::primitives::Presses for Beside {}
+
 impl Opener for Beside {
     fn opening(self, opening: Opening) -> (AnyElement, bool) {
         (BesideButton(self, opening).into_any_element(), true)

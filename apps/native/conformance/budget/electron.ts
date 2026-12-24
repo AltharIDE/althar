@@ -22,7 +22,7 @@ const RUNTIME = 'Althar runtime'
 const shownThread = (page: Page) => page.locator('section[data-arrivals]').filter({ visible: true }).first()
 
 /** Goes to a place in the window by its address, as a link to it, a notification or the edge does. */
-const go = (page: Page, address: string) =>
+export const go = (page: Page, address: string) =>
   page.evaluate((to) => {
     location.hash = to
   }, address)
@@ -64,8 +64,15 @@ const scrollThrough = async (page: Page, first: string) => {
   )
 }
 
+/** The Electron app's driver, whose page can be asked for too (feel.ts). */
+export interface ElectronDriver extends Driver {
+  readonly page: () => Page
+  /** Sizes the window's page from one size to another over so many ms, every 16, as an edge is dragged. */
+  readonly size: (from: readonly [number, number], to: readonly [number, number], ms: number) => Promise<void>
+}
+
 /** The Electron app on `facts`' profile, its window `size` in CSS pixels. */
-export const electronDriver = (facts: Facts, size: { readonly width: number; readonly height: number }): Driver => {
+export const electronDriver = (facts: Facts, size: { readonly width: number; readonly height: number }): ElectronDriver => {
   let app: Launched | undefined
   let runtime = new Set<number>()
   /** The task whose conversation is on show, by the last step that opened one. */
@@ -113,6 +120,24 @@ export const electronDriver = (facts: Facts, size: { readonly width: number; rea
   }
 
   return {
+    page: () => launched().page,
+    size: async (from, to, ms) => {
+      const window = await launched().electronApp.browserWindow(launched().page)
+      await window.evaluate(
+        (one, { from: [w, h], to: [toW, toH], ms: lasts }) =>
+          new Promise<void>((done) => {
+            const began = performance.now()
+            const step = () => {
+              const along = Math.min(1, (performance.now() - began) / lasts)
+              one.setContentSize(Math.round(w + (toW - w) * along), Math.round(h + (toH - h) * along))
+              if (along < 1) setTimeout(step, 16)
+              else done()
+            }
+            step()
+          }),
+        { from, to, ms },
+      )
+    },
     launch: async () => {
       const started = performance.now()
       app = await launch(facts.home)
@@ -140,13 +165,21 @@ export const electronDriver = (facts: Facts, size: { readonly width: number; rea
         Number((process.config.variables as Record<string, unknown>).v8_enable_pointer_compression ?? 0),
         process.execPath,
       ])
-      return { on: `${on} (a utility process)`, node: String(node), v8: String(v8), pointerCompression: compressed === 1 }
+      return {
+        on: `${on} (a utility process)`,
+        node: String(node),
+        v8: String(v8),
+        pointerCompression: compressed === 1,
+      }
     },
     roles: async () => {
       const said = await launched().electronApp.evaluate(({ app: electron, webContents }) => ({
-        metrics: electron
-          .getAppMetrics()
-          .map((one) => ({ pid: one.pid, type: one.type, name: one.name ?? '', service: one.serviceName ?? '' })),
+        metrics: electron.getAppMetrics().map((one) => ({
+          pid: one.pid,
+          type: one.type,
+          name: one.name ?? '',
+          service: one.serviceName ?? '',
+        })),
         pages: webContents.getAllWebContents().map((one) => ({ pid: one.getOSProcessId(), url: one.getURL() })),
       }))
       runtime = new Set(said.metrics.filter((one) => one.name === RUNTIME).map((one) => one.pid))

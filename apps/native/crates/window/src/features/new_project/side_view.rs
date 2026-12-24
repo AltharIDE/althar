@@ -117,13 +117,14 @@ pub fn row(one: &hosted::HostedRepository) -> HostedRepository {
 pub fn walk_in_place(walk: &Rc<Connect>, place: &str, on_done: impl Fn() + 'static) -> El {
     let stepping = walk.clone();
     el(&STYLES, "inPlace")
-        .element(connect_flow(
+        // In a box of its own, which `.inPlace > :first-child` makes as wide as the place.
+        .child(El::new().element(connect_flow(
             "connect-here",
             walk,
             place,
             true,
             ConnectCardAlign::Start,
-        ))
+        )))
         .element(
             LinkButton::new("connect-back", words().app.projects.setup_side.back)
                 .class(&STYLES, "inPlaceBack")
@@ -557,11 +558,7 @@ impl Side<'_> {
                     Some(brand) => mark(*brand, 14.).into_any_element(),
                     None => Icon::new(IconName::Download).size(14.).into_any_element(),
                 };
-                Some(
-                    section.child(
-                        SetupFixed::new(mark).child(El::new().tag("span").text(said.clone())),
-                    ),
-                )
+                Some(section.child(SetupFixed::new(mark, said.clone())))
             }
             Home::Picks(home) => {
                 if home.connected.is_empty() && home.away.is_empty() {

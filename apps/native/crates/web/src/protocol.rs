@@ -229,6 +229,11 @@ pub enum ToHelper {
     Muted {
         page: PageId,
     },
+    /// Every page, those open and those opened after, makes no sound while it is so: one muted itself stays muted once it
+    /// isn't.
+    Silent {
+        silent: bool,
+    },
     /// A DevTools protocol message for the page (`{"id":…,"method":…,"params":…}`), as Electron's
     /// `webContents.debugger.sendCommand` sends one.
     Devtools {
@@ -324,6 +329,11 @@ pub enum FromHelper {
     Cursor {
         page: PageId,
         cursor: String,
+    },
+    /// What is selected in the page now, on Linux, where another program may paste it with the middle button.
+    Selected {
+        page: PageId,
+        text: String,
     },
     /// A load failed: Chromium's error code and its words.
     Failed {

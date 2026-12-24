@@ -1087,8 +1087,7 @@ impl RenderOnce for Places {
             .child(
                 El::new()
                     .tag("span")
-                    .attr("aria-live", "polite")
-                    .element(althar_kit::aria::says((id.clone(), "found"), found.clone()))
+                    .live((id.clone(), "found"))
                     .when(typed, |live| live.element(VisuallyHidden::new(found))),
             )
             .children(hosts)

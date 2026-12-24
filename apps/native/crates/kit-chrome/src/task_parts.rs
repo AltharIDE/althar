@@ -864,6 +864,8 @@ struct Stack {
     waiting: bool,
 }
 
+impl althar_kit::primitives::Presses for Stack {}
+
 impl Opener for Stack {
     fn opening(self, opening: Opening) -> (AnyElement, bool) {
         (StackButton(self, opening).into_any_element(), true)

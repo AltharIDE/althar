@@ -470,6 +470,8 @@ struct BackButton {
     forced: Forced,
 }
 
+impl althar_kit::primitives::Presses for BackButton {}
+
 impl Opener for BackButton {
     fn opening(mut self, opening: Opening) -> (AnyElement, bool) {
         self.focus = Some(opening.focus);

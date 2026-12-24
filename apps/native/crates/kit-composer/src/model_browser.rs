@@ -685,8 +685,8 @@ impl RenderOnce for ModelBrowser {
             .child(
                 El::new()
                     .tag("span")
-                    .attr("aria-live", "polite")
-                    .style("display", "contents")
+                    .live((id.clone(), "found"))
+                    .style("position", "absolute")
                     .when_some(said, |span, said| span.element(said)),
             )
             .child(list)
