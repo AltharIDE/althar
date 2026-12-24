@@ -42,7 +42,7 @@ bun run budget --compare
 bun conformance/budget/presses.ts [--only picker,pointer,home,thread,board,busy] [--app /path/to/althar-native]
 
 # How both feel to use, side by side (How it feels, below); the native app is its release build with test hooks
-bun run budget:feel [--app native,electron] [--only typing,flick,opening,finder,dragging,resizing,streaming]
+bun run budget:feel [--app native,electron] [--only typing,flick,opening,finder,dragging,resizing,streaming] [--inside]
 ```
 
 Results go to `out/budget/<scenario>/<app>.json`, with the seeded profiles in `out/budget/seeds/`. Run one app
@@ -157,6 +157,16 @@ With no graphics card, as there, each app draws with the processor, Electron onl
 whole window through Mesa's software Vulkan, 13 to 17 ms of all four cores at 1440 by 900. So beside each of the native
 app's rows is its own work a frame, what its thread spends to ask, lay out and paint: all that is left of it where a
 card draws, and what to compare before and after a change. Nothing is held to a limit yet.
+
+A computer with a graphics card is measured from inside each app (`inside.ts`, `--inside`; always so on macOS and Windows,
+where no program may press on a runner's display or look at it). The same acts come to the window as the system's events
+would, and each app says when it handed each frame to the system: the native app's window by its own clock (`felt`,
+`crates/app/src/hooks/felt.rs`), Electron's by its compositor's `Swap` in Chromium's trace. A frame counts there whether or
+not it changed anything, so a time to the whole is to the last of its fades and compares only with the other app's beside
+it, not with Linux's from outside; and neither says when the screen showed it. It says what drew, and whether the native
+window was the active one: one that isn't draws 30 frames a second at most. Written to `out/budget/feel-inside.json`.
+`native-budget`, run by hand with `feel` ticked, takes it on a Mac's runner, whose card is a virtual machine's share of one
+(Metal through its paravirtual device), and on Windows', which has none.
 
 ## Launch
 
