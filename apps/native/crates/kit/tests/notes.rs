@@ -180,6 +180,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("window/src/shared/code/view.rs", "EditorsElsewhere", Event),
     ("window/src/shared/computer.rs", "Host", Event),
     ("window/src/shared/dictation/mod.rs", "Host", Event),
+    ("window/src/shared/window/preferences.rs", "Shared", Event),
     ("window/src/views/mod.rs", "KeptHost", Event),
     ("window/src/views/opens.rs", "Shows", Stays),
 ];

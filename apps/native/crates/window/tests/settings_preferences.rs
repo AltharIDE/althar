@@ -40,6 +40,36 @@ fn a_change_shows_at_once_on_every_screen_and_goes_back_where_it_isnt_kept() {
     assert!(!page.failed());
 }
 
+/// Two windows of the app: what is changed in one shows in the other at once, and the old choice pressed there is a change.
+#[test]
+fn a_change_made_in_one_window_shows_in_every_other() {
+    let opened = opened();
+    let host = FakeHost::default();
+    let app = gpui_kit::TestAppContext::single();
+    let window = || {
+        let hosted: althar_window::host::Hosted = Rc::new(host.clone());
+        app.update(|cx| PreferenceStore::shared(&hosted, cx))
+    };
+    let (one, other) = (window(), window());
+    let (told, count) = althar_window::model::Scope::counted(opened.scope.runtime().clone());
+    let (here, there) = (
+        PreferencesModel::new(&one, &opened.scope),
+        PreferencesModel::new(&other, &told),
+    );
+    here.set("appearance", "dark");
+    assert_eq!(there.now().appearance, "dark");
+    assert!(count.get() > 0, "and it is drawn again");
+    opened.runtime.run();
+    there.set("appearance", "light");
+    opened.runtime.run();
+    assert_eq!(here.now().appearance, "light");
+    assert_eq!(host.preferences.borrow().appearance, "light");
+    // The last window gone, the next opens on what the app kept.
+    drop((one, other, here, there));
+    host.preferences.borrow_mut().appearance = "system".into();
+    assert_eq!(window().now().appearance, "system");
+}
+
 #[test]
 fn only_the_latest_changes_answer_shows() {
     let opened = opened();

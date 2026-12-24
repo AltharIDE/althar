@@ -1,11 +1,12 @@
 //! The app's own preferences, as Settings changes them and the window uses them (`shared/window/usePreferences.ts`), such
-//! as the editor files open in. One store for the window, read once and kept until a change. A change shows at once, on
-//! every screen; changes are ordered across the window, wherever they were made: only the latest one's answer is shown.
+//! as the editor files open in. One store for the app's windows, read once and kept until a change. A change shows at
+//! once, on every screen of each; changes are ordered across them, wherever they were made: only the latest one's answer is shown.
 //! Any change the app can't keep is said by `failed` where it was made, and what it kept is read again.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
+use gpui_kit::{App, BorrowAppContext as _, Global};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -85,7 +86,7 @@ impl Preferences {
     }
 }
 
-/// The preferences as the window has them, one for its screens.
+/// The preferences as the app's windows have them, one for all their screens: a change made in one shows in every other's.
 pub struct PreferenceStore {
     host: Hosted,
     now: RefCell<Preferences>,
@@ -94,7 +95,23 @@ pub struct PreferenceStore {
     heard: RefCell<Vec<Weak<Scope>>>,
 }
 
+/// The one the app's open windows share, for as long as any is.
+#[derive(Default)]
+struct Shared(Weak<PreferenceStore>);
+
+impl Global for Shared {}
+
 impl PreferenceStore {
+    /// The one the windows open now share; made by the first, on its own `host`, each of which keeps the same ones.
+    pub fn shared(host: &Hosted, cx: &mut App) -> Rc<PreferenceStore> {
+        if let Some(open) = cx.default_global::<Shared>().0.upgrade() {
+            return open;
+        }
+        let store = PreferenceStore::new(host.clone());
+        cx.set_global(Shared(Rc::downgrade(&store)));
+        store
+    }
+
     pub fn new(host: Hosted) -> Rc<PreferenceStore> {
         Rc::new(PreferenceStore {
             now: RefCell::new(host.preferences()),
