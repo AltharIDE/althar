@@ -2,10 +2,10 @@
 //! alone: areas never import each other (`packages/ui/layers.js`).
 //!
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
-//! says how one is ported and shown to match.
+//! says how it is made from it and shown to match.
 
 #[cfg(test)]
-mod harness;
+use althar_kit::harness;
 mod page_frame;
 mod page_panel;
 

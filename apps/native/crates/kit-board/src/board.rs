@@ -18,7 +18,7 @@ use althar_kit::{
     control::focus_handle,
     css::{self, El, el},
     forced::{self, Kind},
-    foundations::{Icon, IconName, vocabulary::BoardLane},
+    foundations::{Icon, IconName, board_lane_text, vocabulary::BoardLane},
     motion::{
         Timing, heard,
         list_motion::{Options as MotionOptions, Version, list_motion},
@@ -612,7 +612,6 @@ impl BoardColumn {
 impl RenderOnce for BoardColumn {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let text = &words().kit.board.board;
-        let names = &words().kit.foundations.board_lane;
         let (id, lane, count) = (self.id, self.lane, self.count);
         let filled = self.filled.unwrap_or(count > 0);
         let folding = provided::<Folding>();
@@ -620,13 +619,7 @@ impl RenderOnce for BoardColumn {
             .as_ref()
             .is_some_and(|folding| folding.rails.contains(&lane));
         let held = lane == BoardLane::Yours && count > 0;
-        let name: SharedString = match lane {
-            BoardLane::Next => names.next,
-            BoardLane::Running => names.running,
-            BoardLane::Yours => names.you,
-            BoardLane::Settled => names.settled,
-        }
-        .into();
+        let name = SharedString::from(board_lane_text(lane));
         // Collapsed or opened by the board from under what had the focus in it, the fold takes its place.
         let folds = focus_handle(&(id.clone(), "fold").into(), window, cx);
         let within = focus_handle(&(id.clone(), "within").into(), window, cx);

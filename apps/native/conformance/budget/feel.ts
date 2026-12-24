@@ -1,14 +1,16 @@
 /*
  * What the app is like to use, as a person feels it and with Electron's beside it (budget/README.md): how long a key, a
  * press or a drag takes to show, and how evenly what moves is drawn, on a profile as full as a person's after months
- * (`full`, scenarios.ts). Both apps are timed alike and from outside: real input to the display, and the pixels that change
- * on it (seen.c). Linux's alone, on a virtual display, where both draw with the processor: what it says is how the two
- * compare on this machine, and before and after a change, not how fast either is on a screen of its own.
+ * (`full`, scenarios.ts). Both apps are timed alike. On Linux from outside: real input to the display, and the pixels that
+ * change on it (seen.c), on a virtual display, where both draw with the processor: what it says is how the two compare on
+ * this machine, and before and after a change, not how fast either is on a screen of its own. Elsewhere, or with `--inside`,
+ * from inside each app (inside.ts): when it handed each frame to the system, on whatever draws there, which it says.
  *
  *   bun conformance/budget/feel.ts [--app native,electron] [--only streaming,typing,flick,opening,finder,dragging,resizing]
- *     [--window 1440x900] [--rounds 3] [--out <dir>] [--program <native app>] [--shots]
+ *     [--window 1440x900] [--rounds 3] [--out <dir>] [--program <native app>] [--shots] [--inside]
+ *     [--node <path>]
  *
- * Written to out/budget/feel.json, each app's beside what is there of the other's, and printed as a table.
+ * Written to out/budget/feel.json, or feel-inside.json, each app's beside what is there of the other's, and printed as a table.
  */
 
 import { execFileSync, spawn } from 'node:child_process'
@@ -17,6 +19,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { chooseDisplay, displayEnv, onPath, startXvfb } from '../../../desktop/scripts/display'
+import { insideElectron, insideNative, type Seen } from './inside'
 import { held, tree } from './memory'
 import { scenarioNamed, TALKED_TASKS } from './scenarios'
 
@@ -32,14 +35,26 @@ const { values } = parseArgs({
     out: { type: 'string' },
     program: { type: 'string' },
     shots: { type: 'boolean', default: false },
+    inside: { type: 'boolean', default: process.platform !== 'linux' },
+    node: { type: 'string' },
   },
 })
-if (process.platform !== 'linux') throw new Error('feel.ts times an app on an X display: Linux’s alone')
+const inside = values.inside
+if (process.platform !== 'linux' && !inside) throw new Error('feel.ts times an app from outside on an X display: Linux’s alone')
 const out = resolve(values.out ?? join(native, 'conformance/out/budget'))
 const [width = 0, height = 0] = values.window.split('x').map(Number)
+/** The size the window is brought to and back: no less than its least. */
+const [lessWide, lessHigh] = [Math.max(880, width - 440), Math.max(600, height - 200)]
 const rounds = Number(values.rounds)
 const only = values.only.split(',')
-const program = resolve(values.program ?? join(process.env.CARGO_TARGET_DIR ?? join(native, 'target'), 'release', 'althar-native'))
+const program = resolve(
+  values.program ??
+    join(
+      process.env.CARGO_TARGET_DIR ?? join(native, 'target'),
+      'release',
+      process.platform === 'win32' ? 'althar-native.exe' : 'althar-native',
+    ),
+)
 
 /** A frame of a 60 Hz screen, and the longest between two changes before one was missed: half of another late. */
 const FRAME = 1000 / 60
@@ -50,21 +65,24 @@ mkdirSync(out, { recursive: true })
 
 // The watcher, built each time: a second's work. Its libraries' headers are often not there, their files are.
 const seenAt = join(out, 'seen')
-execFileSync('cc', ['-O2', '-w', '-o', seenAt, join(import.meta.dir, 'seen.c'), '-lX11', '-lXext', '-l:libXtst.so.6'])
+if (!inside) execFileSync('cc', ['-O2', '-w', '-o', seenAt, join(import.meta.dir, 'seen.c'), '-lX11', '-lXext', '-l:libXtst.so.6'])
 
-const display = chooseDisplay('linux', { ...process.env, DISPLAY: undefined }, (name) => onPath(name))
-if (display.kind !== 'xvfb') throw new Error('feel.ts needs Xvfb: it takes the pointer and the keys')
-// The larger of the specs' two screens, which holds the window whole.
-const asked = process.env.ALTHAR_E2E_APP
-process.env.ALTHAR_E2E_APP = 'native'
-const screen = startXvfb(display.program)
-if (asked === undefined) delete process.env.ALTHAR_E2E_APP
-else process.env.ALTHAR_E2E_APP = asked
-process.on('exit', () => screen.stop())
-const x = { display: await screen.ready, authority: screen.authority }
-for (const [name, value] of Object.entries(displayEnv(display, process.env, x)))
-  if (value === undefined) delete process.env[name]
-  else process.env[name] = value
+const display = chooseDisplay(process.platform, { ...process.env, DISPLAY: undefined }, (name) => onPath(name))
+if (process.platform === 'linux' && display.kind !== 'xvfb') throw new Error('feel.ts needs Xvfb: it takes the pointer and the keys')
+let screen: ReturnType<typeof startXvfb> | undefined
+if (display.kind === 'xvfb') {
+  // The larger of the specs' two screens, which holds the window whole.
+  const asked = process.env.ALTHAR_E2E_APP
+  process.env.ALTHAR_E2E_APP = 'native'
+  screen = startXvfb(display.program)
+  if (asked === undefined) delete process.env.ALTHAR_E2E_APP
+  else process.env.ALTHAR_E2E_APP = asked
+  const x = { display: await screen.ready, authority: screen.authority }
+  for (const [name, value] of Object.entries(displayEnv(display, process.env, x)))
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+}
+process.on('exit', () => screen?.stop())
 // The native app says how long its own thread was at each frame.
 process.env.GPUI_MEASUREMENTS = '1'
 
@@ -74,15 +92,6 @@ const { electronDriver, go } = await import('./electron')
 
 const full = scenarioNamed('full')
 if (full === undefined) throw new Error('No scenario full')
-
-/** What seen.c answers. */
-interface Seen {
-  readonly first: number | null
-  readonly whole: number | null
-  readonly over: boolean
-  readonly frames: ReadonlyArray<number>
-  readonly letters: ReadonlyArray<number>
-}
 
 /** An app under a hand: what differs between the two is only how a part is found, and how a place is opened untimed. */
 interface Hand {
@@ -143,6 +152,19 @@ const work = (() => {
   }
 })()
 
+/** A process's processor time so far, in ms, as macOS's `ps` says it, `minutes:seconds`; nothing on Windows, which isn't asked. */
+const clocked = (pid: number) => {
+  if (process.platform !== 'darwin') return 0
+  try {
+    const said = execFileSync('ps', ['-o', 'time=', '-p', String(pid)], {
+      encoding: 'utf8',
+    }).trim()
+    return said.split(':').reduce((sum, part) => sum * 60 + Number(part), 0) * 1000
+  } catch {
+    return 0
+  }
+}
+
 /** The window side's processor time so far, in ms: every process of the app's but the runtime and what it started. */
 const spent = (hand: Hand) => {
   const all = tree(hand.driver.root())
@@ -150,6 +172,7 @@ const spent = (hand: Hand) => {
   return all
     .filter(({ pid }) => !left.has(pid))
     .reduce((sum, { pid }) => {
+      if (process.platform !== 'linux') return sum + clocked(pid)
       try {
         const [, after = ''] = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')
         const fields = after.split(' ')
@@ -248,7 +271,10 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     begins()
     for (let n = 0; n < rounds; n++) letters.push(...(await type(/^Tell /, 120, 'thequickbrownfoxjumps')).letters)
     await shot('typed')
-    row('typing under a long conversation', { 'key to frame, ms': round(median(letters)), 'worst, ms': round(worst(letters)) })
+    row('typing under a long conversation', {
+      'key to frame, ms': round(median(letters)),
+      'worst, ms': round(worst(letters)),
+    })
     for (let n = 0; n < rounds * 21 + 2; n += 20) await act(`key ${Array.from({ length: 20 }, () => 'BackSpace').join(' ')}`)
   }
 
@@ -308,12 +334,12 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     for (let n = 0; n < rounds; n++) over.push(await act(`wheel ${n % 2 === 0 ? 30 : -30} 16 ${x} ${y}`))
     row('scrolling a diff', evenness(over))
     // Within its least size: the window's edge moves by itself, whether or not the app has laid itself out to it.
-    hand.watch(width - 440, height - 200)
+    hand.watch(lessWide, lessHigh)
     const seen: Seen[] = []
     begins()
     for (let n = 0; n < rounds; n++) {
-      seen.push(await act(`size WINDOW ${width} ${height} ${width - 440} ${height - 200} 1000`))
-      seen.push(await act(`size WINDOW ${width - 440} ${height - 200} ${width} ${height} 1000`))
+      seen.push(await act(`size WINDOW ${width} ${height} ${lessWide} ${lessHigh} 1000`))
+      seen.push(await act(`size WINDOW ${lessWide} ${lessHigh} ${width} ${height} 1000`))
     }
     row('resizing over a diff', evenness(seen, 1000))
     hand.watch(width, height)
@@ -335,7 +361,10 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     const seen = await act('watch 12000')
     const cpu = (spent(hand) - before) / ((performance.now() - from) / 1000)
     await shot('streaming')
-    row('words streaming to a coordinator of 280 items', { 'its CPU, ms a second': round(cpu), ...evenness([seen]) })
+    row('words streaming to a coordinator of 280 items', {
+      'its CPU, ms a second': round(cpu),
+      ...evenness([seen]),
+    })
   }
   row('memory held at the end', {
     MB: round(
@@ -354,26 +383,35 @@ const on = async (app: string) => {
   const facts = await seeded(full, out, false)
   const size = { width, height }
   const electron = app === 'electron' ? electronDriver(facts, size) : undefined
-  const driven = nativeDriver(facts, size, { command: [program], runtime: NATIVE_RUNTIME, log: join(out, 'feel-native.log') })
+  const driven = nativeDriver(facts, size, {
+    command: [program],
+    runtime: NATIVE_RUNTIME,
+    log: join(out, 'feel-native.log'),
+    ...(values.node === undefined ? {} : { node: values.node }),
+  })
   const driver = electron ?? driven
   let watcher: ReturnType<typeof spawn> | undefined
-  try {
-    await driver.launch()
-    // What the runtime reads as it starts, and the window hears of, is over: each finds 2,000 rows to index.
-    await Bun.sleep(12_000)
-    await driver.roles()
-    if (electron === undefined) await driven.ask('motion full')
-    const id = execFileSync('xdotool', ['search', '--onlyvisible', '--name', '.'], { encoding: 'utf8' })
+  /** The window on an X display, at its corner and with the keys. */
+  const found = async () => {
+    const id = execFileSync('xdotool', ['search', '--onlyvisible', '--name', '.'], {
+      encoding: 'utf8',
+    })
       .trim()
       .split('\n')
       .find((one) => execFileSync('xdotool', ['getwindowgeometry', one], { encoding: 'utf8' }).includes(`${width}x${height}`))
     if (id === undefined) throw new Error(`${app}’s window isn’t on the display at ${width}x${height}`)
     execFileSync('xdotool', ['windowmove', id, '0', '0', 'windowfocus', id])
     await Bun.sleep(500)
+    return id
+  }
+  /** What watches so many of its first pixels. */
+  const outside = (id: string) => {
     /** Watches the window's first `w` by `h` pixels, in place of what was watched. */
     const watches = (w: number, h: number) => {
       watcher?.kill()
-      const child = spawn(seenAt, ['0', '0', String(w), String(h)], { stdio: ['pipe', 'pipe', 'inherit'] })
+      const child = spawn(seenAt, ['0', '0', String(w), String(h)], {
+        stdio: ['pipe', 'pipe', 'inherit'],
+      })
       watcher = child
       child.setMaxListeners(0)
       let heard = ''
@@ -393,13 +431,29 @@ const on = async (app: string) => {
           child.stdin.write(`${what.replace('WINDOW', id)}\n`)
         })
     }
-    let told = watches(width, height)
+    return watches
+  }
+  try {
+    await driver.launch()
+    // What the runtime reads as it starts, and the window hears of, is over: each finds 2,000 rows to index.
+    await Bun.sleep(12_000)
+    await driver.roles()
+    if (electron === undefined) await driven.ask('motion full')
+    // A window that isn't the active one is drawn 30 times a second at most by the native app, which isn't what is timed.
+    const id = process.platform === 'linux' ? await found() : undefined
+    if (inside && electron === undefined) {
+      if (id === undefined) await driven.ask('activate')
+      await Bun.sleep(1000)
+      say(`  its window: ${JSON.stringify(await driven.ask('window'))}`)
+    }
+    const watches = inside || id === undefined ? undefined : outside(id)
+    let told = watches?.(width, height) ?? (electron === undefined ? insideNative(driven) : await insideElectron(electron))
     const act = (what: string) => told(what)
     const hand: Hand = {
       driver,
       act,
       watch: (w, h) => {
-        told = watches(w, h)
+        if (watches !== undefined) told = watches(w, h)
       },
       open: async (place) => {
         if (electron === undefined) await driven.ask('project' in place ? `open project ${place.project}` : `open thread ${place.thread}`)
@@ -454,7 +508,18 @@ const on = async (app: string) => {
   }
 }
 
-const kept = join(out, 'feel.json')
+/** What draws here: a graphics card, a virtual machine's, or the processor. */
+const draws = () => {
+  if (process.platform === 'linux') return 'the processor, through Mesa’s software Vulkan'
+  const [of, args] =
+    process.platform === 'darwin'
+      ? (['sh', ['-c', 'ioreg -rd1 -c IOAccelerator | grep -E "IOClass|MetalPluginClassName|\\"model\\""; true']] as const)
+      : (['powershell', ['-Command', 'Get-CimInstance Win32_VideoController | Format-List Name,CurrentRefreshRate']] as const)
+  return execFileSync(of, args, { encoding: 'utf8' }).trim()
+}
+if (inside) say(`Drawn by: ${draws()}`)
+
+const kept = join(out, inside ? 'feel-inside.json' : 'feel.json')
 if (!existsSync(program) && values.app.includes('native')) throw new Error(`No native app at ${program}`)
 for (const app of values.app.split(',')) await on(app)
 const before = existsSync(kept) ? (JSON.parse(readFileSync(kept, 'utf8')) as typeof results) : {}
@@ -467,5 +532,5 @@ for (const [what, by] of Object.entries(before))
     say(
       `${`${what}: ${figure}`.padEnd(76)}${String(by.electron?.[figure] ?? '').padStart(10)}${String(by.native?.[figure] ?? '').padStart(10)}`,
     )
-screen.stop()
+screen?.stop()
 process.exit(0)

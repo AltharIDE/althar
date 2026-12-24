@@ -29,11 +29,10 @@ Found on 24 December by reading Electron's main process, its preload and the run
 
 - Dictation writes down what another app says through the speakers; Althar's own pages are silent meanwhile, where Electron's
   play on ([native.md](../native.md) has it measured). [the person's to decide]
-- On Linux without PulseAudio's or PipeWire's library, dictation can't record, where Chromium went on to ALSA. [platforms]
-- On Linux with no desktop portal there is no file picker, which is said, where Electron drew its own. [platforms]
-- On Linux, sign-ins kept by an Althar started with `--password-store=kwallet` aren't found. [platforms]
-- On a Mac, an account that isn't an administrator's gets no updates, where Electron's asked for a password. [platforms]
-- On a Mac, Edit has no Speech or Substitutions. [platforms]
+- On Linux with no desktop portal there is no file picker, which is said with what to install, where Electron drew GTK's. Of
+  the Debian computers that say what they have (popcon, December 2026), 92 have a portal for every 100 with an X server. GTK's
+  would be a process of its own that loads GTK. [the person's to decide]
+- A choice pressed in a select opened after typing gives focus back to its field with no ring, where Chromium's shows it: focus moved by a script shows as what had it did. [engine]
 - A public page beside a conversation that reads from this computer is refused without a word (to check in both). [platforms]
 - A link with a name in it (`https://me@host`) isn't opened, on purpose; Electron opened it. [the person's to decide]
 

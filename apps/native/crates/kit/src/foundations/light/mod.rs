@@ -13,6 +13,7 @@
 mod columns;
 
 use std::{
+    ops::Range,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -780,33 +781,52 @@ struct Grain {
     tall: f32,
 }
 
-/// The grain drawn so far, by its size in px and strength.
+/// The grain drawn so far, by its box's size in px, its first row and its strength.
 #[derive(Default)]
 struct Grains {
     tile: Option<Vec<(u8, u8)>>,
-    drawn: Pictures<(u32, u32, u32, u32)>,
+    drawn: Pictures<(u32, u32, u32, u32, u32)>,
 }
 
 impl Global for Grains {}
 
-/// The grain over a box `width` by `height` px, as straight BGRA pixels, one per px.
-pub fn grain_pixels(
+/// Where the grain shows over a box `width` by `height` px: its columns and rows. The rest, three quarters of it, is
+/// clear, and neither made nor kept. Each starts at a multiple of four px, a whole pixel at any scale of a screen's.
+fn grain_seen(width: u32, height: u32, tall: f32) -> (Range<u32>, Range<u32>) {
+    let (w, h) = (f64::from(width), f64::from(height));
+    let across = GRAIN_ENDS * 0.52 * w;
+    let up = GRAIN_ENDS * f64::from(tall) * h;
+    let start = |at: f64| (at.max(0.) as u32) & !3;
+    (
+        start(w / 2. - across)
+            ..((w / 2. + across).ceil() as u32)
+                .next_multiple_of(4)
+                .min(width),
+        start(h - up)..height,
+    )
+}
+
+/// How far out the grain goes, as a share of its mask's ellipse.
+const GRAIN_ENDS: f64 = 0.78;
+
+/// The grain over a box `width` by `height` px, as straight BGRA pixels, one per px: those of `columns` and `rows`.
+fn grain_pixels(
     tile: &[(u8, u8)],
-    width: u32,
-    height: u32,
+    (width, height): (u32, u32),
+    (columns, rows): (Range<u32>, Range<u32>),
     strength: f32,
     tall: f32,
 ) -> Vec<u8> {
     let (w, h) = (f64::from(width), f64::from(height));
     let (rx, ry) = (0.52 * w, f64::from(tall) * h);
-    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
-    for y in 0..height {
-        for x in 0..width {
+    let mut pixels = Vec::with_capacity(4 * columns.len() * rows.len());
+    for y in rows {
+        for x in columns.clone() {
             let (v, a) = tile[(y as usize % GRAIN) * GRAIN + x as usize % GRAIN];
             let dx = (f64::from(x) + 0.5 - w / 2.) / rx;
             let dy = (f64::from(y) + 0.5 - h) / ry;
             let r = (dx * dx + dy * dy).sqrt();
-            let mask = ((0.78 - r) / (0.78 - 0.25)).clamp(0., 1.);
+            let mask = ((GRAIN_ENDS - r) / (GRAIN_ENDS - 0.25)).clamp(0., 1.);
             let alpha = f64::from(a) * f64::from(strength) * mask;
             pixels.extend_from_slice(&[v, v, v, alpha.round() as u8]);
         }
@@ -867,14 +887,28 @@ impl Element for Grain {
         if width == 0 || height == 0 || self.strength <= 0. {
             return;
         }
-        let key = (width, height, self.strength.to_bits(), self.tall.to_bits());
+        let (columns, mut rows) = grain_seen(width, height, self.tall);
+        // Stretched, its rows are on no whole pixels but the first's.
+        if self.stretch != 1. {
+            rows.start = 0;
+        }
+        let (left, top) = (columns.start, rows.start);
+        let (across, down) = (columns.len() as u32, rows.len() as u32);
+        let key = (
+            width,
+            height,
+            top,
+            self.strength.to_bits(),
+            self.tall.to_bits(),
+        );
         let grains = cx.default_global::<Grains>();
         let image = match grains.drawn.drawn(&key) {
             Some(image) => image,
             None => {
                 let tile = grains.tile.get_or_insert_with(grain);
-                let pixels = grain_pixels(tile, width, height, self.strength, self.tall);
-                let Some(buffer) = image::RgbaImage::from_raw(width, height, pixels) else {
+                let (over, seen) = ((width, height), (columns, rows));
+                let pixels = grain_pixels(tile, over, seen, self.strength, self.tall);
+                let Some(buffer) = image::RgbaImage::from_raw(across, down, pixels) else {
                     return;
                 };
                 let image = std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
@@ -886,8 +920,11 @@ impl Element for Grain {
         let scale = window.scale_factor();
         let snap = |logical: Pixels| px((f32::from(logical) * scale + 0.5).floor() / scale);
         let at = Bounds::new(
-            point(snap(bounds.origin.x), snap(bounds.origin.y)),
-            size(px(width as f32), px(height as f32 * self.stretch)),
+            point(
+                snap(bounds.origin.x) + px(left as f32),
+                snap(bounds.origin.y) + px(top as f32),
+            ),
+            size(px(across as f32), px(down as f32 * self.stretch)),
         );
         let _ = window.paint_image(at, at, Corners::default(), image, 0, false);
     }
@@ -896,7 +933,8 @@ impl Element for Grain {
 #[cfg(test)]
 mod tests {
     use super::{
-        COLUMNS, LightMotion, LightProps, Moment, Spring, drift_of, grain, grain_pixels, vary,
+        COLUMNS, LightMotion, LightProps, Moment, Spring, drift_of, grain, grain_pixels,
+        grain_seen, vary,
     };
 
     #[test]
@@ -940,10 +978,24 @@ mod tests {
 
     #[test]
     fn grain_is_only_where_the_light_is() {
-        let pixels = grain_pixels(&grain(), 200, 100, 0.9, 0.40);
-        let alpha = |x: usize, y: usize| pixels[(y * 200 + x) * 4 + 3];
+        let (box_, tile) = ((200, 100), grain());
+        let whole = grain_pixels(&tile, box_, (0..200, 0..100), 0.9, 0.40);
+        let alpha = |x: usize, y: usize| whole[(y * 200 + x) * 4 + 3];
         assert!((0..200).all(|x| alpha(x, 0) == 0));
         assert!((0..200).any(|x| alpha(x, 99) > 0));
+        // What is made is all that shows, as it stands in the whole.
+        let (columns, rows) = grain_seen(200, 100, 0.40);
+        assert_eq!((columns.clone(), rows.clone()), (16..184, 68..100));
+        let made = grain_pixels(&tile, box_, (columns.clone(), rows.clone()), 0.9, 0.40);
+        let mut made = made.as_chunks::<4>().0.iter();
+        for (at, pixel) in whole.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (at as u32 % 200, at as u32 / 200);
+            if columns.contains(&x) && rows.contains(&y) {
+                assert_eq!(made.next(), Some(pixel));
+            } else {
+                assert_eq!(pixel[3], 0);
+            }
+        }
     }
 
     #[test]

@@ -860,7 +860,6 @@ mod tests {
     fn lists_held_folders_with_nothing_to_press_and_shows_only_when_they_go_where_not_listed() {
         let shown = |props: serde_json::Value| {
             let mut app = app();
-            app.update(gpui_kit::base::init);
             let props: TaskFoldersProps = serde_json::from_value(props).expect("props");
             let cx = open(&mut app, move |_, _| {
                 div()
@@ -890,7 +889,6 @@ mod tests {
     fn comes_into_view_on_its_settings_page_when_the_person_is_sent_to_it() {
         let scroll = ScrollHandle::new();
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let props: TaskFoldersProps = serde_json::from_value(json!({
             "wait": "smart",
             "disk": { "total": 100, "used": 50 },
@@ -919,7 +917,6 @@ mod tests {
     #[test]
     fn is_lit_for_a_moment_when_the_person_is_sent_to_it() {
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let props: TaskFoldersProps = serde_json::from_value(json!({
             "wait": "smart",
             "disk": null,
