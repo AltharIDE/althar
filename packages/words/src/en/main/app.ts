@@ -48,6 +48,14 @@ const runtime = {
   startLocalFirst: 'Start the local workspace before connecting to the worker.',
 }
 
+/** Said by the system itself, as Althar goes, where no window of its opens: the computer has nothing to draw one with. */
+const unopened = {
+  title: 'Althar couldn’t open its window',
+  body: 'This computer’s graphics driver can’t draw Althar. Your projects are as you left them.',
+  bodyOnLinux:
+    'Althar draws with Vulkan, and this computer has no driver for it. On most systems the package is mesa-vulkan-drivers. Your projects are as you left them.',
+}
+
 /** What a window on another computer's workspace is told where it asks for something of this computer's. */
 const windows = {
   localServicesUnavailable: 'This connection cannot use files, previews or credentials on this computer. Use a local window for them.',
@@ -388,6 +396,7 @@ export const app = {
   quit,
   updates,
   runtime,
+  unopened,
   windows,
   folders,
   taskFolders,
