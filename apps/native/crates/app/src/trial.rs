@@ -40,15 +40,18 @@ impl Render for Nothing {
     }
 }
 
+/// What electron-builder's AppImage starts any app with first, where the system lets a person's programs make no namespaces, as
+/// Ubuntu does since 23.10.
+const UNSANDBOXED: &str = "--no-sandbox";
+
 /// Whether this launch is a trial.
 pub fn asked() -> bool {
     asked_in(std::env::args().skip(1))
 }
 
-/// Wherever it is said: an AppImage puts `--no-sandbox` before what it was given where the computer keeps user namespaces
-/// from programs, as Ubuntu 24.04 does, and the whole app opened in the trial's place, on the person's own profile.
-fn asked_in(mut arguments: impl Iterator<Item = String>) -> bool {
-    arguments.any(|argument| argument == ASKED)
+fn asked_in(mut args: impl Iterator<Item = String>) -> bool {
+    args.find(|one| one != UNSANDBOXED)
+        .is_some_and(|first| first == ASKED)
 }
 
 /// Tries, and ends the process.
@@ -100,14 +103,15 @@ pub fn run() -> ! {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn a_trial_is_one_whatever_the_package_says_before_it() {
-        let asked = |arguments: &[&str]| {
-            super::asked_in(arguments.iter().map(|argument| (*argument).to_owned()))
-        };
-        assert!(asked(&["--althar-trial"]));
-        assert!(asked(&["--no-sandbox", "--althar-trial"]));
-        assert!(!asked(&["--no-sandbox", "althar://open"]));
+    fn a_trial_is_one_whatever_its_package_says_before_it() {
+        let asked = |args: &[&str]| asked_in(args.iter().map(|one| (*one).to_owned()));
+        assert!(asked(&[ASKED]));
+        assert!(asked(&[UNSANDBOXED, ASKED]));
         assert!(!asked(&[]));
+        assert!(!asked(&[UNSANDBOXED]));
+        assert!(!asked(&["althar://task/1", ASKED]));
     }
 }
