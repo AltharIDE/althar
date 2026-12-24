@@ -43,7 +43,7 @@ Automations are left out, as they are being moved to main's newer ones.
 
 ## Settings and setting up
 
-- Connect a workspace: one page takes another's place at once, where Electron's morphs.
+- Connect a workspace: as one page morphs into the next, the old page and title go at once, where Electron's fade out.
 - In a window on another computer's workspace, a project's repositories say "this Mac".
 - Push to… is offered where an older workspace can't publish.
 - Behind the accounts flag: a picture chosen for the account that can't be read says nothing.

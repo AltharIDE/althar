@@ -3,16 +3,21 @@
 //! typed and found, over what the dialog asks: what a workspace is, how to set one up, or the form, with the steps of a
 //! setup as they go. Laid out by the renderer's own `Connect.module.css`, `SetUp.module.css` and `Workspaces.module.css`.
 //!
-//! Not as the web's: one page doesn't morph into another (a view transition).
+//! One page morphs into the next as the web's view transition does: the dialog glides to its new height, the drawing
+//! staying as it is, and what's under it comes in from a little below once the box has mostly moved. With reduced motion
+//! it is the next page at once. Not as the web's: what goes, goes at once, with no picture of it to fade out.
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use althar_client::elsewhere::model::WslDistro;
 use althar_kit::css::{El, Module, el};
 use althar_kit::forced::{self, Kind};
 use althar_kit::foundations::keys::{chord, keys};
 use althar_kit::foundations::{Icon, IconName, ProjectInk, ProjectMark};
+use althar_kit::motion::size_motion::size_motion;
+use althar_kit::motion::{Timing, Transform, mix, moved};
 use althar_kit::observe::Observe as _;
 use althar_kit::primitives::{
     Button, ButtonVariant, Caret, Code, CopyButton, CopyTone, Dialog, Disclosure,
@@ -36,6 +41,17 @@ use super::experimental::Experimental;
 use super::setup::{BY_HAND, Other, Secondary, SetupView};
 use super::steps_view::{Steps, left_to_do};
 use crate::shared::words::device;
+
+/// Which page the dialog is on: what is under the drawing, as the web morphs between them.
+type Page = (View, Method);
+
+/// The new page's body: it arrives once the box has mostly moved (`page-in`: 6px below, over 260ms, 110ms on).
+const PAGE_IN: Timing = Timing {
+    duration: Duration::from_millis(260),
+    easing: althar_tokens::EASE_OUT,
+};
+const PAGE_IN_DELAY: Duration = Duration::from_millis(110);
+const PAGE_RISE: f32 = 6.;
 
 static CONNECT: Module = Module::new("renderer/features/workspaces/Connect.module.css");
 static SET_UP: Module = Module::new("renderer/features/workspaces/SetUp.module.css");
@@ -61,6 +77,8 @@ pub struct ConnectWorkspace {
     /// Whether the dialog opened on a setup under way: its first field doesn't take the focus.
     under: bool,
     drawn: Cell<bool>,
+    /// The page on show, and since when it has been coming in.
+    page: Cell<Option<(Page, Option<Instant>)>>,
     close: Press,
     opens: OpensPage,
     experimental: Experimental,
@@ -81,6 +99,7 @@ impl ConnectWorkspace {
             model,
             first,
             drawn: Cell::new(false),
+            page: Cell::new(None),
             close: Rc::new(close),
             opens,
             experimental: Experimental::default(),
@@ -985,7 +1004,42 @@ impl Render for ConnectWorkspace {
             let back = model.clone();
             dialog = dialog.on_back(move |_, _| back.back(first));
         }
-        dialog.child(self.board(&setup)).child(body)
+        let page: Page = (
+            view,
+            match view {
+                View::Intro => model.method(),
+                View::Setup => model.route(),
+                View::Form => model.method(),
+            },
+        );
+        // The dialog opens on its first page as it is; each after it comes in.
+        let reduced = cx.reduce_motion();
+        let now = cx.background_executor().now();
+        let since = match self.page.get() {
+            None => None,
+            Some((was, since)) if was == page => since,
+            Some(_) => (!reduced).then_some(now),
+        };
+        let coming = since.map(|since| now.saturating_duration_since(since));
+        let coming = coming.filter(|elapsed| !PAGE_IN.done(elapsed.saturating_sub(PAGE_IN_DELAY)));
+        self.page
+            .set(Some((page, since.filter(|_| coming.is_some()))));
+        let shown = coming.map_or(Transform::NONE, |elapsed| {
+            window.request_animation_frame();
+            let progress = PAGE_IN.after(PAGE_IN_DELAY, elapsed);
+            Transform {
+                dy: mix(PAGE_RISE, 0., progress),
+                opacity: progress,
+                ..Transform::NONE
+            }
+        });
+        dialog.child(
+            size_motion("connect-pages")
+                .step(format!("{:?}", page.0) + &format!("{:?}", page.1))
+                .morphing()
+                .child(self.board(&setup))
+                .child(moved(div().child(body), shown)),
+        )
     }
 }
 
