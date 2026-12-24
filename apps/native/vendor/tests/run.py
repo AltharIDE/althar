@@ -34,7 +34,7 @@ CRATES = {
     "gpui_platform_windows": ["--features", "test-support"],
 }
 # What a crate tests beside its library, in a program of its own: the box a Mac asks in is made on the main thread alone.
-TESTS = {"gpui_platform_macos": ["--test", "question"]}
+TESTS = {"gpui_platform_macos": ["--test", "question", "--test", "panel"]}
 # Whose tests find what they drew by `debug_bounds`, which a release build leaves out but with its assertions on.
 ASSERTS = {"gpui-base"}
 # Those run where none is named: the platform's own needs its system, and is asked for by name there.
