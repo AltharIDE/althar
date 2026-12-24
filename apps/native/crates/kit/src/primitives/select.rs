@@ -302,7 +302,8 @@ impl Choosing {
 }
 
 impl RenderOnce for Select {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.props.disabled |= crate::control::fieldset_disabled(cx);
         if self.props.searchable {
             return searchable(self, window, cx);
         }

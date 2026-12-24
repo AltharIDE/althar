@@ -472,8 +472,16 @@ impl Page {
             bounds: line.paint_scale.map_bounds(glyphs),
             opacity: line.opacity,
             node: node.map(|(id, _)| id),
-            // Text outside every part is the page's: an overlay holds its words in a part of its own.
-            layer: node.map_or(0, |(_, layer)| layer),
+            // Text outside every part is the page's, but where an element drawn over the page holds it.
+            layer: node.map_or_else(
+                || {
+                    (self.dom.iter())
+                        .filter(|element| element.lines.contains(&at))
+                        .min_by_key(|element| element.lines.len())
+                        .map_or(0, |element| element.layer)
+                },
+                |(_, layer)| layer,
+            ),
             mask: line.content_mask,
             height: line.paint_scale.map_bounds(line.bounds).size.height,
         }
