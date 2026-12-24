@@ -449,6 +449,15 @@ impl Host for AppHost {
         Some(env!("ALTHAR_VERSION").to_owned())
     }
 
+    fn licences(&self) -> Option<Rc<dyn Fn()>> {
+        let notices = althar_shell::resources::notices().filter(|notices| notices.is_file())?;
+        Some(Rc::new(move || {
+            if let Err(why) = open_external(&notices.to_string_lossy()) {
+                eprintln!("The licences couldn't be opened: {why}");
+            }
+        }))
+    }
+
     fn pick_folder(&self, purpose: PickFor) -> BoxedLocal<Option<String>> {
         let folders = words().main.app.folders;
         let options = match purpose {

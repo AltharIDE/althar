@@ -6842,6 +6842,7 @@ pub fn keys(w: &Words) -> Vec<(String, &'static str, Value)> {
         ("kit.setup.aboutHeader.website", "text", Value::from(w.kit.setup.about_header.website)),
         ("kit.setup.aboutHeader.notes", "text", Value::from(w.kit.setup.about_header.notes)),
         ("kit.setup.aboutHeader.community", "text", Value::from(w.kit.setup.about_header.community)),
+        ("kit.setup.aboutHeader.licences", "text", Value::from(w.kit.setup.about_header.licences)),
         ("kit.setup.aboutHeader.report", "text", Value::from(w.kit.setup.about_header.report)),
         ("kit.setup.aboutHeader.check", "text", Value::from(w.kit.setup.about_header.check)),
         ("kit.setup.aboutHeader.checking", "text", Value::from(w.kit.setup.about_header.checking)),

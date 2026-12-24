@@ -14,6 +14,7 @@ import {
   speechPackage,
 } from '../../../desktop/scripts/binaries.ts'
 import { fetchNode, NODE_IN_APP, nodeProgram } from '../../../desktop/scripts/node.ts'
+import { NOTICES, writeNotices } from './notices.ts'
 
 /*
  * What a packaged native Althar carries beside its program (crates/shell/src/resources.rs finds it): the runtime, dictation's and the
@@ -97,6 +98,7 @@ export const assertResources = (resources: string, arch: string) => {
   ])
     if (!existsSync(join(resources, name))) throw new Error(`The package has no ${name}`)
   if (!existsSync(join(resources, NODE_IN_APP, 'bin', nodeProgram(process.platform)))) throw new Error('The package has no Node')
+  if (!existsSync(join(resources, NOTICES))) throw new Error('The package has no notices of what it is made with')
   assertNoAgentPrograms(resources)
 }
 
@@ -153,5 +155,8 @@ export const stageResources = async (resources: string, arch: string) => {
   mkdirSync(dirname(program), { recursive: true })
   cpSync(join(node, 'bin', nodeProgram(process.platform)), program)
   cpSync(join(node, 'LICENSE'), join(resources, NODE_IN_APP, 'LICENSE'))
+  // The licences of all of it, from what is there and what the bundles' maps say they were made of.
+  const bundles = BUNDLES.map((name) => join(desktop, 'dist', name))
+  writeNotices(resources, bundles, process.platform, arch)
   assertResources(resources, arch)
 }
