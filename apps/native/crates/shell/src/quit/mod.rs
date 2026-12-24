@@ -134,6 +134,8 @@ pub trait QuitHooks: Send + Sync {
     fn ask_work(&self, wait: Duration) -> Option<Value>;
     /// The runtime that runs now, by its process: none, as one gone has nothing at work.
     fn runtime(&self) -> Option<u32>;
+    /// Whether it couldn't open the store: it runs, and nothing of the person's runs in it, nor will.
+    fn unopened(&self) -> bool;
     /// Where the edge shows; none until it is drawn.
     fn edge(&self) -> Option<Edge>;
     /// The version of the update that waits to install, which quitting installs.
@@ -253,9 +255,9 @@ impl Quitting {
     fn asking(&self, answered: mpsc::Receiver<QuitAnswer>) {
         let hooks = &self.hooks;
         let work = self.work_now();
-        // A runtime that is gone has nothing at work; one that doesn't answer may have, so the question is asked
-        // without counts.
-        let unknown = work.is_none() && hooks.runtime().is_some();
+        // A runtime that is gone, or couldn't open the store, has nothing at work, and the screen that says so has no
+        // place for a question; one that doesn't answer may have, so the question is asked without counts.
+        let unknown = work.is_none() && hooks.runtime().is_some() && !hooks.unopened();
         let mut background = false;
         let answer = if let Ok(early) = answered.try_recv() {
             early
@@ -329,7 +331,8 @@ impl Quitting {
             loop {
                 let left = until.saturating_duration_since(Instant::now());
                 let work = hooks.ask_work(left).as_ref().and_then(work_in);
-                if work.is_some() || hooks.runtime().is_none() || Instant::now() >= until {
+                let over = hooks.runtime().is_none() || hooks.unopened();
+                if work.is_some() || over || Instant::now() >= until {
                     return work;
                 }
                 thread::sleep(ASK_AGAIN);
@@ -461,6 +464,7 @@ mod tests {
         done: Mutex<Option<Sender<()>>>,
         /// The runtime goes as it is asked, and another starts.
         goes: AtomicBool,
+        unopened: AtomicBool,
         runtimes: AtomicU32,
     }
 
@@ -482,6 +486,9 @@ mod tests {
         }
         fn runtime(&self) -> Option<u32> {
             Some(self.runtimes.load(Ordering::SeqCst))
+        }
+        fn unopened(&self) -> bool {
+            self.unopened.load(Ordering::SeqCst)
         }
         fn edge(&self) -> Option<Edge> {
             Some(Edge {
@@ -594,6 +601,18 @@ mod tests {
         app.goes.store(true, Ordering::SeqCst);
         *app.work.lock().unwrap() =
             Some(json!({ "leads": 0, "reviews": 0, "runs": 0, "left": 0, "terminals": 0 }));
+        let (quitting, _, _profile, finished) = quitting_for(&app);
+        quitting.ask();
+        finished.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(app.quit.load(Ordering::SeqCst));
+        assert!(app.asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn quits_at_once_where_the_store_couldn_t_be_opened_as_its_screen_has_no_place_for_a_question()
+    {
+        let app = Arc::new(App::default());
+        app.unopened.store(true, Ordering::SeqCst);
         let (quitting, _, _profile, finished) = quitting_for(&app);
         quitting.ask();
         finished.recv_timeout(Duration::from_secs(5)).unwrap();
