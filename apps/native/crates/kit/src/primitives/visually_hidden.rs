@@ -5,8 +5,8 @@ use crate::{
     observe::{self, DomSaid, Says},
 };
 use gpui_kit::{
-    App, IntoElement, ParentElement, RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
-    px,
+    App, IntoElement, ParentElement, RenderOnce, SharedString, StyleRefinement, Styled, Window,
+    div, px,
 };
 
 /// Text for screen readers only, hidden as Radix's `VisuallyHidden` hides it: in a 1px box pulled out of the flow, and

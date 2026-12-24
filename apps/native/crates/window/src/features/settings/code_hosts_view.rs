@@ -221,9 +221,12 @@ fn connected_item(
     if one.needs_sign_in {
         let (on_walk, id) = (on_walk.clone(), one.id.clone());
         item = item
-            .detail(althar_kit_setup::Said::element(
-                ControlLine::new(Some(ControlTone::Yours)).child(t.signed_out(&one.account)),
-            ))
+            .detail_saying(
+                t.signed_out(&one.account),
+                althar_kit_setup::Said::element(
+                    ControlLine::new(Some(ControlTone::Yours)).child(t.signed_out(&one.account)),
+                ),
+            )
             .control(
                 Button::new((ElementId::from("sign-in"), key), t.sign_in_again)
                     .variant(ButtonVariant::Signal)

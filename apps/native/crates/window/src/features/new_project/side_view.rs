@@ -558,11 +558,7 @@ impl Side<'_> {
                     Some(brand) => mark(*brand, 14.).into_any_element(),
                     None => Icon::new(IconName::Download).size(14.).into_any_element(),
                 };
-                Some(
-                    section.child(
-                        SetupFixed::new(mark).child(El::new().tag("span").text(said.clone())),
-                    ),
-                )
+                Some(section.child(SetupFixed::new(mark, said.clone())))
             }
             Home::Picks(home) => {
                 if home.connected.is_empty() && home.away.is_empty() {
