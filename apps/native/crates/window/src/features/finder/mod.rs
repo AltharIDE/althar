@@ -6,7 +6,6 @@ pub mod entries;
 // The palette's model is the folder's, by the name the plan gives it.
 #[allow(clippy::module_inception)]
 pub mod finder;
-pub mod held;
 pub mod matching;
 pub mod model;
 #[cfg(feature = "views")]

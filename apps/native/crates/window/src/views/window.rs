@@ -214,6 +214,7 @@ enum Reach {
 }
 
 /// What the window does once, when it comes to it.
+type Used = Rc<dyn Fn(&App)>;
 type Then = Box<dyn FnOnce(&mut App)>;
 
 /// Who does what the person asks of a workspace.
@@ -329,6 +330,8 @@ pub struct WindowView {
     settling: Option<Task<()>>,
     /// When a key or the pointer was last pressed in it.
     touched: Instant,
+    /// Told as the person presses a key or the pointer in it, or scrolls.
+    used: Option<Used>,
     _hearing: Task<()>,
     _keys: Subscription,
 }
@@ -422,6 +425,7 @@ impl WindowView {
             drawn_in: None,
             settling: None,
             touched: Instant::now(),
+            used: None,
             _keys: cx.observe_keystrokes(Self::heard_key),
             _hearing,
         };
@@ -447,6 +451,18 @@ impl WindowView {
     /// What to do once the first screen is up: as itself, or its outline while it is read.
     pub fn on_first_screen(&mut self, then: impl FnOnce(&mut App) + 'static) {
         self.first_screen = Some(Box::new(then));
+    }
+
+    /// What to do as the person uses it: at each key, press and step of a scroll, so little.
+    pub fn on_used(&mut self, used: impl Fn(&App) + 'static) {
+        self.used = Some(Rc::new(used));
+    }
+
+    /// The person used it.
+    pub fn used(&self, cx: &App) {
+        if let Some(used) = &self.used {
+            used(cx);
+        }
     }
 
     /// Who does what the person asks of a workspace that couldn't open.
@@ -571,7 +587,7 @@ impl WindowView {
         };
         let from = on_view(&from, room);
         self.origins.went(Some(&from), &place, by_tab);
-        let first = self.navigator.shown().is_none();
+        let first = self.navigator.is_first();
         let ready = match self.screen(&key, &place, cx) {
             Some(screen) => {
                 if let (Screen::Thread(thread), At::Thread { thread_id }) = (&screen, &place.at) {
@@ -1274,7 +1290,7 @@ impl WindowView {
     }
 
     fn look(&mut self, cx: &mut Context<WindowView>) {
-        let first = self.navigator.shown().is_none();
+        let first = self.navigator.is_first();
         let ready = (self.asked_screen()).is_some_and(|screen| screen.opens(first, cx));
         let now = self.now(cx);
         let shows = self.navigator.look(now, ready);
@@ -1298,6 +1314,13 @@ impl WindowView {
     }
 
     fn first_screen(&mut self, cx: &mut Context<WindowView>) {
+        let stands = self.navigator.is_first() && !self.navigator.opening();
+        if stands
+            && let Some(key) = self.navigator.shown()
+            && (self.screens.get(key)).is_some_and(|screen| screen.ready(cx))
+        {
+            self.navigator.came_up();
+        }
         if self.first_screen.is_none() {
             return;
         }
@@ -1368,6 +1391,7 @@ impl WindowView {
                 let (saved, coordinators) =
                     (self.saved.clone(), self.coordinators_of(place, &live, cx));
                 let elsewhere = self.name_of(&place.workspace);
+                let home = elsewhere.clone();
                 let (host, of, went) = (self.host.clone(), live.clone(), goes.clone());
                 let settings: MakesSettings = Rc::new(move |project_id, board, cx| {
                     let (host, went) = (host.clone(), went.clone());
@@ -1380,7 +1404,8 @@ impl WindowView {
                 });
                 let automations = cx.new(|cx| {
                     let (goes, saved) = (goes.clone(), saved.clone());
-                    AutomationsScreen::new(&project_id, &live, &self.preferences, goes, saved, cx)
+                    let (preferences, home) = (&self.preferences, home.as_deref());
+                    AutomationsScreen::new(&project_id, &live, preferences, goes, saved, home, cx)
                 });
                 let rooms = Rooms {
                     settings,
@@ -1887,6 +1912,7 @@ impl WindowView {
         cx: &mut Context<WindowView>,
     ) {
         self.touched = Instant::now();
+        self.used(cx);
         self.settling = Some(settling::once_at_rest(window, cx));
         // Parked behind another in the same OS window, it isn't the one the person is pressing keys in.
         if event.action.is_some()
@@ -2166,6 +2192,7 @@ impl WindowView {
         // What is pressed or dropped anywhere in it asks its own host, whatever is open over it.
         let presses = {
             let (host, me) = (self.host.clone(), cx.entity().downgrade());
+            let used = self.used.clone();
             gpui_kit::canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
@@ -2175,11 +2202,18 @@ impl WindowView {
                             super::keep_host(down.clone(), cx);
                         }
                     });
+                    let used = used.clone();
+                    window.on_mouse_event(move |_: &gpui_kit::ScrollEvent, phase, _, cx| {
+                        if let Some(used) = used.as_ref().filter(|_| phase.capture()) {
+                            used(cx);
+                        }
+                    });
                     window.on_mouse_event(move |_: &gpui_kit::MouseUpEvent, phase, window, cx| {
                         if phase.capture() {
                             super::keep_host(up.clone(), cx);
                             let _ = me.update(cx, |this, cx| {
                                 this.touched = Instant::now();
+                                this.used(cx);
                                 this.settling = Some(settling::once_at_rest(window, cx));
                             });
                         }
