@@ -1173,7 +1173,7 @@ impl TalkScreen {
                 .head()
                 .map(|head| head.project.name.clone())
                 .unwrap_or_default(),
-            names: Rc::new(self.model.names()),
+            names: self.model.names(),
             agents: Rc::new(self.model.agents().unwrap_or_default()),
             models: self.model.models(),
             saved: self.saved.clone(),
@@ -1292,7 +1292,7 @@ impl TalkScreen {
                 project: head.project.name.clone(),
                 worktree: None,
                 session: head.session.clone(),
-                names: Rc::new(self.model.names()),
+                names: self.model.names(),
                 signed: Some(words().app.conversation.signed.coordinator.into()),
                 card: Some({
                     let cards = cards.clone();

@@ -170,7 +170,7 @@ impl RenderOnce for ConnectFound {
             .tag("p")
             .id(self.id)
             .child(
-                el(&STYLES, "foundMark")
+                El::new()
                     .tag("svg")
                     .styling(Icon::new(IconName::Check).size(12.)),
             )
@@ -637,7 +637,7 @@ impl RenderOnce for ConnectClip {
             .on(div().id(self.id.clone()).role(Role::Status))
             .finish(polite)
             .child(
-                el(&STYLES, "clipMark")
+                El::new()
                     .tag("svg")
                     .styling(Icon::new(IconName::Clip).size(13.)),
             )

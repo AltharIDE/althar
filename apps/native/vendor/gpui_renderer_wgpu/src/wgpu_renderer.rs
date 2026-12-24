@@ -4186,7 +4186,7 @@ mod tests {
                     }),
                     1 => scene.insert_primitive(Underline {
                         order: 0,
-                        pad: 0,
+                        mark: 0,
                         bounds: quad.bounds,
                         content_mask: quad.content_mask,
                         color: quad.border_color,

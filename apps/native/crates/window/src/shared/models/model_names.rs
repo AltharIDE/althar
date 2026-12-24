@@ -7,7 +7,10 @@
 //! window's models (`data::models`) and the agents' status, and name from them: here one [`ModelNames`] is made of what
 //! they read, and a screen makes another as they change.
 
-use althar_contract::{AgentModels, AgentStatus};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use althar_contract::{AgentModels, AgentStatus, Status};
 use althar_words::words;
 
 use super::catalog::{
@@ -29,7 +32,47 @@ pub struct ModelNames {
     known: Vec<AgentModels>,
 }
 
+/// What names were made of: the window's models and the agents' status, as they were read.
+type Read = (Option<Rc<Vec<AgentModels>>>, Option<Rc<Status>>);
+
+/// How many are kept made: this computer's workspace's, and one's elsewhere, as they were and as they are.
+const KEPT: usize = 4;
+
+thread_local! {
+    static MADE: RefCell<Vec<(Read, Rc<ModelNames>)>> = const { RefCell::new(Vec::new()) };
+}
+
 impl ModelNames {
+    /// The names of what was read: made once for each reading, as they are asked for by every screen that is drawn.
+    pub fn read(known: Option<Rc<Vec<AgentModels>>>, status: Option<Rc<Status>>) -> Rc<ModelNames> {
+        fn same<T>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
+            match (a, b) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+        }
+        MADE.with_borrow_mut(|made| {
+            let of =
+                |((models, agents), _): &(Read, _)| same(models, &known) && same(agents, &status);
+            if let Some(at) = made.iter().position(of) {
+                let one = made.remove(at);
+                let names = one.1.clone();
+                made.push(one);
+                return names;
+            }
+            let names = Rc::new(ModelNames::new(
+                known.as_deref().map(Vec::as_slice),
+                status.as_deref().map(|status| status.agents.as_slice()),
+            ));
+            if made.len() == KEPT {
+                made.remove(0);
+            }
+            made.push(((known, status), names.clone()));
+            names
+        })
+    }
+
     /// What the window's models and the agents' status say, each none until read.
     pub fn new(known: Option<&[AgentModels]>, agents: Option<&[AgentStatus]>) -> ModelNames {
         let known = known.unwrap_or_default().to_vec();
