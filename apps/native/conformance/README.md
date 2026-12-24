@@ -447,10 +447,10 @@ counts only the cases the last comparison compared.
 
 The stories hold the parts; `windows/` holds the apps put together. It seeds one home with the specs' fake agents and
 fake GitHub (`windows/seed.ts`: a project, a task reviewed and fixed, one with an artifact, one whose change is several
-files, an automation), opens Electron's app on it and then the native one, and brings each by the same steps, through the specs' driver
+files, an automation) and another with what waits on the person (a question, a failed step, a project with nothing in it), opens Electron's app on it and then the native one, and brings each by the same steps, through the specs' driver
 (`apps/desktop/e2e/driver`), to every screen of `windows/screens.ts`: Home, a project's conversation, board and
 artifacts, a task's thread, graph, outputs and an open file, the finder, the menus and dialogs, each page of a project's
-settings and of Althar's, and the welcome. Each is read at 1280×840 and 880×600, in light and dark, as a story is
+settings and of Althar's, what waits on the person, and the welcome. Each is read at 1280×840 and 880×600, in light and dark, as a story is
 ([A case](#a-case), its root the whole window), and `compare.ts` holds the two by the rules under [Passing](#passing).
 
 ```bash
@@ -460,6 +460,7 @@ bun run --cwd ../desktop build                                         # Electro
 cargo build --release -p althar-native -p althar-web-helper --features althar-native/test-hooks
 bun run windows                                                        # both apps, every screen, then the comparison
 bun run windows --app native --screens 'task--*' --sizes 1280x840 --themes light
+bun run windows --screens 'waiting--*' --scales 1,2                      # at a denser screen's 2x too
 bun run windows --list                                                 # the screens, by name
 ```
 
