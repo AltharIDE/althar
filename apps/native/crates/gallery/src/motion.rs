@@ -150,10 +150,10 @@ struct Recorder {
     /// a transition eases them through the colours between, where a state that changes at once (a box ticked)
     /// paints the new ones in one frame.
     inks: HashMap<Key, (Inks, Option<Duration>, bool)>,
-    /// The nodes the last frame drew, and those drawn before it that it didn't.
-    here: HashSet<u64>,
-    gone: HashSet<u64>,
-    /// How many nodes went and came again.
+    /// What the last frame drew, and what was drawn before it that it didn't.
+    here: HashSet<Key>,
+    gone: HashSet<Key>,
+    /// How many things went and came again.
     again: u64,
     /// The items drawn on as they leave their list ([`Recorder::left`]).
     leaving: HashSet<Key>,
@@ -266,18 +266,23 @@ impl Recorder {
         }
     }
 
-    /// A node that went and is drawn again (a menu closed and opened once more) is another, as the web's element made
+    /// A node or a part that went and is drawn again (a menu closed and opened once more) is another, as the web's element made
     /// anew is: what was sampled of it before is the one's that went, by the part it stands for.
     fn come_again(&mut self, published: &Published) {
-        let now: HashSet<u64> = published.nodes.iter().map(|node| node.id).collect();
-        for id in &now {
-            if !self.gone.remove(id) {
+        let nodes = published.nodes.iter().map(|node| Key::Node(node.id));
+        // In the order they are drawn, so what is numbered is numbered the same each time.
+        let drawn: Vec<Key> = nodes.chain(part_keys(published)).collect();
+        let now: HashSet<Key> = drawn.iter().cloned().collect();
+        for was in drawn {
+            if !self.gone.remove(&was) {
                 continue;
             }
-            let was = Key::Node(*id);
-            let alias = (self.samples.iter())
-                .find_map(|(_, read)| read.get(&was).and_then(|row| row.alias));
-            let Some(name) = alias else {
+            let named = match &was {
+                Key::Node(_) => (self.samples.iter())
+                    .find_map(|(_, read)| read.get(&was).and_then(|row| row.alias)),
+                Key::Part(_) => self.names.get(&was).copied(),
+            };
+            let Some(name) = named else {
                 // Nothing the web would name: what holds it went with it, and says so.
                 for (_, read) in &mut self.samples {
                     read.remove(&was);
@@ -317,7 +322,7 @@ impl Recorder {
             hand_on(&mut self.inks, &was, &went);
             self.names.insert(went, name);
         }
-        let went: Vec<u64> = self.here.difference(&now).copied().collect();
+        let went: Vec<Key> = self.here.difference(&now).cloned().collect();
         self.gone.extend(went);
         self.here = now;
     }
