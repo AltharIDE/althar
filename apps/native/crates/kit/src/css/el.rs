@@ -3747,6 +3747,7 @@ impl Build {
                     ("padding-bottom".into(), padding(2)),
                     ("padding-left".into(), padding(3)),
                     ("overflow".into(), overflow.into()),
+                    ("opacity".into(), format!("{}", look.opacity).into()),
                     ("overflow-x".into(), word(across).into()),
                     ("overflow-y".into(), word(down).into()),
                     (
@@ -3790,7 +3791,13 @@ impl Build {
                 })),
                 focus: None,
                 hears: hears(&css),
-                child: component(dress),
+                // Its states forced are the control's it draws too.
+                child: match part.kept().map(crate::forced::on) {
+                    Some(forced) if crate::observe::READS && forced.any() => {
+                        crate::forced::stood(forced, component(dress))
+                    }
+                    _ => component(dress),
+                },
             }
             .into_any_element(),
             (Host::Stateful(host), followed, _) => {

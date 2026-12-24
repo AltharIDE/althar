@@ -700,12 +700,26 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 159. **A Mac's pickers are sheets of the window they are asked from** (`gpui_platform_macos`), as Electron has them: the
      app's main window, where it has no sheet over it already, else by themselves as they were. What an alias stands for is
      picked, not the alias. `tests/panel.rs` holds the sheet, on a real window.
-
 160. **A drag goes out of the app to others, on every system** (`gpui`, and each `gpui_platform_*`). X11 and Windows took none
      out, macOS and Wayland only files. `Window::drag_out` hands the system what would be copied
      (`ExternalDragPayload::Item`): a file, a web address as a link, words with their HTML. X11 is spoken to as XDND's
      source has it (`x11/drag_out.rs`), the window with the button down telling each it goes over; Windows drags with the
      shell's own object and loop. A payload an element already gave by `external_drag_payload` goes out there too.
+161. **A fallback family named is drawn at its nearest weight** (`cosmic-text`, tested in `gpui_renderer_wgpu`). A family
+    of the words' list with no face at exactly their weight was passed over for the font the system finds for the
+    character: Inter's files at 500 and 600 drew no arrow among words at 550, and another font's stood there. Its nearest face is
+    taken, as a browser takes it.
+162. **Words are struck through where Chromium strikes them** (`gpui`). The line stood a pixel low. Its middle is two thirds
+    of the font's ascent under the top of the words, its top rounded to a device pixel, and it is as many whole pixels
+    thick as its thickness has.
+163. **No line is drawn under a "…" or through it** (`gpui`). The "…" of a line cut short took the underline and the
+    strike-through of the words before it, where Chromium draws neither.
+164. **A monospaced font added later is known as one** (`cosmic-text`, tested in `gpui_renderer_wgpu`). Which fonts are was
+    noted as the text system starts, before an app adds its own, so a "✖" the kit's mono lacks was drawn in a
+    proportional font, and what follows it stood further right.
+165. **What a paint paints is traced** (`gpui`). Between `Window::start_trace` and `end_trace`, the boxes painted with a fill, a
+   border or a shadow, and each row of each line, where they were laid out, whatever mask or opacity kept them from
+   showing: what the welcome's scenes are traced in pencil from, as the web's are from their elements' boxes.
 
 ### What the patches don't do yet
 

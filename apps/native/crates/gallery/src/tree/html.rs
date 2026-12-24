@@ -120,7 +120,8 @@ fn sheet(tag: &str, props: &Value, dark: bool) -> &'static str {
         "a" if props.get("href").is_some() => "color: #0000ee; text-decoration: underline",
         // base.css: `font: inherit; color: inherit; background: none; border: none; margin: 0; padding: 0`.
         "button" => "display: inline-block",
-        "input" => "display: inline-block; width: 153px",
+        // Twenty letters of the preview's font wide and a line of it high.
+        "input" => "display: inline-block; width: 188px",
         "textarea" => "display: inline-block; width: 181px; height: 32px",
         "iframe" => "display: inline-block; width: 300px; height: 150px; border: 2px solid #767676",
         "svg" => "display: inline-block",
@@ -256,6 +257,8 @@ pub fn draw(
     part = match tag {
         "svg" => svg(part, element, &inner),
         "br" => return div().w_full().into_any_element(),
+        // Empty, it is a line high and stands on that line's baseline.
+        "input" => part.child("\u{a0}"),
         _ => match display {
             Display::Flex | Display::InlineFlex => flex(part, &css, nodes, em),
             Display::Grid | Display::InlineGrid => grid(part, &css, nodes, em),
@@ -277,6 +280,13 @@ pub fn draw(
             0. => ring.rounded_none(),
             _ => ring,
         });
+    }
+
+    let field = (element.props.get("aria-label").and_then(Value::str))
+        .filter(|_| matches!(tag, "input" | "textarea"))
+        .and_then(|name| at.drawing().fields.borrow().get(name).cloned());
+    if let Some(field) = field {
+        part = part.track_focus(&field);
     }
 
     let part = accessible(part, tag, element, &inner, slotted);

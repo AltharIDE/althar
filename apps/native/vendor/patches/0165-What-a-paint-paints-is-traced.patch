@@ -1,0 +1,148 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 03:00:44 +0000
+Subject: [PATCH] What a paint paints is traced
+
+---
+ gpui/src/text_system/line.rs | 23 ++++++++++++++++
+ gpui/src/window.rs           | 51 ++++++++++++++++++++++++++++++++++++
+ 2 files changed, 74 insertions(+)
+
+diff --git a/gpui/src/text_system/line.rs b/gpui/src/text_system/line.rs
+index 1e33605..3c9fc95 100644
+--- a/gpui/src/text_system/line.rs
++++ b/gpui/src/text_system/line.rs
+@@ -618,6 +618,29 @@ fn paint_line(
+         &mut Window,
+     ),
+ ) -> Result<()> {
++    if window.traced.is_some() {
++        let width = align_width.unwrap_or(layout.width);
++        let mut boundaries = wrap_boundaries.iter();
++        let mut start = px(0.);
++        let mut next = boundaries.next();
++        // A row's own box is the font's ascent and descent, halved into its line, as a browser's is.
++        let height = layout.ascent + layout.descent;
++        let mut top = origin.y + (line_height - height) / 2.;
++        loop {
++            let end = next.map_or(layout.width, |wrap| {
++                layout.runs[wrap.run_ix].glyphs[wrap.glyph_ix].position.x
++            });
++            let left = aligned_origin_x(origin, width, start, &align, layout, next.as_ref());
++            let row = Bounds::new(point(left, top), size(end - start, height));
++            window.trace(row, px(0.), true);
++            let Some(_) = next else {
++                break;
++            };
++            (start, top) = (end, top + line_height);
++            next = boundaries.next();
++        }
++    }
++
+     window.paint_layer(|window| {
+         // Chromium draws a line's glyphs from its top rounded to a whole pixel, a half up
+         // (`TextFragmentPainter`, "Round the physical y-axis to ensure the actual text glyphs
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 37f85a9..c7c75d3 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1724,6 +1724,8 @@ pub struct Window {
+     /// Each line of text painted, kept while a test asks for them ([`Window::keep_painted_text`]).
+     #[cfg(any(test, feature = "test-support"))]
+     pub(crate) painted_text: Option<Vec<PaintedText>>,
++    /// The boxes and lines painted by the paint being traced ([`Window::trace_paint`]).
++    pub(crate) traced: Option<Vec<Traced>>,
+     /// What takes focus or scrolls in the frame, kept beside the lines ([`Window::kept_interactive`]).
+     #[cfg(any(test, feature = "test-support"))]
+     pub(crate) kept_interactive: Vec<KeptInteractive>,
+@@ -2091,6 +2093,27 @@ pub struct PaintedText {
+     pub turns: u8,
+ }
+ 
++impl Window {
++    /// Starts keeping the boxes and lines of text painted from here on, where they are laid out,
++    /// whether or not a mask or an opacity lets them show: each box with a fill, a border or a
++    /// shadow, and each row of each line. For what draws an outline of a part before it shows: it
++    /// starts this before the part is painted and ends it after ([`Self::end_trace`]).
++    pub fn start_trace(&mut self) {
++        self.traced = Some(Vec::new());
++    }
++
++    /// What has been painted since [`Self::start_trace`], in the order it was.
++    pub fn end_trace(&mut self) -> Vec<Traced> {
++        self.traced.take().unwrap_or_default()
++    }
++
++    pub(crate) fn trace(&mut self, bounds: Bounds<Pixels>, radius: Pixels, text: bool) {
++        if let Some(traced) = self.traced.as_mut() {
++            traced.push(Traced { bounds, radius, text });
++        }
++    }
++}
++
+ #[cfg(any(test, feature = "test-support"))]
+ impl Window {
+     /// Starts keeping each line of text this window paints, or stops, for a test that reads
+@@ -3196,6 +3219,7 @@ impl Window {
+             reported_first_baseline: None,
+             #[cfg(any(test, feature = "test-support"))]
+             painted_text: None,
++            traced: None,
+             #[cfg(any(test, feature = "test-support"))]
+             kept_interactive: Vec::new(),
+             #[cfg(any(test, feature = "test-support"))]
+@@ -4322,6 +4346,12 @@ impl Window {
+         &self.rendered_frame.scene
+     }
+ 
++    /// Returns how many paths the most recently rendered frame's scene has.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn painted_paths(&self) -> usize {
++        self.rendered_frame.scene.paths.len()
++    }
++
+     /// Returns the quads in the most recently rendered frame's scene, so tests can assert on
+     /// painted output without rasterizing the frame. Quad bounds are in scaled pixels and are
+     /// not clipped; each quad carries the content mask it will be clipped to when drawn. Quads
+@@ -7026,6 +7056,9 @@ impl Window {
+         opaque: bool,
+     ) {
+         self.invalidator.debug_assert_paint();
++        if shadows.iter().any(|shadow| shadow.color.a > 0.) {
++            self.trace(bounds, corner_radii.top_left, false);
++        }
+ 
+         let scale_factor = self.painted_scale_factor();
+         let content_mask = self.snapped_content_mask();
+@@ -7205,6 +7238,13 @@ impl Window {
+     pub fn paint_quad(&mut self, quad: PaintQuad) {
+         self.invalidator.debug_assert_paint();
+ 
++        let edges = quad.border_widths;
++        if !quad.background.is_transparent()
++            || [edges.top, edges.right, edges.bottom, edges.left].iter().any(|width| *width > px(0.))
++        {
++            self.trace(quad.bounds, quad.corner_radii.top_left, false);
++        }
++
+         let opacity = self.painted_opacity;
+         let snapped_bounds = self.painted_bounds(quad.bounds);
+         let snapped_border_widths = quad
+@@ -11018,6 +11058,17 @@ pub struct PaintQuad {
+     pub border_style: BorderStyle,
+ }
+ 
++/// One thing painted while tracing ([`Window::start_trace`]).
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Traced {
++    /// Where it was laid out in the window.
++    pub bounds: Bounds<Pixels>,
++    /// A box's corner radius, its first corner's.
++    pub radius: Pixels,
++    /// Whether it is a row of a line of text rather than a box.
++    pub text: bool,
++}
++
+ impl PaintQuad {
+     /// Sets the corner radii of the quad.
+     pub fn corner_radii(self, corner_radii: impl Into<Corners<Pixels>>) -> Self {
