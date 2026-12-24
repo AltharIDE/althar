@@ -479,30 +479,14 @@ fn agent_row(
         if instead.is_none() {
             button = button
                 .attr("data-tone", usage_tone(agent.left).name())
-                .child(
-                    el(&STYLES, "agentLeft")
-                        .tag("span")
-                        // GPUI reports no baseline for nowrap text (shared gap), so the figure sits where the baseline puts it: the name's middle plus 0.56px (the chevron, centred, is the name's first item and has no baseline).
-                        .style("align-self", "center")
-                        .style("margin-top", "0.84px")
-                        .style("margin-bottom", "-0.28px")
-                        .text(figure.clone()),
-                )
+                .child(el(&STYLES, "agentLeft").tag("span").text(figure.clone()))
                 .child(bar(agent.left, agent.elapsed, Some("agentBar"), &t));
             // Opened, the accounts and windows say what the figure is of.
             if !open {
                 button = button.child(el(&STYLES, "agentOf").tag("span").text(of_words(agent, &t)));
             }
         } else if !sign_in {
-            button = button.child(
-                el(&STYLES, "agentLeft")
-                    .tag("span")
-                    // GPUI reports no baseline for nowrap text (shared gap), so the figure sits where the baseline puts it: the name's middle plus 0.56px (the chevron, centred, is the name's first item and has no baseline).
-                    .style("align-self", "center")
-                    .style("margin-top", "0.84px")
-                    .style("margin-bottom", "-0.28px")
-                    .text(figure.clone()),
-            );
+            button = button.child(el(&STYLES, "agentLeft").tag("span").text(figure.clone()));
         }
 
         let mut row = if sign_in {
