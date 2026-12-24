@@ -732,6 +732,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     what an update hands out is put back as the panic passes, and it ends the window's update, the effect, the listener, the
     task or the platform's call it was in. A window that was being drawn is given up, and closes once the app was told. A
     panic while another unwinds, a stack overflow and an abort end the process still.
+169. **What hangs under a line is drawn as the line goes off the top** (`gpui`). Whether a glyph is in sight was asked of
+    its font's box laid from the top of the line, not round the glyph's baseline, so the feet of a line's letters went a
+    few pixels before they left the window.
 
 ### What the patches don't do yet
 

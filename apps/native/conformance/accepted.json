@@ -206,7 +206,12 @@
     "case": "thread-canvas--a-page/*@*",
     "component": "CanvasPanel",
     "threshold": 1,
-    "area": { "x": 301, "y": 48, "width": 599, "height": 852 },
+    "area": {
+      "x": 301,
+      "y": 48,
+      "width": 599,
+      "height": 852
+    },
     "reason": "The page in the panel is Chromium's own on both sides (an `<iframe>` in the story, the web engine's view in the app): the gallery has no web engine and leaves its place empty. All round it is compared. The real page is proved by apps/desktop/e2e/canvases.spec.ts",
     "by": "native-window-rooms"
   },
@@ -214,7 +219,12 @@
     "case": "thread-taskface--with-a-canvas/*@*",
     "component": "TaskFace",
     "threshold": 1,
-    "area": { "x": 241, "y": 48, "width": 659, "height": 852 },
+    "area": {
+      "x": 241,
+      "y": 48,
+      "width": 659,
+      "height": 852
+    },
     "reason": "The page in the panel is Chromium's own on both sides (an `<iframe>` in the story, the web engine's view in the app): the gallery has no web engine and leaves its place empty. All round it is compared. The real page is proved by apps/desktop/e2e/canvases.spec.ts",
     "by": "native-window-rooms"
   },
@@ -222,7 +232,12 @@
     "case": "thread-taskface--with-the-browser/*@*",
     "component": "TaskFace",
     "threshold": 1,
-    "area": { "x": 241, "y": 82, "width": 659, "height": 818 },
+    "area": {
+      "x": 241,
+      "y": 82,
+      "width": 659,
+      "height": 818
+    },
     "reason": "The page in the panel is Chromium's own on both sides (an `<iframe>` in the story, the web engine's view in the app): the gallery has no web engine and leaves its place empty. All round it is compared. The real page is proved by apps/desktop/e2e/browser.spec.ts",
     "by": "native-window-rooms"
   },
@@ -244,7 +259,12 @@
     "case": "screens-workspacewelcome--opened/*@*",
     "component": "WorkspaceWelcome",
     "threshold": 1,
-    "area": { "x": 0, "y": 580, "width": 900, "height": 320 },
+    "area": {
+      "x": 0,
+      "y": 580,
+      "width": 900,
+      "height": 320
+    },
     "reason": "The web's own captures of it differ from run to run (three in a row on a quiet machine gave three pictures, and one of them its play stopped before its second press): the light at the foot sways by script and is read wherever it has got to. All above it is compared, and the light at rest by arrival",
     "by": "native-window-rooms"
   },
@@ -284,5 +304,100 @@
     "threshold": 0.0065,
     "reason": "Every pixel that differs is of a letter under 4 px tall, in an SVG picture of an app drawn as a thumbnail: resvg smooths such letters otherwise than Skia; its boxes and colours agree",
     "by": "native-p3-window-home"
+  },
+  {
+    "case": "composer-mergingpill--many-in-a-short-window/*@*",
+    "component": "MergingPill",
+    "rules": ["motion"],
+    "saying": ["at 0 ms, *part \"tick*"],
+    "reason": "The thread's navigator comes in once the page has measured its thread, which the web's captures have at 0 ms in some runs and only a frame on in others; everything from 16 ms on is compared",
+    "by": "native-window-home"
+  },
+  {
+    "case": "composer-mergingpill--many-with-a-tall-composer/*@*",
+    "component": "MergingPill",
+    "rules": ["motion"],
+    "saying": ["at 0 ms, *part \"tick*"],
+    "reason": "The thread's navigator comes in once the page has measured its thread, which the web's captures have at 0 ms in some runs and only a frame on in others; everything from 16 ms on is compared",
+    "by": "native-window-home"
+  },
+  {
+    "case": "composer-mergingpill--all-in-a-conversation/*@*",
+    "component": "MergingPill",
+    "rules": ["motion"],
+    "saying": ["at 0 ms, *part \"tick*"],
+    "reason": "The thread's navigator comes in once the page has measured its thread, which the web's captures have at 0 ms in some runs and only a frame on in others; everything from 16 ms on is compared",
+    "by": "native-window-home"
+  },
+  {
+    "case": "composer-composer--adding-files/*@*",
+    "component": "Composer",
+    "rules": ["motion"],
+    "saying": ["*part \"file#3\": height *"],
+    "reason": "A file taken off as it comes in fades 0.1 px taller: Chromium scales its copy across by its width in whole px and down by its height, and native scales both alike",
+    "by": "native-window-home"
+  },
+  {
+    "case": "composer-composer--long-dictation/*@*",
+    "component": "Composer",
+    "threshold": 1,
+    "area": {
+      "x": 540,
+      "y": 290,
+      "width": 56,
+      "height": 28
+    },
+    "reason": "The dictation's bars and nothing else: their script draws them for as long as it hears, and a still is read ten seconds in, wherever they have got to",
+    "by": "native-window-home"
+  },
+  {
+    "case": "composer-composer--long-dictation/*@*",
+    "component": "Composer",
+    "rules": ["motion"],
+    "saying": ["*part \"wave i*"],
+    "reason": "The dictation's bars and nothing else: the web's clock has them there up to 60 ms sooner while its play looks at the page every 50 ms",
+    "by": "native-window-home"
+  },
+  {
+    "case": "screens-windows--task-with-a-canvas/*@*",
+    "component": "Windows",
+    "threshold": 1,
+    "area": {
+      "x": 241,
+      "y": 94,
+      "width": 659,
+      "height": 806
+    },
+    "reason": "The page in the panel is Chromium's own on both sides (an `<iframe>` in the story, the web engine's view in the app): the gallery has no web engine and leaves its place empty. All round it is compared. The real page is proved by apps/desktop/e2e/canvases.spec.ts",
+    "by": "native-window-home"
+  },
+  {
+    "case": "screens-windows--task-with-the-browser/*@*",
+    "component": "Windows",
+    "threshold": 1,
+    "area": {
+      "x": 241,
+      "y": 128,
+      "width": 659,
+      "height": 772
+    },
+    "reason": "The page in the panel is Chromium's own on both sides (an `<iframe>` in the story, the web engine's view in the app): the gallery has no web engine and leaves its place empty. All round it is compared. The real page is proved by apps/desktop/e2e/browser.spec.ts",
+    "by": "native-window-home"
+  },
+  {
+    "case": "thread-taskface--latest-clears-the-edge/*@*",
+    "component": "TaskFace",
+    "rules": ["boxes"],
+    "saying": ["region \"Task 432\"*"],
+    "reason": "The thread's own region: on the web its column, as tall as all it holds, drawn or not; natively the list that draws a thread in part, as big as the view it scrolls in. Every block in it, the pill and the composer are where the web's are",
+    "by": "native-window-home"
+  },
+  {
+    "case": "screens-projecthome--busy/*@*",
+    "component": "ProjectHome",
+    "rules": ["motion"],
+    "saying": ["motion.json is missing on native*"],
+    "reason": "The plan's countdown, a second at a time: its card is seen a frame sooner on the web's page, so its first second ends just within the samples there and a frame after them natively, as in the card's own story (coordinator-tasklaunch--a-review) on both sides. The bar and the words are the web's at rest",
+    "by": "native-window-home"
   }
 ]
