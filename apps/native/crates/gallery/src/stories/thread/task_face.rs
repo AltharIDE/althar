@@ -14,18 +14,18 @@ use althar_kit_reads::shell::{ImageRef, ThreadShell, ThreadShellProvider};
 #[cfg(feature = "composer")]
 use althar_kit_thread::{
     doc_panel::{DocPanel, DocPanelProps},
-    part::Held,
     thread::Thread,
-    turn::{Turn, prose},
     you::You,
 };
 use althar_kit_thread::{
-    part::IntoEl as _,
-    task_face::TaskFace,
+    part::{Held, IntoEl as _},
+    task_face::{TaskFace, clear},
     thread_navigator::{
         ThreadNavigator,
         navigation::{self, ThreadStop},
     },
+    turn::{Turn, prose},
+    virtual_blocks::{Block, Blocks, Ending, VirtualBlocks},
 };
 #[cfg(feature = "composer")]
 use gpui_kit::AnyElement;
@@ -35,11 +35,17 @@ use gpui_kit::{
 
 use super::flow::{held, says};
 use crate::{
-    data::Value,
+    data::{ElementKind, Value},
     tree::{Node, Props, Registry},
 };
 
 pub fn register(registry: &mut Registry) {
+    // Drawn by the face that holds it, which it is the scroller of (`batches_of`).
+    registry.component(
+        "src/thread/Thread/VirtualBlocks.tsx",
+        "VirtualBlocks",
+        |_, _, _| div().into_any_element(),
+    );
     registry.component(
         "src/thread/TaskFace/TaskFace.tsx",
         "TaskFace",
@@ -235,9 +241,15 @@ fn face(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
 }
 
 pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
-    let mut face = TaskFace::new(props.id())
-        .under(props.bool("under"))
-        .held(held(props.nodes("children"), window, cx));
+    let mut face = TaskFace::new(props.id()).under(props.bool("under"));
+    let batches = batches_of(&props.nodes("children"));
+    face = match &batches {
+        Some((label, count)) => {
+            let (blocks, drawn) = batches_drawn(&props.id(), label, *count, window, cx);
+            face.blocks(&blocks, drawn)
+        }
+        None => face.held(held(props.nodes("children"), window, cx)),
+    };
     if let Some(composer) = props.node("composer") {
         face = face.composer(composer);
     }
@@ -255,9 +267,90 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
         let args = Props::new(&props.scope().drawing().args, props.scope().clone());
         face = face.selecting(super::selected_words::selecting(&args, window, cx));
     }
+    // A thread drawn in part gives its navigator itself.
+    if batches.is_some() {
+        return face.into_el(window, cx);
+    }
     let mut prompts = Vec::new();
     prompts_of(&props.nodes("children"), &mut prompts);
-    navigated(&props.id(), face, prompts, window, cx)
+    let face = navigated(&props.id(), face, prompts, window, cx);
+    // The page it sits on, where a column raised off the page says it.
+    match props.var("--face-surface") {
+        Some(surface) => face.style("--face-surface", surface.to_string()),
+        None => face,
+    }
+}
+
+/// The thread drawn in part a face holds (`<Thread><VirtualBlocks count render/></Thread>`): its name, and how many
+/// blocks it has.
+fn batches_of(nodes: &[Node]) -> Option<(SharedString, usize)> {
+    let [thread] = nodes else {
+        return None;
+    };
+    let props = (thread.is("src/thread/Thread/Thread.tsx", "Thread"))
+        .then(|| thread.props())
+        .flatten()?;
+    let children = props.nodes("children");
+    let [blocks] = &children[..] else {
+        return None;
+    };
+    let count = (blocks.is("src/thread/Thread/VirtualBlocks.tsx", "VirtualBlocks"))
+        .then(|| blocks.props())
+        .flatten()?
+        .f32("count")?;
+    Some((props.text("label"), count as usize))
+}
+
+/// What the one story of a thread drawn in part draws of it (`LatestClearsTheEdge`'s `render`, a function the export
+/// can't carry): a turn for each batch, and the last message.
+fn batches_drawn(
+    id: &ElementId,
+    label: &SharedString,
+    count: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Blocks, VirtualBlocks) {
+    let blocks = window
+        .use_keyed_state((id.clone(), "blocks"), cx, |_, _| {
+            let blocks = Blocks::new();
+            // The room at its end is the last of what it holds.
+            blocks.set(
+                (0..=count)
+                    .map(|at| Block {
+                        key: format!("block-{at}").into(),
+                        ..Block::default()
+                    })
+                    .collect(),
+            );
+            blocks
+        })
+        .read(cx)
+        .clone();
+    let drawn = VirtualBlocks::new(&blocks, move |at, window, cx| {
+        if at == count {
+            return vec![Held::El(clear())];
+        }
+        let said = match at + 1 == count {
+            true => "This is the last message.".to_owned(),
+            false => format!(
+                "Checked batch {} of the refunds: nothing to change.",
+                at + 1
+            ),
+        };
+        let model = crate::stories::reads::code::fixture_of("world/models", "OPUS");
+        let turn = Turn::model(("batch", at), model)
+            .at("12:01")
+            .copy("Said.")
+            .held([Held::El(prose(false).text(said))]);
+        vec![Held::part(turn, window, cx)]
+    })
+    .ending(|_| Ending {
+        actions: true,
+        ..Ending::default()
+    })
+    .roomed(true)
+    .label(label.clone());
+    (blocks, drawn)
 }
 
 /// The face with the navigator the web's draws over its scroller: its stops are the person's messages in the thread,
@@ -326,6 +419,12 @@ fn prompts_of(nodes: &[Node], prompts: &mut Vec<String>) {
             && let Some(props) = node.props()
         {
             prompts_of(&props.nodes("children"), prompts);
+        } else if let Some(element) = node.element()
+            && let ElementKind::Local(Some(renders)) = &element.kind
+        {
+            // A story's own component, for what it renders.
+            let inside = Node::flatten(renders, &node.scope().child(&*element.name));
+            prompts_of(&inside, prompts);
         }
     }
 }

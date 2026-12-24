@@ -452,10 +452,12 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
     }
     case 'arrival': {
       const content = contentOf('arrival', row.content) ?? {}
-      const { verdict } = content
+      const { verdict, bot } = content
       const product = PRODUCTS.find((candidate) => candidate === content.source)
       const kinds = ['comment', 'review', 'checks', 'merged', 'closed', 'ready'] as const
       const what = kinds.find((candidate) => candidate === content.kind)
+      const named = (names: ReadonlyArray<unknown> | undefined) => (names ?? []).filter((name): name is string => typeof name === 'string')
+      const optional = named(content.optional)
       if (product === undefined || what === undefined) return undefined
       return {
         ...base,
@@ -471,10 +473,13 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
           line: content.line ?? null,
           passed: content.passed ?? null,
           failed: content.failed ?? null,
-          failing: (content.failing ?? []).filter((name): name is string => typeof name === 'string'),
+          failing: named(content.failing),
+          ...(optional.length === 0 ? {} : { optional }),
           logs: logsShown(content.logs),
           url: content.url || null,
           outsider: content.outsider === true,
+          // Only one known by its login can be trusted.
+          ...(bot?.login ? { bot: { login: bot.login, name: bot.name || bot.login, trusted: bot.trusted === true } } : {}),
         },
       }
     }

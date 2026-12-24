@@ -129,6 +129,8 @@ struct Recorder {
     interactions: Vec<Value>,
     /// Whether the clock went on past the last sample, to end what still eased.
     ran_on: bool,
+    /// Whether the clock stopped for good at a time (held.json).
+    held: bool,
     /// Whether the last frame drawn asked for another.
     asked: usize,
     /// Whether what the window shows changed as time last passed.
@@ -166,6 +168,7 @@ struct Recorder {
 /// window stays open while any of it changes between two samples.
 fn said(published: &Published) -> u64 {
     let mut hasher = DefaultHasher::new();
+    crate::frame::forces().hash(&mut hasher);
     for one in &published.dom {
         (&one.tag, &one.classes, &one.attrs, &one.text).hash(&mut hasher);
     }
@@ -222,9 +225,15 @@ impl Recorder {
                 self.names.insert(key.clone(), part.name);
             }
         }
+        // One of a list that has come to its place since: the web's list puts back what it set of its style as it ends.
+        let away = |row: &Row| row.moves.is_some_and(|moves| moves.slides);
+        let landed = self.samples.last().is_some_and(|(_, last)| {
+            read.iter()
+                .any(|(key, row)| last.get(key).is_some_and(away) && !away(row))
+        });
         self.samples.push((at, read));
         let page = said(published);
-        self.altered = self.page.replace(page) != Some(page);
+        self.altered = self.page.replace(page) != Some(page) || landed;
         Ok(())
     }
 
@@ -241,10 +250,10 @@ impl Recorder {
                 return;
             };
             let was = last.iter().find(|(node, row)| {
-                matches!(node, Key::Node(_))
-                    && !here.contains(node)
+                // Its own node's, or one that went as another of its name came: only a node's row has an alias.
+                !here.contains(node)
                     && row.alias == Some(part.name)
-                    && !boxes_differ(row.laid, part.laid)
+                    && stands_there(row.laid, part.laid)
             });
             let Some(was) = was.map(|(node, _)| node.clone()) else {
                 continue;
@@ -452,6 +461,19 @@ impl Recorder {
             left -= until;
             self.sample(tree)?;
         }
+    }
+
+    /// [`Self::advance`] to a frame, which the web's clock draws before a timer due at the same time rings.
+    fn advance_to_frame(&mut self, by: Duration, tree: &mut Tree) -> Result<()> {
+        // A sample due by then sees to it itself.
+        if self.until_sample() <= by {
+            return self.advance(by, tree);
+        }
+        let short = Duration::from_nanos(1).min(by);
+        self.advance(by - short, tree)?;
+        self.now += short;
+        self.behind += short;
+        Ok(())
     }
 
     /// The window's clock moved on. What a timer changes on the way shows from the first frame drawn after.
@@ -719,6 +741,7 @@ pub fn capture(
     althar_kit::control::unfelt_pointer(true);
     let _sampling = Sampling;
     let (window, story_root) = open_in_tree(cx, drawing.clone(), story, shown, viewport, scale)?;
+    let held = crate::capture::held(&story.id);
     let mut recorder = Recorder {
         now: Duration::ZERO,
         began: cx.executor().now(),
@@ -730,6 +753,7 @@ pub fn capture(
         asked: 0,
         changed: false,
         ran_on: false,
+        held: held.is_some(),
         parents: HashMap::new(),
         names: HashMap::new(),
         steps: HashMap::new(),
@@ -748,7 +772,6 @@ pub fn capture(
     tree.apply(&Op::Frame)?;
     althar_kit::foundations::loops::unseen(false);
     let played = plays::has_play(story)?;
-    let held = crate::capture::held(&story.id);
     {
         // The tree stays the play's, with what it last published: a new one has published nothing, and a story
         // that settles during its play, with all the samples taken, would then have no nodes to write.
@@ -792,7 +815,7 @@ pub fn capture(
         } else {
             // A sample due as the frame is, takes that frame: it isn't drawn twice.
             let sampled = recorder.samples.len();
-            recorder.advance(frame, &mut tree)?;
+            recorder.advance_to_frame(frame, &mut tree)?;
             if recorder.samples.len() == sampled {
                 tree.apply(&Op::Frame)?;
                 recorder.watch(tree.published());
@@ -961,7 +984,44 @@ fn file(
             }
             // In something still scaled as it went (a card that shrinks away), it is read there, its own move alone undone.
             // What left its list is scaled by the list, itself.
-            if let (Some(moves), Some(last)) = (rest.moves, drawn.last())
+            // One that only loops, as a dot that pulses, has the scale of its loop as its own.
+            let pulses = (rest.looped)
+                .filter(|looped| !looped.pseudo)
+                .and_then(|looped| looped.scale);
+            let moves = match (rest.moves, pulses) {
+                (moves, Some(scale)) if moves.is_none_or(|moves| moves.scale == 1.) => {
+                    Some(Moves {
+                        scale,
+                        ..moves.unwrap_or_default()
+                    })
+                }
+                (moves, _) => moves,
+            };
+            // One whose own scale isn't said: what it is in is, by how that was scaled as it was last drawn.
+            let shrunk = (recorder.samples.iter().rev())
+                .find(|(_, read)| read.contains_key(key))
+                .and_then(|(_, read)| {
+                    std::iter::successors(recorder.parents.get(key), |one| {
+                        recorder.parents.get(*one)
+                    })
+                    .take(64)
+                    .filter_map(|above| read.get(above))
+                    .filter(|above| above.laid.size.width > px(0.))
+                    .map(|above| above.bounds.size.width / above.laid.size.width)
+                    .find(|scale| (*scale - 1.).abs() > 0.0005 && *scale > 0.)
+                });
+            let own = moves.filter(|moves| moves.shift != [0.; 4] || moves.scale != 1.);
+            let moves = match (own, shrunk, drawn.last()) {
+                (None, Some(shrunk), Some(last)) if rest.looped.is_some_and(|one| !one.pseudo) => {
+                    let whole = f32::from(last.laid.size.width) * shrunk;
+                    Some(Moves {
+                        scale: f32::from(last.bounds.size.width) / whole.max(f32::EPSILON),
+                        ..Moves::default()
+                    })
+                }
+                _ => moves,
+            };
+            if let (Some(moves), Some(last)) = (moves, drawn.last())
                 && !recorder.leaving.contains(key)
             {
                 let side = f32::from(last.laid.size.width) * moves.scale;
@@ -1064,6 +1124,11 @@ fn file(
                             Some(own) if !stays && looped.pseudo => {
                                 own * looped.starts.unwrap_or(1.)
                             }
+                            // Where the clock stopped for good, against the size its round had got to there.
+                            Some(own) if recorder.held && !looped.pseudo => {
+                                let stopped = rest.looped.and_then(|looped| looped.scale);
+                                own / stopped.filter(|scale| *scale > 0.).unwrap_or(1.)
+                            }
                             Some(own) => own,
                             None if looped.pseudo || turning.contains(key) => 1.,
                             None => scale,
@@ -1094,11 +1159,18 @@ fn file(
                                 true => (row.laid.size, rest.laid.size),
                                 false => (row.laid.size, Size::default()),
                             };
+                            // Where the clock stopped for good, it rests wherever its round had got to.
+                            let stopped = (recorder.held)
+                                .then(|| rest.looped.and_then(|looped| looped.shift))
+                                .flatten()
+                                .unwrap_or_default();
                             (
                                 across * f32::from(now.width)
-                                    + looped.from.0 * f32::from(now.width - then.width),
+                                    + looped.from.0 * f32::from(now.width - then.width)
+                                    - stopped.0 * f32::from(rest.laid.size.width),
                                 down * f32::from(now.height)
-                                    + looped.from.1 * f32::from(now.height - then.height),
+                                    + looped.from.1 * f32::from(now.height - then.height)
+                                    - stopped.1 * f32::from(rest.laid.size.height),
                             )
                         }
                         // One a component draws: where it is in what holds it, against where it rests there, whatever
@@ -1216,6 +1288,11 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             Some((row, parent))
         })
         .collect();
+    // Drawn in one sample alone, and gone since: nothing says it moved.
+    let stays = (recorder.samples.last()).is_some_and(|(_, read)| read.contains_key(key));
+    if pairs.len() == 1 && !stays {
+        return false;
+    }
     // One still easing its size when the samples ended (a countdown's bar) rests at another than it was sampled at.
     if let (Some((row, _)), Some(rest)) = (pairs.last(), recorder.rest.get(key))
         && recorder.ran_on
@@ -1530,6 +1607,16 @@ fn carried(recorder: &Recorder, key: &Key) -> bool {
     moved
 }
 
+/// Whether what was laid out at `one` is what stands at `two`, less than a pixel off: a copy is put where it was drawn, its
+/// slide rounded.
+fn stands_there(one: Bounds<Pixels>, two: Bounds<Pixels>) -> bool {
+    let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+    near(one.origin.x, two.origin.x)
+        && near(one.origin.y, two.origin.y)
+        && near(one.size.width, two.size.width)
+        && near(one.size.height, two.size.height)
+}
+
 /// Whether two boxes differ by more than their rounding.
 fn boxes_differ(one: Bounds<Pixels>, two: Bounds<Pixels>) -> bool {
     let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() < 0.005;
@@ -1637,6 +1724,7 @@ mod tests {
             seen: vec![key.clone()],
             behind: Default::default(),
             ran_on: false,
+            held: false,
             interactions: Vec::new(),
             asked: 0,
             changed: false,
@@ -1723,6 +1811,7 @@ mod tests {
             seen: vec![fold.clone(), under.clone(), slid.clone()],
             behind: Default::default(),
             ran_on: false,
+            held: false,
             interactions: Vec::new(),
             asked: 0,
             changed: false,

@@ -1265,7 +1265,12 @@ fn data_of(formats: Vec<(u16, HGLOBAL)>) -> Result<IDataObject> {
                 cfFormat: format,
                 ptd: std::ptr::null_mut(),
                 dwAspect: DVASPECT_CONTENT.0,
-                lindex: -1,
+                // The first of the files named beside it.
+                lindex: if u32::from(format) == *crate::clipboard::CONTENTS_FORMAT {
+                    0
+                } else {
+                    -1
+                },
                 tymed: TYMED_HGLOBAL.0 as _,
             };
             let mut medium = STGMEDIUM {
@@ -2001,10 +2006,10 @@ mod tests {
         };
         let link = "https://example.com/refunds";
         let html = format!("<a href=\"{link}\">Refunds</a>");
-        let (Some(FileDropEvent::TextEntered { text, .. }), 3) =
+        let (Some(FileDropEvent::TextEntered { text, .. }), 5) =
             taken(ClipboardItem::new_string_with_html(link.into(), html))
         else {
-            panic!("no link in three formats");
+            panic!("no link in five formats");
         };
         assert_eq!(text.0.as_ref(), link);
 

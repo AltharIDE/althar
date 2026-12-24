@@ -59,6 +59,8 @@ pub enum Op {
     Tick(Duration),
     /// What is ready to run has run.
     Park,
+    /// The transitions waited for have ended, as a `transitionend` fired says.
+    TransitionEnd,
     /// A part the next press is aimed at, and where the tree's window drew it: the pixels' window must agree.
     Aim {
         /// Its path of element ids, by which the other app's window finds it.
@@ -183,6 +185,7 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
         Op::FocusNext => window.focus_next(cx),
         Op::FocusPrev => window.focus_prev(cx),
         Op::Blur => window.blur(cx),
+        Op::TransitionEnd => althar_kit::motion::end_all(window, cx),
         Op::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text.clone())),
         Op::ClipboardFiles(paths) => cx.write_to_clipboard(ClipboardItem {
             entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(

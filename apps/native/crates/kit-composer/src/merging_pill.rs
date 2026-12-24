@@ -370,6 +370,9 @@ struct Cut {
     /// known to what is sized by it (`40cqi`), so the second is the one read.
     laid: u8,
     cut: Vec<bool>,
+    /// Some had no room, so "…" takes some of its own: they are laid out whole again beside it, and cut by that, as the
+    /// web's cuts them again with it there.
+    beside_more: bool,
 }
 
 type OnOpenChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -847,12 +850,13 @@ impl MergingPill {
                     measured: false,
                     laid: 0,
                     cut: vec![false; rows.len()],
+                    beside_more: false,
                 }
             });
         }
         let now = cut.read(cx).clone();
         let tops: Rc<RefCell<Vec<Option<f32>>>> = Rc::new(RefCell::new(vec![None; rows.len()]));
-        let cutting = now.cut.iter().any(|cut| *cut);
+        let cutting = now.beside_more || now.cut.iter().any(|cut| *cut);
 
         let tokens = el(&STYLES, "tokens")
             .tag("span")
@@ -947,6 +951,10 @@ impl MergingPill {
                             .map(|top| top.is_some_and(|top| top > first + 0.5))
                             .collect();
                         cut.update(cx, |cut, _| {
+                            if !cut.beside_more && wrapped.contains(&true) {
+                                (cut.beside_more, cut.laid) = (true, 1);
+                                return;
+                            }
                             cut.measured = true;
                             cut.cut = wrapped;
                         });

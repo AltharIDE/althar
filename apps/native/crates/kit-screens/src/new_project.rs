@@ -3,8 +3,8 @@
 //! on the right the consumer's own setup of where its code comes from ([`NewProject::side`]), with what reading its
 //! folders found and what this computer has named like it under it, and Create in the foot.
 //!
-//! - The web's page draws its folders itself where it is given no `side` (its zone, the folders' rows, those on a host);
-//!   the app always gives one, so that way is not here.
+//! - Given no `side`, it draws its folders itself ([`NewProject::folders`]): where they will be, the folders' rows, and
+//!   the repositories on a host. The app always gives a `side`.
 //! - What was typed and pressed is told by the consumer's handlers; what is missing as Create is pressed is the page's own.
 
 use std::{path::PathBuf, rc::Rc};
@@ -16,12 +16,14 @@ use althar_kit::{
     css::{El, Module, State, el},
     dom::{Scroller, drag_over::takes_files},
     foundations::{
-        BrandMark, CodeHost, Icon, IconName, ProjectInk, ProjectMark, device::device, keys, mod_key,
+        BrandMark, CodeHost, Icon, IconName, ProjectInk, ProjectMark, command_down, device::device,
+        keys, mod_key,
     },
     observe::{Observe as _, say_focus},
     primitives::{
-        Button, ButtonSize, ButtonVariant, Heading, HeadingLevel, InkSwatches, LinkButton, Problem,
-        ProblemSize, Provide, VisuallyHidden, overlaid,
+        Button, ButtonSize, ButtonVariant, Heading, HeadingLevel, IconButton, IconButtonSize,
+        InkSwatches, LineInput, LinkButton, Problem, ProblemSize, Provide, Spinner, SpinnerSize,
+        VisuallyHidden, overlaid,
     },
     theme::colour,
 };
@@ -34,11 +36,12 @@ use gpui_kit::{
     AnyElement, App, ElementId, Entity, ExternalPaths, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
     px,
 };
+use icu_normalizer::DecomposingNormalizerBorrowed;
 
 static STYLES: Module = Module::new("screens/NewProject/NewProject.module.css");
 
@@ -46,7 +49,7 @@ static STYLES: Module = Module::new("screens/NewProject/NewProject.module.css");
 pub fn new_project_text() -> NewProjectText {
     words().kit.screens.new_project(&KitScreensNewProjectOn {
         this: device().this,
-        create_kbd: &mod_key(keys().r#return),
+        create_kbd: &mod_key(keys().enter),
     })
 }
 
@@ -75,6 +78,69 @@ pub struct NewProjectFound {
     pub like: Option<SharedString>,
     pub first: Vec<NewProjectSuggestion>,
     pub more: Vec<NewProjectSuggestion>,
+}
+
+/// A folder added, as it was read: its repository, where it is, and where its remote is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NewProjectFolder {
+    /// Still being read: its name, where it is known already, and what it is being cloned from.
+    Reading {
+        id: SharedString,
+        name: Option<SharedString>,
+        cloning: Option<NewProjectCloning>,
+    },
+    /// A new repository, made as the project is: where it will be, with no host and no remote yet.
+    Fresh {
+        id: SharedString,
+        name: SharedString,
+        place: SharedString,
+    },
+    Read {
+        id: SharedString,
+        name: SharedString,
+        /// Where it is, as the person knows the place: ~/code/northwind/app.
+        place: SharedString,
+        /// Where its code is hosted; none without a remote, or one on no host Althar knows.
+        host: Option<CodeHost>,
+        remote: Option<SharedString>,
+    },
+}
+
+/// Being cloned: from which host and repository, and into where.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewProjectCloning {
+    pub host: CodeHost,
+    pub place: SharedString,
+}
+
+/// A repository on a host Althar is connected to, not on this computer: cloned in one press.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewProjectHostedRepo {
+    pub id: SharedString,
+    pub host: CodeHost,
+    pub remote: SharedString,
+    pub facts: Option<SharedString>,
+}
+
+/// The repositories on connected hosts named like the project.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewProjectHosted {
+    pub like: SharedString,
+    pub repos: Vec<NewProjectHostedRepo>,
+}
+
+/// The page's own folders, where it is given no `side`: what it is made of, and the ways to add one.
+#[derive(Default)]
+pub struct NewProjectFolders {
+    pub folders: Vec<NewProjectFolder>,
+    pub hosted: Option<NewProjectHosted>,
+    /// Beside Choose a folder: the consumer's own picker of the repositories on a host.
+    pub clone: Option<AnyElement>,
+    pub on_remove: Option<OnWords>,
+    pub on_choose: Option<Then>,
+    /// Asks where a new repository named after the project goes. Without it, or with one in the folders, there is no way to.
+    pub on_start_fresh: Option<Then>,
+    pub on_clone: Option<OnWords>,
 }
 
 /// Something reading the folders found beyond each one.
@@ -128,8 +194,8 @@ pub struct NewProjectProps {
     pub needs_folder: Option<SharedString>,
 }
 
-type Then = Rc<dyn Fn(&mut Window, &mut App)>;
-type OnWords = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+pub type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type OnWords = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 type OnInk = Rc<dyn Fn(ProjectInk, &mut Window, &mut App)>;
 type OnDrop = Rc<dyn Fn(&[PathBuf], &mut Window, &mut App)>;
 
@@ -138,7 +204,8 @@ type OnDrop = Rc<dyn Fn(&[PathBuf], &mut Window, &mut App)>;
 pub struct NewProject {
     id: ElementId,
     props: NewProjectProps,
-    side: El,
+    side: Option<El>,
+    own: NewProjectFolders,
     foot_note: Option<SharedString>,
     error: Option<El>,
     on_name_change: Option<OnWords>,
@@ -152,12 +219,17 @@ pub struct NewProject {
 
 impl NewProject {
     /// `side` is the consumer's own way of choosing where the project's code comes from and how it is set up, given the
-    /// side's room.
-    pub fn new(id: impl Into<ElementId>, props: NewProjectProps, side: El) -> NewProject {
+    /// side's room; without one, the page draws its folders ([`NewProject::folders`]).
+    pub fn new(
+        id: impl Into<ElementId>,
+        props: NewProjectProps,
+        side: impl Into<Option<El>>,
+    ) -> NewProject {
         NewProject {
             id: id.into(),
             props,
-            side,
+            side: side.into(),
+            own: NewProjectFolders::default(),
             foot_note: None,
             error: None,
             on_name_change: None,
@@ -168,6 +240,13 @@ impl NewProject {
             on_create: None,
             on_cancel: None,
         }
+    }
+
+    /// The page's own folders, drawn where there is no `side`: what it is made of and whether one is still being read
+    /// come from these, not from the props.
+    pub fn folders(mut self, own: NewProjectFolders) -> NewProject {
+        self.own = own;
+        self
     }
 
     /// In the foot, before Create: what Create will do.
@@ -245,6 +324,21 @@ enum Missing {
     Folder,
 }
 
+/// A list whose row went with the button focus was on: focus goes to the same place in it.
+#[derive(Clone)]
+struct Refocus {
+    list: List,
+    at: usize,
+    pressed: FocusHandle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum List {
+    Folders,
+    Found,
+    Hosted,
+}
+
 /// What it keeps between frames.
 #[derive(Default)]
 struct Kept {
@@ -260,8 +354,8 @@ struct Kept {
     /// What the name's typing is told to, as the last frame has it.
     typed: Option<OnWords>,
     typing: Option<Subscription>,
-    /// A repository's Add was pressed: where it was among them, and its focus. The row goes with it.
-    refocus: Option<(usize, FocusHandle)>,
+    /// A row's button was pressed: in which list, where it was among its buttons, and its focus. The row goes with it.
+    refocus: Option<Refocus>,
 }
 
 fn sub(id: &ElementId, name: impl Into<SharedString>) -> ElementId {
@@ -271,7 +365,28 @@ fn sub(id: &ElementId, name: impl Into<SharedString>) -> ElementId {
 impl RenderOnce for NewProject {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = new_project_text();
-        let (id, p) = (self.id.clone(), self.props);
+        let (id, mut p) = (self.id.clone(), self.props);
+        let own = self.own;
+        let side = self.side;
+        // Given no setup of the consumer's, its folders say what it is made of.
+        if side.is_none() {
+            p.made_of = (own.folders.iter())
+                .filter_map(|folder| match folder {
+                    NewProjectFolder::Reading { .. } => None,
+                    NewProjectFolder::Fresh { id, name, .. } => Some(NewProjectRepository {
+                        id: id.clone(),
+                        name: name.clone(),
+                        host: None,
+                    }),
+                    NewProjectFolder::Read { id, name, host, .. } => Some(NewProjectRepository {
+                        id: id.clone(),
+                        name: name.clone(),
+                        host: host.clone(),
+                    }),
+                })
+                .collect();
+            p.reading = p.made_of.len() < own.folders.len();
+        }
         let kept = window.use_keyed_state(sub(&id, "kept"), cx, |_, _| Kept::default());
         let theme = cx.theme().tokens;
         // The folders' side scrolls; a part of it that grows may bring itself into view.
@@ -335,8 +450,10 @@ impl RenderOnce for NewProject {
             .read(cx)
             .missing
             .filter(|missing| *missing == Missing::Name || p.made_of.is_empty());
+        let choose = focus_handle(&sub(&id, "choose"), window, cx);
         let create: Then = {
             let (kept, field, on_create) = (kept.clone(), field.clone(), self.on_create.clone());
+            let choose = choose.clone();
             let (busy, unnamed, nothing) = (
                 p.creating || p.reading,
                 named.is_empty(),
@@ -350,6 +467,9 @@ impl RenderOnce for NewProject {
                     field.focus(window, cx);
                     Some(Missing::Name)
                 } else {
+                    if nothing {
+                        choose.focus(window, cx);
+                    }
                     nothing.then_some(Missing::Folder)
                 };
                 kept.update(cx, |kept, _| kept.missing = missing);
@@ -372,7 +492,7 @@ impl RenderOnce for NewProject {
                             cancel(window, cx);
                         }
                     }
-                    "enter" if keystroke.modifiers.secondary(cx) => create(window, cx),
+                    "enter" if command_down(&keystroke.modifiers) => create(window, cx),
                     _ => return,
                 }
                 cx.stop_propagation();
@@ -464,12 +584,20 @@ impl RenderOnce for NewProject {
             .found
             .as_ref()
             .is_some_and(|found| !found.first.is_empty() || !found.more.is_empty());
-        let below = (!p.findings.is_empty() || offers).then(|| {
+        let cloneable = side.is_none()
+            && own.on_clone.is_some()
+            && own
+                .hosted
+                .as_ref()
+                .is_some_and(|hosted| !hosted.repos.is_empty());
+        // The buttons of each list's rows that have one, as they are drawn, for the focus to go to.
+        let mut buttons: Vec<(List, Vec<FocusHandle>)> = Vec::new();
+        let below = (!p.findings.is_empty() || offers || cloneable).then(|| {
             el(&STYLES, "below")
                 .when(!p.findings.is_empty(), |below| {
                     below.child(findings(&id, &t, &p.findings, self.on_connect.as_ref()))
                 })
-                .when_some(p.found.filter(|_| offers), |below, found| {
+                .when_some(p.found.clone().filter(|_| offers), |below, found| {
                     let all = kept.read(cx).all;
                     let more = {
                         let kept = kept.clone();
@@ -478,7 +606,7 @@ impl RenderOnce for NewProject {
                             window.refresh();
                         })
                     };
-                    below.child(found_rows(
+                    let (rows, adds) = found_rows(
                         &id,
                         &t,
                         found,
@@ -486,12 +614,138 @@ impl RenderOnce for NewProject {
                         self.on_add.as_ref(),
                         more,
                         (window, cx),
-                    ))
+                    );
+                    buttons.push((List::Found, adds));
+                    below.child(rows)
                 })
+                .when_some(
+                    own.hosted.as_ref().filter(|_| cloneable),
+                    |below, hosted| {
+                        let (rows, clones) = hosted_rows(
+                            &id,
+                            &t,
+                            hosted,
+                            &kept,
+                            own.on_clone.as_ref(),
+                            (window, cx),
+                        );
+                        buttons.push((List::Hosted, clones));
+                        below.child(rows)
+                    },
+                )
         });
+        let empty = own.folders.is_empty();
+        let mine = side.is_none().then(|| {
+            let fresh = own.on_start_fresh.is_some()
+                && !own
+                    .folders
+                    .iter()
+                    .any(|folder| matches!(folder, NewProjectFolder::Fresh { .. }));
+            let start: Option<Then> = own.on_start_fresh.clone().map(|on| {
+                let (kept, field, unnamed) = (kept.clone(), field.clone(), named.is_empty());
+                Rc::new(move |window: &mut Window, cx: &mut App| {
+                    if unnamed {
+                        kept.update(cx, |kept, _| kept.missing = Some(Missing::Name));
+                        field.focus(window, cx);
+                    } else {
+                        kept.update(cx, |kept, _| {
+                            if kept.missing == Some(Missing::Folder) {
+                                kept.missing = None;
+                            }
+                        });
+                        on(window, cx);
+                    }
+                    window.refresh();
+                }) as Then
+            });
+            let need = if fresh {
+                t.needs_folder_or_fresh.clone()
+            } else {
+                t.needs_folder.clone()
+            };
+            let folder_missing = missing == Some(Missing::Folder);
+            let mut choose_button = Button::new(sub(&id, "choose"), t.choose.clone())
+                .size(ButtonSize::Small)
+                .icon(IconName::Folder)
+                .track_focus(&choose);
+            if folder_missing {
+                choose_button = choose_button.description(need.clone());
+            }
+            if let Some(on) = own.on_choose.clone() {
+                choose_button = choose_button.on_click(move |_, window, cx| on(window, cx));
+            }
+            let fresh_button = start.filter(|_| fresh).map(|on| {
+                Button::new(sub(&id, "fresh"), t.fresh.clone())
+                    .size(ButtonSize::Small)
+                    .icon(IconName::Plus)
+                    .on_click(move |_, window, cx| on(window, cx))
+            });
+            let rows = (!own.folders.is_empty()).then(|| {
+                let (rows, leaves) = folder_rows(
+                    &id,
+                    &t,
+                    &own.folders,
+                    &kept,
+                    own.on_remove.as_ref(),
+                    (window, cx),
+                );
+                buttons.push((List::Folders, leaves));
+                rows
+            });
+            let chooser = if empty {
+                let zone = el(&STYLES, if over { "zone zoneOver" } else { "zone" })
+                    .child(
+                        el(&STYLES, "zoneIcon")
+                            .tag("span")
+                            .attr("aria-hidden", "true")
+                            .glyph(Icon::new(IconName::Folder).size(18.)),
+                    )
+                    .child(el(&STYLES, "zoneTitle").tag("p").text(t.zone.clone()))
+                    .child(
+                        el(&STYLES, "zoneButtons")
+                            .element(choose_button)
+                            .when_some(fresh_button, El::element)
+                            .when_some(own.clone, El::element),
+                    );
+                if folder_missing {
+                    zone.child(
+                        el(&STYLES, "zoneProblem").element(
+                            Problem::new(sub(&id, "needs-folder"), SharedString::from(need))
+                                .size(ProblemSize::Small),
+                        ),
+                    )
+                } else {
+                    let words = (!named.is_empty()).then(|| repository_folder(&named));
+                    zone.when(fresh, |zone| {
+                        zone.child(
+                            el(&STYLES, "note")
+                                .tag("p")
+                                .text(t.fresh_note(words.as_deref())),
+                        )
+                    })
+                }
+            } else {
+                let row = el(&STYLES, "chooseRow")
+                    .element(choose_button)
+                    .when_some(fresh_button, El::element)
+                    .when_some(own.clone, El::element);
+                if folder_missing {
+                    row.child(
+                        El::new().tag("span").element(
+                            Problem::new(sub(&id, "needs-folder"), SharedString::from(need))
+                                .size(ProblemSize::Small),
+                        ),
+                    )
+                } else {
+                    row.child(el(&STYLES, "note").tag("span").text(t.choose_note.clone()))
+                }
+            };
+            (over && !empty, rows, chooser)
+        });
+        refocus(&kept, &buttons, &choose, window, cx);
         let said = match (self.error, missing) {
             (Some(error), _) => Some(error),
-            (None, Some(Missing::Folder)) => Some(
+            (None, Some(Missing::Folder)) if side.is_some() => Some(
                 El::new().tag("span").text(
                     p.needs_folder
                         .unwrap_or_else(|| t.needs_folder.clone().into()),
@@ -545,12 +799,32 @@ impl RenderOnce for NewProject {
                                 .id(sub(&id, "side-inner"))
                                 .overflow_y_scroll()
                                 .track_scroll(&scroll))
-                            .element(hidden_heading(
-                                sub(&id, "folders"),
-                                HeadingLevel::H2,
-                                t.folders.clone(),
-                            ))
-                            .element(Provide::new(Rc::new(Scroller(scroll)), self.side))
+                            .when(side.is_some(), |inner| {
+                                inner.element(hidden_heading(
+                                    sub(&id, "folders"),
+                                    HeadingLevel::H2,
+                                    t.folders.clone(),
+                                ))
+                            })
+                            .when(side.is_none(), |inner| {
+                                inner.child(el(&STYLES, "title").tag("h2").styling(Heading::new(
+                                    sub(&id, "folders"),
+                                    HeadingLevel::H2,
+                                    t.folders.clone(),
+                                )))
+                            })
+                            .when_some(side, |inner, side| {
+                                inner.element(Provide::new(Rc::new(Scroller(scroll)), side))
+                            })
+                            .when_some(mine, |inner, (held_over, rows, chooser)| {
+                                inner
+                                    .when(held_over, |inner| {
+                                        inner
+                                            .child(el(&STYLES, "empty").attr("aria-hidden", "true"))
+                                    })
+                                    .when_some(rows, El::child)
+                                    .child(chooser)
+                            })
                             .when_some(below, El::child),
                     )
                     .child(foot),
@@ -560,12 +834,22 @@ impl RenderOnce for NewProject {
 
 /// A heading only a screen reader hears, as the web's `VisuallyHidden` holds one.
 fn hidden_heading(id: ElementId, level: HeadingLevel, words: String) -> AnyElement {
+    // The web's heading is a block in a 1px box pulled out of the flow, as tall as its line: an h1's is 2em, an h2's 1.5em.
+    // Its margin is the browser's own for a heading, which the kit's CSS leaves.
+    let (line, margin) = match level {
+        HeadingLevel::H1 => (37.69, 17.42),
+        _ => (28.27, 16.18),
+    };
     div()
         .id(id.clone())
         .role(Role::Heading)
         .aria_level(level.rank())
         .aria_label(words.clone())
         .absolute()
+        .w(px(1.))
+        .h(px(line))
+        .m(px(-1.))
+        .mt(px(margin - 1.))
         .child(VisuallyHidden::new(words))
         .observe()
         .into_any_element()
@@ -614,7 +898,7 @@ fn name_field(
             .observe()
             .into_any_element()
         })
-        .element(div().w_full().min_w(px(0.)).child(Input::new(line)))
+        .element(div().w_full().min_w(px(0.)).child(LineInput::new(line)))
 }
 
 /// A host's mark, a folder for a host Althar has none for, and a dashed tile without one.
@@ -654,7 +938,17 @@ fn findings(
     };
     let plain = || El::new().tag("span");
     let rows = all.iter().map(|finding| {
-        let row = el(&STYLES, "finding").tag("li");
+        let of = match finding {
+            NewProjectFinding::Connected { id, .. }
+            | NewProjectFinding::Unconnected { id, .. }
+            | NewProjectFinding::Shared { id, .. } => id,
+        };
+        let row = el(&STYLES, "finding")
+            .tag("li")
+            .on(div()
+                .id(sub(id, format!("finding-{of}")))
+                .role(Role::ListItem))
+            .observed();
         match finding {
             NewProjectFinding::Connected {
                 host,
@@ -737,22 +1031,251 @@ fn section(id: &ElementId, class: &'static str, name: &'static str, title: Strin
         )))
 }
 
-/// A row added takes its button with it: the focus it had goes to the button now in its place, so the keys still have
-/// the page.
-fn refocus(kept: &Entity<Kept>, adds: &[FocusHandle], window: &mut Window, cx: &mut App) {
-    let Some((at, pressed)) = kept.read(cx).refocus.clone() else {
+/// A row added or left out takes its button with it: the focus it had goes to the button now in its place, else to
+/// Choose a folder, so the keys still have the page.
+fn refocus(
+    kept: &Entity<Kept>,
+    lists: &[(List, Vec<FocusHandle>)],
+    choose: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(was) = kept.read(cx).refocus.clone() else {
         return;
     };
-    if adds.contains(&pressed) {
+    let none = Vec::new();
+    let buttons = (lists.iter())
+        .find(|(list, _)| *list == was.list)
+        .map_or(&none, |(_, buttons)| buttons);
+    if buttons.contains(&was.pressed) {
         return;
     }
     kept.update(cx, |kept, _| kept.refocus = None);
-    if window.focused(cx).is_some_and(|focus| focus != pressed) {
+    if window.focused(cx).is_some_and(|focus| focus != was.pressed) {
         return;
     }
-    if let Some(next) = adds.get(at.min(adds.len().saturating_sub(1))) {
-        focus_as_drawn(next, window, cx);
+    let next = buttons.get(was.at.min(buttons.len().saturating_sub(1)));
+    focus_as_drawn(next.unwrap_or(choose), window, cx);
+}
+
+/// The folder a new repository named after the project gets, as the runtime names it (`slugify`).
+pub fn repository_folder(name: &str) -> String {
+    let mut folder = String::new();
+    let split = DecomposingNormalizerBorrowed::new_nfkd().normalize(name);
+    for c in split
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+    {
+        match c.to_ascii_lowercase() {
+            c if c.is_ascii_alphanumeric() => folder.push(c),
+            _ if folder.ends_with('-') => {}
+            _ => folder.push('-'),
+        }
     }
+    let folder = folder.trim_matches('-');
+    folder[..folder.len().min(48)]
+        .trim_end_matches('-')
+        .to_owned()
+}
+
+/// Each folder as it was read, and the leave-out button of each that has one.
+fn folder_rows(
+    id: &ElementId,
+    t: &NewProjectText,
+    folders: &[NewProjectFolder],
+    kept: &Entity<Kept>,
+    on_remove: Option<&OnWords>,
+    (window, cx): (&mut Window, &mut App),
+) -> (El, Vec<FocusHandle>) {
+    let mut handles = Vec::new();
+    let mut rows = Vec::new();
+    for (at, folder) in folders.iter().enumerate() {
+        let of = match folder {
+            NewProjectFolder::Reading { id, .. }
+            | NewProjectFolder::Fresh { id, .. }
+            | NewProjectFolder::Read { id, .. } => id.clone(),
+        };
+        let mut row = div()
+            .id(sub(id, format!("folder-{of}")))
+            .role(Role::ListItem);
+        if matches!(folder, NewProjectFolder::Reading { .. }) {
+            row = row.aria_label(SharedString::default());
+        }
+        let mut leave = |name: &SharedString, row: El, window: &mut Window, cx: &mut App| {
+            let key = sub(id, format!("leave-{of}"));
+            let focus = focus_handle(&key, window, cx);
+            handles.push(focus.clone());
+            let mut button = IconButton::new(key, IconName::Close, t.leave_out(name))
+                .size(IconButtonSize::Small)
+                .track_focus(&focus);
+            if let Some(on) = on_remove.cloned() {
+                let (kept, of) = (kept.clone(), of.clone());
+                button = button.on_click(move |_, window, cx| {
+                    kept.update(cx, |kept, _| {
+                        kept.refocus = Some(Refocus {
+                            list: List::Folders,
+                            at,
+                            pressed: focus.clone(),
+                        });
+                    });
+                    on(&of, window, cx);
+                });
+            }
+            row.element(button)
+        };
+        let fact = |words: String| el(&STYLES, "fact").tag("span").text(words);
+        let mono = |words: SharedString| el(&STYLES, "mono").tag("span").text(words);
+        let icon = || el(&STYLES, "folderIcon").tag("span");
+        let main = || el(&STYLES, "folderMain").tag("span");
+        let facts = || el(&STYLES, "facts").tag("span");
+        let named = |name: SharedString| el(&STYLES, "folderName").tag("span").text(name);
+        let line = el(&STYLES, "folder").tag("li").on(row).observed();
+        rows.push(match folder {
+            NewProjectFolder::Reading { name, cloning, .. } => line
+                .attr("aria-busy", "true")
+                .child(icon().element(
+                    Spinner::new(sub(id, format!("reading-{of}"))).size(SpinnerSize::Small),
+                ))
+                .child(
+                    main()
+                        .when_some(name.clone(), |main, name| main.child(named(name)))
+                        .when_some(cloning.clone(), |main, cloning| {
+                            main.child(
+                                facts().child(mono(cloning.place)).child(
+                                    el(&STYLES, "fact")
+                                        .tag("span")
+                                        .child(host_mark(Some(&cloning.host), 11.))
+                                        .text(t.cloning(&cloning.host.name)),
+                                ),
+                            )
+                        }),
+                ),
+            NewProjectFolder::Fresh { name, place, .. } => {
+                let line = line
+                    .child(icon().glyph(Icon::new(IconName::Branch).size(14.)))
+                    .child(
+                        main().child(named(name.clone())).child(
+                            facts()
+                                .child(mono(place.clone()))
+                                .child(fact(t.fresh_fact.clone())),
+                        ),
+                    );
+                leave(name, line, window, cx)
+            }
+            NewProjectFolder::Read {
+                name,
+                place,
+                host,
+                remote,
+                ..
+            } => {
+                let mark = icon();
+                let mark = match host.as_ref().and_then(|host| host.brand) {
+                    Some(brand) => mark.glyph(BrandMark::new(brand).size(14.)),
+                    None => mark.glyph(Icon::new(IconName::Folder).size(14.)),
+                };
+                let hosted = match (host, remote) {
+                    (Some(host), Some(remote)) => el(&STYLES, "fact")
+                        .tag("span")
+                        .text(format!("{} · ", host.name))
+                        .child(mono(remote.clone())),
+                    _ => fact(t.no_remote.clone()),
+                };
+                let line = line.child(mark).child(
+                    main()
+                        .child(named(name.clone()))
+                        .child(facts().child(mono(place.clone())).child(hosted)),
+                );
+                leave(name, line, window, cx)
+            }
+        });
+    }
+    let list = el(&STYLES, "folders")
+        .tag("ul")
+        .on(div()
+            .id(sub(id, "folder-list"))
+            .role(Role::List)
+            .aria_label(t.folders.clone()))
+        .observed()
+        .children(rows);
+    (list, handles)
+}
+
+/// The repositories on connected hosts named like the project, not on this computer: each cloned in one press.
+fn hosted_rows(
+    id: &ElementId,
+    t: &NewProjectText,
+    hosted: &NewProjectHosted,
+    kept: &Entity<Kept>,
+    on_clone: Option<&OnWords>,
+    (window, cx): (&mut Window, &mut App),
+) -> (El, Vec<FocusHandle>) {
+    let mut names: Vec<&str> = Vec::new();
+    for repo in &hosted.repos {
+        if !names.contains(&repo.host.name.as_ref()) {
+            names.push(repo.host.name.as_ref());
+        }
+    }
+    let title = t.hosted_like(&t.host_names(&names), &hosted.like);
+    let mut handles = Vec::new();
+    let mut rows = Vec::new();
+    for (at, repo) in hosted.repos.iter().enumerate() {
+        let key = sub(id, format!("clone-{}", repo.id));
+        let focus = focus_handle(&key, window, cx);
+        handles.push(focus.clone());
+        let mut button = Button::new(key, t.clone.clone())
+            .size(ButtonSize::Small)
+            .icon(IconName::Download)
+            .aria_label(t.clone_label(&repo.remote))
+            .track_focus(&focus);
+        if let Some(on) = on_clone.cloned() {
+            let (kept, of) = (kept.clone(), repo.id.clone());
+            button = button.on_click(move |_, window, cx| {
+                kept.update(cx, |kept, _| {
+                    kept.refocus = Some(Refocus {
+                        list: List::Hosted,
+                        at,
+                        pressed: focus.clone(),
+                    });
+                });
+                on(&of, window, cx);
+            });
+        }
+        rows.push(
+            el(&STYLES, "foundRow")
+                .tag("li")
+                .on(div()
+                    .id(sub(id, format!("hosted-{}", repo.id)))
+                    .role(Role::ListItem))
+                .observed()
+                .child(
+                    el(&STYLES, "hostedMark")
+                        .tag("span")
+                        .child(host_mark(Some(&repo.host), 14.)),
+                )
+                .child(
+                    el(&STYLES, "foundMain")
+                        .tag("span")
+                        .child(
+                            el(&STYLES, "foundName")
+                                .tag("span")
+                                .text(repo.remote.clone()),
+                        )
+                        .when_some(repo.facts.clone(), |main, facts| {
+                            main.child(el(&STYLES, "facts").tag("span").text(facts))
+                        }),
+                )
+                .element(button),
+        );
+    }
+    let section = section(id, "found hosted", "hosted", title).child(
+        el(&STYLES, "foundRows")
+            .tag("ul")
+            .on(div().id(sub(id, "hosted-rows")).role(Role::List))
+            .observed()
+            .children(rows),
+    );
+    (section, handles)
 }
 
 /// The repositories on this computer, those named like the project first; each added in one press.
@@ -764,7 +1287,7 @@ fn found_rows(
     on_add: Option<&OnWords>,
     show_all: Then,
     (window, cx): (&mut Window, &mut App),
-) -> El {
+) -> (El, Vec<FocusHandle>) {
     let title = match &found.like {
         None => t.found.clone(),
         Some(name) => t.found_like(name),
@@ -780,8 +1303,7 @@ fn found_rows(
         .filter(|one| one.project.is_none())
         .map(|one| focus_handle(&sub(id, format!("add-{}", one.id)), window, cx))
         .collect();
-    refocus(kept, &adds, window, cx);
-    let mut next = adds.into_iter().enumerate();
+    let mut next = adds.clone().into_iter().enumerate();
     let rows = shown.into_iter().map(|one| {
         let row = el(&STYLES, "foundRow")
             .tag("li")
@@ -810,7 +1332,13 @@ fn found_rows(
                     add = add.track_focus(&focus);
                     let kept = kept.clone();
                     add = add.on_click(move |_, window, cx| {
-                        kept.update(cx, |kept, _| kept.refocus = Some((at, focus.clone())));
+                        kept.update(cx, |kept, _| {
+                            kept.refocus = Some(Refocus {
+                                list: List::Found,
+                                at,
+                                pressed: focus.clone(),
+                            });
+                        });
                         on(&one.id, window, cx);
                     });
                 }
@@ -818,7 +1346,7 @@ fn found_rows(
             }
         }
     });
-    section(id, "found", "found", title)
+    let section = section(id, "found", "found", title)
         .child(
             el(&STYLES, "foundRows")
                 .tag("ul")
@@ -828,12 +1356,16 @@ fn found_rows(
         )
         .when(!all && left > 0, |section| {
             section.child(
-                el(&STYLES, "more").tag("p").element(
-                    LinkButton::new(sub(id, "more"), t.more(left as f64))
-                        .on_click(move |_, window, cx| show_all(window, cx)),
-                ),
+                el(&STYLES, "more")
+                    .tag("p")
+                    .style("display", "flex")
+                    .element(
+                        LinkButton::new(sub(id, "more"), t.more(left as f64))
+                            .on_click(move |_, window, cx| show_all(window, cx)),
+                    ),
             )
-        })
+        });
+    (section, adds)
 }
 
 #[cfg(test)]

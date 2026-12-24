@@ -67,8 +67,8 @@ release on the person's own folders, updated into the native package by its own 
 
 | What | On | How it stands | Held by |
 | --- | --- | --- | --- |
-| A system too old for the native app | a Mac before 13.5, Linux before glibc 2.34 (Ubuntu 20.04, Debian 11, RHEL 8) | The feed says what a version needs, and 0.13 and later leave it alone, saying nothing is newer. 0.12.1 and older read a Mac's and not Linux', and are told only of the last Electron version | runsHere.test.ts, nativeRelease.test.ts, releaseFeeds.test.ts; packaging refuses a program that needs a newer glibc |
-| No driver to draw with | Linux without Vulkan, where Electron drew by itself | The system says why in a box of its own and Althar quits; before 23 December it ran on unseen | tried by hand on Linux; the boxes of a Mac and Windows nowhere |
+| A system too old for the native app | a Mac before 13.5, Linux before glibc 2.34 (Ubuntu 20.04, Debian 11, RHEL 8) | The feed says what a version needs, and the last Electron version leaves it alone, saying nothing is newer. Any older one is told only of that version | runsHere.test.ts, nativeRelease.test.ts, releaseFeeds.test.ts; packaging refuses a program that needs a newer glibc |
+| No driver to draw with | Linux without Vulkan, where Electron drew by itself | The trial fails, and the Electron app stays. Installed by hand, the system says why in a box of its own, with where the last Electron version is, and Althar quits | trial.test.ts; the trial and the box by hand on Linux; the boxes of a Mac and Windows nowhere |
 | Permissions: microphone, notifications, folders | a Mac | Kept by an app that meets the old one's signing requirement, which is asked of the package | `move-over`, in a signed release alone; that nothing is asked again, a person |
 | The login item | a Mac, Windows | One, of the app that is there | `scripts/moves/login.ts`; `move-over` (Windows) |
 | althar:// links | all | Open the app that is there | `move-over` (Windows); the package's smoke |
@@ -86,22 +86,49 @@ release on the person's own folders, updated into the native package by its own 
   whole only to an Electron release that has every migration the native one has, which a native release is refused without
   ([Before the first release](../native.md#before-the-first-release)).
 
-**If the native app doesn't start**, nothing brings the Electron one back, and nothing says where it is. By then the old app is gone:
-electron-updater deletes the AppImage before it puts the new one there, Windows' installer removes the old program files, and Squirrel
-keeps the old bundle only until the new one is in its place. The one thing said is the box where no window can be drawn, which names no
-older version. Not built; what it would take, for the owner to choose from:
+**If the native app doesn't start.** Nothing could bring the Electron one back once it is replaced: electron-updater deletes the
+AppImage before it puts the new one there, Windows' installer removes the old program files, and Squirrel keeps the old bundle only
+until the new one is in its place. So it is tried first, by what the last Electron version updates with
+(`apps/desktop/src/main/updates/trial.ts`, trial.test.ts):
 
-- **Tried before it is put in place** (Linux and a Mac). Electron 0.13 runs what it downloaded once with a flag, by which the native app
-  loads its libraries, draws one frame unseen, touches no profile and ends; where that fails, 0.13 stays and says so. The AppImage runs
-  from where it was downloaded; a Mac's zip is unpacked first, and Squirrel is given it only after. It is the only one of the three that
-  helps where the native app can't run at all, and it has to be in 0.13. Windows' package is an installer, which can't be run to try it:
-  the installer would have to unpack and try the app before it removes the old one, and open the old one again.
-- **Put back by the native app itself** (a Mac, Windows, the AppImage), where it starts and gets no window: a mark kept from each start
-  until the first window is drawn, and the offer after the second start that finds one, or in the box above. The last Electron version is
-  named, with its digests, by the `latest*.yml` every native release carries, and the native updater already downloads, checks and puts in
-  place; it needs to be let take an older version. 0.13 then has to leave the version that failed alone, by a mark it reads, or it
-  updates to it again within four hours. A deb or an rpm is sent to the download.
-- **Said**: the box names the last Electron version and opens its download. In the native app alone.
+- **The native app run with `--althar-trial`** opens a window's surface on this computer's graphics, which nobody sees, and ends
+  (`crates/app/src/trial.rs`). It reads and writes nothing of the person's, starts no runtime and is no second Althar. It ends with 0
+  where the window opened, and with 75 where it was still at it after two minutes, which says nothing of whether it can. Anything
+  else, a crash too, means it can't. It doesn't try the runtime, nor draw a frame.
+- **An AppImage** is run where it came down. **A Mac's zip** is unpacked beside it and run once its signature meets the running
+  app's requirement; Squirrel is asked for it only after. **Windows' installer** unpacks and tries the app before it removes the old
+  one (`scripts/package/installer.nsh`), and opens the old one again where it was asked to open the new.
+- **Where it can't open**, the person stays on Electron, which says nothing is newer, and a crash report goes where they share them.
+  It is tried again when Althar is next opened, on Windows only with the next version. Too slow to say, it is tried again and
+  nothing is reported.
+- **The box where no window can be drawn** names the last Electron version and the address it is downloaded from.
+
+Native putting Electron back by itself was weighed and left out.
+
+**What the last Electron version must carry**, whichever one that is. All of it is in `apps/desktop` and the release workflow, and
+needs nothing of the native app, so it can go to main as one pull request; until it has, `storeKnown.ts` refuses a native release.
+
+| What | Files | Commits |
+| --- | --- | --- |
+| Leaves alone what this computer is too old for | `src/main/updates/runsHere.ts`, its line in `updater.ts`; `tests/main/updates/runsHere.test.ts` | 82f504a0f |
+| Reads `althar*.yml`, and its release carries it beside `latest*.yml` | `src/main/updates/channel.ts`, its line in `updater.ts`; `scripts/feeds.ts`; in `release.yml`, the draft's step that names both and Node set up for every release; `tests/scripts/releaseFeeds.test.ts`; `README.md`, `docs/decisions/packaging.md` | d05928092 |
+| Tries a version before it is put in place | `src/main/updates/trial.ts`, `updater.ts`, `left` in `updates.ts`, what `main.ts` gives `updates.start`; `cantOpen` in `src/main/diagnostics/crashReports.ts`; `tests/main/updates/trial.test.ts` | 103f9abd6, 948195f54 |
+| Quits as its session ends, though its runtime went first: not needed for the move, a fault of its own | `src/main/quit/quit.ts`; `tests/main/quit/quit.test.ts` | 706afd33a, which applies to main by itself |
+| Every migration of the native app's store | `packages/persistence-sqlite/src/migrations`; main has them | none |
+
+**The move, tried whole**: `ALTHAR_PACKAGED_MOVE=1 bunx playwright test e2e/updatesToNative.spec.ts --trace off` in `apps/desktop`,
+with `ALTHAR_E2E_APP=native`, once both apps are packaged (`bun run package` in `apps/desktop`; `bun run package --unsigned` in
+`apps/native`) and `apps/desktop` is built again with the tests' hooks (`ALTHAR_TEST_HOOKS=1 bun run build`), as is the native app.
+On Linux it runs in a session with a keyring: `dbus-run-session -- sh -c 'printf pw | gnome-keyring-daemon --unlock
+--components=secrets && …'`. It makes a profile with a project, a chat, a sign-in whose token the keyring seals, and settings; the packaged Electron app then updates itself from a release served
+there, and all of it is looked for in the native one. Then the same with a native app that can't open. On Linux that is one with no
+driver for Vulkan; a Mac and Windows take a package built with `ALTHAR_TRIAL_FAILS=1`, its folder named by `ALTHAR_FAILING_PACKAGES`.
+A Mac wants both apps signed by one identity (`ALTHAR_MAC_IDENTITY`; one made on the runner will do), and Windows a computer of
+nobody's, as its installer has one place for the app. The debs are `move-over`'s, with Electron's packages from here:
+`CI=true ALTHAR_ELECTRON_PACKAGES=<apps/desktop/out/dist> bun run move-over` in `apps/native`.
+
+Run whole on Linux on 24 December, both ways and the debs, with 0.13.0 as built from here in the last Electron version's place. Not yet
+on a Mac or Windows.
 
 **Left behind, on purpose**: the native app clears nothing of Electron's in its first releases, so that a person can go back. In the
 window folder stay what Electron's window kept (`Local Storage`, `Preferences`), Chromium's caches and, for pages beside,
@@ -415,7 +442,8 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Runtime started with main's environment (ALTHAR_PROFILE, WORKTREES, CHOSEN_WORKTREES, APP_VERSION, LOCALE_IN_USE, LOGS, COMPILE_CACHE, LAG_LOG, DEVELOPMENT, ACCOUNTS, NODE) | yes | also strips NODE_*, sets the proxy, system CAs and malloc tunables | shell/src/runtime/launch.rs:152-262 | gives_the_runtime_what_electrons_main_gives_it… | its unit tests: Linux, macOS, Windows |
+| Runtime started with main's environment (ALTHAR_PROFILE, WORKTREES, CHOSEN_WORKTREES, APP_VERSION, LOCALE_IN_USE, LOGS, COMPILE_CACHE, LAG_LOG, DEVELOPMENT, ACCOUNTS, NODE) | yes | also takes the person's NODE_* off its own Node and gives them back to what it starts, sets the proxy, system CAs and malloc tunables | shell/src/runtime/launch.rs:152-262 | gives_the_runtime_what_electrons_main_gives_it… | its unit tests: Linux, macOS, Windows |
+| Neither process hides itself from the person's other programs | yes | a known choice, as Electron's: a hidden app is refused by the desktop's portal, which reads who asks from `/proc`, so no file picker opened. What is lost: where Linux's `kernel.yama.ptrace_scope` is 0, another program of the same user can attach to Althar and read its memory, its keys among it (Fedora ships 0, Ubuntu 1). The app leaves no core dump. The runtime was never hidden: starting Node undoes it | shell/src/runtime/launch.rs, `leaves_no_core` | e2e realDesktop | Linux, in the app |
 | Output kept in runtime.log | yes | passing it on to the terminal in development wasn't checked | shell/src/runtime/host.rs:617-625 | shell/tests/host.rs | its unit tests: Linux, macOS, Windows |
 | Startup stage shown in the window | yes | the stage goes to stderr, not main.log | app/src/here.rs:118-123 | e2e startup | Linux, in the app |
 | Crash: restarted, each window reconnects | yes | screens stay as they were, no reload | app/src/here.rs:92-112; shell/src/runtime/host.rs:539-593 | shell/tests/host.rs; e2e restarts | Linux, in the app |
@@ -1098,7 +1126,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | Hides project/repository names, asked of the runtime (2 s), learned names kept | yes |  | shell/services.rs:250-261; crash_reports.rs:458 | report/store.rs; e2e crashReports (runtime up) | Linux, in the app, with the runtime up |
-| The window's own uncaught errors/rejections reported | not needed | No page; a window panic is the app's panic, process "main" | shell/diagnostics/crashes.rs:115 |  |  |
+| The window's own uncaught errors/rejections reported | yes | A panic of the window's, process "main". It ends the press, the task or the frame it was in and Althar goes on (GPUI patch 167); a window that can't be drawn opens again where it was, and says so where it can't be then either. A report that couldn't go is said by the next launch | shell/diagnostics/crashes.rs; app/windows.rs `panicked` | ut:gpui panics.rs, crashes.rs keeps_a_panic…; broken.spec | Linux, in the app |
 | Waits for prefs+install; release key; DO_NOT_TRACK; ALTHAR_FAKE_POSTHOG | yes |  | shell/diagnostics/posthog.rs:41; preferences/mod.rs:488 | crashReports.spec | Linux, in the app |
 
 ### diagnostics/lag.ts

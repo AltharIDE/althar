@@ -122,16 +122,20 @@ fn selecting(path: &Path) -> Command {
     open
 }
 
-/// Opens a folder in the file manager; one that isn't there says so, as Electron's `openPath` does, since the opener
-/// itself starts either way.
+/// Opens a folder in the file manager; one that isn't there, or that the system didn't open, says so as Electron's
+/// `openPath` does. Blocking until the system has said, but on Linux, whose opener may be the file manager itself, open for
+/// as long as the person has it: there Electron hears only that it started, too.
 pub fn open_folder(path: &Path) -> io::Result<()> {
-    if !path.is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "Failed to open path",
-        ));
-    }
-    open_external(&path.to_string_lossy())
+    let folder = path.to_string_lossy();
+    let opened = match path.is_dir() {
+        false => Err(io::ErrorKind::NotFound.into()),
+        true if cfg!(target_os = "linux") => open_external(&folder),
+        true => open_external_and_wait(&folder),
+    };
+    opened.map_err(|why| {
+        eprintln!("{} didn't open: {why}", path.display());
+        io::Error::new(why.kind(), "Failed to open path")
+    })
 }
 
 /// Shows a file in the file manager: selected in Finder on a Mac and in Explorer on Windows; on Linux, selected by the
@@ -196,10 +200,11 @@ fn file_uri(path: &Path) -> String {
 /// The person's Downloads folder: on Linux, the one their desktop names (XDG_DOWNLOAD_DIR in user-dirs.dirs), else
 /// Downloads in their home folder.
 pub fn downloads() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    #[cfg(windows)]
+    if let Some(folder) = known_downloads() {
+        return folder;
+    }
+    let home = std::env::home_dir().unwrap_or_default();
     if cfg!(all(unix, not(target_os = "macos"))) {
         let config = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -212,6 +217,25 @@ pub fn downloads() -> PathBuf {
         }
     }
     home.join("Downloads")
+}
+
+/// Where Windows keeps Downloads, which the person may have moved to another drive or to OneDrive.
+#[cfg(windows)]
+fn known_downloads() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt as _;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
+    let mut path = std::ptr::null_mut();
+    // SAFETY: the shell gives a string that ends, its own memory, which is copied and let go.
+    unsafe {
+        let got = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut path);
+        let folder = (got == 0 && !path.is_null()).then(|| {
+            let long = (0..).take_while(|at| *path.add(*at) != 0).count();
+            std::ffi::OsString::from_wide(std::slice::from_raw_parts(path, long)).into()
+        });
+        CoTaskMemFree(path.cast());
+        folder
+    }
 }
 
 /// XDG_DOWNLOAD_DIR as user-dirs.dirs names it: `"$HOME/Downloads"` or an absolute path.
