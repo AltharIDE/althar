@@ -44,6 +44,7 @@ pub fn names(words: impl AsRef<str>) -> impl IntoElement {
     let words = squash(words.as_ref());
     canvas(
         move |bounds, window, cx| {
+            window.stands_here();
             let of = window.window_handle().window_id();
             Names::say(of, words.clone(), bounds, cx);
             let notes = cx.default_global::<Names>().notes.clone();

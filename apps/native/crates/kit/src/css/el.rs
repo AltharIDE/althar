@@ -580,7 +580,8 @@ impl PartialEq for Seat {
 }
 
 impl Seat {
-    /// Where what is being drawn stands now: asked once for each part there, as each takes a name of its own.
+    /// Where what is being drawn stands now, asked as a part is drawn. What is made in the part is told apart by the part's
+    /// own id, and not by how many were made before it: a list's rows stay who they are as the ones over them go.
     pub(crate) fn now() -> Seat {
         let above = ABOVE
             .with_borrow(|above| above.last().cloned())
@@ -590,7 +591,8 @@ impl Seat {
                     slot: above.slot,
                     under: above.under,
                     inherited: above.inherited,
-                    named: above.name(),
+                    named: (above.named.as_ref())
+                        .map(|(id, path)| (id.clone(), beneath(*path, "kept", 0))),
                     made: Cell::new(0),
                 })
             });
