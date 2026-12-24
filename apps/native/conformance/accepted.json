@@ -111,7 +111,7 @@
     "component": "Relayed",
     "rules": ["texts"],
     "saying": ["\"*keys 1–9 and ←/→ switch too. (2)*\" at * isn't on native"],
-    "reason": "The line after the last that fits stands a pixel into its box, under a mask that is clear there: the web counts it as drawn at 1.05 px and native doesn't. Neither shows any of it",
+    "reason": "ours: The line after the last that fits stands a pixel into its box, under a mask that is clear there: the web counts it as drawn at 1.05 px and native doesn't. Neither shows any of it",
     "by": "native-window-rooms"
   },
   {
@@ -119,7 +119,7 @@
     "component": "TaskFace",
     "rules": ["pixels"],
     "saying": ["a spot at 45, 815, *"],
-    "reason": "The play scrolls the pictures to the middle, which falls a quarter of a pixel from half of one: the thread stands a pixel lower on the web, and a line cut by the composer shows a row less",
+    "reason": "ours: The play scrolls the pictures to the middle, which falls a quarter of a pixel from half of one: the thread stands a pixel lower on the web, and a line cut by the composer shows a row less",
     "by": "native-window-rooms"
   },
   {
@@ -131,7 +131,7 @@
       "at * ms, native draws part \"sheet\", which the web doesn't",
       "at * ms, part \"sheet\"*"
     ],
-    "reason": "A browser says a scroll the frame after it, so the sheet comes back a frame later on the web; and the shadow under the bar eases in there from the scroll to the thread's end, which the gallery does before its first frame (task_face.rs tests that it eases)",
+    "reason": "ours: A browser says a scroll the frame after it, so the sheet comes back a frame later on the web; and the shadow under the bar eases in there from the scroll to the thread's end, which the gallery does before its first frame (task_face.rs tests that it eases)",
     "by": "native-window-rooms"
   },
   {
@@ -139,7 +139,7 @@
     "component": "TaskThread",
     "rules": ["motion"],
     "saying": ["at 2500 ms, part \"sheen*", "at 3000 ms, part \"sheen*"],
-    "reason": "Its work starts on a timer of 2.2 s, which is 132 frames to the nanosecond: native shows it in that frame and the web in the next, and the light over its words is that frame further on",
+    "reason": "ours: Its work starts on a timer of 2.2 s, which is 132 frames to the nanosecond: native shows it in that frame and the web in the next, and the light over its words is that frame further on",
     "by": "native-window-rooms"
   },
   {
@@ -155,7 +155,7 @@
     "component": "Graph",
     "rules": ["motion"],
     "saying": ["at * ms, button \"Undo\" * is drawn on the web and not on native"],
-    "reason": "Undo's time left goes from 10s to 9s as the window ends, and the button is narrower by it, on both. The web lists a box laid out anew as a move where anything of it eased",
+    "reason": "ours: Undo's time left goes from 10s to 9s as the window ends, and the button is narrower by it, on both. The web lists a box laid out anew as a move where anything of it eased",
     "by": "native-window-rooms"
   },
   {
@@ -163,7 +163,7 @@
     "component": "Permission",
     "rules": ["motion"],
     "saying": ["at * ms, part \"card\"*"],
-    "reason": "The play presses Allow as the list it picked from has gone: on the web in the frame its exit ends, natively in the one after, as the list is drawn shut in that one. The card's motion is held to the web by the stories that answer without a list",
+    "reason": "ours: The play presses Allow as the list it picked from has gone: on the web in the frame its exit ends, natively in the one after, as the list is drawn shut in that one. The card's motion is held to the web by the stories that answer without a list",
     "by": "native-window-rooms"
   },
   {
