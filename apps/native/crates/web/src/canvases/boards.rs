@@ -310,79 +310,11 @@ pub struct GroundChange {
     pub zoom: Option<GroundZoom>,
 }
 
-const LONGEST: usize = 400;
-
 /// `whole`: an integer number from `low` to `high`.
 fn whole(value: Option<&Value>, low: i64, high: i64) -> Option<i64> {
     let number = value?.as_f64()?;
     (number.fract() == 0.0 && number >= low as f64 && number <= high as f64)
         .then_some(number as i64)
-}
-
-/// What the window asks the ground to change, each part what it should be; `None` for anything else.
-pub fn ground_change_of(value: &Value) -> Option<GroundChange> {
-    if !(value.is_object() || value.is_array()) {
-        return None;
-    }
-    let mut change = GroundChange::default();
-    if let Some(view) = value.get("view") {
-        change.view = Some(match view.as_str()? {
-            "every" => GroundView::Every,
-            "one" => GroundView::One,
-            _ => return None,
-        });
-    }
-    if let Some(tool) = value.get("tool") {
-        change.tool = Some(match tool.as_str()? {
-            "point" => GroundTool::Point,
-            "hand" => GroundTool::Hand,
-            "use" => GroundTool::Use,
-            _ => return None,
-        });
-    }
-    if value.get("page").is_some() {
-        change.page = Some(whole(value.get("page"), -1, 1_000)?);
-    }
-    if let Some(board) = value.get("board") {
-        if !(board.is_object() || board.is_array()) {
-            return None;
-        }
-        change.board = Some(GroundAt {
-            page: whole(board.get("page"), 0, 1_000)?,
-            board: whole(board.get("board"), 0, 1_000)?,
-        });
-    }
-    if let Some(step) = value.get("step") {
-        change.step = Some(match step.as_f64() {
-            Some(1.0) => 1,
-            Some(-1.0) => -1,
-            _ => return None,
-        });
-    }
-    if let Some(zoom) = value.get("zoom") {
-        change.zoom = Some(match zoom.as_str() {
-            Some("fit") => GroundZoom::Fit,
-            Some("in") => GroundZoom::In,
-            Some("out") => GroundZoom::Out,
-            _ => match zoom.as_f64() {
-                Some(scale) if scale.is_finite() && scale > 0.0 && scale <= 8.0 => {
-                    GroundZoom::Scale(scale)
-                }
-                _ => return None,
-            },
-        });
-    }
-    Some(change)
-}
-
-fn name_in(value: Option<&Value>) -> Option<&str> {
-    let text = value?.as_str()?;
-    (!text.is_empty() && js_len(text) <= LONGEST).then_some(text)
-}
-
-fn selector_in(value: Option<&Value>) -> Option<&str> {
-    let text = value?.as_str()?;
-    (!text.is_empty() && js_len(text) <= 4_000).then_some(text)
 }
 
 /// A comment's pin, on the part of a board it was made on.
@@ -398,44 +330,12 @@ pub struct GroundPin {
     pub draft: bool,
 }
 
-/// The pins the window asks the ground to draw, each what it should be; `None` for anything else.
-pub fn ground_pins_of(value: &Value) -> Option<Vec<GroundPin>> {
-    let all = value.as_array().filter(|all| all.len() <= 200)?;
-    let mut pins = Vec::new();
-    for one in all {
-        if !(one.is_object() || one.is_array()) {
-            return None;
-        }
-        pins.push(GroundPin {
-            n: whole(one.get("n"), 1, 10_000)?,
-            page: name_in(one.get("page"))?.to_string(),
-            board: name_in(one.get("board"))?.to_string(),
-            selector: selector_in(one.get("selector"))?.to_string(),
-            answered: one.get("answered") == Some(&Value::Bool(true)),
-            draft: one.get("draft") == Some(&Value::Bool(true)),
-        });
-    }
-    Some(pins)
-}
-
 /// A part the window asks the ground to find again: its page, board and selector.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GroundPart {
     pub page: String,
     pub board: String,
     pub selector: String,
-}
-
-/// A part the window asks the ground to find again; `None` for anything else.
-pub fn ground_part_of(value: &Value) -> Option<GroundPart> {
-    if !(value.is_object() || value.is_array()) {
-        return None;
-    }
-    Some(GroundPart {
-        page: name_in(value.get("page"))?.to_string(),
-        board: name_in(value.get("board"))?.to_string(),
-        selector: selector_in(value.get("selector"))?.to_string(),
-    })
 }
 
 /// A board the ground asks to download.

@@ -1076,13 +1076,6 @@ mod tests {
             .collect()
     }
 
-    /// A test app whose fields take keys, as the plays' harness makes one.
-    fn typing_app() -> TestAppContext {
-        let app = app();
-        app.update(gpui_kit::base::init);
-        app
-    }
-
     fn matching() -> Value {
         json!([
             repository(
@@ -1122,7 +1115,7 @@ mod tests {
             ..Given::default()
         };
         let heard = Heard::default();
-        let mut app = typing_app();
+        let mut app = app();
         let cx = list(&mut app, given.clone(), &heard);
         assert_eq!(
             rows(cx),
@@ -1149,7 +1142,7 @@ mod tests {
         assert_eq!(*heard.typed.borrow(), ["KESTREL apix"]);
         // Where the walk went is read by what Return presses: the second row, two down from the field.
         let heard = Heard::default();
-        let mut app = typing_app();
+        let mut app = crate::harness::app();
         let cx = list(&mut app, given, &heard);
         let field = of_role(cx, Role::SearchInput).remove(0);
         click(field.bounds.center(), cx);
@@ -1320,7 +1313,6 @@ mod tests {
         let said = |one: Vec<Value>| {
             let heard = Heard::default();
             let mut app = app();
-            app.update(gpui_kit::base::init);
             let given = Given {
                 limited: one,
                 ..Given::default()

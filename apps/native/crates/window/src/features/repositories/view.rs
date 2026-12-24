@@ -126,7 +126,10 @@ pub fn repositories(
     .adding(model.adding())
     .error(model.error())
     .heading_level(HeadingLevel::H3)
-    .cloning(panel.map(|panel| clone_into(place, &panel, model, list)))
+    .cloning(panel.map(|panel| {
+        let (place, model, list) = (place.to_owned(), model.clone(), list.cloned());
+        move |_: &mut Window, _: &mut App| clone_into(&place, &panel, &model, list.as_ref())
+    }))
     .on_add(move |_, _| adding.add())
     .on_drop(move |paths, _, _| dropping.add_dropped(paths))
     .on_clone(on_clone)

@@ -4966,7 +4966,7 @@ mod tests {
     use gpui_kit::{IntoElement, Modifiers, MouseButton, Role, div, px};
 
     use super::*;
-    use crate::primitives::harness::{after, app, frame, inside, nodes, open};
+    use crate::harness::{after, app, frame, inside, nodes, open};
 
     static BUTTON: Module = Module::new("primitives/Button/Button.module.css");
     static NOTICE: Module = Module::new("primitives/Notice/Notice.module.css");
@@ -6963,7 +6963,7 @@ mod tests {
         cx.update(|window, _| window.keep_painted_text(true));
         frame(cx);
         let line = cx.update(|window, _| crate::observe::painted_text(window).remove(0));
-        let button = line.bounds.origin.y - crate::primitives::harness::inside(0., 0.).y;
+        let button = line.bounds.origin.y - crate::harness::inside(0., 0.).y;
         assert_eq!(button, px(10.));
     }
 
@@ -7125,7 +7125,7 @@ mod tests {
     #[test]
     fn a_link_among_words_is_a_span_of_their_lines() {
         let mut app = app();
-        let pressed = crate::primitives::harness::Count::default();
+        let pressed = crate::harness::Count::default();
         let count = pressed.clone();
         let cx = open(&mut app, move |_, _| {
             let count = count.clone();
@@ -7194,7 +7194,7 @@ mod tests {
             first.bounds.right() - px(4.),
             first.bounds.origin.y + first.baseline - px(3.),
         );
-        crate::primitives::harness::click(on_words, cx);
+        crate::harness::click(on_words, cx);
         assert_eq!(pressed.get(), 1);
     }
 
@@ -7924,7 +7924,7 @@ mod tests {
         assert_eq!(f32::from(after.origin.y - last.bottom()), 9.);
 
         // The same of parts drawn as elements of their own, a component's.
-        let mut app = crate::primitives::harness::app();
+        let mut app = crate::harness::app();
         let cx = open(&mut app, |_, _| {
             div()
                 .w(px(300.))
@@ -8676,8 +8676,8 @@ mod tests {
             }
         });
         let fills = |cx: &mut gpui_kit::VisualTestContext| {
-            crate::primitives::harness::after(Duration::from_millis(200), cx);
-            crate::primitives::harness::after(Duration::from_millis(200), cx);
+            crate::harness::after(Duration::from_millis(200), cx);
+            crate::harness::after(Duration::from_millis(200), cx);
             let quads = cx.update(|window, _| window.painted_quads());
             (quads.iter().map(|quad| quad.background)).collect::<Vec<_>>()
         };
@@ -8936,17 +8936,17 @@ mod tests {
         // keyboard gave it.
         focus(1, cx);
         assert_eq!(drawn(cx), (rest + 1, unlit));
-        crate::primitives::harness::click(gpui_kit::point(px(300.), px(300.)), cx);
+        crate::harness::click(gpui_kit::point(px(300.), px(300.)), cx);
         focus(1, cx);
         assert_eq!(drawn(cx), (rest, unlit));
-        crate::primitives::harness::keys("a", cx);
+        crate::harness::keys("a", cx);
         frame(cx);
         assert_eq!(drawn(cx), (rest + 1, unlit));
         // `.lights:focus-within .close::before`: red while the focus is among the lights, once its
         // `transition: background var(--fast)` has run.
         let fast = std::time::Duration::from_millis(200);
         focus(2, cx);
-        crate::primitives::harness::after(fast, cx);
+        crate::harness::after(fast, cx);
         let (rings, lit) = drawn(cx);
         assert_eq!(rings, rest);
         assert_ne!(lit, unlit);
@@ -8955,7 +8955,7 @@ mod tests {
         assert_eq!(drawn(cx).0, rest + 1);
         cx.update(|window, cx| window.blur(cx));
         frame(cx);
-        crate::primitives::harness::after(fast, cx);
+        crate::harness::after(fast, cx);
         assert_eq!(drawn(cx), (rest, unlit));
     }
 

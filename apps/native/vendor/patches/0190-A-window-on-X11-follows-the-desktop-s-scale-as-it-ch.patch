@@ -1,0 +1,188 @@
+From 857874fa676fe64396b5ee5815c03b6be4739091 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 13:19:12 +0000
+Subject: [PATCH] A window on X11 follows the desktop's scale as it changes
+
+---
+ gpui_platform_linux/src/linux/x11/client.rs | 45 ++++++++++++++
+ gpui_platform_linux/src/linux/x11/window.rs | 66 ++++++++++++++++-----
+ 2 files changed, 97 insertions(+), 14 deletions(-)
+
+diff --git a/gpui_platform_linux/src/linux/x11/client.rs b/gpui_platform_linux/src/linux/x11/client.rs
+index 2337521..3216734 100644
+--- a/gpui_platform_linux/src/linux/x11/client.rs
++++ b/gpui_platform_linux/src/linux/x11/client.rs
+@@ -519,6 +519,16 @@ impl X11Connection {
+         let screen = &xcb_connection.setup().roots[x_root_index];
+         let compositor_gpu = detect_compositor_gpu(&xcb_connection, screen);
+ 
++        // Where the desktop says its text's size, and with it the scale (`Xft.dpi`), as it changes.
++        check_reply(
++            || "Failed to listen to the root window's properties",
++            xcb_connection.change_window_attributes(
++                screen.root,
++                &xproto::ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
++            ),
++        )
++        .log_err();
++
+         let xcb_connection = Rc::new(xcb_connection);
+ 
+         let ximc = X11rbClient::init(Rc::clone(&xcb_connection), x_root_index, None).ok();
+@@ -908,6 +918,36 @@ impl X11Client {
+         }
+     }
+ 
++    /// The desktop's resources changed: every window is drawn at the scale they say now.
++    fn rescale(&self) {
++        let (windows, scale_factor) = {
++            let mut state = self.0.borrow_mut();
++            let Some(resource_database) =
++                x11rb::resource_manager::new_from_default(&*state.xcb_connection).log_err()
++            else {
++                return;
++            };
++            let scale_factor = get_scale_factor(
++                &state.xcb_connection,
++                &resource_database,
++                state.x_root_index,
++            );
++            state.resource_database = resource_database;
++            if (scale_factor - state.scale_factor).abs() < 0.001 || !valid_scale_factor(scale_factor)
++            {
++                return;
++            }
++            state.scale_factor = scale_factor;
++            let windows: Vec<_> = (state.windows.values())
++                .map(|window| window.window.clone())
++                .collect();
++            (windows, scale_factor)
++        };
++        for window in windows {
++            window.rescale(scale_factor).log_err();
++        }
++    }
++
+     pub(crate) fn get_window(&self, win: xproto::Window) -> Option<X11WindowStatePtr> {
+         let state = self.0.borrow();
+         state
+@@ -1114,6 +1154,11 @@ impl X11Client {
+                     .context("X11: Failed to set window bounds")
+                     .log_err();
+             }
++            Event::PropertyNotify(event)
++                if event.atom == u32::from(xproto::AtomEnum::RESOURCE_MANAGER) =>
++            {
++                self.rescale();
++            }
+             Event::PropertyNotify(event) => {
+                 let window = self.get_window(event.window)?;
+                 window
+diff --git a/gpui_platform_linux/src/linux/x11/window.rs b/gpui_platform_linux/src/linux/x11/window.rs
+index 2165e60..fbdf5de 100644
+--- a/gpui_platform_linux/src/linux/x11/window.rs
++++ b/gpui_platform_linux/src/linux/x11/window.rs
+@@ -271,6 +271,9 @@ pub struct X11WindowState {
+     pub(crate) last_sync_counter: Option<sync::Int64>,
+     bounds: Bounds<Pixels>,
+     scale_factor: f32,
++    /// The smallest it may be, and the largest its GPU draws, in the screen's own pixels.
++    min_size: Option<Size<Pixels>>,
++    max_texture_size: u32,
+     /// Taken when the window is dropped. Its GPU objects use the X connection, so they mustn't
+     /// outlive the window, which a display mode switch relies on.
+     renderer: Option<WgpuRenderer>,
+@@ -416,6 +419,26 @@ where
+ /// Clearing when the flag isn't set is skipped: writing it back would create a
+ /// WM_HINTS property on windows that never requested attention, and would add an
+ /// X round trip to every window state change.
++/// Says how small and how large the window may be, in the screen's own pixels.
++fn set_size_hints(
++    xcb: &XCBConnection,
++    x_window: xproto::Window,
++    min_size: Option<Size<Pixels>>,
++    max_texture_size: u32,
++    scale_factor: f32,
++) -> anyhow::Result<()> {
++    let mut size_hints = WmSizeHints::new();
++    size_hints.min_size = min_size.map(|size| {
++        let size = size.to_device_pixels(scale_factor);
++        (size.width.0, size.height.0)
++    });
++    size_hints.max_size = Some((max_texture_size as i32, max_texture_size as i32));
++    check_reply(
++        || format!("X11 change of WM_SIZE_HINTS failed. max_size: {max_texture_size:?}"),
++        size_hints.set_normal_hints(xcb, x_window),
++    )
++}
++
+ fn set_wm_hints_urgency(xcb: &XCBConnection, x_window: xproto::Window, urgent: bool) {
+     let mut hints = WmHints::new();
+     match WmHints::get(xcb, x_window) {
+@@ -793,20 +816,12 @@ impl X11WindowState {
+             // Set max window size hints based on the GPU's maximum texture dimension.
+             // This prevents the window from being resized larger than what the GPU can render.
+             let max_texture_size = renderer.max_texture_size();
+-            let mut size_hints = WmSizeHints::new();
+-            if let Some(size) = params.window_min_size {
+-                size_hints.min_size =
+-                    Some((f32::from(size.width) as i32, f32::from(size.height) as i32));
+-            }
+-            size_hints.max_size = Some((max_texture_size as i32, max_texture_size as i32));
+-            check_reply(
+-                || {
+-                    format!(
+-                        "X11 change of WM_SIZE_HINTS failed. max_size: {:?}",
+-                        max_texture_size
+-                    )
+-                },
+-                size_hints.set_normal_hints(xcb, x_window),
++            set_size_hints(
++                xcb,
++                x_window,
++                params.window_min_size,
++                max_texture_size,
++                scale_factor,
+             )?;
+ 
+             if let Some(image) = params.icon {
+@@ -846,6 +861,8 @@ impl X11WindowState {
+                 visual_id: visual.id,
+                 bounds: bounds.to_pixels(scale_factor),
+                 scale_factor,
++                min_size: params.window_min_size,
++                max_texture_size,
+                 renderer: Some(renderer),
+                 atoms: *atoms,
+                 input_handler: None,
+@@ -1365,6 +1382,27 @@ impl X11WindowStatePtr {
+         Ok(())
+     }
+ 
++    /// Draws the window at another scale, where it is and in as many of the screen's pixels, as Chromium does: there is room
++    /// in it for more or less.
++    pub fn rescale(&self, scale_factor: f32) -> anyhow::Result<()> {
++        {
++            let mut state = self.state.borrow_mut();
++            let by = state.scale_factor / scale_factor;
++            state.scale_factor = scale_factor;
++            state.bounds = state.bounds.map(|at| at * by);
++            set_size_hints(
++                &self.xcb,
++                self.x_window,
++                state.min_size,
++                state.max_texture_size,
++                scale_factor,
++            )?;
++        }
++        xcb_flush(&self.xcb);
++        self.notify_resize();
++        Ok(())
++    }
++
+     fn notify_resize(&self) {
+         let (content_size, scale_factor) = {
+             let state = self.state.borrow();
+-- 
+2.43.0
+

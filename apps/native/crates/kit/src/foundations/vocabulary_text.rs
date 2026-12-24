@@ -4,17 +4,14 @@
 //! every card. From the locale's words (`althar_words`), read when asked.
 
 use althar_words::{
-    types::{ChoiceWords, KitFoundationsFindingsReachAll, KitFoundationsTaskEndDraft},
+    types::{KitFoundationsFindingsReachAll, KitFoundationsTaskEndDraft},
     words,
 };
 use gpui_kit::SharedString;
 
 use super::{
     device::device,
-    vocabulary::{
-        BlockerStands, BoardLane, FindingsReach, LimitPolicy, PermissionPolicy, RepositoryRole,
-        TaskEnd, TaskStatus,
-    },
+    vocabulary::{BlockerStands, BoardLane, FindingsReach, TaskEnd, TaskStatus},
 };
 
 /// A choice's words that also has a short name: its title, what choosing it means in a line, and the name a summary
@@ -33,17 +30,6 @@ impl From<&'static KitFoundationsTaskEndDraft> for ShortChoiceWords {
             note: words.note.into(),
             short: words.short.into(),
         }
-    }
-}
-
-/// How a project's agents ask before they act.
-pub fn permission_policy_text(policy: PermissionPolicy) -> &'static ChoiceWords {
-    let t = &words().kit.foundations.permission_policy;
-    match policy {
-        PermissionPolicy::Rules => &t.rules,
-        PermissionPolicy::Coordinator => &t.coordinator,
-        PermissionPolicy::AllowAll => &t.all,
-        PermissionPolicy::Ask => &t.ask,
     }
 }
 
@@ -72,29 +58,6 @@ pub fn task_end_text(end: TaskEnd) -> ShortChoiceWords {
                 short: here.short.into(),
             }
         }
-    }
-}
-
-/// What a usage limit does to work.
-pub fn limit_policy_text(policy: LimitPolicy) -> &'static ChoiceWords {
-    let t = &words().kit.foundations.limit_policy;
-    match policy {
-        LimitPolicy::Move => &t.r#move,
-        LimitPolicy::Wait => &t.wait,
-        LimitPolicy::Ask => &t.ask,
-    }
-}
-
-/// A repository's role, as a choice names it.
-pub fn repository_role_text(role: RepositoryRole) -> &'static str {
-    let t = &words().kit.foundations.repository_role;
-    match role {
-        RepositoryRole::Service => t.service,
-        RepositoryRole::Frontend => t.frontend,
-        RepositoryRole::Infrastructure => t.infrastructure,
-        RepositoryRole::Library => t.library,
-        RepositoryRole::Docs => t.docs,
-        RepositoryRole::Other => t.other,
     }
 }
 
@@ -174,20 +137,11 @@ mod tests {
 
     #[test]
     fn every_choice_has_its_words() {
-        for policy in PermissionPolicy::ALL {
-            assert!(!permission_policy_text(policy).title.is_empty());
-        }
         for reach in FindingsReach::ALL {
             assert!(!findings_reach_text(reach).short.is_empty());
         }
         for end in TaskEnd::ALL {
             assert!(!task_end_text(end).short.is_empty());
-        }
-        for policy in LimitPolicy::ALL {
-            assert!(!limit_policy_text(policy).note.is_empty());
-        }
-        for role in RepositoryRole::ALL {
-            assert!(!repository_role_text(role).is_empty());
         }
         for stands in BlockerStands::ALL {
             assert!(!blocker_stands_text(stands).is_empty());

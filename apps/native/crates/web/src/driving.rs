@@ -1,10 +1,7 @@
-//! What the lead and the coordinator do on a page beside their conversation: the shapes the in-page driver (run in
-//! the page's isolated world) answers in, and the host asks in. Everything the driver returns crosses from a page's
-//! document to the host, so the host reads each part as untrusted (`drive::read`). Ports
-//! `apps/desktop/src/main/browser/driving.ts`.
-//!
-//! TypeScript's `X | Failed` is `Result<X, Failed>` here. The driver's methods are the in-page script's: the trait
-//! says them, and the host that runs the script (CEF, over the DevTools protocol) implements it.
+//! What the in-page driver answers with (`globalThis.__altharDriver`, in a world of its own in the page): it finds, reads
+//! and prepares, and the host presses, types and scrolls with real input, so the page sees what it would from a person.
+//! All of it crosses from a page's document, so the host reads each part as untrusted (`drive::read`). The script is the
+//! Electron app's (`apps/desktop/src/main/browser/driving.ts`).
 
 use crate::picked::{BoxRect, Picked};
 
@@ -90,55 +87,3 @@ pub type Scrolled = Result<ScrolledTo, Failed>;
 /// What a field holds after `fill`.
 pub type Filled = Result<String, Failed>;
 pub type Chosen = Result<Vec<String>, Failed>;
-pub type Described = Result<Picked, Failed>;
-
-/// Where a scroll goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScrollTo {
-    Top,
-    Bottom,
-    Up,
-    Down,
-}
-
-/// What `has` looks for on the page: words on it, a selector's element, or a reference's. All the given must hold.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Query {
-    pub text: Option<String>,
-    pub selector: Option<String>,
-    pub r#ref: Option<String>,
-}
-
-/// The in-page driver, `globalThis.__altharDriver` in the page's isolated world. It reads and prepares; the host
-/// presses, types and scrolls with real input events, so the page sees what it would from a person.
-pub trait Driver {
-    /// The page's accessibility tree with references, all of it or one element's subtree, stopping at `limit` elements.
-    fn snapshot(&self, scope: Option<&Target>, limit: usize) -> Result<Snapshot, Failed>;
-    /// Finds an element, scrolling it into view when `scroll` is set.
-    fn locate(&self, target: &Target, scroll: bool) -> Located;
-    /// Gives it the page's focus, so keys and inserted text go to it.
-    fn focus(&self, target: &Target) -> Result<Done, Failed>;
-    /// Selects what a field holds, so text inserted replaces it.
-    fn select_all(&self, target: &Target) -> Result<Done, Failed>;
-    /// Sets a field's value as typing would and tells the page (`input`, `change`), for where real typing didn't take.
-    fn fill(&self, target: &Target, text: &str, replace: bool) -> Filled;
-    /// What a field holds now, or `None` where it holds nothing a person types.
-    fn value_of(&self, target: &Target) -> Option<String>;
-    /// Chooses the options of a `select` by label or value.
-    fn select(&self, target: &Target, values: &[String]) -> Chosen;
-    /// Scrolls the page, or an element: to its top or bottom, a page up or down, or by pixels (positive is down).
-    fn scroll(&self, target: Option<&Target>, to: Option<ScrollTo>, by: Option<f64>) -> Scrolled;
-    /// Whether what is asked for is on the page now.
-    fn has(&self, query: &Query) -> bool;
-    /// How the comment overlay describes an element.
-    fn describe(&self, target: &Target) -> Described;
-    /// How many presses, keys and wheel turns the page has had from a real input device (`isTrusted`), since this
-    /// document began. The host counts its own and yields when there are more: that is the person.
-    fn input(&self) -> f64;
-    /// The page's viewport and document, in CSS pixels.
-    fn layout(&self) -> Layout;
-    /// Outlines a box for a moment, for the person to see where the lead is. Nothing in the page changes or hears of it.
-    fn mark(&self, rect: BoxRect);
-    /// Takes the lead's outlines away at once, so a picture of the page shows the page alone; how many there were.
-    fn unmark(&self) -> usize;
-}

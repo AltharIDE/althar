@@ -417,8 +417,6 @@ impl RenderOnce for Dialog {
                     close(window, cx);
                 }
             }));
-            let close = self.on_close.clone();
-            layer.on_close(Rc::new(move |window, cx| close(window, cx)), cx);
         }
 
         let pop = Pop::sample((id.clone(), "pop"), open, window, cx);
@@ -824,10 +822,8 @@ mod tests {
     };
 
     use super::Dialog;
-    use crate::primitives::{
-        Button, Field, Select, SelectOption,
-        harness::{Count, after, app, click, keys, nodes, open},
-    };
+    use crate::harness::{Count, after, app, click, keys, nodes, open};
+    use crate::primitives::{Button, Field, Select, SelectOption};
 
     fn named(
         role: accesskit::Role,

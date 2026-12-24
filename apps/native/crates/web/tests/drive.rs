@@ -11,8 +11,8 @@ use althar_web::drive::logs::{
     CAPACITY, LogKind, LogLevel, MOST_READ, Which, log_words, logs_of, read_logs, trouble_since,
 };
 use althar_web::drive::read::{
-    answer_of, chosen_of, described_of, done_of, filled_of, input_of, layout_of, located_of,
-    scrolled_of, snapshot_of,
+    answer_of, chosen_of, done_of, filled_of, input_of, layout_of, located_of, scrolled_of,
+    snapshot_of,
 };
 use althar_web::drive::words::{
     self, Cause, DialogType, PageDialog, PageFacts, PageLine, Place, Refusal, SignInService, Whose,
@@ -497,11 +497,6 @@ fn the_driver_reads_a_snapshot_a_layout_a_scroll_a_fill_a_choice_and_a_descripti
         chosen_of(&json!({ "ok": true, "chosen": vec!["x"; 101] })),
         None
     );
-    assert_eq!(
-        described_of(&json!({ "ok": true, "picked": picked_json() })),
-        Some(Ok(picked()))
-    );
-    assert_eq!(described_of(&json!({ "ok": true, "picked": {} })), None);
     assert!(done_of(&json!({ "ok": true })).unwrap().is_ok());
     assert_eq!(
         done_of(&json!({ "ok": false, "why": "No." })),
