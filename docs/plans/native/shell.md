@@ -120,6 +120,7 @@ of its own. One published without them leaves its people on Electron, told of no
 | --- | --- | --- |
 | Leaves alone what this computer is too old for | `src/main/updates/runsHere.ts`, its line in `updater.ts`; `tests/main/updates/runsHere.test.ts` | 82f504a0f |
 | Reads `althar*.yml`, and its release carries it beside `latest*.yml` | `src/main/updates/channel.ts`, its line in `updater.ts`; `scripts/feeds.ts`; in `release.yml`, the draft's step that names both and Node set up for every release; `tests/scripts/releaseFeeds.test.ts`; `README.md`, `docs/decisions/packaging.md` | d05928092 |
+| Tells a computer the native app can't open on of the last Electron version's patches | `orPatches` in `src/main/updates/channel.ts`, `left` in `updater.ts`; `tests/scripts/releaseFeeds.test.ts` | 7686de91c |
 | Tries a version before it is put in place | `src/main/updates/trial.ts`, `updater.ts`, `left` in `updates.ts`, what `main.ts` gives `updates.start`; `cantOpen` in `src/main/diagnostics/crashReports.ts`; `tests/main/updates/trial.test.ts` | 103f9abd6, 948195f54 |
 | Quits as its session ends, though its runtime went first: not needed for the move, a fault of its own | `src/main/quit/quit.ts`; `tests/main/quit/quit.test.ts` | 706afd33a, which applies to main by itself |
 | Every migration of the native app's store | `packages/persistence-sqlite/src/migrations`; main has them | none |
