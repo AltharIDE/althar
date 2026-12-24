@@ -7,7 +7,7 @@
  *   bun run order
  *
  * The app is built as what ships is, with its names and its test hooks, and run by the budget's driver under ran.c. On
- * Linux and x86-64. Run it when much of the app has changed: until then, a function that is new to it is left where
+ * Linux and x86-64, as root (ran.c). Run it when much of the app has changed: until then, a function that is new to it is left where
  * the linker puts it, and costs memory, never a wrong build.
  */
 import { execFileSync } from 'node:child_process'
@@ -22,6 +22,8 @@ const out = join(native, 'conformance/out/order')
 const SCENARIOS = ['ten-tasks', 'thread-282']
 const node = execFileSync('node', ['-p', 'process.execPath'], { encoding: 'utf8' }).trim()
 
+if (process.getuid?.() !== 0)
+  throw new Error('The order is recorded as root, whom alone the app lets see into it: sudo -E env PATH="$PATH" HOME="$HOME" bun run order')
 mkdirSync(out, { recursive: true })
 buildProgram(['--features', 'test-hooks'], process.env, ['-C', 'strip=none'])
 const app = join(out, 'althar-native')

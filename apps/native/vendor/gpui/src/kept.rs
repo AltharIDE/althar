@@ -1081,9 +1081,15 @@ impl Window {
             return true;
         };
         let top = if top == was { layout } else { top };
-        self.lay_out_in_place(top, top, None, input, cx);
-        (self.layout_engine.as_ref())
-            .is_some_and(|engine| engine.shapes_around(top, layout) == shapes)
+        let takes = self.lay_out_in_place(top, top, None, input, cx);
+        // Nothing around the top says what room it takes, as a list's row, so it is asked itself: no more than a layout
+        // unit off, it takes what it did.
+        let [.., width, height] = shapes[0];
+        let as_much = takes
+            .is_none_or(|[w, h]| (w - width).abs() < 1. / 32. && (h - height).abs() < 1. / 32.);
+        as_much
+            && (self.layout_engine.as_ref())
+                .is_some_and(|engine| engine.shapes_around(top, layout) == shapes)
     }
 
     /// The part `facts`, where it was drawn alone and what it is in is drawn anew after all.
@@ -2720,6 +2726,63 @@ mod tests {
             assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
             drawn.borrow_mut().clear();
         }
+    }
+
+    /// A list's row is laid out by itself: nothing around it says what room it takes but it, and it is drawn alone only
+    /// while it takes what it did.
+    #[gpui::test]
+    fn a_lists_row_that_comes_to_be_taller_moves_those_under_it(cx: &mut TestAppContext) {
+        struct Tall(Pixels, u32);
+        struct Thread(crate::ListState, Vec<Entity<Tall>>, Rc<Cell<usize>>);
+        impl Render for Thread {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.2.set(self.2.get() + 1);
+                let rows = self.1.clone();
+                crate::list(self.0.clone(), move |at, _, _| {
+                    let row = rows[at].clone();
+                    let draw = move |_: &mut Window, cx: &mut App| {
+                        let Tall(tall, hue) = *row.read(cx);
+                        div().w_full().child(div().h(tall).w_full().bg(rgb(hue)))
+                    };
+                    kept(("row", at), (), draw).into_any_element()
+                })
+                .size_full()
+            }
+        }
+        struct Screen(Entity<Thread>);
+        impl Render for Screen {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(self.0.clone().kept())
+            }
+        }
+        let state = crate::ListState::new(3, crate::ListAlignment::Top, px(10.));
+        let (list, threads) = (state.clone(), Rc::new(Cell::new(0)));
+        let (mut rows, drawn) = (Vec::new(), threads.clone());
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            rows = (0..3).map(|_| cx.new(|_| Tall(px(20.3), 0))).collect();
+            Screen(cx.new(|_| Thread(list, rows.clone(), drawn)))
+        });
+        cx.simulate_resize(size(px(200.), px(300.)));
+        cx.run_until_parked();
+        let mut change = |cx: &mut VisualTestContext, tall: f32, hue: u32| {
+            threads.set(0);
+            rows[0].update(cx, |row, cx| {
+                *row = Tall(px(tall), hue);
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let (drawn, under) = (
+                threads.get(),
+                state.bounds_for_item(1).expect("it shows").top(),
+            );
+            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+            (drawn, f32::from(under).round())
+        };
+        // Otherwise coloured, it is drawn alone; taller and shorter, with what it is in.
+        assert_eq!(change(cx, 20.3, 0xff0000), (0, 20.));
+        assert_eq!(change(cx, 60.3, 0xff0000), (1, 60.));
+        assert_eq!(change(cx, 10.3, 0xff0000), (1, 10.));
+        assert_eq!(change(cx, 10.3, 0x00ff00), (0, 10.));
     }
 
     /// A part that draws a box as wide as what it is told says, as a test's words are painted by their size alone.

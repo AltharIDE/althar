@@ -30,6 +30,8 @@ use crate::shared::words::clock;
 pub struct StuckBy {
     pub agents: Vec<AgentStatus>,
     pub known: Rc<Vec<AgentModels>>,
+    /// The agents the person turned off, none of which is offered a sign-in.
+    pub off: std::collections::BTreeSet<String>,
     pub names: ModelNames,
     pub pins: Option<Vec<String>>,
     /// The worker its lead runs on, by its id and name.
@@ -243,15 +245,17 @@ fn fix_of(
         return Some((text.fix.worker(name), CallAct::Computer(id.clone())));
     }
     match ways.fix? {
-        Fix::SignIn => stuck.agent_id.as_ref().map(|agent| {
-            let label = match (&stuck.provider, &stuck.model) {
-                (Some(provider), Some(model)) if stuck.why == Why::SignedOut => text
-                    .fix
-                    .provider(&by.names.provider(Some(agent), Some(model), provider)),
-                _ => text.fix.sign_in.to_owned(),
-            };
-            (label, CallAct::SignIn(agent.clone()))
-        }),
+        Fix::SignIn => (stuck.agent_id.as_ref())
+            .filter(|agent| !by.off.contains(*agent))
+            .map(|agent| {
+                let label = match (&stuck.provider, &stuck.model) {
+                    (Some(provider), Some(model)) if stuck.why == Why::SignedOut => text
+                        .fix
+                        .provider(&by.names.provider(Some(agent), Some(model), provider)),
+                    _ => text.fix.sign_in.to_owned(),
+                };
+                (label, CallAct::SignIn(agent.clone()))
+            }),
         Fix::Install => stuck
             .agent_id
             .as_ref()

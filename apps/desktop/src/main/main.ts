@@ -439,6 +439,7 @@ void ready.then(() => {
     },
     launch.background,
     launch.mark,
+    (version, why) => crashes.report((sender) => sender.cantOpen(version, why)),
   )
   sayMenu = () =>
     showMenu({

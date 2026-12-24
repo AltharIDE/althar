@@ -8,7 +8,7 @@
 //! The field is gpui-base's input on the module's `.find input`, as the project switcher's is. On a row, typing a
 //! character moves focus to the field (the web's browser then types it there; GPUI has no key to replay).
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, panic::Location, rc::Rc};
 
 use althar_kit::{
     ActiveTheme as _,
@@ -20,16 +20,17 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::{Icon, IconName, device::device, mod_key},
     observe::Observe as _,
-    primitives::{Button, ButtonSize, Path, Pressable, after_frame, spoken_path},
+    primitives::{Button, ButtonSize, LineInput, Path, Pressable, after_frame, spoken_path},
     theme::colour,
 };
 use althar_words::{types::RepositoryPickText, words};
 use gpui_kit::{
-    App, ClickEvent, ElementId, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    AnyElement, App, Bounds, ClickEvent, Element, ElementId, FocusHandle, Focusable as _,
+    GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
+    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled, Subscription, Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
-    div,
+    base::input::{InputEditorStyle, InputEvent, InputState},
+    div, point,
     prelude::FluentBuilder as _,
     px,
 };
@@ -322,7 +323,7 @@ impl RenderOnce for RepositoryPick {
                             .observe()
                             .into_any_element()
                         })
-                        .element(if disabled {
+                        .element(on_a_whole_pixel(if disabled {
                             // A disabled input is its placeholder, undimmed, as the web draws it.
                             div()
                                 .flex()
@@ -336,8 +337,8 @@ impl RenderOnce for RepositoryPick {
                                 .child(find_words.clone())
                                 .into_any_element()
                         } else {
-                            Input::new(&find).into_any_element()
-                        }),
+                            LineInput::new(&find).into_any_element()
+                        })),
                 ),
         );
 
@@ -384,6 +385,67 @@ impl RenderOnce for RepositoryPick {
             }
         }
         pick
+    }
+}
+
+/// What is typed in, set from a whole pixel down, a half up: Chromium snaps where a field's words scroll before it
+/// sets them, so in a box between pixels they are a pixel lower than rounding where they end up would put them.
+fn on_a_whole_pixel(input: impl IntoElement) -> AnyElement {
+    Snapped(input.into_any_element()).into_any_element()
+}
+
+/// Its child, moved down or up to the nearest whole pixel before anything in it is placed.
+struct Snapped(AnyElement);
+
+impl Element for Snapped {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.0.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let y = f32::from(bounds.origin.y);
+        let down = point(px(0.), px((y + 0.5).floor() - y));
+        // Not by `with_element_offset`, which moves by whole pixels alone.
+        let offset = window.element_offset() + down;
+        window.with_absolute_element_offset(offset, |window| self.0.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.paint(window, cx);
     }
 }
 
@@ -753,6 +815,39 @@ mod plays {
                 .on_add(move |_, _| *added.borrow_mut() += 1)
                 .into_any_element()
         })
+    }
+
+    /// Where a mark 6.9375 px into a wrapped box is painted, the box `top` down: where a field's words are.
+    fn mark_at(top: f32) -> f32 {
+        use gpui_kit::{ParentElement as _, Styled as _};
+        let mut app = harness::app();
+        let red = gpui_kit::rgb(0xff0000);
+        let cx = harness::open(&mut app, move |_, _| {
+            let mark = gpui_kit::div().pt(gpui_kit::px(6.9375)).child(
+                gpui_kit::div()
+                    .w(gpui_kit::px(10.))
+                    .h(gpui_kit::px(4.))
+                    .bg(red),
+            );
+            gpui_kit::div()
+                .pt(gpui_kit::px(top))
+                .child(crate::repository_pick::on_a_whole_pixel(mark))
+                .into_any_element()
+        });
+        let red = Some(red.into());
+        cx.update(|window, _| {
+            (window.painted_quads().iter())
+                .find(|quad| quad.background.as_solid() == red)
+                .map(|quad| quad.bounds.origin.y.0 / window.scale_factor() - 16.)
+                .expect("the mark")
+        })
+    }
+
+    #[test]
+    fn a_field_s_words_are_set_from_a_whole_pixel_a_half_up() {
+        assert_eq!(mark_at(0.), 7.);
+        assert_eq!(mark_at(0.5), 8.);
+        assert_eq!(mark_at(0.25), 7.);
     }
 
     #[test]

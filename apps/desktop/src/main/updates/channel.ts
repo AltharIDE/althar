@@ -1,9 +1,9 @@
 /*
  * Which of a release's feeds the updater reads (ADR-024). A release carries two for each system. `althar*.yml` names the newest
- * version there is, and every app from 0.13 on reads it. `latest*.yml` is what electron-updater reads unless told otherwise, so all
- * that 0.12 and older can: once Althar is the native app, it names the last Electron version for good
- * (apps/native/scripts/package/olderFeeds.ts), so nobody goes from 0.12 straight to an app 0.12 can't tell this computer runs, or
- * whose store it couldn't open again. Until then the two are the same (scripts/feeds.ts).
+ * version there is, and every app that has this file reads it. `latest*.yml` is what electron-updater reads unless told otherwise, so
+ * all that 0.12 and older can: once Althar is the native app, it names the last Electron version for good
+ * (apps/native/scripts/package/olderFeeds.ts), so whoever is on an older one goes to that version first, which can tell whether
+ * the native app opens here (runsHere.ts, trial.ts), and knows its store. Until then the two are the same (scripts/feeds.ts).
  */
 
 export const CHANNEL = 'althar'

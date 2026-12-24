@@ -16,8 +16,8 @@ use althar_kit::{
     foundations::{Icon, IconName},
     observe::Observe as _,
     primitives::{
-        Button, ClickHandler, Field, FieldError, IconButton, IconButtonSize, InitialFocus, LiveDot,
-        Opener, Opening, Placement, Popover, Pressable,
+        Button, ClickHandler, Field, FieldError, IconButton, IconButtonSize, InitialFocus,
+        LineInput, LiveDot, Opener, Opening, Placement, Popover, Pressable,
     },
     theme::colour,
 };
@@ -26,7 +26,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled, Subscription, Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
     px,
@@ -359,7 +359,7 @@ impl RenderOnce for ProjectSwitcher {
                             })
                             .flex_1()
                             .min_w(px(0.))
-                            .child(Input::new(&find))
+                            .child(LineInput::new(&find))
                             .observe(),
                     ),
                 )

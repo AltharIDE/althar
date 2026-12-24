@@ -139,6 +139,8 @@ test('brings a removed project back as its folder is added again: as it was, wit
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await expect(tabs.getByRole('button', { name: /^kestrel/ })).toHaveAttribute('aria-current', 'page')
     await expect(tabs.getByRole('button', { name: /^Payments/ })).toHaveCount(0)
+    // Open on its work, not on the settings it was removed from.
+    await expect(page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: /^Tasks/ })).toBeChecked()
     await backToWork(page)
     await expect(shown(page, 'Back in Althar: you added its folder again.')).toBeVisible()
     await expect(shown(page, 'Add a retry to the checkout call').first()).toBeVisible()

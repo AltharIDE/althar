@@ -7,9 +7,26 @@ name: native
 on:
   # From queue.yml, for a pull request in the merge queue.
   workflow_call:
+  # By hand, on any branch: all of it, or, where specs are named, those alone, which takes a build and minutes:
+  #   gh api -X POST repos/{owner}/{repo}/actions/workflows/native.yml/dispatches \
+  #     -f ref=<branch> -f 'inputs[specs]=dragOut contrast' -f 'inputs[systems]=["macos-15"]'
+  # and, where only specs changed since a run by hand built the app, -f 'inputs[built]=<that run's id>' for two minutes of it.
   workflow_dispatch:
-  # A branch the native port is pushed to when it should be checked on every platform: until this workflow is on main,
-  # it can't be run by hand, and the port's own branches push too often to build on three platforms each time.
+    inputs:
+      specs:
+        description: End-to-end specs, by name, to run alone.
+        type: string
+        default: ''
+      systems:
+        description: The systems to run those on, as a JSON list.
+        type: string
+        default: '["ubuntu-24.04", "macos-15", "windows-2025"]'
+      built:
+        description: The run whose build of the app to take, where only the specs have changed since, by its id.
+        type: string
+        default: ''
+  # A branch the native port is pushed to when it should be checked on every platform: the port's own branches push too
+  # often to build on three platforms each time.
   push:
     branches: [claude/native-ci]
   pull_request:
@@ -29,14 +46,18 @@ on:
 
 permissions:
   contents: read
+  # An earlier run's build, for specs run alone.
+  actions: read
 
 concurrency:
-  group: native-${{ github.ref }}
+  # Specs run alone end no whole run, and none ends them.
+  group: native-${{ github.ref }}${{ inputs.specs && github.run_id || '' }}
   cancel-in-progress: true
 
 jobs:
   verify:
     name: Native, generated and checked
+    if: ${{ !inputs.specs }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -55,7 +76,7 @@ jobs:
       - run: bun run check
         working-directory: apps/native
       # The conformance suite's own helpers.
-      - run: bun test conformance/web
+      - run: bun test conformance
         working-directory: apps/native
       - run: bun run tokens:check
         working-directory: apps/native
@@ -99,6 +120,7 @@ jobs:
   # well. Beside `verify`, whose answers don't wait on the compiler this fetches.
   windows-checked:
     name: Native for Windows, type-checked
+    if: ${{ !inputs.specs }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -116,7 +138,7 @@ jobs:
   # cosmic-text), so the kit's tests are where a metric held to Chromium on Linux shows whether it holds elsewhere.
   gpui:
     name: Native on GPUI (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     strategy:
       fail-fast: false
       matrix:
@@ -166,7 +188,7 @@ jobs:
   # and beside the suites above rather than after them, which take their hour.
   kit-areas:
     name: Native kit by area
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -197,7 +219,7 @@ jobs:
   # nothing above runs them. None is left out for want of a font (vendor/tests/fonts).
   vendored:
     name: The vendored GPUI's own tests
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     defaults:
@@ -215,7 +237,7 @@ jobs:
 
   window:
     name: Native window's tests (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     strategy:
       fail-fast: false
       matrix:
@@ -235,7 +257,7 @@ jobs:
   # and a person waiting on Windows' answer waits for the longer of the two, not their sum.
   windows-app:
     name: Native app on Windows
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -300,7 +322,7 @@ jobs:
   # a logout ask it, by AppKit's own call for it (osascript's), which waits while Althar asks the person.
   mac-app:
     name: Native app on macOS
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     runs-on: macos-15
     timeout-minutes: 60
     defaults:
@@ -330,6 +352,9 @@ jobs:
       # and then what Finder's own Copy leaves.
       - if: ${{ !cancelled() }}
         run: python3 vendor/tests/run.py gpui_platform_macos pasteboard
+      # Its lines of text: a mark for the direction takes no room.
+      - if: ${{ !cancelled() }}
+        run: python3 vendor/tests/run.py gpui_platform_apple layout_line
       - if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: vendor/tests/finder.sh
@@ -339,7 +364,7 @@ jobs:
   # turned off, on Windows the same switch Electron's is.
   moves:
     name: Moving from Electron (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     strategy:
       fail-fast: false
       matrix:
@@ -385,12 +410,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: ${{ fromJSON(inputs.systems || '["ubuntu-24.04", "macos-15", "windows-2025"]') }}
     uses: ./.github/workflows/native-specs.yml
     with:
       os: ${{ matrix.os }}
       # Each skips itself where the system hasn't what it tries, as full screen's room for a Mac's traffic lights.
       specs: >-
+        ${{ inputs.specs || '
         smoke window quit language newProject panes fullScreen
         inTray app update savePicture browser viewer computers handed links homesManage
         files images drafts terminal terminalBar finderFile dictation screenshots commandLine report crashReports phones
@@ -412,16 +438,18 @@ jobs:
         usage waiting waitingForPerson webReach welcome workspaceSetup workspaceTerminal workspaceTools workspaceWork
         workspaces
         readAhead threadPlace zoom readAloud copiedWords
+        ' }}
       # Windows takes longest, and a spec that fails there waits four minutes, twice.
-      parts: ${{ matrix.os == 'windows-2025' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' }}
+      parts: ${{ inputs.specs && '[1]' || matrix.os == 'windows-2025' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' }}
       web: true
-      electron: true
+      electron: ${{ !inputs.specs }}
+      built: ${{ inputs.built || '' }}
 
   # WSL as it is, not a stand-in for it: a distribution on the runner, listed, run in, copied into and kept running as a
   # workspace there is (crates/shell/tests/wsl_live.rs). WSL 1, which a runner with no nested virtualisation has.
   wsl:
     name: WSL with a real distribution
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    if: ${{ !inputs.specs && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:

@@ -7,9 +7,11 @@ use std::collections::HashMap;
 use std::io;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
+use ureq::config::ConfigBuilder;
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
+use ureq::typestate::AgentScope;
 use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{Connector as _, NextTimeout, RustlsConnector};
 use ureq::{Agent, Proxy, ProxyProtocol};
@@ -131,6 +133,8 @@ pub fn ways_for(url: &str) -> Vec<String> {
     proxy_for(url, found()).into_iter().collect()
 }
 
+/// How long an answer may bring nothing before it is taken to have stopped, as after the computer slept.
+const STALLED: Duration = Duration::from_secs(60);
 /// How long a connection may take to be made.
 const CONNECTS: Duration = Duration::from_secs(15);
 /// How long a proxy has to answer before the next said is tried.
@@ -177,24 +181,25 @@ fn answers(way: &str) -> bool {
 
 /// The proxy a request takes of those said: the first that answers, or none where that is no proxy; where none does, the
 /// first it can go through, whose refusal is then said.
-fn taken(ways: &[String], silent: &Silent, answers: impl Fn(&str) -> bool) -> Option<Proxy> {
+fn taken(ways: &[String], silent: &Silent, answers: impl Fn(&str) -> bool) -> Option<String> {
     let now = Instant::now();
-    let usable: Vec<(&String, Option<Proxy>)> = (silent.last(ways, now).into_iter())
-        .filter_map(|way| match way == crate::system::proxies::DIRECT {
-            true => Some((way, None)),
-            false => Proxy::new(way).ok().map(|proxy| (way, Some(proxy))),
-        })
+    let direct = |way: &String| way == crate::system::proxies::DIRECT;
+    let usable: Vec<&String> = (silent.last(ways, now).into_iter())
+        .filter(|way| direct(way) || Proxy::new(way).is_ok())
         .collect();
     // One alone isn't asked first: the request finds out.
     if usable.len() > 1 {
-        for (way, proxy) in &usable {
-            if proxy.is_none() || answers(way) {
-                return proxy.clone();
+        for way in &usable {
+            if direct(way) || answers(way) {
+                return Some((*way).clone()).filter(|way| !direct(way));
             }
             silent.was(way, now);
         }
     }
-    usable.into_iter().next().and_then(|(_, proxy)| proxy)
+    usable
+        .first()
+        .map(|way| (*way).clone())
+        .filter(|way| !direct(way))
 }
 
 /// rustls on ring, which has no post-quantum key exchange (aws-lc has, at the cost of a C build): the classical ones,
@@ -204,14 +209,89 @@ fn ring() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
+/// The proxy a request to `url` goes through now; none for direct.
+fn way_now(url: &str) -> Option<Proxy> {
+    way_for(url).and_then(|way| Proxy::new(&way).ok())
+}
+
+fn way_for(url: &str) -> Option<String> {
+    static SILENT: OnceLock<Silent> = OnceLock::new();
+    taken(&ways_for(url), SILENT.get_or_init(Silent::default), answers)
+}
+
 /// An agent for a request to `url`, waiting at most `timeout` for it whole; none for no limit.
 pub fn agent_for(url: &str, timeout: Option<Duration>) -> Agent {
-    static SILENT: OnceLock<Silent> = OnceLock::new();
-    let silent = SILENT.get_or_init(Silent::default);
-    agent_by(taken(&ways_for(url), silent, answers), timeout)
+    agent_by(way_now(url), timeout)
+}
+
+/// Agents that answer as `fetch` does, for the runtime's calls ([`crate::runtime`]): any status is an answer, and a
+/// redirect the caller's to follow. One for each proxy, so calls to a host share its connections.
+pub(crate) struct Agents(Mutex<Pool>);
+
+struct Pool {
+    agents: Vec<(Option<String>, Agent)>,
+    /// When one was last asked for, by the clock that stops as the computer sleeps, where it does, and by the one that
+    /// doesn't.
+    asked: Option<(Instant, SystemTime)>,
+}
+
+/// Whether the computer slept between two moments, by how much further its clock went than the time it was awake. A clock
+/// set forward reads the same, and costs a connection made anew.
+fn slept(awake: Duration, clock: Duration) -> bool {
+    clock > awake + Duration::from_secs(5)
+}
+
+impl Agents {
+    pub(crate) const fn new() -> Agents {
+        Agents(Mutex::new(Pool {
+            agents: Vec::new(),
+            asked: None,
+        }))
+    }
+
+    /// The agent for a request to `url`, by the way the system says now.
+    pub(crate) fn for_url(&self, url: &str) -> Agent {
+        let way = way_for(url);
+        let mut pool = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (now, clock) = (Instant::now(), SystemTime::now());
+        if let Some((was, clock_was)) = pool.asked.replace((now, clock))
+            && slept(
+                now - was,
+                clock.duration_since(clock_was).unwrap_or_default(),
+            )
+        {
+            // The connections kept have gone meanwhile, though nothing has said so.
+            pool.agents.clear();
+        }
+        if let Some((_, agent)) = pool.agents.iter().find(|(by, _)| *by == way) {
+            return agent.clone();
+        }
+        let proxy = way.as_ref().and_then(|way| Proxy::new(way).ok());
+        let config = |config: ConfigBuilder<AgentScope>| {
+            config
+                .http_status_as_error(false)
+                .max_redirects(0)
+                .max_redirects_will_error(false)
+                .allow_non_standard_methods(true)
+        };
+        let agent = agent_with(proxy, None, config);
+        pool.agents.push((way, agent.clone()));
+        agent
+    }
 }
 
 fn agent_by(proxy: Option<Proxy>, timeout: Option<Duration>) -> Agent {
+    // A download takes as long as it takes, but for one whose other end has gone: nothing else would say so.
+    agent_with(proxy, timeout, |config| {
+        config.timeout_per_read(Some(STALLED))
+    })
+}
+
+fn agent_with(
+    proxy: Option<Proxy>,
+    timeout: Option<Duration>,
+    more: impl FnOnce(ConfigBuilder<AgentScope>) -> ConfigBuilder<AgentScope>,
+) -> Agent {
     let tls = TlsConfig::builder()
         .root_certs(roots())
         .unversioned_rustls_crypto_provider(ring())
@@ -222,7 +302,7 @@ fn agent_by(proxy: Option<Proxy>, timeout: Option<Duration>) -> Agent {
         tunnels && proxy.username().is_none()
     });
     let through = signs.map(through);
-    let config = Agent::config_builder()
+    let config = more(Agent::config_builder())
         .tls_config(tls)
         .proxy(proxy.filter(|_| through.is_none()))
         .timeout_global(timeout)
@@ -312,6 +392,7 @@ mod tests {
         let taken = |ways: &[&str]| {
             let ways: Vec<String> = ways.iter().map(|way| (*way).to_owned()).collect();
             taken(&ways, &Silent::default(), |_| true)
+                .map(|way| Proxy::new(&way).unwrap())
                 .map(|proxy| format!("{} {}", proxy.host(), proxy.port()))
         };
         assert_eq!(
@@ -331,6 +412,13 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_kept_through_sleep_isnt_used_again() {
+        let secs = Duration::from_secs;
+        assert!(slept(secs(3), secs(3_600)));
+        assert!(!slept(secs(14), secs(14)) && !slept(secs(14), secs(0)));
+    }
+
+    #[test]
     fn goes_on_to_the_next_where_one_doesnt_answer_and_tries_that_last_for_a_while() {
         let ways = ["http://gone:1", "http://there:2", "direct://"].map(str::to_owned);
         let silent = Silent::default();
@@ -340,7 +428,7 @@ mod tests {
                 asked.borrow_mut().push(way.to_owned());
                 way.contains(up)
             })
-            .map(|proxy| proxy.host().to_owned())
+            .map(|way| Proxy::new(&way).unwrap().host().to_owned())
         };
         assert_eq!(take(&ways, "there").as_deref(), Some("there"));
         assert_eq!(take(&ways, "there").as_deref(), Some("there"));
