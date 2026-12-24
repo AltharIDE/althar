@@ -160,7 +160,7 @@ pub fn follow(connected: Connected, feed: Feed, lane: LiveLane, runtime: &Runtim
                     deltas: Some(true),
                     ..WatchLivePayload::default()
                 });
-                // The client is let go: a watch never keeps a connection open that whoever connects it has dropped.
+                // The watch holds the connection itself, until whoever connected it closes it (`Connected`).
                 drop(client);
                 feed.watch_started();
                 let mut whole = Whole::default();

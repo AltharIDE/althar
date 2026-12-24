@@ -282,6 +282,14 @@ wrap_request_context_handler! {
             };
             if !confined {
                 WAITS.with(|waits| waits.borrow_mut().remove(&making.page));
+                // What it was told waits for nothing now, its closing among it.
+                let waited = (PENDING.with(|pending| pending.borrow_mut().remove(&making.page)))
+                    .unwrap_or_default();
+                let closes = (waited.iter()).any(|said| matches!(said, ToHelper::Close { .. }));
+                if closes {
+                    say(&FromHelper::Closed { page: making.page });
+                    return;
+                }
                 // Never opened with more in reach than its run, or with Althar's own listeners.
                 say(&FromHelper::Crashed {
                     page: making.page,
@@ -538,6 +546,7 @@ fn handle(message: ToHelper) {
                 ways: Mutex::new(ways),
                 sent: Mutex::new(None),
                 moved: AtomicBool::new(false),
+                popped: AtomicBool::new(false),
                 failed: AtomicBool::new(false),
                 muted: AtomicBool::new(false),
                 working: AtomicBool::new(false),
@@ -587,7 +596,8 @@ fn handle(message: ToHelper) {
         ToHelper::Working { page, working } => with_page(page, |_, shared| {
             shared.working.store(working, Ordering::SeqCst)
         }),
-        ToHelper::Navigate { page, url } => with_page(page, |browser, _| {
+        ToHelper::Navigate { page, url } => with_page(page, |browser, shared| {
+            shared.popped.store(false, Ordering::SeqCst);
             if let Some(frame) = browser.main_frame() {
                 frame.load_url(Some(&text(&url)));
             }
@@ -857,6 +867,10 @@ fn handle(message: ToHelper) {
             }
             callback.cont(Some(&mut chosen));
         }),
+        // One that was never made has nothing to close, and the window waits to hear that it is.
+        ToHelper::Close { page } if !PAGES.with(|pages| pages.borrow().contains_key(&page)) => {
+            say(&FromHelper::Closed { page });
+        }
         ToHelper::Close { page } => host(page, |host| {
             keep_cookies(host);
             host.close_browser(1);
