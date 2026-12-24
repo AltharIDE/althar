@@ -16,7 +16,8 @@ use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::brands::Brand;
 use althar_kit::foundations::{BrandMark, Icon, IconName};
 use althar_kit::primitives::{
-    Button, ButtonSize, ButtonVariant, Dialog, IconButton, IconButtonSize, Problem, Switch,
+    Button, ButtonSize, ButtonVariant, Dialog, HeadingLevel, IconButton, IconButtonSize, Problem,
+    Switch,
 };
 use althar_kit_setup::tool_tiles::{
     AddServerDialog, AddSkillDialog, Failed, Reach, ServerSheet, ServerStarter, ServerTileModel,
@@ -854,6 +855,7 @@ impl ToolsSection {
             sync,
             files,
         )
+        .heading_level(HeadingLevel::H2)
         .files_error(unread)
         .on_retry_files(self.act(move |me| {
             let read = keys::server_detail(&detail_name, detail_repository.as_deref());
@@ -1390,6 +1392,7 @@ impl ToolsSection {
             projects.to_vec(),
             self.back(),
         )
+        .heading_level(HeadingLevel::H2)
         .back(words().app.settings.tool_item.skills.back)
         .on_roles(move |roles, _, _| {
             let roles: Vec<&str> = roles.iter().map(|role| role.name()).collect();

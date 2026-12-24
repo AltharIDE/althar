@@ -157,6 +157,8 @@ struct Trigger {
     forced: Forced,
 }
 
+impl althar_kit::primitives::Presses for Trigger {}
+
 impl Opener for Trigger {
     fn opening(self, opening: Opening) -> (AnyElement, bool) {
         (
@@ -294,6 +296,7 @@ impl RenderOnce for ProjectSwitcher {
                 muted_foreground: colour(theme.t_3),
                 caret: colour(theme.t_1),
                 selection: colour(theme.selection),
+                diagnostics: althar_kit::spelling::marks(),
                 ..InputEditorStyle::default()
             })
         });

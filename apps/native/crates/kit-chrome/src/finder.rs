@@ -312,7 +312,7 @@ impl RenderOnce for Finder {
             // The `<input>`'s box, which is a line of its own type high (below).
             .h_full()
             .cursor_text()
-            .child(LineInput::new(&line))
+            .child(LineInput::new(&line).spell_check(false))
             .aria(Aria {
                 has_popup: Some(HasPopup::Listbox),
                 ..Aria::default()
@@ -452,11 +452,7 @@ impl RenderOnce for Finder {
             .child(
                 el(&STYLES, "said")
                     .tag("span")
-                    .attr("aria-live", "polite")
-                    .element(althar_kit::aria::says(
-                        (id.clone(), "said"),
-                        said.clone().unwrap_or_default(),
-                    ))
+                    .live((id.clone(), "said"))
                     .when_some(said, |said, words| said.element(VisuallyHidden::new(words))),
             )
             .child(results)

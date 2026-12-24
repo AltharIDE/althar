@@ -251,8 +251,11 @@ export const stillNative = (app: App) => {
     reveal: async (slug: string) => void titles.set(slug, await reveal(slug)),
     growFinishedCards: async () => void (await ask('grow cards')),
     atWork: async (slug: string) => {
-      titles.set(slug, await reveal(slug))
+      const title = await reveal(slug)
+      titles.set(slug, title)
       await expect(window.marked('data-at-work', slug)).toHaveCount(1)
+      // By which `finished` is told: that it goes from there.
+      await expect(window.getByRole('region', { name: 'Running' }).getByText(title).first()).toBeVisible()
     },
     finished: (slug: string) => expect(window.getByRole('region', { name: 'Running' }).getByText(titles.get(slug) ?? slug)).toHaveCount(0),
     scrollToEnd: async (text: string) => {

@@ -377,6 +377,7 @@ impl RenderOnce for FindBar {
             }
         };
         let field = Field::new((id.clone(), "field"))
+            .spell_check(false)
             .aria_label(t.find_label)
             .placeholder(t.find)
             .default_value(first)
@@ -483,8 +484,7 @@ impl RenderOnce for FindBar {
             .child(
                 el(&STYLES, if none { "count none" } else { "count" })
                     .tag("span")
-                    .attr("aria-live", "polite")
-                    .element(althar_kit::aria::says((id.clone(), "count"), count.clone()))
+                    .live((id.clone(), "count"))
                     .text(count),
             )
             .element(again(

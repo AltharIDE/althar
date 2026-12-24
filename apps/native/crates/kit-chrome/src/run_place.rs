@@ -882,7 +882,12 @@ impl RenderOnce for Places {
                             .text_size(px(13.))
                             .text_color(colour(theme.t_1))
                             .cursor_text()
-                            .child(div().flex_1().min_w(px(0.)).child(LineInput::new(&input)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .child(LineInput::new(&input).spell_check(false)),
+                            )
                             .observe(),
                     )
                     .element(
@@ -1077,8 +1082,7 @@ impl RenderOnce for Places {
             .child(
                 El::new()
                     .tag("span")
-                    .attr("aria-live", "polite")
-                    .element(althar_kit::aria::says((id.clone(), "found"), found.clone()))
+                    .live((id.clone(), "found"))
                     .when(typed, |live| live.element(VisuallyHidden::new(found))),
             )
             .children(hosts)

@@ -10,6 +10,37 @@
 
 !include "${__FILEDIR__}\..\..\..\desktop\resources\installer.nsh"
 
+; Its files put in place in one step (inPlace.nsh), in place of electron-builder's: those take the old ones away first. Its
+; own macros are defined only once its section has begun, so they are replaced in the first of its steps that asks for one.
+!define ALTHAR_IN_PLACE "${__FILEDIR__}\inPlace.nsh"
+!include "getProcessInfo.nsh"
+Var pid
+!macro customCheckAppRunning
+  !insertmacro IS_POWERSHELL_AVAILABLE
+  !insertmacro _CHECK_APP_RUNNING
+  !ifndef BUILD_UNINSTALLER
+    !include "${ALTHAR_IN_PLACE}"
+  !endif
+!macroend
+
+!ifndef BUILD_UNINSTALLER
+  !include "LogicLib.nsh"
+  !include "FileFunc.nsh"
+  ; electron-builder's own way to run the last version's uninstaller, asked for no more.
+  !pragma warning disable 6010
+  ; Has the disk itself keep a file `Locate` found: a rename outlasts a power cut before what was written to the file does.
+  Function altharKept
+    ClearErrors
+    FileOpen $R2 "$R9" a
+    ${ifNot} ${Errors}
+      System::Call 'kernel32::FlushFileBuffers(p R2)'
+      FileClose $R2
+    ${endIf}
+    ClearErrors
+    Push ""
+  FunctionEnd
+!endif
+
 !macro customInit
   ${if} ${isUpdated}
   ${andIf} ${FileExists} "$INSTDIR\resources\app\package.json"

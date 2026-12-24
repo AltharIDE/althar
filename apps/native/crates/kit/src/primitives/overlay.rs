@@ -20,7 +20,7 @@ use gpui_kit::{
     Style, Subscription, Task, WeakFocusHandle, Window, WindowId, point, px, size,
 };
 
-use crate::primitives::handlers::{On, Then};
+use crate::primitives::handlers::On;
 use crate::{
     aria::HasPopup,
     primitives::{ActionButton, Button, IconButton, LinkButton},
@@ -1101,6 +1101,17 @@ pub trait Opener: 'static {
     fn opening(self, opening: Opening) -> (AnyElement, bool);
 }
 
+/// An [`Opener`] that is pressed: it takes the focus, so the keyboard reaches it and what it opens, and gives it back as that
+/// goes. A menu, a popover and a disclosure are opened by one; a part drawn already, which can do none of it, only by what
+/// comes of pointing at it.
+pub trait Presses: Opener {}
+
+impl Presses for Button {}
+impl Presses for ActionButton {}
+impl Presses for IconButton {}
+impl Presses for LinkButton {}
+impl Presses for OpenWith {}
+
 impl Opener for Button {
     fn opening(self, opening: Opening) -> (AnyElement, bool) {
         let mut button = self.track_focus(&opening.focus);
@@ -1501,15 +1512,11 @@ struct Open {
     alive: Weak<()>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     on_escape: Rc<RefCell<OnEscape>>,
-    close: Rc<RefCell<Option<OnClose>>>,
     /// It only says more of what is under it, as a tooltip does.
     tip: bool,
     /// It keeps focus in it while it is open, as a modal dialog does: its content.
     trap: Option<WeakFocusHandle>,
 }
-
-/// What shuts a layer's overlay, for a part inside it that shuts it (`PopoverClose`).
-pub type OnClose = Then;
 
 #[derive(Default)]
 struct Layers {
@@ -1643,7 +1650,6 @@ impl Layer {
             alive: Rc::downgrade(&alive),
             bounds: bounds.clone(),
             on_escape: Rc::new(RefCell::new(on_escape)),
-            close: Rc::new(RefCell::new(None)),
             tip: false,
             trap: None,
         });
@@ -1686,16 +1692,6 @@ impl Layer {
             .and_then(|layers| layers.open.iter().find(|open| open.id == self.id))
         {
             *open.on_escape.borrow_mut() = on_escape;
-        }
-    }
-
-    /// What shuts it, for a part inside it that shuts it.
-    pub fn on_close(&self, close: OnClose, cx: &mut App) {
-        if let Some(open) = cx
-            .try_global::<Layers>()
-            .and_then(|layers| layers.open.iter().find(|open| open.id == self.id))
-        {
-            *open.close.borrow_mut() = Some(close);
         }
     }
 

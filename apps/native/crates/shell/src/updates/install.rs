@@ -138,6 +138,10 @@ impl Installs {
         match self {
             Installs::AppImage { running } => install_appimage(running, ready, opens).map(drop),
             Installs::App { running } => {
+                // It was unpacked hours ago, maybe, where any program of the person's may write: what goes in is what was
+                // checked, as Squirrel.Mac asks again as it installs.
+                #[cfg(target_os = "macos")]
+                signed_as(ready, running)?;
                 replace(running, ready)?;
                 if opens {
                     after_this(Path::new("/usr/bin/open"), &[running], &[])?;
@@ -553,7 +557,11 @@ mod tests {
             running: running.clone(),
         };
         installs.can().unwrap();
-        installs.put_in_place(&new, false).unwrap();
+        // One nobody signed goes no further on a Mac.
+        if cfg!(target_os = "macos") {
+            assert!(installs.put_in_place(&new, false).is_err());
+        }
+        replace(&running, &new).unwrap();
         assert_eq!(
             fs::read_to_string(running.join("Contents/version")).unwrap(),
             "new"
