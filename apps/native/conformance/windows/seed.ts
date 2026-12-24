@@ -20,29 +20,30 @@ import { expect } from '../../../desktop/e2e/driver/driver'
 import { launchElectron } from '../../../desktop/e2e/driver/electron'
 import { connectGitHub, openFirstProject, say, showPanes, startTask, toConversation } from '../../../desktop/e2e/driver/flows'
 import { author, repository } from '../../../desktop/tests/repository'
+import { PLAIN, says, WORDS } from './words'
 
 /** Raised when what is seeded changes, so a kept home is seeded again. */
 const SEED_VERSION = 4
 
-export const PROJECT = 'kestrel'
+export const PROJECT = says('project')
 /** Reviewed, a finding fixed, reviewed again, its draft pull request open. */
-export const REVIEWED = 'Add a retry to the checkout call'
+export const REVIEWED = says('reviewed')
 /** Its lead kept an artifact. */
-export const DRAWN = 'Sell gift cards'
+export const DRAWN = says('drawn')
 /** Its lead's change is several files. */
-export const CHANGED = 'Rate-limit refunds per partner'
+export const CHANGED = says('changed')
 /** An automation, paused: one that is on would be due once what is said of when is moved back. */
-export const AUTOMATED = 'Release notes'
+export const AUTOMATED = says('automated')
 
 /** The homes seeded: the project worked in, and what waits on the person. */
 export const SEEDED = ['seeded', 'waiting'] as const
 type Seeded = (typeof SEEDED)[number]
 /** Its lead asks the person, who hasn't answered. */
-export const ASKED = 'Cache the exchange rates'
+export const ASKED = says('asked')
 /** Its lead's agent went twice, so its step waits on the person. */
-export const BROKEN = 'Keep a session alive through a deploy'
+export const BROKEN = says('broken')
 /** A project nothing was asked of. */
-export const UNUSED = 'halyard'
+export const UNUSED = says('unused')
 
 const HOME = join(tmpdir(), 'althar-windows', 'home')
 const WAITING = join(tmpdir(), 'althar-windows', 'waiting')
@@ -63,7 +64,7 @@ const git = (cwd: string, ...args: ReadonlyArray<string>) =>
 const FILES: Readonly<Record<string, string>> = {
   'README.md':
     '# kestrel\n\nThe shop’s API: checkout, refunds and the partners who sell through it.\n\n- `src/checkout.ts` takes a payment\n- `src/refunds.ts` gives one back\n',
-  'package.json': `${JSON.stringify({ name: PROJECT, scripts: { dev: 'node server.js', test: 'node --test' } }, null, 2)}\n`,
+  'package.json': `${JSON.stringify({ name: PLAIN.project, scripts: { dev: 'node server.js', test: 'node --test' } }, null, 2)}\n`,
   'src/checkout.ts':
     'export const checkout = async (cart: Cart) => {\n  const total = cart.items.reduce((sum, item) => sum + item.price, 0)\n  return pay(total)\n}\n',
   'src/refunds.ts': 'export const refund = async (order: Order) => {\n  if (order.refunded) return\n  await pay(-order.total)\n}\n',
@@ -77,7 +78,7 @@ const write = (under: string, files: Readonly<Record<string, string>>) => {
 }
 
 const seed = async () => {
-  const repo = repository(HOME, PROJECT)
+  const repo = repository(HOME, PLAIN.project)
   write(repo, FILES)
   git(repo, 'add', '.')
   git(repo, 'commit', '-q', '-m', 'Checkout and refunds')
@@ -91,29 +92,29 @@ const seed = async () => {
     await openFirstProject(app, repo)
     await connectGitHub(window)
 
-    await say(window, `${REVIEWED}. [coordinator:plan] [lead:finish] [lead:edit] [review:findings]`)
+    await say(window, `${PLAIN.reviewed}. [coordinator:plan] [lead:finish] [lead:edit] [review:findings]`)
     await window.getByRole('button', { name: 'Start now' }).click()
     await expect(window.getByText('PR #1')).toBeVisible({ timeout: 120_000 })
 
-    await startTask(window, DRAWN, '[lead:artifact] [lead:finish]')
+    await startTask(window, PLAIN.drawn, '[lead:artifact] [lead:finish]')
     await window
-      .getByRole('article', { name: DRAWN })
+      .getByRole('article', { name: PLAIN.drawn })
       .getByRole('button', { name: /Open task/ })
       .click()
     await toConversation(window)
     await expect(window.getByRole('figure').filter({ hasText: 'Store screens' }).getByText(/^v1/)).toBeVisible({ timeout: 120_000 })
-    await window.getByRole('button', { name: `Back to ${PROJECT}` }).click()
+    await window.getByRole('button', { name: `Back to ${PLAIN.project}` }).click()
 
-    await startTask(window, CHANGED, '[lead:finish] [lead:edit]')
+    await startTask(window, PLAIN.changed, '[lead:finish] [lead:edit]')
     await expect(window.getByText('PR #2')).toBeVisible({ timeout: 120_000 })
     const worktree = /worktree (.*)\nHEAD .*\nbranch refs\/heads\/althar\/rate-limit/.exec(
       git(repo, 'worktree', 'list', '--porcelain'),
     )?.[1]
-    if (worktree === undefined) throw new Error(`No worktree of ${CHANGED}`)
+    if (worktree === undefined) throw new Error(`No worktree of ${PLAIN.changed}`)
     write(worktree, {
       'src/refunds.ts':
         "import { limit } from './limits'\n\nexport const refund = async (order: Order) => {\n  if (order.refunded) return\n  await limit(order.partner)\n  await pay(-order.total)\n}\n",
-      'src/limits.ts':
+      [`src/${WORDS?.file ?? 'limits.ts'}`]:
         'const window = 60_000\n\n/** Ten refunds a minute, for each partner. */\nexport const limit = (partner: string) => take(partner, 10, window)\n',
       'test/limits.test.ts':
         "import { limit } from '../src/limits'\n\ntest('ten a minute', () => expect(limit('kite')).resolves.toBe(true))\n",
@@ -127,7 +128,7 @@ const seed = async () => {
     const views = window.getByRole('radiogroup', { name: 'View' })
     await views.getByRole('radio', { name: /^Automations/ }).click()
     await window.getByRole('button', { name: 'New automation' }).click()
-    await window.getByPlaceholder('Name it').fill(AUTOMATED)
+    await window.getByPlaceholder('Name it').fill(PLAIN.automated)
     await window.getByPlaceholder('What should each run do?').fill('Write release notes from what merged since the last ones.')
     await window.getByRole('button', { name: 'Turn on' }).click()
     await window.getByRole('switch', { name: 'On' }).click()
@@ -144,7 +145,7 @@ const seed = async () => {
   try {
     await again.window
       .getByRole('navigation', { name: 'Projects' })
-      .getByRole('button', { name: new RegExp(`^${PROJECT}`) })
+      .getByRole('button', { name: new RegExp(`^${PLAIN.project}`) })
       .first()
       .click()
     await expect(again.window.getByRole('button', { name: 'Push 2 commits to #2' }).first()).toBeVisible({ timeout: 120_000 })
@@ -154,7 +155,7 @@ const seed = async () => {
 }
 
 const seedWaiting = async () => {
-  const [repo, unused] = [PROJECT, UNUSED].map((name) => {
+  const [repo, unused] = [PLAIN.project, PLAIN.unused].map((name) => {
     const made = repository(WAITING, name)
     write(made, FILES)
     git(made, 'add', '.')
@@ -166,14 +167,14 @@ const seedWaiting = async () => {
   try {
     await window.setSize(1280, 840)
     await openFirstProject(app, repo)
-    await startTask(window, ASKED, '[lead:ask] [lead:finish]')
-    await startTask(window, BROKEN, '[lead:gone-twice] [lead:finish]')
+    await startTask(window, PLAIN.asked, '[lead:ask] [lead:finish]')
+    await startTask(window, PLAIN.broken, '[lead:gone-twice] [lead:finish]')
     await showPanes(window, { conversation: true, board: true })
     const needs = window.getByRole('region', { name: 'The project’s work' }).getByRole('region', { name: 'Needs you' })
-    for (const title of [ASKED, BROKEN]) await expect(needs.getByText(title)).toBeVisible({ timeout: 120_000 })
+    for (const title of [PLAIN.asked, PLAIN.broken]) await expect(needs.getByText(title)).toBeVisible({ timeout: 120_000 })
 
     await window.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'New project' }).click()
-    await window.getByRole('textbox', { name: 'Name' }).fill(UNUSED)
+    await window.getByRole('textbox', { name: 'Name' }).fill(PLAIN.unused)
     // Its colour is one at random until one is picked.
     await window.getByRole('radio', { name: 'Moss' }).click()
     await window
@@ -182,20 +183,19 @@ const seedWaiting = async () => {
       .click()
     await app.chooseFolder(unused)
     await window.getByRole('button', { name: 'Choose a folder…' }).click()
-    await expect(window.getByRole('region', { name: 'Its folders' }).getByText(UNUSED, { exact: true })).toBeVisible()
-    await window.getByRole('button', { name: new RegExp(`^Create ${UNUSED}`) }).click()
-    await expect(window.getByRole('heading', { name: UNUSED, level: 1 })).toBeVisible()
+    await expect(window.getByRole('region', { name: 'Its folders' }).getByText(PLAIN.unused, { exact: true })).toBeVisible()
+    await window.getByRole('button', { name: new RegExp(`^Create ${PLAIN.unused}`) }).click()
+    await expect(window.getByRole('heading', { name: PLAIN.unused, level: 1 })).toBeVisible()
   } finally {
     await app.close()
   }
 }
 
-/** Every moment the store of `home` says, `by` ms earlier: they are ISO 8601 in UTC, alone or in JSON. */
-const moveBack = (home: string, by: number) => {
+/** All the words the store of `home` keeps, as `change` has each: the value, and the table and column it is of. */
+const rewrite = (home: string, change: (words: string, table: string, column: string) => string) => {
   const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'))
-  const moment = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g
-  store.function('moved', { deterministic: true }, (words) =>
-    typeof words === 'string' ? words.replace(moment, (at) => new Date(Date.parse(at) - by).toISOString()) : words,
+  store.function('changed', { deterministic: true }, (words, table, column) =>
+    typeof words === 'string' ? change(words, String(table), String(column)) : words,
   )
   const quoted = (name: unknown) => `"${String(name).replaceAll('"', '""')}"`
   try {
@@ -211,14 +211,49 @@ const moveBack = (home: string, by: number) => {
       for (const column of store.prepare(`PRAGMA table_info(${quoted(name)})`).all()) {
         if (!/TEXT/i.test(String(column.type))) continue
         const at = quoted(column.name)
-        store.exec(`UPDATE ${quoted(name)} SET ${at} = moved(${at}) WHERE ${at} GLOB '*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*Z*'`)
+        const changed = `changed(${at}, '${String(name)}', '${String(column.name)}')`
+        store.exec(`UPDATE OR IGNORE ${quoted(name)} SET ${at} = ${changed} WHERE ${at} IS NOT ${changed}`)
       }
     }
+    // What it searches by is of the words it kept.
+    const searched = store.prepare("SELECT name FROM sqlite_schema WHERE sql LIKE 'CREATE VIRTUAL%fts5%'").all()
+    for (const { name } of searched) store.exec(`INSERT INTO ${quoted(name)}(${quoted(name)}) VALUES ('rebuild')`)
     for (const { sql } of triggers) store.exec(String(sql))
     store.exec('COMMIT')
   } finally {
     store.close()
   }
+}
+
+/** Every moment said, `by` ms earlier: they are ISO 8601 in UTC, alone or in JSON. */
+const moveBack = (home: string, by: number) =>
+  rewrite(home, (words) => words.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g, (at) => new Date(Date.parse(at) - by).toISOString()))
+
+/** The plain words a home was seeded in, as the set asked for has them (`words.ts`), and the branch of the task that changed files. */
+const harden = (home: string) => {
+  const hard = WORDS
+  if (hard === undefined) return
+  const branch = [`althar/rate-limit-refunds-per-partner`, `althar/${hard.branch}`] as const
+  if (home === HOME) {
+    git(join(home, PLAIN.project), 'branch', '-m', ...branch)
+    git(REMOTE, 'branch', '-m', ...branch)
+  }
+  const inJson = (words: string) => JSON.stringify(words).slice(1, -1)
+  // The longest first, so none is found in another. A project's name is a folder's too, which stays: only where it is kept as a name.
+  const phrases = (Object.keys(PLAIN) as Array<keyof typeof PLAIN>)
+    .filter((phrase) => phrase !== 'project' && phrase !== 'unused')
+    .toSorted((a, b) => PLAIN[b].length - PLAIN[a].length)
+    .map((phrase) => [PLAIN[phrase], hard.says[phrase]] as const)
+  rewrite(home, (words, table, column) => {
+    if (table === 'projects' && column === 'name')
+      return words === PLAIN.project ? hard.says.project : words === PLAIN.unused ? hard.says.unused : words
+    if (table.startsWith('vocab_')) return words
+    const json = /^\s*[[{]/.test(words)
+    return [...phrases, branch].reduce(
+      (now, [plain, said]) => (json ? now.replaceAll(inJson(plain), () => inJson(said)) : now.replaceAll(plain, () => said)),
+      words,
+    )
+  })
 }
 
 const DAYS = 24 * 60 * 60 * 1000
@@ -241,6 +276,7 @@ export const seeded = async (which: Seeded, out: string, reseed: boolean): Promi
   if (reseed || kept?.version !== SEED_VERSION || kept.home !== home) {
     process.stderr.write(`Seeding ${home}…\n`)
     await seed()
+    harden(home)
     moveBack(home, 3 * DAYS)
     mkdirSync(out, { recursive: true })
     // Not the links to git, Node and Bun each launch makes in its home.
