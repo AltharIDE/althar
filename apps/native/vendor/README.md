@@ -837,6 +837,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     at many sizes stood a pixel lower than its, and a row of two sizes on one baseline was a pixel taller. The app says where
     it is so (`gpui::keep_descenders`), which the gallery's captures, set as headless Chromium sets them, don't. What
     is kept of a painted line for a test says its baseline by the display's pixels, as it is drawn.
+200. **What a frame does after it is drawn goes by what changed** (`gpui`). Four things were done in every frame for all that
+    is in the window. A scene in which something stacks out of the order it was painted in, or a group has one thing over
+    another, was put together as it was painted and then again: after a frame that had to be, the next keeps only its
+    operations until it is finished (`Scene::put_together_once`). It was put together in new room each time, and is now in
+    what the last one left. Every entity read was told off and told again, and every element's state was moved from one
+    frame's table to the next's: now only those that came or went are.
 
 ### What the patches don't do yet
 
