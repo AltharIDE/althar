@@ -701,6 +701,7 @@ impl RenderOnce for AddServerDialog {
                             // Named as the web's motion names it: it fades as its agent is left out.
                             el(&STYLES, "pickMark")
                                 .tag("span")
+                                .on(div().id("mark"))
                                 .finish(|mark| mark.part("pickMark").into_any_element())
                                 .attr("aria-hidden", "true")
                                 .element(match agent.brand {
