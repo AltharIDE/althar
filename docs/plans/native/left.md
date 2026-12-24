@@ -16,16 +16,10 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 - The latest handoff shows its own pictures, not the task's whole gallery as it stands. [window-task]
 - Trust, under a review bot's comment, says nothing there of what became of it. [window-task]
 - Signing in is offered for an agent the person turned off: under a call to a server, a failed turn, a stuck step. [window-task]
-- Shift with a click extends nothing after a plain click, nor do the arrows with Shift. [talk]
-- Copying a selection made across messages never drawn leaves those out (to check). [talk]
 - An artifact in the thread that started it has an empty well where its picture goes (`artifact_picture.rs`). [window-task]
 - Code whose lines were rewritten since it was named opens as it is now (`CodeFileSince.now` reads `null` as absent). [window-task]
 - Code opened from a document beside the thread has no Back, and closing it leaves the document. [window-task]
 - Code opened from a canvas closes the canvas. [window-task]
-
-## The composer
-
-- A chat on no project offers commands that need a board: Scratch, Board, Make it a change, Run (to check). [talk]
 
 ## Changes, code and tables
 

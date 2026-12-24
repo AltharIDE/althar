@@ -946,6 +946,12 @@ impl TaskScreen {
         screen
     }
 
+    /// The person's own chat on no project (`TaskAside`'s `own`): its composer offers nothing of a board.
+    pub fn own(self, cx: &mut Context<TaskScreen>) -> TaskScreen {
+        (self.composer).update(cx, |composer, _| composer.own = true);
+        self
+    }
+
     /// An artifact's own chat, in its room (`TaskAside`'s `artifact`): what the person writes is kept by the artifact, in
     /// `draft`, from before the chat started, and its lead speaks as itself.
     #[allow(clippy::too_many_arguments)]
