@@ -264,12 +264,17 @@ describe('the read a window opens on', () => {
         git.release()
         // The record goes on growing, as while agents work, and each is looked at all the same.
         const all = new Set(held.map(([, path]) => path))
-        const by = Date.now() + 10_000
-        for (let i = 0; new Set(git.asked).size < all.size; i += 1) {
-          assert.isBelow(Date.now(), by, `looked at ${new Set(git.asked).size} of ${all.size} in ten seconds`)
-          yield* retitle(`Moved again ${i}`)
-          yield* Effect.sleep(50)
-        }
+        const began = Date.now()
+        let again = 0
+        yield* until(
+          Effect.map(
+            Effect.suspend(() => retitle(`Moved again ${(again += 1)}`)),
+            () => new Set(git.asked).size,
+          ),
+          (looked) => looked >= all.size,
+          'each to be looked at',
+        )
+        assert.isBelow(Date.now() - began, 10_000)
       }).pipe(Effect.ensuring(Effect.sync(git.release)), Effect.provide(althar(folder)), Effect.scoped)
     }).pipe(Effect.ensuring(Effect.sync(() => removeTreeSync(folder))))
   })
