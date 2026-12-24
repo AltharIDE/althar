@@ -2390,9 +2390,26 @@ fn weight(term: &Term) -> Option<f32> {
     }
 }
 
+/// The font a browser takes here for a generic family a stack names, or the name as it is.
+pub fn generic(name: &str) -> &str {
+    match name {
+        "sans-serif" => SANS_SERIF,
+        "system-ui" | "-apple-system" => "Inter",
+        "monospace" | "ui-monospace" => MONOSPACE,
+        "serif" => "DejaVu Serif",
+        own => own,
+    }
+}
+
 /// What Chromium reads `sans-serif` as where the person chose nothing else: Arial's measures, whoever cut them.
 /// `monospace`: what a browser sets code in where nothing names a family.
-pub const MONOSPACE: &str = "DejaVu Sans Mono";
+pub const MONOSPACE: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else if cfg!(target_os = "windows") {
+    "Consolas"
+} else {
+    "DejaVu Sans Mono"
+};
 
 const SANS_SERIF: &str = if cfg!(target_os = "macos") {
     "Helvetica"
@@ -2408,7 +2425,7 @@ fn families(terms: &[Term]) -> Option<Rc<[SharedString]>> {
         return Some(
             stack
                 .iter()
-                .map(|name| SharedString::new_static(name))
+                .map(|name| SharedString::new_static(generic(name)))
                 .collect(),
         );
     }
@@ -2427,21 +2444,13 @@ fn families(terms: &[Term]) -> Option<Rc<[SharedString]>> {
                     name.push(' ');
                 }
                 // As the stack names it: a generic family by the font a browser takes for it here.
-                let _ = write!(
-                    name,
-                    "{}",
-                    match own.as_str() {
-                        "sans-serif" => SANS_SERIF,
-                        "system-ui" | "-apple-system" => "Inter",
-                        "monospace" | "ui-monospace" => MONOSPACE,
-                        "serif" => "DejaVu Serif",
-                        own => own,
-                    }
-                );
+                let _ = write!(name, "{}", generic(own));
             }
-            Term::Token(Token::Fonts(stack)) => {
-                names.extend(stack.iter().map(|name| SharedString::new_static(name)))
-            }
+            Term::Token(Token::Fonts(stack)) => names.extend(
+                stack
+                    .iter()
+                    .map(|name| SharedString::new_static(generic(name))),
+            ),
             _ => return None,
         }
     }

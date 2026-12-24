@@ -808,6 +808,20 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     const shown = `${kept.join('')}…`
     return { text: shown, rect: { ...rect, right: rect.left + width(shown) } }
   }
+  // Generated content that is a block is measured as its line; its words are as tall as their font, within it.
+  const wordsOf = (host: Element, pseudo: string, line: Ltrb): Ltrb => {
+    const own = getComputedStyle(host, pseudo)
+    const height = line.bottom - line.top
+    if (Math.abs(height - Number.parseFloat(own.lineHeight)) > 0.05) return line
+    inkContext.font = `${own.fontStyle} ${own.fontWeight} ${own.fontSize} ${own.fontFamily}`
+    const { fontBoundingBoxAscent: over, fontBoundingBoxDescent: under } = inkContext.measureText('x')
+    // To the screen's own pixels, as Chromium has a font's height and what its line leaves over it.
+    const whole = (px: number, to: (one: number) => number) => to(px * devicePixelRatio) / devicePixelRatio
+    const words = whole(over, Math.round) + whole(under, Math.round)
+    if (words >= height) return line
+    const top = line.top + whole((height - words) / 2, Math.floor)
+    return { ...line, top, bottom: top + words }
+  }
   // Generated content sits in its host's block when it's inline; laid out any other way, it's a block of its own.
   const readExtras = (host: Element, where: ExtraPiece['where']) => {
     const mark = host.getAttribute('data-conformance')
@@ -826,7 +840,8 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
       // A field's words in a transparent colour aren't seen (a composer paints its own copy under them): left out
       // as transparent text is, unless a background is clipped to them.
       if (where === 'field' && color === null && !clippedToText(host)) continue
-      for (const rect of extra.rects) {
+      for (const measured of extra.rects) {
+        const rect = where === 'field' || inline ? measured : wordsOf(host, `::${where}`, measured)
         if (gone(intersect(rect, clip))) continue
         if (where === 'field') pieces.push({ block: {}, ...fieldLine(host, extra.text, rect), color })
         else pieces.push({ block, text: extra.text, rect, color })
