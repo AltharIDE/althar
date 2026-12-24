@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::addresses::{FrameKind, Refusal, SignInService, refusal_of, sign_in_of, typed_address};
+use crate::addresses::{
+    FrameKind, Refusal, SignInService, outside_of, refusal_of, sign_in_of, typed_address,
+};
 use crate::agent::Answer;
 use crate::bridge::{PageCall, read_request};
 use crate::cookies::{
@@ -1013,7 +1015,7 @@ impl Beside {
         if download {
             self.changed(owner);
         }
-        address.filter(|address| refusal_of(address, FrameKind::Top).is_none())
+        address.and_then(|address| outside_of(&address))
     }
 
     /// How many times an owner's page was closed, one that was still to open among them.
