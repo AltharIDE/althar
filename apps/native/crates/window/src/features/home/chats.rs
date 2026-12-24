@@ -770,7 +770,7 @@ impl ChatsModel {
         }
         let task_id = format!("task_{}", command_id().trim_start_matches("cmd_"));
         let title = aside_title(&words);
-        let now = Timestamp::now().to_string();
+        let now = althar_words::clock::now().to_string();
         let (sending, items) = self.inner.sendings.borrow_mut().sending(
             &[],
             &Message {
