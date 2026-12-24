@@ -106,6 +106,8 @@ jobs:
       - run: |
           files=(apps/desktop/dist "apps/native/target/release/althar-native$EXE")
           if [ "$WEB" = true ]; then files+=("apps/native/target/release/althar-web-helper$EXE" native-web); fi
+          # What names the app's own part of a crash's stack, where the build leaves it apart.
+          if [ -f apps/native/target/release/althar_native.pdb ]; then files+=(apps/native/target/release/althar_native.pdb); fi
           tar -czf native-specs.tgz "${files[@]}"
         env:
           EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
@@ -185,6 +187,14 @@ jobs:
           run-id: ${{ inputs.built || github.run_id }}
           github-token: ${{ github.token }}
       - run: tar -xzf native-specs.tgz
+      # Windows keeps what the app was as it crashed, read below: else all a spec has of it is the code it ended with.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\althar-native.exe'
+          New-Item -Force $key | Out-Null
+          New-ItemProperty -Force $key -Name DumpFolder -PropertyType ExpandString -Value "$env:RUNNER_TEMP\crashed" | Out-Null
+          New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 1 | Out-Null
       - name: The specs
         working-directory: apps/desktop
         env:
@@ -275,6 +285,23 @@ jobs:
             --trace off --reporter=list,github --output test-results/wayland
           bash scripts/onWayland.sh --fractional bunx playwright test e2e/{wayland,inTray}.spec.ts \
             --trace off --reporter=list,github --output test-results/wayland-fractional
+      - name: What the app was doing as it crashed
+        if: ${{ failure() && runner.os == 'Windows' }}
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $all = Get-ChildItem "$env:RUNNER_TEMP\crashed\*.dmp" -ErrorAction SilentlyContinue
+          if (-not $all) { 'No crash was kept.'; exit 0 }
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          if (-not (Test-Path $cdb)) {
+            Invoke-WebRequest https://go.microsoft.com/fwlink/?linkid=2272610 -OutFile sdk.exe
+            Start-Process -Wait ./sdk.exe -ArgumentList '/features OptionId.WindowsDesktopDebuggers /quiet /norestart'
+          }
+          $symbols = "srv*$env:RUNNER_TEMP\symbols*https://msdl.microsoft.com/download/symbols;$pwd\apps\native\target\release"
+          foreach ($one in $all | Select-Object -First 3) {
+            "==== $($one.Name)"
+            & $cdb -z $one.FullName -y $symbols -c '.lines -e; .exr -1; .ecxr; kn 60; ~*kn 20; q' 2>&1 | Select-Object -First 400
+          }
       # The pictures the specs take, passed or not: what stands for a look at the app on a system no one here has.
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
