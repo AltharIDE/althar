@@ -13265,9 +13265,9 @@ mod tests {
     }
 
     /// Two things a press gives the focus, one that keeps it where it is, and room for nothing.
-    struct Pressed([FocusHandle; 2]);
+    struct Takers([FocusHandle; 2]);
 
-    impl Render for Pressed {
+    impl Render for Takers {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let row = || div().w_full().h(px(20.));
             div()
@@ -13285,13 +13285,13 @@ mod tests {
     fn a_press_puts_away_what_shows_the_focus_only_as_it_moves_it(cx: &mut TestAppContext) {
         let handles = cx.update(|cx| [cx.focus_handle(), cx.focus_handle()]);
         let given = handles.clone();
-        let (_, cx) = cx.add_window_view(|_, _| Pressed(given));
+        let (_, cx) = cx.add_window_view(|_, _| Takers(given));
         let [a, b] = handles;
-        let press = |y: f32, cx: &mut VisualTestContext| {
-            cx.simulate_click(point(px(5.), px(y)), Modifiers::none());
+        let press = |y: f32, cx: &mut crate::VisualTestContext| {
+            cx.simulate_click(point(px(5.), px(y)), crate::Modifiers::none());
             cx.update(|window, _| window.focus_is_visible())
         };
-        let by_app = |to: &FocusHandle, cx: &mut VisualTestContext| {
+        let by_app = |to: &FocusHandle, cx: &mut crate::VisualTestContext| {
             cx.update(|window, cx| {
                 window.focus(to, cx);
                 window.focus_is_visible()
