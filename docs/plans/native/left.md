@@ -23,9 +23,7 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 Found on 24 December by reading Electron's main process, its preload and the runtime's parent against the shell.
 
 - Dictation hears the microphone as it is: no noise suppression, echo cancellation or levelling. [talk]
-- On Linux without PulseAudio's or PipeWire's library, dictation can't record, where Chromium went on to ALSA. [platforms]
 - On Linux with no desktop portal there is no file picker, which is said, where Electron drew its own. [platforms]
-- On Linux, sign-ins kept by an Althar started with `--password-store=kwallet` aren't found. [platforms]
 - On a Mac, an account that isn't an administrator's gets no updates, where Electron's asked for a password. [platforms]
 - On a Mac, Edit has no Speech or Substitutions. [platforms]
 - A public page beside a conversation that reads from this computer is refused without a word (to check in both). [platforms]
