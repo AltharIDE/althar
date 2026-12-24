@@ -343,6 +343,7 @@
   {"code":{"_tag":"TurnInProgress"},"says":"The lead is still on its last turn."},
   {"code":{"_tag":"CoordinatorUnavailable","name":"a name"},"says":"a name isn't signed in. Sign it in, or pick another agent for the coordinator."},
   {"code":{"_tag":"DatabaseInUse"},"says":"Another copy of Althar is using this profile."},
+  {"code":{"_tag":"DiskFull"},"says":"The disk Althar keeps its data on is full, so it couldn’t save that. Free some space, then try again."},
   {"code":{"_tag":"SnapshotRequired","why":"unconfirmed"},"says":"Althar could not confirm this snapshot’s history position."},
   {"code":{"_tag":"SnapshotRequired","why":"moved"},"says":"The change history moved while this snapshot was read. Read it again."},
   {"code":{"_tag":"SnapshotRequired","why":"elsewhere"},"says":"This saved position belongs to another workspace or a newer database. Read a fresh snapshot before watching again."},

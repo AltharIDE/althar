@@ -51,6 +51,7 @@
 ["errors.general.codes.turnInProgress","text","The lead is still on its last turn."],
 ["errors.general.codes.coordinatorUnavailable","fn",null],
 ["errors.general.codes.databaseInUse","text","Another copy of Althar is using this profile."],
+["errors.general.codes.diskFull","text","The disk Althar keeps its data on is full, so it couldn’t save that. Free some space, then try again."],
 ["errors.general.codes.requestFailed","text","Althar could not complete this action."],
 ["errors.general.codes.connectionClosed","text","The Althar connection closed."],
 ["errors.general.codes.openElsewhere","fn",null],
