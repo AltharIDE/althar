@@ -138,6 +138,10 @@ fn linux_platform() -> &'static str {
 /// by the app a second after, or, its app gone, ends itself ([`OUTLIVES`]): longer than either, or two would have the folder.
 const OWNED_WITHIN: Duration = OUTLIVES.saturating_add(Duration::from_secs(2));
 
+/// How long it then waits for what the last one started to let go of the cookies ([`left_open`]). Pages wait with it, and
+/// open without them after.
+const CLOSED_WITHIN: Duration = Duration::from_secs(5);
+
 /// Makes `cache` this process's alone, once the helper that has it is gone: one started as the last ends, for a page opened
 /// just then or by the app starting again. Chromium opens a cache in one process at a time, and a second on it would hand
 /// its command line to the first and end, its pages never loading. None where it can't be had in time, or at all: Chromium
@@ -148,7 +152,12 @@ fn own(cache: &Path, within: Duration) -> Option<File> {
     loop {
         match file.try_lock() {
             Ok(()) => {
-                while left_open(cache) && Instant::now() < deadline {
+                let deadline = Instant::now() + CLOSED_WITHIN;
+                while left_open(cache) {
+                    if Instant::now() >= deadline {
+                        eprintln!("althar-web-helper: something still has a page's cookies open");
+                        break;
+                    }
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 return Some(file);

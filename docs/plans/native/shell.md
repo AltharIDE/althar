@@ -98,6 +98,11 @@ until the new one is in its place. So it is tried first, by what the last Electr
 - **An AppImage** is run where it came down. **A Mac's zip** is unpacked beside it and run once its signature meets the running
   app's requirement; Squirrel is asked for it only after. **Windows' installer** unpacks and tries the app before it removes the old
   one (`scripts/package/installer.nsh`), and opens the old one again where it was asked to open the new.
+- **Windows' installer puts the new files in one step** (`scripts/package/inPlace.nsh`): unpacked beside the old folder and weighed,
+  then the two folders are renamed, and the old one is removed last. Ended before, or on a full disk, it leaves the Althar that was
+  there; why is in `%LOCALAPPDATA%\althar-updater\not-installed.log`. Only ended in the milliseconds between the two renames does it
+  leave none in its place: the person runs the installer again, which starts by putting the old one back. `bun run cut-short` ends it
+  at eighty moments, on a runner.
 - **Where it can't open**, the person stays on Electron, which says nothing is newer, and a crash report goes where they share them.
   It is tried again when Althar is next opened, on Windows only with the next version. Too slow to say, it is tried again and
   nothing is reported.
