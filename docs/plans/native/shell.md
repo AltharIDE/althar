@@ -67,7 +67,7 @@ release on the person's own folders, updated into the native package by its own 
 
 | What | On | How it stands | Held by |
 | --- | --- | --- | --- |
-| A system too old for the native app | a Mac before 13.5, Linux before glibc 2.34 (Ubuntu 20.04, Debian 11, RHEL 8) | The feed says what a version needs, and 0.13 and later leave it alone, saying nothing is newer. **0.12.1 and older read a Mac's and not Linux'**: their AppImage is replaced by one that can't start | runsHere.test.ts, nativeRelease.test.ts; packaging refuses a program that needs a newer glibc |
+| A system too old for the native app | a Mac before 13.5, Linux before glibc 2.34 (Ubuntu 20.04, Debian 11, RHEL 8) | The feed says what a version needs, and 0.13 and later leave it alone, saying nothing is newer. 0.12.1 and older read a Mac's and not Linux', and are told only of the last Electron version | runsHere.test.ts, nativeRelease.test.ts, releaseFeeds.test.ts; packaging refuses a program that needs a newer glibc |
 | No driver to draw with | Linux without Vulkan, where Electron drew by itself | The system says why in a box of its own and Althar quits; before 23 December it ran on unseen | tried by hand on Linux; the boxes of a Mac and Windows nowhere |
 | Permissions: microphone, notifications, folders | a Mac | Kept by an app that meets the old one's signing requirement, which is asked of the package | `move-over`, in a signed release alone; that nothing is asked again, a person |
 | The login item | a Mac, Windows | One, of the app that is there | `scripts/moves/login.ts`; `move-over` (Windows) |

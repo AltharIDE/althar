@@ -222,7 +222,7 @@ fn release(old_map: Vec<u8>, new_map: Vec<u8>) -> Vec<(String, Vec<u8>)> {
     let file = after().concat();
     let name = "Althar-0.4.0-x64-setup.exe";
     vec![
-        ("latest.yml".into(), feed("0.4.0", name, &file, "")),
+        ("althar.yml".into(), feed("0.4.0", name, &file, "")),
         (name.into(), file),
         (format!("{name}.blockmap"), new_map),
         ("Althar-0.3.0-x64-setup.exe.blockmap".into(), old_map),
@@ -243,7 +243,7 @@ fn an_appimage_fetches_only_what_the_one_that_runs_lacks() {
     ] {
         let server = Server::new(
             vec![
-                ("latest-linux.yml".into(), feed("0.4.0", name, &file, &more)),
+                ("althar-linux.yml".into(), feed("0.4.0", name, &file, &more)),
                 (name.into(), file.clone()),
             ],
             Gives::Ranges,
@@ -294,7 +294,7 @@ fn an_installer_is_told_from_the_last_ones_and_its_map_is_kept_for_the_next() {
     let name = "Althar-0.5.0-x64-setup.exe";
     let server = Server::new(
         vec![
-            ("latest.yml".into(), feed("0.5.0", name, &next, "")),
+            ("althar.yml".into(), feed("0.5.0", name, &next, "")),
             (name.into(), next.clone()),
             (format!("{name}.blockmap"), gzip(&old)),
         ],
@@ -317,7 +317,7 @@ fn a_macs_zip_is_kept_and_the_next_is_told_from_it() {
         let (file, map) = made(blocks);
         let name = format!("Althar-{version}-x64-mac.zip");
         vec![
-            ("latest-mac.yml".to_owned(), feed(version, &name, &file, "")),
+            ("althar-mac.yml".to_owned(), feed(version, &name, &file, "")),
             (format!("{name}.blockmap"), gzip(&map)),
             (name, file),
         ]
