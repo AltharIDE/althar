@@ -312,6 +312,9 @@ impl Element for Sticky {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if self.scroller.is_some() {
+            window.stands_here();
+        }
         let by = self.moved(bounds, window);
         if by == Point::default() {
             self.child.prepaint(window, cx);

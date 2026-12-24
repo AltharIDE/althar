@@ -481,6 +481,8 @@ fn on_window(
     session: &mut Session,
     cx: &mut AsyncApp,
 ) -> String {
+    // What scrolled is drawn where it is, for what is read of where things are.
+    let _ = cx.update(|cx| window.update(cx, |_, window, cx| window.settle(cx)));
     if let Some(at) = hand::clicks_at(line) {
         return said(hand::click(at, window, cx));
     }
