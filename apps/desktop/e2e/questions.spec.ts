@@ -74,6 +74,12 @@ test('asks the person a question on the home, keeps it across a restart, and car
     // The words it was told, where the work that led to its report keeps them: they may share a line with what Althar
     // said after them, and the same words may show in more than one line there.
     await expect(page.getByText(/^told=Which database should the cache use\? SQLite/).first()).toBeVisible()
+    // Unfolded, it is as the person left it once another tab was on show.
+    const tabs = page.getByRole('navigation', { name: 'Projects' })
+    await tabs.getByRole('button', { name: /^Home/ }).click()
+    await expect(needs).toBeVisible()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
+    await expect(page.getByText(/^told=Which database should the cache use\? SQLite/).first()).toBeVisible()
   } finally {
     await app.close()
   }

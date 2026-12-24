@@ -35,6 +35,7 @@ use gpui_kit::{
     px,
 };
 
+use althar_kit::foundations::loops;
 use althar_kit_screens::Launch;
 use althar_kit_screens::not_open::{
     ApiVersionMismatch, DataNotMoved, OpenFailed, ProfileInUse, StoppedAt,
@@ -2026,6 +2027,7 @@ pub static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> impl IntoElement {
+        loops::drawn_by(window);
         let page = self.page(window, cx);
         match self.launching(cx) {
             Some(launch) => page.relative().child(launch),

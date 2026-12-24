@@ -515,7 +515,7 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
     // Where each page showed is kept past the app: those it no longer has are forgotten.
     let beside = core.beside.clone();
     (view.read(cx).pages())
-        .keep_only(|owner| (beside.as_ref()).is_some_and(|beside| beside.page_of(owner).is_some()));
+        .keep_only(|owner| (beside.as_ref()).is_some_and(|beside| beside.has(owner)));
     cx.set_global(PageTabs {
         view: view.downgrade(),
         panes: HashMap::new(),
@@ -771,7 +771,10 @@ impl PageTabs {
             return Some(pane.clone());
         }
         let beside = CORE.get()?.beside.clone()?;
-        beside.page_of(owner)?;
+        // One asleep wakes as its tab is gone to.
+        if !beside.has(owner) {
+            return None;
+        }
         let kind = owner_of_str(owner)?.kind;
         let pages = tabs.pages(cx);
         let (closes, docks) = (pages.clone(), pages);
@@ -981,14 +984,28 @@ impl PageHost for Opening {
         let Some(view) = self.view.upgrade() else {
             return false;
         };
-        match beside.page_of(owner) {
-            Some(page) => {
-                view.read(cx).pages().place(owner, Where::Beside, None);
-                attach(&view, owner, Some(page), cx);
-                true
-            }
-            None => false,
+        if !beside.has(owner) {
+            return false;
         }
+        view.read(cx).pages().place(owner, Where::Beside, None);
+        match beside.page_of(owner) {
+            Some(page) => attach(&view, owner, Some(page), cx),
+            // Asleep, it wakes first, off the window's thread, as that may start the helper.
+            None => {
+                let (woken, owner) = (owner.to_owned(), owner.to_owned());
+                let waking = cx.background_executor().spawn(async move {
+                    beside.shown(&woken, true);
+                    beside.page_of(&woken)
+                });
+                cx.spawn(async move |cx: &mut AsyncApp| {
+                    if let Some(page) = waking.await {
+                        cx.update(|cx| attach(&view, &owner, Some(page), cx));
+                    }
+                })
+                .detach();
+            }
+        }
+        true
     }
 
     fn hide(&self, owner: &str, cx: &mut App) {
@@ -1076,19 +1093,19 @@ impl PageHost for Opening {
         if !core.web.has_cef() && this_pin().is_none() {
             return None;
         }
-        let laid = match &at.boards {
+        let laid = match at.boards {
             // A canvas of boards whose boards can't be read has nothing to lay out.
-            Some(chip) => Some(Laid {
+            true => Some(Laid {
                 script: ground_script()?,
                 boards: boards_at(&core.data.join("artifacts"), &at.manifest)?,
                 locale: althar_words::locale().tag().to_owned(),
-                chip: Some(ground::Chip {
-                    title: chip.title.clone(),
+                chip: (at.chip).map(|chip| ground::Chip {
+                    title: chip.title,
                     comment: chip.comment,
                 }),
                 wanted: before,
             }),
-            None => None,
+            false => None,
         };
         let target = CanvasTarget {
             project_id: at.project_id,

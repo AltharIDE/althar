@@ -1,10 +1,9 @@
 //! Asked to stop from outside the window: the app stops its runtime as it does when the person quits, then quits.
 //!
 //! - **Unix**: a signal (SIGTERM, SIGINT, or SIGHUP as the terminal it ran in closes) is Quit, as Electron has it: it asks
-//!   first where that would stop work, and again each time, where Electron's second ends it at once. A system that shuts
-//!   down sends it too, and ends what is left a while after, which no question holds back. The handler only writes a byte
-//!   to a pipe, which is all a signal handler may safely do; a thread reads it and says so on a channel the app's own
-//!   thread hears.
+//!   first where that would stop work, and the same signal a second time ends it at once. A system that shuts down sends it
+//!   too, and ends what is left a while after, which no question holds back. The handler only writes a byte to a pipe,
+//!   which is all a signal handler may safely do; a thread reads it and says so on a channel the app's own thread hears.
 //! - **Windows** has no signals. Where the app has a console (a test's), Ctrl+C, Ctrl+Break and the console closing
 //!   come to a handler the system calls on a thread of its own, which says so on the same channel. Windows ending the
 //!   session (signing out, shutting down, restarting) comes to every top-level window: one of the app's own, never
@@ -62,7 +61,8 @@ mod unix {
             unsafe {
                 let mut action: libc::sigaction = std::mem::zeroed();
                 action.sa_sigaction = heard as *const () as usize;
-                action.sa_flags = libc::SA_RESTART;
+                // Heard once: the next is the system's own, which ends the process.
+                action.sa_flags = libc::SA_RESTART | libc::SA_RESETHAND;
                 libc::sigemptyset(&mut action.sa_mask);
                 if libc::sigaction(signal, &action, std::ptr::null_mut()) < 0 {
                     return Err(std::io::Error::last_os_error());

@@ -97,7 +97,7 @@ impl RenderOnce for ComingNext {
                 let now = f32::from(bounds.size.width) < NARROW;
                 if *narrow.read(cx) != now {
                     narrow.update(cx, |narrow, _| *narrow = now);
-                    window.on_next_frame(|window, _| window.refresh());
+                    window.refresh_before_shown();
                 }
             },
             |_, _, _, _| {},
