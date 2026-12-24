@@ -476,13 +476,6 @@ export const others = (): readonly Notice[] => [
     source: 'https://github.com/textmate/toml.tmbundle, https://github.com/textmate/yaml.tmbundle',
   },
   {
-    name: 'The GLSL grammar',
-    version: '',
-    license: 'none its project states',
-    text: 'Published without a licence of its own.\n',
-    source: 'https://github.com/polym0rph/GLSL.tmbundle',
-  },
-  {
     name: 'Rust’s standard library',
     version: '',
     license: 'Apache-2.0',
