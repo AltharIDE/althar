@@ -230,7 +230,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Opens 1280×840 centred, never under 880×600; ALTHAR's icon at 128 px on Linux | yes |  | shell/src/windows/mod.rs:20-24; app/src/windows.rs:151-205; main.rs:1306 | main.rs gives_the_window_manager_althars_icon…; e2e mustWork "opens 1280 by 840…" | Linux, in the app |
+| Opens 1280×840 centred, never under 880×600; ALTHAR's icon at 128 px on Linux | yes | On Wayland too, for a desktop that takes one (xdg-toplevel-icon) | shell/src/windows/mod.rs:20-24; app/src/windows.rs:151-205; main.rs:1306 | main.rs gives_the_window_manager_althars_icon…; e2e mustWork "opens 1280 by 840…" | Linux, in the app |
 | Sandbox, contextIsolation, preload args, session partitions, mine() checks | not needed | no renderer |  |  |  |
 | Paper in the scheme's shade as it resizes and before the first frame | not needed | first frame is complete. The system's backing while resizing wasn't seen | GPUI draws it whole |  |  |
 | Dress decided once for the run, sent again as the desktop changes | yes |  | app/src/chrome.rs:60-68; app/src/main.rs:733-756 | chrome.rs tests; e2e window | Linux, in the app |
