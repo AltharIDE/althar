@@ -889,6 +889,13 @@ for (const file of storyFiles) {
     const play = (story.play ?? meta.play) !== undefined
     const component = meta.component
     const origin = component === undefined ? undefined : describe(component)
+    // One the stories file has of its own is followed, as a story's own component in a render is.
+    let renders: Json = null
+    if (!render && origin && origin.module === undefined && typeof component === 'function') {
+      const made = firstRender(() => (component as (props: unknown) => unknown)(args))
+      if ('thrown' in made) scope.thrown.push(`${origin.name}: ${made.thrown}`)
+      else renders = write(made.made, '/renders', 'renders', { ...drawing, depth: 1 }, new Set())
+    }
     // The defaults of the props its args leave out: args over defaults are every prop the component is given.
     const defaults = Object.fromEntries(
       Object.entries(origin?.module === undefined ? {} : defaultsOf(origin.module, origin.name)).filter(([key]) => args[key] === undefined),
@@ -921,6 +928,7 @@ for (const file of storyFiles) {
       defaults,
       argTypes: writeSorted(argTypes, '/argTypes', scope),
       render: rendered,
+      ...(renders === null ? {} : { renders }),
       decorators,
       layout: typeof parameters.layout === 'string' ? parameters.layout : 'padded',
       theme: globals.theme === 'dark' ? 'dark' : 'light',

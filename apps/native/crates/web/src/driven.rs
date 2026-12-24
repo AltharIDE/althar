@@ -8,8 +8,6 @@
 //!
 //! Blocking: each call is carried out on a thread of the shell's own.
 
-use std::collections::HashSet;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -32,6 +30,7 @@ use crate::drive::words::{
     stale_ref, state_words, viewport_words,
 };
 use crate::protocol::{PageId, ToHelper};
+use crate::sites::Sites;
 use crate::web::Devtools;
 
 type Done = Result<Answer, String>;
@@ -49,10 +48,8 @@ pub(crate) struct Desk {
     refs: Mutex<Option<Option<u64>>>,
     /// It asked to stay, as an agent's action left it.
     pub(crate) left_unsaved: AtomicBool,
-    /// The sites its owner's pages and their frames have shown, whose storage goes as it is cleared; kept in the profile's
-    /// own folder, so those of an earlier launch are known.
-    pub(crate) origins: Mutex<HashSet<String>>,
-    pub(crate) kept_in: Option<PathBuf>,
+    /// The sites its owner's pages and their frames have shown.
+    pub(crate) sites: Arc<Sites>,
 }
 
 impl Desk {
@@ -63,37 +60,12 @@ impl Desk {
 
     /// The desk of a page whose profile is in `folder`.
     pub(crate) fn of(folder: Option<String>) -> Desk {
-        let kept_in = folder.map(|folder| PathBuf::from(folder).join(SITES));
-        let kept = (kept_in.as_ref()).and_then(|path| std::fs::read(path).ok());
-        let origins = kept.and_then(|kept| serde_json::from_slice(&kept).ok());
         Desk {
-            origins: Mutex::new(origins.unwrap_or_default()),
-            kept_in,
+            sites: Arc::new(Sites::of(folder)),
             ..Desk::default()
         }
     }
-
-    /// Keeps the site of an address a page showed.
-    pub(crate) fn shows(&self, address: &str) {
-        let origin = url::Url::parse(address).map(|url| url.origin());
-        let Ok(origin @ url::Origin::Tuple(..)) = origin else {
-            return;
-        };
-        let mut origins = locked(&self.origins);
-        if !origins.insert(origin.ascii_serialization()) {
-            return;
-        }
-        if let Some(path) = &self.kept_in
-            && let Ok(said) = serde_json::to_vec(&*origins)
-        {
-            let _ = path.parent().map(std::fs::create_dir_all);
-            let _ = std::fs::write(path, said);
-        }
-    }
 }
-
-/// The file in a profile's folder that says which sites its pages have shown.
-const SITES: &str = "althar-sites.json";
 
 /// A page's DevTools for an agent: a call stops where the page opens a dialog, which holds everything in it.
 struct Watched {

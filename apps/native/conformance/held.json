@@ -53,5 +53,25 @@
     "story": "composer-dictationpill--width-holds",
     "at": 2000,
     "why": "Its words come in from script, over and over"
+  },
+  {
+    "story": "screens-welcome--projects",
+    "at": 4000,
+    "why": "Its scene goes on by a script's timers, which no capture waits for: read between two of its beats"
+  },
+  {
+    "story": "screens-welcome--coordinator",
+    "at": 4000,
+    "why": "Its scene goes on by a script's timers, which no capture waits for: read between two of its beats"
+  },
+  {
+    "story": "screens-welcome--makers",
+    "at": 5000,
+    "why": "Its scene goes on by a script's timers, which no capture waits for: read between two of its beats"
+  },
+  {
+    "story": "screens-welcome--review",
+    "at": 4500,
+    "why": "Its scene goes on by a script's timers, which no capture waits for: read between two of its beats"
   }
 ]
