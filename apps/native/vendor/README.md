@@ -710,6 +710,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     of the words' list with no face at exactly their weight was passed over for the font the system finds for the
     character: Inter's files at 500 and 600 drew no arrow among words at 550, and another font's stood there. Its nearest face is
     taken, as a browser takes it.
+166. **A path under a turn is clipped where it shows** (`gpui`). A quarter turn at paint time (patch 16) turns no
+    path, but turned back the clip round what it does turn, and a path was cut by that: the countdown ring in a task's
+    launch card, by the card's footer stood on its end. A path is cut by the clip as the window has it.
 
 ### What the patches don't do yet
 
