@@ -4,10 +4,7 @@
 //! a commit of the lead's changes them, it steps back as addressed. In the thread, the person's message shows each with
 //! its code, and its place opens the diff on it.
 //!
-//! Where it isn't the web's: a place's `title`
-//! (its whole path on hover) and the note's scroll into view when it is the one opened from the thread have no
-//! counterpart here yet. The diff's own line and pick types are the thread's, not ported: the fields this reads are
-//! [`DiffLine`] and [`DiffPick`].
+//! The one opened from the thread is brought into view by the diff it is in (`change_view`).
 
 use std::{cell::Cell, rc::Rc};
 

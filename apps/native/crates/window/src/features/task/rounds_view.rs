@@ -48,6 +48,7 @@ use crate::shared::thread::rounds::{
     AltharLine as Said1, Report, Round, RoundBlock, Said, Verdict, WorkStep, with_at_work,
     without_shot_list,
 };
+use crate::shared::thread::rows::Times;
 use crate::shared::thread::turn_time::{duration, line_of};
 use crate::shared::thread::view::{Draws, OnAct, ThreadAct, UNDER_ARTIFACT, ending_of, id_of};
 use crate::shared::thread::r#virtual::{preview_of, said_in, stop_in};
@@ -301,6 +302,21 @@ impl Rounds {
             shipped: self.shipped.clone(),
             over: self.over,
         })
+    }
+
+    /// What the block at `at` says of the time as it is drawn at `tick`.
+    pub fn times(&self, at: usize, tick: i64) -> Times {
+        let of = |round: &Round| self.draws.times_of(round.parts.iter().chain(&round.drawn));
+        match self.blocks.get(at).map(Rc::as_ref) {
+            Some(RoundBlock::Block(block)) => self.draws.times(block, tick),
+            Some(RoundBlock::Round(round)) => of(round),
+            Some(RoundBlock::Verdict(verdict)) => {
+                (verdict.settle.as_deref()).map_or_else(Times::default, of)
+            }
+            // A task its lead started counts down.
+            Some(RoundBlock::Althar(line)) if line.task.is_some() => Times::each(tick),
+            _ => Times::default(),
+        }
     }
 
     /// How the block at `at` ends, which the next is spaced against.
