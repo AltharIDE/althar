@@ -6,6 +6,8 @@ pub mod bench;
 pub mod code_host;
 pub mod file_picture;
 pub mod finds;
+#[cfg(feature = "views")]
+pub mod kept_lines;
 pub mod named;
 pub mod open_in;
 #[cfg(feature = "views")]

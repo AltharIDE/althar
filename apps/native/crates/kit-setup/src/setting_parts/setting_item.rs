@@ -132,6 +132,8 @@ pub struct SettingItem {
     /// A mark with its own colours, on a round of paper, in place of an icon.
     mark: Option<AnyElement>,
     detail: Option<Said>,
+    /// What its fact says, as its button's name has it, where that is drawn as more than words.
+    detail_heard: Option<SharedString>,
     aside: Option<Said>,
     actions: Option<AnyElement>,
     control: Option<AnyElement>,
@@ -152,6 +154,7 @@ impl SettingItem {
             props: SettingItemProps::default(),
             mark: None,
             detail: None,
+            detail_heard: None,
             aside: None,
             actions: None,
             control: None,
@@ -192,6 +195,16 @@ impl SettingItem {
     pub fn detail(mut self, detail: impl Into<Said>) -> SettingItem {
         self.detail = Some(detail.into());
         self
+    }
+
+    /// A fact drawn as more than words, which say it in its button's name.
+    pub fn detail_saying(
+        mut self,
+        words: impl Into<SharedString>,
+        detail: impl Into<Said>,
+    ) -> SettingItem {
+        self.detail_heard = Some(words.into());
+        self.detail(detail)
     }
 
     pub fn mono(mut self, mono: bool) -> SettingItem {
@@ -273,7 +286,7 @@ impl RenderOnce for SettingItem {
         let heard = self.heard.unwrap_or_else(|| {
             [
                 self.name.words(),
-                self.detail.as_ref().and_then(Said::words),
+                (self.detail_heard.as_ref()).or_else(|| self.detail.as_ref().and_then(Said::words)),
                 self.aside.as_ref().and_then(Said::words),
             ]
             .into_iter()
@@ -400,5 +413,30 @@ impl RenderOnce for SettingItem {
             .when_some(self.open.filter(|_| opened), |item, open| {
                 item.child(el(&PARTS, "itemOpen").element(open))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{IntoElement, Role, div};
+
+    use super::SettingItem;
+    use crate::{
+        Said,
+        harness::{app, named, open},
+    };
+
+    /// A fact drawn as more than words is still in its button's name, as a browser reads it from what it holds.
+    #[test]
+    fn a_fact_drawn_in_its_own_colour_is_in_its_buttons_name() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            SettingItem::new("notion", "notion")
+                .detail_saying("Failed to start", Said::element(div()))
+                .aside("Claude Code")
+                .on_open(|_, _| {})
+                .into_any_element()
+        });
+        assert!(named(cx, Role::Button, "notion Failed to start Claude Code").is_some());
     }
 }

@@ -617,6 +617,19 @@ impl HeldPress {
 }
 
 impl Lists {
+    /// Whether these say of every item what `other` did, neither with anything on its way, coming or just told otherwise: an
+    /// item drawn by either is then the same.
+    pub(super) fn rest_as(&self, other: &Lists, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        self.state == other.state
+            && self.enter == other.enter
+            && (self.reduced, self.pop) == (other.reduced, other.pop)
+            && self.entering.is_empty()
+            && other.entering.is_empty()
+            && state.update.is_none()
+            && state.journeys.is_empty()
+    }
+
     /// Whether an item is on its way to its place in its list, or is to set off in this frame, as its lists were just
     /// told: what its CSS says of it as it slides.
     pub fn slides(&self, key: &SharedString, cx: &App) -> bool {

@@ -393,8 +393,36 @@ mod tests {
 
     use gpui_kit::{IntoElement, Role};
 
-    use super::{ConnectWayOption, ConnectWays};
-    use crate::harness::{app, click, nodes, open};
+    use super::{ConnectCard, ConnectWayOption, ConnectWays};
+    use crate::harness::{app, click, frame, nodes, open, press};
+    use althar_kit::primitives::Button;
+
+    /// The button that opens the walk goes as it opens, and the focus with it: the walk's heading takes it.
+    #[test]
+    fn its_heading_takes_the_focus_of_the_button_it_replaces() {
+        let open_now = Rc::new(RefCell::new(false));
+        let mut app = app();
+        let state = open_now.clone();
+        let cx = open(&mut app, move |_, _| {
+            let opens = state.clone();
+            match *state.borrow() {
+                true => ConnectCard::new("card", "Connect Forgejo").into_any_element(),
+                false => Button::new("connect", "Connect")
+                    .on_click(move |_, window, _| {
+                        *opens.borrow_mut() = true;
+                        window.refresh();
+                    })
+                    .into_any_element(),
+            }
+        });
+        press("Connect", cx);
+        frame(cx);
+        assert!(*open_now.borrow());
+        assert!(
+            cx.update(|window, _| window.focus_stands()),
+            "the heading has the focus"
+        );
+    }
 
     #[test]
     fn draws_a_plug_for_a_way_with_no_mark_or_icon_of_its_own_and_hands_on_the_way_chosen() {

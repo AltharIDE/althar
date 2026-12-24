@@ -4,7 +4,7 @@ import { SqlClient } from 'effect/sql'
 import { ChangeCause, Database, Ledger } from '@althar/persistence-sqlite'
 
 import { Background } from '../../kit/background/background'
-import { putProjection } from './boardProjections'
+import { cardsAsOf, putCardsAsOf, putProjection } from './boardProjections'
 import { callsIn } from './calls'
 import { type Cards, onHome } from './cards'
 import { AT_ONCE, type QueriesKit, type Store } from './kit'
@@ -12,6 +12,15 @@ import { cardObject, type Objects } from './objects'
 
 /** How long changes are gathered before the cards they moved are worked out again: a burst works each out once. */
 const CARDS_GATHER = Duration.millis(50)
+
+/**
+ * How many cards are looked at again at once with nothing recorded that moved them, for a screen that showed them as last
+ * written: each starts git, so few, and none beside cards that moved but once in a while, as a round waits for all it took.
+ */
+const LOOKS_AT_ONCE = 2
+const LOOKS_APART = Duration.seconds(3)
+/** How often it is written how far the cards are worked out: behind, it costs only cards worked out again as Althar opens. */
+const AS_OF_APART = Duration.seconds(5)
 
 /** How long a card that couldn't be worked out waits to be tried again, the first time: twice as long each time after. */
 const FAILED_WAIT = Duration.seconds(1)
@@ -120,6 +129,10 @@ export const watchCards = (
         ? effect
         : Effect.provideService(effect, ChangeCause, { actorId: cause.actorId, commandId: cause.commandId })
     }
+    /** When cards were last looked at that nothing recorded moved, and when and how far it was last written that all are. */
+    let lookedAt = -Infinity
+    let writtenAt = -Infinity
+    let writtenTo = 0
     const cardsMoved = (ledger: Ledger['Service'], after: number) =>
       Effect.gen(function* () {
         // Every change up to where the feed stands, read for what it moved (`readUpTo`), by this or a read ahead of it.
@@ -129,9 +142,12 @@ export const watchCards = (
         const tasks = new Map<string, string | undefined>(
           [...movedAt].filter(([, moved]) => moved.cursor > after).map(([id, moved]) => [id, moved.projectId]),
         )
-        for (const id of projections.pending(AT_ONCE)) if (!tasks.has(id)) tasks.set(id, undefined)
-        // One that failed is tried again once its wait is over, moved or not, and passed by until then, though it moved again.
         const now = yield* Clock.currentTimeMillis
+        if (tasks.size === 0 || now - lookedAt >= Duration.toMillis(LOOKS_APART)) {
+          lookedAt = now
+          for (const id of projections.pending(LOOKS_AT_ONCE)) if (!tasks.has(id)) tasks.set(id, undefined)
+        }
+        // One that failed is tried again once its wait is over, moved or not, and passed by until then, though it moved again.
         for (const [taskId, failure] of failing) {
           if (failure.at <= now) {
             if (!tasks.has(taskId)) tasks.set(taskId, failure.projectId)
@@ -249,6 +265,13 @@ export const watchCards = (
           if (later.length === 0) causedBy.delete(of)
           else causedBy.set(of, later)
         }
+        feed.shownTo = to
+        if (to > writtenTo && now - writtenAt >= Duration.toMillis(AS_OF_APART)) {
+          // A write of this lane goes in a transaction, as the cards' own do: outside one, it is on the readers.
+          yield* Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(putCardsAsOf(to)))
+          writtenTo = to
+          writtenAt = now
+        }
         return to
       })
     const ledger = yield* Ledger
@@ -256,8 +279,16 @@ export const watchCards = (
     // (an answer given the moment Althar is up) would be past where it starts, and never looked at.
     const grown = yield* ledger.listen
     let at = yield* Effect.orElseSucceed(read(cursor), () => 0)
-    // What moved before is no kept card's: none was kept yet.
-    feed.readTo = at
+    // The cards as written stand for what the last run had read of the record: those whose tasks moved after it are looked at
+    // again before they are shown. Any other that moved before now is no kept card's: none was kept yet.
+    const asOf = yield* Effect.orElseSucceed(read(cardsAsOf), () => undefined)
+    feed.readTo = Math.min(asOf ?? at, at)
+    feed.shownTo = at
+    writtenTo = feed.readTo
+    yield* Effect.ignore(read(readUpTo(at)))
+    feed.readTo = Math.max(feed.readTo, at)
+    causedBy.clear()
+    yield* projections.movedSince([...movedAt].flatMap(([id, moved]) => (moved.cursor <= at ? [id] : [])))
     yield* (yield* Background).run('Queries.cards', (loop) =>
       Effect.gen(function* () {
         // What wakes it is its work from the start, though it reads every task first.
