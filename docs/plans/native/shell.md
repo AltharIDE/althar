@@ -52,7 +52,7 @@ Windows, beyond the specs named elsewhere here.
 | Text size and scale | `Xft.dpi` and XSETTINGS on X11 | Mended (patch 190): native kept the size it started with. On Wayland by the screen's scale. By the resource alone, which Electron doesn't hear, native follows too |
 | Language | Not tried: a Linux session's is set as it starts | |
 | Clock a day ahead, an hour back | libfaketime | The same in both. Another time zone is followed within some minutes, as it is read again: not tried |
-| The disk full | A disk of its own filled: a message sent, Settings opened, then room again | The same in both, which say there is no room. A task started with none: not tried |
+| The disk full | A disk of its own filled: a message sent, Settings opened, a task started, then room again | The same in both: the message goes, Settings says 0.0 GB is left, and a task started with no room says why and keeps its words in the composer |
 | The network gone and back | Links and addresses taken away in a network of the app's own | Mended: native was online by a link with no address, as a container's half or a cable to nothing. "Offline" shows within 2 s, Electron's at once |
 | A connection gone without a word | The heartbeat's unit tests | Another computer's is found dead by its next ping, as Electron's |
 | The proxy changed | Read | Followed within 20 s |
