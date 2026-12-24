@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,6 +12,7 @@ import {
   clickMark,
   copied,
   copies,
+  heldAwake,
   inFrontNow,
   keys,
   mark,
@@ -22,12 +24,13 @@ import {
   pressByReader,
   pressNotice,
   read,
+  sleeps,
   startsScreenReader,
   types,
   windowsOf,
 } from './driver/byHand'
 import { appKind, expect, launch, type Win } from './driver/driver'
-import { openFirstProject, openMadeProject, say, startTask, toConversation, toFirstProject } from './driver/flows'
+import { openFirstProject, openMadeProject, say, startTask, toConversation, toFirstProject, workingLead } from './driver/flows'
 
 /*
  * What the driver, a fake or a flag answers for the system in every other spec, asked of a real Linux desktop: its own file
@@ -205,25 +208,47 @@ test('the desktop’s microphone is heard, and dictation writes at the cursor', 
   }
 })
 
-test('Ctrl+Shift+Esc stops an agent using the computer, with another app in front', async () => {
+for (const [how, stops, said] of [
+  ['Ctrl+Shift+Esc, with another app in front,', () => keys('ctrl+shift+Escape'), 'Computer access stopped by you.'],
+  ['The computer going to sleep', sleeps, 'The computer went to sleep.'],
+] as const)
+  test(`${how} stops an agent using the computer`, async () => {
+    const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+    const app = await launch(home, { ALTHAR_TEST_COMPUTER: '1' })
+    const { window } = app
+    const other = await anotherApp()
+    try {
+      await openFirstProject(app, repository(home))
+      await startTask(window, 'Verify the desktop report')
+      await expect(window.getByText('Ready', { exact: true })).toBeVisible()
+      await window.getByRole('button', { name: /Open task/ }).click()
+      await toConversation(window)
+      await say(window, '[lead:computer] Verify the report using Writer and Reader.')
+      const computer = window.getByRole('region', { name: 'Computer use' })
+      await expect(computer.getByRole('button', { name: 'Allow for this turn' })).toBeVisible()
+      other.comesForward()
+      stops()
+      await expect(window.getByText(said).first()).toBeVisible()
+    } finally {
+      other.quits()
+      await app.close()
+    }
+  })
+
+test('the desktop’s session holds the computer awake while a lead works, and lets it go after', async () => {
+  const held = heldAwake()
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const app = await launch(home, { ALTHAR_TEST_COMPUTER: '1' })
-  const { window } = app
-  const other = await anotherApp()
+  const app = await launch(home)
   try {
     await openFirstProject(app, repository(home))
-    await startTask(window, 'Verify the desktop report')
-    await expect(window.getByText('Ready', { exact: true })).toBeVisible()
-    await window.getByRole('button', { name: /Open task/ }).click()
-    await toConversation(window)
-    await say(window, '[lead:computer] Verify the report using Writer and Reader.')
-    const computer = window.getByRole('region', { name: 'Computer use' })
-    await expect(computer.getByRole('button', { name: 'Allow for this turn' })).toBeVisible()
-    other.comesForward()
-    keys('ctrl+shift+Escape')
-    await expect(window.getByText('Computer access stopped by you.').first()).toBeVisible()
+    expect(held()).toBe(0)
+    await workingLead(app.window, home)
+    await expect.poll(held).toBe(1)
+    await app.window.getByRole('button', { name: /Open task/ }).click()
+    await press(app, app.window.getByRole('button', { name: 'More for this task' }))
+    await press(app, app.window.getByRole('menuitem', { name: /Stop the task/ }))
+    await expect.poll(held).toBe(0)
   } finally {
-    other.quits()
     await app.close()
   }
 })
@@ -261,6 +286,43 @@ test('a screen reader started while Althar is open reads its window, and presses
     expect(pressByReader('radio button', 'Settings')).toBe(true)
     await expect(window.getByRole('radio', { name: 'Settings' })).toBeChecked()
     await expect.poll(read).toContain('heading General')
+  } finally {
+    await app.close()
+  }
+})
+
+test('a link to Althar, opened as the system does while it is open, comes to the window that is there', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home)
+  const { window } = app
+  const other = await anotherApp()
+  try {
+    const path = repository(home)
+    execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:acme/kestrel.git'], { cwd: path })
+    await openFirstProject(app, path)
+    other.comesForward()
+    expect(await app.launchAgain('althar://new?project=acme/kestrel&text=Retry%20the%20payment')).toBe(0)
+    await expect.poll(() => inFrontNow(app)).toBe(true)
+    await expect(composer(window)).toHaveValue('Retry the payment')
+  } finally {
+    other.quits()
+    await app.close()
+  }
+})
+
+test('a folder of Althar’s and a page outside open with the desktop’s own programs', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home)
+  const { window } = app
+  try {
+    await openFirstProject(app, repository(home))
+    await window.keyboard.press('ControlOrMeta+Shift+Comma')
+    await window.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'About Althar' }).click()
+    const main = window.getByRole('main')
+    await press(app, main.getByRole('button', { name: 'Show in Files' }).last())
+    await expect.poll(() => app.outside()).toEqual([join(home, 'profile', 'logs')])
+    await press(app, main.getByRole('link', { name: 'Website' }))
+    await expect.poll(() => app.outside()).toEqual(['https://althar.ai/'])
   } finally {
     await app.close()
   }

@@ -20,14 +20,14 @@ export const windowsOf = (named: string): ReadonlyArray<string> => {
   return found.stdout.split('\n').filter((line) => line !== '')
 }
 
-/** Presses a part of the app's window where it is drawn. */
+/** Presses a part of the app's window where it is drawn, once the pointer is there, as a hand does. */
 export const press = async (app: App, part: Loc): Promise<void> => {
   await expect(part).toBeVisible()
   await part.scrollIntoViewIfNeeded()
   const box = await part.boundingBox()
   if (box === null) throw new Error('Nothing to press')
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2].map((one) => String(Math.round(one)))
-  does('mousemove', '--sync', '--window', xWindow(app), x!, y!, 'click', '1')
+  does('mousemove', '--sync', '--window', xWindow(app), x!, y!, 'sleep', '0.1', 'click', '1')
 }
 
 /** Presses keys, by xdotool's names, in whatever window is in front. */
@@ -125,3 +125,26 @@ export const read = (): ReadonlyArray<string> => reads().stdout.split('\n')
 
 /** Presses a part by its role and its name, through the screen reader; whether there was one to press. */
 export const pressByReader = (role: string, name: string): boolean => reads(role, name).status === 0
+
+const MOCK = 'org.freedesktop.DBus.Mock'
+
+/** The computer goes to sleep, as logind says it. */
+export const sleeps = () => {
+  const at = ['--dest', 'org.freedesktop.login1', '--object-path', '/org/freedesktop/login1', '--method', `${MOCK}.EmitSignal`]
+  const said = ['org.freedesktop.login1.Manager', 'PrepareForSleep', 'b', '[<true>]']
+  execFileSync('gdbus', ['call', '--system', ...at, ...said])
+}
+
+const SESSION = ['--dest', 'org.gnome.SessionManager', '--object-path', '/org/gnome/SessionManager', '--method']
+
+/** Has the desktop's session take what holds this computer awake; gives how many hold it now. */
+export const heldAwake = () => {
+  const manager = 'org.gnome.SessionManager'
+  bus(...SESSION, `${MOCK}.AddMethod`, manager, 'Inhibit', 'susu', 'u', 'ret = 7')
+  bus(...SESSION, `${MOCK}.AddMethod`, manager, 'Uninhibit', 'u', '', '')
+  bus(...SESSION, `${MOCK}.ClearCalls`)
+  return (): number => {
+    const calls = bus(...SESSION, `${MOCK}.GetCalls`)
+    return (calls.match(/'Inhibit'/g) ?? []).length - (calls.match(/'Uninhibit'/g) ?? []).length
+  }
+}

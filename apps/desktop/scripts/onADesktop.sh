@@ -21,6 +21,13 @@ if [ "$(id -u)" = 0 ]; then as=(setpriv --bounding-set=-sys_ptrace --inh-caps=-s
 # shellcheck disable=SC2016
 exec ${as[@]+"${as[@]}"} xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session -- bash -c '
   dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR XDG_CONFIG_HOME GSETTINGS_BACKEND
+  # What the system itself says of sleep, and what the session holds awake by: stand-ins over buses of their own, as nothing
+  # here may put this computer to sleep.
+  DBUS_SYSTEM_BUS_ADDRESS="$(dbus-daemon --session --fork --print-address)"
+  export DBUS_SYSTEM_BUS_ADDRESS
+  python="${ALTHAR_E2E_PYTHON:-/usr/bin/python3}"
+  "$python" -m dbusmock --system --template logind >/dev/null &
+  "$python" -m dbusmock --session org.gnome.SessionManager /org/gnome/SessionManager org.gnome.SessionManager >/dev/null &
   openbox & dunst & xfce4-panel & pulseaudio --daemonize=no --exit-idle-time=-1 -n -L "module-native-protocol-unix" -L "module-null-sink sink_name=room" -L "module-remap-source master=room.monitor source_name=microphone" &
   "$@" && code=0 || code=$?
   kill $(jobs -p) 2>/dev/null
