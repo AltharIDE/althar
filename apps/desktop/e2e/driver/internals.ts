@@ -126,7 +126,7 @@ export const answered = async (app: App, tag: string, count: number): Promise<()
   return () => expect.poll(() => page.evaluate(() => (window as unknown as { kept: number }).kept)).toBe(count)
 }
 
-/** What a page's scripts threw and nothing caught, as they come. The native app has no page: a panic ends it. */
+/** What a page's scripts threw and nothing caught, as they come. The native app has no page: its driver fails a spec it panicked in. */
 export const pageErrors = (app: App): ReadonlyArray<string> => {
   const errors: Array<string> = []
   if (app.kind === 'electron') electronOf(app).page.on('pageerror', (error) => errors.push(error.message))

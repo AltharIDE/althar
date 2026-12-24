@@ -1607,6 +1607,8 @@ impl althar_kit::primitives::Opener for ElOpener {
 /// A menu's trigger, which says what it opened as the web's `aria-expanded` does.
 pub(crate) struct Trigger(pub(crate) ChromeButton);
 
+impl althar_kit::primitives::Presses for Trigger {}
+
 impl althar_kit::primitives::Opener for Trigger {
     fn opening(self, opening: althar_kit::primitives::Opening) -> (AnyElement, bool) {
         let button = match opening.expanded {

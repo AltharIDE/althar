@@ -229,6 +229,11 @@ pub enum ToHelper {
     Muted {
         page: PageId,
     },
+    /// Every page, those open and those opened after, makes no sound while it is so: one muted itself stays muted once it
+    /// isn't.
+    Silent {
+        silent: bool,
+    },
     /// A DevTools protocol message for the page (`{"id":…,"method":…,"params":…}`), as Electron's
     /// `webContents.debugger.sendCommand` sends one.
     Devtools {

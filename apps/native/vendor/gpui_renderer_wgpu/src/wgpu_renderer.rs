@@ -3077,7 +3077,7 @@ mod tests {
             .into(),
             Underline {
                 order: 0,
-                pad: 0,
+                mark: 0,
                 bounds,
                 content_mask,
                 color,

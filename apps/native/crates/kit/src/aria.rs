@@ -167,8 +167,11 @@ impl<E: Element> Element for WithAria<E> {
             .paint(id, inspector, bounds, layout, prepaint, window, cx)
     }
 
+    /// What is live is a node, of no role where the part has none: what it holds is announced for what is round it, and
+    /// round it there would be nothing.
     fn a11y_role(&self) -> Option<Role> {
-        self.inner.a11y_role()
+        let live = self.aria.live.filter(|live| *live != Live::Off);
+        (self.inner.a11y_role()).or_else(|| live.map(|_| Role::GenericContainer))
     }
 
     fn write_a11y_info(&self, node: &mut accesskit::Node) {
@@ -210,5 +213,53 @@ impl<E: Element> Element for WithAria<E> {
         builder: &mut gpui_kit::A11ySubtreeBuilder,
     ) {
         self.inner.a11y_synthetic_children(prepaint, builder);
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use gpui_kit::{VisualTestContext, accesskit::Live};
+
+    use crate::{
+        css::El,
+        primitives::harness::{app, frame, open},
+    };
+
+    use super::*;
+
+    /// What is live is in the tree with what it holds, whether it has a role or not: a status says it is by its role, and a
+    /// part with none by what is said on it.
+    #[test]
+    fn what_is_live_is_a_node_for_what_it_holds() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .child(El::new().live("region").text("Two found"))
+                .child(
+                    El::new()
+                        .on(div().id("status").role(Role::Status))
+                        .text("Saving"),
+                )
+                .child(
+                    El::new()
+                        .on(div().id("alert").role(Role::Alert))
+                        .text("It failed"),
+                )
+                .into_any_element()
+        });
+        frame(cx);
+        let heard = |words: &str, cx: &mut VisualTestContext| {
+            let tree = cx.update(|window, cx| window.read_accessibility_tree(cx));
+            let nodes = tree.expect("the tree").nodes;
+            let (said, _) = (nodes.iter())
+                .find(|(_, node)| node.value() == Some(words))
+                .unwrap_or_else(|| panic!("{words} is read"));
+            (nodes.iter())
+                .find(|(_, node)| node.children().contains(said))
+                .and_then(|(_, node)| node.live())
+        };
+        assert_eq!(heard("Two found", cx), Some(Live::Polite));
+        assert_eq!(heard("Saving", cx), Some(Live::Polite));
+        assert_eq!(heard("It failed", cx), Some(Live::Assertive));
     }
 }

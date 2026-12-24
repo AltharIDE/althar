@@ -293,6 +293,7 @@ impl Markdown {
             fading,
             dark: cx.theme().appearance == Appearance::Dark,
             held: None,
+            tags: 0,
             anchors,
         };
         let mut root = el(&STYLES, "md")

@@ -10,13 +10,17 @@ name: native-web
 # it), and every week on main until the native app ships: what it stands on moves there too.
 # Each push gets a run of its own: several agents push to one branch, and a run cancelled by the next push shows nothing.
 on:
-  # By hand, on any branch: two live tests over and over on Windows alone, four runners at once, until the helper hangs, which it
-  # does now and then there; then what each of its threads was doing:
+  # By hand, on any branch: all of it; or, given `rounds`, two live tests over and over on Windows alone, four runners at once,
+  # until the helper hangs, which it does now and then there; then what each of its threads was doing:
   #   gh api -X POST repos/{owner}/{repo}/actions/workflows/native-web.yml/dispatches -f ref=<branch> -f 'inputs[rounds]=100'
   workflow_dispatch:
     inputs:
       rounds:
-        description: How many times each runner runs them; left empty, the whole run instead.
+        description: How many times each runner runs the two tests that hang, and nothing else.
+        type: string
+        default: ''
+      test:
+        description: A test that goes its rounds itself (ALTHAR_WEB_ROUNDS), instead of those the helper hung in.
         type: string
         default: ''
   schedule:
@@ -276,6 +280,16 @@ jobs:
             cargo test --locked --release -p althar-web-helper --features test-hooks --test live -- \
             --exact the_specs_reach_a_page_on_their_port --nocapture
 
+  # Whether a run was all of it, and passed: what release.yml asks for by this job's name, as a hunt for a hang passes too.
+  whole:
+    name: The web content, whole
+    needs: web
+    if: ${{ !inputs.rounds }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo 'Web content passed on every system.'
+
   hunt:
     name: Until the helper hangs (${{ matrix.runner }})
     if: ${{ inputs.rounds }}
@@ -338,16 +352,24 @@ jobs:
         env:
           ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
           ROUNDS: ${{ inputs.rounds }}
+          TEST: ${{ inputs.test }}
         run: |
           packaged="${RUNNER_TEMP//\\//}/packaged"
           bun scripts/package/windowsHelper.ts "$packaged"
           export ALTHAR_WEB_HELPER="$packaged/althar-web-helper.exe"
           mkdir -p hunt
+          if [ -n "$TEST" ]; then
+            ALTHAR_WEB_ROUNDS="$ROUNDS" timeout 3000 cargo test --locked --release -p althar-web-helper --test live -- \
+              --nocapture --exact "$TEST" 2>&1 | tee hunt/round.log
+            exit
+          fi
           for round in $(seq "$ROUNDS"); do
             # To a file, not a pipe: a helper that stays would hold the pipe open.
             timeout 120 cargo test --locked --release -p althar-web-helper --test live -- --nocapture --test-threads=2 --exact \
               a_page_beside_the_conversation_goes_only_where_the_guards_let_it \
-              a_canvas_and_a_board_of_it_download_as_each_format > hunt/round.log 2>&1 && continue
+              a_canvas_and_a_board_of_it_download_as_each_format > hunt/round.log 2>&1 \
+              && grep -q ' 2 passed' hunt/round.log \
+              && { grep -aE 'Error|Problem' hunt/round.log | sed "s/^/Round $round: /" || true; continue; }
             echo "Round $round of $ROUNDS failed"
             tail -60 hunt/round.log
             exit 1

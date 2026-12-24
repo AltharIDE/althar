@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use althar_shell::dictation::{Dictation, DictationOptions};
 use althar_shell::resources::or_built;
@@ -36,6 +37,8 @@ pub fn set_up(profile: &Path, cx: &mut App) {
             Ok("0") => false,
             _ => fake_model || stands_in("ALTHAR_FAKE_MICROPHONE"),
         },
+        // Where there are no pages yet, none to silence.
+        hush: Arc::new(|| Box::new(crate::pages::hush())),
     });
     set_dictation(Rc::new(dictation.clone()), cx);
     cx.set_global(Kept(dictation));

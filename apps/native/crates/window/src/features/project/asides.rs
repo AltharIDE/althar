@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use althar_contract::{
     AttentionRequestKind, BoardSnapshot, BoardTask, CardObject, CheckoutWait, FinderQueryKind,
-    HeardBoardCall, PlanStep, SearchDocument, TaskPhase,
+    HeardBoardCall, PlanStep, SearchDocument, TaskPhase, ThreadItem,
 };
 use althar_store::wire::{KeptObject, ObjectKind};
 use althar_words::{types::AppProjectsAsides, words};
@@ -41,7 +41,7 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::features::board::lanes::Task;
-use crate::shared::composer::history::as_quote;
+use crate::shared::{composer::history::as_quote, words::ago};
 
 /// The words an aside says.
 pub fn asides_text() -> &'static AppProjectsAsides {
@@ -344,6 +344,26 @@ pub fn passages_of(
         }
     }
     found
+}
+
+/// What stands beside an open aside's move to the board: when the person first asked, or that it quotes the coordinator.
+/// What they first asked is its request or, started with + or brought in from another agent, its first message.
+pub fn note_of(
+    request: Option<&str>,
+    started_at: Option<&str>,
+    items: &[ThreadItem],
+    now: Timestamp,
+) -> Option<String> {
+    let first = items.iter().find_map(|item| match item {
+        ThreadItem::UserMessageItem(said) => Some(said),
+        _ => None,
+    });
+    let asked = request.or(first.map(|said| said.content.text.as_str()));
+    if asked.is_some_and(|asked| asked.starts_with("> ")) {
+        return Some(asides_text().quoting.to_owned());
+    }
+    let at = first.map(|said| said.created_at.as_str()).or(started_at)?;
+    Some(asides_text().asked(&ago(at, now)))
 }
 
 /// A quote's words as its few lines over the composer read them: its code's fences, its backticks and its quote marks left

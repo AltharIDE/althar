@@ -544,6 +544,16 @@ fn comments_waiting_in_a_draft_keep_the_chip_visible_while_its_crop_is_being_sav
             .and_then(|crop| crop.height),
         Some(80.0)
     );
+    // Its picture is named by its place among the comments.
+    let crop_name = |at: usize| {
+        let crop = s.comments.comments_of(key)[at].crop.clone();
+        crop.map(|crop| crop.name)
+    };
+    assert_eq!(crop_name(0).as_deref(), Some("comment-1.png"));
+    let on = CommentOn::Page(page_spot("https://example.com/", Viewport::Fit));
+    (s.comments).save_page_comment(key, None, "And the foot", on, Some(crop()));
+    s.runtime.run();
+    assert_eq!(crop_name(1).as_deref(), Some("comment-2.png"));
 }
 
 #[test]

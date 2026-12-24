@@ -3763,11 +3763,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             } => (highlighter.borrow_mut(), diagnostics),
             _ => {
                 // The words misspelled, under every decoration the app set.
-                let style = diagnostic_highlight_style(
-                    DiagnosticSeverity::Error,
-                    &[],
-                    state.editor_style.diagnostics,
-                );
+                let red = state.editor_style.diagnostics.error;
+                let style = HighlightStyle {
+                    underline: Some(UnderlineStyle::spelling_mark(red)),
+                    ..Default::default()
+                };
                 let misspelled: Vec<_> = (state.misspellings_shown(cx).into_iter())
                     .map(|range| crate::input::TextDecoration::new(range, style))
                     .collect();

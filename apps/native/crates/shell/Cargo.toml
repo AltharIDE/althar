@@ -36,6 +36,8 @@ jiff.workspace = true
 # PostHog's client makes an event's.
 indexmap.workspace = true
 uuid = { version = "=1.29.3", features = ["v4", "v7"] }
+# The words of a field to check the spelling of (spelling/mod.rs), each in one script; in the lock.
+unicode-script = "=0.5.9"
 # The app's own HTTPS, as Chromium's network was Electron's: updates, crash reports and usage data, and a report's
 # delivery. A small blocking client, on threads of the shell's own, with rustls on ring (in the lock) for TLS rather than
 # its default aws-lc, and the system's trust store as Chromium trusts it. ureq is new to the lock: nothing in it makes a
@@ -75,6 +77,10 @@ libc = "=0.2.192"
 # PulseAudio's libraries, opened as someone dictates, so the app is built and starts without them.
 libloading = "=0.8.9"
 oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
+# The Hunspell dictionaries installed, which Chromium's checker reads (spelling/hunspell.rs): read in Rust, so there is no
+# library to build or to find, in whatever encoding each is.
+encoding_rs = "=0.8.44"
+spellbook = "=0.4.2"
 zbus = "=6.8.0"
 
 # The microphone, while someone dictates: Core Audio and WASAPI. Not on Linux, where it would need ALSA to build.
@@ -95,6 +101,9 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
   "NSAccessibility",
   "NSColor",
   "NSColorSpace",
+  # Its spell checker (spelling/mac.rs), with what it takes of Foundation.
+  "NSSpellChecker",
+  "block2",
   "NSWorkspace",
 ] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = [
@@ -102,11 +111,15 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = [
   "block2",
   "NSArray",
   "NSBundle",
+  "NSEnumerator",
   "NSError",
   "NSNotification",
   "NSObject",
   "NSOperation",
+  "NSOrthography",
+  "NSRange",
   "NSString",
+  "NSTextCheckingResult",
   "NSUserDefaults",
 ] }
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = [
@@ -131,6 +144,8 @@ windows = { version = "=0.62.2", features = [
   "Devices_Enumeration",
   "Foundation",
   "UI_Notifications",
+  # Its spell checker (spelling/windows.rs).
+  "Win32_Globalization",
   # Whether the computer is online (runtime_process/online.rs).
   "Win32_Networking_NetworkListManager",
   "Win32_System_Com",

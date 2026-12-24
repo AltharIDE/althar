@@ -16,7 +16,8 @@ on:
   # itself into the packaged native one (docs/plans/native/shell.md, "The move, tried whole"), on a runner, which has nobody's:
   #   gh api -X POST repos/{owner}/{repo}/actions/workflows/native-package.yml/dispatches -f ref=<branch> \
   #     -f 'inputs[move]=["windows-2025"]' -f 'inputs[built]=<a run of native.yml that built the specs' app>'
-  # and -f 'inputs[packages]=<an earlier run's id>' for packages made already.
+  # and -f 'inputs[packages]=<an earlier run's id>' for packages made already. Or, given -f 'inputs[installer]=true', Windows'
+  # installer cut short alone.
   workflow_dispatch:
     inputs:
       move:
@@ -31,6 +32,10 @@ on:
         description: For the move, the run whose packages to take instead of making them.
         type: string
         default: ''
+      installer:
+        description: Only Windows' installer cut short (apps/native/scripts/package/cutShort.ts).
+        type: boolean
+        default: false
   push:
     branches: [claude/native-ci]
 
@@ -40,7 +45,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: native-package-${{ github.ref }}${{ inputs.move && github.run_id || '' }}
+  group: native-package-${{ github.ref }}${{ (inputs.move || inputs.installer) && github.run_id || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -49,7 +54,7 @@ jobs:
   # commit this passed on. Where it can't be recorded the packages take the repository's, and say so where that is old.
   order:
     name: The functions' order
-    if: ${{ !inputs.move }}
+    if: ${{ !inputs.move && !inputs.installer }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     continue-on-error: true
@@ -113,7 +118,7 @@ jobs:
     name: Native package (${{ matrix.os }})
     needs: order
     # Whatever became of the order.
-    if: ${{ !cancelled() && !inputs.move }}
+    if: ${{ !cancelled() && !inputs.move && !inputs.installer }}
     strategy:
       fail-fast: false
       matrix:
@@ -228,11 +233,38 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Windows' installer ended at moments all through it, on a full disk, and with a file it replaces held open: with files that are
+  # no Althar, so with nothing to build.
+  installer:
+    name: Windows' installer, cut short
+    if: ${{ !inputs.move }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      # The package unpacks on the disk it installs to, as a person's does, which the trial fills.
+      - run: |
+          for name in TEMP TMP; do echo "$name=$(cygpath -w "$LOCALAPPDATA/Temp")" >> "$GITHUB_ENV"; done
+      - run: bun run cut-short
+        working-directory: apps/native
+
   # Whether a run was all of it, and passed: what release.yml asks for by this job's name, as a run of the move alone passes too.
   whole:
     name: The native packages, whole
-    needs: package
-    if: ${{ !inputs.move }}
+    needs: [package, installer]
+    if: ${{ !inputs.move && !inputs.installer }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

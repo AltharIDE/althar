@@ -26,11 +26,14 @@ use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Subscription, Window, div, prelude::FluentBuilder as _,
+    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
-use crate::said::Said;
+use crate::{
+    said::Said,
+    step_focus::{Stepped, follows_steps},
+};
 
 static STYLES: Module = Module::new("setup/ConnectCard/ConnectCard.module.css");
 
@@ -143,62 +146,32 @@ impl Styled for ConnectCard {
     }
 }
 
-/// Where the card's walk is, kept across frames: its step as last drawn, and whether a step drawn this frame still
-/// waits to hear that focus went with what it replaced.
-#[derive(Default)]
-struct Walk {
-    step: Option<(SharedString, Option<usize>)>,
-    moved: bool,
-    lost: Option<Subscription>,
-    /// When a step replaced the one before, while it fades in.
-    stepped: Option<Instant>,
-}
-
 impl RenderOnce for ConnectCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &words().kit.setup.connect_card;
-        // A step replaced the one that had focus: the heading takes it, and says where the walk is. The web asks, as
-        // the title or the pager's place changes, whether focus is on nothing. Here what was pressed and taken away
-        // holds focus until the frame without it is drawn, so a step that finds focus held waits for that frame to
-        // say it is lost, and for no longer.
+        // A step replaced the one that had focus: the heading takes it, and says where the walk is.
         let title_focus = althar_kit::control::focus_handle(
             &ElementId::from((self.id.clone(), SharedString::from("title-focus"))),
             window,
             cx,
         );
-        let walk = window.use_keyed_state((self.id.clone(), "walk"), cx, |_, _| Walk::default());
-        let step = Some((self.title.clone(), self.pager.map(|pager| pager.at)));
-        if walk.read(cx).step != step {
-            let replaced = walk.read(cx).step.is_some() && !cx.reduce_motion();
+        let fading =
+            window.use_keyed_state((self.id.clone(), "fading"), cx, |_, _| None::<Instant>);
+        let stepped = follows_steps(
+            (self.id.clone(), "walk"),
+            (self.title.clone(), self.pager.map(|pager| pager.at)),
+            false,
+            &title_focus,
+            window,
+            cx,
+        );
+        if stepped == Stepped::Replaced && !cx.reduce_motion() {
             let now = cx.background_executor().now();
-            if replaced {
-                walk.update(cx, |walk, _| walk.stepped = Some(now));
-            }
-            let lost = !window.focus_stands();
-            let heading = title_focus.clone();
-            walk.update(cx, |walk, cx| {
-                walk.step = step;
-                walk.moved = !lost;
-                if walk.lost.is_none() {
-                    walk.lost = Some(cx.on_focus_lost(window, move |walk, window, cx| {
-                        if std::mem::take(&mut walk.moved) {
-                            heading.focus(window, cx);
-                        }
-                    }));
-                }
-            });
-            if lost {
-                title_focus.focus(window, cx);
-            } else {
-                let walk = walk.clone();
-                window.defer(cx, move |_, cx| {
-                    walk.update(cx, |walk, _| walk.moved = false);
-                });
-            }
+            fading.update(cx, |since, _| *since = Some(now));
         }
         // A step replaced the one before: it fades in where it is, 4px up into its place, before it is first drawn.
         let now = cx.background_executor().now();
-        let fade = walk.read(cx).stepped.and_then(|since| {
+        let fade = fading.read(cx).and_then(|since| {
             let elapsed = now.saturating_duration_since(since);
             (!motion::ENTER.done(elapsed)).then(|| {
                 let progress = motion::ENTER.progress(elapsed);
