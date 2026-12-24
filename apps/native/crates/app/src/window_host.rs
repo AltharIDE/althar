@@ -281,8 +281,7 @@ impl AppHost {
 
 /// The person's own home, whatever folder a spec has code looked for in.
 fn home() -> PathBuf {
-    let set = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    set.map(PathBuf::from).unwrap_or_default()
+    std::env::home_dir().unwrap_or_default()
 }
 
 /// The system's picker for one folder, saying nothing of its own yet: what `picking` opens.

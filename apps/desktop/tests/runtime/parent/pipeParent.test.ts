@@ -307,6 +307,8 @@ describe('what says the native app started the runtime', () => {
         HTTP_PROXY: 'http://theirs:8080',
         NO_PROXY: null,
         NODE_OPTIONS: '--require=/tmp/x.js',
+        NODE_TLS_REJECT_UNAUTHORIZED: '0',
+        NODE_AUTH_TOKEN: 'npm_1',
       }),
       HTTPS_PROXY: 'http://system:3128',
       https_proxy: 'http://system:3128',

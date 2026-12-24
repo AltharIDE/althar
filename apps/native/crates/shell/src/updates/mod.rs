@@ -132,6 +132,8 @@ pub struct Updating {
     state: Arc<Mutex<State>>,
     port: Arc<dyn UpdaterPort>,
     changed: Arc<dyn Fn(&UpdateGlance) + Send + Sync>,
+    /// Held by a look under way: two at once would bring the same update down over each other.
+    looking: Arc<Mutex<()>>,
 }
 
 impl Updating {
@@ -152,6 +154,7 @@ impl Updating {
             state: Arc::new(Mutex::new(State { told, ..state })),
             port,
             changed: Arc::new(changed),
+            looking: Arc::default(),
         }
     }
 
@@ -242,6 +245,8 @@ impl Updating {
     /// Looks for a newer version, unless one is already coming or in place, and says what it found. A failure is the
     /// result, not an error. Blocking: on a thread of its own.
     pub fn check(&self) -> Update {
+        // One asked for while another looks waits for it, and has what it found.
+        let _looking = (self.looking.lock()).unwrap_or_else(|poisoned| poisoned.into_inner());
         let update = self.update();
         if matches!(update, Update::Downloading { .. } | Update::Ready { .. }) {
             return update;
