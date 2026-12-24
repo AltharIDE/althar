@@ -253,6 +253,9 @@ pub enum FromRuntime {
         stopped: String,
         backup: Option<String>,
         reason: String,
+        /// Where the store is a newer Althar's (`newer`), the version that opened it last.
+        #[serde(default)]
+        version: Option<String>,
     },
     /// Another Althar, or the command line, has the profile open.
     ProfileInUse {

@@ -561,6 +561,17 @@ impl Services {
                             "Profile is open in another Althar or the command line",
                             &[("reason", failure.reason.into())],
                         );
+                    } else if failure.stopped == Stopped::Newer {
+                        self.log.info(
+                            "The store is a newer Althar’s",
+                            &[
+                                ("reason", failure.reason.into()),
+                                (
+                                    "version",
+                                    failure.version.unwrap_or_else(|| "unknown".into()).into(),
+                                ),
+                            ],
+                        );
                     } else {
                         let stopped = if failure.stopped == Stopped::Moving {
                             "moving"

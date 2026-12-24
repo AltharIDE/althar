@@ -47,6 +47,11 @@ open on is told of a later 0.14.x. Without it, no fix would ever reach those peo
 **How:** as any release, from main ([Cutting a release](../../../apps/desktop/README.md#cutting-a-release)). Publish it as the latest,
 then cut `release/0.14`. From here to 0.15.0 **main takes no migration**: `storeKnown.ts` refuses a native release whose store 0.14.0 can't open.
 
+**0.14.0 is the first version there is a way back to.** It has migration 0130, which 0.13.0 hasn't and the native app needs, so from
+the native app a person goes back to 0.14.0 or later, never to 0.13.0. And it is the first to say what stands in the way: opened on data
+a newer Althar moved on, it says "This Althar is older than your data", which version opened it last and where to download that one, and
+leaves the data as it is. The native app says the same.
+
 **Wait** until most people are on it. Whoever isn't goes through it anyway, one update later.
 
 **The owner decides** how long 0.14.x is patched for those who can't leave it. A patch is published as not the latest and reaches them
@@ -107,9 +112,18 @@ whether to host a copy, some 800 MB a version, before a build is taken down ther
   Main may have taken migrations by then, and 0.16.0 has them.
 
 **Who can't be reached:** someone whose native app doesn't stay open for the ten seconds until it checks. They are told nothing, and
-download 0.14.0 by hand: it opens on what the native app left, as long as no migration came between. The trial before the move is there to
+download 0.14.0 by hand, never 0.13.0: it opens on what the native app left, as long as no migration came between, and says which version to install where one did. The trial before the move is there to
 make them few: it opens a window and has the runtime answer on an empty folder. A store of theirs the runtime can't move is told in the app itself. **What tells us:** crash reports and usage data, which say the version, from
 whoever shares them. **The owner decides** what is bad enough to stop, before publishing.
+
+**Going back by hand,** whatever way they came:
+
+| Back to | From the native app | What a person finds |
+| --- | --- | --- |
+| 0.14.0 or a later Electron version | even where 0.14.0 was never opened, as from 0.13.0 straight to the native app | Everything, what was done in the native app too, but drafts and tabs, which are as Electron left them. Tried on 24 December: 0.13.0 built from its tag, the native app, then this branch's Electron app, which has 0130 |
+| 0.13.0 or older | | It doesn't open, and says only "Althar's runtime keeps stopping (code 1). Open Althar again to carry on." That can't be mended, as it is out. Nothing is lost: 0.14.0 opens the same data. Never tell anyone to go back to it |
+
+`update.spec` holds the words, in both apps, and that the data is left as it was; `movesFromElectron.spec` the way there and back.
 
 ## Found and mended on this walk
 
