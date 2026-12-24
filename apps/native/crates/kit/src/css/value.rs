@@ -1962,7 +1962,8 @@ impl Css {
             }
             .max(1.);
             div.text_style().strikethrough = through.then(|| gpui_kit::StrikethroughStyle {
-                thickness: px(thickness.floor() / scale),
+                // GPUI lets go of a part of a device pixel, and strikes by the whole of it.
+                thickness: px(thickness / scale),
                 color: self.decoration_colour.flatten(),
             });
         }
