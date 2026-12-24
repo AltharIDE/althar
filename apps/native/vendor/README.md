@@ -688,6 +688,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
      off than 15 px, it ends there. A press that something stops starts none. The cursor is the system's own for
      sizing up and down, or across: Chromium's, with a dot between its arrows, is a picture of its own.
 
+159. **A Mac's pickers are sheets of the window they are asked from** (`gpui_platform_macos`), as Electron has them: the
+     app's main window, where it has no sheet over it already, else by themselves as they were. What an alias stands for is
+     picked, not the alias. `tests/panel.rs` holds the sheet, on a real window.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

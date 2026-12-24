@@ -1235,6 +1235,7 @@ fn window_facts(window: &Window, cx: &App) -> Value {
         "height": f32::from(size.height),
         "scale": window.scale_factor(),
         "fullScreen": window.is_fullscreen(),
+        "active": window.is_window_active(),
         "appearance": cx.theme().appearance.name(),
         "reducedMotion": cx.reduce_motion(),
         "visibility": format!("{:?}", window.visibility()).to_lowercase(),
@@ -1355,6 +1356,32 @@ fn bounds(bounds: Bounds<Pixels>) -> Value {
     })
 }
 
+/// On a Mac, the app comes to the front as it does for a person who opens it: what is started by another program may be
+/// left behind it, and only the window in front hears its focus move. The tree says whether it did (`active`).
+async fn comes_forward(window: AnyWindowHandle, cx: &mut AsyncApp) {
+    if !cfg!(target_os = "macos") || crate::quiet::on() {
+        return;
+    }
+    for _ in 0..20 {
+        let active = cx.update(|cx| {
+            window.update(cx, |_, window, cx| {
+                let active = window.is_window_active();
+                if !active {
+                    cx.activate(true);
+                    window.activate_window();
+                }
+                active
+            })
+        });
+        if active.unwrap_or(true) {
+            return;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(100))
+            .await;
+    }
+}
+
 /// Answered once the first screen shows as itself, connected, and a frame has drawn it.
 async fn ready(
     view: &Entity<WindowView>,
@@ -1367,6 +1394,7 @@ async fn ready(
     })
     .await
     .map_err(|_| "the first screen didn't show".to_owned())?;
+    comes_forward(window, cx).await;
     next_frame(window, cx, |_| {}).await?;
     Ok(cx.update(|cx| state(view, cx)))
 }

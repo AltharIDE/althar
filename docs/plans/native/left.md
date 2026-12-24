@@ -63,6 +63,5 @@ names; and the workspace leading the bar.
 - Dragging a picture, a link or words out of a page into another app.
 - H.264 and AAC, so most .mp4 and .m4a files ([shell.md](shell.md)).
 - A proxy that signs in with the system's account, for reports and updates (to check).
-- On a Mac, a folder's picker is a window of its own, not a sheet, and doesn't follow an alias.
 - Spelling, underlined and corrected.
 - Windows' contrast themes ([native.md](../native.md)).
