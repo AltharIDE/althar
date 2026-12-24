@@ -6,8 +6,7 @@
 //! was made; ✕ takes it off.
 //!
 //! Where the web leans on CSS the engine doesn't draw, it is done by hand here: a picture is placed at its top left, scaled to cover its box
-//! (`object-fit: cover; object-position: left top`), by the size the comment gives it. The web's `text` prop, which
-//! overrides the chip's words, is not ported: the words are the kit's.
+//! (`object-fit: cover; object-position: left top`), by the size the comment gives it.
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 

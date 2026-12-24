@@ -49,6 +49,12 @@ export const OnGitHub: Story = {
 /** Its code names no host: every host waits behind one Connect, as the trackers do. */
 export const NoHostNamed: Story = { args: { host: undefined, hosts: HOSTS } }
 
+/** In a narrow conversation, as beside the board in a small window: a row's names are cut, and its Connect stays in the card. */
+export const Narrow: Story = {
+  args: { host: undefined, hosts: HOSTS },
+  decorators: [(Story) => <div style={{ width: 308 }}>{Story()}</div>],
+}
+
 /** A code host is connected: only a tracker is asked for. */
 export const OnlyIssues: Story = { args: { host: undefined } }
 
