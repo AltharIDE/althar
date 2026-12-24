@@ -295,11 +295,35 @@ impl Pop {
             shown,
         }
     }
+
+    /// Gone where it is drawn shut and that has been heard ([`hearing_shut`]), as Radix's select has its list: its menus go
+    /// the frame after.
+    pub(crate) fn heard(self) -> Pop {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.opacity == 0. && SHUT_HEARD.get() {
+            return Pop {
+                shown: false,
+                ..self
+            };
+        }
+        self
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static SHUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SHUT_HEARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `draw` with a select's list drawn shut gone ([`Pop::heard`]), as a page's is once it has heard that the animation
+/// ended, before any other frame: a play that looks for what the list covered finds it then.
+#[cfg(any(test, feature = "test-support"))]
+pub fn hearing_shut<R>(draw: impl FnOnce() -> R) -> R {
+    SHUT_HEARD.set(true);
+    let drawn = draw();
+    SHUT_HEARD.set(false);
+    drawn
 }
 
 /// How often something was drawn shut, there for that frame alone ([`Pop`]), since this was last asked: its animation
@@ -319,7 +343,7 @@ mod tests {
         Styled, TestAppContext, TestDispatcher, VisualTestContext, Window, div, point, px,
     };
 
-    use super::{Pop, press_scale, scaled};
+    use super::{Pop, hearing_shut, press_scale, scaled};
 
     /// Draws the window's next frame, as the gallery does, after what its last asked for.
     fn frame(cx: &mut VisualTestContext) {
@@ -483,6 +507,9 @@ mod tests {
         frame(cx);
         after(tokens::EXIT, cx);
         assert_eq!((now(&pop).shown, now(&pop).opacity), (true, 0.));
+        // A select's is gone in a frame drawn at the same time, once it is heard to have ended.
+        assert!(now(&pop).heard().shown);
+        hearing_shut(|| assert!(!now(&pop).heard().shown));
         after(Duration::from_millis(16), cx);
         assert!(!now(&pop).shown);
     }
