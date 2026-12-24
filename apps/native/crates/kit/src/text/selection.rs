@@ -1136,6 +1136,10 @@ impl Selectable {
             return;
         }
         let shown = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+        // Scrolled or squeezed out of sight while it is held, there is no place in it to scroll at.
+        if shown.size.width < px(1.) || shown.size.height < px(1.) {
+            return;
+        }
         let pointer = window.mouse_position();
         let past = match pointer.y {
             y if y < shown.top() => shown.top() - y,
