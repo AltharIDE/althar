@@ -276,4 +276,47 @@ mod tests {
         let long = side(cx);
         assert_eq!(long - short, 60.);
     }
+
+    /// A list opened in place of a page's rows comes to where the eye is: its head under the page's top where it is longer
+    /// than the window; and the page stands at its top where it all shows, wherever it stood.
+    #[test]
+    fn what_a_page_opens_comes_to_the_eye() {
+        for (tall, stood, stands) in [(900., 0., Some(28.)), (60., 700., None), (60., 0., None)] {
+            let opened = Rc::new(Cell::new(false));
+            let scroll = ScrollHandle::new();
+            let (drawn, handle) = (opened.clone(), scroll.clone());
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let body = match drawn.get() {
+                    true => crate::SettingDrill::new(
+                        "drill",
+                        "Full access",
+                        "Rules",
+                        div().h(px(tall)).child("Its commands"),
+                    )
+                    .into_any_element(),
+                    false => div().h(px(2000.)).child("Rows").into_any_element(),
+                };
+                SettingsLayout::new("settings", "rules", "Rules", div().child("Sections"), body)
+                    .scroll(handle.clone())
+                    .h(px(500.))
+                    .into_any_element()
+            });
+            scroll.set_offset(point(px(0.), px(-stood)));
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+            opened.set(true);
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+            // It has grown in.
+            crate::harness::after(std::time::Duration::from_millis(600), cx);
+            let head = named(cx, Role::Heading, "Full access").expect("its head");
+            let under = f32::from(head.bounds.top() - scroll.bounds().top());
+            match stands {
+                // The head's words stand a few pixels into it.
+                Some(at) => assert!((at..at + 12.).contains(&under), "{tall} {stood}: {under}"),
+                None => assert_eq!(f32::from(scroll.offset().y), 0.),
+            }
+        }
+    }
 }
