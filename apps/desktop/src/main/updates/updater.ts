@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { answer } from '../ipc/ipc'
 import { follow } from './channel'
 import { runsHere } from './runsHere'
-import { tried, triedZip, trying } from './trial'
+import { tried, triedZip, type TrialPort, trying } from './trial'
 import { checkFor, SETTLE, type UpdateGlance, type Updates, updating } from './updates'
 
 /*
@@ -44,7 +44,7 @@ export const startUpdates = (
   changed: (glance: UpdateGlance) => void,
   opened: Promise<void> = Promise.resolve(),
   timing: (stage: string, duration?: number) => void = () => {},
-  cantOpen: (version: string, why: string) => void = () => {},
+  trial: Pick<TrialPort, 'left' | 'failed'> = { left: () => {}, failed: () => {} },
 ): Updates => {
   const { autoUpdater } = updater
   autoUpdater.autoDownload = true
@@ -77,8 +77,11 @@ export const startUpdates = (
     tries: (file) => (process.platform === 'darwin' ? triedZip(file, join(process.execPath, '../../..')) : tried(file)),
     // On a Mac electron-updater still serves the zip it was about to give Squirrel, which is asked for it now.
     place: () => (process.platform === 'darwin' ? squirrel.checkForUpdates() : updates.staged()),
-    left: updates.left,
-    failed: cantOpen,
+    left: (version, why) => {
+      updates.left()
+      trial.left(version, why)
+    },
+    failed: trial.failed,
   })
   const { isUpdateSupported } = autoUpdater
   autoUpdater.isUpdateSupported = async (info) => runsHere(info) && trials.wanted(info) && (await isUpdateSupported(info))
@@ -198,7 +201,7 @@ export const holdUpdates = () => {
       changed: (glance: UpdateGlance) => void,
       opened: Promise<void>,
       timing: (stage: string, duration?: number) => void,
-      cantOpen: (version: string, why: string) => void,
+      trial: Pick<TrialPort, 'left' | 'failed'>,
     ) => {
       if (
         app.isPackaged &&
@@ -206,7 +209,7 @@ export const holdUpdates = () => {
           process.platform === 'win32' ||
           (process.platform === 'linux' && process.env.APPIMAGE !== undefined))
       )
-        updates = startUpdates(changed, opened, timing, cantOpen)
+        updates = startUpdates(changed, opened, timing, trial)
     },
     /** Whether work runs: nothing restarts into an update while it does. */
     working: (now: boolean) => updates?.working(now),
