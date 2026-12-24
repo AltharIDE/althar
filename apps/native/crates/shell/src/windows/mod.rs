@@ -9,6 +9,7 @@
 pub mod accent;
 pub mod caret;
 pub mod chrome;
+pub mod contrast;
 pub mod desktop;
 pub mod external;
 pub mod forward;
