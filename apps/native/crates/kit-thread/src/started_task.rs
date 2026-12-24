@@ -46,14 +46,14 @@ impl StartedTone {
     /// Its class in the module (`s[tone]`).
     fn class(self) -> &'static str {
         match self {
-            StartedTone::Merged => "chip merged",
-            StartedTone::Abandoned => "chip abandoned",
-            StartedTone::Status(TaskStatus::Running) => "chip running",
-            StartedTone::Status(TaskStatus::Yours) => "chip you",
-            StartedTone::Status(TaskStatus::Done) => "chip done",
-            StartedTone::Status(TaskStatus::Paused) => "chip paused",
-            StartedTone::Status(TaskStatus::Queued) => "chip queued",
-            StartedTone::Status(TaskStatus::Stopped) => "chip stopped",
+            StartedTone::Merged => "merged",
+            StartedTone::Abandoned => "abandoned",
+            StartedTone::Status(TaskStatus::Running) => "running",
+            StartedTone::Status(TaskStatus::Yours) => "you",
+            StartedTone::Status(TaskStatus::Done) => "done",
+            StartedTone::Status(TaskStatus::Paused) => "paused",
+            StartedTone::Status(TaskStatus::Queued) => "queued",
+            StartedTone::Status(TaskStatus::Stopped) => "stopped",
         }
     }
 }
@@ -152,7 +152,8 @@ impl IntoEl for StartedTask {
             ..Pressable::new(button.clone(), name, forced)
         }
         .build(window, cx);
-        let mut chip = el(&STYLES, self.tone.class())
+        let mut chip = el(&STYLES, "chip")
+            .maybe_class(&STYLES, self.tone.class())
             .tag("button")
             .attr("data-rhythm", Rhythm::Card.name())
             .id(button)

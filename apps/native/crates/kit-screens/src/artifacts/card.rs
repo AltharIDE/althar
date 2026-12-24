@@ -157,7 +157,6 @@ pub(super) fn card(
                 .tag("span")
                 .on(div()
                     .id(own("comments"))
-                    .role(Role::GenericContainer)
                     .aria_label(t.open_comments(row.open_comments)))
                 .observed()
                 .glyph(Icon::new(IconName::Comment).size(12.))

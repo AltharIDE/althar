@@ -45,7 +45,7 @@ use gpui_kit::{
     Window, div, point, px,
 };
 
-use crate::primitives::Provide;
+use crate::{dom::Unsaid, primitives::Provide};
 
 use super::{ENTER, EXIT, FADE, MOVE, Moved, Timing, Transform, moved, reduced_motion, scale_pop};
 
@@ -832,6 +832,8 @@ impl Element for ItemElement {
                 (viewport, now),
             )
         });
+        // Where it stands is where it sets off from.
+        window.stands_here();
         let notes = self.state.read(cx).notes.clone();
         window.note(&notes, {
             // Copied, it stands where it stood.
@@ -994,7 +996,8 @@ impl Element for Root {
             let still = div()
                 .w(at.size.width)
                 .h(at.size.height)
-                .child(crate::observe::leaving_item(copy(window, cx)));
+                // Gone, it is read by nothing: an item put back while its copy fades would be there twice.
+                .child(Unsaid::new(crate::observe::leaving_item(copy(window, cx))));
             let mut copy = moved(still, transform).into_any_element();
             copy.layout_as_root(at.size.map(AvailableSpace::Definite), window, cx);
             // Where it stood, in the window's px, as items are told where they are laid out.
@@ -1042,7 +1045,8 @@ mod tests {
     use std::{cell::RefCell, time::Duration};
 
     use gpui_kit::{
-        Context, Render, TestAppContext, TestDispatcher, VisualTestContext, canvas, size,
+        Context, InteractiveElement as _, Render, Role, StatefulInteractiveElement as _,
+        TestAppContext, TestDispatcher, VisualTestContext, canvas, size,
     };
 
     use super::*;
@@ -1110,14 +1114,22 @@ mod tests {
                             .held(held)
                             .copy(move |_, _| {
                                 let (copies, key) = (copies.clone(), copied.clone());
-                                canvas(
-                                    move |bounds, _, _| {
-                                        copies.borrow_mut().insert(key.clone(), bounds)
-                                    },
-                                    |_, _, _, _| {},
-                                )
-                                .size_full()
-                                .into_any_element()
+                                let named = format!("{key}, gone");
+                                div()
+                                    .id("copy")
+                                    .role(Role::Image)
+                                    .aria_label(named)
+                                    .size_full()
+                                    .child(
+                                        canvas(
+                                            move |bounds, _, _| {
+                                                copies.borrow_mut().insert(key.clone(), bounds)
+                                            },
+                                            |_, _, _, _| {},
+                                        )
+                                        .size_full(),
+                                    )
+                                    .into_any_element()
                             })
                     }))
             });
@@ -1305,6 +1317,20 @@ mod tests {
         assert_eq!(drawn.copy("b"), Some((0., 20.)));
         drawn.after(50);
         assert_eq!(drawn.copy("b"), None);
+    }
+
+    #[test]
+    fn reads_nothing_of_an_item_gone_though_it_goes_and_comes_and_goes_as_it_fades() {
+        let mut drawn = board(lanes(&[&["a", "b"]]), false);
+        for keys in [&["a"][..], &["a", "b"], &["a"]] {
+            drawn.set(|it| it.lanes = lanes(&[keys]));
+        }
+        assert!(drawn.copy("b").is_some(), "it fades");
+        let tree = (drawn.cx).update(|window, cx| window.read_accessibility_tree(cx));
+        let read: Vec<_> = (tree.expect("a tree").nodes.iter())
+            .filter_map(|(_, node)| node.label().map(str::to_owned))
+            .collect();
+        assert!(!read.iter().any(|name| name.ends_with("gone")), "{read:?}");
     }
 
     #[test]
