@@ -114,6 +114,8 @@ struct Gone {
     at: Bounds<Pixels>,
     since: Instant,
     timing: Timing,
+    /// How it showed as it went: still coming in, as far as it had come.
+    from: Transform,
     to: Transform,
     update: u64,
 }
@@ -281,11 +283,16 @@ impl State {
                 self.entering.insert(key.clone(), (now, number));
             }
         }
+        let pop = pop_of(self);
+        let mut coming: HashMap<SharedString, Transform> = HashMap::new();
         for (key, _) in &went {
             self.journeys.remove(*key);
-            self.entering.remove(*key);
+            if let Some((since, _)) = self.entering.remove(*key)
+                && let Some(shown) = entering(options.enter, reduced, pop, now - since)
+            {
+                coming.insert((*key).clone(), shown);
+            }
         }
-        let pop = pop_of(self);
         if went.len() <= FRESH {
             for (key, list) in &went {
                 let (Some(stood), Some(copy)) = (self.stood.get(*key), self.copies.get(*key))
@@ -295,22 +302,26 @@ impl State {
                 if !shown.contains(list) {
                     continue;
                 }
-                let to = match reduced {
-                    true => Transform {
-                        opacity: 0.,
-                        ..Transform::NONE
+                // Gone while it still came in, it fades from where and as large as it showed, as the web's copy does.
+                let from = Transform {
+                    opacity: 1.,
+                    ..coming.get(*key).copied().unwrap_or(Transform::NONE)
+                };
+                let to = Transform {
+                    opacity: 0.,
+                    scale: if reduced {
+                        from.scale
+                    } else {
+                        from.scale * pop
                     },
-                    false => Transform {
-                        opacity: 0.,
-                        scale: pop,
-                        ..Transform::NONE
-                    },
+                    ..from
                 };
                 self.gone.push(Gone {
                     copy: copy.clone(),
                     at: Bounds::new(stood.shown.origin, stood.laid.size),
                     since: now,
                     timing: if reduced { FADE } else { EXIT },
+                    from,
                     to,
                     update: number,
                 });
@@ -470,6 +481,7 @@ impl State {
             at: Bounds::new(stood.shown.origin, stood.laid.size),
             since: now,
             timing: if self.reduced { FADE } else { EXIT },
+            from: Transform::NONE,
             to: Transform {
                 opacity: 0.,
                 scale: pop_of(self),
@@ -921,7 +933,7 @@ impl Element for Root {
                     (
                         gone.copy.clone(),
                         gone.at,
-                        Transform::NONE.mix(&gone.to, progress),
+                        gone.from.mix(&gone.to, progress),
                     )
                 })
                 .collect()
@@ -1223,6 +1235,15 @@ mod tests {
         assert_eq!(drawn.copy("b"), Some((0., 20.)));
         drawn.after(50);
         assert_eq!(drawn.copy("b"), None);
+    }
+
+    #[test]
+    fn fades_an_item_gone_as_it_came_in_from_where_it_showed() {
+        let mut drawn = board(lanes(&[&["a"]]), false);
+        drawn.set(|it| it.lanes = lanes(&[&["a", "b"]]));
+        assert_eq!(drawn.at("b"), (0., 26.));
+        drawn.set(|it| it.lanes = lanes(&[&["a"]]));
+        assert_eq!(drawn.copy("b"), Some((0., 26.)));
     }
 
     #[test]

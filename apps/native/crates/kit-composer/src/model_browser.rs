@@ -1016,11 +1016,17 @@ impl Row {
                     .observe()
                     .into_any_element()
             })
-            .element(
-                Model::new((use_id.clone(), "model"), shown)
+            .element({
+                // Quieter than its row where it is switched off, so a part of its own.
+                let part: ElementId = (use_id.clone(), "model").into();
+                Model::new(part.clone(), shown)
                     .min_w(px(0.))
-                    .when(off, |model| model.opacity(0.5)),
-            );
+                    .when(off, |model| model.opacity(0.5))
+                    .el()
+                    .id(part.clone())
+                    .on(div().id(part))
+                    .finish(|host| host.part("model").into_any_element())
+            });
 
         // The full name where the row has had to cut it short.
         let room: Room = window
