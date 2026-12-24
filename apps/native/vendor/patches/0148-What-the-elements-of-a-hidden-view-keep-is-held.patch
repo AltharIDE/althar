@@ -4,13 +4,28 @@ Date: Wed, 23 Dec 2026 20:15:38 +0000
 Subject: [PATCH] What the elements of a hidden view keep is held
 
 ---
+ gpui-base/src/motion.rs       |   3 +-
  gpui-base/src/test_support.rs |   2 +-
  gpui-component/src/tooltip.rs |   2 +-
  gpui/src/gpui.rs              |   2 +-
- gpui/src/kept.rs              | 298 +++++++++++++++++++++++++++++++++-
- gpui/src/window.rs            |  64 +++++++-
- 5 files changed, 357 insertions(+), 11 deletions(-)
+ gpui/src/kept.rs              | 365 +++++++++++++++++++++++++++++++++-
+ gpui/src/window.rs            |  64 +++++-
+ 6 files changed, 424 insertions(+), 14 deletions(-)
 
+diff --git a/gpui-base/src/motion.rs b/gpui-base/src/motion.rs
+index 83d23c3..37ff5b2 100644
+--- a/gpui-base/src/motion.rs
++++ b/gpui-base/src/motion.rs
+@@ -400,7 +400,8 @@ where
+ {
+     let id: ElementId = id.into().into();
+     let now = cx.background_executor().now();
+-    let state = window.use_keyed_state(id, cx, |_, _| ValueTransition {
++    // Not held for a view that isn't drawn: what it is drawn with again is where it starts, as a page's hidden element.
++    let state = window.use_passing_state(id, cx, |_, _| ValueTransition {
+         from: target.clone(),
+         reversing_adjusted_start: target.clone(),
+         policy: policy.clone(),
 diff --git a/gpui-base/src/test_support.rs b/gpui-base/src/test_support.rs
 index e630032..dd5d455 100644
 --- a/gpui-base/src/test_support.rs
@@ -51,19 +66,25 @@ index 7b2034c..1360d77 100644
  pub(crate) use looped::PaintedLoop;
  pub use looped::{LoopMotion, LoopPose};
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
-index f73077c..c7181ac 100644
+index 2d4ec07..4bffdad 100644
 --- a/gpui/src/kept.rs
 +++ b/gpui/src/kept.rs
-@@ -19,7 +19,7 @@ use crate::{
-     EntityId, FocusId, GlobalElementId, HitboxId, InspectorElementId, IntoElement, LayoutId,
-     PaintScale, Pixels, Point, Render, TextStyle, TextStyleRefinement, Window,
+@@ -16,10 +16,11 @@
+ 
+ use crate::{
+     AnyElement, App, AppContext as _, Bounds, ContentMask, Corners, Element, ElementId, Entity,
+-    EntityId, FocusId, GlobalElementId, HitboxId, InspectorElementId, IntoElement, LayoutId,
+-    PaintScale, Pixels, Point, Render, TextStyle, TextStyleRefinement, Window,
++    EntityId, FocusId, GlobalElementId, HitboxId, InspectorElementId, InteractiveElementState,
++    IntoElement, LayoutId, PaintScale, Pixels, Point, Render, TextStyle, TextStyleRefinement,
++    Window,
      key_dispatch::{DispatchNodeId, ReusedSubtree},
 -    window::{InputModality, PaintIndex, PrepaintStateIndex},
 +    window::{ElementStateBox, Frame, InputModality, PaintIndex, PrepaintStateIndex},
  };
  use gpui_util::collections::{FxHashMap, FxHashSet};
  use smallvec::SmallVec;
-@@ -28,7 +28,7 @@ use std::{
+@@ -28,7 +29,7 @@ use std::{
      cell::{Cell, RefCell},
      mem,
      ops::Range,
@@ -72,7 +93,7 @@ index f73077c..c7181ac 100644
      sync::OnceLock,
      time::Instant,
  };
-@@ -56,6 +56,7 @@ where
+@@ -56,6 +57,7 @@ where
          key: Some(key),
          draw: Rc::new(move |window, cx| draw(window, cx).into_any_element()),
          stays: false,
@@ -80,7 +101,7 @@ index f73077c..c7181ac 100644
      }
  }
  
-@@ -77,6 +78,7 @@ impl<V: Render> Entity<V> {
+@@ -77,6 +79,7 @@ impl<V: Render> Entity<V> {
                  self.update(cx, |view, cx| view.render(window, cx).into_any_element())
              }),
              stays: false,
@@ -88,7 +109,7 @@ index f73077c..c7181ac 100644
          }
      }
  }
-@@ -91,9 +93,18 @@ pub struct Kept<K> {
+@@ -91,9 +94,18 @@ pub struct Kept<K> {
      key: Option<K>,
      draw: Draw,
      stays: bool,
@@ -107,7 +128,7 @@ index f73077c..c7181ac 100644
      /// While `stays`, it is as it was last drawn, whatever says that it changed: for what stands behind something the person
      /// is at, by one who draws the window whole once they rest. Let go, it is drawn again if anything did.
      pub fn stays(mut self, stays: bool) -> Self {
-@@ -102,6 +113,102 @@ impl<K> Kept<K> {
+@@ -102,6 +114,113 @@ impl<K> Kept<K> {
      }
  }
  
@@ -197,6 +218,7 @@ index f73077c..c7181ac 100644
 +                });
 +                if let Some(states) = hidden.and_then(|held| held.states.upgrade())
 +                    && !state.passing
++                    && !points_only(&state)
 +                {
 +                    states.borrow_mut().insert(key, state);
 +                }
@@ -207,10 +229,20 @@ index f73077c..c7181ac 100644
 +    }
 +}
 +
++/// Whether it is what a pointer does to an element, that hasn't scrolled: nothing of it is there once it is hidden, and
++/// most of a screen's states are that.
++fn points_only(state: &ElementStateBox) -> bool {
++    (state
++        .inner
++        .downcast_ref::<Option<InteractiveElementState>>())
++    .and_then(Option::as_ref)
++    .is_some_and(|state| state.scroll_offset.is_none())
++}
++
  /// What a kept part is to the views around it, where it stands for no other.
  struct Own;
  
-@@ -671,6 +778,7 @@ impl Window {
+@@ -680,6 +799,7 @@ impl Window {
              self.keeping.states.push(from..to);
              cx.entities
                  .extend_accessed(last.accessed.iter().copied().chain([part.view]));
@@ -218,7 +250,7 @@ index f73077c..c7181ac 100644
          });
          true
      }
-@@ -1416,7 +1524,11 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
+@@ -1425,7 +1545,11 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
          cx: &mut App,
      ) -> (LayoutId, Laid) {
          let id = id.expect("a kept part has an id");
@@ -231,7 +263,7 @@ index f73077c..c7181ac 100644
              let key = self.key.take().expect("a part is laid out once a frame");
              let (facts, same, key) = match held {
                  // It stays as another key had it, which it is drawn for once it is let go.
-@@ -1667,6 +1779,179 @@ mod tests {
+@@ -1676,6 +1800,230 @@ mod tests {
      };
      use std::cell::Cell;
  
@@ -380,6 +412,57 @@ index f73077c..c7181ac 100644
 +        assert_eq!(count(&seen[0], "b", cx), 0);
 +    }
 +
++    /// A list a person scrolled is where they left it as its view is back; what was pointed at isn't held.
++    #[gpui::test]
++    fn what_a_hidden_view_scrolled_is_held_and_not_what_was_pointed_at(cx: &mut TestAppContext) {
++        struct Scrolls;
++        impl Render for Scrolls {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let long = div().id("long").h(px(900.)).w_full().on_click(|_, _, _| {});
++                div().id("list").size_full().overflow_y_scroll().child(long)
++            }
++        }
++        struct Shows(Entity<Scrolls>, HeldStates, bool);
++        impl Render for Shows {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let shown = (self.2).then(|| self.0.clone().kept().holding(&self.1));
++                div().w(px(100.)).h(px(100.)).children(shown)
++            }
++        }
++        let held = HeldStates::default();
++        let states = held.clone();
++        let (view, cx) = cx.add_window_view(|_, cx| Shows(cx.new(|_| Scrolls), states, true));
++        cx.run_until_parked();
++        cx.simulate_event(crate::ScrollWheelEvent {
++            position: point(px(50.), px(50.)),
++            delta: crate::ScrollDelta::Pixels(point(px(0.), px(-300.))),
++            ..Default::default()
++        });
++        cx.run_until_parked();
++        let mut show = |on: bool| {
++            view.update(cx, |view, cx| {
++                view.2 = on;
++                cx.notify();
++            });
++            cx.run_until_parked();
++        };
++        show(false);
++        let scrolled = |state: &ElementStateBox| {
++            let state = state
++                .inner
++                .downcast_ref::<Option<InteractiveElementState>>()?;
++            let offset = state.as_ref()?.scroll_offset.as_ref()?;
++            Some(offset.borrow().y)
++        };
++        let has: Vec<_> = held.0.borrow().values().map(scrolled).collect();
++        assert_eq!(has, [Some(px(-300.))]);
++        show(true);
++        assert!(held.0.borrow().is_empty());
++        show(false);
++        let has: Vec<_> = held.0.borrow().values().map(scrolled).collect();
++        assert_eq!(has, [Some(px(-300.))], "it is where it was");
++    }
++
 +    #[gpui::test]
 +    fn held_states_go_with_whoever_holds_them(cx: &mut TestAppContext) {
 +        let seen = Seen::default();
@@ -411,7 +494,7 @@ index f73077c..c7181ac 100644
      /// Rows, each kept by its words, under a line of the view's own.
      struct Rows {
          words: Vec<SharedString>,
-@@ -2352,7 +2637,8 @@ mod tests {
+@@ -2376,7 +2724,8 @@ mod tests {
              let reads = self.reads;
              let part = kept("part", (), move |window, cx| {
                  let said = reads(window, cx);
@@ -421,7 +504,7 @@ index f73077c..c7181ac 100644
                  div().h(px(4.)).w(px(wide as f32)).bg(rgb(0xff00ff))
              });
              div()
-@@ -2472,7 +2758,9 @@ lines"
+@@ -2496,7 +2845,9 @@ lines"
              });
              cx.update(|window, cx| window.draw(cx).clear(cx));
              let stale = cx.update(|window, cx| window.stale_in_frame(cx));
@@ -433,7 +516,7 @@ index f73077c..c7181ac 100644
          }
      }
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 3a9358c..43ba20b 100644
+index 01d8b58..5453ed3 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -1780,6 +1780,8 @@ pub struct Window {
@@ -569,7 +652,7 @@ index 3a9358c..43ba20b 100644
                      #[cfg(debug_assertions)]
                      type_name: std::any::type_name::<S>(),
                  },
-@@ -10441,7 +10498,8 @@ impl Window {
+@@ -10454,7 +10511,8 @@ impl Window {
              .next_frame
              .element_states
              .remove(&key)

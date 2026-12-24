@@ -9,6 +9,7 @@
 use std::rc::Rc;
 
 use althar_contract::Service;
+use althar_kit::control::fieldset;
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{BrandMark, Icon, IconName};
 use althar_kit::primitives::{
@@ -208,7 +209,8 @@ impl Side<'_> {
                 stack = stack.element(issues);
             }
         }
-        el(&STYLES, "fieldset").child(stack)
+        // `<fieldset disabled={creating}>`: while it is being made, nothing of its setup moves.
+        el(&STYLES, "fieldset").element(fieldset(self.shown.draft.creating, stack))
     }
 
     /// The repositories to clone; once some are being cloned, or are, each filling as Create works through them.

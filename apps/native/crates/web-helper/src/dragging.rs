@@ -1,13 +1,15 @@
 //! Dragging in a page and into it. A page that isn't in a window of the system's has nobody to drag for it: CEF asks the
 //! helper to ([`start`]), and the helper carries what is dragged with the pointer the window passes on, over the page it
 //! came from, until it is let go ([`mouse`]). Its picture is drawn over the page's frame, as the system would draw it
-//! under the pointer. It goes nowhere else: a drag out of the page, into another app, isn't made.
+//! under the pointer. What of it another app could take is said as it starts ([`FromHelper::Dragging`]): dragged out of the
+//! window, it is the window's to hand to the system, and over for the page.
 //!
 //! Files dragged over the page from the person's desktop come from the window ([`files`]), which hears them.
 //!
 //! What a page doesn't take falls where Electron's pages let it: nowhere. Chromium would open it in the page's place
 //! (a file, a link), so the address it would go to is refused without a word ([`fell_here`]).
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -60,6 +62,7 @@ pub fn start(shared: &Shared, data: Option<&mut DragData>, allowed: DragOperatio
     let scale = shared.view().scale;
     let picture = picture(&data, scale);
     shared.view().dragged = picture;
+    say(&for_others(shared, &data));
     // A page can't be handed a file's contents back (an image dragged): it takes the drag without them.
     data.reset_file_contents();
     *drag(shared) = Some(Drag {
@@ -70,6 +73,41 @@ pub fn start(shared: &Shared, data: Option<&mut DragData>, allowed: DragOperatio
         own: true,
     });
     true
+}
+
+/// What of a drag another app could take. A page says what it drags, so only a web address is a link, never a file's, and a
+/// file is one written here, of the picture dragged.
+fn for_others(shared: &Shared, data: &DragData) -> FromHelper {
+    let link = CefString::from(&data.link_url()).to_string();
+    let web = link.starts_with("https://") || link.starts_with("http://");
+    FromHelper::Dragging {
+        page: shared.page,
+        text: CefString::from(&data.fragment_text()).to_string(),
+        html: CefString::from(&data.fragment_html()).to_string(),
+        link: if web { link } else { String::new() },
+        file: picture_file(shared, data).map(|path| path.to_string_lossy().into_owned()),
+    }
+}
+
+/// The picture dragged, written to a file of its own name, in a folder of the page's that its next takes the place of.
+fn picture_file(shared: &Shared, data: &DragData) -> Option<PathBuf> {
+    if data.file_contents(None) == 0 {
+        return None;
+    }
+    // The name is the page's word: no more of it than a name.
+    let said = CefString::from(&data.file_name()).to_string();
+    let name = Path::new(&said).file_name()?.to_owned();
+    let folder = std::env::temp_dir()
+        .join(format!("althar-dragged-{}", std::process::id()))
+        .join(shared.page.to_string());
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).ok()?;
+    let path = folder.join(name);
+    let mut writer =
+        stream_writer_create_for_file(Some(&CefString::from(path.to_string_lossy().as_ref())))?;
+    let written = data.file_contents(Some(&mut writer));
+    drop(writer);
+    (written > 0).then_some(path)
 }
 
 /// The picture Chromium made of what is dragged, to draw under the pointer.
@@ -188,6 +226,9 @@ pub fn from_outside(
             } else {
                 fall(shared, host, event);
             }
+        }
+        DragKind::Out => {
+            give_up(shared, host);
         }
         DragKind::Leave => {
             out(shared, host);

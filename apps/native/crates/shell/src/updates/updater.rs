@@ -447,7 +447,7 @@ mod tests {
             script.len()
         );
         let folder = serve(vec![
-            ("latest-linux.yml", feed.into_bytes()),
+            ("althar-linux.yml", feed.into_bytes()),
             ("Althar-0.4.0-x86_64.AppImage", script.clone().into_bytes()),
         ]);
         let running = home.path().join("Althar.AppImage");
@@ -495,7 +495,7 @@ mod tests {
     fn says_there_is_nothing_newer_and_refuses_a_download_that_isn_t_what_the_feed_says() {
         let home = tempfile::tempdir().unwrap();
         let same = serve(vec![(
-            "latest-linux.yml",
+            "althar-linux.yml",
             b"version: 0.3.0\nfiles: []\n".to_vec(),
         )]);
         let updater = Arc::new(Updater::new(
@@ -513,7 +513,7 @@ mod tests {
         );
         let feed = "version: 0.4.0\nfiles:\n  - url: A-0.4.0.AppImage\n    sha512: bm90IGl0\n    size: 4\n";
         let wrong = serve(vec![
-            ("latest-linux.yml", feed.as_bytes().to_vec()),
+            ("althar-linux.yml", feed.as_bytes().to_vec()),
             ("A-0.4.0.AppImage", b"evil".to_vec()),
         ]);
         let updater = Arc::new(Updater::new(

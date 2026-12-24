@@ -9,7 +9,7 @@ import sharp from 'sharp'
 import type { App, Box, LaunchOptions, Loc, Win } from './app'
 import { appKind, expect, launch } from './driver'
 import { ELECTRON } from './electron'
-import { NAMED, NATIVE } from './native'
+import { NAMED, NATIVE, X_WINDOW } from './native'
 
 /*
  * The web page beside a conversation, or in its tab, from the inside: what a script comes to in it, the person's pointer
@@ -182,6 +182,8 @@ const nativeInside = async (home: string, camera: boolean, options: LaunchOption
   const cleared: App = { ...app, close: () => app.close().finally(() => rmSync(folder, { recursive: true, force: true })) }
   // The same app to all that asks it by itself.
   NATIVE.set(cleared, asks)
+  const onX = X_WINDOW.get(app)
+  if (onX !== undefined) X_WINDOW.set(cleared, onX)
   return { app: cleared, inside }
 }
 

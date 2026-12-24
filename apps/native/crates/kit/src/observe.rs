@@ -719,6 +719,25 @@ pub trait ObservePart: gpui_kit::Element + Sized {
         }
     }
 
+    /// A part a script's animation plays on now and then (`element.animate`), told whether one does now: the web lists
+    /// it for that alone, and not for a size of its own that changes.
+    fn played_part(self, name: &'static str, plays: bool) -> NamedPart<Self> {
+        #[cfg(feature = "test-support")]
+        {
+            let mut part = self.part(name);
+            part.own = Some(Moves {
+                plays,
+                ..part.own.unwrap_or_default()
+            });
+            part
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            let _ = plays;
+            self.part(name)
+        }
+    }
+
     /// A part of one shape of what a script takes from one shape to another, kept by which (`key`): the other's of its
     /// name is another. With `plays`, the script sizes it, and it is told whether its animation plays.
     fn shaped_part(self, name: &'static str, key: &str, plays: Option<bool>) -> NamedPart<Self> {
@@ -834,6 +853,8 @@ mod recording {
         pub looped: Option<super::Looped>,
         /// Which element it is drawn under, by the ids there: two cards of one name, each its own trigger's, are two.
         pub place: u64,
+        /// Its own id, where it has one: one put in another's place in a frame is another.
+        pub own: Option<u64>,
         /// What it is from one frame to the next, among what the node or part it was drawn in holds, where the
         /// kit's CSS engine says: its name may change (`now i`, then `done i`), as its classes do.
         pub kept: Option<u64>,
@@ -1457,6 +1478,7 @@ mod recording {
                 laid: bounds,
                 looped: None,
                 place: 0,
+                own: None,
                 kept: Some(std::hash::Hasher::finish(&hasher)),
                 colours: None,
                 moves: Some(moves),
@@ -1712,6 +1734,11 @@ mod recording {
                 return (prepainted, None);
             }
             let place = window.with_global_id("part".into(), |id, _| node_id(id));
+            let own = self.inner.id().map(|own| {
+                let mut hasher = std::hash::DefaultHasher::new();
+                std::hash::Hash::hash(&own, &mut hasher);
+                std::hash::Hasher::finish(&hasher)
+            });
             let index = match (id, self.inner.a11y_role(), self.part) {
                 (_, _, Some(name)) => FRAMES.with(|frames| {
                     let mut frames = frames.borrow_mut();
@@ -1719,6 +1746,7 @@ mod recording {
                     frame.parts.push(Part {
                         name,
                         place,
+                        own,
                         bounds: drawn,
                         laid: bounds,
                         looped: self.looping,
@@ -1750,6 +1778,7 @@ mod recording {
                             frame.parts.push(Part {
                                 name,
                                 place,
+                                own: None,
                                 bounds: drawn,
                                 laid: bounds,
                                 looped: None,

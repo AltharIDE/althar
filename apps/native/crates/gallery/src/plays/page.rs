@@ -41,6 +41,8 @@ pub struct Node {
     pub invalid: bool,
     pub busy: bool,
     pub modal: bool,
+    /// Painted at no opacity at all, its own times what it stands in.
+    pub transparent: bool,
     pub readonly: bool,
     pub current: Option<String>,
     pub haspopup: Option<String>,
@@ -71,6 +73,22 @@ pub struct Line {
     pub layer: usize,
     pub mask: Bounds<Pixels>,
     height: Pixels,
+}
+
+#[cfg(test)]
+impl Line {
+    /// One painted at an opacity, for a test.
+    pub fn painted(bounds: Bounds<Pixels>, opacity: f32) -> Line {
+        Line {
+            text: "words".to_owned(),
+            bounds,
+            opacity,
+            node: None,
+            layer: 0,
+            mask: bounds,
+            height: bounds.size.height,
+        }
+    }
 }
 
 /// Text as an element holds it: the lines of one wrapped run of words.
@@ -615,6 +633,7 @@ fn node_of(aria: &Value, record: &observe::Node, parent: Option<u64>) -> Node {
         ],
         bounds: record.bounds,
         layer: record.layer,
+        transparent: record.opacity == 0.,
         lines: record.lines.clone(),
     }
 }

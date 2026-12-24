@@ -285,6 +285,11 @@ pub struct Css {
     /// legacy colours (hex, `rgb()`), so a change to or from it is drawn in Oklab, as Chromium draws it (CSS Color
     /// 4), where one between two legacy colours is drawn in sRGB.
     pub background_mixed: bool,
+    /// Its background's colour where it is the element's own thinned, `color-mix(in srgb, currentColor <share>,
+    /// transparent)`: how much of it.
+    pub background_current: Option<f32>,
+    /// What `currentColor` is to it, once its style is resolved.
+    pub current: Option<Hsla>,
     /// `white-space`, whole (`nowrap` above is whether it is `nowrap` or `pre`); it inherits.
     pub white_space: Option<WhiteSpace>,
     /// `word-break: break-all`, or `normal`; it inherits.
@@ -535,7 +540,7 @@ impl Css {
             }
             "background" | "background-color" => {
                 self.background = None;
-                self.background_mixed = false;
+                (self.background_mixed, self.background_current) = (false, None);
                 if name == "background" {
                     extra.layers = None;
                 }
@@ -940,7 +945,7 @@ impl Css {
                     return false;
                 };
                 (self.extra.layers, self.extra.filled) = (Some(layers), false);
-                self.background_mixed = false;
+                (self.background_mixed, self.background_current) = (false, None);
                 self.background = under.map(Paint::Colour);
             }
             "background" | "background-color" => {
@@ -952,9 +957,11 @@ impl Css {
                     (self.extra.layers, self.extra.filled) =
                         (Some(vec![layers::of_token(gradient)]), false);
                     (self.background, self.background_mixed) = (None, false);
+                    self.background_current = None;
                     return true;
                 }
                 self.background_mixed = one().is_some_and(mixed_colour);
+                self.background_current = one().and_then(thinned_current);
                 self.background = Some(match one() {
                     Some(Term::Ident(none)) if none == "none" => {
                         Paint::Colour(gpui_kit::transparent_black())
@@ -1962,7 +1969,8 @@ impl Css {
             }
             .max(1.);
             div.text_style().strikethrough = through.then(|| gpui_kit::StrikethroughStyle {
-                thickness: px(thickness.floor() / scale),
+                // GPUI lets go of a part of a device pixel, and strikes by the whole of it.
+                thickness: px(thickness / scale),
                 color: self.decoration_colour.flatten(),
             });
         }
@@ -2458,6 +2466,32 @@ fn mixed_colour(term: &Term) -> bool {
         Term::Token(Token::Colour(rgba)) => !rgba.legacy,
         Term::Function(name, _) => name == "color-mix",
         _ => false,
+    }
+}
+
+/// How much of the element's own colour `color-mix(in srgb, currentColor <share>, transparent)` keeps.
+fn thinned_current(term: &Term) -> Option<f32> {
+    let Term::Function(name, inner) = term else {
+        return None;
+    };
+    let parts = (name == "color-mix").then(|| terms(inner))?;
+    match parts.as_slice() {
+        [
+            Term::Ident(within),
+            Term::Ident(space),
+            Term::Comma,
+            Term::Ident(current),
+            Term::Percent(share),
+            Term::Comma,
+            Term::Ident(none),
+        ] if within == "in"
+            && space == "srgb"
+            && current.eq_ignore_ascii_case(CURRENT)
+            && none == "transparent" =>
+        {
+            Some(share / 100.)
+        }
+        _ => None,
     }
 }
 
