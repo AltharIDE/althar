@@ -377,12 +377,8 @@ impl TalkModel {
         self.models.agents_off()
     }
 
-    pub fn names(&self) -> ModelNames {
-        let (models, status) = (self.models.known(), self.status.data());
-        ModelNames::new(
-            models.as_ref().map(|models| models.as_slice()),
-            status.as_ref().map(|status| status.agents.as_slice()),
-        )
+    pub fn names(&self) -> Rc<ModelNames> {
+        ModelNames::read(self.models.known(), self.status.data())
     }
 
     /// Who it runs on, or would: who leads or was picked, else what it ran on last while that agent can, else the first
