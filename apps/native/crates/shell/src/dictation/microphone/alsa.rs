@@ -213,11 +213,12 @@ mod tests {
         }
         for chosen in [Some("tone"), None, Some("no-such-microphone")] {
             let (tell, frames) = mpsc::sync_channel(4);
-            let recording = Recording::start(microphone::open, chosen, move |frame| {
-                let _ = tell.try_send(frame);
-            })
-            .map(Box::new)
-            .unwrap();
+            let recording =
+                Recording::start(microphone::open, chosen, Box::new(()), move |frame| {
+                    let _ = tell.try_send(frame);
+                })
+                .map(Box::new)
+                .unwrap();
             let heard = frames.recv_timeout(Duration::from_secs(10)).unwrap();
             assert!((heard.rms - 0.35).abs() < 0.1, "{chosen:?}: {}", heard.rms);
             assert!(!recording.stop().is_empty());
