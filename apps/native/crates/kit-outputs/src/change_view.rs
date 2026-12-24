@@ -29,7 +29,7 @@ use std::{
 
 use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
-    css::{El, Module, el},
+    css::{self, El, Latest, Module, el},
     files::{FileFormat, format_of, is_shown_format, is_written_format},
     fonts::Family,
     forced::{self, Kind},
@@ -992,6 +992,7 @@ impl ChangeView {
                     .child(mark.0),
                 ));
             }
+            let latest_pick = Latest::of(child("pick"), pick.clone(), window, cx);
             for (index, file) in files.iter().enumerate() {
                 let on = !showing_loose && Some(&file.path) == current.as_ref().map(|c| &c.path);
                 let status = if file.untouched {
@@ -1044,47 +1045,20 @@ impl ChangeView {
                     name.push_str(&part);
                 }
 
-                let mut class = String::from("file");
-                if on {
-                    class.push_str(" on");
-                }
-                if file.generated {
-                    class.push_str(" made");
-                }
-                let dir = cx_t3(cx);
-                let press: Act = {
-                    let (pick, path) = (pick.clone(), file.path.clone());
-                    Rc::new(move |window, cx| pick(&path, window, cx))
-                };
-                let mut button = file_button(
-                    child(&format!("file-{}", file.path)),
-                    name.into(),
-                    class_of(&class),
+                let says = ListedFile {
+                    file: (*file).clone(),
                     on,
-                    press,
-                    window,
-                    cx,
-                )
-                .child(
-                    el(&STYLES, "path").tag("span").element(
-                        Path::new(child(&format!("path-{}", file.path)), file.path.clone())
-                            .dir_color(dir)
-                            .telling(folded),
-                    ),
-                )
-                .child(delta("delta", file.add, file.del, true));
-                if let Some(meta) = meta {
-                    button = button.child(el(&STYLES, "meta").tag("span").text(meta));
-                }
-                if let Some(mark) = mark {
-                    button = button.child(mark.0);
-                }
-                if let Some(said) = comments_said {
-                    button = button.child(el(&STYLES, "mark").tag("span").text(said));
-                }
-                let group = (index == made_from && made_from > 0)
-                    .then(|| el(&STYLES, "group").tag("p").text(t.generated_list));
-                list = list.child(item(child(&format!("li-{}", file.path)), group, button));
+                    name: name.into(),
+                    meta: meta.map(Into::into),
+                    findings: here,
+                    comments: comments_said.map(Into::into),
+                    opens_made: index == made_from && made_from > 0,
+                };
+                let key = SharedString::from(format!("kept-{}", file.path));
+                let (row, id, pick) = (says.clone(), id.clone(), latest_pick.clone());
+                list = list.element(css::kept(key, says, move |window, cx| {
+                    row.drawn(&id, &t, folded.clone(), pick.clone(), window, cx)
+                }));
             }
             let nav = el(&STYLES, "files")
                 .tag("nav")
@@ -1259,6 +1233,73 @@ impl ChangeView {
             Some(over.into_any_element()),
             tokens::Z_DIALOG,
         )
+    }
+}
+
+/// All that a file of the list is drawn from: the others, and the diff beside them, move without it.
+#[derive(Clone, PartialEq)]
+struct ListedFile {
+    file: ViewedFile,
+    on: bool,
+    name: SharedString,
+    meta: Option<SharedString>,
+    findings: Vec<ViewedFinding>,
+    comments: Option<SharedString>,
+    /// Whether it is the first of those a tool made, which their heading is over.
+    opens_made: bool,
+}
+
+impl ListedFile {
+    fn drawn(
+        &self,
+        id: &ElementId,
+        t: &ViewWords,
+        folded: Rc<Cell<usize>>,
+        pick: Latest<OnText>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> El {
+        let child = |what: &str| {
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), what.to_owned().into())
+        };
+        let file = &self.file;
+        let mut class = String::from("file");
+        if self.on {
+            class.push_str(" on");
+        }
+        if file.generated {
+            class.push_str(" made");
+        }
+        let path = file.path.clone();
+        let press: Act = Rc::new(move |window, cx| (pick.get())(&path, window, cx));
+        let mut button = file_button(
+            child(&format!("file-{}", file.path)),
+            self.name.clone(),
+            class_of(&class),
+            self.on,
+            press,
+            window,
+            cx,
+        )
+        .child(
+            el(&STYLES, "path").tag("span").element(
+                Path::new(child(&format!("path-{}", file.path)), file.path.clone())
+                    .dir_color(cx_t3(cx))
+                    .telling(folded),
+            ),
+        )
+        .child(delta("delta", file.add, file.del, true));
+        if let Some(meta) = &self.meta {
+            button = button.child(el(&STYLES, "meta").tag("span").text(meta.clone()));
+        }
+        if !self.findings.is_empty() {
+            button = button.child(finding_mark(&self.findings, t).0);
+        }
+        if let Some(said) = &self.comments {
+            button = button.child(el(&STYLES, "mark").tag("span").text(said.clone()));
+        }
+        let group = (self.opens_made).then(|| el(&STYLES, "group").tag("p").text(t.generated_list));
+        item(child(&format!("li-{}", file.path)), group, button)
     }
 }
 
