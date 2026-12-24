@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -6,10 +6,21 @@ import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { appKind, expect, launch } from './driver/driver'
-import { openFirstProject, say, shown, startTask, toConversation } from './driver/flows'
+import { openFirstProject, planTask, say, shown, startTask, toConversation } from './driver/flows'
+import { paper } from './driver/internals'
 import { startWhileOut } from './driver/outOfUsage'
 import { smallProxy } from './driver/proxy'
-import { inZone, mayChange, proxyDesktop, throughProxy } from './driver/thisComputer'
+import {
+  inTheDark,
+  inZone,
+  mayChange,
+  proxyDesktop,
+  screenIs,
+  setScreen,
+  SMALL_SCREEN,
+  smallDisk,
+  throughProxy,
+} from './driver/thisComputer'
 import { withFeatures } from './support'
 
 /*
@@ -137,5 +148,82 @@ test('goes out by the computer’s proxy, as it is set, changed and taken away',
     throughProxy(home, null)
     await app.close()
     for (const { proxy } of proxies) proxy.close()
+  }
+})
+
+test('goes dark and light as the computer does', async () => {
+  test.skip(process.platform === 'linux', 'a desktop says it by its portal, which the specs’ session has none of')
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  mkdirSync(join(home, 'profile'), { recursive: true })
+  writeFileSync(join(home, 'profile', 'desktop.json'), JSON.stringify({ appearance: 'system' }))
+  inTheDark(false)
+  const app = await launch(home, {}, { scheme: 'system' })
+  try {
+    await expect.poll(() => app.window.appearance()).toBe('light')
+    inTheDark(true)
+    await expect.poll(() => app.window.appearance()).toBe('dark')
+    await expect.poll(() => paper(app)).toContain('#1C1A17')
+    await app.window.screenshot({ path: `test-results/dark-${appKind()}.png` })
+    inTheDark(false)
+    await expect.poll(() => app.window.appearance()).toBe('light')
+    await expect.poll(() => paper(app)).toContain('#F4F2EC')
+  } finally {
+    inTheDark(false)
+    await app.close()
+  }
+})
+
+test('says there is no room for a task on a full disk, keeps its words, and takes them once there is', async () => {
+  const disk = smallDisk(900)
+  try {
+    const home = join(disk.at, 'home')
+    mkdirSync(join(home, 'Projects'), { recursive: true })
+    const app = await launch(home)
+    const { window: page } = app
+    try {
+      await openFirstProject(app, repository(join(home, 'Projects')))
+      disk.fill()
+      await planTask(page, 'Redesign sign-in')
+      await expect(page.getByText(/no space left|not enough space/i).first()).toBeVisible()
+      await page.screenshot({ path: `test-results/full-disk-${appKind()}.png` })
+      const box = page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ })
+      await expect(box).toContainText('Redesign sign-in')
+      disk.empty()
+      await page.getByRole('button', { name: 'Send', exact: true }).click()
+      // The coordinator hears it, and drafts the task in its answer.
+      await expect(shown(page, 'Redesign sign-in', { exact: true }).last()).toBeVisible()
+      await expect(box).not.toContainText('Redesign sign-in')
+    } finally {
+      disk.empty()
+      await app.close()
+    }
+  } finally {
+    disk.close()
+  }
+})
+
+test('goes on in its window as the screen turns smaller under it, and larger again', async () => {
+  test.skip(process.platform === 'linux', 'a window manager’s to answer, which the specs’ display has none of')
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home)
+  const { window: page } = app
+  const larger = screenIs()
+  try {
+    await openFirstProject(app, repository(home))
+    // It still draws and answers, at each size.
+    setScreen(SMALL_SCREEN)
+    await expect.poll(screenIs).toEqual(SMALL_SCREEN)
+    await page.keyboard.press('ControlOrMeta+Shift+Comma')
+    const settings = page.getByRole('navigation', { name: 'Settings' })
+    await expect(settings).toBeVisible()
+    await page.screenshot({ path: `test-results/screen-smaller-${appKind()}.png` })
+    setScreen(larger)
+    await expect.poll(screenIs).toEqual(larger)
+    await settings.getByRole('button', { name: 'Appearance' }).click()
+    await expect(page.getByRole('main').getByRole('radiogroup', { name: 'Light or dark' })).toBeVisible()
+    await page.screenshot({ path: `test-results/screen-larger-${appKind()}.png` })
+  } finally {
+    setScreen(larger)
+    await app.close()
   }
 })
