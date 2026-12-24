@@ -7468,10 +7468,11 @@ impl Window {
             thickness: style.thickness * self.paint_scale.scale,
             ..*style
         };
-        let height = style.thickness;
+        // A part of a pixel over is let go, as Chromium has it: 2.8 are two.
+        let thickness = ScaledPixels((style.thickness.0 * scale_factor + 0.001).floor().max(1.));
         let bounds = Bounds {
             origin: origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor))),
-            size: size(self.snap_stroke(width), self.snap_stroke(height)),
+            size: size(self.snap_stroke(width), thickness),
         };
         let opacity = self.painted_opacity;
 
@@ -7480,7 +7481,7 @@ impl Window {
             pad: 0,
             bounds,
             content_mask: self.snapped_content_mask(),
-            thickness: self.snap_stroke(style.thickness),
+            thickness,
             color: style.color.unwrap_or_default().opacity(opacity),
             wavy: false.into(),
             rounding: Rounding::default(),

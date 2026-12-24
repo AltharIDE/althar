@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 02:44:58 +0000
+Subject: [PATCH] A monospaced font added later is known as one
+
+The list of monospaced fonts was made as the text system starts, before an app adds its own, so what
+such words lacked was drawn in a proportional font.
+---
+ cosmic-text/src/font/system.rs               |  2 ++
+ gpui_renderer_wgpu/src/cosmic_text_system.rs | 16 ++++++++++++++++
+ 2 files changed, 18 insertions(+)
+
+diff --git a/cosmic-text/src/font/system.rs b/cosmic-text/src/font/system.rs
+index 80933e5..c8129d4 100644
+--- a/cosmic-text/src/font/system.rs
++++ b/cosmic-text/src/font/system.rs
+@@ -333,7 +333,9 @@ impl FontSystem {
+     }
+ 
+     pub fn is_monospace(&self, id: fontdb::ID) -> bool {
++        // The list is of the fonts there were as it was made: one added since says it of itself.
+         self.monospace_font_ids.binary_search(&id).is_ok()
++            || self.db.face(id).is_some_and(|face| face.monospaced)
+     }
+ 
+     pub fn get_monospace_ids_for_scripts(
+diff --git a/gpui_renderer_wgpu/src/cosmic_text_system.rs b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+index dbe935e..e02007f 100644
+--- a/gpui_renderer_wgpu/src/cosmic_text_system.rs
++++ b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+@@ -1931,6 +1931,22 @@ mod tests {
+         Ok(())
+     }
+ 
++    #[test]
++    fn a_monospaced_font_added_is_known_as_one() -> Result<()> {
++        let text_system = text_system()?;
++        text_system.add_fonts(vec![Cow::Borrowed(LILEX)])?;
++        let monospaced = |family: &str| -> Result<bool> {
++            let font_id = text_system.font_id(&gpui::font(family.to_owned()))?;
++            let state = text_system.0.read();
++            Ok(state
++                .font_system
++                .is_monospace(state.loaded_font(font_id).font.id()))
++        };
++        assert!(monospaced("Lilex")?);
++        assert!(!monospaced("IBM Plex Sans")?);
++        Ok(())
++    }
++
+     #[test]
+     fn emoji_are_the_clusters_drawn_as_one() {
+         let found = |text: &'static str| -> Vec<&'static str> {
