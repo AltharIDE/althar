@@ -402,10 +402,6 @@ impl RenderOnce for Finder {
                     covers: true,
                     ..Aria::default()
                 };
-                althar_kit::observe::say(althar_kit::observe::Said {
-                    modal: true,
-                    ..Default::default()
-                });
                 dialog.aria(covers).observe().into_any_element()
             })
             // `<VisuallyHidden><Dialog.Title>`: a heading in a box of no size.
@@ -644,11 +640,8 @@ fn row_of(
             }
         })
         .on_click(move |_, window, cx| press(&chosen, window, cx));
-    // `align-items: baseline` of the module, centred while GPUI gives no baseline to a `nowrap` title: the state word's
-    // first line is 14px against the title's 16, so its baseline is one pixel under centre either way.
     let head = el(&STYLES, "head")
         .tag("span")
-        .style("align-items", "center")
         .child(el(&STYLES, "title").tag("span").text(row.title.clone()))
         .child(el(&STYLES, tone_of(row.state)).tag("span").text(state));
     let mut item = el(&STYLES, "row")

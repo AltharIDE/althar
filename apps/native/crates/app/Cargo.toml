@@ -63,6 +63,8 @@ libc = "=0.2.192"
 # tray-icon, which needs GTK and a GTK loop there; ksni speaks D-Bus on zbus, with no GTK, on async-io as zbus already
 # runs in this app.
 [target.'cfg(target_os = "linux")'.dependencies]
+# What glibc's oldest hasn't in the version the program would ask for (older_glibc.rs), in the lock already.
+libm = "=0.2.16"
 ksni = { version = "=0.3.9", default-features = false, features = ["async-io", "blocking"] }
 # The window manager's frame taken off where GPUI leaves it (chrome.rs), and the window's picture (picture.rs), in the
 # lock as GPUI's X11 platform has it.

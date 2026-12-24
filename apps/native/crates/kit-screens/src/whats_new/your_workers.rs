@@ -1265,7 +1265,7 @@ impl RenderOnce for YourWorkers {
                 let now = Story::placed(bounds).1;
                 if kept.read(cx).narrow != now {
                     kept.update(cx, |kept, _| kept.narrow = now);
-                    window.on_next_frame(|window, _| window.refresh());
+                    window.refresh_before_shown();
                 }
             },
             |_, _, _, _| {},

@@ -445,7 +445,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         writeFileSync(join('test-results', `native-runtime-${child.pid}.log`), readFileSync(runtime, 'utf8').slice(-100_000))
       const parts = now.elements.filter((each) => each.visible && each.label !== null).map((each) => `${each.role} “${each.label}”`)
       const lines = now.texts.filter((each) => each.visible).map((each) => `“${each.text}”`)
-      return `the window shows ${parts.join(', ') || 'no named part'}, and reads ${lines.slice(0, 20).join(', ') || 'nothing'}`
+      return `the window${now.active === false ? ', which is not the active one,' : ''} shows ${parts.join(', ') || 'no named part'}, and reads ${lines.slice(0, 20).join(', ') || 'nothing'}`
     }
 
     /** An assertion that fails saying what the window showed as it gave up. */

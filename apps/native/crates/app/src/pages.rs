@@ -1093,19 +1093,19 @@ impl PageHost for Opening {
         if !core.web.has_cef() && this_pin().is_none() {
             return None;
         }
-        let laid = match &at.boards {
+        let laid = match at.boards {
             // A canvas of boards whose boards can't be read has nothing to lay out.
-            Some(chip) => Some(Laid {
+            true => Some(Laid {
                 script: ground_script()?,
                 boards: boards_at(&core.data.join("artifacts"), &at.manifest)?,
                 locale: althar_words::locale().tag().to_owned(),
-                chip: Some(ground::Chip {
-                    title: chip.title.clone(),
+                chip: (at.chip).map(|chip| ground::Chip {
+                    title: chip.title,
                     comment: chip.comment,
                 }),
                 wanted: before,
             }),
-            None => None,
+            false => None,
         };
         let target = CanvasTarget {
             project_id: at.project_id,

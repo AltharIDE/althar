@@ -284,7 +284,8 @@ impl RenderOnce for Segmented {
         });
 
         // As it was before this value, as the web has the class once a slide is under way: the options the slide starts
-        // with ease as they do at rest, and those of a value chosen while it slides, in time with it.
+        // with ease as they do at rest, and those of a value that comes while it slides, in time with it, even where that
+        // value ends the slide.
         let slid = kept.read(cx).sliding;
         // The selection: where the chosen option was laid out (as the last frame left it), and, sliding, how far it
         // has come.
@@ -306,7 +307,6 @@ impl RenderOnce for Segmented {
             }
             Some(at)
         });
-        let sliding = kept.read(cx).sliding;
 
         let choose: On<usize> = {
             let (kept, on_change) = (kept.clone(), self.on_change.clone());
@@ -393,7 +393,7 @@ impl RenderOnce for Segmented {
             .fold(el(&STYLES, "group"), |group, (module, class)| {
                 group.class(module, class)
             })
-            .when(slid && sliding, |group| group.class(&STYLES, "sliding"))
+            .when(slid, |group| group.class(&STYLES, "sliding"))
             .id(id.clone())
             .on(div()
                 .id(id.clone())
