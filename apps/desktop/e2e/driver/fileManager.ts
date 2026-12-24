@@ -133,11 +133,13 @@ $user = Add-Type -PassThru -Name Screen -Namespace Althar -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, System.Text.StringBuilder title, int room);
 '@ | Where-Object Name -eq Screen
 [void]$user::SetProcessDPIAware()
+# Any name at all: PowerShell hands a null over as an empty one, which no window has.
+$none = [NullString]::Value
 # The system's box over the app, a file's or a question's, both dialogs of its own.
 function Get-Box {
   $one = [IntPtr]::Zero
   do {
-    $one = $user::FindWindowEx([IntPtr]::Zero, $one, '#32770', $null)
+    $one = $user::FindWindowEx([IntPtr]::Zero, $one, '#32770', $none)
     $process = [uint32]0
     [void]$user::GetWindowThreadProcessId($one, [ref]$process)
     if ($one -ne [IntPtr]::Zero -and $process -eq $ask.pid -and $user::IsWindowVisible($one)) { return $one }
@@ -164,7 +166,7 @@ switch ($ask.does) {
     $window = [IntPtr]::Zero
     $largest = 0
     $one = [IntPtr]::Zero
-    while (($one = $user::FindWindowEx([IntPtr]::Zero, $one, $null, $null)) -ne [IntPtr]::Zero) {
+    while (($one = $user::FindWindowEx([IntPtr]::Zero, $one, $none, $none)) -ne [IntPtr]::Zero) {
       $process = [uint32]0
       [void]$user::GetWindowThreadProcessId($one, [ref]$process)
       if ($process -ne $ask.pid -or -not $user::IsWindowVisible($one)) { continue }
