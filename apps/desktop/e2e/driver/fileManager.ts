@@ -246,6 +246,9 @@ switch ($ask.does) {
   'choose' {
     Start-Sleep -Milliseconds 700
     Send-Keys ($ask.path + '{ENTER}')
+    Start-Sleep -Milliseconds 1500
+    # A folder's picker went into it, and takes it by its button, Select Folder.
+    if (Get-Box) { Send-Keys '%s' }
     'null'
   }
   'picture' {
