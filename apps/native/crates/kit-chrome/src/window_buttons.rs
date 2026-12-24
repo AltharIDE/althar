@@ -412,7 +412,7 @@ mod tests {
     use gpui_kit::{IntoElement, ParentElement, Role, Styled};
 
     use super::{WindowButtonName, WindowButtons, WindowButtonsLook};
-    use crate::chrome_button::harness::*;
+    use crate::harness::*;
 
     fn names(cx: &mut gpui_kit::VisualTestContext) -> Vec<String> {
         nodes(cx)
@@ -472,7 +472,7 @@ mod tests {
                 .into_any_element()
         });
         assert_eq!(names(cx), ["Close the window"]);
-        let mut app = super::super::chrome_button::harness::app();
+        let mut app = crate::harness::app();
         let cx = open(&mut app, |_, _| {
             WindowButtons::new("window")
                 .look(WindowButtonsLook::Kde)
@@ -498,7 +498,7 @@ mod tests {
                 "Maximize the window"
             ]
         );
-        let mut app = super::super::chrome_button::harness::app();
+        let mut app = crate::harness::app();
         let cx = open(&mut app, |_, _| {
             WindowButtons::new("window")
                 .look(WindowButtonsLook::Windows)
