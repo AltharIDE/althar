@@ -26,6 +26,12 @@ test('a Mac’s Edit menu curls the quotes typed once it is asked to, and reads 
     script(`tell application "System Events" to tell (first process whose unix id is ${processOf(app)})\n${does}\nend tell`)
   const choose = (menu: string, item: string) =>
     to(`click menu item "${item}" of menu 1 of menu item "${menu}" of menu "Edit" of menu bar 1`)
+  // A Mac keeps it for the app: off again for whoever runs this next, however this ends.
+  let on = false
+  const quotes = () => {
+    choose('Substitutions', 'Smart Quotes')
+    on = !on
+  }
   try {
     await openFirstProject(app, repository(home))
     to('set frontmost to true')
@@ -39,17 +45,17 @@ test('a Mac’s Edit menu curls the quotes typed once it is asked to, and reads 
     }
     await types('say "a"')
     await expect(box).toHaveValue('say "a"')
-    choose('Substitutions', 'Smart Quotes')
+    quotes()
     await types(' "b"')
     await expect(box).toHaveValue('say "a" “b”')
-    // Off again for whoever runs this next, as a Mac keeps it for the app.
-    choose('Substitutions', 'Smart Quotes')
+    quotes()
     await types(' "c"')
     await expect(box).toHaveValue('say "a" “b” "c"')
     choose('Speech', 'Start Speaking')
     await expect.poll(() => script('do shell script "pgrep -fl speech || true"')).toMatch(/speech/i)
     choose('Speech', 'Stop Speaking')
   } finally {
+    if (on) quotes()
     await app.close()
   }
 })
