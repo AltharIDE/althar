@@ -614,7 +614,7 @@ impl RenderOnce for Popover {
                 .into_any_element()
         });
 
-        WithOverlay::new(trigger, panel, tokens::Z_POPOVER)
+        WithOverlay::new(id.clone(), trigger, panel, tokens::Z_POPOVER)
     }
 }
 

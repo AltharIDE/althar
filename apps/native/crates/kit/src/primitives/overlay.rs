@@ -997,14 +997,22 @@ impl Element for Trigger {
 /// and `overlay` laid out on its own in the window and drawn after the page, at `priority` (the overlay's `z-index`).
 /// Keys from inside the overlay go up through this part to the page, never through `child`, as a portal's do.
 pub struct WithOverlay {
+    id: ElementId,
     child: AnyElement,
     overlay: Option<AnyElement>,
     priority: usize,
 }
 
 impl WithOverlay {
-    pub fn new(child: impl IntoElement, overlay: Option<AnyElement>, priority: i32) -> WithOverlay {
+    /// `id`: its component's, by which it is the same overlay from frame to frame.
+    pub fn new(
+        id: impl Into<ElementId>,
+        child: impl IntoElement,
+        overlay: Option<AnyElement>,
+        priority: i32,
+    ) -> WithOverlay {
         WithOverlay {
+            id: id.into(),
             child: child.into_any_element(),
             overlay,
             priority: priority.max(0) as usize,
@@ -1045,7 +1053,14 @@ impl Element for WithOverlay {
     ) {
         self.child.prepaint(window, cx);
         if let Some(overlay) = self.overlay.take() {
-            let mut overlay = Layered(overlay).into_any_element();
+            // One handle for as long as it is open: what asked whether the focus is in it asks the same the next frame, where
+            // another each frame would have it drawn anew by every letter written in it.
+            let within = window
+                .use_passing_state((self.id.clone(), "overlay"), cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone();
+            let mut overlay =
+                Layered(overlay, within, crate::observe::Layer::over()).into_any_element();
             // Laid out in the window, as a portal's content is laid out in the page's body.
             let viewport = window.viewport_size();
             // Outside the story's root, as a portal is: no state forced on it reaches what it holds, nor does what the
@@ -1905,9 +1920,9 @@ pub(crate) fn focus_within(around: &FocusHandle, window: &Window, cx: &App) -> b
         })
 }
 
-/// An overlay as it is drawn over the page: what it holds is recorded in a layer of its own (`observe::in_layer`), as
+/// An overlay as it is drawn over the page: what it holds is recorded in a layer of its own (`observe::Layer`), as
 /// the web's portals are.
-struct Layered(AnyElement);
+struct Layered(AnyElement, FocusHandle, crate::observe::Layer);
 
 impl Element for Layered {
     type RequestLayoutState = ();
@@ -1928,7 +1943,8 @@ impl Element for Layered {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        (self.0.request_layout(window, cx), ())
+        // What is kept in it is drawn alone in its layer too: known of from its layout on.
+        (self.2.within(|| self.0.request_layout(window, cx)), ())
     }
 
     fn prepaint(
@@ -1941,7 +1957,7 @@ impl Element for Layered {
         cx: &mut App,
     ) {
         // Set around it, never focused itself, so what is asked whether the focus is in it can tell.
-        let within = cx.focus_handle();
+        let within = self.1.clone();
         window.set_focus_handle(&within, cx);
         let overlays = &mut cx.default_global::<Overlays>().0;
         let past = overlays.len().saturating_sub(OVERLAYS_KEPT);
@@ -1949,10 +1965,10 @@ impl Element for Layered {
         // One open for long may be copied from frame to frame, and stands in each all the same.
         overlays.retain(|overlay| {
             at += 1;
-            at > past || overlay.is_rendered(window)
+            *overlay != within && (at > past || overlay.is_rendered(window))
         });
         overlays.push(within);
-        crate::observe::in_layer(|| self.0.prepaint(window, cx));
+        self.2.within(|| self.0.prepaint(window, cx));
     }
 
     fn paint(
@@ -1978,6 +1994,59 @@ pub(crate) fn forget() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What asks whether the focus is in it, as a dialog's styles do, isn't drawn again by each frame while the keys are in
+    /// an overlay it opened.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_asks_for_the_focus_rests_while_it_is_in_an_overlay() {
+        use gpui_kit::{
+            Context, Entity, InteractiveElement as _, ParentElement as _, Render, Styled as _,
+            TestAppContext, div,
+        };
+        use std::cell::Cell;
+        struct Page {
+            around: FocusHandle,
+            field: FocusHandle,
+            drawn: Rc<Cell<usize>>,
+        }
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Page>) -> impl IntoElement {
+                let (around, field) = (self.around.clone(), self.field.clone());
+                let drawn = self.drawn.clone();
+                crate::css::kept("page", (), move |window, cx| {
+                    drawn.set(drawn.get() + 1);
+                    assert!(!focus_within(&around, window, cx));
+                    let field = div().track_focus(&field).size(px(10.));
+                    let over = WithOverlay::new("over", div(), Some(field.into_any_element()), 1);
+                    div().track_focus(&around).child(over)
+                })
+            }
+        }
+        let mut app = TestAppContext::single();
+        app.update(crate::init);
+        let drawn = Rc::new(Cell::new(0));
+        let told = drawn.clone();
+        let (page, cx): (Entity<Page>, _) = app.add_window_view(|window, cx| {
+            let field = cx.focus_handle();
+            field.focus(window, cx);
+            Page {
+                around: cx.focus_handle(),
+                field,
+                drawn: told,
+            }
+        });
+        let mut frame = || {
+            page.update(cx, |_, cx| cx.notify());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            drawn.get()
+        };
+        // Its first frames tell it where the focus is.
+        frame();
+        frame();
+        let rested = frame();
+        assert_eq!((frame(), frame()), (rested, rested));
+    }
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
         Rect {
