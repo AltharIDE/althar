@@ -68,6 +68,15 @@ impl Scope {
         }
     }
 
+    /// Apart, and telling `changed` instead of its view: for what one part of the view alone draws.
+    pub fn told_to(&self, changed: impl Fn() + 'static) -> Scope {
+        Scope {
+            changed: Rc::new(changed),
+            streamed: None,
+            ..self.clone().apart()
+        }
+    }
+
     /// The same, with what streams on a thread, an agent's words and a command's output, told to `streamed` instead: twenty
     /// times a second, for the thread alone to draw ([`Scope::streamed`]).
     pub fn streaming_to(self, streamed: impl Fn() + 'static) -> Scope {

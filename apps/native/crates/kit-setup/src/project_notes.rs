@@ -538,7 +538,6 @@ mod tests {
         removed: &Log,
         edited: &Log,
     ) -> &'a mut VisualTestContext {
-        app.update(gpui_kit::base::init);
         let notes = Rc::new(RefCell::new(vec![
             note("note_1", DRAFTS),
             note("note_2", SETUP),
@@ -700,7 +699,6 @@ mod tests {
         limit: Option<usize>,
         edited: &Log,
     ) -> &'a mut VisualTestContext {
-        app.update(gpui_kit::base::init);
         let edited = edited.clone();
         let cx = open(app, move |_, _| {
             let edited = edited.clone();
@@ -760,7 +758,6 @@ mod tests {
     #[test]
     fn sets_code_in_a_note_as_code() {
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let cx = open(&mut app, |_, _| {
             let props = ProjectNotesProps {
                 notes: vec![note("n", "Run `bun install` outside the sandbox.")],

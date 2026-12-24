@@ -35,6 +35,12 @@ const updates = {
   ready: (version: string) => `Althar ${version} is ready`,
   readyDetail: 'Restart now to use it. Otherwise it installs when you quit Althar.',
   readyWorking: 'Work is running, so Althar won’t restart now. It installs when you quit Althar, or restart once the work is done.',
+  /** On a Mac whose account isn't an administrator's: it goes in only by a password, which is asked for only at a restart. */
+  readyAsks: 'Restart now to use it. Your Mac asks for an administrator’s password first.',
+  readyAsksWorking:
+    'Work is running, so Althar won’t restart now. Restart once the work is done. Your Mac asks for an administrator’s password first.',
+  /** Said by the system beside the password it asks for. */
+  password: 'Althar needs an administrator’s password to update itself.',
   restart: 'Restart',
   later: 'Later',
   ok: 'OK',
@@ -45,6 +51,9 @@ const updates = {
 const runtime = {
   stoppedTitle: 'Althar stopped',
   stopped: (code: number) => `Althar's runtime keeps stopping (code ${code}). Open Althar again to carry on.`,
+  /** In place of `stopped` where what stops it is the folder its data is in. */
+  noRoom: (folder: string) => `There is no room left in ${folder}, where Althar keeps its data. Make some, then open Althar again.`,
+  noWriting: (folder: string) => `Althar can’t write in ${folder}, where it keeps its data. Allow it to, then open Althar again.`,
   startLocalFirst: 'Start the local workspace before connecting to the worker.',
 }
 

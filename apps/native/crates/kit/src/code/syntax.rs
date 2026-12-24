@@ -187,7 +187,7 @@ impl Hash for Key {
 /// What a place showing a text holds while it draws: once none hold it, it stops being coloured.
 struct Held;
 
-/// A text being coloured: its lines so far, the places showing it, which are drawn again as more come, and whether any place holds it still.
+/// A text being coloured: its lines so far, the places showing it, and whether any of them holds it still.
 struct Job {
     lines: TokenLines,
     places: Vec<WeakEntity<Showing>>,
@@ -234,7 +234,7 @@ struct Showing {
 
 /// A file's lines as their runs, those coloured so far, for the place `id` showing `text` as the file at `path`: `None`
 /// while none are, and for a language not coloured or a file too long to colour, which shows plain. Call it as the place
-/// draws; the window draws again as more lines come.
+/// draws; it is drawn again as more lines come.
 pub fn tokens(
     id: impl Into<ElementId>,
     text: Option<&SharedString>,
@@ -354,6 +354,7 @@ fn colour(key: Key, cx: &mut App) {
                     syntax.colouring.remove(&key);
                     syntax.keep(key.clone(), lines);
                 }
+                // Each place is drawn again, and what is around it comes from the last frame.
                 for place in places {
                     place.update(cx, |_, cx| cx.notify()).ok();
                 }

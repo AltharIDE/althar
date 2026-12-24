@@ -1,14 +1,12 @@
 //! Where a plan can run, and what keeps it from running where it is set to: the rules of the contract's
 //! `workers/workerPlacement.ts` that Runs on (`runs_on`) reads. The runtime checks the same rules as it starts a task.
 
+use althar_client::code_words::cant_fetch_words;
 use althar_contract::{
     PlanStep, PlanStepKey, ProjectWorker, RepositoryAccess, WorkerCapacityPlatform,
     WorkerPlanRequirements, WorkerReadinessModelModel, WorkerReadinessSandbox, WorksIn,
 };
-use althar_words::{
-    args::{ErrorsWorkCantFetchArg1, Unfit},
-    words,
-};
+use althar_words::{args::Unfit, words};
 
 /// The most repositories a worker takes of one plan, where its lead's agent works in several.
 const REPOSITORY_LIMIT: i64 = 8;
@@ -168,29 +166,6 @@ impl WorkerUnfit {
             },
         }
     }
-}
-
-/// What git said, without the stops and spaces it ends in.
-fn without_trailing_stops(said: &str) -> &str {
-    said.trim_end_matches(|c: char| c == '.' || c.is_whitespace() || c == '\u{feff}')
-        .trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
-}
-
-/// Why a worker can't fetch a repository from its code host, in sentences: what git said there, and how to sign it in.
-pub fn cant_fetch_words(name: &str, fetch: &RepositoryFetch) -> String {
-    let sign_in: Option<Vec<&str>> = fetch
-        .sign_in
-        .as_ref()
-        .map(|commands| commands.iter().map(String::as_str).collect());
-    words().errors.work.cant_fetch(
-        name,
-        &ErrorsWorkCantFetchArg1 {
-            repository: &fetch.repository,
-            host: fetch.host.as_deref(),
-            said: without_trailing_stops(&fetch.problem),
-            sign_in: sign_in.as_deref(),
-        },
-    )
 }
 
 /// The first of a worker's project's repositories its check found it can't fetch, where there is one.
@@ -431,7 +406,13 @@ pub fn worker_unfit_words(unfit: &WorkerUnfit, name: &str) -> String {
                 .work
                 .repositories(Some(name), *count as f64, *limit as f64)
         }
-        WorkerUnfit::Fetch(fetch) => cant_fetch_words(name, fetch),
+        WorkerUnfit::Fetch(fetch) => cant_fetch_words(
+            name,
+            &fetch.repository,
+            fetch.host.as_deref(),
+            &fetch.problem,
+            fetch.sign_in.as_deref(),
+        ),
     }
 }
 

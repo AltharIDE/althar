@@ -1103,7 +1103,7 @@ mod tests {
     use super::*;
     use crate::{
         css::El,
-        primitives::harness::{app, frame, keys, open},
+        harness::{app, frame, keys, open},
     };
 
     /// Tab leaves a field of several lines for the next, and Shift-Tab goes back, its words as they were.
@@ -1253,8 +1253,7 @@ mod tests {
                 .child(Field::area("notes").aria_label("Notes").rows(3))
                 .into_any_element()
         });
-        let tall =
-            |cx: &mut gpui_kit::VisualTestContext| crate::primitives::harness::nodes(cx)[0].bounds;
+        let tall = |cx: &mut gpui_kit::VisualTestContext| crate::harness::nodes(cx)[0].bounds;
         let before = tall(cx);
         let grip = before.bottom_right() - gpui_kit::point(px(4.), px(4.));
         let none = gpui_kit::Modifiers::default();
@@ -1286,7 +1285,7 @@ mod tests {
                 .p(px(3.))
                 .into_any_element()
         });
-        let tall = crate::primitives::harness::nodes(cx)[0].bounds.size.height;
+        let tall = crate::harness::nodes(cx)[0].bounds.size.height;
         assert_eq!(tall, px(2. * 14. * 1.5 + 6.));
     }
 

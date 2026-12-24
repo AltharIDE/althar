@@ -1,32 +1,19 @@
 //! Ports the pure parts of `apps/desktop/tests/main/canvases/canvases.test.ts`: an HTML canvas's files served only at
 //! the address of a version Althar's window opened, from the manifest it named; what a navigation in it may do; a
 //! canvas of boards and what the window asks of its ground; the middle button; and the tokens.
-//!
-//! Skipped (Electron only, or ported elsewhere):
-//! - `serve a version while a download holds it and only in its own project`: `startCanvases`' `serveDownload` and the
-//!   per-project session protocols are Electron windows and sessions.
-//! - `is anything but Althar’s own listeners on this computer`: `reachesAlthar`, ported with `crate::rules`.
-//! - `are each checked: only Althar’s windows, a thread’s key and a version whole` and `accepts only download formats
-//!   offered for the kind, and checks diagrams and every target field`: `ipc.ts`, Electron's `ipcMain`.
-//! - `what a canvas view says is there to be seen` (both): `WebContentsView` events.
-//! - In `Althar’s tokens…`, `canvasTokens` is called with its two stylesheets as text; the kit's CSS is not reachable
-//!   from the tokens crate, which holds the values as Rust data.
 
 use std::path::{Path, PathBuf};
 
 use althar_web::canvases::address::{BOARDS_GROUND, canvas_address, canvas_host};
-use althar_web::canvases::boards::{
-    GroundAt, GroundChange, GroundPart, GroundPin, GroundTool, GroundZoom, boards_at,
-    ground_change_of, ground_part_of, ground_pins_of,
-};
+use althar_web::canvases::boards::boards_at;
 use althar_web::canvases::manifest::{
     CanvasFile, CanvasManifest, artifact_path, file_in, forget_manifests, manifest_bytes,
 };
 use althar_web::canvases::pan::{Button, Hold, Mouse, MouseKind, Panning};
 use althar_web::canvases::serve::{CANVAS_HEADERS, GROUND_PAGE, serve_canvas};
 use althar_web::canvases::tokens::canvas_tokens;
-use althar_web::canvases::views::{CanvasTarget, Navigation, canvas_navigation, load_address};
-use serde_json::{Value, json};
+use althar_web::canvases::views::{CanvasTarget, load_address};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 const CANVAS: &str = "cnv_c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3";
@@ -267,43 +254,6 @@ fn serve_althar_s_print_document_for_a_board_version_and_can_draw_just_one_board
 }
 
 #[test]
-fn goes_on_within_its_own_version_out_to_the_browser_for_a_web_link_and_nowhere_else() {
-    let target = CanvasTarget {
-        project_id: PROJECT.into(),
-        canvas_id: CANVAS.into(),
-        version: 2,
-        manifest: "f".repeat(64),
-        boards: false,
-    };
-    assert_eq!(
-        canvas_navigation(&canvas_address(CANVAS, 2, "b.html"), &target),
-        Navigation::Go
-    );
-    assert_eq!(
-        canvas_navigation(&canvas_address(CANVAS, 1, "b.html"), &target),
-        Navigation::Refuse
-    );
-    let other = format!("cnv_{}", "d4".repeat(16));
-    assert_eq!(
-        canvas_navigation(&canvas_address(&other, 2, "b.html"), &target),
-        Navigation::Refuse
-    );
-    assert_eq!(
-        canvas_navigation("https://example.com/", &target),
-        Navigation::Outside
-    );
-    assert_eq!(
-        canvas_navigation("file:///etc/passwd", &target),
-        Navigation::Refuse
-    );
-    assert_eq!(
-        canvas_navigation("javascript:alert(1)", &target),
-        Navigation::Refuse
-    );
-    assert_eq!(canvas_navigation("nonsense", &target), Navigation::Refuse);
-}
-
-#[test]
 fn loads_althar_s_own_empty_page_at_its_version_with_no_script_of_its_own_and_reads_its_boards_from_canvas_json()
  {
     forget_manifests();
@@ -365,69 +315,6 @@ fn loads_althar_s_own_empty_page_at_its_version_with_no_script_of_its_own_and_re
     assert_eq!(ground, GROUND_PAGE);
     // A version whose entry isn't canvas.json has no boards.
     assert!(boards_at(&store.root, &self::store().manifest).is_none());
-}
-
-#[test]
-fn takes_from_the_window_only_a_change_pins_and_a_part_that_are_what_they_should_be() {
-    assert_eq!(
-        ground_change_of(&json!({ "page": -1, "step": 1, "tool": "hand", "zoom": 0.5 })),
-        Some(GroundChange {
-            page: Some(-1),
-            step: Some(1),
-            tool: Some(GroundTool::Hand),
-            zoom: Some(GroundZoom::Scale(0.5)),
-            ..GroundChange::default()
-        })
-    );
-    assert_eq!(
-        ground_change_of(
-            &json!({ "view": "one", "board": { "page": 0, "board": 2 }, "zoom": "fit" })
-        ),
-        Some(GroundChange {
-            view: Some(althar_web::canvases::boards::GroundView::One),
-            board: Some(GroundAt { page: 0, board: 2 }),
-            zoom: Some(GroundZoom::Fit),
-            ..GroundChange::default()
-        })
-    );
-    for bad in [
-        Value::Null,
-        json!({ "tool": "pen" }),
-        json!({ "page": -2 }),
-        json!({ "step": 2 }),
-        json!({ "zoom": 0 }),
-        json!({ "zoom": "max" }),
-        json!({ "board": { "page": 1 } }),
-    ] {
-        assert_eq!(ground_change_of(&bad), None, "{bad}");
-    }
-    assert_eq!(
-        ground_pins_of(&json!([{ "n": 2, "page": "A", "board": "B", "selector": "p" }])),
-        Some(vec![GroundPin {
-            n: 2,
-            page: "A".into(),
-            board: "B".into(),
-            selector: "p".into(),
-            answered: false,
-            draft: false
-        }])
-    );
-    for bad in [
-        json!("x"),
-        json!([{ "n": 1, "page": "", "board": "B", "selector": "p" }]),
-        json!([{ "n": 1, "page": "A", "board": "B", "selector": "" }]),
-    ] {
-        assert_eq!(ground_pins_of(&bad), None, "{bad}");
-    }
-    assert_eq!(
-        ground_part_of(&json!({ "page": "A", "board": "B", "selector": "p" })),
-        Some(GroundPart {
-            page: "A".into(),
-            board: "B".into(),
-            selector: "p".into()
-        })
-    );
-    assert_eq!(ground_part_of(&json!({ "page": "A", "board": "B" })), None);
 }
 
 fn mouse(kind: MouseKind, button: Option<Button>, x: f64, y: f64) -> Mouse {

@@ -28,7 +28,7 @@ use super::{
     copy_of, folder_of, is_markdown, is_written, name_of,
 };
 use crate::{
-    diff::{Diff, DiffLine},
+    diff::{Diff, DiffLines},
     markdown::{
         DrawImage, FileImage, Markdown, MarkdownFile, MarkdownMarks, MarkdownSize, mark_changes,
     },
@@ -195,7 +195,7 @@ pub struct CodePanel {
     mode: CodeMode,
     on_mode: OnMode,
     read: Option<Option<CodeRead>>,
-    change: Option<Option<Vec<DiffLine>>>,
+    change: Option<Option<DiffLines>>,
     change_whole: bool,
     actions: Vec<AnyElement>,
     nav: Option<Nav>,
@@ -252,7 +252,7 @@ impl CodePanel {
     }
 
     /// What the task changed in it, for Change: `None` where it couldn't be read.
-    pub fn change(mut self, change: Option<Vec<DiffLine>>) -> CodePanel {
+    pub fn change(mut self, change: Option<DiffLines>) -> CodePanel {
         self.change = Some(change);
         self
     }
@@ -496,7 +496,7 @@ fn panel_body(
     place: Option<&CodeWhere>,
     mode: CodeMode,
     read: Option<&Option<CodeRead>>,
-    change: Option<Option<Vec<DiffLine>>>,
+    change: Option<Option<DiffLines>>,
     change_whole: bool,
     viewer: Option<AnyElement>,
     image: Option<DrawImage<FileImage>>,
@@ -529,7 +529,7 @@ fn panel_body(
                 }),
         )
     };
-    let diff = |lines: Vec<DiffLine>, path: &SharedString| {
+    let diff = |lines: DiffLines, path: &SharedString| {
         el(&STYLES, "diff").element(
             Diff::new(child("diff"), lines)
                 .label(path.clone())

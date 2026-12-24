@@ -12,15 +12,16 @@
 use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
-    css::{El, Module, el},
+    css::{self, El, Module, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
     primitives::{Button, ButtonSize, ButtonVariant, Field, LinkButton, Pressable},
 };
 use althar_words::{types::LineCommentsText, words};
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use serde::{Deserialize, Serialize};
 
@@ -230,7 +231,7 @@ type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnNote = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// The box a comment is written in, under the lines it is on.
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct LineCommentBox {
     id: ElementId,
     lines: SharedString,
@@ -286,6 +287,13 @@ impl LineCommentBox {
         self.on_remove = Some(Rc::new(on));
         self
     }
+
+    /// The box as a part of its own, in the change of the file at `path`: a letter written in it draws it, and none of the
+    /// thousands of lines around it.
+    pub fn alone(self, path: SharedString) -> AnyElement {
+        let key = (path, self.lines.clone(), self.n, self.existing);
+        css::kept((self.id.clone(), "alone"), key, move |_, _| self.clone()).into_any_element()
+    }
 }
 
 impl RenderOnce for LineCommentBox {
@@ -314,6 +322,7 @@ impl RenderOnce for LineCommentBox {
             .aria_label(label.clone())
             .placeholder(t.placeholder)
             .default_value(self.default_value.to_string())
+            .max_length(COMMENT_NOTE)
             .rows(2)
             .on_change({
                 let kept = kept.clone();
@@ -890,6 +899,29 @@ mod tests {
         assert!(sent.borrow().is_empty());
         keys("enter", cx);
         assert_eq!(*sent.borrow(), ["one\ntwo"]);
+    }
+
+    #[test]
+    fn takes_no_more_than_a_comment_may_say() {
+        let mut app = app();
+        let sent = Rc::new(RefCell::new(String::new()));
+        let heard = sent.clone();
+        let cx = open(&mut app, move |_, _| {
+            let heard = heard.clone();
+            LineCommentBox::new(
+                "box",
+                "Line 4",
+                1,
+                move |note, _, _| *heard.borrow_mut() = note.to_owned(),
+                |_, _| {},
+            )
+            .default_value(SharedString::from("a".repeat(COMMENT_NOTE - 1)))
+            .into_any_element()
+        });
+        frame(cx);
+        cx.simulate_input("bcd");
+        keys("enter", cx);
+        assert_eq!(sent.borrow().len(), COMMENT_NOTE);
     }
 
     #[test]

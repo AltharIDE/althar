@@ -17,7 +17,7 @@ use gpui_kit::{
     StyleRefinement, Styled, Window, div, point, px,
 };
 
-pub use drawing::{CellFill, CellShape, MarkCell, ProjectInk, composition, project_ink};
+pub use drawing::{CellFill, CellShape, MarkCell, ProjectInk, composition};
 
 use super::{
     looped::Flipped,
@@ -61,7 +61,7 @@ pub struct ProjectMark {
 
 impl ProjectMark {
     /// `seed` is what the drawing comes from: what stays when the project is renamed, such as its id. `ink` is the
-    /// project's, as stored with it ([`project_ink`] chooses one when the project is made).
+    /// project's, as stored with it.
     pub fn new(seed: impl Into<SharedString>, ink: ProjectInk) -> ProjectMark {
         ProjectMark {
             seed: seed.into(),

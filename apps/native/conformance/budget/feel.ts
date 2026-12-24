@@ -513,7 +513,7 @@ const draws = () => {
   if (process.platform === 'linux') return 'the processor, through Mesa’s software Vulkan'
   const [of, args] =
     process.platform === 'darwin'
-      ? (['system_profiler', ['SPDisplaysDataType']] as const)
+      ? (['sh', ['-c', 'ioreg -rd1 -c IOAccelerator | grep -E "IOClass|MetalPluginClassName|\\"model\\""; true']] as const)
       : (['powershell', ['-Command', 'Get-CimInstance Win32_VideoController | Format-List Name,CurrentRefreshRate']] as const)
   return execFileSync(of, args, { encoding: 'utf8' }).trim()
 }

@@ -442,7 +442,8 @@ impl Updates {
     pub fn check_now(&self, version: &str) -> Option<CheckSaid> {
         let updating = self.updating.as_ref()?;
         let found = updating.check_until_coming();
-        Some(check_said(&found, updating.glance().working, version))
+        let asks = self.updater.as_ref().is_some_and(|updater| updater.asks());
+        Some(check_said(&found, updating.glance().working, asks, version))
     }
 
     /// Whether work runs: nothing restarts into an update while it does.
@@ -485,8 +486,9 @@ pub struct CheckSaid {
     pub offers_restart: bool,
 }
 
-/// The dialog's words for what a check found (updater.ts's `checkNow`).
-pub fn check_said(found: &Update, working: bool, version: &str) -> CheckSaid {
+/// The dialog's words for what a check found (updater.ts's `checkNow`); `asks`, that it goes in only by an administrator's
+/// password, so never as Althar quits.
+pub fn check_said(found: &Update, working: bool, asks: bool, version: &str) -> CheckSaid {
     let said = &althar_words::words().main.app.updates;
     let ok = vec![said.ok.to_owned()];
     let plain = |message: String, detail: String| CheckSaid {
@@ -509,12 +511,22 @@ pub fn check_said(found: &Update, working: bool, version: &str) -> CheckSaid {
             ..plain(said.failed.to_owned(), why.clone())
         },
         Update::Ready { version } if working => {
-            plain(said.ready(version), said.ready_working.to_owned())
+            let detail = if asks {
+                said.ready_asks_working
+            } else {
+                said.ready_working
+            };
+            plain(said.ready(version), detail.to_owned())
         }
         Update::Ready { version } => CheckSaid {
             warning: false,
             message: said.ready(version),
-            detail: said.ready_detail.to_owned(),
+            detail: if asks {
+                said.ready_asks
+            } else {
+                said.ready_detail
+            }
+            .to_owned(),
             buttons: vec![said.restart.to_owned(), said.later.to_owned()],
             offers_restart: true,
         },
@@ -746,18 +758,30 @@ mod tests {
         let ready = Update::Ready {
             version: "0.2.0".into(),
         };
-        assert!(check_said(&ready, false, "0.1.0").offers_restart);
-        assert!(!check_said(&ready, true, "0.1.0").offers_restart);
+        assert!(check_said(&ready, false, false, "0.1.0").offers_restart);
+        assert!(!check_said(&ready, true, false, "0.1.0").offers_restart);
         assert!(
             check_said(
                 &Update::Failed {
                     why: "offline".into()
                 },
                 false,
+                false,
                 "0.1.0"
             )
             .warning
         );
-        assert_eq!(check_said(&Update::None, false, "0.1.0").buttons.len(), 1);
+        // One that goes in by a password is never said to go in as Althar quits.
+        for working in [false, true] {
+            let asks = check_said(&ready, working, true, "0.1.0");
+            assert!(asks.detail.contains("password") && !asks.detail.contains("quit"));
+            assert_eq!(asks.offers_restart, !working);
+        }
+        assert_eq!(
+            check_said(&Update::None, false, false, "0.1.0")
+                .buttons
+                .len(),
+            1
+        );
     }
 }

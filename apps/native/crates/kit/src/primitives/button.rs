@@ -475,7 +475,7 @@ mod tests {
     use super::{Button, ButtonVariant};
     use crate::{
         forced::{self, Forced},
-        primitives::harness::{Count, app, click, inside, keys, open},
+        harness::{Count, app, click, inside, keys, open},
     };
 
     #[test]
@@ -517,7 +517,7 @@ mod tests {
         assert_eq!(presses.get(), 0);
         #[cfg(feature = "test-support")]
         {
-            let nodes = crate::primitives::harness::nodes(cx);
+            let nodes = crate::harness::nodes(cx);
             let node = &nodes
                 .iter()
                 .find(|node| node.node.label() == Some("Starting"))
@@ -623,7 +623,7 @@ mod tests {
         use althar_tokens as tokens;
         use gpui_kit::{Modifiers, MouseButton};
 
-        use crate::primitives::harness::{after, frame, nodes};
+        use crate::harness::{after, frame, nodes};
         for busy in [false, true] {
             let mut app = app();
             let cx = open(&mut app, move |_, _| {

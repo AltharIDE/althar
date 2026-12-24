@@ -1,14 +1,11 @@
 //! `foundations/brands`: the marks of the products Althar names (model labs, agent runtimes, the places work comes
-//! from), monochrome on their own grids, drawn in the ink around them by [`BrandMark`](super::marks::BrandMark); and
-//! which mark stands for a lab or a source ([`resolve`]). The drawings are brands.ts' and tools.ts', made into
+//! from), monochrome on their own grids, drawn in the ink around them by [`BrandMark`](super::marks::BrandMark). The drawings are brands.ts' and tools.ts', made into
 //! `drawings.rs` by `scripts/foundations.ts`.
 
 #[rustfmt::skip]
 mod drawings;
-mod resolve;
 
 pub use drawings::Brand;
-pub use resolve::{lab_brand, source_brand};
 
 /// One path of a mark.
 #[derive(Clone, Copy, Debug, PartialEq)]
