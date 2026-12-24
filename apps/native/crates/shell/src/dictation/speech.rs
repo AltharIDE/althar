@@ -272,9 +272,9 @@ impl Speech {
         thread::Builder::new()
             .name("althar-speech".into())
             .spawn(move || {
-                for line in BufReader::new(output).lines().map_while(Result::ok) {
-                    // What the native addon prints isn't a message.
-                    if let Ok(said) = serde_json::from_str::<Value>(&line) {
+                // By bytes, as what the native addon prints may be no UTF-8, and isn't a message.
+                for line in (BufReader::new(output).split(b'\n')).map_while(Result::ok) {
+                    if let Ok(said) = serde_json::from_slice::<Value>(&line) {
                         hearing.heard(number, &said);
                     }
                 }
@@ -328,8 +328,18 @@ impl Speech {
         }
         let mut stopped = None;
         if let Some(at) = (state.going.iter()).position(|(process, _)| process.number == number) {
-            let (mut process, downloading) = state.going.remove(at);
-            if let Ok(status) = process.child.wait() {
+            let (process, downloading) = state.going.remove(at);
+            let Process {
+                mut child, input, ..
+            } = process;
+            // It ends as its input does; one that closed its output and stays is ended, as nothing hears it.
+            drop(input);
+            let by = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < by && matches!(child.try_wait(), Ok(None)) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            let _ = child.kill();
+            if let Ok(status) = child.wait() {
                 processes::stopped(processes::SPEECH, status);
             }
             stopped = downloading.then(|| Going::Stopped {
@@ -492,6 +502,7 @@ mod tests {
     /// A stand-in for the bundle: answers as it does, and goes when told to.
     const SCRIPT: &str = r#"
 const say = (m) => process.stdout.write(JSON.stringify(m) + '\n')
+process.stdout.write(Buffer.from([0xff, 0x0a]))
 console.log('loaded, says the addon')
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, type, samples, sampleRate } = JSON.parse(line)
