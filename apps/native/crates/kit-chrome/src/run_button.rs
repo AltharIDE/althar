@@ -1069,10 +1069,6 @@ impl RenderOnce for Line {
 }
 
 #[cfg(test)]
-#[allow(
-    dead_code,
-    reason = "what the task bar's parts' tests draw in, as each is ported beside it"
-)]
 pub(crate) mod harness;
 #[cfg(test)]
 mod tests;

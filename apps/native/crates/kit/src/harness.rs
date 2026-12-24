@@ -9,7 +9,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
-    Modifiers, ParentElement, Pixels, Point, Render, Styled, TestAppContext, TestDispatcher,
+    Modifiers, ParentElement, Pixels, Point, Render, Role, Styled, TestAppContext, TestDispatcher,
     VisualTestContext, Window, div, point, px,
 };
 
@@ -114,6 +114,18 @@ pub fn keys(keys: &str, cx: &mut VisualTestContext) {
     }
 }
 
+/// Words typed into what has focus, a character at a time, each with the frame after it.
+pub fn typed(words: &str, cx: &mut VisualTestContext) {
+    for letter in words.chars() {
+        let key = match letter {
+            ' ' => "space".to_string(),
+            letter => letter.to_string(),
+        };
+        cx.simulate_keystrokes(&key);
+        frame(cx);
+    }
+}
+
 /// A point 16 px in, plus `dx` and `dy`: where the first part drawn sits.
 pub fn inside(dx: f32, dy: f32) -> Point<Pixels> {
     point(px(16. + dx), px(16. + dy))
@@ -137,4 +149,28 @@ impl Count {
 #[cfg(feature = "test-support")]
 pub fn nodes(cx: &mut VisualTestContext) -> Vec<crate::observe::Node> {
     cx.update(|window, _| crate::observe::nodes(window))
+}
+
+/// The node named `name` with the role `role`, as last drawn.
+#[cfg(feature = "test-support")]
+pub fn node(cx: &mut VisualTestContext, role: Role, name: &str) -> crate::observe::Node {
+    let nodes = nodes(cx);
+    let found = nodes
+        .iter()
+        .find(|node| node.node.role() == role && node.node.label() == Some(name));
+    found.cloned().unwrap_or_else(|| {
+        let named = nodes
+            .iter()
+            .map(|node| (node.node.role(), node.node.label()));
+        panic!(
+            "no {role:?} named {name:?} among {:?}",
+            named.collect::<Vec<_>>()
+        )
+    })
+}
+
+/// The middle of a node, where a press lands on it.
+#[cfg(feature = "test-support")]
+pub fn middle(node: &crate::observe::Node) -> Point<Pixels> {
+    node.bounds.center()
 }
