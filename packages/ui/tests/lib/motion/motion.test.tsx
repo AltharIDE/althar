@@ -224,6 +224,24 @@ describe('useStickToBottom', () => {
     expect(el.scrollTop).toBe(560)
   })
 
+  it('lets the reader go to the very top of what fitted the room until just now', () => {
+    const o = observers()
+    render(<Scroller />)
+    const el = screen.getByTestId('scroller')
+    metrics(el, 400, 400)
+    fireEvent.scroll(el)
+    metrics(el, 1200, 400)
+    el.scrollTop = 500
+    fireEvent.scroll(el)
+    metrics(el, 1200, 1200)
+    fireEvent.scroll(el)
+    metrics(el, 1200, 400)
+    el.scrollTop = 0
+    fireEvent.scroll(el)
+    o.resize()
+    expect(el.scrollTop).toBe(0)
+  })
+
   it('does nothing without a ResizeObserver', () => {
     vi.stubGlobal('ResizeObserver', undefined)
     render(<Scroller />)

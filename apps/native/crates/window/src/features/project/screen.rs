@@ -20,7 +20,6 @@ use gpui_kit::{
     AnyElement, AnyView, App, AppContext, Context, Entity, IntoElement, Keystroke, ParentElement,
     Render, Styled, Subscription, Task, Window, div,
 };
-use jiff::Timestamp;
 
 use super::header_reads::{HeaderReads, made_of};
 use super::model::ProjectModel;
@@ -803,7 +802,7 @@ impl Render for ProjectScreen {
             let actions = board.model().actions();
             lanes_of(&snapshot, &actions.merging(), &HashSet::new())
         });
-        let now = Timestamp::now()
+        let now = althar_words::clock::now()
             .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
             .to_string();
         let needs = lanes

@@ -247,6 +247,9 @@ impl Edged {
 
 impl Render for Edged {
     fn render(&mut self, window: &mut Window, _: &mut Context<Edged>) -> impl IntoElement {
+        // As Chromium has it on Linux, by the display's scale and not the page's zoom.
+        let scale = window.scale_factor() / window.page_zoom();
+        gpui_kit::keep_descenders(cfg!(target_os = "linux") && scale > 1.001);
         with_edges(
             div().size_full().child(self.frame.clone()),
             self.framed,

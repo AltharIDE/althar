@@ -592,7 +592,7 @@ impl Render for FootView {
         self.foot.read(cx).owner.replace(self.owner());
         let store = self.foot.read(cx).store.clone();
         let state = store.get();
-        let now = Timestamp::now().as_millisecond();
+        let now = althar_words::clock::now().as_millisecond();
         let waits = state
             .launches
             .iter()
