@@ -31,7 +31,7 @@ index c8e2748..f63d319 100644
          assert_eq!(since(cx), Some(true));
          cx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::none());
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 12a3185..302199e 100644
+index 12a3185..fa4bc88 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -1840,8 +1840,10 @@ pub struct Window {
@@ -115,9 +115,9 @@ index 12a3185..302199e 100644
      }
  
 +    /// Two things a press gives the focus, one that keeps it where it is, and room for nothing.
-+    struct Pressed([FocusHandle; 2]);
++    struct Takers([FocusHandle; 2]);
 +
-+    impl Render for Pressed {
++    impl Render for Takers {
 +        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
 +            let row = || div().w_full().h(px(20.));
 +            div()
@@ -135,13 +135,13 @@ index 12a3185..302199e 100644
 +    fn a_press_puts_away_what_shows_the_focus_only_as_it_moves_it(cx: &mut TestAppContext) {
 +        let handles = cx.update(|cx| [cx.focus_handle(), cx.focus_handle()]);
 +        let given = handles.clone();
-+        let (_, cx) = cx.add_window_view(|_, _| Pressed(given));
++        let (_, cx) = cx.add_window_view(|_, _| Takers(given));
 +        let [a, b] = handles;
-+        let press = |y: f32, cx: &mut VisualTestContext| {
-+            cx.simulate_click(point(px(5.), px(y)), Modifiers::none());
++        let press = |y: f32, cx: &mut crate::VisualTestContext| {
++            cx.simulate_click(point(px(5.), px(y)), crate::Modifiers::none());
 +            cx.update(|window, _| window.focus_is_visible())
 +        };
-+        let by_app = |to: &FocusHandle, cx: &mut VisualTestContext| {
++        let by_app = |to: &FocusHandle, cx: &mut crate::VisualTestContext| {
 +            cx.update(|window, cx| {
 +                window.focus(to, cx);
 +                window.focus_is_visible()
