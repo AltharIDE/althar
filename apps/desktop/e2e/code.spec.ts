@@ -91,6 +91,8 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await expect(panel).toBeVisible()
     await panel.getByRole('button', { name: 'The next reference' }).click()
     await expect(missing).toBeVisible()
+    // The name of the one shown stays in view in the conversation, however long the message it is in.
+    await expect(page.getByRole('button', { name: 'Open docs/plan.md' }).last()).toBeInViewport()
     await page.keyboard.press('Alt+ArrowUp')
     await expect(panel).toBeVisible()
     await page.keyboard.press('Alt+ArrowDown')

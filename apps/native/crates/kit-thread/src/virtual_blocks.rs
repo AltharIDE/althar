@@ -35,6 +35,7 @@ use althar_kit::{
     observe::Observe as _,
     text::selection::whole,
 };
+use althar_kit_reads::shell::NameAt;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FollowMode, Global,
     GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
@@ -84,9 +85,15 @@ struct Inner {
     /// Where the thread was as last laid out, for its navigator.
     place: RefCell<Option<Place>>,
     /// The block to stand in the middle of the view, once it is laid out and so has a height ([`Blocks::bring_to_middle`]).
-    middle: RefCell<Option<SharedString>>,
+    middle: RefCell<Option<Middle>>,
     /// What each block was drawn from as it was last measured, by its key ([`Blocks::measure_changed`]).
     measured: RefCell<HashMap<SharedString, Of>>,
+}
+
+/// A block brought to the middle of the view: by its own, or by a name in it, once that says where it is.
+struct Middle {
+    key: SharedString,
+    name: Option<NameAt>,
 }
 
 /// Where a thread is, as its navigator says it: the message being read, and whether there is any other place to go.
@@ -252,6 +259,15 @@ impl Blocks {
     /// Brings a block into the middle of the view, as `scrollIntoView({ block: 'center' })` does, wherever it is: near
     /// it at once, and in the middle by its own height once it is laid out.
     pub fn bring_to_middle(&self, key: &str) {
+        self.bring_middle(key, None);
+    }
+
+    /// Brings a name said in a block into the middle of the view: `name` holds where it is, once the block is drawn.
+    pub fn bring_name_to_middle(&self, key: &str, name: NameAt) {
+        self.bring_middle(key, Some(name));
+    }
+
+    fn bring_middle(&self, key: &str, name: Option<NameAt>) {
         let Some(at) = self.index_of(key) else {
             return;
         };
@@ -260,12 +276,15 @@ impl Blocks {
             item_ix: at,
             offset_in_item: self.0.list.viewport_bounds().size.height / -3.,
         });
-        *self.0.middle.borrow_mut() = Some(key.to_owned().into());
+        *self.0.middle.borrow_mut() = Some(Middle {
+            key: key.to_owned().into(),
+            name,
+        });
     }
 
     /// Puts what was brought to the middle there, now that it is laid out.
     fn settle_middle(&self, window: &mut Window) {
-        let Some(key) = self.0.middle.take() else {
+        let Some(Middle { key, name }) = self.0.middle.take() else {
             return;
         };
         let list = &self.0.list;
@@ -274,6 +293,15 @@ impl Blocks {
         else {
             return;
         };
+        if let Some(name) = name.and_then(|name| name.get()) {
+            let half = list.viewport_bounds().size.height / 2.;
+            list.scroll_to(ListOffset {
+                item_ix: at,
+                offset_in_item: name.center().y - block.top() - half,
+            });
+            window.on_next_frame(|window, _| window.refresh());
+            return;
+        }
         // The space over a message of the person's isn't the message.
         let lead = match self.0.blocks.borrow()[at].stop {
             Some(_) => px(self.lead(&key)).min(block.size.height),
@@ -742,11 +770,11 @@ mod tests {
         text::Selection,
     };
     use gpui_kit::{
-        App, AppContext as _, IntoElement as _, Modifiers, ParentElement as _, Role, Styled as _,
-        Window, div, point, px,
+        App, AppContext as _, Bounds, IntoElement as _, ListOffset, Modifiers, ParentElement as _,
+        Role, Styled as _, Window, div, point, px, size,
     };
 
-    use super::{Block, Blocks, DrawnOf, Ending, VirtualBlocks};
+    use super::{Block, Blocks, DrawnOf, Ending, NameAt, VirtualBlocks};
     use crate::{
         flow_test::{app, frame, keys, nodes, open, opus},
         part::{Held, IntoEl as _},
@@ -1336,6 +1364,41 @@ mod tests {
         column.thread.scroll_by(120.);
         frame(cx);
         assert!((middle(cx) - 280.).abs() < 0.5, "{}", middle(cx));
+    }
+
+    /// A name low in a block taller than the view comes to the middle itself, not the block's own middle.
+    #[test]
+    fn it_brings_a_name_in_a_tall_block_to_the_middle_of_the_view() {
+        let mut app = app();
+        let column = Column::new(0, 300);
+        column.grow("b40", 4000.);
+        let cx = column.show(&mut app);
+        column.thread.bring_to_middle("b40");
+        let settle = |cx: &mut gpui_kit::VisualTestContext| {
+            for _ in 0..3 {
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                frame(cx);
+            }
+        };
+        settle(cx);
+        // Where the name is as it is drawn, 3,900 px down the block.
+        let at = NameAt::default();
+        at.set(Some(Bounds {
+            origin: point(px(0.), px(column.top("b40", cx) + 3900.)),
+            size: size(px(40.), px(20.)),
+        }));
+        let block = (column.thread.0.list).bounds_for_item(40).expect("drawn");
+        let down = f32::from(at.get().unwrap().center().y - block.top());
+        column.thread.bring_name_to_middle("b40", at);
+        column.thread.0.list.scroll_to(ListOffset {
+            item_ix: 40,
+            offset_in_item: px(0.) - (block.top() - column.thread.0.list.viewport_bounds().top()),
+        });
+        settle(cx);
+        let list = &column.thread.0.list;
+        let block = list.bounds_for_item(40).expect("drawn");
+        let middle = list.viewport_bounds().center().y;
+        assert!((f32::from(block.top() - middle) + down).abs() < 0.5);
     }
 
     /// A message far from the view, never laid out, is gone to as one near it is; those over the view are known to be.

@@ -1620,10 +1620,20 @@ impl TaskScreen {
 
     /// Opens the code the thread names next, or last, beside it, and brings where it is named into view.
     pub fn step(&mut self, forward: bool, cx: &mut Context<TaskScreen>) {
-        if let Some(item) = self.opened.code().step(&self.said(), forward) {
+        if let Some((item, name)) = self.opened.code().step(&self.said(), forward) {
             self.reveal(&item);
+            if let Some(block) = self.block_with(&item) {
+                self.blocks.bring_name_to_middle(&block, name);
+            }
             cx.notify();
         }
+    }
+
+    /// The block that holds an item, by its id.
+    fn block_with(&self, item: &str) -> Option<String> {
+        let holds = |block: &&RoundBlock| items_in(block).iter().any(|held| *held == item);
+        let block = self.rounds.as_ref()?.blocks.iter().find(holds)?;
+        Some(crate::shared::thread::lines::fold_lines::Foldable::id(block).to_owned())
     }
 
     /// Brings the block holding an item into view, where it is read; a review's line opens, to what it holds.
