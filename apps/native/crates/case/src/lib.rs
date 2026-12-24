@@ -108,12 +108,15 @@ pub fn nodes_with(
     let all = tree["nodes"].as_object().context("the tree has nodes")?;
     let top = tree["root"].as_str().context("the tree has a root")?;
     let focus = tree["gpui_focus"].as_str();
+    // A role that is a live region by itself (`role="status"`) says so here by both, and there by no `aria-live`, which is
+    // what Radix looks for.
+    let implied = |role| matches!(role, accesskit::Role::Status | accesskit::Role::Alert);
     // What is under a modal dialog is hidden from the tree, as the web's `aria-hidden` hides it: but a live region there
     // and what holds it, which Radix leaves (its `hideOthers`).
     let modal = observe::modal_layer(recorded);
     let live: Vec<&observe::Node> = match modal {
         Some(_) => (recorded.iter())
-            .filter(|node| node.node.live().is_some())
+            .filter(|node| node.node.live().is_some() && !implied(node.node.role()))
             .collect(),
         None => Vec::new(),
     };
