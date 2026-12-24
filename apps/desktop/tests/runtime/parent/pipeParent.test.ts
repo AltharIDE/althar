@@ -316,7 +316,12 @@ describe('what says the native app started the runtime', () => {
       NO_PROXY: 'localhost,127.0.0.1,::1',
     }
     pipeHere(env, fd)
-    expect(env).toEqual({ NODE_EXTRA_CA_CERTS: '/etc/company.pem', HTTP_PROXY: 'http://theirs:8080', NO_PROXY: 'localhost,127.0.0.1,::1' })
+    expect(env).toEqual({
+      NODE_EXTRA_CA_CERTS: '/etc/company.pem',
+      NODE_AUTH_TOKEN: 'npm_1',
+      HTTP_PROXY: 'http://theirs:8080',
+      NO_PROXY: 'localhost,127.0.0.1,::1',
+    })
     const unreadable: NodeJS.ProcessEnv = { ALTHAR_PARENT: 'pipe', ALTHAR_GIVE_BACK: '{not json', HTTPS_PROXY: 'http://system:3128' }
     pipeHere(unreadable, fd)
     expect(unreadable).toEqual({ HTTPS_PROXY: 'http://system:3128' })
