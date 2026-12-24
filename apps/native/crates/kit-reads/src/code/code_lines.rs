@@ -252,10 +252,11 @@ impl RenderOnce for CodeLines {
                 host.child(
                     gpui_kit::canvas(
                         move |bounds, window, cx| {
-                            let now = Some(f32::from(bounds.size.width));
-                            if *width.read(cx) != now {
-                                width.update(cx, |width, _| *width = now);
-                                window.refresh();
+                            let now = f32::from(bounds.size.width);
+                            let was = *width.read(cx);
+                            if was != Some(now) {
+                                width.update(cx, |width, _| *width = Some(now));
+                                althar_kit::css::measured_anew(was, now, window);
                             }
                         },
                         |_, _, _, _| {},
