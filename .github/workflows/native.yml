@@ -330,6 +330,9 @@ jobs:
       # and then what Finder's own Copy leaves.
       - if: ${{ !cancelled() }}
         run: python3 vendor/tests/run.py gpui_platform_macos pasteboard
+      # Its lines of text: a mark for the direction takes no room.
+      - if: ${{ !cancelled() }}
+        run: python3 vendor/tests/run.py gpui_platform_apple layout_line
       - if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: vendor/tests/finder.sh
