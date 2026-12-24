@@ -7,7 +7,7 @@
 //!   (the StatusNotifierItem and its dbusmenu, on zbus, with no GTK). The plan named `tray-icon`, but on Linux it needs
 //!   GTK and libappindicator and a GTK loop of their own, which GPUI doesn't run. Whether a tray shows what it holds is
 //!   asked first ([`althar_shell::edge::find_tray`]), so a desktop with none (stock GNOME) gets no mark.
-//! - **macOS and Windows** (unverified, no runner): `tray-icon`, built without its Linux default, made on the window's
+//! - **macOS and Windows** (realEdge.spec.ts): `tray-icon`, built without its Linux default, made on the window's
 //!   thread, whose run loop (AppKit's, Win32's) GPUI pumps. A Mac's mark is a template the menu bar tints; it has no
 //!   menu, as Electron's has none there.
 //!
@@ -19,6 +19,9 @@ use althar_shell::edge::{Rect, TrayItem, mark_file};
 /// What the person did with the mark.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Heard {
+    /// The mark is pressed, its click still to come: a Mac and Windows say it.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    Pressed,
     /// A click on the mark: the sheet opens or closes, beside where the mark is in the screens' own pixels, where the
     /// system says it ([`in_points`]); a StatusNotifierItem never does.
     Clicked(Option<Rect>),
@@ -345,20 +348,30 @@ mod platform {
     pub fn put(shown: Shown, heard: async_channel::Sender<Heard>) -> Option<Box<dyn Mark>> {
         let clicks = heard.clone();
         TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                rect,
-                ..
-            } = event
-            {
-                let _ = clicks.try_send(Heard::Clicked(Some(Rect {
+            let heard = match event {
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    rect,
+                    ..
+                } => Heard::Clicked(Some(Rect {
                     x: rect.position.x,
                     y: rect.position.y,
                     width: f64::from(rect.size.width),
                     height: f64::from(rect.size.height),
-                })));
-            }
+                })),
+                // The second press of two in a row is said as a double click alone.
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    ..
+                }
+                | TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                } => Heard::Pressed,
+                _ => return,
+            };
+            let _ = clicks.try_send(heard);
         }));
         MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
             let _ = heard.try_send(match event.id.0.as_str() {
