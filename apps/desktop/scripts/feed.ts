@@ -29,6 +29,8 @@ export interface Needs {
   readonly minimumSystemVersion?: string
   /** Linux' C library. */
   readonly minimumGlibc?: string
+  /** That it can be tried before it is put in place, as only a native version can (apps/desktop/src/main/updates/trial.ts). */
+  readonly trial?: string
 }
 
 /** The feed with what its version needs said after everything else in it; quoted, as 2.40 is no number. */

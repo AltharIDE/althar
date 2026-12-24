@@ -22,8 +22,7 @@ pub fn mask_here(test_hooks: bool) -> MaskOptions {
     let home = test_hooks
         .then(|| env("ALTHAR_CODE_HOME"))
         .flatten()
-        .or_else(|| env("HOME"))
-        .or_else(|| env("USERPROFILE"))
+        .or_else(|| Some(std::env::home_dir()?.to_string_lossy().into_owned()))
         .unwrap_or_default();
     MaskOptions {
         home,

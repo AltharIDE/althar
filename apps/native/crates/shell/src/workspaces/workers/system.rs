@@ -147,9 +147,7 @@ impl WorkerSystem for SetupBacked {
         self.0.remove_scratch(path);
     }
     fn user_home(&self) -> PathBuf {
-        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-            .map(PathBuf::from)
-            .unwrap_or_default()
+        std::env::home_dir().unwrap_or_default()
     }
 }
 

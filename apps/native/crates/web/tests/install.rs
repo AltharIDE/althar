@@ -263,3 +263,23 @@ fn part_of(installer: &Installer) -> std::path::PathBuf {
     let name = installer.dir().file_name().unwrap().to_owned();
     (installer.dir()).with_file_name(format!("{}.tar.bz2.part", name.to_string_lossy()))
 }
+
+#[test]
+fn an_earlier_versions_engine_goes_once_this_ones_is_there() {
+    let body = archive();
+    let (cdn, _, _) = serve(body.clone(), 0);
+    let data = tempfile::tempdir().unwrap();
+    let installer = installer(data.path(), cdn, &body, None);
+    let web = data.path().join("web");
+    let (old, cache) = (web.join("cef-1.2.3-linux64"), web.join("cache"));
+    std::fs::create_dir_all(old.join("locales")).unwrap();
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(web.join("cef-1.2.3-linux64.tar.bz2.part"), "half").unwrap();
+    // Not before this one's is there: it may be what a download that failed leaves to be tried again.
+    installer.sweep();
+    assert!(old.is_dir());
+    let dir = installer.install(&mut |_| ()).unwrap();
+    installer.sweep();
+    assert!(dir.is_dir() && cache.is_dir());
+    assert!(!old.exists() && !web.join("cef-1.2.3-linux64.tar.bz2.part").exists());
+}

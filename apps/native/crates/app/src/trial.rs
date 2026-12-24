@@ -1,0 +1,75 @@
+//! Althar tried before it takes another's place: the app that would be replaced by this one runs it once with
+//! [`ASKED`], and keeps itself where this one can't open here (the Electron app's `main/updates/trial.ts`; on Windows
+//! the installer, `scripts/package/installer.nsh`). It opens a window on this computer's graphics, as the app does,
+//! which nobody sees, and ends. It reads and writes nothing of the person's, starts no runtime, and is no second Althar
+//! to one that is open.
+//!
+//! How it ends says how it went: 0 where the window opened; [`SLOW`] where it was still at it after two minutes, which
+//! says nothing of whether it can; anything else, a crash too, where it can't.
+
+use std::process::exit;
+use std::time::Duration;
+
+use gpui_kit::{
+    ActivationPolicy, App, AppContext as _, AsyncApp, Bounds, Context, IntoElement, Render, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, px, size,
+};
+
+/// What a trial is asked by. The Electron app and the installer say the same.
+pub const ASKED: &str = "--althar-trial";
+
+/// `EX_TEMPFAIL`: not now, which isn't never.
+const SLOW: i32 = 75;
+const LONGEST: Duration = Duration::from_secs(120);
+
+struct Nothing;
+
+impl Render for Nothing {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Nothing>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// Whether this launch is a trial.
+pub fn asked() -> bool {
+    std::env::args().nth(1).is_some_and(|first| first == ASKED)
+}
+
+/// Tries, and ends the process.
+pub fn run() -> ! {
+    std::thread::spawn(|| {
+        std::thread::sleep(LONGEST);
+        exit(SLOW);
+    });
+    gpui_kit::application().run(|cx: &mut App| {
+        // No place on a Mac's Dock.
+        cx.set_activation_policy(ActivationPolicy::Accessory);
+        // With no display to connect to, GPUI opens windows nobody could see.
+        if cx.compositor_name() == "headless" {
+            eprintln!("Althar finds no display here");
+            exit(1);
+        }
+        let bounds = Bounds::new(point(px(-32000.), px(-32000.)), size(px(1.), px(1.)));
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: None,
+            focus: false,
+            show: false,
+            kind: WindowKind::PopUp,
+            window_background: WindowBackgroundAppearance::Transparent,
+            ..Default::default()
+        };
+        let opening = cx.open_window(options, |_, cx| cx.new(|_| Nothing));
+        cx.spawn(async move |_: &mut AsyncApp| match opening.await {
+            // Before anything is drawn in it: its surface and what draws on it are made as it opens.
+            Ok(_) => exit(0),
+            Err(error) => {
+                eprintln!("Althar can't open a window here: {error:#}");
+                exit(1);
+            }
+        })
+        .detach();
+    });
+    // The app's own run ended with no answer: there is nothing here to open a window on.
+    exit(1);
+}
