@@ -115,6 +115,38 @@
     "by": "native-window-rooms"
   },
   {
+    "case": "screens-home--all-states/*@*",
+    "component": "Home",
+    "rules": ["boxes"],
+    "saying": ["region \"Why is my Mac slow\" *: left 46.28 → 42.89, *", "article \"*\" *: left 46.28 → 42.89, *"],
+    "reason": "The story's cells are drawn at `zoom: 0.66`, which leaves a scrollbar's room as wide as it was: the thread's column is 5 px less at each side in the web's. Nothing in the app is zoomed so",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "screens-home--all-states/*@1",
+    "component": "Home",
+    "rules": ["pixels"],
+    "saying": ["a spot at 620, 325, *", "a spot at 490, 135, *"],
+    "reason": "The story's cells are drawn at `zoom: 0.66`: a dot of 5 px is 3 of the screen's across in Chromium and 4 natively, and a project's mark stands a part of a pixel off. Nothing in the app is zoomed so",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "screens-home--busy/dark@1",
+    "component": "Home",
+    "rules": ["pixels"],
+    "saying": ["0.5?% of the pixels judged differ *"],
+    "reason": "ours: the play presses Decide, which is scrolled to first: Chromium goes on to the next whole pixel and the gallery's play stops at the one before, so the column stands a pixel lower natively",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-thread--hands-back/dark@1",
+    "component": "Thread",
+    "rules": ["pixels"],
+    "saying": ["a spot at 130, 680, *", "a spot at 485, 680, *", "a spot at 115, 680, *", "a spot at 470, 680, *"],
+    "reason": "ours: a picture whose box starts at 682.59 is drawn from there natively and from half a pixel over it by Chromium, so its smallest letters are smoothed otherwise; in light it is under what may differ",
+    "by": "native-window-rooms"
+  },
+  {
     "case": "thread-threadnavigator--with-screenshots-in-narrow-pane/*@1",
     "component": "TaskFace",
     "rules": ["pixels"],
