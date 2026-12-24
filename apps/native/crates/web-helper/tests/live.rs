@@ -3646,6 +3646,7 @@ fn a_page_beside_the_conversation_goes_only_where_the_guards_let_it() {
         "the first load",
         |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
     );
+    counted(&web, page, "guards");
     let devtools = web.devtools(page).unwrap();
     let run = |script: &str| {
         // A script that sends the page elsewhere may lose its context before it answers: what it did is what counts.
@@ -4398,6 +4399,27 @@ fn an_owner_s_page_keeps_its_cookies_in_its_own_profile_across_helpers() {
     next.stop();
 }
 
+/// Says what Chromium counted against its own files, which it says nowhere else: a profile it couldn't read, a cookie.
+fn counted(web: &Web, page: althar_web::protocol::PageId, when: &str) {
+    let devtools = web.devtools(page).unwrap();
+    for name in [
+        "Profile.ProfileError",
+        "Cookie.LoadProblem",
+        "Cookie.CommitProblem",
+        "FileReplaceResult",
+    ] {
+        let asked = json!({ "query": name });
+        let answer = devtools.call("Browser.getHistograms", asked, WAIT).unwrap();
+        for one in answer["histograms"].as_array().into_iter().flatten() {
+            let buckets = one["buckets"].as_array().into_iter().flatten();
+            let counts: Vec<String> = buckets
+                .map(|bucket| format!("{} x{}", bucket["low"], bucket["count"]))
+                .collect();
+            eprintln!("{when}: {} {}", one["name"], counts.join(", "));
+        }
+    }
+}
+
 /// Ends a helper as a crash or the task manager does, nothing of it run on the way out.
 fn killed(id: u32) {
     let mut ends = if cfg!(windows) {
@@ -4460,30 +4482,7 @@ fn a_sign_in_outlives_a_helper_killed_as_it_writes() {
             let asked = json!({ "expression": script, "returnByValue": true });
             devtools.call("Runtime.evaluate", asked, WAIT).unwrap()["result"]["value"].clone()
         };
-        // What Chromium counted against its own files, which it says nowhere else: a profile it couldn't read, a cookie.
-        let counted = |when: &str| {
-            for name in [
-                "Profile.ProfileError",
-                "Cookie.LoadProblem",
-                "Cookie.CommitProblem",
-                "FileReplaceResult",
-            ] {
-                let asked = json!({ "query": name });
-                let answer = devtools.call("Browser.getHistograms", asked, WAIT).unwrap();
-                for one in answer["histograms"].as_array().into_iter().flatten() {
-                    let buckets = one["buckets"].as_array().into_iter().flatten();
-                    let counts: Vec<String> = buckets
-                        .map(|bucket| format!("{} x{}", bucket["low"], bucket["count"]))
-                        .collect();
-                    eprintln!(
-                        "round {round}, {when}: {} {}",
-                        one["name"],
-                        counts.join(", ")
-                    );
-                }
-            }
-        };
-        counted("signed in");
+        counted(&web, page, &format!("round {round}, signed in"));
         if round == 0 {
             run("document.cookie = 'signed=in; max-age=86400'");
             web.close(page);
@@ -4502,7 +4501,7 @@ fn a_sign_in_outlives_a_helper_killed_as_it_writes() {
         }
         // Another owner's page for the first time, whose profile is made as this one is written.
         let _other = open(&format!("task-other-{round}"));
-        counted("another");
+        counted(&web, page, &format!("round {round}, another"));
         run(&format!(
             "for (let i = 0; i < 40; i++) document.cookie = `more${{i}}={round}-${{'x'.repeat(200)}}; max-age=3600`; \
              localStorage.setItem('round', '{round}')"
