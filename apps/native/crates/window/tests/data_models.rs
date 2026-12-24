@@ -72,6 +72,31 @@ fn reads_them_once_for_the_window_and_again_shortly_while_an_agent_is_still_bein
     drop((one, two));
 }
 
+/// While an agent is asked for long, every picker that comes reads them, and none starts asking for itself: they are read
+/// again once in a moment, and only a model come or gone is told.
+#[test]
+fn asks_again_once_in_a_moment_however_many_pickers_came_and_tells_only_what_changed() {
+    let opened = opened();
+    let still = models();
+    assert!(still.iter().any(|agent| agent.probing));
+    let still = json_of(&still);
+    opened.calls.answer("GetModels", move |_| Ok(still.clone()));
+    let shared = Models::new(&opened.workspace);
+    let told = Rc::new(Cell::new(0));
+    let mut pickers = Vec::new();
+    for _ in 0..5 {
+        let telling = told.clone();
+        pickers.push(shared.watch(move || telling.set(telling.get() + 1)));
+        opened.runtime.run();
+    }
+    assert_eq!(told.replace(0), 1, "the first, as they are first read");
+    let before = opened.calls.made_of("GetModels").len();
+    opened.runtime.adjust(20_000);
+    assert_eq!(opened.calls.made_of("GetModels").len() - before, 10);
+    assert_eq!(told.get(), 0);
+    drop(pickers);
+}
+
 /// The models as the runtime has Codex's: the person's defaults, and the models they switched off.
 fn codex_with(defaults: Value, blocked: Value) -> Value {
     let mut settled = models();

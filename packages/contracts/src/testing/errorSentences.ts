@@ -649,6 +649,10 @@ const HOME: ReadonlyArray<PinnedSentence> = [
   },
   { code: { _tag: 'DatabaseInUse' }, said: 'Another copy of Althar is using this profile.' },
   {
+    code: { _tag: 'DiskFull' },
+    said: 'The disk Althar keeps its data on is full, so it couldn’t save that. Free some space, then try again.',
+  },
+  {
     code: { _tag: 'OpenElsewhere', agent: 'codex' },
     said: 'Codex still has this conversation open in another window. Close it there and send again.',
   },

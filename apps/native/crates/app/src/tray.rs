@@ -7,7 +7,7 @@
 //!   (the StatusNotifierItem and its dbusmenu, on zbus, with no GTK). The plan named `tray-icon`, but on Linux it needs
 //!   GTK and libappindicator and a GTK loop of their own, which GPUI doesn't run. Whether a tray shows what it holds is
 //!   asked first ([`althar_shell::edge::find_tray`]), so a desktop with none (stock GNOME) gets no mark.
-//! - **macOS and Windows** (unverified, no runner): `tray-icon`, built without its Linux default, made on the window's
+//! - **macOS and Windows** (realEdge.spec.ts): `tray-icon`, built without its Linux default, made on the window's
 //!   thread, whose run loop (AppKit's, Win32's) GPUI pumps. A Mac's mark is a template the menu bar tints; it has no
 //!   menu, as Electron's has none there.
 //!
