@@ -6157,6 +6157,30 @@ mod tests {
         assert_eq!(f32::from(third.origin.y - second.origin.y), 14.);
     }
 
+    /// A grid taller than its rows ask for, by its own `min-height` or stretched in one, shares what is over among them.
+    #[test]
+    fn a_grid_stretched_in_another_stretches_its_rows() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let grid = || El::new().style("display", "grid");
+            let rows = grid()
+                .style("gap", "8px")
+                .child(grid().style("align-items", "center").child(seen(
+                    "first",
+                    Role::Heading,
+                    "30px",
+                )))
+                .child(seen("second", Role::Image, "196px"));
+            div()
+                .w(px(300.))
+                .child(grid().style("min-height", "236px").element(rows))
+                .into_any_element()
+        });
+        let first = bounds_of(cx, Role::Heading);
+        let second = bounds_of(cx, Role::Image);
+        assert_eq!(f32::from(second.origin.y - first.origin.y), 38.5);
+    }
+
     /// A row that aligns its items by their baselines (`align-items: baseline`, `align-self: baseline`) stands each
     /// item's first line on one line: words alone, a block of them, a flex container of them, a chip in a box.
     #[cfg(feature = "test-support")]

@@ -827,7 +827,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 194. **A line keeps the foot of its letters on a dense display on Linux** (`gpui`). Over a scale of 1, Chromium gives a font
     whose descent is rounded down a pixel of its ascent (`SimpleFontData`), as it places glyphs between pixels there. A line
     at many sizes stood a pixel lower than its, and a row of two sizes on one baseline was a pixel taller. The app says where
-    it is so (`gpui::keep_descenders`), which the gallery's captures, set as headless Chromium sets them, don't.
+    it is so (`gpui::keep_descenders`), which the gallery's captures, set as headless Chromium sets them, don't. What
+    is kept of a painted line for a test says its baseline by the display's pixels, as it is drawn.
 
 ### What the patches don't do yet
 

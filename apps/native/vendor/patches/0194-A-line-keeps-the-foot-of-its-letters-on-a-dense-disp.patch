@@ -7,10 +7,56 @@ Subject: [PATCH] A line keeps the foot of its letters on a dense display on
 Where the display's scale is over 1, Chromium on Linux places glyphs between pixels, and there a font whose descent is
 rounded down is given a pixel of its ascent, so that the foot of a letter isn't cut (SimpleFontData). A line at many sizes
 stood a pixel lower than Chromium's, and a row of two sizes on one baseline was a pixel taller. The app says where it is so.
----
- gpui/src/text_system.rs | 43 +++++++++++++++++++++++++++++++++++++++--
- 1 file changed, 41 insertions(+), 2 deletions(-)
 
+What is kept of a painted line for a test says its baseline by the pixels it was drawn on, too, not by CSS pixels.
+---
+ gpui/src/elements/text.rs    | 31 ++++++++++++++++++++++++++
+ gpui/src/text_system.rs      | 43 ++++++++++++++++++++++++++++++++++--
+ gpui/src/text_system/line.rs | 12 +++++++---
+ 3 files changed, 81 insertions(+), 5 deletions(-)
+
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index e1a910a..eaee2ff 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -1719,6 +1719,37 @@ mod tests {
+         assert_eq!(whole("then"), Some("then much more of it"));
+     }
+ 
++    /// A line's baseline is kept where the line is drawn: a whole number of the display's pixels down, not of CSS's.
++    #[crate::test]
++    fn painted_lines_are_kept_by_the_pixels_they_are_drawn_on(cx: &mut crate::TestAppContext) {
++        use crate::{ParentElement as _, Styled as _, div, point, px, size};
++        let cx = cx.add_empty_window();
++        cx.update(|window, _| window.keep_painted_text(true));
++        let sizes = [11., 12., 12.5, 13., 14.];
++        cx.draw(
++            point(px(0.), px(0.)),
++            size(px(300.), px(300.)).map(crate::AvailableSpace::Definite),
++            |_, _| {
++                div().children(
++                    sizes.map(|size| div().text_size(px(size)).line_height(px(18.5)).child("Hg")),
++                )
++            },
++        );
++        cx.update(|window, _| {
++            let scale = window.scale_factor();
++            let lines = window.take_painted_text();
++            assert_eq!(lines.len(), sizes.len());
++            for line in lines {
++                let drawn = crate::baseline_in_line(
++                    px(18.5) * scale,
++                    line.ascent * scale,
++                    line.descent * scale,
++                );
++                assert_eq!(line.baseline * scale, drawn);
++            }
++        });
++    }
++
+     #[crate::test]
+     fn painted_lines_are_kept_where_layout_puts_them(cx: &mut crate::TestAppContext) {
+         use crate::{OverflowWrap, ParentElement as _, Styled as _, div, point, px, size};
 diff --git a/gpui/src/text_system.rs b/gpui/src/text_system.rs
 index 611f8e2..e8dd157 100644
 --- a/gpui/src/text_system.rs
@@ -75,3 +121,40 @@ index 611f8e2..e8dd157 100644
      #[test]
      fn caches_resolved_font_fallbacks() {
          let mut text_system = TextSystem::new(Arc::new(NoopTextSystem::new()));
+diff --git a/gpui/src/text_system/line.rs b/gpui/src/text_system/line.rs
+index aaa0617..9fd022b 100644
+--- a/gpui/src/text_system/line.rs
++++ b/gpui/src/text_system/line.rs
+@@ -66,7 +66,8 @@ impl ShapedLine {
+             .is_sorted();
+         ShapedLineCursor {
+             line: self,
+-            unordered_remainder: (!byte_ordered || self.layout.bidi.is_some()).then(|| self.clone()),
++            unordered_remainder: (!byte_ordered || self.layout.bidi.is_some())
++                .then(|| self.clone()),
+             byte_index: 0,
+             run_index: 0,
+             glyph_index: 0,
+@@ -1195,7 +1196,13 @@ fn keep_painted_rows(
+             .copied()
+             .unwrap_or((layout.len, layout.width))
+     };
+-    let baseline = baseline_in_line(line_height, layout.ascent, layout.descent);
++    // Where the line is drawn: by its font's height in whole device pixels.
++    let scale_factor = window.scale_factor();
++    let baseline = baseline_in_line(
++        line_height * scale_factor,
++        layout.ascent * scale_factor,
++        layout.descent * scale_factor,
++    ) / scale_factor;
+     for (row, &start) in rows.iter().enumerate() {
+         let end = rows.get(row + 1).copied().unwrap_or(glyphs.len());
+         let (mut start_byte, start_x) = at(start);
+@@ -1241,7 +1248,6 @@ fn keep_painted_rows(
+         // Its edges in its row as a browser gives a range's box: where its first glyph starts
+         // rounded down to a LayoutUnit and where its last ends rounded up, so words that are
+         // the whole row are as wide as layout has them (`ShapeResult::SnappedWidth`).
+-        let scale_factor = window.scale_factor();
+         let from = px(
+             crate::util::to_layout_unit(f32::from(first_x - row_x) * scale_factor) / scale_factor,
+         );
