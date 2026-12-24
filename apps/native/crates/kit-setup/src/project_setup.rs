@@ -768,7 +768,7 @@ impl RenderOnce for SetupRepositories {
                                 .disabled(off)
                                 .on(field_host)
                                 .observed()
-                                .element(LineInput::new(&find)),
+                                .element(LineInput::new(&find).spell_check(false)),
                         ),
                 )
                 .when(connected.len() > 1, |bar| {

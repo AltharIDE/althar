@@ -670,6 +670,8 @@ Found while porting, and a change to the product apart from the port: each is pr
   Linux has only what PipeWire is set up with. The same everywhere is WebRTC's own module (`webrtc-audio-processing`, C++, built
   with each app), given what the speakers play too, for the echo. How much worse it hears without isn't measured: try the model
   on the same words said over music first.
+- **A wrong word's corrections in a right-click menu**, which neither app has: the line alone is drawn. gpui-base's inputs
+  have the hooks (`SpellChecker::guesses` and `learn`, `CorrectSpelling`, `LearnSpelling`, `context_menu_misspelling`).
 - **Thai, Lao, Khmer and Burmese break only at spaces, natively.** They put no space between words, and Chromium finds
   where one ends in ICU's data; the native app has none, so a long run of Thai goes to the next line whole, and between
   letters where it is wider than a line. `icu_segmenter` could find them: its models for the four are 0.3 MB in the

@@ -407,6 +407,7 @@ impl RenderOnce for AccountSignIn {
                             .styling({
                                 let scale = window.scale_factor();
                                 let mut field = Field::new((id.clone(), "name"))
+                                    .spell_check(false)
                                     .aria_label(said.name_field)
                                     .default_value(now.name.to_string())
                                     .invalid(empty)

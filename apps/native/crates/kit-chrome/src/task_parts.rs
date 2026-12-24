@@ -1445,6 +1445,7 @@ fn toward_form(
     let field = {
         let state = state.clone();
         let mut field = Field::new((id.clone(), "toward-field"))
+            .spell_check(false)
             .placeholder(t.toward_field)
             .aria_label(t.toward_field)
             .default_value(typed.to_string())

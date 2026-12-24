@@ -1169,8 +1169,27 @@ pub struct UnderlineStyle {
     /// How far below the baseline its top is, where its text is set by CSS
     /// (`text-underline-offset`, with the gap Chromium leaves under the baseline): a whole
     /// number of the device's pixels, worked out by who sets it. `None` puts it where the
-    /// font's descent does.
+    /// font's descent does. A wavy one with it is [`UnderlineStyle::spelling_mark`]'s.
     pub offset: Option<Pixels>,
+}
+
+impl UnderlineStyle {
+    /// The line Chromium marks a wrong word with, the same under text of any size: a wave
+    /// of six pixels, begun at its top, close under the baseline.
+    pub fn spelling_mark(color: Hsla) -> Self {
+        Self {
+            thickness: px(1.),
+            color: Some(color),
+            wavy: true,
+            line: BorderStyle::default(),
+            offset: Some(px(0.)),
+        }
+    }
+
+    /// Whether it is a [`UnderlineStyle::spelling_mark`].
+    pub(crate) fn is_spelling_mark(&self) -> bool {
+        self.wavy && self.offset.is_some()
+    }
 }
 
 /// The properties that can be applied to a strikethrough.

@@ -132,6 +132,7 @@ impl RenderOnce for KeptField {
         };
         let field = sub(&self.id, "field");
         let mut input = Field::new(field.clone())
+            .spell_check(false)
             .aria_label(self.label.to_string())
             .default_value(self.value.to_string())
             .given_again_on(self.value.clone())
