@@ -64,14 +64,6 @@
     "by": "native-window-rooms"
   },
   {
-    "case": "thread-gallery--grouped/*@*",
-    "component": "Gallery",
-    "rules": ["motion"],
-    "saying": ["at 0 ms, img *: dy 24 → 0 *"],
-    "reason": "In the web's first frame the pictures stand 24 px lower than they settle, at an opacity of 0; from the next they stand where native has them from the first. Nothing of it shows",
-    "by": "native-window-rooms"
-  },
-  {
     "case": "thread-gallery--recording/*@*",
     "component": "Gallery",
     "rules": ["motion"],
@@ -104,14 +96,6 @@
     "rules": ["motion"],
     "saying": ["at * ms, part \"tick*\"*", "motion.json is missing on native"],
     "reason": "The web's navigator reads which message is in view as the thread is still on its way to its end, or once it is there, whichever comes first from one capture to the next, so its ticks fade from the first message's or don't; native reads it once the thread is laid out at its end",
-    "by": "native-window-rooms"
-  },
-  {
-    "case": "thread-relayed--*/*@2",
-    "component": "Relayed",
-    "rules": ["texts"],
-    "saying": ["\"*keys 1–9 and ←/→ switch too. (2)*\" at * isn't on native"],
-    "reason": "The line after the last that fits stands a pixel into its box, under a mask that is clear there: the web counts it as drawn at 1.05 px and native doesn't. Neither shows any of it",
     "by": "native-window-rooms"
   },
   {

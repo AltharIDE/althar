@@ -677,13 +677,7 @@ fn coming_in(page: &Page, element: &Element) -> bool {
         Element::Node(id) => page.node(*id).map(|node| node.layer),
         _ => targets::dom_of(page, element).map(|at| page.dom[at].layer),
     };
-    layer.is_some_and(|layer| {
-        layer > 0
-            && !page
-                .nodes
-                .iter()
-                .any(|node| node.layer == layer && node.modal)
-    })
+    layer.is_some_and(|layer| layer > 0 && page.modal.is_none_or(|modal| layer < modal))
 }
 
 /// Whether an element shows, as jest-dom's `toBeVisible` reads it: there, and neither it nor anything it stands in
