@@ -749,6 +749,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     its pixels over its whole-number scale, which 1.25 is rounded up from: they are asked of the compositor (xdg-output).
 175. **A keyboard with no keymap ends nothing on Wayland** (`gpui_platform_linux`). Its modifiers were read by a keymap
     there may be none of, as after a virtual keyboard's that has said none, and the app ended there.
+176. **A window on Wayland has its own icon** (`gpui_platform_linux`). GPUI gave a window's icon to X11 alone. A desktop that
+    takes one on Wayland (xdg-toplevel-icon, as KDE's does) is given it, as Chromium gives its own: without it, an AppImage,
+    which no desktop entry stands for, shows none.
 
 ### What the patches don't do yet
 
