@@ -55,7 +55,7 @@ jobs:
       - run: bun run check
         working-directory: apps/native
       # The conformance suite's own helpers.
-      - run: bun test conformance/web
+      - run: bun test conformance
         working-directory: apps/native
       - run: bun run tokens:check
         working-directory: apps/native

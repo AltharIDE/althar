@@ -724,6 +724,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 165. **What a paint paints is traced** (`gpui`). Between `Window::start_trace` and `end_trace`, the boxes painted with a fill, a
    border or a shadow, and each row of each line, where they were laid out, whatever mask or opacity kept them from
    showing: what the welcome's scenes are traced in pencil from, as the web's are from their elements' boxes.
+166. **A path under a turn is clipped where it shows** (`gpui`). A quarter turn at paint time (patch 16) turns no
+    path, but turned back the clip round what it does turn, and a path was cut by that: the countdown ring in a task's
+    launch card, by the card's footer stood on its end. A path is cut by the clip as the window has it.
 
 ### What the patches don't do yet
 
