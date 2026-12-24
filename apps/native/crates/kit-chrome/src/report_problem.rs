@@ -442,12 +442,10 @@ impl RenderOnce for ReportProblem {
                     if let Some(expanded) = opening.expanded {
                         link = link.expanded(expanded);
                     }
-                    // The link stands in a line of the disclosure's block, as an inline button does: the line is 2px taller than
-                    // the button, which sits on its baseline.
+                    // The link stands in a line of the disclosure's block, as an inline button does.
                     (
-                        el(&STYLES, "see")
-                            .style("margin-top", "2px")
-                            .styling(link)
+                        El::new()
+                            .inline(el(&STYLES, "see").styling(link))
                             .into_any_element(),
                         true,
                     )
