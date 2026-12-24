@@ -103,6 +103,7 @@
 //!   as from the file manager;
 //! - `drag text <x> <y> "<words>"`, `drop text <x> <y>`: words held over a point of the window, then let go, as from
 //!   another app;
+//! - `middle scrolls`: what scrolls does by the middle button from now on, as it does on Windows;
 //! - `caret`: how long each phase of a field's caret's blink is;
 //! - `copy files ["<path>", …]`: files on the clipboard, as the file manager's Copy puts them there;
 //! - `copy picture "<path>"`: a PNG on the clipboard as a picture alone, with no file behind it;
@@ -754,6 +755,10 @@ async fn run(
             let message = line.trim().trim_start_matches("panic ").to_owned();
             Ok(watch::panic(message))
         }
+        ["middle", "scrolls"] => Ok({
+            cx.update(|cx| cx.set_middle_button_scrolls(true));
+            json!({})
+        }),
         // How long each phase of a field's caret is, in milliseconds; none where it doesn't blink.
         ["caret"] => Ok({
             let blink = cx.update(|cx| gpui_kit::base::Theme::global(cx).cursor_blink);
@@ -1230,6 +1235,7 @@ fn window_facts(window: &Window, cx: &App) -> Value {
         "height": f32::from(size.height),
         "scale": window.scale_factor(),
         "fullScreen": window.is_fullscreen(),
+        "active": window.is_window_active(),
         "appearance": cx.theme().appearance.name(),
         "reducedMotion": cx.reduce_motion(),
         "visibility": format!("{:?}", window.visibility()).to_lowercase(),
@@ -1350,6 +1356,32 @@ fn bounds(bounds: Bounds<Pixels>) -> Value {
     })
 }
 
+/// On a Mac, the app comes to the front as it does for a person who opens it: what is started by another program may be
+/// left behind it, and only the window in front hears its focus move. The tree says whether it did (`active`).
+async fn comes_forward(window: AnyWindowHandle, cx: &mut AsyncApp) {
+    if !cfg!(target_os = "macos") || crate::quiet::on() {
+        return;
+    }
+    for _ in 0..20 {
+        let active = cx.update(|cx| {
+            window.update(cx, |_, window, cx| {
+                let active = window.is_window_active();
+                if !active {
+                    cx.activate(true);
+                    window.activate_window();
+                }
+                active
+            })
+        });
+        if active.unwrap_or(true) {
+            return;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(100))
+            .await;
+    }
+}
+
 /// Answered once the first screen shows as itself, connected, and a frame has drawn it.
 async fn ready(
     view: &Entity<WindowView>,
@@ -1362,6 +1394,7 @@ async fn ready(
     })
     .await
     .map_err(|_| "the first screen didn't show".to_owned())?;
+    comes_forward(window, cx).await;
     next_frame(window, cx, |_| {}).await?;
     Ok(cx.update(|cx| state(view, cx)))
 }

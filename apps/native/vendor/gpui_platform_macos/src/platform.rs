@@ -35,7 +35,7 @@ use objc2_app_kit::{
     NSAppearanceNameVibrantLight, NSApplication, NSApplicationActivationPolicy,
     NSApplicationOcclusionState, NSControlStateValueOn, NSCursor, NSDocumentController,
     NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
-    NSSavePanel, NSScroller, NSScrollerStyle, NSWorkspace, NSWorkspaceDidWakeNotification,
+    NSSavePanel, NSScroller, NSScrollerStyle, NSWindow, NSWorkspace, NSWorkspaceDidWakeNotification,
     NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
@@ -681,11 +681,30 @@ impl MacPlatform {
                     }
                 });
 
-                panel.beginWithCompletionHandler(&handler);
+                show_panel(&panel, window_asked_from().as_deref(), &handler);
             })
             .detach();
 
         done_rx
+    }
+}
+
+/// The window a panel is asked from: the app's main one, unless it has a sheet over it already.
+fn window_asked_from() -> Option<Retained<NSWindow>> {
+    let main_thread = MainThreadMarker::new()?;
+    let window = NSApplication::sharedApplication(main_thread).mainWindow()?;
+    window.attachedSheet().is_none().then_some(window)
+}
+
+/// Shows a panel as a sheet of the window it is asked from, or by itself where there is none.
+pub fn show_panel(
+    panel: &NSSavePanel,
+    window: Option<&NSWindow>,
+    answered: &block2::DynBlock<dyn Fn(NSModalResponse)>,
+) {
+    match window {
+        Some(window) => panel.beginSheetModalForWindow_completionHandler(window, answered),
+        None => panel.beginWithCompletionHandler(answered),
     }
 }
 
@@ -1093,7 +1112,8 @@ impl Platform for MacPlatform {
                 panel.setAllowsMultipleSelection(options.multiple);
 
                 panel.setCanCreateDirectories(true);
-                panel.setResolvesAliases(false);
+                // What an alias stands for is what the person means by it.
+                panel.setResolvesAliases(true);
 
                 let kinds = PanelKinds::offer(&panel, &options);
 
@@ -1134,7 +1154,7 @@ impl Platform for MacPlatform {
                     panel.setPrompt(Some(&NSString::from_str(prompt.as_str())));
                 }
 
-                panel.beginWithCompletionHandler(&handler);
+                show_panel(&panel, window_asked_from().as_deref(), &handler);
             })
             .detach();
         done_rx
