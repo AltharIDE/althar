@@ -8,7 +8,6 @@ use althar_kit::observe::ObservePart as _;
 use althar_kit::{
     ActiveTheme as _,
     css::{El, Module, el},
-    foundations::loops,
     foundations::{
         BrandMark, CodeHost, Icon, IconName, ProjectMark,
         brands::Brand,
@@ -377,17 +376,18 @@ pub fn review(id: &ElementId, instant: bool, window: &mut Window, cx: &mut App) 
         cx,
     );
     let (read, fixed, aside, sealed) = (passed >= 1, passed >= 2, passed >= 3, passed >= 4);
-    // Hidden in the scene's first frame, though it arrives finished, and shown once that is seen: the web's effect sets
-    // it once mounted, so the line rises in there too, from the first frame.
-    let mounted = window.use_keyed_state(sub(id, "mounted"), cx, |_, _| false);
-    let sealed = sealed && *mounted.read(cx);
-    if !*mounted.read(cx) {
-        loops::after_seen(window, cx, move |_, cx| {
-            mounted.update(cx, |mounted, cx| {
-                *mounted = true;
-                cx.notify();
-            })
-        });
+    // A scene that arrives finished has the line rise in all the same, from its first frame: the web's effect shows it once
+    // mounted, ahead of the first paint. A transition here would start a frame later, from the first drawn.
+    let now = motion::now(cx);
+    let arrived = *window
+        .use_keyed_state(sub(id, "arrived"), cx, |_, _| now)
+        .read(cx);
+    let rise = (instant && !motion::reduced_motion(cx))
+        .then(|| now.saturating_duration_since(arrived))
+        .filter(|elapsed| !motion::ENTER.done(*elapsed))
+        .map(|elapsed| motion::ENTER.progress(elapsed));
+    if rise.is_some() {
+        window.request_animation_frame();
     }
     let review = Review::new(
         sub(id, "review"),
@@ -417,6 +417,14 @@ pub fn review(id: &ElementId, instant: bool, window: &mut Window, cx: &mut App) 
             .on(div().id(sub(id, "sealed-line")))
             .finish(|line| line.part("sealed").into_any_element())
             .when(sealed, |line| line.attr("data-shown", "true"))
+            .when_some(rise, |line, progress| {
+                line.style("transition", "none")
+                    .style("opacity", progress.to_string())
+                    .style(
+                        "transform",
+                        format!("translateY({}px)", 8. * (1. - progress)),
+                    )
+            })
             .when(!sealed, |line| line.attr("aria-hidden", "true"))
             .element(PullChip::new(PullChipProps {
                 host: Some(CodeHost {

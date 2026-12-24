@@ -39,6 +39,8 @@ export interface NativeOptions {
   readonly log: string
   /** The Node the app runs its runtime on, given it as `ALTHAR_NODE`; else the one it finds. */
   readonly node?: string
+  /** Not left to come to rest once its first screen shows: what is asked next is asked at once (launch.ts). */
+  readonly atOnce?: boolean
 }
 
 /** The Node the native app starts its runtime on, or the runtime's bundle on its command line. */
@@ -274,7 +276,7 @@ export const nativeDriver = (
       if (on === undefined) return shown
       const { cpuMs } = await on.ask('ready')
       const ready = performance.now() - started
-      await on.ask('still')
+      if (options.atOnce !== true) await on.ask('still')
       return { ...shown, ready, ...(typeof cpuMs === 'number' ? { 'its CPU until then': cpuMs } : {}) }
     },
     root: () => launched().pid ?? 0,

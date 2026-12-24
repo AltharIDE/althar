@@ -166,7 +166,7 @@ fn placed(open: bool, cx: &mut App) -> Placed {
                 .ok()?
         })
         .collect::<Vec<_>>();
-    let primary = cx.primary_display();
+    let primary = crate::displays::primary(cx);
     let display = primary.as_ref().map_or(
         Rectangle {
             x: 0.0,
