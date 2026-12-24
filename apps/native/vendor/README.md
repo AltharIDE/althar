@@ -796,7 +796,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 186. **What a transform moves is scrolled to where it is shown** (`taffy`, `gpui`). Patch 179 counted a box where it is laid
     out. A conversation's wide picture begins at the middle of its column and is moved back by half of itself, so the
     conversation scrolled sideways and kept the room of a scrollbar at its foot, where its last line was cut. A style says
-    how far its transform moves it at rest (`Style::moved`), and what holds it scrolls by that.
+    how far its transform moves it at rest (`Style::moved`), and what holds it scrolls by that. The room it takes in the
+    flow of what scrolls it itself stays, with the space after it, as Chromium keeps it.
 189. **A window whose GPU doesn't come back is drawn by software** (`gpui_renderer_wgpu`). Once a device was lost, only another
     GPU was taken for it, looked for each frame for as long as it took: a computer whose GPU is gone (an external one
     unplugged, a driver that stays down), or that never had one, showed its last frame for good. Software is taken after ten
