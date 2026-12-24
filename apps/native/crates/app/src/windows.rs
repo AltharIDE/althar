@@ -25,7 +25,7 @@ use althar_window::features::workspaces::updating::UpdateHost;
 use althar_window::navigation::place::{At, Place};
 use althar_window::shared::code::open_in::WorkspaceEditors;
 use althar_window::shared::code::view::set_editors_elsewhere;
-use althar_window::views::{Frame, WindowView};
+use althar_window::views::{Frame, ProjectsMoved, WindowView};
 use althar_words::words;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, Panicked, Pixels, WindowBounds,
@@ -444,6 +444,11 @@ impl Shell {
         let (shell, on) = (self.clone(), id.to_owned());
         cx.observe(&view, move |view, cx| shell.report_of(&on, &view, cx))
             .detach();
+        let (shell, on) = (self.clone(), id.to_owned());
+        cx.subscribe(&view, move |view, _: &ProjectsMoved, cx| {
+            shell.report_of(&on, &view, cx);
+        })
+        .detach();
         Ok(view)
     }
 

@@ -618,7 +618,7 @@ impl Element for Layered {
         window: &mut Window,
         cx: &mut App,
     ) {
-        althar_kit::observe::in_layer(|| self.0.prepaint(window, cx));
+        althar_kit::observe::Layer::over().within(|| self.0.prepaint(window, cx));
     }
 
     fn paint(
@@ -769,6 +769,8 @@ mod tests {
     fn opens_on_the_field_with_the_tasks_changed_last() {
         let (shown, mut app) = (consumer(Some(recent())), harness::app());
         let cx = harness::open(&mut app, show(&shown));
+        // The field takes the focus as it first draws, which draws the window again: read the frame after.
+        harness::frame(cx);
         harness::node(cx, Role::Dialog, "Find a task");
         harness::node(cx, Role::ComboBox, SEARCH);
         harness::node(cx, Role::ListBox, "Recent");
