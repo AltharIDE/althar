@@ -111,10 +111,12 @@ AppImage is gone once the new one has its place (in one step, `updates/appImage.
 until the new one is in its place. So it is tried first, by what the last Electron version updates with
 (`apps/desktop/src/main/updates/trial.ts`, trial.test.ts):
 
-- **The native app run with `--althar-trial`** opens a window's surface on this computer's graphics, which nobody sees, and ends
-  (`crates/app/src/trial.rs`). It reads and writes nothing of the person's, starts no runtime and is no second Althar. It ends with 0
-  where the window opened, and with 75 where it was still at it after two minutes, which says nothing of whether it can. Anything
-  else, a crash too, means it can't. It doesn't try the runtime, nor draw a frame.
+- **The native app run with `--althar-trial`** opens a window's surface on this computer's graphics, which nobody sees, starts its
+  runtime on an empty folder of its own, waits until that answers a window's connection, and ends (`crates/app/src/trial.rs`). It
+  reads nothing of the person's but how git is set up, goes to no network and is no second Althar; the folder goes as it ends. It
+  ends with 0 where the window opened and the runtime answered, and with 75 where it was still at either after two minutes, or had no
+  folder to try in, which says nothing of whether it can. Anything else, a crash too, means it can't. It doesn't draw a frame, nor
+  open the person's own store.
 - **An AppImage** is run where it came down. **A Mac's zip** is unpacked beside it and run once its signature meets the running
   app's requirement; Squirrel is asked for it only after. **Windows' installer** unpacks and tries the app before it removes the old
   one (`scripts/package/installer.nsh`), and opens the old one again where it was asked to open the new.
