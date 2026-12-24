@@ -27,6 +27,7 @@
 //! on Unix and a loopback connection of the app's own on Windows ([`stream`]).
 
 mod control;
+mod fetching;
 pub mod frames;
 mod host;
 mod launch;
