@@ -752,7 +752,7 @@ mod tests {
     };
 
     use althar_kit::{
-        css::El,
+        css::{El, kept},
         dom::{Rhythm, virtual_thread::VirtualThread as _},
         foundations::vocabulary::ToolKind,
         primitives::ModelInfo,
@@ -771,6 +771,7 @@ mod tests {
         task_face::TaskFace,
         tool::Tool,
         turn::{Turn, prose},
+        worked_for::WorkedFor,
         you::You,
     };
 
@@ -967,6 +968,80 @@ mod tests {
             (lowest - 816.).abs() < 40.,
             "the last block ends at {lowest}"
         );
+    }
+
+    /// A turn's work shut by a press, what is under it comes up in the frame that shows it shut, wherever in the thread the
+    /// view is: a press there meanwhile would find nothing.
+    #[test]
+    fn what_is_under_a_fold_comes_up_as_it_shuts() {
+        for followed in [true, false] {
+            let mut app = app();
+            let (thread, _) = long_thread(12);
+            let shown = thread.clone();
+            // In a part of the window kept between frames, as a screen is.
+            let screens = Rc::new(Cell::new(0));
+            let drawn = screens.clone();
+            let screen = move || {
+                drawn.set(drawn.get() + 1);
+                let list = VirtualBlocks::new(&shown, |at, window, cx| {
+                    if at % 2 == 0 {
+                        return draw_block(at, window, cx);
+                    }
+                    let read = Tool::new(("read", at), ToolKind::Read, "Read", "limit.ts");
+                    let work = WorkedFor::new(("work", at), "Worked for 4s")
+                        .default_open(true)
+                        .held([Held::part(read, window, cx)]);
+                    let model = ModelInfo::default();
+                    let turn = Turn::model(("turn", at), model)
+                        .part(work.into_el(window, cx))
+                        .part(prose(false).text("What it came to, said under its work."));
+                    vec![Held::part(turn, window, cx)]
+                })
+                .ending(ending)
+                .drawn_from(|at| Some(DrawnOf::new(at)));
+                div().w(px(900.)).h(px(500.)).child(list).into_any_element()
+            };
+            let cx = open(&mut app, move |_, _| {
+                let screen = screen.clone();
+                kept("screen", 0, move |_, _| screen()).into_any_element()
+            });
+            if !followed {
+                thread.scroll_by(-10_000.);
+            }
+            (0..3).for_each(|_| frame(cx));
+            assert_eq!(thread.follows(), followed);
+            let fold = |cx: &mut gpui_kit::VisualTestContext| {
+                let all = nodes(cx);
+                let mut folds = all.iter().filter(|one| one.node.is_expanded().is_some());
+                let at = folds.next().expect("a turn's work shows").bounds;
+                (at.top() > px(16.))
+                    .then_some(at)
+                    .or_else(|| folds.next().map(|one| one.bounds))
+            };
+            let at = fold(cx).unwrap();
+            let rows = || {
+                (0..12)
+                    .map(|at| thread.list().bounds_for_item(at))
+                    .collect::<Vec<_>>()
+            };
+            let before = rows();
+            cx.simulate_click(at.center(), Modifiers::none());
+            cx.run_until_parked();
+            let shut = rows();
+            // As its chevron turns, the row is drawn alone: it takes the room it took.
+            let (before_turning, parts) =
+                (screens.get(), cx.update(|window, _| window.kept_counts().0));
+            for _ in 0..3 {
+                cx.executor().advance_clock(Duration::from_millis(16));
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                cx.run_until_parked();
+            }
+            assert!(cx.update(|window, _| window.kept_counts().0) > parts);
+            assert_eq!(screens.get(), before_turning);
+            frame(cx);
+            assert_eq!(shut, rows(), "followed: {followed}");
+            assert_ne!(before, shut);
+        }
     }
 
     /// Read whole, as a screen reader or a driver reads it, the blocks near the view are on the page with their words,

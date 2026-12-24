@@ -23,9 +23,9 @@ use althar_kit::{
 };
 use gpui_kit::{
     AnyElement, DefiniteLength, Div, FlexDirection, InteractiveElement as _, IntoElement,
-    ParentElement, Refineable as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled, StyledText, TextRun, TextStyle, Window, div, line_height_normal, point, px, relative,
-    scaled,
+    ParentElement, Position, Refineable as _, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, StyledText, TextRun, TextStyle, Window, div,
+    line_height_normal, point, px, relative, scaled,
 };
 
 use super::{
@@ -294,6 +294,13 @@ pub fn draw(
         (Some(zoom), _) => zoomed(part, &css, zoom, em),
         (None, Some(scale)) => scaled(part, scale).into_any_element(),
         (None, None) => part,
+    };
+    // `z-index`, over what is around it.
+    let part = match css.extra.z_index.flatten() {
+        Some(level) if css.position == Some(Position::Absolute) => {
+            althar_kit::css::el::stacked(part, level)
+        }
+        _ => part,
     };
     althar_kit::observe::dom_element(part, said(element))
 }
@@ -1121,8 +1128,8 @@ fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
     inline
 }
 
-/// Words and inline elements of words as one text, each piece in its own look; `None` where a piece's size differs
-/// from the rest, which one text can't draw.
+/// Words and inline elements of words as one text, each piece in its own look; `None` where a piece's size or font
+/// differs from the rest, which one text can't draw: each font has a line's leading halved round it its own way.
 fn text_of(nodes: &[Node], own: &TextStyle, size: f32) -> Option<AnyElement> {
     let mut pieces = Vec::new();
     pieces_of(nodes, own, size, &mut pieces)?;
@@ -1186,6 +1193,9 @@ fn pieces_of(
         let mut own = style.clone();
         let probe = &mut read.css.apply_text(div(), own_size);
         own.refine(probe.text_style());
+        if own.font_family != style.font_family {
+            return None;
+        }
         let mut inner = node.scope().clone();
         if let Some(case) = read.css.case {
             inner = inner.with_case(case);

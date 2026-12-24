@@ -562,13 +562,18 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     const contained = /\b(paint|content|strict)\b/.test(own.contain)
     if ((clipX || clipY || contained) && own.display !== 'inline') {
       const box = element.getBoundingClientRect()
+      // `clientWidth` and `clientHeight` are whole: where they are the box's own, rounded, it clips at its own edge.
+      const across = box.width - Number.parseFloat(own.borderLeftWidth) - Number.parseFloat(own.borderRightWidth)
+      const down = box.height - Number.parseFloat(own.borderTopWidth) - Number.parseFloat(own.borderBottomWidth)
+      const wide = Math.abs(across - element.clientWidth) < 1 ? across : element.clientWidth
+      const tall = Math.abs(down - element.clientHeight) < 1 ? down : element.clientHeight
       const inner =
         own.transform === 'none'
           ? {
               left: box.left + element.clientLeft,
               top: box.top + element.clientTop,
-              right: box.left + element.clientLeft + element.clientWidth,
-              bottom: box.top + element.clientTop + element.clientHeight,
+              right: box.left + element.clientLeft + wide,
+              bottom: box.top + element.clientTop + tall,
             }
           : ltrb(box)
       rect = {

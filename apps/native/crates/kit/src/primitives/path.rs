@@ -255,6 +255,12 @@ impl RenderOnce for Path {
             .refine(&self.style)
             .child(shown)
             .child(whole);
+        // Cut, it is whole on the web's page all the same, its folders out of sight there: a test that reads the page's text
+        // finds it.
+        if out > 0 {
+            path =
+                (crate::observe::whole_text(self.path.clone()).into_iter()).fold(path, El::element);
+        }
         // The whole path on hover.
         if self.hover {
             path = path.attr("title", self.path);
@@ -339,12 +345,11 @@ mod tests {
         // Its room is read as it is laid out, and it is shortened in the frame after.
         frame(cx);
         frame(cx);
-        let (dom, painted) = cx.update(|window, _| {
-            let painted: Vec<String> = crate::observe::painted_text(window)
-                .into_iter()
-                .map(|line| line.text.to_string())
-                .collect();
-            (crate::observe::dom(window), painted)
+        let (dom, painted, whole) = cx.update(|window, _| {
+            let lines = crate::observe::painted_text(window);
+            let painted: Vec<String> = lines.iter().map(|line| line.text.to_string()).collect();
+            let whole: Vec<_> = lines.iter().map(crate::observe::whole_of).collect();
+            (crate::observe::dom(window), painted, whole)
         });
         let root = dom
             .iter()
@@ -366,5 +371,6 @@ mod tests {
             .collect();
         assert_eq!(seen, super::visible_path(path, out));
         assert_eq!(painted, [seen]);
+        assert_eq!(whole, [Some(path.to_owned())]);
     }
 }
