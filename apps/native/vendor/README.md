@@ -685,6 +685,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     tall as it was at the last, not as tall as the items are on average.
 153. **A line's "…" has no letter-spacing** (`gpui`). Chromium shapes the "…" of a line it cuts by the font alone; it was
     measured and drawn with the words' own spacing, so where that is negative a line kept a letter more than the web's.
+154. **A list's row that comes to take more room is laid out with its list** (`gpui`). A part drawn alone is laid out in the
+    room it has, and nothing around a list's row says what room that is: one that came to be taller or shorter left the
+    rows under it where they were until something else drew the window. The layout says what room it takes now, and one
+    that takes another is drawn with its list; one that takes what it did is drawn alone still.
 156. **The system's box for a question is made apart from being shown** (`gpui_platform_macos`, `gpui_platform_windows`).
     What a Mac's alert and Windows' task dialog say, their words and buttons, is put together by a function of its own, so
     a test reads it with no box on the screen: on a Mac in a program of its own (`tests/question.rs`), as AppKit makes one
@@ -705,9 +709,24 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
      (`ExternalDragPayload::Item`): a file, a web address as a link, words with their HTML. X11 is spoken to as XDND's
      source has it (`x11/drag_out.rs`), the window with the button down telling each it goes over; Windows drags with the
      shell's own object and loop. A payload an element already gave by `external_drag_payload` goes out there too.
-161. **What a paint paints is traced** (`gpui`). Between `Window::start_trace` and `end_trace`, the boxes painted with a fill, a
+161. **A fallback family named is drawn at its nearest weight** (`cosmic-text`, tested in `gpui_renderer_wgpu`). A family
+    of the words' list with no face at exactly their weight was passed over for the font the system finds for the
+    character: Inter's files at 500 and 600 drew no arrow among words at 550, and another font's stood there. Its nearest face is
+    taken, as a browser takes it.
+162. **Words are struck through where Chromium strikes them** (`gpui`). The line stood a pixel low. Its middle is two thirds
+    of the font's ascent under the top of the words, its top rounded to a device pixel, and it is as many whole pixels
+    thick as its thickness has.
+163. **No line is drawn under a "…" or through it** (`gpui`). The "…" of a line cut short took the underline and the
+    strike-through of the words before it, where Chromium draws neither.
+164. **A monospaced font added later is known as one** (`cosmic-text`, tested in `gpui_renderer_wgpu`). Which fonts are was
+    noted as the text system starts, before an app adds its own, so a "✖" the kit's mono lacks was drawn in a
+    proportional font, and what follows it stood further right.
+165. **What a paint paints is traced** (`gpui`). Between `Window::start_trace` and `end_trace`, the boxes painted with a fill, a
    border or a shadow, and each row of each line, where they were laid out, whatever mask or opacity kept them from
    showing: what the welcome's scenes are traced in pencil from, as the web's are from their elements' boxes.
+166. **A path under a turn is clipped where it shows** (`gpui`). A quarter turn at paint time (patch 16) turns no
+    path, but turned back the clip round what it does turn, and a path was cut by that: the countdown ring in a task's
+    launch card, by the card's footer stood on its end. A path is cut by the clip as the window has it.
 
 ### What the patches don't do yet
 

@@ -277,6 +277,8 @@ pub struct Css {
     pub case: Option<Option<Case>>,
     pub nowrap: Option<bool>,
     pub text_align: Option<TextAlign>,
+    /// `text-align: left`, which a line that reads from the right keeps to, as one that says `start` doesn't.
+    pub text_left: bool,
     pub ellipsis: Option<bool>,
     /// `box-decoration-break: clone`: an inline element's border, padding and corners on every line it takes.
     pub decoration_clone: Option<bool>,
@@ -1386,6 +1388,7 @@ impl Css {
                 self.nowrap = Some(matches!(ident(), Some("nowrap" | "pre")));
             }
             "text-align" => {
+                self.text_left = ident() == Some("left");
                 self.text_align = Some(match ident() {
                     Some("left" | "start") => TextAlign::Left,
                     Some("center") => TextAlign::Center,
@@ -1969,7 +1972,8 @@ impl Css {
             }
             .max(1.);
             div.text_style().strikethrough = through.then(|| gpui_kit::StrikethroughStyle {
-                thickness: px(thickness.floor() / scale),
+                // GPUI lets go of a part of a device pixel, and strikes by the whole of it.
+                thickness: px(thickness / scale),
                 color: self.decoration_colour.flatten(),
             });
         }

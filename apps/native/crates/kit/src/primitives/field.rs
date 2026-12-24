@@ -9,9 +9,7 @@ use gpui_kit::{
     IntoElement, LayoutId, ParentElement, Pixels, Refineable, RenderOnce, Role, SharedString, Size,
     StatefulInteractiveElement, Style, StyleRefinement, Styled, Subscription, TextStyleRefinement,
     WeakEntity, Window,
-    base::input::{
-        Input, InputEditorStyle, InputEvent, InputState, SelectAll, Textarea, TextareaState,
-    },
+    base::input::{InputEditorStyle, InputEvent, InputState, SelectAll, Textarea, TextareaState},
     baseline_in_line, div,
     prelude::FluentBuilder as _,
     px, relative,
@@ -726,7 +724,7 @@ impl RenderOnce for Field {
                 .into_any_element()
         } else {
             match &kept {
-                Kept::Line(state) => Input::new(state).into_any_element(),
+                Kept::Line(state) => super::LineInput::new(state).into_any_element(),
                 Kept::Lines(state) => Textarea::new(state).into_any_element(),
             }
         };

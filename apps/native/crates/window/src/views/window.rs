@@ -1390,8 +1390,9 @@ impl WindowView {
             At::Thread { thread_id } => {
                 let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
                 let (preferences, host) = (self.preferences.clone(), self.host.clone());
+                let away = self.name_of(&place.workspace);
                 Screen::Thread(cx.new(|cx| {
-                    TaskScreen::new(thread_id, live, goes, saved, &preferences, host, cx)
+                    TaskScreen::new(thread_id, live, goes, saved, &preferences, host, cx).away(away)
                 }))
             }
             At::Settings { section, .. } => {
@@ -1451,6 +1452,13 @@ impl WindowView {
     /// Makes the screens kept, opening and read ahead whose workspace is open, lets go of the others, and tells each
     /// whether it shows: the one on show, and the one opening, which reads what it shows meanwhile.
     fn sync(&mut self, cx: &mut Context<WindowView>) {
+        if let TabsState {
+            kept: Some(kept), ..
+        } = self.tabs.get()
+        {
+            let of = |thread: &str| self.tabs.get().project_of(thread).map(str::to_owned);
+            self.navigator.keep_tabbed(&self.on, &kept.open, of);
+        }
         let asked = self.navigator.asked();
         let gone: Vec<String> = (self.leaving_new.iter())
             .filter(|on| {

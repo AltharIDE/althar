@@ -2093,6 +2093,27 @@ pub struct PaintedText {
     pub turns: u8,
 }
 
+impl Window {
+    /// Starts keeping the boxes and lines of text painted from here on, where they are laid out,
+    /// whether or not a mask or an opacity lets them show: each box with a fill, a border or a
+    /// shadow, and each row of each line. For what draws an outline of a part before it shows: it
+    /// starts this before the part is painted and ends it after ([`Self::end_trace`]).
+    pub fn start_trace(&mut self) {
+        self.traced = Some(Vec::new());
+    }
+
+    /// What has been painted since [`Self::start_trace`], in the order it was.
+    pub fn end_trace(&mut self) -> Vec<Traced> {
+        self.traced.take().unwrap_or_default()
+    }
+
+    pub(crate) fn trace(&mut self, bounds: Bounds<Pixels>, radius: Pixels, text: bool) {
+        if let Some(traced) = self.traced.as_mut() {
+            traced.push(Traced { bounds, radius, text });
+        }
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 impl Window {
     /// Starts keeping each line of text this window paints, or stops, for a test that reads
@@ -2122,25 +2143,6 @@ impl Window {
         let result = f(self);
         let probed = std::mem::replace(&mut self.opacity_probe, outer).flatten();
         (result, probed.unwrap_or(self.element_opacity))
-    }
-
-    /// Starts keeping the boxes and lines of text painted from here on, where they are laid out,
-    /// whether or not a mask or an opacity lets them show: each box with a fill, a border or a
-    /// shadow, and each row of each line. For what draws an outline of a part before it shows: it
-    /// starts this before the part is painted and ends it after ([`Self::end_trace`]).
-    pub fn start_trace(&mut self) {
-        self.traced = Some(Vec::new());
-    }
-
-    /// What has been painted since [`Self::start_trace`], in the order it was.
-    pub fn end_trace(&mut self) -> Vec<Traced> {
-        self.traced.take().unwrap_or_default()
-    }
-
-    pub(crate) fn trace(&mut self, bounds: Bounds<Pixels>, radius: Pixels, text: bool) {
-        if let Some(traced) = self.traced.as_mut() {
-            traced.push(Traced { bounds, radius, text });
-        }
     }
 
     /// Whether this window is keeping the lines it paints.
@@ -5903,11 +5905,11 @@ impl Window {
         stood: Option<crate::taffy::Stood>,
         input: Option<taffy::LayoutInput>,
         cx: &mut App,
-    ) {
-        if let Some(mut engine) = self.layout_engine.take() {
-            engine.lay_out_in_place(was, now, stood, input, self, cx);
-            self.layout_engine = Some(engine);
-        }
+    ) -> Option<[f32; 2]> {
+        let mut engine = self.layout_engine.take()?;
+        let takes = engine.lay_out_in_place(was, now, stood, input, self, cx);
+        self.layout_engine = Some(engine);
+        takes
     }
 
     /// How opaque what is drawn now is, as it is laid out and as it is painted.
@@ -6220,7 +6222,7 @@ impl Window {
     /// space), so what would read rightwards reads downwards, as a line of CSS's
     /// `writing-mode: vertical-rl` is its horizontal line turned: boxes with their corners,
     /// borders and shadows, glyphs and SVGs, and underlines, each a bar. An emoji and an image
-    /// keep their own way up in their turned box, and paths aren't turned. About a pivot at a
+    /// keep their own way up in their turned box, and paths aren't turned, but clipped as they show. About a pivot at a
     /// whole device pixel each pixel of a glyph lands on a pixel, as Skia's turned glyphs do.
     ///
     /// Call it around an element's paint alone. Hitboxes aren't turned, so what is turned
@@ -7420,7 +7422,12 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
-        let content_mask = self.content_mask();
+        let mut content_mask = self.content_mask();
+        if let Some(turn) = self.next_frame.scene.turn {
+            // A path isn't turned, and is clipped where the window shows it: its clip is the one turned.
+            let mask = turn.transform_bounds(content_mask.bounds.scale(scale_factor));
+            content_mask.bounds = mask.map(|side| px(side.0 / scale_factor));
+        }
         let opacity = self.painted_opacity;
         let color: Background = color.into();
         self.next_frame.scene.insert_primitive(PaintedPath::new(
@@ -7468,10 +7475,11 @@ impl Window {
             thickness: style.thickness * self.paint_scale.scale,
             ..*style
         };
-        let height = style.thickness;
+        // A part of a pixel over is let go, as Chromium has it: 2.8 are two.
+        let thickness = ScaledPixels((style.thickness.0 * scale_factor + 0.001).floor().max(1.));
         let bounds = Bounds {
             origin: origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor))),
-            size: size(self.snap_stroke(width), self.snap_stroke(height)),
+            size: size(self.snap_stroke(width), thickness),
         };
         let opacity = self.painted_opacity;
 
@@ -7480,7 +7488,7 @@ impl Window {
             pad: 0,
             bounds,
             content_mask: self.snapped_content_mask(),
-            thickness: self.snap_stroke(style.thickness),
+            thickness,
             color: style.color.unwrap_or_default().opacity(opacity),
             wavy: false.into(),
             rounding: Rounding::default(),
@@ -11273,6 +11281,59 @@ mod tests {
             ..Default::default()
         });
         [pressed, heard.take()]
+    }
+
+    /// A path isn't turned with what it is painted among, nor is its clip: a ring in a wide footer that clips, drawn
+    /// under its own `rotate(-90deg)`, was clipped to the footer stood on its end.
+    #[crate::test]
+    fn a_path_under_a_turn_is_clipped_where_it_shows(cx: &mut crate::TestAppContext) {
+        use crate::{AppContext as _, InteractiveElement as _, ParentElement as _, Styled as _};
+        struct Footer;
+        impl crate::Render for Footer {
+            fn render(
+                &mut self,
+                _: &mut crate::Window,
+                _: &mut crate::Context<Self>,
+            ) -> impl crate::IntoElement {
+                let ring = crate::canvas(
+                    |_, _, _| {},
+                    |bounds, _, window, _| {
+                        window.with_paint_turn(bounds.center(), |window| {
+                            let mut path = crate::PathBuilder::fill();
+                            path.move_to(bounds.origin);
+                            path.line_to(bounds.top_right());
+                            path.line_to(bounds.bottom_right());
+                            path.close();
+                            window.paint_path(path.build().unwrap(), crate::black());
+                        })
+                    },
+                );
+                crate::div()
+                    .id("footer")
+                    .w(crate::px(400.))
+                    .h(crate::px(20.))
+                    .overflow_hidden()
+                    .child(ring.absolute().left(crate::px(300.)).size(crate::px(20.)))
+            }
+        }
+        let window = cx.add_window(|_, _| Footer);
+        cx.run_until_parked();
+        let clip = cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let path = &window.rendered_frame.scene.paths[0];
+            let scale = window.scale_factor();
+            path.paint
+                .content_mask
+                .bounds
+                .map(|side| crate::px(side.0 / scale))
+        });
+        assert_eq!(
+            clip.unwrap(),
+            crate::bounds(
+                crate::Point::default(),
+                crate::size(crate::px(400.), crate::px(20.))
+            )
+        );
     }
 
     #[gpui::test]
