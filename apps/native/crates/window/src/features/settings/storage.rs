@@ -95,9 +95,13 @@ impl StorageModel {
     /// Shows a place in the system's file manager.
     pub fn show(&self, place: StoragePlace) {
         let shown = self.host.show_storage(place);
-        self.inner.update(|inner| match shown {
-            Ok(()) => inner.problems.remove(&place),
-            Err(why) => inner.problems.insert(place, why),
+        let inner = self.inner.clone();
+        self.inner.scope().detach(async move {
+            let shown = shown.await;
+            inner.update(|inner| match shown {
+                Ok(()) => inner.problems.remove(&place),
+                Err(why) => inner.problems.insert(place, why),
+            });
         });
     }
 }

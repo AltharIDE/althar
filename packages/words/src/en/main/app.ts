@@ -82,6 +82,13 @@ const folders = {
   unopenedDetail: 'Install your desktop’s xdg-desktop-portal, with its file chooser, then try again.',
 }
 
+/** The native app's page in a screen's place, once drawing it failed twice in a row. */
+const window = {
+  brokeTitle: 'This screen stopped working',
+  broke: 'Althar opened it again, and it failed again. Your work goes on, and what you typed is kept.',
+  home: 'Go to Home',
+}
+
 /** Settings' row for where new tasks' folders go: its picker, and why a folder is refused. */
 const taskFolders = {
   /** The row's name for the person's home folder. */
@@ -404,6 +411,7 @@ export const app = {
   windows,
   folders,
   taskFolders,
+  window,
   savePicture,
   canvases,
   kindsOfFile,

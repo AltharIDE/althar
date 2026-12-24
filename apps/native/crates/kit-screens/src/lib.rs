@@ -34,7 +34,7 @@ pub use new_project::{
     NewProject, NewProjectFinding, NewProjectFound, NewProjectProps, NewProjectRepository,
     NewProjectSuggestion, new_project_text,
 };
-pub use not_open::{ApiVersionMismatch, DataNotMoved, OpenFailed, ProfileInUse, StoppedAt};
+pub use not_open::{ApiVersionMismatch, Broke, DataNotMoved, OpenFailed, ProfileInUse, StoppedAt};
 pub use project_repositories::ProjectRepositories;
 pub use project_rules::ProjectRules;
 pub use project_task_rules::{Naming, ProjectTaskRules};

@@ -108,13 +108,15 @@ export interface TrialPort {
   readonly tries: (file: string) => Promise<Tried>
   /** Puts it in place: Squirrel fetches it on a Mac, and elsewhere it is ready as it is. */
   readonly place: () => void
-  /** It stays out, and there is nothing newer. */
-  readonly left: () => void
+  /** It stays out, and there is nothing newer: which version, and why, for the log. */
+  readonly left: (version: string, why: string) => void
   /** One that can't open here, for a crash report where the person sends them. */
   readonly failed: (version: string, why: string) => void
   /** Whether Windows' installer said a version couldn't open. */
   readonly saidByWindows?: (version: string) => boolean
 }
+
+const WINDOWS_SAID = 'Its installer tried it.'
 
 export const trying = (updater: Holds, port: TrialPort) => {
   /** The versions left alone until Althar is opened again. */
@@ -125,7 +127,8 @@ export const trying = (updater: Holds, port: TrialPort) => {
       if (out.has(version)) return false
       if (port.platform !== 'win32' || !(port.saidByWindows ?? ((one) => existsSync(windowsWord(one))))(version)) return true
       out.add(version)
-      port.failed(version, 'Its installer tried it.')
+      port.left(version, WINDOWS_SAID)
+      port.failed(version, WINDOWS_SAID)
       return false
     },
     /**
@@ -150,7 +153,7 @@ export const trying = (updater: Holds, port: TrialPort) => {
       }
       out.add(event.version)
       if (found.kind === 'fails') port.failed(event.version, found.why)
-      port.left()
+      port.left(event.version, found.kind === 'fails' ? found.why : 'It was too slow to say, or couldn’t be tried.')
     },
   }
 }
