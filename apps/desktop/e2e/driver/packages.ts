@@ -1,7 +1,19 @@
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import {
+  chmodSync,
+  cpSync,
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
+import { connect } from 'node:net'
 import { basename, join } from 'node:path'
 
 import { chromium, expect, type Page } from '@playwright/test'
@@ -39,6 +51,34 @@ const packageIn = (folder: string) => {
   return join(folder, name)
 }
 
+/** Names the system's proxy for secure pages, on this computer at `port`, or none. */
+const systemProxy = (port: number | undefined) => {
+  if (windows) {
+    const settings = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`
+    const says = (name: string, kind: string, value: string) =>
+      execFileSync('reg', ['add', settings, '/v', name, '/t', kind, '/d', value, '/f'], { stdio: 'ignore' })
+    if (port !== undefined) says('ProxyServer', 'REG_SZ', `https=127.0.0.1:${port}`)
+    says('ProxyEnable', 'REG_DWORD', port === undefined ? '0' : '1')
+    return
+  }
+  const services = execFileSync('networksetup', ['-listallnetworkservices'], { encoding: 'utf8' }).split('\n').slice(1)
+  for (const service of services.filter((one) => one !== '' && !one.startsWith('*'))) {
+    if (port !== undefined) execFileSync('sudo', ['-n', 'networksetup', '-setsecurewebproxy', service, '127.0.0.1', String(port)])
+    execFileSync('sudo', ['-n', 'networksetup', '-setsecurewebproxystate', service, port === undefined ? 'off' : 'on'])
+  }
+}
+
+/**
+ * The word Windows' installer left that its version can't open here, under the version this release gives it: the installer names
+ * its own, which in a real release is the one the feed says.
+ */
+export const wordOfInstaller = (folder: string) => {
+  const own = /^version: (.*)$/m.exec(readFileSync(join(folder, feedName), 'utf8'))?.[1] ?? ''
+  const word = (version: string) => join(process.env.LOCALAPPDATA ?? '', 'althar-updater', `cant-open-${version}`)
+  if (!existsSync(word(own))) throw new Error(`The installer left no word at ${word(own)}`)
+  renameSync(word(own), word(NEWER))
+}
+
 /** A release as GitHub gives one: a folder's packages, under `althar*.yml` with a version newer than any, and `latest*.yml` with none. */
 export const serveRelease = async (folder: string) => {
   const feed = readFileSync(join(folder, feedName), 'utf8')
@@ -57,8 +97,21 @@ export const serveRelease = async (folder: string) => {
   // Also the proxy the packages go to the network by. It lets nothing through, so they never ask GitHub by the specs' stand-in for a
   // token, and notes who was asked for: git says who it is, and what is left is the runtime's own.
   const reached: Array<string> = []
+  /** Whether it is the system's proxy too. */
+  let hears = false
   server.on('connect', ({ url, headers }, socket) => {
-    if (!/^git\//.test(headers['user-agent'] ?? '')) reached.push(url ?? '')
+    socket.on('error', () => socket.destroy())
+    // What of the runner's own goes this way while it is the system's proxy (`throughSystem`) goes on.
+    if (hears && url !== undefined && !/(^|\.)github\.test:/.test(url)) {
+      const [host = '', port = '443'] = url.split(':')
+      const on = connect(Number(port), host, () => {
+        socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+        on.pipe(socket).pipe(on)
+      })
+      on.on('error', () => socket.destroy())
+      return
+    }
+    if (headers['user-agent']?.startsWith('git/') !== true) reached.push(url ?? '')
     socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n')
   })
   await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening))
@@ -70,7 +123,17 @@ export const serveRelease = async (folder: string) => {
     asked,
     /** The hosts the apps' runtimes asked for, each as `host:port`. */
     reached,
+    /**
+     * Has the system name it as its proxy until it closes, on Windows and a Mac: there the app's calls to a code host follow the
+     * system's settings and no variable, as Chromium's did. A runner's settings, which has nobody's.
+     */
+    throughSystem: () => {
+      if (!windows && !mac) return
+      hears = true
+      systemProxy(address.port)
+    },
     close: () => {
+      if (hears) systemProxy(undefined)
       server.close()
       server.closeAllConnections()
     },
