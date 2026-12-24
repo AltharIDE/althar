@@ -1395,12 +1395,21 @@ impl Frame {
     }
 
     pub(crate) fn finish(&mut self, prev_frame: &mut Self) {
-        for element_state_key in &self.accessed_element_states {
-            if let Some((element_state_key, element_state)) =
-                prev_frame.element_states.remove_entry(element_state_key)
-            {
-                self.element_states.insert(element_state_key, element_state);
+        // Most states stay from frame to frame: they stay in the last frame's table, which becomes this one's, and only what
+        // came goes in it, and what is no longer asked for out of it.
+        let states = &mut prev_frame.element_states;
+        if !states.is_empty() {
+            for key in &self.accessed_element_states {
+                if let Some(state) = states.get_mut(key) {
+                    state.kept = true;
+                }
             }
+            let gone: FxHashMap<_, _> = states
+                .extract_if(|_, state| !mem::take(&mut state.kept))
+                .collect();
+            states.extend(self.element_states.drain());
+            mem::swap(states, &mut self.element_states);
+            prev_frame.element_states = gone;
         }
 
         self.scene.finish();
@@ -2358,6 +2367,8 @@ pub(crate) struct ElementStateBox {
     pub(crate) inner: Box<dyn Any>,
     /// It goes with the first frame it isn't in, whoever holds the others ([`Window::use_passing_state`]).
     pub(crate) passing: bool,
+    /// Said only while a frame is finished: it is in it ([`Frame::finish`]).
+    kept: bool,
     #[cfg(debug_assertions)]
     pub(crate) type_name: &'static str,
 }
@@ -5272,6 +5283,8 @@ impl Window {
             } else if self.sprite_atlas.take_glyphs_invalidated() {
                 self.glyph_cache.clear();
             }
+            self.next_frame.scene.put_together_once =
+                self.rendered_frame.scene.was_put_together_again();
             self.draw_roots(cx);
             #[cfg(feature = "profiler")]
             {
@@ -6952,6 +6965,7 @@ impl Window {
             let ElementStateBox {
                 inner,
                 passing: was_passing,
+                kept: _,
                 #[cfg(debug_assertions)]
                 type_name,
             } = any;
@@ -6988,6 +7002,7 @@ impl Window {
                 ElementStateBox {
                     inner: state_box,
                     passing: was_passing,
+                    kept: false,
                     #[cfg(debug_assertions)]
                     type_name,
                 },
@@ -7000,6 +7015,7 @@ impl Window {
                 ElementStateBox {
                     inner: Box::new(Some(state)),
                     passing,
+                    kept: false,
                     #[cfg(debug_assertions)]
                     type_name: std::any::type_name::<S>(),
                 },
@@ -12189,6 +12205,66 @@ mod tests {
     /// Visibility transitions reach observers exactly once each, with the new
     /// state already stored on the window, and never wake the platform for a
     /// frame: the platform requests one itself when it resumes presenting.
+    /// What an element keeps from frame to frame stays as others come and go around it, goes with the first frame the element
+    /// isn't in, and is made anew as it comes back.
+    #[gpui::test]
+    fn test_element_states_stay_and_go_with_their_elements(cx: &mut TestAppContext) {
+        struct Rows {
+            shown: Vec<usize>,
+            made: Rc<Cell<usize>>,
+            held: Rc<RefCell<Vec<(usize, usize)>>>,
+        }
+        impl Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (made, held) = (self.made.clone(), self.held.clone());
+                let shown = self.shown.clone();
+                canvas(
+                    move |_, window, _| {
+                        for row in shown {
+                            window.with_id(row, |window| {
+                                window.with_global_id("state".into(), |id, window| {
+                                    window.with_element_state(id, |state, _| {
+                                        let state = state.unwrap_or_else(|| {
+                                            made.set(made.get() + 1);
+                                            made.get()
+                                        });
+                                        held.borrow_mut().push((row, state));
+                                        ((), state)
+                                    })
+                                })
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+            }
+        }
+        let held = Rc::new(RefCell::new(Vec::new()));
+        let into = held.clone();
+        let window = cx.add_window(|_, _| Rows {
+            shown: vec![1, 2, 3],
+            made: Rc::default(),
+            held: into,
+        });
+        let frame = |shown: &[usize], cx: &mut TestAppContext| {
+            held.borrow_mut().clear();
+            let drawn = window.update(cx, |rows, window, cx| {
+                rows.shown = shown.to_vec();
+                cx.notify();
+                window.refresh();
+            });
+            drawn.expect("it is open");
+            cx.run_until_parked();
+            held.borrow().clone()
+        };
+        assert_eq!(frame(&[1, 2, 3], cx), [(1, 1), (2, 2), (3, 3)]);
+        assert_eq!(frame(&[3, 1, 4], cx), [(3, 3), (1, 1), (4, 4)]);
+        assert_eq!(frame(&[1, 2], cx), [(1, 1), (2, 5)]);
+        assert_eq!(frame(&[], cx), []);
+        assert_eq!(frame(&[1, 2], cx), [(1, 6), (2, 7)]);
+        assert_eq!(frame(&[1, 2], cx), [(1, 6), (2, 7)]);
+    }
+
     #[gpui::test]
     fn test_window_visibility(cx: &mut TestAppContext) {
         use crate::WindowVisibility;

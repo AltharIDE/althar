@@ -53,6 +53,11 @@ struct Layer {
     has_native_view: bool,
 }
 
+thread_local! {
+    /// The room of the last scene that was put together again, for the next: one for every window.
+    static ROOM: std::cell::Cell<Scene> = std::cell::Cell::default();
+}
+
 #[derive(Default)]
 #[expect(missing_docs)]
 pub struct Scene {
@@ -99,6 +104,11 @@ pub struct Scene {
     overlaps: bool,
     /// Whether it is being put together again: a group in which one thing is over another is then drawn as one.
     regrouping: bool,
+    /// Whether it is put together only as it is finished, as [`Self::was_put_together_again`] says the last one was: until
+    /// then only its operations are kept, and nothing is drawn twice.
+    pub(crate) put_together_once: bool,
+    /// Whether what it holds is drawn in another order than it was painted in, or in groups.
+    again: bool,
     /// What is drawn so far, as it is.
     drawn: Vec<Drawn>,
     /// How many groups are drawn as one, and so how many copies of what is under one a renderer keeps.
@@ -346,8 +356,15 @@ impl Scene {
         self.groups.clear();
         self.overlaps = false;
         self.regrouping = false;
+        self.put_together_once = false;
+        self.again = false;
         self.kept = 0;
         self.strips.clear();
+    }
+
+    /// Whether it had to be put together again as it was finished: most often the next one has to be too.
+    pub(crate) fn was_put_together_again(&self) -> bool {
+        self.again
     }
 
     /// Whether what is painted now can fade as one: not in a loop, whose place isn't known, nor in a layer, which has one
@@ -559,6 +576,10 @@ impl Scene {
         };
         if bounds.is_empty() {
             return false;
+        }
+        if self.put_together_once {
+            self.paint_operations.push(operation);
+            return true;
         }
         if !self.layer_stack.is_empty() || self.fading().is_none() {
             if let Some(order) = self.order_of(bounds, kind) {
@@ -1312,19 +1333,23 @@ impl Scene {
         // were made, as a cached view's are found by their place. So is a scene with a group that fades as one, as what is
         // under it is kept before it is drawn.
         let order = stacked_operations(&self.paint_operations);
-        let as_painted = || self.overlaps.then(|| vec![0..self.paint_operations.len()]);
+        let again = order.is_some() || self.overlaps;
+        let as_painted =
+            || (again || self.put_together_once).then(|| vec![0..self.paint_operations.len()]);
         if let Some(order) = order.or_else(as_painted) {
-            let mut stacked = Scene {
-                regrouping: true,
-                ..Scene::default()
-            };
+            // In the room the last one put together left: frame after frame it takes as much.
+            let mut stacked = ROOM.take();
+            stacked.regrouping = true;
             for range in order {
                 stacked.replay(range, self);
             }
-            stacked.drawn = Vec::new();
-            stacked.paint_operations = std::mem::take(&mut self.paint_operations);
-            *self = stacked;
+            stacked.drawn.clear();
+            std::mem::swap(&mut stacked.paint_operations, &mut self.paint_operations);
+            std::mem::swap(self, &mut stacked);
+            stacked.clear();
+            ROOM.set(stacked);
         }
+        self.again = again;
         self.follow_loops();
         let keys = &mut Vec::new();
         sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
@@ -3477,6 +3502,76 @@ mod tests {
         let mut again = Scene::default();
         again.replay(0..scene.len(), &scene);
         assert_eq!(drawn(&mut again), drawn(&mut scene));
+    }
+
+    /// Put together only as it is finished, a scene is what it is put together as it is painted too: whether or not what is in
+    /// it has to be drawn in another order, and in the room the last one left.
+    #[test]
+    fn a_scene_put_together_once_is_the_same() {
+        let looks = |scene: &Scene| {
+            let all: Vec<_> = (scene.quads.iter())
+                .map(|quad| (quad.order, quad.bounds, quad.background.as_solid()))
+                .collect();
+            let lines: Vec<_> = (scene.underlines.iter())
+                .map(|line| (line.order, line.bounds))
+                .collect();
+            (all, lines, scene.kept, scene.len())
+        };
+        type Paint = fn(&mut Scene);
+        let paints: [(&str, bool, Paint); 5] = [
+            ("in order", false, |scene| {
+                scene.insert_primitive(solid(0., 0., 100.));
+                scene.insert_primitive(solid(10., 10., 20.));
+                scene.insert_primitive(underline(30.));
+            }),
+            ("in a layer", false, |scene| {
+                scene.insert_primitive(solid(0., 0., 100.));
+                scene.push_layer();
+                scene.insert_primitive(underline(30.));
+                scene.insert_primitive(solid(10., 10., 20.));
+                scene.pop_layer();
+            }),
+            ("in a group with nothing over another", false, |scene| {
+                scene.insert_primitive(solid(0., 0., 100.));
+                scene.start_group(0.75, None);
+                scene.insert_primitive(solid(10., 10., 20.));
+                scene.insert_primitive(solid(50., 10., 20.));
+                scene.end_group();
+            }),
+            ("in a group", true, |scene| {
+                scene.insert_primitive(solid(0., 0., 100.));
+                scene.start_group(0.75, None);
+                scene.insert_primitive(solid(10., 10., 20.));
+                scene.insert_primitive(solid(15., 15., 5.));
+                scene.end_group();
+            }),
+            ("stacked", true, |scene| {
+                scene.mark_stack(StackMark::Start(2));
+                scene.insert_primitive(solid(10., 10., 20.));
+                scene.mark_stack(StackMark::End);
+                scene.insert_primitive(solid(0., 0., 100.));
+            }),
+        ];
+        for (what, again, paint) in paints {
+            let mut scene = Scene::default();
+            paint(&mut scene);
+            scene.finish();
+            assert_eq!(scene.was_put_together_again(), again, "{what}");
+            for _ in 0..2 {
+                let mut once = Scene {
+                    put_together_once: true,
+                    ..Scene::default()
+                };
+                paint(&mut once);
+                assert!(
+                    once.quads.is_empty(),
+                    "{what} isn't drawn before it is finished"
+                );
+                once.finish();
+                assert_eq!(looks(&once), looks(&scene), "{what}");
+                assert_eq!(once.was_put_together_again(), again, "{what}");
+            }
+        }
     }
 
     /// What a group holds that stacks over the rest of it is still in it, and fades with it.
