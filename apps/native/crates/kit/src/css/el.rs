@@ -197,6 +197,14 @@ impl El {
         self
     }
 
+    /// Adds a class whose rules, for what is in the parts drawn in it, say nothing that isn't drawn otherwise: the parts it
+    /// changes have it in their key, and the others stay as it comes and goes.
+    pub fn class_aside(mut self, module: &'static Module, class: &'static str) -> El {
+        self = self.class(module, class);
+        self.node.aside.push((module.sheet().id, class));
+        self
+    }
+
     /// `className={styles[name]}` where `name` is made of data, or is one the web names and no rule of the module does:
     /// what of `class` the module has, and no class where it has none, as the web's `styles.name` is `undefined` there.
     pub fn maybe_class(mut self, module: &'static Module, class: &'static str) -> El {
@@ -1737,7 +1745,9 @@ impl Type {
                 // Neither inherits: they are the block's own, which [`Build::emit`] says.
                 ellipsis: false,
                 clamp: None,
-                selects: css.extra.selects.or(self.run.selects),
+                // Of no matter where no words are to be selected: what is under it isn't another for it.
+                selects: (crate::text::selection::within())
+                    .and(css.extra.selects.or(self.run.selects)),
             },
         }
     }

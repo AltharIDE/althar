@@ -431,6 +431,8 @@ export const ErrorCode = OpenUnion(
     Schema.Struct({ _tag: Schema.Literal('CoordinatorUnavailable'), name: Schema.String }),
     /** The workspace's profile, in use by another copy of Althar. */
     bare('DatabaseInUse'),
+    /** Not saved: the disk the workspace keeps its record on has no room left. */
+    bare('DiskFull'),
 
     /**
      * A saved place in the workspace's history a client can't go on from: unconfirmed, the history moved while it was read,

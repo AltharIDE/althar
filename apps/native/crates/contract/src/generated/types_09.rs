@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, UserMessageItemInputState to WriteTerminalPayload.
+//! The wire's types, UserMessageItemInput to WriteTerminalPayload.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -13,6 +13,24 @@ use serde_json::{Map, Value};
 use super::*;
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
+
+/// Part of `UserMessageItem`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UserMessageItemInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dictated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<bool>,
+    pub interrupting: bool,
+    pub state: UserMessageItemInputState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsent: Option<bool>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
 
 literals! {
     /// Part of `UserMessageItem`, as the wire has it.

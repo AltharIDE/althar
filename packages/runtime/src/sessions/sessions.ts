@@ -59,12 +59,14 @@ import { type KeptLineComment, withLineComments } from '../connections/codeHosts
 import { Live, type TurnStopper } from '../store/instance/live'
 import { noteServerStatus } from '../agents/tools/mcpHealth'
 import { BETWEEN_AGENTS_MS } from '../workspace/tasks/needsYou'
-import { Permissions } from '../policy/permissions/permissions'
+import { moveSession, Permissions } from '../policy/permissions/permissions'
 import { PlanUsage } from '../agents/accounts/planUsage'
 import { Policies } from '../policy/policies'
 import { holding, portFor, type PortsPart, portsSeenBelow } from '../kit/machine/ports'
 import { Questions } from '../policy/permissions/questions'
 import { outputText } from './reading'
+import { outOfRoom } from '../kit/errors/diskFull'
+import { FULL_WORDS, Reserve } from '../store/instance/reserve'
 import { change, fact, timestamp } from '../store/records/records'
 import { reviewBaseOf, targetRefOf } from '../workspace/worktrees/diffs'
 import { MERGE_REVIEW, mergeCopyOf, reviewCopyOf } from '../workspace/worktrees/reviewCopy'
@@ -480,7 +482,7 @@ export class Sessions extends Context.Service<
     hostMoved(projectId: string): Effect.Effect<void>
   }
 >()('@althar/runtime/Sessions') {
-  static readonly layer: Layer.Layer<Sessions, never, Store> = Layer.effect(
+  static readonly layer: Layer.Layer<Sessions, never, Store | Reserve> = Layer.effect(
     Sessions,
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
@@ -576,6 +578,7 @@ export class Sessions extends Context.Service<
       )
       const setups = yield* Setups
       const runtimeConfig = yield* RuntimeConfig
+      const reserve = yield* Reserve
       // A task's folder a worker kept while the workspace was away reaches the workspace's tools again by their port here.
       runtimeConfig.workers?.workspaceTools?.(toolServer.port)
       // Told each look for where what an agent left running answers, where a test watches them.
@@ -1524,6 +1527,7 @@ export class Sessions extends Context.Service<
           return asideState
         },
         background: yield* Background,
+        reserve,
         betweenAgents,
         changeHeads,
         compactionIdle,
@@ -1689,6 +1693,50 @@ export class Sessions extends Context.Service<
           (rows) => rows.map((one) => one.id),
         )
 
+      interface Unstarted {
+        readonly thread: ThreadContext
+        readonly sessionId: string
+        readonly agent: { readonly id: string; readonly name: string }
+        readonly model: string | undefined
+        readonly effort: string | undefined
+      }
+      /**
+       * A session whose start failed and couldn't write that it did, as with the disk full: it would read as starting, and the
+       * thread as waiting on it, until Althar is opened again. Written by a fiber of its own, as there may be no room for a
+       * while, and the start's caller is told now. Nothing is left to do where the start said it itself.
+       */
+      const neverStarted = ({ thread, sessionId, agent, model, effort }: Unstarted, cause: Cause.Cause<unknown>) =>
+        Background.pipe(
+          Effect.flatMap((work) =>
+            work.fork(
+              'Sessions.neverStarted',
+              reserve
+                .kept(
+                  sessionsSql.withTransaction(
+                    Effect.gen(function* () {
+                      const [session] = yield* sessionsSql<{ state: string }>`SELECT state FROM provider_sessions WHERE id = ${sessionId}`
+                      if (threads.get(thread.threadId)?.sessionId === sessionId) return
+                      const state = session?.state === 'starting' ? 'failed' : session?.state === 'active' ? 'lost' : undefined
+                      if (state === undefined) return
+                      const revision = yield* moveSession(sessionId, state, { endedAt: yield* timestamp })
+                      yield* sessionFact(thread, sessionId, revision, `provider_session.${state}`, { reason: Cause.pretty(cause) })
+                      yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+                        source: 'runtime',
+                        severity: 'error',
+                        title: `${agent.name} couldn't start.`,
+                        ...(outOfRoom(cause) ? { description: FULL_WORDS.start } : {}),
+                        startFailed: { agentId: agent.id, model: model ?? null, effort: effort ?? null },
+                      })
+                    }),
+                  ),
+                )
+                .pipe(Effect.catchCause((left) => Effect.logWarning('Could not record a start that failed', left))),
+              sessionsScope,
+            ),
+          ),
+          Effect.asVoid,
+        )
+
       const startLocked = (
         input: {
           readonly threadId: string
@@ -1719,6 +1767,8 @@ export class Sessions extends Context.Service<
             let release: Effect.Effect<void> = Effect.void
             // Its stop's call-off, held from here until it ends (`startCall`).
             let done = () => {}
+            // The session this start made, until the thread is its own.
+            let unstarted: Unstarted | undefined
             return Effect.gen(function* () {
               const since = input.stopsSince ?? stopsOf(input.threadId)
               if (input.handedOn === true && stoppedSince(input.threadId, since)) return yield* stoppedStart(input.agentId)
@@ -1822,6 +1872,7 @@ export class Sessions extends Context.Service<
                 Effect.onError(() => (briefing === undefined ? Effect.void : Fiber.interrupt(briefing))),
               )
               if (created !== undefined) yield* Deferred.succeed(created, sessionId)
+              unstarted = { thread, sessionId, agent: entry.definition, model: input.model, effort: input.effort }
               const connected = yield* connectSession(thread, sessionId, entry, account, input.model, input.effort, call).pipe(
                 Effect.onError(() => (briefing === undefined ? Effect.void : Fiber.interrupt(briefing))),
               )
@@ -1845,9 +1896,11 @@ export class Sessions extends Context.Service<
                 undefined,
                 call,
               )
+              unstarted = undefined
               retired.delete(input.threadId)
               return activated
             }).pipe(
+              Effect.onError((cause) => Effect.suspend(() => (unstarted === undefined ? Effect.void : neverStarted(unstarted, cause)))),
               Effect.ensuring(
                 Effect.andThen(
                   Effect.sync(() => done()),
