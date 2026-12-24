@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test'
+import { deepEqual, equal } from 'node:assert/strict'
+import { test } from 'node:test'
 
 import type { Sample } from './memory'
 import { type App, compare, type Phase, type Result, summarise } from './result'
@@ -21,17 +22,17 @@ const result = (app: App, ...phases: ReadonlyArray<Phase>) =>
 
 test('the native app is held to its share of Electron’s, in every phase', () => {
   const electron = result('electron', phase('settled', 400), phase('scrolled', 500))
-  expect(compare('thread-282', electron, result('native', phase('settled', 170), phase('scrolled', 200))).passed).toBe(true)
-  expect(compare('thread-282', electron, result('native', phase('settled', 170), phase('scrolled', 300))).passed).toBe(false)
+  equal(compare('thread-282', electron, result('native', phase('settled', 170), phase('scrolled', 200))).passed, true)
+  equal(compare('thread-282', electron, result('native', phase('settled', 170), phase('scrolled', 300))).passed, false)
 })
 
 test('a run that measured nothing, or not all the scenario has, passes no budget', () => {
   const electron = result('electron', phase('settled', 400), phase('scrolled', 500))
-  expect(compare('thread-282', electron, result('native', phase('settled', 170), phase('scrolled', 0))).problems).toEqual([
+  deepEqual(compare('thread-282', electron, result('native', phase('settled', 170), phase('scrolled', 0))).problems, [
     'thread-282: native held nothing in the phase scrolled',
   ])
   const alike = [result('electron', phase('settled', 400)), result('native', phase('settled', 170))] as const
-  expect(compare('thread-282', ...alike).problems).toHaveLength(2)
-  expect(compare('ten-tasks', ...alike).passed).toBe(true)
-  expect(compare('ten-tasks', result('electron'), result('native')).passed).toBe(false)
+  equal(compare('thread-282', ...alike).problems.length, 2)
+  equal(compare('ten-tasks', ...alike).passed, true)
+  equal(compare('ten-tasks', result('electron'), result('native')).passed, false)
 })
