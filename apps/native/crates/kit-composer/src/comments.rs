@@ -464,14 +464,18 @@ fn fact_value(fact: &CommentFact) -> El {
     let t = words().kit.composer.comment_chip;
     match fact.kind.unwrap_or_default() {
         FactKind::Code => el(&STYLES, "code").tag("code").text(fact.value.clone()),
-        FactKind::Colour => el(&STYLES, "colour")
-            .tag("span")
-            .child(
-                el(&STYLES, "swatch")
-                    .tag("span")
-                    .style("background", fact.value.clone()),
-            )
-            .child(el(&STYLES, "code").tag("code").text(fact.value.clone())),
+        // On a line of its own, as the `<dd>` holds it: it stands there by its swatch's foot, which is what makes the line
+        // taller than its words at some scales.
+        FactKind::Colour => El::new().child(
+            el(&STYLES, "colour")
+                .tag("span")
+                .child(
+                    el(&STYLES, "swatch")
+                        .tag("span")
+                        .style("background", fact.value.clone()),
+                )
+                .child(el(&STYLES, "code").tag("code").text(fact.value.clone())),
+        ),
         FactKind::Quote => el(&STYLES, "quote").tag("span").text(t.quoted(&fact.value)),
         FactKind::Words => El::new().tag("span").text(fact.value.clone()),
     }

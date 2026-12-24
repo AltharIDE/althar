@@ -388,6 +388,10 @@ export const virtualClock = (plan: MotionPlan) => {
   const scriptWaits = () => scripted() && (window as any).__scriptStarted !== true
   const playDone = () =>
     scripted() ? (window as any).__played === true : ['finished', 'errored', 'aborted'].includes(String(ofPreview()?.phase ?? ''))
+  // Its steps are over once Storybook has gone past playing, though what a script moves for ever keeps it from calling the
+  // story finished (`completing`, which waits for that).
+  const playOver = () =>
+    playDone() || (!scripted() && ['played', 'completing', 'completed', 'afterEach'].includes(String(ofPreview()?.phase ?? '')))
   let drawn = false
   const mounting = new MutationObserver(() => {
     if (drawn || (document.getElementById('storybook-root')?.childElementCount ?? 0) === 0) return
@@ -842,7 +846,7 @@ export const virtualClock = (plan: MotionPlan) => {
     background: hexOf(raw.background),
   })
   page.__conformanceMotion = {
-    played: playDone,
+    played: playOver,
     finished: async (): Promise<MotionOutcome> => {
       await finished
       return {
