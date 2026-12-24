@@ -45,6 +45,7 @@ use gpui_kit::{
 };
 
 use crate::part::{Held, holding};
+use crate::thread_navigator::navigation::{self, ThreadStop};
 
 static STYLES: Module = Module::new("thread/Thread/Thread.module.css");
 
@@ -90,6 +91,8 @@ struct Inner {
     middle: RefCell<Option<Middle>>,
     /// What each block was drawn from as it was last measured, by its key ([`Blocks::measure_changed`]).
     measured: RefCell<HashMap<SharedString, Of>>,
+    /// The navigator's stops, and whether they are the blocks' still ([`Blocks::thread_stops`]).
+    stops: RefCell<(Rc<Vec<ThreadStop>>, bool)>,
 }
 
 /// A block brought to the middle of the view: by its own, or by a name in it, once that says where it is.
@@ -128,6 +131,7 @@ impl Blocks {
             place: RefCell::default(),
             middle: RefCell::default(),
             measured: RefCell::default(),
+            stops: RefCell::default(),
         }))
     }
 
@@ -152,6 +156,15 @@ impl Blocks {
     /// the blocks that open and close both lists is laid out anew.
     pub fn set(&self, blocks: Vec<Block>) {
         let mut kept = self.0.blocks.borrow_mut();
+        let told = |blocks: &[Block]| -> Vec<_> {
+            let stops = blocks.iter().filter(|block| block.stop.is_some());
+            stops
+                .map(|block| (block.key.clone(), block.stop.clone()))
+                .collect()
+        };
+        if told(&kept) != told(&blocks) {
+            self.0.stops.borrow_mut().1 = false;
+        }
         let (was, now) = (kept.len(), blocks.len());
         let head = kept
             .iter()
@@ -198,6 +211,9 @@ impl Blocks {
     pub fn set_one(&self, at: usize, block: Block) {
         let mut kept = self.0.blocks.borrow_mut();
         debug_assert_eq!(kept[at].key, block.key);
+        if kept[at].stop != block.stop {
+            self.0.stops.borrow_mut().1 = false;
+        }
         kept[at] = block;
     }
 
@@ -348,6 +364,19 @@ impl Blocks {
     /// Keeps where the thread is as it has just been laid out: whether that is elsewhere than before.
     pub(crate) fn set_place(&self, place: Place) -> bool {
         self.0.place.replace(Some(place.clone())) != Some(place)
+    }
+
+    /// The navigator's stops, the same ones for as long as they say the same: what is drawn from them needn't be again.
+    pub(crate) fn thread_stops(&self, cx: &App) -> Rc<Vec<ThreadStop>> {
+        let mut held = self.0.stops.borrow_mut();
+        if !held.1 {
+            let stops = navigation::index(self.stops(cx));
+            if *held.0 != stops {
+                held.0 = Rc::new(stops);
+            }
+            held.1 = true;
+        }
+        held.0.clone()
     }
 
     /// Whether the thread is taller than its view, as last laid out.
@@ -890,6 +919,33 @@ mod tests {
             assert_eq!(&*stops[0].prompt, "asked y1");
             assert!(thread.bring_item("item-t2", cx));
             assert!(!thread.bring_item("nowhere", cx));
+        });
+    }
+
+    #[test]
+    fn its_stops_are_the_same_ones_until_one_says_otherwise() {
+        let cx = app();
+        let thread = Blocks::new();
+        let long = "word ".repeat(100);
+        let said = |reply: &str| {
+            let mut said = blocks(&["y1", "t1", "y2"]);
+            said[2].stop = Some(("asked".into(), reply.to_owned().into()));
+            said
+        };
+        cx.update(|cx| {
+            thread.set(said(&long));
+            let first = thread.thread_stops(cx);
+            assert_eq!(first.len(), 2);
+            thread.set(said(&long));
+            assert!(Rc::ptr_eq(&first, &thread.thread_stops(cx)));
+            // A reply still coming in, longer already than a preview says.
+            thread.set_one(2, said(&format!("{long} and more")).remove(2));
+            assert!(Rc::ptr_eq(&first, &thread.thread_stops(cx)));
+            thread.set_one(2, said("Done.").remove(2));
+            let other = thread.thread_stops(cx);
+            assert_eq!(&*other[1].reply, "Done.");
+            thread.set(blocks(&["y0", "y1", "t1"]));
+            assert_eq!(&*thread.thread_stops(cx)[0].key, "y0");
         });
     }
 

@@ -17,7 +17,7 @@ use std::{rc::Rc, time::Duration};
 use althar_kit::{
     aria::{Aria, AriaExt as _},
     control::focus_handle,
-    css::{El, Module, el},
+    css::{self, El, Module, el},
     forced::{self, Kind},
     observe::Observe as _,
     primitives::{Align, HoverCard, HoverCardProvider, OpenWith, Placement, Pressable},
@@ -25,7 +25,7 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     App, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
+    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Window, div, point, px,
 };
 
@@ -42,10 +42,10 @@ type OnKey = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 type OnGo = Rc<dyn Fn(&ThreadStop, &mut Window, &mut App)>;
 
 /// A quiet tick per message of the conversation.
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct ThreadNavigator {
     id: ElementId,
-    stops: Vec<ThreadStop>,
+    stops: Rc<Vec<ThreadStop>>,
     active: Option<SharedString>,
     reach: Option<Reach>,
     overflow: bool,
@@ -54,10 +54,10 @@ pub struct ThreadNavigator {
 }
 
 impl ThreadNavigator {
-    pub fn new(id: impl Into<ElementId>, stops: Vec<ThreadStop>) -> ThreadNavigator {
+    pub fn new(id: impl Into<ElementId>, stops: impl Into<Rc<Vec<ThreadStop>>>) -> ThreadNavigator {
         ThreadNavigator {
             id: id.into(),
-            stops,
+            stops: stops.into(),
             active: None,
             reach: None,
             overflow: true,
@@ -97,6 +97,44 @@ impl ThreadNavigator {
     ) -> ThreadNavigator {
         self.on_go = Some(Rc::new(on));
         self
+    }
+
+    /// Drawn again only as its stops, the one being read or its own view change, or what it hears of them does: the
+    /// thread beside it scrolls in most frames, and a long one has a tick for each of hundreds of messages. What pressing a
+    /// stop does stays as it was with the same stops.
+    pub(crate) fn kept(self, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+        let scroll = self.state(window, cx).read(cx).scroll.clone();
+        let from = DrawnFrom {
+            stops: self.stops.clone(),
+            active: self.active.clone(),
+            overflow: self.overflow,
+            view: scroll.bounds().size.height,
+        };
+        css::kept((self.id.clone(), "kept"), from, move |window, cx| {
+            self.clone().into_el(window, cx)
+        })
+    }
+
+    fn state(&self, window: &mut Window, cx: &mut App) -> Entity<Kept> {
+        window.use_keyed_state((self.id.clone(), "navigator"), cx, |_, _| Kept::default())
+    }
+}
+
+/// What the navigator is drawn from, but for what it keeps itself.
+struct DrawnFrom {
+    stops: Rc<Vec<ThreadStop>>,
+    active: Option<SharedString>,
+    overflow: bool,
+    /// How tall its own view is, which says whose previews are ready.
+    view: Pixels,
+}
+
+impl PartialEq for DrawnFrom {
+    fn eq(&self, other: &DrawnFrom) -> bool {
+        Rc::ptr_eq(&self.stops, &other.stops)
+            && self.active == other.active
+            && self.overflow == other.overflow
+            && self.view == other.view
     }
 }
 
@@ -195,10 +233,9 @@ impl IntoEl for ThreadNavigator {
         if !navigation::shown(self.overflow, self.stops.len()) {
             return El::new();
         }
+        let kept = self.state(window, cx);
         let id = self.id;
         let count = self.stops.len();
-        let kept: Entity<Kept> =
-            window.use_keyed_state((id.clone(), "navigator"), cx, |_, _| Kept::default());
         // By its message, not its place: one indexed above it, as the thread loads what is earlier, leaves the keys where they are.
         let button_id = |stop: &ThreadStop| -> ElementId {
             (id.clone(), SharedString::from(format!("stop-{}", stop.id))).into()
@@ -240,7 +277,7 @@ impl IntoEl for ThreadNavigator {
             .unwrap_or_else(|| Reach::of(-f32::from(scroll.offset().y), view, tall, count));
         let label: SharedString = self.label.unwrap_or_else(|| t.label.into());
         let on_go = self.on_go;
-        let stops = Rc::new(self.stops);
+        let stops = self.stops;
 
         let mut nav = el(&STYLES, "navigator")
             .tag("nav")
