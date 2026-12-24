@@ -95,6 +95,9 @@ pub enum ToHelper {
         /// For a page beside a conversation, where its owner's cookies and storage are kept; none keeps nothing.
         #[serde(default)]
         profile: Option<String>,
+        /// The first page of its profile since Althar started: what the profile keeps only until Althar quits goes first.
+        #[serde(default)]
+        fresh: bool,
         /// The ports Althar's own listeners have on this computer, which no request of the page may reach.
         #[serde(default)]
         listening: Vec<u16>,
@@ -161,13 +164,15 @@ pub enum ToHelper {
         page: PageId,
         on: bool,
     },
-    /// Files dragged over the page from outside Althar, by their paths.
+    /// Files dragged over the page from outside Althar, by their paths, or words.
     Drag {
         page: PageId,
         kind: DragKind,
         x: f32,
         y: f32,
         files: Vec<String>,
+        #[serde(default)]
+        text: String,
         #[serde(default)]
         modifiers: u32,
     },
@@ -470,6 +475,7 @@ mod tests {
             purpose: Purpose::Beside,
             frames: "/dev/shm/x".into(),
             profile: None,
+            fresh: false,
             listening: vec![4000],
             allowed: vec![],
             ways: vec![],

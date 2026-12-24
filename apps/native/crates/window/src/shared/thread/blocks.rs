@@ -589,7 +589,7 @@ pub fn blocks_of(
     let mut gathering = Gathering {
         source,
         ago,
-        blocks: Vec::new(),
+        blocks: Vec::with_capacity(source.items.len()),
         spans: HashMap::new(),
         delivery_of: HashMap::new(),
         at_of: HashMap::new(),
@@ -1010,7 +1010,7 @@ pub fn blocks_of(
 
     // What an agent says after its step's result, closing its turn, folds with the work that led to it. A run it starts on
     // its own after, with tool calls or a plan, is work of its own: it folds under its own time, and its last message shows.
-    let mut merged: Vec<Block> = Vec::new();
+    let mut merged: Vec<Block> = Vec::with_capacity(blocks.len());
     for (index, block) in blocks.into_iter().enumerate() {
         let closing = match (
             &block,

@@ -412,7 +412,12 @@ impl RenderOnce for CodePanel {
                         .tag("svg")
                         .styling(Icon::new(IconName::Branch).size(12.)),
                 )
-                .child(el(&STYLES, "branch").tag("span").text(place.branch.clone()));
+                .child(
+                    el(&STYLES, "branch")
+                        .tag("span")
+                        .attr("title", place.branch.clone())
+                        .text(place.branch.clone()),
+                );
             if let Some(when) = when {
                 place_el = place_el.child(El::new().tag("span").text(when));
             }

@@ -1061,6 +1061,7 @@ pub struct App {
     pub(crate) mode: GpuiMode,
     pub(crate) cursor_hide_mode: CursorHideMode,
     pub(crate) reduce_motion: bool,
+    middle_button_scrolls: bool,
     /// Origin of the shared clock that phase-locks synced repeating animations.
     pub(crate) synced_animation_epoch: Instant,
     power_mode: PowerMode,
@@ -1184,6 +1185,7 @@ impl App {
                 quitting: false,
                 cursor_hide_mode: CursorHideMode::default(),
                 reduce_motion: false,
+                middle_button_scrolls: cfg!(target_os = "windows"),
                 synced_animation_epoch,
                 power_mode,
                 accessibility_force_disabled: false,
@@ -1531,6 +1533,16 @@ impl App {
     /// See [`App::set_cursor_hide_mode`].
     pub fn is_cursor_visible(&self) -> bool {
         self.platform.is_cursor_visible()
+    }
+
+    /// Whether what scrolls does by the middle button pressed over it, as it does on Windows.
+    pub fn middle_button_scrolls(&self) -> bool {
+        self.middle_button_scrolls
+    }
+
+    /// Sets whether what scrolls does by the middle button. A press that something stops never does.
+    pub fn set_middle_button_scrolls(&mut self, scrolls: bool) {
+        self.middle_button_scrolls = scrolls;
     }
 
     /// Returns whether non-essential animations (e.g. loading spinners) should
