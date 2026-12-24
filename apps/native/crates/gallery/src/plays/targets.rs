@@ -1163,7 +1163,7 @@ pub fn order(page: &Page, element: &Element) -> Option<(usize, usize, usize)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use althar_kit::observe::Dom;
     use gpui_kit::{Bounds, SharedString, point, px, size};
 
@@ -1195,7 +1195,11 @@ mod tests {
         assert!(!says(&cut(" …"), " …", &want));
     }
 
-    fn element(tag: &str, bounds: Bounds<gpui_kit::Pixels>, parent: Option<usize>) -> Dom {
+    pub(in crate::plays) fn element(
+        tag: &str,
+        bounds: Bounds<gpui_kit::Pixels>,
+        parent: Option<usize>,
+    ) -> Dom {
         Dom {
             tag: SharedString::from(tag.to_owned()),
             classes: Vec::new(),

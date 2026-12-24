@@ -137,6 +137,10 @@ pub trait Host {
     fn next_frame(&self) -> Duration {
         FRAME
     }
+    /// Draws the page as it is now, where what the play did last was drawn as it shows later.
+    fn draw_now(&mut self) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// A frame of a 60 Hz display, as the capture steps its own.
@@ -384,6 +388,11 @@ impl<H: Host> Recording<H> {
 
     pub fn next_frame(&self) -> Duration {
         self.host.next_frame()
+    }
+
+    /// Not on the tape: the pixels' window draws no frame ahead of its time.
+    pub fn draw_now(&mut self) -> Result<()> {
+        self.host.draw_now()
     }
 }
 

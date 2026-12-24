@@ -639,6 +639,11 @@ impl Host for Sampled<'_, '_> {
     fn next_frame(&self) -> Duration {
         frame_from(self.recorder.now, true) - self.recorder.now
     }
+
+    /// Drawn after a step, the page is the next frame's: what came with the step, or was fading in, is that far on.
+    fn draw_now(&mut self) -> Result<()> {
+        self.tree.apply(&Op::Frame).map(drop)
+    }
 }
 
 impl Sampled<'_, '_> {
