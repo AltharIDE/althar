@@ -487,7 +487,9 @@ fn part_keys(published: &Published) -> Vec<Key> {
         (above, own).hash(&mut hasher);
         Key::Part(hasher.finish())
     }
-    let mut within: HashMap<(Option<Key>, &str), usize> = HashMap::new();
+    /// A part's name, and its own id where it has one.
+    type Named<'a> = (&'a str, Option<u64>);
+    let mut within: HashMap<(Option<Key>, Named), usize> = HashMap::new();
     let mut placed: HashMap<(u64, &str), usize> = HashMap::new();
     let mut keys: Vec<Key> = Vec::with_capacity(published.parts.len());
     for part in &published.parts {
@@ -503,11 +505,13 @@ fn part_keys(published: &Published) -> Vec<Key> {
             (Some(own), above) => kept(above, own),
             // Several of one name in one element are told apart by their order there: the first is it alone.
             (None, above @ Some(Key::Part(_))) => {
-                let beside = within.entry((above.clone(), part.name)).or_default();
+                // By its own id too, where it has one: another put in its place is another.
+                let named = (part.name, part.own);
+                let beside = within.entry((above.clone(), named)).or_default();
                 *beside += 1;
                 match *beside {
-                    1 => kept(above, part.name),
-                    nth => kept(above, (part.name, nth)),
+                    1 => kept(above, named),
+                    nth => kept(above, (named, nth)),
                 }
             }
             // One a component names is told from another of its name by the ids it is drawn under.
