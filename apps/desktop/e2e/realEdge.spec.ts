@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -5,6 +6,7 @@ import { join } from 'node:path'
 import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
+import { beeps } from './driver/beeps'
 import { asAnApp, film, isInFront, pressMark, pressNotice, pressOnScreen } from './driver/besideApp'
 import { type App, appKind, expect, launch } from './driver/driver'
 import { launchElectron } from './driver/electron'
@@ -101,6 +103,34 @@ test('Althar launches on the screen, and its first button takes the screen’s o
     await expect.poll(() => systemBox(app)).toBe('')
     await expect(choose).toBeVisible()
   } finally {
+    await app.close()
+  }
+})
+
+test('the system’s microphone is heard, and dictation writes at the cursor', async () => {
+  test.skip(process.env.ALTHAR_E2E_LOOPBACK === undefined, 'needs a microphone that hears what this computer plays (native-specs.yml)')
+  const home = madeHome()
+  // The model stands in for the 670 MB one; the microphone is the system's.
+  const app = await launch(home, { ALTHAR_FAKE_SPEECH: '1', ALTHAR_FAKE_MICROPHONE: '0' })
+  const { window } = app
+  const sound = join(home, 'beeps.wav')
+  writeFileSync(sound, beeps())
+  let quiets = () => {}
+  try {
+    await openFirstProject(app, repository(home))
+    await window.getByRole('button', { name: 'Dictate', exact: true }).click()
+    await window.getByRole('group', { name: 'Dictation' }).getByRole('button', { name: 'Download' }).click()
+    const stop = window.getByRole('button', { name: /^Stop dictating/ })
+    await expect(stop).toHaveAccessibleName('Stop dictating, 0:01')
+    // Nothing said, nothing written.
+    await expect(window.getByText(/webhook retry path/)).toHaveCount(0)
+    const playing = spawn('afplay', [sound], { stdio: 'ignore' })
+    quiets = () => void playing.kill()
+    await expect(window.getByText(/webhook retry path/)).toBeVisible()
+    await stop.click()
+    await expect(window.getByRole('textbox', { name: /^Tell .* something/ })).toHaveValue('Also check the webhook retry path.')
+  } finally {
+    quiets()
     await app.close()
   }
 })
