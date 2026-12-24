@@ -81,6 +81,8 @@ struct Store {
     reading: bool,
     /// Asked for while a read was on its way: read again after it.
     again: bool,
+    /// A read is to come in a moment, as an agent is still asked what it offers: one, however many read meanwhile.
+    later: bool,
     listeners: Vec<(u64, Rc<dyn Fn()>)>,
     next_listener: u64,
 }
@@ -191,6 +193,7 @@ impl Models {
                 changes: IndexMap::new(),
                 reading: false,
                 again: false,
+                later: false,
                 listeners: Vec::new(),
                 next_listener: 0,
             })),
@@ -266,12 +269,12 @@ impl Models {
                         }
                         models.show();
                         let probing = known.iter().any(|agent| agent.probing);
-                        if !models.done() && probing && !models.store.borrow().listeners.is_empty()
-                        {
+                        if !models.done() && probing && models.waits() {
                             let later = models.clone();
                             models.spawn(
                                 async move {
                                     later.runtime.clock.sleep(AGAIN).await;
+                                    later.store.borrow_mut().later = false;
                                     later.read(false);
                                 }
                                 .boxed_local(),
@@ -301,11 +304,21 @@ impl Models {
         again
     }
 
-    /// Shows what was read with the changes held over it, in every picker.
+    /// Whether a read is to come in a moment from here on: someone hears of the models, and none was to come yet.
+    fn waits(&self) -> bool {
+        let mut store = self.store.borrow_mut();
+        !store.listeners.is_empty() && !std::mem::replace(&mut store.later, true)
+    }
+
+    /// Shows what was read with the changes held over it, in every picker, where that is something else than what shows.
     fn show(&self) {
         let listeners: Vec<Rc<dyn Fn()>> = {
             let mut store = self.store.borrow_mut();
-            store.known = store.read.as_ref().map(|read| held(read, &store.changes));
+            let now = store.read.as_ref().map(|read| held(read, &store.changes));
+            if now == store.known {
+                return;
+            }
+            store.known = now;
             store
                 .listeners
                 .iter()

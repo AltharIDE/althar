@@ -19,7 +19,8 @@ import { type Device, deviceHere } from './onDevice'
 import { phonesIn, tlsHere } from './phones'
 import { localSocket } from './localSocket'
 import { relayCloudOf, relayIn } from './relay'
-import { profileInUse } from './profileInUse'
+import { lastOpenedBy, openedBy } from './profile/openedBy'
+import { profileInUse } from './profile/profileInUse'
 import { pagesWith } from './pages'
 import { computerWith } from './computer'
 import type { ComputerDone, ComputerOwner } from '@althar/runtime/computerBridge'
@@ -287,6 +288,21 @@ const storeStopped = (stopped: 'moving' | 'copying', backup: string | null, reas
     Effect.never,
   )
 
+/** The store is a newer Althar's than this: which one opened it last, where that is known. */
+const storeNewer = (applied: number, supported: number) =>
+  Effect.andThen(
+    Effect.sync(() =>
+      parent.post({
+        type: 'store-failed',
+        stopped: 'newer',
+        backup: null,
+        reason: `The store is at migration ${applied}, and this Althar knows ${supported}`,
+        version: lastOpenedBy(profile),
+      }),
+    ),
+    Effect.never,
+  )
+
 const program = Effect.gen(function* () {
   yield* Effect.logInfo('Startup').pipe(
     Effect.annotateLogs({ stage: 'runtime-entry', elapsed_ms: Math.round(process.uptime() * 1000), pid: process.pid }),
@@ -387,9 +403,13 @@ const program = Effect.gen(function* () {
         MigrationFailed: (failure) => storeStopped('moving', failure.backup, failure.reason),
         ForeignKeyViolations: (failure) => storeStopped('moving', failure.backup, said().store.rowsMissing(failure.tables)),
         BackupFailed: (failure) => storeStopped('copying', null, failure.reason),
+        DatabaseSchemaTooNew: ({ applied, supported }) => storeNewer(applied, supported),
         DatabaseInUse: () => profileInUse((message) => parent.post(message)),
       }),
     ),
+  )
+  yield* Effect.try(() => openedBy(profile, options.appVersion)).pipe(
+    Effect.catch((error) => Effect.logWarning('Which version opened the store could not be kept', String(error))),
   )
   const size = yield* host.size
   yield* Effect.logInfo('Startup profile').pipe(Effect.annotateLogs({ ...size, database_bytes: statSync(databaseIn(profile)).size }))
