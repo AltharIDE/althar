@@ -143,10 +143,13 @@ flowchart LR
   control messages are the ones main and the runtime say today (sealing,
   folder grants, screenshots, pages, computer use, state, shutdown), typed
   once in the contract so both ends are generated.
-- **The runtime's own requests leave through Node**, not Electron's `net`:
-  the shell resolves the system's proxies and certificate store and passes
-  them in (`--use-system-ca`, proxy settings), so a company proxy or a
-  private root still works.
+- **The runtime's calls to code hosts and trackers leave through the
+  shell's client**, as they left through Electron's `net`: over the control
+  channel, so with no port and no secret, by the proxies the system says for
+  each address, a script's among them, signed in to as the system's account
+  (`runtime/fetching.rs`, `pipeFetch.ts`). What else it asks leaves through
+  Node, which trusts the system's certificates (`--use-system-ca`) and
+  follows the proxy found as it starts.
 - **Secrets stay sealed with the device.** Today Electron's `safeStorage`
   seals them; the shell seals with the platform keychain (Keychain, DPAPI,
   libsecret) and the last Electron release hands them over (wave 6).

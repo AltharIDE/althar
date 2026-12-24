@@ -7,6 +7,9 @@
 //! (`SCDynamicStoreCopyProxies`) and Windows' (`WinHttpGetIEProxyConfigForCurrentUser`) aren't read yet: there, the
 //! environment's proxy is followed, and the system's only where the person also set it there.
 //!
+//! Calls to code hosts and trackers don't go this way, but by the app's own client ([`super::fetching`]), as they went by
+//! Chromium's. This is for what else the runtime asks of the network.
+//!
 //! Some of what Chromium did, Node can't: a proxy chosen by a script (PAC, WPAD), a SOCKS proxy, and signing in to a
 //! proxy as the system's own account (NTLM, Kerberos). A script's or a SOCKS proxy's setting is followed as the
 //! environment says instead. And where only an http proxy is named, Node sends https through it as well, where Chromium
