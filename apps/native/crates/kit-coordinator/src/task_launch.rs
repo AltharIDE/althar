@@ -999,11 +999,13 @@ impl RenderOnce for TaskLaunch {
         let blocked = drafting.is_none() && !props.waits_for.is_empty();
         let wait = props.wait.unwrap_or(30);
         // Its own clock, or the runtime's.
+        let mut first = false;
         let left = match props.starts_at {
             // The last second starts it, so its clock never shows zero.
             None => kept.read(cx).left.unwrap_or(wait).max(wait.min(1)),
             // As read when it last ticked, however often the card is drawn between.
             Some(at) => {
+                first = kept.read(cx).read.is_none();
                 let read = kept.update(cx, |kept, _| *kept.read.get_or_insert_with(read_clock));
                 (((at - read).max(0) as f64 / 1000.).ceil()) as u32
             }
@@ -1048,7 +1050,14 @@ impl RenderOnce for TaskLaunch {
             } else if left > 0 {
                 // Each second until then, and then: it says it is starting as it is.
                 let to_go = (props.starts_at.unwrap_or_default() - read_clock()).max(0) as u64;
-                tick(&kept, Duration::from_millis(to_go.min(1000)), window, cx);
+                // It counts from a frame after it is first drawn, as an effect of the web's does.
+                let drawn = if first { FRAME } else { Duration::ZERO };
+                tick(
+                    &kept,
+                    Duration::from_millis(to_go.min(1000)) + drawn,
+                    window,
+                    cx,
+                );
             }
         }
         let when: SharedString = if due || started {
