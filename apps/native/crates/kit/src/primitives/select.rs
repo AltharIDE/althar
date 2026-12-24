@@ -600,7 +600,7 @@ impl RenderOnce for Select {
             .inert(!shown)
             .into_any_element()
         });
-        WithOverlay::new(trigger, content, tokens::Z_TIP).into_any_element()
+        WithOverlay::new(id.clone(), trigger, content, tokens::Z_TIP).into_any_element()
     }
 }
 
