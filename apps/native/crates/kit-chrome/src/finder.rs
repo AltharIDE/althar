@@ -24,7 +24,7 @@ use althar_kit::{
     css::{El, Module, el},
     foundations::{FoundState, Icon, IconName, ProjectInk, ProjectMark},
     observe::Observe as _,
-    primitives::{Kbd, VisuallyHidden},
+    primitives::{Kbd, LineInput, VisuallyHidden},
     theme::colour,
 };
 use althar_words::words;
@@ -33,7 +33,7 @@ use gpui_kit::{
     InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, LayoutId, MouseButton,
     ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window, anchored,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     deferred, div, point,
     prelude::FluentBuilder as _,
     px,
@@ -312,7 +312,7 @@ impl RenderOnce for Finder {
             // The `<input>`'s box, which is a line of its own type high (below).
             .h_full()
             .cursor_text()
-            .child(Input::new(&line))
+            .child(LineInput::new(&line))
             .aria(Aria {
                 has_popup: Some(HasPopup::Listbox),
                 ..Aria::default()
