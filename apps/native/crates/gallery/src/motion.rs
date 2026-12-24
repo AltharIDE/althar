@@ -463,6 +463,19 @@ impl Recorder {
         }
     }
 
+    /// [`Self::advance`] to a frame, which the web's clock draws before a timer due at the same time rings.
+    fn advance_to_frame(&mut self, by: Duration, tree: &mut Tree) -> Result<()> {
+        // A sample due by then sees to it itself.
+        if self.until_sample() <= by {
+            return self.advance(by, tree);
+        }
+        let short = Duration::from_nanos(1).min(by);
+        self.advance(by - short, tree)?;
+        self.now += short;
+        self.behind += short;
+        Ok(())
+    }
+
     /// The window's clock moved on. What a timer changes on the way shows from the first frame drawn after.
     fn tick(&mut self, by: Duration, tree: &mut Tree) -> Result<()> {
         // What rings just then, once the sample was drawn, shows at the frame after it.
@@ -802,7 +815,7 @@ pub fn capture(
         } else {
             // A sample due as the frame is, takes that frame: it isn't drawn twice.
             let sampled = recorder.samples.len();
-            recorder.advance(frame, &mut tree)?;
+            recorder.advance_to_frame(frame, &mut tree)?;
             if recorder.samples.len() == sampled {
                 tree.apply(&Op::Frame)?;
                 recorder.watch(tree.published());
@@ -1110,6 +1123,11 @@ fn file(
                         match looped.scale {
                             Some(own) if !stays && looped.pseudo => {
                                 own * looped.starts.unwrap_or(1.)
+                            }
+                            // Where the clock stopped for good, against the size its round had got to there.
+                            Some(own) if recorder.held && !looped.pseudo => {
+                                let stopped = rest.looped.and_then(|looped| looped.scale);
+                                own / stopped.filter(|scale| *scale > 0.).unwrap_or(1.)
                             }
                             Some(own) => own,
                             None if looped.pseudo || turning.contains(key) => 1.,

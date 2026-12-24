@@ -83,6 +83,7 @@ pub mod beside;
 mod blocks;
 pub mod bridge;
 pub mod canvases;
+pub mod clipboard;
 pub mod commenting;
 pub mod cookies;
 pub mod devices;

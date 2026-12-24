@@ -22,6 +22,8 @@ pub struct Navigator {
     opening: Option<Opening>,
     /// The projects open as tabs, in the order they were opened: each a project's place, as it opens with nothing asked.
     tabs: Vec<Place>,
+    /// Whether a screen has come up in it yet.
+    up: bool,
 }
 
 impl Navigator {
@@ -34,7 +36,19 @@ impl Navigator {
             kept,
             opening: None,
             tabs: Vec::new(),
+            up: false,
         }
+    }
+
+    /// Whether nothing has come up in it yet, as the window opens. Home stands as shown from the start, before it is read,
+    /// so what is shown doesn't say.
+    pub fn is_first(&self) -> bool {
+        !self.up
+    }
+
+    /// What stands as shown has come up: it is read, and drawn as itself.
+    pub fn came_up(&mut self) {
+        self.up = true;
     }
 
     /// The place last asked for, opening or shown.
@@ -169,7 +183,7 @@ impl Navigator {
     }
 
     fn show_asked(&mut self) {
-        self.opening = None;
+        (self.opening, self.up) = (None, true);
         if let Some(shown) = self.kept.shown().map(str::to_owned) {
             self.kept.hide(&shown);
         }
@@ -210,6 +224,22 @@ mod tests {
         assert_eq!(navigator.look(1_450, true), Shows::Screen);
         assert!(!navigator.opening());
         assert_eq!(navigator.shown(), Some("here/thread:t1"));
+    }
+
+    #[test]
+    fn a_window_that_opens_on_a_project_has_nothing_up_until_the_project_is() {
+        let mut navigator = Navigator::new();
+        assert!(navigator.is_first(), "Home stands as shown, and isn't read");
+        navigator.go(Place::project("p1"), 0, false);
+        assert_eq!(navigator.look(200, false), Shows::Outline);
+        assert!(navigator.is_first());
+        assert_eq!(navigator.look(600, true), Shows::Screen);
+        assert!(!navigator.is_first());
+        // Opened on Home, what is gone to from there isn't the first.
+        let mut navigator = Navigator::new();
+        navigator.came_up();
+        navigator.go(Place::project("p1"), 0, false);
+        assert!(!navigator.is_first());
     }
 
     #[test]
