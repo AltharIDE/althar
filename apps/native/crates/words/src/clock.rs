@@ -1,4 +1,4 @@
-//! The time the kit reads what it says relative to now by ("3 min ago", "due tomorrow"), and the zone it shows a time
+//! The time the app reads what it says relative to now by ("3 min ago", "due tomorrow"), and the zone it shows a time
 //! of day in: the system's, or fixed. The gallery fixes both at the instant its stories were exported and at UTC
 //! (`crates/gallery/data/README.md`, "How the values are made"), so a story's dates read as the web kit's did when
 //! its values were made, whenever it is drawn.

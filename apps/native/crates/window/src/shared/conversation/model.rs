@@ -540,7 +540,7 @@ impl<S: Head> Conversation<S> {
             pictures: outgoing.pictures.clone(),
             files: outgoing.attached.clone(),
             // The time of day, which the runtime's clock, counting from the window's start, doesn't say.
-            at: jiff::Timestamp::now().to_string(),
+            at: althar_words::clock::now().to_string(),
         };
         let press = Press::<calls::Send>::new(
             move |command_id| SendPayload {
@@ -701,7 +701,7 @@ impl<S: Head> Conversation<S> {
             interrupting: false,
             pictures: outgoing.pictures.clone(),
             files: outgoing.attached.clone(),
-            at: jiff::Timestamp::now().to_string(),
+            at: althar_words::clock::now().to_string(),
         };
         let press = Press::<calls::SwitchAgent>::new(
             move |command_id| SwitchAgentPayload {

@@ -1193,6 +1193,7 @@ impl ChangeView {
             .child(selectable(&selection, dialog).focus(&content));
         let over = InLayer::new(layer, over);
         WithOverlay::new(
+            id.clone(),
             div().size(px(0.)),
             Some(over.into_any_element()),
             tokens::Z_DIALOG,
@@ -1599,7 +1600,7 @@ impl Body<'_> {
             div()
                 .id(parts.child("box"))
                 .track_focus(&self.box_focus)
-                .child(one)
+                .child(one.alone(self.file.path.clone()))
                 .into_any_element()
         };
         for one in &self.comments {

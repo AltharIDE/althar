@@ -151,7 +151,7 @@ mod tests {
     use gpui_kit::{IntoElement, Role};
 
     use super::*;
-    use crate::offline::harness;
+    use crate::harness;
 
     fn outside() -> Vec<ReachPhrase> {
         let phrase = |id: &str, words: &str, means: &str| ReachPhrase {

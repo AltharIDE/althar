@@ -197,6 +197,14 @@ impl El {
         self
     }
 
+    /// Adds a class whose rules, for what is in the parts drawn in it, say nothing that isn't drawn otherwise: the parts it
+    /// changes have it in their key, and the others stay as it comes and goes.
+    pub fn class_aside(mut self, module: &'static Module, class: &'static str) -> El {
+        self = self.class(module, class);
+        self.node.aside.push((module.sheet().id, class));
+        self
+    }
+
     /// `className={styles[name]}` where `name` is made of data, or is one the web names and no rule of the module does:
     /// what of `class` the module has, and no class where it has none, as the web's `styles.name` is `undefined` there.
     pub fn maybe_class(mut self, module: &'static Module, class: &'static str) -> El {
@@ -1737,7 +1745,9 @@ impl Type {
                 // Neither inherits: they are the block's own, which [`Build::emit`] says.
                 ellipsis: false,
                 clamp: None,
-                selects: css.extra.selects.or(self.run.selects),
+                // Of no matter where no words are to be selected: what is under it isn't another for it.
+                selects: (crate::text::selection::within())
+                    .and(css.extra.selects.or(self.run.selects)),
             },
         }
     }
@@ -6193,6 +6203,30 @@ mod tests {
         let third = bounds_of(cx, Role::Note);
         assert_eq!(f32::from(second.origin.y - first.origin.y), 14.);
         assert_eq!(f32::from(third.origin.y - second.origin.y), 14.);
+    }
+
+    /// A grid taller than its rows ask for, by its own `min-height` or stretched in one, shares what is over among them.
+    #[test]
+    fn a_grid_stretched_in_another_stretches_its_rows() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let grid = || El::new().style("display", "grid");
+            let rows = grid()
+                .style("gap", "8px")
+                .child(grid().style("align-items", "center").child(seen(
+                    "first",
+                    Role::Heading,
+                    "30px",
+                )))
+                .child(seen("second", Role::Image, "196px"));
+            div()
+                .w(px(300.))
+                .child(grid().style("min-height", "236px").element(rows))
+                .into_any_element()
+        });
+        let first = bounds_of(cx, Role::Heading);
+        let second = bounds_of(cx, Role::Image);
+        assert_eq!(f32::from(second.origin.y - first.origin.y), 38.5);
     }
 
     /// A row that aligns its items by their baselines (`align-items: baseline`, `align-self: baseline`) stands each

@@ -28,8 +28,8 @@ use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Context, Div, Entity, FocusHandle, FontWeight,
-    HeldStates, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
+    AnyElement, AnyView, App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle,
+    FontWeight, HeldStates, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
     KeystrokeEvent, ModifiersChangedEvent, ParentElement, Render, Role, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, WindowId, div,
     px,
@@ -44,6 +44,7 @@ use althar_kit_screens::not_open::{
 mod bar;
 mod links;
 
+use super::opening::{Opening, Opens};
 use super::style::{self, EDGE, GAP, colour, theme};
 use super::{
     Goes, Going, HomeScreen, Live, NewProjectScreen, ProjectScreen, SettingsScreen, SettingsState,
@@ -102,6 +103,15 @@ pub enum Ask {
     DrawAgain(String),
 }
 
+/// Where a version of Althar is downloaded from; the newest, where none is named (the renderer's `links.ts`).
+fn release_of(version: Option<&str>) -> String {
+    let releases = "https://github.com/AltharIDE/althar/releases";
+    match version {
+        Some(version) => format!("{releases}/tag/v{version}"),
+        None => format!("{releases}/latest"),
+    }
+}
+
 /// A saved workspace elsewhere, by the id the app keeps it by: what its window shows while it opens.
 pub type Elsewhere = Rc<dyn Fn(&str) -> Option<althar_client::elsewhere::model::RemoteWorkspace>>;
 
@@ -114,6 +124,12 @@ struct ProjectsRead {
     objects: Arc<ShownById>,
     projects: Rc<Vec<ProjectSummary>>,
 }
+
+/// What the window reads of its own workspace's projects is something else than it was: heard while it is parked too,
+/// when nothing draws it.
+pub struct ProjectsMoved;
+
+impl EventEmitter<ProjectsMoved> for WindowView {}
 
 /// The workspaces' menu at the end of the bar, for the workspace the window is on, where the app gives one.
 pub type MenuOf =
@@ -227,8 +243,8 @@ struct Welcomed {
 }
 
 pub struct WindowView {
-    /// It opens under the light and the mark, and hasn't yet been kept from it.
-    launches: bool,
+    /// How it opens, under the light and the mark.
+    opening: Opening,
     /// The workspace it is a window on, whose tabs and places it keeps: this computer's (`HERE`), or a saved one.
     on: String,
     workspaces: Rc<Workspaces>,
@@ -319,6 +335,8 @@ pub struct WindowView {
     /// What waits in each project while a merge in it is under way, and what draws the bar again as one moves.
     yours: Option<(Yours, Task<()>)>,
     waiting: HashMap<String, usize>,
+    /// Its own workspace's projects as last told ([`ProjectsMoved`]).
+    told: Option<Rc<Vec<ProjectSummary>>>,
     looking: Option<Task<()>>,
     /// The window's listener on the workspaces, and what hears it on this thread.
     hearing: u64,
@@ -328,6 +346,7 @@ pub struct WindowView {
     drawn_in: Option<WindowId>,
     /// The whole frame drawn once the person's hand rests.
     settling: Option<Task<()>>,
+    hand: settling::Hand,
     /// When a key or the pointer was last pressed in it.
     touched: Instant,
     /// Told as the person presses a key or the pointer in it, or scrolls.
@@ -370,7 +389,7 @@ impl WindowView {
             }
         });
         let mut window = WindowView {
-            launches: launches(),
+            opening: Opening::of_a_window(),
             on: on.to_owned(),
             workspaces: workspaces.clone(),
             chrome: super::WindowChrome::default(),
@@ -421,11 +440,13 @@ impl WindowView {
             warm: None,
             yours: None,
             waiting: HashMap::new(),
+            told: None,
             looking: None,
             hearing,
             parked: false,
             drawn_in: None,
             settling: None,
+            hand: settling::Hand::new(cx.background_executor().now()),
             touched: Instant::now(),
             used: None,
             drawn: None,
@@ -1172,6 +1193,17 @@ impl WindowView {
         }
         self.first_screen(cx);
         self.keep_warm(cx);
+        self.tell_projects(cx);
+    }
+
+    fn tell_projects(&mut self, cx: &mut Context<WindowView>) {
+        let Some(projects) = self.projects_of(&self.on, cx) else {
+            return;
+        };
+        if !(self.told.as_ref()).is_some_and(|told| Rc::ptr_eq(told, &projects)) {
+            self.told = Some(projects);
+            cx.emit(ProjectsMoved);
+        }
     }
 
     /// The first screen, made once this computer's projects are read and there is none, and let go once it is over.
@@ -1820,6 +1852,15 @@ impl WindowView {
                     .into_any_element();
                 return Some((page, true));
             }
+            Some(Standing::Stopped(Stop::Newer { version })) => {
+                let release = release_of(version.as_deref());
+                let page = DataNotMoved::new("data-not-moved", StoppedAt::Newer, None, "")
+                    .version(version.map(SharedString::from));
+                let page = dressed!(page)
+                    .on_get(move |_, cx| super::host(cx).open_page(&release))
+                    .into_any_element();
+                return Some((page, true));
+            }
             Some(Standing::Stopped(Stop::GaveUp { code })) => {
                 let runtime = words().main.app.runtime;
                 centred(
@@ -1916,7 +1957,7 @@ impl WindowView {
     ) {
         self.touched = Instant::now();
         self.used(cx);
-        self.settling = Some(settling::once_at_rest(window, cx));
+        self.settling = Some(settling::once_at_rest(&self.hand, window, cx));
         // Parked behind another in the same OS window, it isn't the one the person is pressing keys in.
         if event.action.is_some()
             || self.parked
@@ -2104,28 +2145,11 @@ impl Render for WindowView {
         loops::drawn_by(window);
         let page = self.page(window, cx);
         match self.launching(cx) {
-            Some(launch) => page.relative().child(launch),
+            // Over the bar too, which stands before the rest of the window.
+            Some(launch) => page.relative().child(InFront::new(launch)),
             None => page,
         }
     }
-}
-
-/// Whether a window opens under the light and the mark: always, but in an app the end-to-end specs drive, where one that
-/// is about it asks for it (`ALTHAR_LAUNCH=play`) and the rest go straight to what they are about.
-fn launches() -> bool {
-    #[cfg(feature = "test-hooks")]
-    if std::env::var_os("ALTHAR_DRIVER").is_some() {
-        return std::env::var("ALTHAR_LAUNCH").is_ok_and(|asked| asked == "play");
-    }
-    true
-}
-
-/// How far the window's opening is: what it opens onto is waited for, is there, or can't be shown.
-enum Opens {
-    Waits,
-    Ready,
-    /// A page says why it doesn't open, which nothing plays over.
-    Says,
 }
 
 impl WindowView {
@@ -2156,21 +2180,13 @@ impl WindowView {
     /// What the window opens under, until it has (screens/Launch): the light and the mark where there is no project yet,
     /// and where there is something to come back to, the mark a moment.
     fn launching(&mut self, cx: &App) -> Option<Launch> {
-        if !self.launches {
-            return None;
-        }
         let workspace = &self.navigator.asked().workspace;
-        let ready = match self.opens(workspace, cx) {
-            Opens::Says => {
-                self.launches = false;
-                return None;
-            }
-            Opens::Ready => true,
-            Opens::Waits => false,
-        };
+        let opens = self.opens(workspace, cx);
         let projects = self.projects_of(workspace, cx);
         let comes_back = projects.is_some_and(|projects| !projects.is_empty());
-        Some(Launch::new("launch").ready(ready).quick(comes_back))
+        let here = workspace == HERE;
+        let (ready, quick) = self.opening.now(opens, here, comes_back)?;
+        Some(Launch::new("launch").ready(ready).quick(quick))
     }
 
     /// Where the page starts, under the bar: nothing to see or to reach, but where Tab goes on from once what was
@@ -2198,21 +2214,28 @@ impl WindowView {
         // What is pressed or dropped anywhere in it asks its own host, whatever is open over it.
         let presses = {
             let (host, me) = (self.host.clone(), cx.entity().downgrade());
-            let used = self.used.clone();
+            let (used, hand) = (self.used.clone(), self.hand.clone());
             gpui_kit::canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
                     let (down, up) = (host.clone(), host.clone());
-                    let held = me.clone();
+                    let (pressed, let_go) = (hand.clone(), hand.clone());
                     window.on_mouse_event(move |_: &gpui_kit::MouseDownEvent, phase, _, cx| {
                         if phase.capture() {
                             super::keep_host(down.clone(), cx);
-                            // Not while a button is held, as something may be dragged.
-                            let _ = held.update(cx, |this, _| this.settling = None);
+                            pressed.holds(true);
                         }
                     });
                     let used = used.clone();
+                    let moving = hand.clone();
+                    window.on_mouse_event(move |event: &gpui_kit::MouseMoveEvent, _, _, cx| {
+                        moving.moved(cx.background_executor().now());
+                        // A release the window never heard, outside it.
+                        moving.holds(event.pressed_button.is_some());
+                    });
+                    let scrolling = hand.clone();
                     window.on_mouse_event(move |_: &gpui_kit::ScrollEvent, phase, _, cx| {
+                        scrolling.moved(cx.background_executor().now());
                         if let Some(used) = used.as_ref().filter(|_| phase.capture()) {
                             used(cx);
                         }
@@ -2220,10 +2243,12 @@ impl WindowView {
                     window.on_mouse_event(move |_: &gpui_kit::MouseUpEvent, phase, window, cx| {
                         if phase.capture() {
                             super::keep_host(up.clone(), cx);
+                            let_go.holds(false);
                             let _ = me.update(cx, |this, cx| {
                                 this.touched = Instant::now();
                                 this.used(cx);
-                                this.settling = Some(settling::once_at_rest(window, cx));
+                                this.settling =
+                                    Some(settling::once_at_rest(&this.hand, window, cx));
                             });
                         }
                     });

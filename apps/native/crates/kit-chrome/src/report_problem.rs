@@ -546,7 +546,7 @@ mod tests {
     use gpui_kit::{IntoElement, Role};
 
     use super::*;
-    use crate::offline::harness;
+    use crate::harness;
 
     const SHOT: &str = "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%221280%22%20height%3D%22840%22%20viewBox%3D%220%200%201280%20840%22%3E%3Crect%20width%3D%221280%22%20height%3D%22840%22%20fill%3D%22%23f4f2ec%22%2F%3E%3C%2Fsvg%3E";
 

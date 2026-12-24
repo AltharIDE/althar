@@ -105,12 +105,32 @@ if (options.lists) {
   process.exit(0)
 }
 
+/** What is read of a node here: its place in the tree, and in the window. */
+interface Read {
+  readonly role: string
+  readonly depth: number
+  readonly box: { readonly y: number; readonly height: number }
+}
+
+/**
+ * Without the turns of a conversation that stand wholly outside the window, and all in them: each app draws some past what
+ * shows, as many as its own list has it, and no one sees which.
+ */
+const within = <Node extends Read>(nodes: ReadonlyArray<Node>, height: number): Node[] => {
+  let out: number | undefined
+  return nodes.filter(({ role, depth, box }) => {
+    if (out !== undefined && depth > out) return false
+    out = role === 'article' && (box.y + box.height <= 0 || box.y >= height) ? depth : undefined
+    return out === undefined
+  })
+}
+
 /** What the window shows, as `case.json` has it, but for its name and its size. */
-const readOf = async (app: App): Promise<Record<string, unknown>> => {
+const readOf = async (app: App, height: number): Promise<Record<string, unknown>> => {
   const ask = NATIVE.get(app)
   if (ask !== undefined) {
     const { nodes, texts } = await ask('case')
-    return { nodes, texts }
+    return { nodes: within(nodes as Read[], height), texts }
   }
   const { page } = ELECTRON.get(app) ?? fail('neither app')
   const cdp = await page.context().newCDPSession(page)
@@ -119,18 +139,18 @@ const readOf = async (app: App): Promise<Record<string, unknown>> => {
     await cdp.send('DOM.enable')
     const size = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
     const { caseNodes, texts } = await readPage(page, cdp, { x: 0, y: 0, ...size })
-    return { nodes: caseNodes, texts }
+    return { nodes: within(caseNodes, height), texts }
   } finally {
     await cdp.detach()
   }
 }
 
 /** A read of the window twice the same, `every` ms apart: what arrives late (a picture, a computer's answer) has. */
-const standing = async (app: App, every = 300, within = 15_000) => {
+const standing = async (app: App, height: number, every = 300, within = 15_000) => {
   let before = ''
   for (const end = performance.now() + within; ;) {
     await app.window.still()
-    const read = await readOf(app)
+    const read = await readOf(app, height)
     const now = JSON.stringify(read)
     if (now === before) return { read, settled: true }
     if (performance.now() > end) return { read, settled: false }
@@ -193,6 +213,7 @@ const capture = async (kind: 'electron' | 'native', scale: number, on: On) => {
         await screen.open(app)
         for (const { width, height } of options.sizes) {
           await window.setSize(width, height)
+          if (screen.anew === true) await screen.open(app)
           for (const theme of options.themes) {
             const key = caseKey(screen.name, theme, scale, [`w${width}`])
             const folder = join(options.out, kind, key)
@@ -201,7 +222,7 @@ const capture = async (kind: 'electron' | 'native', scale: number, on: On) => {
             await wears(app, theme)
             // On the bar, over nothing that answers it.
             await window.mouse.move(Math.round(width / 2), 2)
-            const { read, settled } = await standing(app)
+            const { read, settled } = await standing(app, height)
             // An artifact's page is a view of its own over Electron's window, which the window's own picture leaves out.
             const paged = (await app.canvas.shown()) !== null
             const shot = { path: join(folder, 'shot.png') }

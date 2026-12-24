@@ -1511,6 +1511,10 @@ impl StateInner {
                 let mut item_origin = bounds.origin + Point::new(padding.left, padding.top);
                 item_origin.y -=
                     layout_response.scroll_top.offset_in_item + layout_response.leading;
+                // Scrolled by whole pixels of the screen, as every other box is and as Chromium scrolls: each row keeps its
+                // own fraction of one, so its words and lines stay as far apart as they were wherever it is scrolled to.
+                let scrolled = self.scroll_top(&layout_response.scroll_top);
+                item_origin.y += scrolled - window.pixel_snap(scrolled);
                 for item in &mut layout_response.item_layouts {
                     let from = window.states_used();
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
@@ -4466,6 +4470,46 @@ mod test {
         ListOffset {
             item_ix,
             offset_in_item: px(offset),
+        }
+    }
+
+    #[gpui::test]
+    fn test_scrolls_by_whole_pixels(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let scale = cx.update(|window, _| window.scale_factor());
+        // Rows of a fraction of a pixel each: a row's top is that of the rows before it, less whole pixels.
+        let height = 20.25;
+        for alignment in [super::ListAlignment::Top, super::ListAlignment::Bottom] {
+            let state = ListState::new(20, alignment, px(0.)).measure_all();
+            for scrolled in [0., 7.4, 33.35, 60.8] {
+                let painted = Rc::new(RefCell::new(Vec::new()));
+                let paints = painted.clone();
+                draw_list(
+                    &state,
+                    100.,
+                    move |ix| painted_item(ix, height, &paints),
+                    cx,
+                );
+                state.scroll_by(px(if alignment == super::ListAlignment::Top {
+                    scrolled
+                } else {
+                    -scrolled
+                }));
+                painted.borrow_mut().clear();
+                let paints = painted.clone();
+                draw_list(
+                    &state,
+                    100.,
+                    move |ix| painted_item(ix, height, &paints),
+                    cx,
+                );
+                for (ix, top, _) in painted.borrow().iter() {
+                    let gone = (*ix as f32 * height - f32::from(*top)) * scale;
+                    let off = (gone - gone.round()).abs();
+                    assert!(off < 0.05, "{alignment:?} by {scrolled}: row {ix} at {top}");
+                }
+                assert!(!painted.borrow().is_empty());
+            }
         }
     }
 
