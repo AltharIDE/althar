@@ -13,6 +13,7 @@ import s from './Privacy.module.css'
  * its top, and the page itself on the thesis's cream paper under it, one
  * reading column. Every claim here is what the code does
  * (apps/desktop/src/main/diagnostics/usageData.ts, crashReports.ts, report/,
+ * this site's lib/analytics.ts,
  * apps/relay/PROTOCOL.md section 10, and althar-mobile's src/ and modules/);
  * change this page when that changes, and when the phone app gains a library
  * that talks to anyone. Althar's relay isn't running yet (its names,
@@ -23,7 +24,7 @@ import s from './Privacy.module.css'
  */
 
 /** When this page last changed. */
-const UPDATED = '16 Dec 2026'
+const UPDATED = '24 Dec 2026'
 
 /** Where privacy questions and deletion requests go. */
 const MAIL = 'mailto:hello@althar.ai'
@@ -47,7 +48,8 @@ const PARTS: Part[] = [
         <p>
           The app on your computer sends us two small things, both anonymous and both on until you turn them off:{' '}
           <strong>usage data</strong>, the steps people take, and <strong>crash reports</strong>, what failed in Althar’s own code. A{' '}
-          <strong>problem report</strong> goes only when you write one and press send. This site sets no cookies and runs no analytics.
+          <strong>problem report</strong> goes only when you write one and press send. This site sets no cookies, and counts visits{' '}
+          <a href="#site">without telling us who you are</a>.
         </p>
         <p>
           <a href="#phone">Althar for iPhone and Android</a> has no analytics or crash reports of ours. It connects to your own home, the
@@ -295,12 +297,22 @@ const PARTS: Part[] = [
     body: (
       <>
         <p>
-          althar.ai sets no cookies and runs no analytics or tracking scripts. It’s served by Cloudflare, which keeps the usual short-lived
-          request logs to run and protect the site. The download button asks GitHub, from your browser, for the latest release.
+          althar.ai sets no cookies and keeps nothing in your browser. It’s served by Cloudflare, which keeps the usual short-lived request
+          logs to run and protect the site. The download button asks GitHub, from your browser, for the latest release.
+        </p>
+        <p>
+          To see which pages people read and how they found us, the site counts visits with <a href="https://posthog.com">PostHog</a>, in
+          the US. It sends the pages you open and when you leave them, presses on Download and on links to our GitHub, the site or campaign
+          link you came from, and your browser, system, language, time zone and screen size. It doesn’t record your screen or what you type.
+        </p>
+        <p>
+          To count visitors without a cookie, PostHog turns your internet address and browser into a code that changes each day, so we can’t
+          tell who you are or follow you from one day to the next. If your browser sends Do Not Track or Global Privacy Control, the site
+          sends PostHog nothing.
         </p>
         <p>
           A phone’s pairing link opens <code>althar.ai/pair</code>. The code in it comes after the <code>#</code>, which your browser never
-          sends to us.
+          sends to us, and visits to that page aren’t counted.
         </p>
       </>
     ),
