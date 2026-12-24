@@ -1082,6 +1082,14 @@ impl WgpuRenderer {
         }
     }
 
+    /// Lets go of the frame kept, for a window no one sees: the next is drawn whole, and kept again.
+    pub fn let_go_of_frame(&mut self) {
+        self.settle();
+        if let Some(core) = self.core_mut() {
+            core.kept = None;
+        }
+    }
+
     pub fn draw(&mut self, scene: &Scene) -> bool {
         self.settle();
         #[cfg(target_family = "wasm")]
