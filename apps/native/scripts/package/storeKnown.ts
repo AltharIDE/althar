@@ -53,10 +53,13 @@ export const older = (one: string, other: string): boolean => {
 /** Whether a version goes out as the native app. */
 export const shipsNative = (version: string, firstNative: string | null): boolean => firstNative !== null && !older(version, firstNative)
 
+/** Whether a release is the native app's, by what only it carries: its symbols. release.json alone can't say once the switch is taken back. */
+const isNative = ({ assets = [] }: Release) => assets.some(({ name }) => name.endsWith('-symbols.tar.gz'))
+
 /** The newest Electron release people have: the app's, published, and before the first native one. */
 export const lastElectron = (releases: ReadonlyArray<Release>, firstNative: string | null): string | undefined =>
   releases
-    .filter(({ tag_name, draft, prerelease }) => /^v\d+\.\d+\.\d+$/.test(tag_name) && !draft && !prerelease)
+    .filter((release) => /^v\d+\.\d+\.\d+$/.test(release.tag_name) && !release.draft && !release.prerelease && !isNative(release))
     .map(({ tag_name }) => tag_name)
     .filter((tag) => firstNative === null || older(tag, firstNative))
     .toSorted((a, b) => (older(a, b) ? 1 : -1))[0]
