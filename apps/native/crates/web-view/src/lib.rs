@@ -624,11 +624,19 @@ impl PageView {
                     FromHelper::Selected { text, .. } => {
                         // Selected by the person, not by the page itself, as Chromium has it.
                         #[cfg(target_os = "linux")]
-                        if self.worked.is_some_and(|at| at.elapsed() < BY_HAND) {
+                        if !text.is_empty() && self.worked.is_some_and(|at| at.elapsed() < BY_HAND)
+                        {
                             cx.write_to_primary(ClipboardItem::new_string(text));
                         }
                         #[cfg(not(target_os = "linux"))]
-                        let _ = text;
+                        althar_kit::editing::focused(
+                            &self.focus,
+                            move |_| althar_kit::editing::Said {
+                                selected: text.clone(),
+                                ..Default::default()
+                            },
+                            cx,
+                        );
                         return;
                     }
                     FromHelper::Cursor { cursor, .. } => {
