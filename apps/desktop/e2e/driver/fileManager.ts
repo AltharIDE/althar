@@ -127,6 +127,7 @@ $user = Add-Type -PassThru -Name Screen -Namespace Althar -MemberDefinition @'
 [DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr more);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect at);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr box, int which);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title);
@@ -244,26 +245,17 @@ switch ($ask.does) {
   }
   'escape' { Send-Keys '{ESC}'; 'null' }
   'choose' {
-    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-    Start-Sleep -Milliseconds 700
-    $all = [System.Windows.Automation.TreeScope]::Descendants
-    $id = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
-    $kind = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
-    $is = { param($what, $value) New-Object System.Windows.Automation.PropertyCondition($what, $value) }
-    $box = [System.Windows.Automation.AutomationElement]::FromHandle((Get-Box))
-    # Its own field, by the numbers Windows gives them: a folder's and a file's.
-    $field = $null
-    foreach ($one in $box.FindAll($all, (& $is $kind ([System.Windows.Automation.ControlType]::Edit)))) {
-      if ($one.Current.AutomationId -in '1152', '1148') { $field = $one }
-    }
-    if (-not $field) { throw 'The picker has no field for a path' }
-    $field.SetFocus()
-    Send-Keys ('^a' + $ask.path)
-    Start-Sleep -Milliseconds 700
-    # Select Folder, or Open, pressed by the pointer.
-    $takes = $box.FindFirst($all, (& $is $id '1')).Current.BoundingRectangle
-    [void]$user::SetCursorPos($takes.X + $takes.Width / 2, $takes.Y + $takes.Height / 2)
+    # Typed where the picker puts the caret as it opens, its field for a name, and taken by its first button: Select Folder, or Open.
+    Start-Sleep -Milliseconds 1500
+    Send-Keys $ask.path
+    Start-Sleep -Milliseconds 1000
+    $takes = $user::GetDlgItem((Get-Box), 1)
+    if ($takes -eq [IntPtr]::Zero) { throw 'The picker has no button to take it by' }
+    $at = New-Object Althar.Screen+Rect
+    [void]$user::GetWindowRect($takes, [ref]$at)
+    [void]$user::SetCursorPos(($at.Left + $at.Right) / 2, ($at.Top + $at.Bottom) / 2)
     $user::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); $user::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 1000
     'null'
   }
   'picture' {

@@ -19,4 +19,6 @@ on run {copied}
 end run
 SCRIPT
 osascript -l JavaScript -e 'ObjC.import("AppKit"); "Finder left: " + ObjC.deepUnwrap($.NSPasteboard.generalPasteboard.types).join(", ")'
-FINDER_COPIED="$file" python3 "$(dirname "$0")/run.py" gpui_platform_macos test_read_what_finder_copied -- --ignored
+here="$(cd "$(dirname "$0")" && pwd)"
+FINDER_COPIED="$file" python3 "$here/../../../../.github/scripts/ran.py" test_read_what_finder_copied -- \
+  python3 "$here/run.py" gpui_platform_macos test_read_what_finder_copied -- --ignored
