@@ -782,6 +782,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     GPU was taken for it, looked for each frame for as long as it took: a computer whose GPU is gone (an external one
     unplugged, a driver that stays down), or that never had one, showed its last frame for good. Software is taken after ten
     tries, or at once where it was software that drew, as Chromium goes over to it.
+188. **A window on X11 follows the desktop's scale as it changes** (`gpui_platform_linux`). A desktop's text size and scale come
+    by `Xft.dpi`, which was read once, as the app started. The root window's resources are listened to, and each window is
+    drawn at the new scale where it is, as Chromium draws its own. The least a window may be was said in pixels of scale 1, too.
 
 ### What the patches don't do yet
 
