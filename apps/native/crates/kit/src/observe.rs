@@ -943,6 +943,8 @@ mod recording {
         lines: Vec<PaintedText>,
         /// Those of them that are no text of the page ([`super::beside_text`]).
         beside: Vec<Range<usize>>,
+        /// Those of them that an item gone from its list says as it fades ([`super::leaving_item`]).
+        left: Vec<Range<usize>>,
     }
 
     /// Says the line painted last whole, where it was drawn cut.
@@ -1171,6 +1173,16 @@ mod recording {
             .collect()
     }
 
+    /// The lines of [`painted_text`] that items gone from their lists say as they fade: on the web they stand at the end
+    /// of the body, out of the story.
+    pub fn left_text(window: &Window) -> Vec<Range<usize>> {
+        FRAMES.with(|frames| {
+            let frames = frames.borrow();
+            let frame = frames.get(&key(window));
+            frame.map(|frame| frame.left.clone()).unwrap_or_default()
+        })
+    }
+
     /// An element whose lines are no text of the page ([`super::beside_text`]).
     pub struct Beside(pub(super) gpui_kit::AnyElement);
 
@@ -1288,7 +1300,18 @@ mod recording {
             window: &mut Window,
             cx: &mut App,
         ) {
+            if !self.1 {
+                self.0.paint(window, cx);
+                return;
+            }
+            let start = take_lines(window);
             self.0.paint(window, cx);
+            let end = take_lines(window);
+            FRAMES.with(|frames| {
+                if let Some(frame) = frames.borrow_mut().get_mut(&key(window)) {
+                    frame.left.push(start..end);
+                }
+            });
         }
     }
 

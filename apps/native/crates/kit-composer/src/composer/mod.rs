@@ -20,7 +20,11 @@ pub mod quote;
 #[path = "tests.rs"]
 mod web_tests;
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+};
 
 use crate::commands::{CommandPanel, CommandState, ComposerCommand, PickSource};
 use crate::comments::CommentChip;
@@ -1396,30 +1400,45 @@ impl RenderOnce for Composer {
                     .when_some(send_now, |right, send_now| right.child(send_now))
                     .when_some(self.meter, |right, meter| right.element(meter))
                     .when_some(on.on_add_files.clone(), |right, add| {
-                        right.element(
-                            IconButton::new(
-                                (id.clone(), "add-files"),
-                                IconName::Clip,
-                                t.add_files.clone(),
+                        right
+                            .element(
+                                IconButton::new(
+                                    (id.clone(), "add-files"),
+                                    IconName::Clip,
+                                    t.add_files.clone(),
+                                )
+                                .on_click(move |_, window, cx| {
+                                    // The system's picker, as the web's file input opens it; what is picked is read
+                                    // from its paths.
+                                    let picked = althar_kit::files::picker::pick_files(cx);
+                                    let add = add.clone();
+                                    window
+                                        .spawn(cx, async move |cx| {
+                                            let paths = picked.await;
+                                            if !paths.is_empty() {
+                                                cx.update(|window, cx| {
+                                                    read_paths(
+                                                        paths,
+                                                        AddedBy::Pick,
+                                                        add,
+                                                        window,
+                                                        cx,
+                                                    )
+                                                })
+                                                .ok();
+                                            }
+                                        })
+                                        .detach();
+                                }),
                             )
-                            .on_click(move |_, window, cx| {
-                                // The system's picker, as the web's file input opens it; what is picked is read
-                                // from its paths.
-                                let picked = althar_kit::files::picker::pick_files(cx);
-                                let add = add.clone();
-                                window
-                                    .spawn(cx, async move |cx| {
-                                        let paths = picked.await;
-                                        if !paths.is_empty() {
-                                            cx.update(|window, cx| {
-                                                read_paths(paths, AddedBy::Pick, add, window, cx)
-                                            })
-                                            .ok();
-                                        }
-                                    })
-                                    .detach();
-                            }),
-                        )
+                            // The web's file input, which the button opens and nobody sees.
+                            .child(
+                                El::new()
+                                    .tag("input")
+                                    .attr("type", "file")
+                                    .attr("data-opened-by", t.add_files.clone())
+                                    .style("display", "none"),
+                            )
                     })
                     .when_some(recording, |right, recording| right.child(recording))
                     .when_some(mic, |right, mic| right.element(mic))
@@ -1547,6 +1566,21 @@ impl RenderOnce for Composer {
             .as_ref()
             .map(|_| focus_handle(&(id.clone(), "form").into(), window, cx));
         // What is attached grows in, and fades once taken off, the rest sliding to where that leaves them.
+        // What comes over them moves them too, and nothing else: not a word typed.
+        let over_them = {
+            let note =
+                on.on_add_files.is_some() && p.file_note.as_ref().is_some_and(|it| !it.is_empty());
+            let arrived = p
+                .dictation
+                .as_ref()
+                .is_some_and(|dictation| dictation.arrived);
+            let mut hasher = DefaultHasher::new();
+            for queued in &p.queued {
+                queued.id.hash(&mut hasher);
+            }
+            (note, arrived, not_sent).hash(&mut hasher);
+            hasher.finish()
+        };
         let lists = list_motion(
             (id.clone(), "attached-motion"),
             vec![(
@@ -1559,6 +1593,7 @@ impl RenderOnce for Composer {
             )],
             MotionOptions {
                 enter: Enter::Grow,
+                revision: over_them,
                 ..MotionOptions::default()
             },
             window,

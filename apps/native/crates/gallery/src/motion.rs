@@ -222,9 +222,15 @@ impl Recorder {
                 self.names.insert(key.clone(), part.name);
             }
         }
+        // One of a list that has slid there since: the web's list puts back what it set of its style as it ends.
+        let shift = |row: &Row| row.moves.map(|moves| moves.shift);
+        let landed = self.samples.last().is_some_and(|(_, last)| {
+            read.iter()
+                .any(|(key, row)| last.get(key).is_some_and(|was| shift(was) != shift(row)))
+        });
         self.samples.push((at, read));
         let page = said(published);
-        self.altered = self.page.replace(page) != Some(page);
+        self.altered = self.page.replace(page) != Some(page) || landed;
         Ok(())
     }
 
@@ -241,10 +247,10 @@ impl Recorder {
                 return;
             };
             let was = last.iter().find(|(node, row)| {
-                matches!(node, Key::Node(_))
-                    && !here.contains(node)
+                // Its own node's, or one that went as another of its name came: only a node's row has an alias.
+                !here.contains(node)
                     && row.alias == Some(part.name)
-                    && !boxes_differ(row.laid, part.laid)
+                    && stands_there(row.laid, part.laid)
             });
             let Some(was) = was.map(|(node, _)| node.clone()) else {
                 continue;
@@ -284,6 +290,42 @@ impl Recorder {
         }
     }
 
+    /// What was sampled of `was` is one's that went, by the part it stands for: what is drawn as it from here is another.
+    fn went(&mut self, was: &Key, name: &'static str) {
+        self.again += 1;
+        let mut hasher = DefaultHasher::new();
+        ("again", self.again).hash(&mut hasher);
+        let went = Key::Part(hasher.finish());
+        for (_, read) in &mut self.samples {
+            if let Some(row) = read.remove(was) {
+                read.insert(went.clone(), row);
+            }
+        }
+        for key in &mut self.seen {
+            if key == was {
+                *key = went.clone();
+            }
+        }
+        for parent in self.parents.values_mut() {
+            if parent == was {
+                *parent = went.clone();
+            }
+        }
+        if let Some(parent) = self.parents.get(was).cloned() {
+            self.parents.insert(went.clone(), parent);
+        }
+        fn hand_on<V>(all: &mut HashMap<Key, V>, was: &Key, went: &Key) {
+            if let Some(value) = all.remove(was) {
+                all.insert(went.clone(), value);
+            }
+        }
+        hand_on(&mut self.steps, was, &went);
+        hand_on(&mut self.runs, was, &went);
+        hand_on(&mut self.places, was, &went);
+        hand_on(&mut self.inks, was, &went);
+        self.names.insert(went, name);
+    }
+
     /// Whether a part was last drawn somewhere in a node.
     fn within(&self, part: &Key, node: &Key) -> bool {
         std::iter::successors(self.parents.get(part), |above| self.parents.get(above))
@@ -300,47 +342,27 @@ impl Recorder {
                 continue;
             }
             let was = Key::Node(*id);
+            // The parts drawn in it went with it, and are others too (a pill's pieces, once its card has shut).
+            let held: Vec<Key> = (self.seen.iter())
+                .filter(|key| matches!(key, Key::Part(_)) && self.within(key, &was))
+                .cloned()
+                .collect();
             let alias = (self.samples.iter())
                 .find_map(|(_, read)| read.get(&was).and_then(|row| row.alias));
-            let Some(name) = alias else {
+            match alias {
+                Some(name) => self.went(&was, name),
                 // Nothing the web would name: what holds it went with it, and says so.
-                for (_, read) in &mut self.samples {
-                    read.remove(&was);
-                }
-                continue;
-            };
-            self.again += 1;
-            let mut hasher = DefaultHasher::new();
-            ("again", self.again).hash(&mut hasher);
-            let went = Key::Part(hasher.finish());
-            for (_, read) in &mut self.samples {
-                if let Some(row) = read.remove(&was) {
-                    read.insert(went.clone(), row);
+                None => {
+                    for (_, read) in &mut self.samples {
+                        read.remove(&was);
+                    }
                 }
             }
-            for key in &mut self.seen {
-                if *key == was {
-                    *key = went.clone();
+            for part in held {
+                if let Some(name) = self.names.get(&part).copied() {
+                    self.went(&part, name);
                 }
             }
-            for parent in self.parents.values_mut() {
-                if *parent == was {
-                    *parent = went.clone();
-                }
-            }
-            if let Some(parent) = self.parents.get(&was).cloned() {
-                self.parents.insert(went.clone(), parent);
-            }
-            fn hand_on<V>(all: &mut HashMap<Key, V>, was: &Key, went: &Key) {
-                if let Some(value) = all.remove(was) {
-                    all.insert(went.clone(), value);
-                }
-            }
-            hand_on(&mut self.steps, &was, &went);
-            hand_on(&mut self.runs, &was, &went);
-            hand_on(&mut self.places, &was, &went);
-            hand_on(&mut self.inks, &was, &went);
-            self.names.insert(went, name);
         }
         let went: Vec<u64> = self.here.difference(&now).copied().collect();
         self.gone.extend(went);
@@ -1202,6 +1224,11 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             Some((row, parent))
         })
         .collect();
+    // Drawn in one sample alone, and gone since: nothing says it moved.
+    let stays = (recorder.samples.last()).is_some_and(|(_, read)| read.contains_key(key));
+    if pairs.len() == 1 && !stays {
+        return false;
+    }
     // One still easing its size when the samples ended (a countdown's bar) rests at another than it was sampled at.
     if let (Some((row, _)), Some(rest)) = (pairs.last(), recorder.rest.get(key))
         && recorder.ran_on
@@ -1514,6 +1541,16 @@ fn carried(recorder: &Recorder, key: &Key) -> bool {
         }
     }
     moved
+}
+
+/// Whether what was laid out at `one` is what stands at `two`, less than a pixel off: a copy is put where it was drawn, its
+/// slide rounded.
+fn stands_there(one: Bounds<Pixels>, two: Bounds<Pixels>) -> bool {
+    let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+    near(one.origin.x, two.origin.x)
+        && near(one.origin.y, two.origin.y)
+        && near(one.size.width, two.size.width)
+        && near(one.size.height, two.size.height)
 }
 
 /// Whether two boxes differ by more than their rounding.

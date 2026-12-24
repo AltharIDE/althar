@@ -926,13 +926,24 @@ const install = (story: string) => {
   const runSteps = async (steps: readonly Step[]) => {
     page.__scriptStarted = true
     const tally = { unread: 0, calls: 0, synthetic: 0 }
-    /** A check, given up to a second to hold, every 50 ms, as runScript gives it. */
+    // Until the page changes, or `most` ms on, as Testing Library's waitFor tries again: React takes up what some events
+    // change (a drag's leaving) in a task of its own, after the check that follows.
+    const changedOr = async (most: number) => {
+      let heard: MutationObserver | undefined
+      const changed = new Promise<void>((resolve) => {
+        heard = new MutationObserver(() => resolve())
+        heard.observe(document, { subtree: true, childList: true, attributes: true, characterData: true })
+      })
+      await Promise.race([changed, sleep(most)])
+      heard?.disconnect()
+    }
+    /** A check, given up to a second to hold, tried again as the page changes and every 50 ms. */
     const holds = async (ask: () => Promise<string | null | undefined> | string | null | undefined) => {
       const until = performance.now() + 1000
       for (;;) {
         const why = await ask()
         if (why === null || why === undefined || performance.now() >= until) return why
-        await sleep(50)
+        await changedOr(50)
       }
     }
     // Inside a waitFor a check is tried once, as the play's expect is there: the waitFor tries it again.

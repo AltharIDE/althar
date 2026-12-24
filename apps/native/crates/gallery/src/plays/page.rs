@@ -201,6 +201,14 @@ impl Page {
             .map(|(at, line)| page.line_of(at, line))
             .collect();
         page.blocks = blocks(&page.lines);
+        // What fades as it leaves its list says nothing here: on the web it stands out of the story.
+        let left = |at: usize| published.left.iter().any(|left| left.contains(&at));
+        page.blocks.retain(|block| !left(block.lines.start));
+        for element in &mut page.dom {
+            if !element.lines.is_empty() && left(element.lines.start) {
+                element.text = Default::default();
+            }
+        }
         Ok(page)
     }
 
