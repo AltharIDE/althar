@@ -9,6 +9,7 @@ mod automations;
 mod coming_next;
 mod home;
 mod launch;
+mod new_project;
 mod not_open;
 mod project_repositories;
 mod project_task_rules;
@@ -26,6 +27,7 @@ pub fn register(registry: &mut Registry) {
     coming_next::register(registry);
     home::register(registry);
     launch::register(registry);
+    new_project::register(registry);
     not_open::register(registry);
     project_repositories::register(registry);
     project_task_rules::register(registry);
