@@ -149,6 +149,10 @@ test('walks a first run from the tour to the project, which asks for its code ho
     await expect(page.getByRole('list', { name: 'Trackers' })).toBeVisible()
     await shoot(app, '5-issues')
     await page.getByRole('button', { name: 'Open kestrel' }).click()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await page.keyboard.press('Tab')
+    // Tab goes on into the project, from where the welcome's button was: not round from the window's bar.
+    await expect(page.getByRole('button', { name: 'kestrel', exact: true }).last()).toBeFocused()
 
     // The project, ready for its first message, its conversation asking for what the welcome didn't connect.
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()

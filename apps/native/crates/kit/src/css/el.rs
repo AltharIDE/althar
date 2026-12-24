@@ -745,6 +745,8 @@ pub enum Piece {
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Run {
     pub align: Option<TextAlign>,
+    /// `text-align: left`, said of what reads from the right too.
+    pub left: bool,
     pub indent: f32,
     pub white_space: Option<WhiteSpace>,
     pub word_break: Option<WordBreak>,
@@ -793,7 +795,7 @@ fn inline_run(pieces: Vec<Piece>, run: Run, place: Option<(ElementId, Stand)>) -
     }
     let mut inline = Inline::new();
     if let Some(align) = run.align {
-        inline = inline.text_align(align);
+        inline = inline.text_align(align).at_left(run.left);
     }
     if run.indent != 0. {
         inline = inline.text_indent(px(run.indent));
@@ -1659,6 +1661,10 @@ impl Type {
             }),
             run: Run {
                 align: css.text_align.or(self.run.align),
+                left: match css.text_align {
+                    Some(_) => css.text_left,
+                    None => self.run.left,
+                },
                 indent: css
                     .text_indent
                     .and_then(|indent| indent.px(font))
@@ -4099,6 +4105,14 @@ fn part_name(tree: &Tree, node: u32) -> Option<&'static str> {
     Some(crate::observe::intern(
         own.attr("role").unwrap_or(&own.tag).to_string(),
     ))
+}
+
+/// `child` at `level` (`z-index`) among what is around it, for an element the engine doesn't draw itself: as levels
+/// go here, twice the CSS's.
+pub fn stacked(child: impl IntoElement, level: i32) -> AnyElement {
+    let child = child.into_any_element();
+    let level = level * 2;
+    Stacked { child, level }.into_any_element()
 }
 
 /// `child`, a stacking context at `level` (`z-index`) among what is around it.
@@ -7821,6 +7835,39 @@ mod tests {
         let before = bounds_of(cx, Role::Heading);
         let first = bounds_of(cx, Role::Image);
         assert_eq!(f32::from(first.origin.y - before.bottom()), 12.);
+    }
+
+    /// Words that read from the right start at the right, but where what is around them says `text-align: left`: a
+    /// project's name in Home's list.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_reads_from_the_right_keeps_to_the_left_where_it_is_said() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let line = |align: Option<&'static str>| {
+                let row = El::new().style("width", "300px");
+                let row = match align {
+                    Some(align) => row.style("text-align", align),
+                    None => row,
+                };
+                row.child(El::new().text("מוצר"))
+            };
+            El::new()
+                .child(line(None))
+                .child(line(Some("start")))
+                .child(line(Some("left")))
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let lines = cx.update(|window, _| crate::observe::painted_text(window));
+        let at: Vec<f32> = lines
+            .iter()
+            .map(|line| line.bounds.origin.x.into())
+            .collect();
+        assert_eq!(at.len(), 3);
+        assert_eq!(at[0], at[1]);
+        assert!(at[0] - at[2] > 200., "{at:?}");
     }
 
     /// `<b>` is a step bolder than the words around it, as a browser has it, wherever its module says no weight.

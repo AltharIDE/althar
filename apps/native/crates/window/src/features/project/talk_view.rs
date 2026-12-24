@@ -891,20 +891,25 @@ impl TalkScreen {
     pub fn step(&mut self, forward: bool, cx: &mut Context<TalkScreen>) {
         if let Some((_, aside)) = &self.aside {
             aside.update(cx, |aside, cx| aside.step(forward, cx));
-        } else if let Some(item) = self.opened.code().step(&self.said(), forward) {
-            self.reveal(&item, cx);
+        } else if let Some((item, name)) = self.opened.code().step(&self.said(), forward) {
             // Only brought into view: the keys stay where they are.
-            (self.found, self.focuses_found) = (None, false);
+            if let Some(block) = self.block_with(&item) {
+                self.blocks.bring_name_to_middle(&block, name);
+            }
             cx.notify();
         }
     }
 
+    /// The block that holds an item, by its id.
+    fn block_with(&self, item: &str) -> Option<String> {
+        let blocks = &self.made.as_ref()?.blocks;
+        let block = blocks.iter().find(|block| holds_item(block, item))?;
+        Some(block.id().to_owned())
+    }
+
     /// Scrolls to an item's block, where the conversation holds it.
     fn reveal(&mut self, item: &str, cx: &mut Context<TalkScreen>) -> bool {
-        let Some(id) = self.made.as_ref().and_then(|made| {
-            let block = (made.blocks.iter()).find(|block| holds_item(block, item))?;
-            Some(block.id().to_owned())
-        }) else {
+        let Some(id) = self.block_with(item) else {
             return false;
         };
         self.found = Some((id.clone(), cx.focus_handle()));
@@ -1090,7 +1095,7 @@ impl TalkScreen {
                 opens_artifact(&self.goes, &workspace, project_id, &artifact, cx);
             }
             // A task's own: none of these is in the coordinator's thread.
-            ThreadAct::TrustBot(_)
+            ThreadAct::TrustBot { .. }
             | ThreadAct::UndoFrom(_)
             | ThreadAct::Push { .. }
             | ThreadAct::JoinChange(_)
@@ -1281,8 +1286,10 @@ impl TalkScreen {
                 ways_out: !busy,
                 undoable: HashSet::new(),
                 answers: self.answers.clone(),
+                trusting: BTreeMap::new(),
                 asking: None,
                 editor: false,
+                agents_off: self.model.agents_off(),
                 reads: self.parts.clone(),
                 previews: self.model.composing().previews.clone(),
                 pushing: HashSet::new(),

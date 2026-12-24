@@ -6,7 +6,8 @@ import { pathToFileURL } from 'node:url'
 import { FEEDS, ourName } from '../../../desktop/scripts/feeds.ts'
 
 /*
- * Whether a person can go back from this native release to the Electron app: only to one whose store has every migration this one's
+ * Whether the last Electron release is one a person can go to this native release from, and back to. To, by an updater that reads
+ * our feed, leaves alone what this computer is too old for, and tries the app before it puts it in place. Back, only to one whose store has every migration this one's
  * has, as an older app opens no window on a newer store (docs/plans/native/shell.md, "Going back"). Packaging a release asks it
  * first and refuses without it (package.ts); a check's package doesn't. Asked by itself, before anyone approves a release:
  *
@@ -90,8 +91,14 @@ export const assetOf = ({ tag_name, assets = [] }: Release, name: string): strin
 export const feedsMissing = ({ assets = [] }: { readonly assets?: ReadonlyArray<Pick<Asset, 'name'>> }): ReadonlyArray<string> =>
   FEEDS.map(ourName).filter((name) => !assets.some((asset) => asset.name === name))
 
-/** Fails, saying what to do, where the last Electron release would refuse this one's store. */
-export const assertStoreKnown = (): void => {
+/** What of the Electron app's updater a native release leans on, in apps/desktop/src/main/updates. */
+const LEANS_ON = ['channel.ts', 'runsHere.ts', 'trial.ts']
+
+/** Those a release's updater is without, by the names of its files. */
+export const updaterLacks = (theirs: ReadonlyArray<string>): ReadonlyArray<string> => LEANS_ON.filter((name) => !theirs.includes(name))
+
+/** Fails, saying what to do, where the last Electron release would refuse this one's store, or can't be left for it; that release's version. */
+export const assertStoreKnown = (): string => {
   const release = lastElectronOut()
   const last = release.tag_name
   const theirs = (github(`contents/${MIGRATIONS}?ref=${last}`) as ReadonlyArray<{ readonly name: string }>).map(({ name }) => name)
@@ -103,6 +110,15 @@ export const assertStoreKnown = (): void => {
         `(${missing.map((name) => name.replace(/\.ts$/, '')).join(', ')}). A person who went back to it would find no window. ` +
         'Release an Electron version that has them first, then cut this one.',
     )
+  const updates = 'apps/desktop/src/main/updates'
+  const lacks = updaterLacks(
+    (github(`contents/${updates}?ref=${last}`) as ReadonlyArray<{ readonly name: string }>).map(({ name }) => name),
+  )
+  if (lacks.length > 0)
+    throw new Error(
+      `A native release can't be cut: the updater of ${last}, the last Electron release, lacks ${lacks.join(', ')} (${updates}), so it ` +
+        'could put an app in place that can’t open. Release an Electron version that has them first.',
+    )
   const unread = feedsMissing(release)
   if (unread.length > 0)
     throw new Error(
@@ -112,6 +128,7 @@ export const assertStoreKnown = (): void => {
   process.stdout.write(
     `${last}, the last Electron release, has every migration of this store: a person can go back to it. It reads the feed this one is told of by.\n`,
   )
+  return last.replace(/^v/, '')
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {

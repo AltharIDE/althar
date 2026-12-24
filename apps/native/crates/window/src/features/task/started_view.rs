@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use althar_contract::{BoardSnapshot, HeardBoardCall, LinkedTask, ThreadSnapshot};
+use althar_contract::{BoardSnapshot, HeardBoardCall, LinkedTask, TaskPhase, ThreadSnapshot};
 use althar_kit::foundations::{IconName, TaskStatus as KitStatus};
 use althar_kit_chrome::task_parts::{PartIcon, PartTone, TaskPartModel};
 use althar_kit_thread::started_task::{StartedTask, StartedTone as KitTone};
@@ -45,6 +45,15 @@ pub fn board_of(model: &TaskModel, project_id: &str) -> Option<BoardSnapshot> {
         .board(project_id)
         .read(&synced.snapshot());
     board_snapshot_of(&board)
+}
+
+/// Whether a task the lead started counts down to starting on its own: its chip needs the clock to tick.
+pub fn counts_down(board: &BoardSnapshot, started: &[LinkedTask]) -> bool {
+    board.tasks.iter().any(|task| {
+        task.phase == TaskPhase::Planned
+            && (task.plan.as_ref()).is_some_and(|plan| plan.starts_at.is_some())
+            && started.iter().any(|one| one.thread_id == task.thread_id)
+    })
 }
 
 /// Where a started task stands as the board has it now; one the board no longer holds, long settled, says only that.

@@ -1403,12 +1403,11 @@ mod tests {
             let mut lilex = font("Lilex");
             lilex.letter_spacing = px(spacing);
             let font_id = fonts.font_id(&lilex).unwrap();
-            let width = |text: &str| {
+            let laid = |text: &str| {
                 let len = text.len();
-                let layout = fonts.layout_line(text, px(16.), &[FontRun { font_id, len }]);
-                f32::from(layout.width)
+                fonts.layout_line(text, px(16.), &[FontRun { font_id, len }])
             };
-            let bare = width("one two");
+            let bare = f32::from(laid("one two").width);
             for marked in [
                 "\u{200f}one two",
                 "one\u{200e} two",
@@ -1417,11 +1416,16 @@ mod tests {
                 "\u{202a}one two\u{202c}",
                 "\u{200e}\u{202d}one two\u{202c}",
                 "\u{2066}one two\u{2069}",
+                "\u{202e}one two\u{202c}",
+                "\u{200f}\u{202e}one two\u{202c}",
+                "\u{200f}\u{202e}one two",
             ] {
-                let marked_width = width(marked);
+                let layout = laid(marked);
+                let marked_width = f32::from(layout.width);
                 assert!(
                     (marked_width - bare).abs() < 0.01,
-                    "{marked:?}: {marked_width}, not {bare}"
+                    "{marked:?}: {marked_width}, not {bare}, as {:?}",
+                    layout.runs
                 );
             }
         }
