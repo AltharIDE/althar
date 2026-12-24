@@ -390,6 +390,13 @@ impl<'a> FontFallbackIter<'a> {
 
             match (is_mono, default_font_match_key.as_ref()) {
                 (false, None) => {
+                    // A family asked for by name with no face at that very weight is drawn in its nearest, as a
+                    // browser draws it, and not passed over for a font nobody named.
+                    let default_family = self.default_families[self.default_i - 1];
+                    let family_name = self.font_system.db().family_name(default_family).to_owned();
+                    if let Some(font) = self.nearest_in_family(&family_name) {
+                        return Some(font);
+                    }
                     missing_warn!(
                         "No default font match for {:?} at weight {}",
                         self.default_families[self.default_i - 1],

@@ -13,6 +13,7 @@ use std::{cell::Cell, rc::Rc};
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _},
+    control::fieldset_disabled,
     control::focus_handle,
     css::{El, Module, State, el},
     dom::focus_quietly,
@@ -434,8 +435,11 @@ impl RepositoryPick {
             name.push(' ');
             name.push_str(facts);
         }
+        let off = fieldset_disabled(cx);
         let toggle = {
-            let (on_pick, key) = (on_pick.clone(), key.clone());
+            // Its label presses it too: neither does in a form being sent.
+            let on_pick = on_pick.clone().filter(|_| !off);
+            let key = key.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| {
                 if let Some(on_pick) = &on_pick {
                     on_pick(&key, window, cx);
@@ -500,10 +504,18 @@ impl RepositoryPick {
             .tag("button")
             .attr("data-state", if on { "checked" } else { "unchecked" })
             .state(State::Checked, on)
+            .disabled(off)
             .id(box_id.clone())
             .pointer(pointer)
             .on(root)
-            .observed()
+            .finish(move |host| {
+                host.aria(Aria {
+                    disabled: off,
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
+            })
             .when(on, |tick| tick.child(mark));
         let mut label = el(&STYLES, "repo")
             .tag("label")
@@ -584,6 +596,8 @@ mod plays {
         ParentElement as _, Render, Role, SharedString, Styled as _, TestAppContext,
         TestDispatcher, VisualTestContext, Window, div, point, px,
     };
+
+    use althar_kit::control::fieldset;
 
     use super::{RepositoryChoice, RepositoryPick, RepositoryPickProps, RepositoryPickSaid};
 
@@ -741,6 +755,41 @@ mod plays {
         })
     }
 
+    #[test]
+    fn in_a_form_being_sent_no_repository_is_picked_by_its_box_or_its_name() {
+        let (log, mut app) = (Log::default(), harness::app());
+        let heard = log.clone();
+        let cx = harness::open(&mut app, move |_, _| {
+            let heard = heard.clone();
+            let pick = RepositoryPick::new("pick")
+                .props(RepositoryPickProps {
+                    repositories: Some(vec![RepositoryChoice {
+                        facts: None,
+                        id: "a".into(),
+                        name: "tide".into(),
+                        place: "~/code/tide".into(),
+                    }]),
+                    picked: vec![],
+                    text: RepositoryPickSaid::default(),
+                })
+                .on_pick(move |id, _, _| heard.borrow_mut().push(id.to_string()));
+            fieldset(true, pick).into_any_element()
+        });
+        let one = harness::nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == Role::CheckBox)
+            .expect("its box");
+        assert!(one.node.is_disabled());
+        harness::click(one.bounds.center(), cx);
+        // Along its row, where its name is.
+        harness::click(
+            one.bounds.center() + gpui_kit::point(gpui_kit::px(60.), gpui_kit::px(0.)),
+            cx,
+        );
+        harness::keys("tab space", cx);
+        assert!(log.borrow().is_empty());
+    }
+
     fn checkboxes(cx: &mut VisualTestContext) -> usize {
         harness::nodes(cx)
             .iter()
@@ -765,11 +814,15 @@ mod plays {
             halyard.node.toggled(),
             Some(gpui_kit::accesskit::Toggled::True)
         );
-        let kestrel = harness::node(
-            cx,
-            Role::CheckBox,
-            "kestrel ~/Projects/kestrel main · 2 h ago",
-        );
+        // Named by its path as it is drawn, which says where a folder gave way: these faces leave it short of room.
+        let kestrel = harness::nodes(cx)
+            .into_iter()
+            .find(|node| {
+                let name = node.node.label().unwrap_or_default().replace("/ ", "/");
+                node.node.role() == Role::CheckBox
+                    && name == "kestrel ~/Projects/kestrel main · 2 h ago"
+            })
+            .expect("kestrel's box");
         let bounds = kestrel.bounds;
         let _ = point(px(0.), px(0.));
         harness::click(

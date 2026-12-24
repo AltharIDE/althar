@@ -14,6 +14,7 @@
 //! on the work or on settling a review, always stands open.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use althar_contract::{
@@ -26,7 +27,9 @@ use regex::Regex;
 use super::blocks::{ArrivalBlock, Block, DividerBlock, Streaming, ThreadSource, blocks_of};
 use super::lines::fold_lines::{Foldable, LinesBlock};
 use super::model::{ToolKind, ToolState, carried_on, relayed};
-use super::parts::{Doing, NoticePart, Part, SetupStanding, doing_of, millis, setup_standing};
+use super::parts::{
+    Doing, NoticePart, Part, SetupStanding, doing_of, length, millis, setup_standing,
+};
 use super::turn_time::{Spent, duration, spent_of, turn_of_items};
 use crate::shared::items::handed::{Handed, PartHanded, handed_by};
 use crate::shared::items::model::id_of;
@@ -407,6 +410,72 @@ fn is_empty(part: &Part) -> bool {
     }
 }
 
+/// The round its lead's turn runs in, as it was last made: what streams on in it is put in it, and it alone is made again.
+pub struct AtWork {
+    gathered: Gathering,
+    at: HashMap<String, String>,
+    worktree: Option<String>,
+}
+
+impl AtWork {
+    /// The round's id.
+    pub fn id(&self) -> &str {
+        &self.gathered.id
+    }
+
+    /// Puts in how far a message or a thought of it has come, which said `was`: whether that is all it changes of the
+    /// thread. Not where it said nothing until now or says nothing any more, as a round holds only what a person could see;
+    /// nor where the round didn't show what was heard of it, as the store was ahead.
+    pub fn hear(&mut self, id: &str, was: &str, text: &str) -> bool {
+        if was.trim().is_empty() || text.trim().is_empty() || length(text) < length(was) {
+            return false;
+        }
+        let held = self
+            .gathered
+            .steps
+            .iter_mut()
+            .rev()
+            .find_map(|step| match step {
+                WorkStep::Part(Part::Message(message)) if message.id == id => {
+                    Some(&mut message.text)
+                }
+                WorkStep::Part(Part::Thought(thought)) if thought.id == id => {
+                    Some(&mut thought.text)
+                }
+                _ => None,
+            });
+        match held {
+            Some(held) if held == was => {
+                text.clone_into(held);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The round as of `now`.
+    pub fn round(&self, now: &str) -> Round {
+        // Where its time went is said once it is over.
+        let spending = |_: Vec<&str>| None;
+        let worktree = self.worktree.as_deref();
+        round_of(&self.gathered, true, &self.at, worktree, now, &spending)
+    }
+}
+
+/// A thread's blocks with the round at work as it is now, and where that stands: every other is the very one it was. None
+/// where the round isn't one of them.
+pub fn with_at_work(
+    blocks: &[Rc<RoundBlock>],
+    round: Box<Round>,
+) -> Option<(usize, Vec<Rc<RoundBlock>>)> {
+    let at = blocks
+        .iter()
+        .rposition(|block| (block.as_round()).is_some_and(|was| was.live && was.id == round.id))?;
+    let mut now = blocks.to_vec();
+    now[at] = Rc::new(RoundBlock::Round(round));
+    Some((at, now))
+}
+
 /// A task's thread in rounds, oldest first, with what is still being written but not yet read at the end.
 pub fn rounds_of(
     source: &ThreadSource,
@@ -414,6 +483,16 @@ pub fn rounds_of(
     ago: &dyn Fn(&str) -> String,
     now: &str,
 ) -> Vec<RoundBlock> {
+    rounds_at_work(source, streaming, ago, now).0
+}
+
+/// The same, with the round its lead is at work in, to be made again by itself as its words stream.
+pub fn rounds_at_work(
+    source: &ThreadSource,
+    streaming: &Streaming,
+    ago: &dyn Fn(&str) -> String,
+    now: &str,
+) -> (Vec<RoundBlock>, Option<AtWork>) {
     let items = source.items;
     let (turn_running, worktree) = (source.turn_running, source.worktree);
     let mut at: HashMap<String, String> = HashMap::new();
@@ -531,6 +610,18 @@ pub fn rounds_of(
     let mut pending: Vec<WorkStep> = Vec::new();
     let build =
         |gathered: &Gathering, live: bool| round_of(gathered, live, &at, worktree, now, &spending);
+    let mut at_work: Option<Gathering> = None;
+    let mut close =
+        |open: &mut Option<Gathering>, live_id: &Option<String>, out: &mut Vec<RoundBlock>| {
+            let Some(done) = open.take() else {
+                return;
+            };
+            let live = Some(&done.id) == live_id.as_ref();
+            out.push(RoundBlock::Round(Box::new(build(&done, live))));
+            if live {
+                at_work = Some(done);
+            }
+        };
     for (index, block) in blocks.into_iter().enumerate() {
         match block {
             Block::Turn(mut turn) => {
@@ -546,10 +637,7 @@ pub fn rounds_of(
                     .as_ref()
                     .is_none_or(|open| open.agent_id != turn.agent_id)
                 {
-                    if let Some(done) = open.take() {
-                        let live = Some(&done.id) == live_id.as_ref();
-                        out.push(RoundBlock::Round(Box::new(build(&done, live))));
-                    }
+                    close(&mut open, &live_id, &mut out);
                     open = Some(Gathering {
                         id: turn.id.clone(),
                         agent_id: turn.agent_id.clone(),
@@ -572,10 +660,7 @@ pub fn rounds_of(
                 let result = step.result.clone();
                 match result.step.as_str() {
                     "review" => {
-                        if let Some(done) = open.take() {
-                            let live = Some(&done.id) == live_id.as_ref();
-                            out.push(RoundBlock::Round(Box::new(build(&done, live))));
-                        }
+                        close(&mut open, &live_id, &mut out);
                         out.push(RoundBlock::Verdict(Box::new(Verdict {
                             id: step.id.clone(),
                             at: step.at.clone(),
@@ -585,10 +670,7 @@ pub fn rounds_of(
                         })));
                     }
                     "publish" => {
-                        if let Some(done) = open.take() {
-                            let live = Some(&done.id) == live_id.as_ref();
-                            out.push(RoundBlock::Round(Box::new(build(&done, live))));
-                        }
+                        close(&mut open, &live_id, &mut out);
                         out.push(RoundBlock::Published {
                             id: step.id.clone(),
                             at: step.at.clone(),
@@ -661,15 +743,9 @@ pub fn rounds_of(
             }
             Block::Divider(divider) => {
                 let content = notice_of(&divider);
-                let close = |open: &mut Option<Gathering>, out: &mut Vec<RoundBlock>| {
-                    if let Some(done) = open.take() {
-                        let live = Some(&done.id) == live_id.as_ref();
-                        out.push(RoundBlock::Round(Box::new(build(&done, live))));
-                    }
-                };
                 // A step of the work is a row of its own, between rounds.
                 if let Some(step) = known_step(&content.step) {
-                    close(&mut open, &mut out);
+                    close(&mut open, &live_id, &mut out);
                     out.push(RoundBlock::WorkStep {
                         id: divider.id.clone(),
                         step: step.clone(),
@@ -678,7 +754,7 @@ pub fn rounds_of(
                 }
                 match role_of(&content) {
                     Role::Relayed => {
-                        close(&mut open, &mut out);
+                        close(&mut open, &live_id, &mut out);
                         static LEAD: LazyLock<Regex> =
                             LazyLock::new(|| Regex::new(r"^From the coordinator:\s*").unwrap());
                         static NAMED: LazyLock<Regex> = LazyLock::new(|| {
@@ -706,14 +782,14 @@ pub fn rounds_of(
                         }
                     }
                     Role::Folder => {
-                        close(&mut open, &mut out);
+                        close(&mut open, &live_id, &mut out);
                         out.push(RoundBlock::Folder {
                             id: divider.id.clone(),
                             text: divider.text.clone(),
                         });
                     }
                     Role::News => {
-                        close(&mut open, &mut out);
+                        close(&mut open, &live_id, &mut out);
                         out.push(RoundBlock::Althar(AltharLine {
                             id: divider.id.clone(),
                             text: shorter(&divider.text),
@@ -765,26 +841,22 @@ pub fn rounds_of(
                     }
                     continue;
                 }
-                if let Some(done) = open.take() {
-                    let live = Some(&done.id) == live_id.as_ref();
-                    out.push(RoundBlock::Round(Box::new(build(&done, live))));
-                }
+                close(&mut open, &live_id, &mut out);
                 out.push(RoundBlock::Block(Block::Setup { id, setup }));
             }
             other => {
-                if let Some(done) = open.take() {
-                    let live = Some(&done.id) == live_id.as_ref();
-                    out.push(RoundBlock::Round(Box::new(build(&done, live))));
-                }
+                close(&mut open, &live_id, &mut out);
                 out.push(RoundBlock::Block(other));
             }
         }
     }
-    if let Some(done) = open.take() {
-        let live = Some(&done.id) == live_id.as_ref();
-        out.push(RoundBlock::Round(Box::new(build(&done, live))));
-    }
-    with_settled(out)
+    close(&mut open, &live_id, &mut out);
+    let at_work = at_work.map(|gathered| AtWork {
+        gathered,
+        at,
+        worktree: worktree.map(str::to_owned),
+    });
+    (with_settled(out), at_work)
 }
 
 /// Whether a block is a round its lead reported in, on its work or on settling a review: a handoff.

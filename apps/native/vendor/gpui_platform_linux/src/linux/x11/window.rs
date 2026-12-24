@@ -1887,6 +1887,17 @@ impl PlatformWindow for X11Window {
         .log_err();
     }
 
+    fn can_start_external_drag(&self) -> bool {
+        true
+    }
+
+    fn start_external_drag(&self, payload: &gpui::ExternalDragPayload) -> bool {
+        let client = self.0.state.borrow().client.clone();
+        client.get_client().is_some_and(|client| {
+            client.start_drag_out(self.0.x_window, crate::linux::dragged_out(payload))
+        })
+    }
+
     fn start_window_move(&self) {
         const MOVERESIZE_MOVE: u32 = 8;
         self.send_moveresize(MOVERESIZE_MOVE).log_err();

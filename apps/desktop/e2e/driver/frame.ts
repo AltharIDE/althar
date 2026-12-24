@@ -54,3 +54,31 @@ export const pressByKeyboard = (app: App, chord: string): void => {
 export const inFront = (app: App): void => {
   if (X_WINDOW.has(app) && process.platform === 'linux') execFileSync('xdotool', ['windowfocus', '--sync', xWindow(app)])
 }
+
+/**
+ * Drags with the display's own pointer, through points of the native app's window or past its edges, and lets go at the last. At
+ * a hand's pace, as xdotool has it: what is under the pointer hears it come.
+ */
+export const dragByPointer = (app: App, points: ReadonlyArray<readonly [x: number, y: number]>): void => {
+  const window = xWindow(app)
+  // `--` before what may be less than nothing, past the window's left or top.
+  const goes = (x: number, y: number) => [
+    'mousemove',
+    '--window',
+    window,
+    '--',
+    String(Math.round(x)),
+    String(Math.round(y)),
+    'sleep',
+    '0.04',
+  ]
+  const [first, ...rest] = points
+  if (first === undefined) return
+  const does = [...goes(...first), 'mousedown', '1', 'sleep', '0.1']
+  let [fromX, fromY] = first
+  for (const [toX, toY] of rest) {
+    for (let step = 1; step <= 8; step++) does.push(...goes(fromX + ((toX - fromX) * step) / 8, fromY + ((toY - fromY) * step) / 8))
+    ;[fromX, fromY] = [toX, toY]
+  }
+  execFileSync('xdotool', [...does, 'mouseup', '1'])
+}

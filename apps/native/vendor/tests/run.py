@@ -31,6 +31,8 @@ CRATES = {
     # What the clipboard, drags and windows are on X11 and Wayland.
     "gpui_platform_linux": ["--features", "test-support"],
     "gpui_platform_macos": ["--features", "runtime_shaders,test-support"],
+    # Its text system on a Mac.
+    "gpui_platform_apple": ["--features", "font-kit,runtime_shaders,test-support"],
     "gpui_platform_windows": ["--features", "test-support"],
 }
 # What a crate tests beside its library, in a program of its own: the box a Mac asks in is made on the main thread alone.

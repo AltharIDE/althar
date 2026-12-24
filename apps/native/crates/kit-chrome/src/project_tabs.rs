@@ -495,7 +495,8 @@ fn close_button(
         .size(IconButtonSize::Small)
         .tooltip_shut(dragging);
     // A `States` cell's forced focus is the keyboard's: `.close:focus-visible` and `.tab:has(.close:focus-visible)`.
-    let forced_focus = button.forced().focus_visible;
+    let known: gpui_kit::ElementId = (id.clone(), "close").into();
+    let forced_focus = (button.forced().or(forced::on_control(&known))).focus_visible;
     if let Some(on_click) = on_click {
         // Over the tab's own button, which it doesn't also press.
         button = button.on_click(move |_, window, cx| {
@@ -522,21 +523,24 @@ fn close_button(
     // is placed, its size, and that it shows only on the tab pointed at or where the keyboard has it.
     el(&STYLES, "close")
         .tag("button")
+        .id(known)
         .state(State::Focus, reached || forced_focus)
         .state(State::FocusVisible, reached || forced_focus)
-        .styling(Classed {
-            class: StyleRefinement::default(),
-            part: button,
-            declared: move |class: &StyleRefinement, style: &mut StyleRefinement| {
-                style.position = class.position;
-                style.inset = class.inset.clone();
-                style.margin = class.margin.clone();
-                style.size = class.size.clone();
-                style.opacity = class.opacity;
-                lit.set(class.opacity.is_some_and(|opacity| opacity > 0.));
+        .styling_told(
+            move |opacity| lit.set(opacity > 0.),
+            Classed {
+                class: StyleRefinement::default(),
+                part: button,
+                declared: move |class: &StyleRefinement, style: &mut StyleRefinement| {
+                    style.position = class.position;
+                    style.inset = class.inset.clone();
+                    style.margin = class.margin.clone();
+                    style.size = class.size.clone();
+                    style.opacity = class.opacity;
+                },
+                hold: IntoElement::into_any_element,
             },
-            hold: IntoElement::into_any_element,
-        })
+        )
 }
 
 fn once(on: &Option<OnPress>) -> Option<OnPress> {
@@ -745,7 +749,7 @@ impl RenderOnce for ProjectTabs {
                 button = button.child(yours);
             }
             let (over, hears) = pointed(&li_id, window, cx);
-            let forced_li = forced::take(Kind::new("li"));
+            let forced_li = forced::take(Kind::new("li")).or(forced::on_control(&li_id));
             let mut li = el(&STYLES, "tab home")
                 .tag("li")
                 .id(li_id.clone())
@@ -838,7 +842,7 @@ impl RenderOnce for ProjectTabs {
                 button = button.child(yours("yours news", tab_id("althar-news")));
             }
             let (over, hears) = pointed(&tab_id("althar"), window, cx);
-            let forced_li = forced::take(Kind::new("li"));
+            let forced_li = forced::take(Kind::new("li")).or(forced::on_control(&tab_id("althar")));
             let mut li = el(&STYLES, "tab project")
                 .tag("li")
                 .id(tab_id("althar"))
@@ -978,6 +982,12 @@ impl RenderOnce for ProjectTabs {
                 cx,
             )
         };
+        let slid = window.use_keyed_state((id.clone(), "slid"), cx, |_, _| Slid::default());
+        let was_current = slid.update(cx, |slid, _| {
+            slid.filled
+                .retain(|key, _| props.tabs.iter().any(|tab| tab.id == *key));
+            std::mem::replace(&mut slid.current, current.clone())
+        });
         for (at, tab) in props.tabs.iter().enumerate() {
             let is_current = current.as_ref() == Some(&tab.id);
             let mut after = Vec::new();
@@ -1021,7 +1031,9 @@ impl RenderOnce for ProjectTabs {
             if let Some(yours) = dot(tab.yours, tab_id(&format!("yours-{}", tab.id))) {
                 button = button.child(yours);
             }
-            let (over, hears) = pointed(&tab_id(&format!("tab-{}", tab.id)), window, cx);
+            let li_id = tab_id(&format!("tab-{}", tab.id));
+            let (over, hears) = pointed(&li_id, window, cx);
+            let forced_li = tab_forces[at].or(forced::on_control(&li_id));
             let mut li = el(&STYLES, "tab project")
                 .tag("li")
                 .id(tab_id(&format!("tab-{}", tab.id)))
@@ -1043,6 +1055,38 @@ impl RenderOnce for ProjectTabs {
                 .child(button);
             if is_current {
                 li = li.class(&STYLES, "current");
+            }
+            // See-through as it sets off past others, it has the bar's ground until it is there, as the web's
+            // `ListMotion` gives it on its `style`, over its own even where it has the window by now.
+            let slides = lists.slides(&tab.id, cx);
+            let see_through = !over && was_current.as_ref() != Some(&tab.id);
+            let now = althar_kit::motion::now(cx);
+            let filled = slid.update(cx, |slid, _| match slides {
+                true => {
+                    let slide = slid.filled.entry(tab.id.clone()).or_insert(Slide {
+                        see_through,
+                        there: None,
+                    });
+                    slide.there = None;
+                    slide.see_through
+                }
+                // Told it has finished in the frame after it is there, as an animation's `finish` is.
+                false => match slid.filled.get_mut(&tab.id) {
+                    Some(slide) if slide.there.is_none_or(|there| there == now) => {
+                        slide.there = Some(now);
+                        slide.see_through
+                    }
+                    _ => {
+                        slid.filled.remove(&tab.id);
+                        false
+                    }
+                },
+            });
+            if filled {
+                if !slides {
+                    window.request_animation_frame();
+                }
+                li = li.style("background", "var(--chrome)");
             }
             // `tabShift`: the lifted tab follows the pointer, the others give way.
             if let Some(dragging) = &dragging {
@@ -1070,7 +1114,7 @@ impl RenderOnce for ProjectTabs {
                 tab_id(&format!("close-{}", tab.id)),
                 t.close(&tab.name).into(),
                 close,
-                (tab.yours > 0).then_some(over || tab_forces[at].hover),
+                (tab.yours > 0).then_some(over || forced_li.hover),
                 dragged,
                 window,
                 cx,
@@ -1084,7 +1128,7 @@ impl RenderOnce for ProjectTabs {
             if at == 0 {
                 li = li.element(measure(state.clone(), Edge::First, &kept));
             }
-            tabs = tabs.child(heard_hover(li, over, tab_forces[at]));
+            tabs = tabs.child(heard_hover(li, over, forced_li));
         }
         tabs = tabs.element(measure(state.clone(), Edge::List, &kept));
         if let Some(on_reorder) = self.on_reorder.clone() {
@@ -1594,6 +1638,19 @@ fn pointed(
     )
 }
 
+/// A tab on its way to its place: whether it was see-through as it set off, and when it was first drawn there.
+struct Slide {
+    see_through: bool,
+    there: Option<std::time::Instant>,
+}
+
+/// The tabs on their way to their places, and the tab that had the window as they were last drawn.
+#[derive(Default)]
+struct Slid {
+    filled: std::collections::HashMap<SharedString, Slide>,
+    current: Option<SharedString>,
+}
+
 /// A tab as it was, for the copy that fades where it stood once it's closed.
 fn still(tab: &ProjectTab, current: bool) -> AnyElement {
     let mut li = el(&STYLES, "tab project").tag("li").child(
@@ -1637,7 +1694,10 @@ fn forced_hover(tab: El, forced: forced::Forced) -> El {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
+    use std::{
+        cell::{Cell, RefCell},
+        time::Duration,
+    };
 
     use althar_kit::foundations::ProjectInk;
     use gpui_kit::{Role, TestAppContext, VisualTestContext};
@@ -1759,6 +1819,35 @@ mod tests {
             Some(("halyard".into(), Some("ferrous".into())))
         );
         assert_eq!(order(cx), ["Kestrel", "Tessera", "Halyard", "Ferrous"]);
+    }
+
+    /// A see-through tab that passes others has the bar's ground while it slides, and none once it is there.
+    #[test]
+    fn a_see_through_tab_has_the_bars_ground_as_it_slides() {
+        let mut app = harness::app();
+        let (_, cx) = bar(four(), &mut app);
+        let grounds = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let chrome = Some(althar_kit::theme::colour(
+                    althar_kit::theme::ActiveTheme::theme(cx).tokens.chrome,
+                ));
+                let scale = window.scale_factor();
+                (window.painted_quads().iter())
+                    .filter(|quad| quad.background.as_solid() == chrome)
+                    .filter(|quad| quad.bounds.size.height.as_f32() / scale == 28.)
+                    .count()
+            })
+        };
+        assert_eq!(grounds(cx), 0);
+        key("Halyard", "alt-shift-right", cx);
+        for _ in 0..10 {
+            harness::after(Duration::from_millis(16), cx);
+        }
+        assert!(grounds(cx) > 0);
+        for _ in 0..60 {
+            harness::after(Duration::from_millis(16), cx);
+        }
+        assert_eq!(grounds(cx), 0);
     }
 
     /// Goes no further than the first place and the last, nor past a project still being made.

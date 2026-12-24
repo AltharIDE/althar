@@ -97,7 +97,7 @@ test('a real run crosses its output tail limit over several polls, follows, hold
       const text = line(i).slice(0, 9)
       const found = output.getByText(text)
       // One scrolled past the console's foot may not be there to ask.
-      const box = (await found.count()) === 0 ? null : await found.boundingBox()
+      const box = await found.boxNow()
       if (i < 1) throw new Error('None of its lines shows')
       if (box === null) continue
       anchor = { text, y: box.y }
