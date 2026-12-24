@@ -618,7 +618,7 @@ impl Element for Layered {
         window: &mut Window,
         cx: &mut App,
     ) {
-        althar_kit::observe::in_layer(|| self.0.prepaint(window, cx));
+        althar_kit::observe::Layer::over().within(|| self.0.prepaint(window, cx));
     }
 
     fn paint(

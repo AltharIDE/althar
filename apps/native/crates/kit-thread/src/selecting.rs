@@ -169,7 +169,7 @@ impl RenderOnce for SelectingOver {
         .inset_0();
 
         let conversation = div()
-            .id(id)
+            .id(id.clone())
             .track_focus(&focus)
             .relative()
             .size_full()
@@ -224,7 +224,7 @@ impl RenderOnce for SelectingOver {
             })
             .child(selectable(&selecting.selection, shown))
             .child(follow);
-        WithOverlay::new(conversation, sheet, 1)
+        WithOverlay::new(id.clone(), conversation, sheet, 1)
     }
 }
 
