@@ -30,14 +30,17 @@ export interface Changed {
   readonly deleted: boolean
 }
 
-/** The folders a task's lead writes in on this device: its worktrees, and a Local checkout. */
+/**
+ * The folders a task's lead writes in on this device: its worktrees, and a Local checkout. None once its project is removed:
+ * that stops its agents and writes nothing more into the person's repositories, a turn's end included.
+ */
 const foldersOf = (threadId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const instance = yield* Instance
     return yield* sql<{ id: string; path: string }>`
-      SELECT w.id, w.path FROM folders w JOIN threads t ON t.task_id = w.task_id
-      WHERE t.id = ${threadId} AND t.kind = 'task' AND w.device_id = ${instance.deviceId} AND w.access = 'write'
+      SELECT w.id, w.path FROM folders w JOIN threads t ON t.task_id = w.task_id JOIN projects p ON p.id = t.project_id
+      WHERE t.id = ${threadId} AND t.kind = 'task' AND p.archived_at IS NULL AND w.device_id = ${instance.deviceId} AND w.access = 'write'
         AND w.state = 'ready' AND coalesce(w.kind, 'worktree') IN ('worktree', 'checkout') AND w.moving_to IS NULL
         AND w.reviewing IS NULL
       ORDER BY w.created_at, w.id`
