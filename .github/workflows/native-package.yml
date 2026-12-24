@@ -314,7 +314,8 @@ jobs:
   move:
     name: Electron's app moves to the native one (${{ matrix.os }})
     needs: move-packages
-    if: ${{ !cancelled() && inputs.move && (needs.move-packages.result == 'success' || inputs.packages) }}
+    # One system's packages failing doesn't keep the other's from being tried: it ends as it finds none of its own.
+    if: ${{ !cancelled() && inputs.move }}
     strategy:
       fail-fast: false
       matrix:
