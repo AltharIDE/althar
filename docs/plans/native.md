@@ -784,6 +784,14 @@ What a person
 can still meet that Electron does and the native app doesn't is
 [listed](native/left.md), line by line, each taken out as it is closed.
 
+A day played fast (24 December, Linux: eight hours, some 200 turns over
+twenty tasks, with screens, pages and a second window opened and closed)
+leaves native at 341 MB at rest and Electron at 541, each growing by 5 to 6 MB
+an hour; `bun run budget:day` plays it, and
+[its guide](../../apps/native/conformance/budget/README.md#a-day) has the
+rest. With a page open native holds 667 and Electron 541, but of what they
+write themselves, 274 and 315.
+
 An hour of web pages opened, scrolled and closed (23 December, Linux) is flat
 in both apps. With a page open, native holds about 335 MB and its helper
 420, Electron 555 in all; closed, the helper goes 30 seconds after and native
