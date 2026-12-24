@@ -57,7 +57,10 @@ const HELD: &str = "held";
 pub fn hold(folder: &Path) -> io::Result<File> {
     // Another run may be clearing what it found of an earlier one of this name.
     for _ in 0..5 {
-        private(folder)?;
+        if let Some(all) = folder.parent() {
+            std::fs::create_dir_all(all)?;
+        }
+        own_folder(folder)?;
         let held = OpenOptions::new()
             .write(true)
             .create(true)
@@ -72,20 +75,6 @@ pub fn hold(folder: &Path) -> io::Result<File> {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     Err(io::Error::other("another run holds the folder"))
-}
-
-/// Makes a folder only the person may open, or makes one there already so.
-fn private(folder: &Path) -> io::Result<()> {
-    let mut makes = std::fs::DirBuilder::new();
-    makes.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-        makes.mode(0o700).create(folder)?;
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
-    }
-    #[cfg(not(unix))]
-    makes.create(folder)
 }
 
 /// Removes the folders of runs that ended without doing it, as one that crashed or was killed: what their pages showed
@@ -139,31 +128,6 @@ pub fn own_folder(folder: &Path) -> io::Result<()> {
     #[cfg(not(unix))]
     std::fs::create_dir_all(folder)
 }
-
-/// Removes the frames an Althar that didn't end well left in memory, which nothing else would before the computer
-/// restarts.
-#[cfg(target_os = "linux")]
-pub fn sweep() {
-    let Ok(there) = std::fs::read_dir("/dev/shm") else {
-        return;
-    };
-    for one in there.flatten() {
-        let name = one.file_name();
-        let run = name
-            .to_str()
-            .and_then(|name| name.strip_prefix("althar-web-"));
-        // A run is named by its process's number.
-        if let Some(run) = run.filter(|run| run.parse::<u32>().is_ok())
-            && !Path::new("/proc").join(run).exists()
-        {
-            // Another user's isn't this one's to remove, and stays.
-            let _ = std::fs::remove_dir_all(one.path());
-        }
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn sweep() {}
 
 /// A page's mapping, as either end holds it.
 pub struct Frames {
