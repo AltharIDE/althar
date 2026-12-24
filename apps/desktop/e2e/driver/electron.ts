@@ -415,8 +415,9 @@ export const ELECTRON = new WeakMap<App, { electronApp: ElectronApplication; pag
 
 /** Electron's app on `home`, launched as the specs launch it (support.ts, `launch`). */
 export const launchElectron = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
-  const { link, ...rest } = options
-  const launched = await launch(home, env, { ...rest, ...(link === undefined ? {} : { switches: [link] }) })
+  const { link, scale, ...rest } = options
+  const switches = [...(link === undefined ? [] : [link]), ...(scale === undefined ? [] : [`--force-device-scale-factor=${scale}`])]
+  const launched = await launch(home, env, { ...rest, switches })
   const { electronApp, child } = launched
   /** The page that draws its window: another once the window was closed and opened again. */
   let { page } = launched
