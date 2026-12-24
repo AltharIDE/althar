@@ -34,3 +34,15 @@ Found on 24 December by reading Electron's main process, its preload and the run
   would be a process of its own that loads GTK. [the person's to decide]
 - A choice pressed in a select opened after typing gives focus back to its field with no ring, where Chromium's shows it: focus moved by a script shows as what had it did. [engine]
 - A link with a name in it (`https://me@host`) isn't opened, on purpose; Electron opened it. [the person's to decide]
+
+## Once the branches rest
+
+Files of over 2,000 lines, to split by what each part does, as the composer's, the tabs', what a project runs and the pages beside
+were. Not while others work on them: every branch would merge each move.
+
+- `kit`: `css/el.rs`, `text/inline.rs`, `css/value.rs`, `primitives/menu.rs`, `primitives/overlay.rs`
+- `kit-outputs/src/change_view.rs`, `kit-board/src/next_line.rs`, `kit-thread/src/permission.rs`, `kit-thread/src/virtual_blocks.rs`,
+  `kit-setup/src/agent_catalog.rs`, `kit-coordinator/src/task_launch.rs`
+- `window`: `features/finder/finder.rs`, `views/window.rs`, `features/project/talk_view.rs`, `shared/thread/view.rs`,
+  `features/board/view.rs`
+- `shell/src/windows/chrome.rs`, `shell/src/windows/desktop.rs`, `app/src/hooks.rs`
