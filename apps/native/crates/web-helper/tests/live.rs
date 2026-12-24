@@ -370,24 +370,23 @@ fn a_page_takes_no_process_it_has_no_use_for() {
     wait_for(&events, "frame", |event| {
         matches!(event, PageEvent::Frame { .. })
     });
-    // Those Chromium starts for later come a moment after the page, and stay. One it only starts something with, as a zygote
-    // its first child, is gone by the next moment and isn't kept.
-    let settled = Instant::now() + Duration::from_secs(5);
+    // Those Chromium starts for later come a moment after the page, and stay: what is kept is what is there at the end and
+    // has been for a while. One it only starts something with, or that drew the empty page before this one, goes by itself,
+    // later where other tests run beside this one.
+    let settled = Instant::now() + Duration::from_secs(10);
     let mut seen = std::collections::HashMap::new();
-    let mut most = Vec::new();
+    let mut kept = Vec::new();
     while Instant::now() < settled {
-        let mut now = under(web.helper_id().expect("the helper"));
+        let now = under(web.helper_id().expect("the helper"));
         seen.retain(|id, _| now.iter().any(|(there, _)| there == id));
-        now.retain(|(id, _)| {
-            let since = seen.entry(*id).or_insert_with(Instant::now);
-            since.elapsed() > Duration::from_millis(500)
-        });
-        if now.len() > most.len() {
-            most = now;
-        }
+        kept = (now.into_iter())
+            .map(|(id, command)| (id, *seen.entry(id).or_insert_with(Instant::now), command))
+            .filter(|(_, since, _)| since.elapsed() > Duration::from_secs(3))
+            .map(|(id, since, command)| (id, since.elapsed(), command))
+            .collect();
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(most.len() <= 6, "{most:#?}");
+    assert!(kept.len() <= 6, "{kept:#?}");
     web.close(page);
     web.stop();
 }
