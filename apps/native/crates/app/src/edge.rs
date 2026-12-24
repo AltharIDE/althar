@@ -376,7 +376,7 @@ impl Edge {
             (area.x..area.x + area.width).contains(&x)
                 && (area.y..area.y + area.height).contains(&y)
         };
-        let primary = cx.primary_display();
+        let primary = crate::displays::primary(cx);
         // The screen the mark is on, and the mark from where a window on that screen is placed from.
         let on = mark.and_then(|mark| {
             let (id, place) =
@@ -434,8 +434,11 @@ impl Edge {
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
                 // Gone from the front, it closes, as Electron's hides on blur.
-                cx.observe_window_activation(window, |_: &mut Sheet, window, _| {
-                    if !window.is_window_active() {
+                // Once it has been there: on Wayland a window opens behind, and comes to the front a moment later.
+                let mut in_front = false;
+                cx.observe_window_activation(window, move |_: &mut Sheet, window, _| {
+                    let was = std::mem::replace(&mut in_front, window.is_window_active());
+                    if was && !in_front {
                         window.remove_window();
                     }
                 })

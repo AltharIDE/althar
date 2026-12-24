@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use althar_kit::{
+    control,
     css::{El, Module, State, el},
     forced::{self, Kind},
     observe::ObservePart as _,
@@ -165,7 +166,7 @@ impl RenderOnce for Turn {
 }
 
 impl IntoEl for Turn {
-    fn into_el(self, _: &mut Window, cx: &mut App) -> El {
+    fn into_el(self, window: &mut Window, cx: &mut App) -> El {
         let t = words().kit.thread.turn;
         let name = self.name();
         let id = self.id.clone();
@@ -174,8 +175,12 @@ impl IntoEl for Turn {
         if let Some(focus) = &self.focus {
             althar_kit::text::selection::words_in(focus, cx);
         }
+        // Found by a search, it has the focus, and shows it where a key took the person there.
+        let ringed = (self.focus.as_ref())
+            .is_some_and(|focus| focus.is_focused(window) && control::focus_shows(window));
         let mut turn = el(&STYLES, "turn")
             .tag("article")
+            .when(ringed, |turn| turn.state(State::FocusVisible, true))
             .when(forced.hover, |turn| turn.state(State::Hover, true))
             .attr("data-arrivals", "")
             .attr("data-turn", "")
