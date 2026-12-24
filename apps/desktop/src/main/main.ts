@@ -35,6 +35,7 @@ import { startReports } from './report/reports'
 import { runtimeProcess } from './runtimeProcess/runtimeProcess'
 import { answerSeals } from './system/sealing'
 import { answerSystem } from './system/system'
+import { leavesTheFiles } from './system/unpacked'
 import { holdLinks } from './windows/appLinks'
 import { holdUpdates } from './updates/updater'
 import type { UpdateGlance } from './updates/updates'
@@ -149,7 +150,10 @@ crashReporter.start({ uploadToServer: false })
  * run side by side.
  */
 const primary = app.requestSingleInstanceLock()
-if (!primary) app.quit()
+if (!primary) {
+  leavesTheFiles()
+  app.quit()
+}
 /** When the app is ready, in the instance that holds the lock; in a second, never: it quits without opening anything. */
 const ready = primary ? app.whenReady() : new Promise<void>(() => {})
 
