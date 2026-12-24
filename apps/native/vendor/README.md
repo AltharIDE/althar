@@ -727,6 +727,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 166. **A path under a turn is clipped where it shows** (`gpui`). A quarter turn at paint time (patch 16) turns no
     path, but turned back the clip round what it does turn, and a path was cut by that: the countdown ring in a task's
     launch card, by the card's footer stood on its end. A path is cut by the clip as the window has it.
+171. **A press by assistive technology is the one its part takes** (`gpui`). A screen reader's press on a part that takes
+    the focus was Enter whatever it was, since patch 109. A radio, a checkbox and a switch take Space and no Enter, so
+    nothing happened, and a field sent what it held. The first three are pressed by Space, and a field is given the focus
+    alone, as Chromium does.
 
 ### What the patches don't do yet
 
