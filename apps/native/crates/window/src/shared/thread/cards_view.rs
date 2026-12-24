@@ -26,22 +26,15 @@ use althar_words::types::{Cut, Instructed};
 use althar_words::{Part, words};
 use gpui_kit::{App, SharedString, Window};
 use jiff::Timestamp;
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 
 use super::cards::Cards;
-use super::kit;
+use super::kit::{self, same};
 use super::view::{OnAct, ThreadAct, id_of};
 use crate::features::elsewhere::not_brought_in::Tried;
 use crate::features::team::offer::OfferStands;
 use crate::shared::cards::draft_card::DraftEdit;
 use crate::shared::models::model_names::ModelNames;
 use crate::shared::words::{Brand, product_brand, product_name};
-
-/// A value of the wire's as the kit has it, by the names both give it.
-fn same<T: DeserializeOwned>(value: &impl Serialize) -> Option<T> {
-    serde_json::from_value(serde_json::to_value(value).ok()?).ok()
-}
 
 fn mark(brand: Brand) -> althar_kit::foundations::Brand {
     kit::brand(&format!("{brand:?}")).unwrap_or(althar_kit::foundations::Brand::Linear)

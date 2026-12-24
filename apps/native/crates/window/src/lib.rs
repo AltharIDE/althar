@@ -1,11 +1,10 @@
-//! The window (docs/plans/native.md, "Crates"), as the renderer is: its features and the parts they share. Read
-//! PORTING.md before porting a feature into it.
+//! The window: its features and the parts they share. Read apps/native/ARCHITECTURE.md before adding one.
 //!
 //! - [`model`]: what a view model stands on, with no GPUI: the runtime its work runs on, its state, and how it says it
 //!   changed (the renderer's hooks: `useState`, `useEffect`, `useCallback`).
 //! - [`data`]: the renderer's `data/`, its window side: what a screen holds of the store, a press, a setting, read
 //!   ahead. Its client side (the reads, the feed, the live lane, the calls) is althar-client's.
-//! - [`features`]: the renderer's `features/`, a screen each, ported after this foundation.
+//! - [`features`]: the renderer's `features/`, a screen each.
 //! - [`host`]: the window's port to the shell (the renderer's `window.althar`).
 //! - [`shared`]: the renderer's `shared/`: the view models and rules several screens stand on, the one conversation
 //!   model among them.
@@ -25,7 +24,6 @@ pub mod data;
 pub mod features;
 pub mod host;
 pub mod model;
-pub mod models;
 pub mod navigation;
 pub mod shared;
 pub mod state;

@@ -9,8 +9,6 @@
 //!
 //! Under them, the phones paired with the workspace, each with Remove and, where this window may let it, whether it
 //! approves, and Pair a phone…; in a window that may not pair one, where that's done instead.
-//!
-//! Not ported: Althar Cloud's line, which no workspace has yet.
 
 use std::cell::RefCell;
 use std::rc::Rc;

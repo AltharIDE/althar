@@ -42,7 +42,6 @@ pub struct Editor {
 
 /// What the window asks of the shell for another computer's workspace: the editors here that open a folder over SSH
 /// (`host.workspaces`).
-// host: workspaces once ported
 pub trait WorkspaceEditors {
     /// The editors here that open a workspace's folder over SSH.
     fn editors(&self) -> BoxedLocal<Vec<Editor>>;
@@ -57,7 +56,6 @@ pub trait WorkspaceEditors {
 }
 
 /// The one files open in (`usePreferences`' editor).
-// shared/window/usePreferences once ported
 pub trait EditorChoice {
     fn editor(&self) -> Option<String>;
     fn set_editor(&self, editor: &str);

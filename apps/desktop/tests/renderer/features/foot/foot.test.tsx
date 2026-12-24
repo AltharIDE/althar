@@ -107,6 +107,25 @@ describe('the status line and drawer', () => {
     await expect(output?.()).resolves.toContain('VITE ready')
   })
 
+  it('says why a run the runtime wouldn’t clear is back, until it is put away or another is closed', async () => {
+    const run = launch({ ended: { at: '2026-11-18T22:01:00.000Z', code: 0 } })
+    const refusal = new ApiError({ reason: 'NotFound', message: 'It had already gone.' })
+    renderFoot({ listLaunches: vi.fn(async () => [run]), clearLaunch: vi.fn(async () => Promise.reject(refusal)) })
+    const clears = async () =>
+      fireEvent.keyDown(await screen.findByRole('button', { name: /iOS simulator/i, pressed: false }), { key: 'Delete' })
+
+    await clears()
+    expect((await screen.findByRole('alert')).textContent).toContain('It had already gone.')
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    await clears()
+    await screen.findByRole('alert')
+    await clears()
+    expect(screen.queryByRole('alert')).toBeNull()
+    await screen.findByRole('alert')
+  })
+
   it.each([false, true])('reruns a finished task command and lets its card handle it when available (%s)', async (handlesRerun) => {
     const run = launch({ ended: { at: '2026-11-18T22:01:00.000Z', code: 0 }, taskId: 'task_1' })
     const { client, onRunAgain } = renderFoot({ listLaunches: vi.fn(async () => [run]) }, handlesRerun)

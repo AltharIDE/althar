@@ -1,8 +1,5 @@
 //! What a task came to, as its Outputs page tells it (`shared/tasks/outcome.ts`): what it is, in the words its pull
 //! request says it. Here, the part that says what it is apart from the rest ([`split_story`]).
-//!
-//! Not ported yet: `outcomeOf`, which stands on the thread's evidence (`shared/thread/evidence`), the contract's
-//! `screenshotsNow` and the thread snapshot; it follows with the Outputs page.
 
 /// What it is: its first paragraph, which says so, and the rest after it.
 #[derive(Clone, Debug, PartialEq, Eq)]

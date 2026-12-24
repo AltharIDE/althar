@@ -13,10 +13,11 @@ use althar_words::words;
 use serde_json::{Value, json};
 
 use super::events::{agents_of, check_of, text_of};
-use super::lines::{for_the_log, last_units, ssh_target_of, terminal_line, worker_ssh_args};
+use super::lines::{for_the_log, last_units, ssh_target_of, terminal_line};
 use super::over::Over;
 use super::system::{Child, Interactive};
 use crate::workspaces::run::Cancel;
+use crate::workspaces::setup::ssh::remote_args;
 use crate::workspaces::setup::steps::{Event, worker_events_in};
 
 /// What the person does to a sign-in that waits on them.
@@ -72,7 +73,7 @@ impl SignIns {
         let cancel = Cancel::new();
         let id = self.count.fetch_add(1, Ordering::SeqCst);
         // The script goes as the command, so the connection's input stays open for a code pasted back.
-        let mut args = worker_ssh_args(&ssh_target_of(ssh), false)?;
+        let mut args = remote_args(&ssh_target_of(ssh), false)?;
         args.push(format!(
             "sh -c {} sh {}",
             quote(Over::script()),

@@ -72,19 +72,20 @@ pub trait UpdaterPort: Send + Sync {
     fn settle(&self);
 }
 
-/// An updater whose every look says when it began and how long it took, in milliseconds.
+/// An updater whose every look says when it began, how long it took, in milliseconds, and why it failed.
 struct Timed<T> {
     port: Arc<dyn UpdaterPort>,
     timing: T,
 }
 
-impl<T: Fn(&str, Option<f64>) + Send + Sync> UpdaterPort for Timed<T> {
+impl<T: Fn(&str, Option<f64>, Option<&str>) + Send + Sync> UpdaterPort for Timed<T> {
     fn check(&self, updates: &Updating) -> Result<(), String> {
-        (self.timing)("updater-start", None);
+        (self.timing)("updater-start", None, None);
         let began = Instant::now();
         let checked = self.port.check(updates);
         let took = began.elapsed().as_millis() as f64;
-        (self.timing)("updater-done", Some(took));
+        let failed = checked.as_ref().err().map(String::as_str);
+        (self.timing)("updater-done", Some(took), failed);
         checked
     }
 
@@ -372,14 +373,14 @@ pub struct Updates {
 
 impl Updates {
     /// Looks for updates where the app updates itself, telling `changed` what a window shows as it changes; the first
-    /// look waits for `opened`, which returns once the first screen has drawn. `timing` hears each look begin and end, and
-    /// `came` how each update came down, for main.log.
+    /// look waits for `opened`, which returns once the first screen has drawn. `timing` hears each look begin and end, with why it
+    /// failed, and `came` how each update came down, for main.log.
     pub fn start(
         packaged: bool,
         version: &str,
         changed: impl Fn(&UpdateGlance) + Send + Sync + 'static,
         opened: impl FnOnce() + Send + 'static,
-        timing: impl Fn(&str, Option<f64>) + Send + Sync + 'static,
+        timing: impl Fn(&str, Option<f64>, Option<&str>) + Send + Sync + 'static,
         came: impl Fn(&updater::Came) + Send + Sync + 'static,
     ) -> Updates {
         let env = |name: &str| std::env::var(name).ok();

@@ -1,7 +1,6 @@
 //! Setting a workspace up over SSH, as `apps/desktop/tests/main/workspaces/workspaceSetup.test.ts` tests it: a fake OpenSSH
 //! (`setup::testing`) answers each operation as a server would, and the setup is followed until the workspace answers,
-//! through its troubles. Not ported here: the file's last three tests (a release authenticated under a pinned key, found
-//! on GitHub, found for the API the app speaks) test `release.ts`, whose tests are `workspaces_release.rs`.
+//! through its troubles.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};

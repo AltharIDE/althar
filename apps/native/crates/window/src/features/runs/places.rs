@@ -14,6 +14,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::features::project::worker_placement::worker_name_of;
+use crate::shared::tasks::run_address::address_of;
 use crate::shared::words::{ago, running};
 
 /// How long a run that hasn't said where it answers is taken as starting, in milliseconds; after, as running with no
@@ -368,26 +369,6 @@ pub struct Target {
     /// Who said to run it, as data names it.
     pub from: String,
     pub run: Option<TargetRun>,
-}
-
-/// Where a run answers, as it is said: the address without its scheme or a bare trailing slash. A run on a worker answers
-/// at an address of Althar's own that says nothing, so it says where it answers there: its port by the worker's name,
-/// `hermes-box:5173`.
-pub fn address_of(url: &str, shown: Option<&str>) -> String {
-    static PREVIEW: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^althar-preview://proc_[a-f0-9]{32}\.proj_[a-f0-9]{32}(?:[/?#]|$)")
-            .expect("a pattern")
-    });
-    if PREVIEW.is_match(url) {
-        return shown
-            .unwrap_or(words().app.shared.running.preview)
-            .to_owned();
-    }
-    let bare = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .unwrap_or(url);
-    bare.strip_suffix('/').unwrap_or(bare).to_owned()
 }
 
 fn run_of(launch: &Launch, now: &str) -> TargetRun {

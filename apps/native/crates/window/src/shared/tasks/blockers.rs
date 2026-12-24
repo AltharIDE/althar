@@ -6,7 +6,6 @@ use althar_contract::{BlockerStanding, TaskBlocker, TaskPhase};
 use althar_words::words;
 
 /// The kit's standing of a blocker (`BlockerStands`).
-// kit: foundations/BlockerStands once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockerStands {
     Planned,

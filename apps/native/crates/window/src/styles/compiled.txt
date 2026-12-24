@@ -528,6 +528,16 @@ S renderer/features/foot/Foot.module.css 342
 R - .foot
 D position relative
 D flex none
+R - .problem
+D display flex
+D align-items center
+D min-height 28px
+D padding 0 4px 0 12px
+D border-top 1px solid var(--line-2)
+D background var(--chrome)
+R - .why
+D flex 1
+D align-items center
 R - .name
 D min-width 0
 D overflow hidden
