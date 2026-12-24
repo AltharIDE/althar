@@ -69,13 +69,6 @@ pub fn pace(window: &Window) -> Duration {
     Duration::from_millis(if software(window) { 110 } else { 28 })
 }
 
-/// The same for Althar's light as it drifts, which is soft and slow: 20 a second. A pixel of it changes by some 2 of 255 from
-/// one to the next, and 4 at most, where 30 a second is 1.5 and 3. Home stands still but for it, so its frames are what a window
-/// left open costs.
-pub(super) fn drift_pace(window: &Window) -> Duration {
-    pace(window).max(Duration::from_millis(42))
-}
-
 /// How long words that come in wait for those after them, once some are shown: none with a graphics card; where the
 /// processor draws the window they come some 13 times a second, for the same reason. Known once a loop or the window has
 /// asked how it is drawn ([`drawn_by`]), and none until then.

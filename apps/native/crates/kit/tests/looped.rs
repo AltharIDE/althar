@@ -241,11 +241,9 @@ fn a_window_glides_over_what_stands_still(cx: &mut TestAppContext) {
     assert_eq!(drawn.get(), before);
 }
 
-/// Home stands still but for its light: a window left open there shows 20 frames a second, not the 30 of what turns.
+/// Home stands still but for its light, in the frames of what turns: 30 a second, less what they come early by.
 #[gpui_kit::test]
-fn the_light_drifts_in_fewer_frames_than_what_turns_and_draws_nothing_round_it(
-    cx: &mut TestAppContext,
-) {
+fn the_light_drifts_with_what_turns_and_draws_nothing_round_it(cx: &mut TestAppContext) {
     let (drawn, cx) = shown(cx, |_, _| {
         let light = Light::new("light").height(0.7);
         div().size_full().child(light).into_any_element()
@@ -258,6 +256,6 @@ fn the_light_drifts_in_fewer_frames_than_what_turns_and_draws_nothing_round_it(
     }
     let before = drawn.get();
     let (_, next) = after(cx, 3000);
-    assert_eq!(next, Some(Duration::from_millis(42)));
+    assert_eq!(next, Some(Duration::from_millis(28)));
     assert_eq!(drawn.get(), before);
 }
