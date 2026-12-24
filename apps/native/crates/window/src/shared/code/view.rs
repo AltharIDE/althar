@@ -30,6 +30,7 @@ use super::named::{Named, place_among, step_among};
 use super::open_in::{Editor, EditorChoice, WorkspaceEditors, text_in, text_more};
 use super::picture_view::pictures;
 use crate::model::Scope;
+use crate::shared::code::kept_lines::lines_of;
 use crate::shared::files::viewing::{Versions, file_viewer, shows};
 
 /// The item a message is, around what it says: its names are read as they were when it was said.
@@ -672,9 +673,9 @@ impl CodeBeside {
         };
         if let Some(change) = panel.change() {
             drawn = drawn
-                .change(Some(
-                    change.lines.iter().filter_map(as_kit::<DiffLine>).collect(),
-                ))
+                .change(Some(lines_of(&change, |change| {
+                    change.lines.iter().filter_map(as_kit::<DiffLine>).collect()
+                })))
                 .change_whole(change.whole);
         } else if panel.change_failed() {
             drawn = drawn.change(None);

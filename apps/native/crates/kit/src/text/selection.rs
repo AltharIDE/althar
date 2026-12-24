@@ -796,6 +796,12 @@ pub fn whole(window: &mut Window, cx: &mut App, draw: impl FnOnce(&mut Window, &
     selection.update(cx, |selection, _| selection.whole = Some(copied));
 }
 
+/// Whether all of what is being drawn is selected and being copied: what draws only what shows of itself draws all of it
+/// then, for its words to be read.
+pub fn copying_all(cx: &App) -> bool {
+    within().is_some_and(|selection| selection.read(cx).copying)
+}
+
 /// The boxes of what of a run is selected, to paint under its words.
 pub(crate) fn boxes(pick: &Pick, layout: &InlineLayout, cx: &App) -> Vec<Bounds<Pixels>> {
     let Some(selection) = within() else {

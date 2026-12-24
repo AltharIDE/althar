@@ -29,7 +29,7 @@ use std::{
 
 use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
-    css::{El, Module, el},
+    css::{self, El, Latest, Module, el},
     files::{FileFormat, format_of, is_shown_format, is_written_format},
     fonts::Family,
     forced::{self, Kind},
@@ -44,7 +44,10 @@ use althar_kit::{
 };
 use althar_kit_reads::{
     code::{folder_of, is_markdown_path},
-    diff::{Diff, DiffLine as ShownLine, DiffNote, DiffPick as ShownPick, Row, folded, note_at},
+    diff::{
+        Diff, DiffLine as ShownLine, DiffLines, DiffNote, DiffPick as ShownPick, Row, folded,
+        note_at,
+    },
     finding_note::{
         FindingNote, FindingNoteProps, FindingWeight, NotedFinding, NotedFindingState, heavy_weight,
     },
@@ -141,7 +144,7 @@ pub enum FileView {
         message: Option<SharedString>,
     },
     Ready {
-        lines: Vec<ShownLine>,
+        lines: DiffLines,
         #[serde(default)]
         truncated: bool,
         /// The lines are the whole file, every one of it and the unchanged ones too, as a page needs; one read in
@@ -427,7 +430,7 @@ impl ChangeView {
 /// in: lines read again, as the change moves, leave nothing picked.
 #[derive(Clone)]
 struct Picking {
-    lines: Rc<Vec<ShownLine>>,
+    lines: DiffLines,
     anchor: usize,
     focus: usize,
 }
@@ -597,9 +600,9 @@ impl ChangeView {
             scroll.set_offset(point(px(0.), px(0.)));
         }
 
-        let lines: Vec<ShownLine> = match &props.view {
+        let lines: DiffLines = match &props.view {
             Some(FileView::Ready { lines, .. }) => lines.clone(),
-            _ => Vec::new(),
+            _ => DiffLines::default(),
         };
         let markdown_file = current
             .as_ref()
@@ -992,99 +995,34 @@ impl ChangeView {
                     .child(mark.0),
                 ));
             }
+            // A row is drawn again only where something of it changed, not for each line the code beside it scrolls.
+            let picks = Latest::of(child("picks"), pick.clone(), window, cx);
             for (index, file) in files.iter().enumerate() {
-                let on = !showing_loose && Some(&file.path) == current.as_ref().map(|c| &c.path);
-                let status = if file.untouched {
-                    Some(t.untouched)
-                } else {
-                    match file.status {
-                        ChangedFileStatus::Modified => None,
-                        ChangedFileStatus::Added => Some(t.status.added),
-                        ChangedFileStatus::Deleted => Some(t.status.deleted),
-                        ChangedFileStatus::Renamed => Some(t.status.renamed),
-                    }
-                };
-                let here: Vec<ViewedFinding> = findings
-                    .iter()
-                    .filter(|one| one.path.as_ref() == Some(&file.path))
-                    .cloned()
-                    .collect();
-                let said = props
-                    .comments
-                    .iter()
-                    .filter(|one| one.path == file.path && one.state != CommentState::Addressed)
-                    .count();
-                let meta = (status.is_some() || file.uncommitted).then(|| {
-                    let parts: Vec<&str> = [status, file.uncommitted.then_some(t.uncommitted)]
-                        .into_iter()
-                        .flatten()
-                        .collect();
-                    t.meta(&parts)
-                });
-                let mark = (!here.is_empty()).then(|| finding_mark(&here, &t));
-                let comments_said = (said > 0).then(|| t.comment_count(said as f64));
-
                 let folded = window
                     .use_keyed_state(child(&format!("folded-{}", file.path)), cx, |_, _| {
                         Rc::new(Cell::new(0))
                     })
                     .read(cx)
                     .clone();
-                let mut name = spoken_path(&file.path, folded.get());
-                for part in [
-                    Some(delta_words(file.add, file.del)).filter(|words| !words.is_empty()),
-                    meta.clone(),
-                    mark.as_ref().map(|mark| mark.1.clone()),
-                    comments_said.clone(),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    name.push(' ');
-                    name.push_str(&part);
-                }
-
-                let mut class = String::from("file");
-                if on {
-                    class.push_str(" on");
-                }
-                if file.generated {
-                    class.push_str(" made");
-                }
-                let dir = cx_t3(cx);
-                let press: Act = {
-                    let (pick, path) = (pick.clone(), file.path.clone());
-                    Rc::new(move |window, cx| pick(&path, window, cx))
+                let row = FileRow {
+                    file: file.clone(),
+                    on: !showing_loose && Some(&file.path) == current.as_ref().map(|c| &c.path),
+                    first_made: index == made_from && made_from > 0,
+                    here: (findings.iter())
+                        .filter(|one| one.path.as_ref() == Some(&file.path))
+                        .cloned()
+                        .collect(),
+                    said: (props.comments.iter())
+                        .filter(|one| one.path == file.path && one.state != CommentState::Addressed)
+                        .count(),
+                    folded: folded.get(),
                 };
-                let mut button = file_button(
-                    child(&format!("file-{}", file.path)),
-                    name.into(),
-                    class_of(&class),
-                    on,
-                    press,
-                    window,
-                    cx,
-                )
-                .child(
-                    el(&STYLES, "path").tag("span").element(
-                        Path::new(child(&format!("path-{}", file.path)), file.path.clone())
-                            .dir_color(dir)
-                            .telling(folded),
-                    ),
-                )
-                .child(delta("delta", file.add, file.del, true));
-                if let Some(meta) = meta {
-                    button = button.child(el(&STYLES, "meta").tag("span").text(meta));
-                }
-                if let Some(mark) = mark {
-                    button = button.child(mark.0);
-                }
-                if let Some(said) = comments_said {
-                    button = button.child(el(&STYLES, "mark").tag("span").text(said));
-                }
-                let group = (index == made_from && made_from > 0)
-                    .then(|| el(&STYLES, "group").tag("p").text(t.generated_list));
-                list = list.child(item(child(&format!("li-{}", file.path)), group, button));
+                let (key, id, picks) = (row.clone(), id.clone(), picks.clone());
+                list = list.element(css::kept(
+                    child(&format!("row-{}", file.path)),
+                    key,
+                    move |window, cx| row.draw(&id, &t, folded.clone(), picks.clone(), window, cx),
+                ));
             }
             let nav = el(&STYLES, "files")
                 .tag("nav")
@@ -1273,6 +1211,112 @@ fn class_of(classes: &str) -> &'static str {
         "file made" => "file made",
         "file on made" => "file on made",
         _ => "file",
+    }
+}
+
+/// All a file's row in the list is drawn from.
+#[derive(Clone, PartialEq)]
+struct FileRow {
+    file: ViewedFile,
+    on: bool,
+    /// The first of those a tool made, which go under words of their own.
+    first_made: bool,
+    /// The findings that name it.
+    here: Vec<ViewedFinding>,
+    /// How many comments wait or were sent on it.
+    said: usize,
+    /// How many of its folders were cut from its path as last drawn.
+    folded: usize,
+}
+
+impl FileRow {
+    fn draw(
+        &self,
+        id: &ElementId,
+        t: &ViewWords,
+        folded: Rc<Cell<usize>>,
+        picks: Latest<OnText>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> El {
+        let child = |what: &str| {
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), what.to_owned().into())
+        };
+        let (file, on, here, said) = (&self.file, self.on, &self.here, self.said);
+        let status = if file.untouched {
+            Some(t.untouched)
+        } else {
+            match file.status {
+                ChangedFileStatus::Modified => None,
+                ChangedFileStatus::Added => Some(t.status.added),
+                ChangedFileStatus::Deleted => Some(t.status.deleted),
+                ChangedFileStatus::Renamed => Some(t.status.renamed),
+            }
+        };
+        let meta = (status.is_some() || file.uncommitted).then(|| {
+            let parts: Vec<&str> = [status, file.uncommitted.then_some(t.uncommitted)]
+                .into_iter()
+                .flatten()
+                .collect();
+            t.meta(&parts)
+        });
+        let mark = (!here.is_empty()).then(|| finding_mark(here, t));
+        let comments_said = (said > 0).then(|| t.comment_count(said as f64));
+
+        let mut name = spoken_path(&file.path, self.folded);
+        for part in [
+            Some(delta_words(file.add, file.del)).filter(|words| !words.is_empty()),
+            meta.clone(),
+            mark.as_ref().map(|mark| mark.1.clone()),
+            comments_said.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            name.push(' ');
+            name.push_str(&part);
+        }
+
+        let mut class = String::from("file");
+        if on {
+            class.push_str(" on");
+        }
+        if file.generated {
+            class.push_str(" made");
+        }
+        let dir = cx_t3(cx);
+        let press: Act = {
+            let path = file.path.clone();
+            Rc::new(move |window, cx| (picks.get())(&path, window, cx))
+        };
+        let mut button = file_button(
+            child(&format!("file-{}", file.path)),
+            name.into(),
+            class_of(&class),
+            on,
+            press,
+            window,
+            cx,
+        )
+        .child(
+            el(&STYLES, "path").tag("span").element(
+                Path::new(child(&format!("path-{}", file.path)), file.path.clone())
+                    .dir_color(dir)
+                    .telling(folded),
+            ),
+        )
+        .child(delta("delta", file.add, file.del, true));
+        if let Some(meta) = meta {
+            button = button.child(el(&STYLES, "meta").tag("span").text(meta));
+        }
+        if let Some(mark) = mark {
+            button = button.child(mark.0);
+        }
+        if let Some(said) = comments_said {
+            button = button.child(el(&STYLES, "mark").tag("span").text(said));
+        }
+        let group = (self.first_made).then(|| el(&STYLES, "group").tag("p").text(t.generated_list));
+        item(child(&format!("li-{}", file.path)), group, button)
     }
 }
 
@@ -1489,7 +1533,7 @@ impl Parts {
 struct Body<'a> {
     file: &'a ViewedFile,
     view: Option<&'a FileView>,
-    lines: Vec<ShownLine>,
+    lines: DiffLines,
     notes: Vec<ViewedFinding>,
     comments: Vec<ViewedComment>,
     /// The number a new comment gets.
@@ -1517,12 +1561,12 @@ impl Body<'_> {
         let ct = parts.text.comments;
         let kept = parts.kept.clone();
         let generation = kept.read(cx).generation;
-        let lines = Rc::new(self.lines);
+        let lines = self.lines;
         let picking = kept
             .read(cx)
             .picking
             .clone()
-            .filter(|picking| *picking.lines == *lines);
+            .filter(|picking| picking.lines == lines);
         let pick_range = picking.as_ref().map(|picking| ShownPick {
             from: picking.anchor.min(picking.focus),
             to: picking.anchor.max(picking.focus),
@@ -1770,7 +1814,7 @@ impl Body<'_> {
                             }),
                     );
                 }
-                let width = widest(&lines, &found, window);
+                let width = widest(parts.child("widest"), &lines, &found, window, cx);
                 let notes = found
                     .into_iter()
                     .map(|(key, line, old, at, node)| DiffNote {
@@ -1781,15 +1825,14 @@ impl Body<'_> {
                         node,
                     })
                     .collect();
-                let mut diff =
-                    Diff::new(parts.child(&format!("diff-{generation}")), (*lines).clone())
-                        .label(self.file.path.clone())
-                        .path(self.file.path.clone())
-                        .old_numbers(true)
-                        .fold(3)
-                        .scroller(parts.scroll.clone())
-                        .cut()
-                        .notes(notes);
+                let mut diff = Diff::new(parts.child(&format!("diff-{generation}")), lines.clone())
+                    .label(self.file.path.clone())
+                    .path(self.file.path.clone())
+                    .old_numbers(true)
+                    .fold(3)
+                    .scroller(parts.scroll.clone())
+                    .cut()
+                    .notes(notes);
                 if let Some(view) = self.view_focus.clone() {
                     diff = diff.focus_back(view);
                 }
@@ -1801,10 +1844,8 @@ impl Body<'_> {
                         .on_pick(move |at, extend, window, cx| {
                             kept.update(cx, |kept, _| {
                                 kept.editing = None;
-                                let now = kept
-                                    .picking
-                                    .take()
-                                    .filter(|picking| *picking.lines == *lines);
+                                let now =
+                                    kept.picking.take().filter(|picking| picking.lines == lines);
                                 kept.picking = match now {
                                     Some(now) if extend => Some(Picking { focus: at, ..now }),
                                     Some(now) if now.anchor == at && now.focus == at => None,
@@ -1835,14 +1876,24 @@ impl Body<'_> {
 
 /// A diff's min-content width: its widest line shown, with its two numbers and its sign before it.
 fn widest(
-    lines: &[ShownLine],
+    id: ElementId,
+    lines: &DiffLines,
     notes: &[(SharedString, u32, bool, Option<usize>, AnyElement)],
     window: &mut Window,
+    cx: &mut App,
 ) -> f32 {
-    let kept = notes
+    let kept: BTreeSet<usize> = notes
         .iter()
         .map(|(_, line, old, at, _)| at.unwrap_or_else(|| note_at(lines, *line, *old)))
         .collect();
+    // Read again only where the lines, or those a note keeps out of the folds, change.
+    let known = window.use_keyed_state(id, cx, |_, _| None::<(DiffLines, BTreeSet<usize>, f32)>);
+    if let Some((of, held, width)) = known.read(cx)
+        && of == lines
+        && *held == kept
+    {
+        return *width;
+    }
     let font = gpui_kit::font(Family::Mono.name());
     let system = window.text_system();
     let width = folded(lines, 3, &BTreeSet::new(), &kept)
@@ -1869,8 +1920,12 @@ fn widest(
                 text.chars().count() as f32 * (tokens::root::LETTER_SPACING * 11.5 - 0.0075);
             f32::from(system.layout_line(&text, px(11.5), &[run], None).width) + tracked
         })
-        .fold(0., f32::max);
-    width + 42. + 42. + 18.
+        .fold(0., f32::max)
+        + 42.
+        + 42.
+        + 18.;
+    known.update(cx, |known, _| *known = Some((lines.clone(), kept, width)));
+    width
 }
 
 fn side_of(side: CommentSide) -> &'static str {

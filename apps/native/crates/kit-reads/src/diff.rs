@@ -1,20 +1,24 @@
 //! `thread/Diff`: the file's own lines in their colours, with the changed words inside a line marked more strongly, so
 //! the eye lands on what moved.
 //!
-//! A long diff's rows go in chunks as the web's do (`lib/code/chunks.ts`); GPUI paints only what its scroller shows,
-//! so each chunk is laid out but not painted off screen, and takes its colours with the rest.
+//! A long diff draws the rows about what shows alone, and holds the rest's place: every row is as tall as another of its
+//! kind, so where each is is known without it (the web lets a chunk of rows go once it is away from the screen,
+//! `content-visibility: auto`). A line with a note under it, and the one the keys are on, are drawn wherever they are.
+//! What is read of its lines, its two sides, its folds and its widest line, is read once, and again where they change.
 
 use std::{
-    cell::Cell,
-    collections::{BTreeMap, BTreeSet},
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet, HashMap},
+    ops::{Deref, Range},
     rc::Rc,
     sync::LazyLock,
+    time::Instant,
 };
 
 use althar_kit::{
     code::{
         Run,
-        chunks::{CHUNK, Near, chunk_of, width_of},
+        chunks::{CHUNK, width_of},
         syntax::{TokenLines, tokens},
     },
     css::{El, Module, el},
@@ -22,13 +26,14 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::DiffLineKind,
     primitives::{Pressable, VisuallyHidden},
+    text::selection::copying_all,
 };
 use althar_tokens as tokens;
 use althar_words::{types::DiffText, words};
 use gpui_kit::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Pixels,
     RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -135,11 +140,42 @@ pub struct DiffPick {
     pub to: usize,
 }
 
+/// A diff's lines, shared by all who draw them: a clone is the same lines, and comparing them with themselves reads none.
+#[derive(Clone, Debug, Default, Eq, Deserialize)]
+#[serde(from = "Vec<DiffLine>")]
+pub struct DiffLines(Rc<Vec<DiffLine>>);
+
+impl PartialEq for DiffLines {
+    fn eq(&self, other: &DiffLines) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl From<Vec<DiffLine>> for DiffLines {
+    fn from(lines: Vec<DiffLine>) -> DiffLines {
+        DiffLines(Rc::new(lines))
+    }
+}
+
+impl FromIterator<DiffLine> for DiffLines {
+    fn from_iter<T: IntoIterator<Item = DiffLine>>(lines: T) -> DiffLines {
+        lines.into_iter().collect::<Vec<_>>().into()
+    }
+}
+
+impl Deref for DiffLines {
+    type Target = Vec<DiffLine>;
+
+    fn deref(&self) -> &Vec<DiffLine> {
+        &self.0
+    }
+}
+
 /// What a story's JSON gives a diff.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DiffProps {
-    pub lines: Vec<DiffLine>,
+    pub lines: DiffLines,
     /// What changed: usually the file.
     pub label: Option<SharedString>,
     /// The file, whose name says the language its lines are coloured in. Without it, or in a language not coloured,
@@ -407,11 +443,11 @@ pub struct Diff {
 }
 
 impl Diff {
-    pub fn new(id: impl Into<ElementId>, lines: Vec<DiffLine>) -> Diff {
+    pub fn new(id: impl Into<ElementId>, lines: impl Into<DiffLines>) -> Diff {
         Diff::from_props(
             id,
             DiffProps {
-                lines,
+                lines: lines.into(),
                 ..DiffProps::default()
             },
         )
@@ -499,6 +535,152 @@ impl Styled for Diff {
     }
 }
 
+/// How tall a line is, and a fold with its padding, in px (`font: 11.5px/1.75`).
+const LINE: f32 = 11.5 * 1.75;
+const FOLD: f32 = LINE + 6.;
+/// How tall a note is taken to be until it is drawn, in px.
+const NOTE: f32 = 48.;
+/// How far past what shows rows are drawn, in px: where what scrolls it is known, where each row will stand is too, and a
+/// line either side is enough; else as far as a turn of the wheel takes it before it is drawn again.
+const BESIDE: f32 = LINE;
+const REACH: f32 = 200.;
+
+/// What is read of a diff's lines, kept while they, and what folds them, are the same.
+struct Read {
+    lines: DiffLines,
+    fold: Option<usize>,
+    opened: BTreeSet<usize>,
+    kept: BTreeSet<usize>,
+    coloured: bool,
+    rows: Vec<Row>,
+    /// The lines among them that have a number, in order.
+    shown: Vec<usize>,
+    /// The widest line shown, in characters.
+    widest: usize,
+    sides: Option<Sides>,
+    old: Option<SharedString>,
+    new: Option<SharedString>,
+}
+
+impl Read {
+    fn of(
+        lines: &DiffLines,
+        fold: Option<usize>,
+        opened: &BTreeSet<usize>,
+        kept: &BTreeSet<usize>,
+        coloured: bool,
+    ) -> Read {
+        let rows: Vec<Row> = match fold {
+            None => (0..lines.len()).map(|at| Row::Line { at }).collect(),
+            Some(keep) => folded(lines, keep, opened, kept),
+        };
+        let numbered = |row: &Row| match row {
+            Row::Line { at } if lines[*at].kind() != DiffLineKind::Hunk => Some(*at),
+            _ => None,
+        };
+        let widest = rows.iter().map(|row| match row {
+            Row::Line { at } => width_of(lines[*at].text()),
+            _ => 0,
+        });
+        let mut sides = coloured.then(|| sides_of(lines));
+        let mut side = |which: fn(&mut Sides) -> &mut String| {
+            let text = std::mem::take(which(sides.as_mut()?));
+            (!text.is_empty()).then(|| SharedString::from(text))
+        };
+        let (old, new) = (side(|sides| &mut sides.old), side(|sides| &mut sides.new));
+        Read {
+            lines: lines.clone(),
+            fold,
+            opened: opened.clone(),
+            kept: kept.clone(),
+            coloured,
+            shown: rows.iter().filter_map(numbered).collect(),
+            widest: widest.max().unwrap_or_default(),
+            rows,
+            sides,
+            old,
+            new,
+        }
+    }
+}
+
+/// Where a long diff was as last drawn: its top in the window, how far down what scrolls it was then, and what of the
+/// window it shows in.
+#[derive(Clone, Copy)]
+struct Stood {
+    top: Pixels,
+    scrolled: Pixels,
+    view: (Pixels, Pixels),
+}
+
+/// What a diff keeps from frame to frame.
+#[derive(Default)]
+struct Laid {
+    read: Option<Rc<Read>>,
+    stood: Option<Stood>,
+    /// How tall each note under a line was, once drawn: by its line and which of them it is.
+    notes: HashMap<(usize, usize), Pixels>,
+    /// When each line was first drawn: its inks ease in from then, and not again as it comes back into view.
+    since: Rc<RefCell<HashMap<usize, Instant>>>,
+}
+
+/// A run of rows a long diff draws: the room those before it that aren't drawn take, and how tall they are themselves.
+#[derive(Clone, Debug, PartialEq)]
+struct DrawnRun {
+    room: f32,
+    rows: Range<usize>,
+    tall: f32,
+}
+
+/// The rows a long diff draws, whole stretches of them, as runs: those that show between `from` and `to`, in px down it,
+/// and those `held` says are drawn wherever they are; and between the runs, how much room the rest take.
+fn drawn_rows(
+    tall: impl ExactSizeIterator<Item = f32>,
+    (from, to): (f32, f32),
+    stretch: impl Fn(usize) -> usize,
+    held: impl Fn(usize) -> bool,
+) -> Vec<DrawnRun> {
+    let tall: Vec<f32> = tall.collect();
+    let (mut first, mut last, mut top) = (None, 0, 0.);
+    for (at, height) in tall.iter().enumerate() {
+        if top + height >= from && top <= to {
+            first.get_or_insert(at);
+            last = at;
+        }
+        top += height;
+    }
+    let near = first.map_or(0..0, |first| {
+        let start = (0..first).rfind(|at| stretch(*at) != stretch(first));
+        let end = (last..tall.len()).find(|at| stretch(*at) != stretch(last));
+        start.map_or(0, |at| at + 1)..end.unwrap_or(tall.len())
+    });
+    let mut runs: Vec<DrawnRun> = Vec::new();
+    let mut room = 0.;
+    for (at, height) in tall.iter().enumerate() {
+        if !near.contains(&at) && !held(at) {
+            room += height;
+            continue;
+        }
+        match runs.last_mut().filter(|run| run.rows.end == at) {
+            Some(run) => {
+                run.rows.end = at + 1;
+                run.tall += height;
+            }
+            None => runs.push(DrawnRun {
+                room: std::mem::take(&mut room),
+                rows: at..at + 1,
+                tall: *height,
+            }),
+        }
+    }
+    runs.push(DrawnRun {
+        room,
+        rows: tall.len()..tall.len(),
+        tall: 0.,
+    });
+    runs
+}
+
 /// What every line of one diff is drawn with.
 struct Drawing<'a> {
     focus_back: Option<FocusHandle>,
@@ -517,6 +699,7 @@ struct Drawing<'a> {
     /// A key went to that line: it is brought into view once it is laid out.
     went: Rc<Cell<bool>>,
     scroller: Option<ScrollHandle>,
+    since: &'a RefCell<HashMap<usize, Instant>>,
     text: &'a DiffText,
 }
 
@@ -630,12 +813,8 @@ impl Drawing<'_> {
         // Each span with a style of its own (a coloured word, the sign's `<VisuallyHidden>`) fades its ink in from the
         // line's over `--base` once it is there: `.line span[style]`. Worked out here, once for a line, so a word keeps
         // nothing of its own.
-        let row_id = ElementId::NamedChild(
-            std::sync::Arc::new(self.id.clone()),
-            format!("inked-{at}").into(),
-        );
         let now = althar_kit::motion::now(cx);
-        let since = *window.use_keyed_state(row_id, cx, |_, _| now).read(cx);
+        let since = *self.since.borrow_mut().entry(at).or_insert(now);
         let elapsed = now.saturating_duration_since(since);
         let progress = match elapsed >= tokens::BASE || althar_kit::motion::reduced_motion(cx) {
             true => 1.,
@@ -720,6 +899,7 @@ impl Drawing<'_> {
         rows: &[Row],
         under: &mut BTreeMap<usize, Vec<AnyElement>>,
         opened: &gpui_kit::Entity<BTreeSet<usize>>,
+        measured: Option<&dyn Fn(usize, usize) -> AnyElement>,
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<El> {
@@ -774,8 +954,13 @@ impl Drawing<'_> {
                 }
                 Row::Line { at } => {
                     out.push(self.line(*at, window, cx));
-                    for node in under.remove(at).unwrap_or_default() {
-                        out.push(el(&STYLES, "under").element(node));
+                    let notes = under.remove(at).unwrap_or_default();
+                    for (nth, node) in notes.into_iter().enumerate() {
+                        let mut under = el(&STYLES, "under").element(node);
+                        if let Some(measured) = measured {
+                            under = under.element(measured(*at, nth));
+                        }
+                        out.push(under);
                     }
                 }
             }
@@ -829,29 +1014,47 @@ impl RenderOnce for Diff {
         if let Some(picked) = props.picked {
             kept.extend(picked.from..=picked.to);
         }
-        let rows: Vec<Row> = match props.fold {
-            None => (0..lines.len()).map(|at| Row::Line { at }).collect(),
-            Some(keep) => folded(lines, keep, opened.read(cx), &kept),
+        let laid = window
+            .use_keyed_state(child("laid"), cx, |_, _| {
+                Rc::new(RefCell::new(Laid::default()))
+            })
+            .read(cx)
+            .clone();
+        let coloured = props.path.is_some();
+        let read = {
+            let opened = opened.read(cx);
+            let known = laid.borrow().read.clone().filter(|read| {
+                read.fold == props.fold
+                    && read.coloured == coloured
+                    && read.opened == *opened
+                    && read.kept == kept
+                    && read.lines == *lines
+            });
+            known.unwrap_or_else(|| {
+                let read = Rc::new(Read::of(lines, props.fold, opened, &kept, coloured));
+                let mut laid = laid.borrow_mut();
+                // Lines of another change: none of them has been drawn.
+                if laid.read.as_ref().is_some_and(|was| was.lines != *lines) {
+                    laid.since.borrow_mut().clear();
+                    laid.notes.clear();
+                }
+                laid.read = Some(read.clone());
+                read
+            })
         };
+        let (rows, shown) = (&read.rows, &read.shown);
         // Of the lines shown, the one whose number is in the tab order: the last gone to, else the last picked, else
         // the first.
-        let shown: Vec<usize> = rows
-            .iter()
-            .filter_map(|row| match row {
-                Row::Line { at } if lines[*at].kind() != DiffLineKind::Hunk => Some(*at),
-                _ => None,
-            })
-            .collect();
         let tab_at = [*focus_at.read(cx), props.picked.map(|p| p.to)]
             .into_iter()
             .flatten()
-            .find(|at| shown.contains(at))
+            .find(|at| shown.binary_search(at).is_ok())
             .or(shown.first().copied());
         // The arrows go from number to number, and with Shift take the lines with them: nothing picked yet, from the line
         // left. The view's own arrows, which go through the files, aren't heard while a number has the keys.
         let on_key = on_pick.clone().map(|on_pick| {
             let (tab_focus, focus_at, went) = (tab_focus.clone(), focus_at.clone(), went.clone());
-            let (shown, picked) = (shown.clone(), props.picked.is_some());
+            let (read, picked) = (read.clone(), props.picked.is_some());
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let forward = match event.keystroke.key.as_str() {
                     "down" => true,
@@ -863,7 +1066,8 @@ impl RenderOnce for Diff {
                 };
                 window.prevent_default();
                 cx.stop_propagation();
-                let place = shown.iter().position(|one| *one == at);
+                let shown = &read.shown;
+                let place = shown.binary_search(&at).ok();
                 let next =
                     place.and_then(|place| place.checked_add_signed(if forward { 1 } else { -1 }));
                 let Some(to) = next.and_then(|next| shown.get(next)).copied() else {
@@ -880,33 +1084,20 @@ impl RenderOnce for Diff {
                 window.refresh();
             }
         });
-        let sides = props.path.as_ref().map(|_| sides_of(lines));
         let path = props.path.clone().unwrap_or_default();
-        let side_tokens =
-            |which: &str, text: Option<&String>, window: &mut Window, cx: &mut App| {
-                let text = text
-                    .filter(|text| !text.is_empty())
-                    .map(|text| SharedString::from(text.clone()));
-                tokens(
-                    ElementId::NamedChild(std::sync::Arc::new(id.clone()), which.to_owned().into()),
-                    text.as_ref(),
-                    &path,
-                    window,
-                    cx,
-                )
-            };
-        let old = side_tokens("old", sides.as_ref().map(|s| &s.old), window, cx);
-        let new = side_tokens("new", sides.as_ref().map(|s| &s.new), window, cx);
+        let old = tokens(child("old"), read.old.as_ref(), &path, window, cx);
+        let new = tokens(child("new"), read.new.as_ref(), &path, window, cx);
         // Whether any of its words has a syntax ink yet, which the end-to-end specs' driver reads (`data-inked`).
         let inked = [&old, &new]
             .into_iter()
             .flatten()
             .any(|lines| lines.iter().flatten().any(|run| run.style.ink.is_some()));
+        let since = laid.borrow().since.clone();
         let drawing = Drawing {
             id: &id,
             focus_back,
             lines,
-            sides: sides.as_ref(),
+            sides: read.sides.as_ref(),
             old: old.as_ref(),
             new: new.as_ref(),
             old_numbers: props.old_numbers,
@@ -916,7 +1107,8 @@ impl RenderOnce for Diff {
             focus_at,
             tab_focus: tab_focus.clone(),
             went,
-            scroller,
+            scroller: scroller.clone(),
+            since: &since,
             text: &text,
         };
         let label: SharedString = props.label.clone().unwrap_or_else(|| text.changes.into());
@@ -935,81 +1127,118 @@ impl RenderOnce for Diff {
             .when(cut, |root| root.style("overflow", "clip"))
             .refine(&style);
         if rows.len() <= CHUNK {
-            root = root.children(drawing.rows(&rows, &mut under, &opened, window, cx));
+            root = root.children(drawing.rows(rows, &mut under, &opened, None, window, cx));
         } else {
-            // A long diff's rows in chunks, by where each is in the lines, so opening a fold adds its lines to the
-            // chunks they are in.
-            let mut chunks: BTreeMap<usize, Vec<Row>> = BTreeMap::new();
-            for row in rows {
-                chunks.entry(chunk_of(row.place())).or_default().push(row);
-            }
-            for (i, (k, chunk)) in chunks.iter().enumerate() {
-                let mut widest = 0;
-                let mut folds = 0;
-                let mut notes = 0;
-                for row in chunk {
-                    match row {
-                        Row::Fold { .. } => folds += 1,
-                        Row::Line { at } => {
-                            widest = widest.max(width_of(lines[*at].text()));
-                            notes += under.get(at).map_or(0, Vec::len);
-                        }
-                        Row::Gap { .. } => {}
-                    }
+            let viewport = window.viewport_size().height;
+            // What of it shows, as it was last drawn and has been scrolled since; before that, its start.
+            let scrolled = scroller.as_ref().map_or(px(0.), |one| one.offset().y);
+            let (from, to) = match laid.borrow().stood {
+                _ if copying_all(cx) => (0., f32::MAX),
+                None => (0., f32::from(viewport)),
+                Some(stood) => {
+                    let top = stood.top + scrolled - stood.scrolled;
+                    let reach = scroller.as_ref().map_or(REACH, |_| BESIDE);
+                    (
+                        f32::from(stood.view.0 - top) - reach,
+                        f32::from(stood.view.1 - top) + reach,
+                    )
                 }
-                let rows = chunk.len() - folds;
-                // A chunk is laid out only once it comes near the screen, held until then at the size its rows take
-                // (`content-visibility: auto`, `contain-intrinsic-size`) and out of the tree, as the web's is; the
-                // first from the start, so a diff that opens on screen is drawn from its first frame.
-                let near = Near::new(
-                    ElementId::NamedChild(
-                        std::sync::Arc::new(id.clone()),
-                        format!("chunk-{k}").into(),
-                    ),
-                    i == 0,
+            };
+            let runs = {
+                let laid = laid.borrow();
+                let tall = rows.iter().map(|row| match row {
+                    Row::Fold { .. } => FOLD,
+                    Row::Gap { .. } => LINE,
+                    Row::Line { at } => (0..under.get(at).map_or(0, Vec::len))
+                        .map(|nth| (laid.notes.get(&(*at, nth))).map_or(NOTE, |one| (*one).into()))
+                        .fold(LINE, |tall, note| tall + note),
+                });
+                // Its first row, which the page's own rules read; what holds what the person writes; and the one the
+                // keys are on or Tab comes to.
+                // Read by a screen reader, or gone through by Tab, it has the stretches the web lays out near the view.
+                let whole = window.is_read_whole();
+                let stretch = |row: usize| match whole {
+                    true => rows[row].place() / CHUNK,
+                    false => row,
+                };
+                drawn_rows(tall, (from, to), stretch, |row| {
+                    row == 0
+                        || matches!(&rows[row], Row::Line { at } if under.contains_key(at) || Some(*at) == tab_at)
+                })
+            };
+            let measured = |at: usize, nth: usize| {
+                let laid = laid.clone();
+                canvas(
+                    move |bounds, _, _| {
+                        laid.borrow_mut()
+                            .notes
+                            .insert((at, nth), bounds.size.height);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0()
+                .into_any_element()
+            };
+            for run in &runs {
+                if run.room > 0. {
+                    root = root.child(El::new().style("height", format!("{}px", run.room)));
+                }
+                let run = &rows[run.rows.clone()];
+                root = root.children(drawing.rows(
+                    run,
+                    &mut under,
+                    &opened,
+                    Some(&measured),
                     window,
                     cx,
-                );
-                let held = el(&STYLES, "chunk")
-                    .style("--rows", rows.to_string())
-                    .style("--folds", folds.to_string())
-                    .style("--notes", notes.to_string())
-                    .style("--cols", widest.to_string());
-                // The one a key goes to is drawn wherever it is, for the line in it to take the keys.
-                let gone_to = tab_focus.is_focused(window)
-                    && chunk
-                        .iter()
-                        .any(|row| matches!(row, Row::Line { at } if Some(*at) == tab_at));
-                root = root.child(match near.is_near(cx) || gone_to {
-                    true => held.children(drawing.rows(chunk, &mut under, &opened, window, cx)),
-                    false => {
-                        // a line is 1.75em of 11.5 px; a fold its line and its padding; a note a guess
-                        let line = 11.5 * 1.75;
-                        let height =
-                            rows as f32 * line + folds as f32 * (line + 6.) + notes as f32 * 48.;
-                        // as wide as its longest line with its numbers and sign, so the lines' width is right
-                        // before it is drawn
-                        let gutter = if props.old_numbers { 102. } else { 60. };
-                        let width = widest as f32 * mono_ch(11.5, window) + gutter;
-                        held.style("height", format!("{height}px"))
-                            .style("width", format!("{width}px"))
-                            .element(
-                                canvas(
-                                    move |bounds, window, cx| {
-                                        let view = Bounds::new(
-                                            point(px(0.), px(0.)),
-                                            window.viewport_size(),
-                                        );
-                                        near.saw(bounds, view, window, cx);
-                                    },
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .inset_0(),
-                            )
-                    }
-                });
+                ));
             }
+            // As wide as its longest line with its numbers and sign, drawn or not, so it scrolls sideways as far.
+            let gutter = if props.old_numbers { 102. } else { 60. };
+            let width = read.widest as f32 * mono_ch(11.5, window) + gutter;
+            let seen = laid.clone();
+            root = root
+                .style("position", "relative")
+                .child(
+                    El::new()
+                        .style("height", "0px")
+                        .style("width", format!("{width}px")),
+                )
+                .element(
+                    canvas(
+                        move |bounds, window, _| {
+                            let shows = window.content_mask().bounds.intersect(&bounds);
+                            if shows.size.height <= px(0.) {
+                                return;
+                            }
+                            seen.borrow_mut().stood = Some(Stood {
+                                top: bounds.top(),
+                                scrolled,
+                                view: (
+                                    window.content_mask().bounds.top(),
+                                    window.content_mask().bounds.bottom(),
+                                ),
+                            });
+                            // Some of what shows isn't drawn, as it opens far down or was thrown there: drawn before it is.
+                            let slack = px(8.);
+                            let mut top = bounds.top();
+                            let bare = runs.iter().any(|run| {
+                                let end = top + px(run.room);
+                                let shows =
+                                    top + slack < shows.bottom() && end - slack > shows.top();
+                                top = end + px(run.tall);
+                                run.room > 0. && shows
+                            });
+                            if bare {
+                                window.refresh_before_shown();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
         }
         root
     }
@@ -1069,6 +1298,40 @@ mod tests {
             })
         });
         assert!(inked);
+    }
+
+    /// Those in view, and those held wherever they are; the rest is room.
+    #[test]
+    fn a_long_diff_draws_the_rows_about_what_shows() {
+        let runs = drawn_rows(
+            (0..1000).map(|_| 10.),
+            (4005., 4600.),
+            |row| row,
+            |row| row == 0 || row == 900,
+        );
+        let run = |room: f32, rows: std::ops::Range<usize>| DrawnRun {
+            room,
+            tall: rows.len() as f32 * 10.,
+            rows,
+        };
+        assert_eq!(
+            runs,
+            [
+                run(0., 0..1),
+                run(3990., 400..461),
+                run(4390., 900..901),
+                run(990., 1000..1000),
+            ]
+        );
+        let near = drawn_rows(
+            (0..1000).map(|_| 10.),
+            (4005., 4600.),
+            |row| row / 200,
+            |row| row == 0,
+        );
+        assert_eq!(near[1], run(3990., 400..600));
+        let room: f32 = runs.iter().map(|run| run.room + run.tall).sum();
+        assert_eq!(room, 10_000.);
     }
 
     #[test]
@@ -1509,7 +1772,7 @@ mod key_tests {
                     new: at,
                     text: format!("line {at}"),
                 })
-                .collect();
+                .collect::<Vec<_>>();
             let (said, now) = (said.clone(), picked.clone());
             div()
                 .id("view")
@@ -1575,5 +1838,49 @@ mod key_tests {
         keys("enter", cx);
         assert_eq!(picks.borrow().last(), Some(&(count as usize - 1, false)));
         assert_eq!(scroll.offset().y, end);
+    }
+
+    /// A change of thousands of lines draws those about what shows, where they stand, however it was scrolled there; what
+    /// is out of view is let go of again.
+    #[test]
+    fn a_long_diff_draws_no_more_than_what_shows() {
+        let mut app = app();
+        let count = 5000;
+        let (cx, _, scroll) = lines(&mut app, count);
+        frame(cx);
+        let most = scroll.max_offset().y;
+        let whole = count as f32 * LINE + 8. - 60.;
+        assert!((f32::from(most) - whole).abs() < 1., "{most:?}, {whole}");
+        // Each line drawn, and its top.
+        let drawn = |down: f32, cx: &mut VisualTestContext| -> BTreeMap<u32, f32> {
+            scroll.set_offset(gpui_kit::point(px(0.), px(-down)));
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+            cx.update(|window, _| althar_kit::observe::dom(window).clone())
+                .iter()
+                .filter(|one| one.classes.iter().any(|class| &**class == "pick"))
+                .filter_map(|one| {
+                    let at = one.attrs.iter().find(|(name, _)| &**name == "data-at")?;
+                    Some((at.1.parse().ok()?, one.bounds.top().into()))
+                })
+                .collect()
+        };
+        let in_view = |down: f32| ((down - 4.) / LINE) as u32 + 1;
+        for down in [0., 40_000., 60_000., 41_000.] {
+            let lines = drawn(down, cx);
+            let top = lines[&in_view(down)];
+            assert!((0. ..=60.).contains(&top), "{down}: at {top}");
+            assert!(lines.len() < 20, "{down}: {} lines", lines.len());
+        }
+        // Read by a screen reader, the stretch of them the web has near the view.
+        cx.update(|window, _| window.keep_painted_text(true));
+        let lines = drawn(40_000., cx);
+        let stretch = in_view(40_000.) / CHUNK as u32 * CHUNK as u32;
+        assert!(
+            (stretch..stretch + CHUNK as u32).all(|at| lines.contains_key(&at)),
+            "{:?}",
+            lines.keys()
+        );
+        assert!(lines.len() <= 2 * CHUNK + 1, "{} lines", lines.len());
     }
 }
