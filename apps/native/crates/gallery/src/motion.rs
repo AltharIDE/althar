@@ -222,11 +222,14 @@ impl Recorder {
                 self.names.insert(key.clone(), part.name);
             }
         }
-        // One of a list that has slid there since: the web's list puts back what it set of its style as it ends.
-        let shift = |row: &Row| row.moves.map(|moves| moves.shift);
+        // One of a list that has come to its place since: the web's list puts back what it set of its style as it ends.
+        // What loops for ever comes to none.
+        let away = |row: &Row| {
+            row.looped.is_none() && row.moves.is_some_and(|moves| moves.shift != [0.; 4])
+        };
         let landed = self.samples.last().is_some_and(|(_, last)| {
             read.iter()
-                .any(|(key, row)| last.get(key).is_some_and(|was| shift(was) != shift(row)))
+                .any(|(key, row)| last.get(key).is_some_and(away) && !away(row))
         });
         self.samples.push((at, read));
         let page = said(published);
