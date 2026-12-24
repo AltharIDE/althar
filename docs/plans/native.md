@@ -455,9 +455,13 @@ The functions the app runs from its start are laid side by side in the
 program, by a list recorded from its own runs
 (`apps/native/scripts/order/functions.txt`): what is written after it was
 recorded is strewn through the program, and 171 changes to the app's crates
-held 23 MB more on Linux with ten tasks open. So **`bun run order` is run in
-`apps/native` before each release**, on Linux, and what it writes committed;
-a package says so where the list is more than 50 changes old.
+held 23 MB more on Linux with ten tasks open. So `native-package.yml` records
+it anew from the very commit it packages (`bun run order`), for Linux's package
+and the Mac's, and a release takes the list its commit's packages were tried
+with. The one in the repository is what other builds take, the memory budget's
+among them, and what a package falls back to where none was recorded: it says so
+where that one is more than 50 changes old, and `bun run order`, on Linux,
+brings it up to date.
 
 Memory is a gate; times are reported nightly, as the repository keeps
 durations out of tests.
