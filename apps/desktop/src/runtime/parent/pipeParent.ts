@@ -22,10 +22,10 @@ import type { Hearing, Parent, ParentClient } from './parent'
  *
  * Code hosts and trackers are called over Node's own fetch here, not Chromium's (electronParent.ts). The app starts
  * Node with `--use-system-ca`, so the certificates the system trusts, a company's own among them, are trusted here too,
- * and with the proxy the system is set to use, as Chromium's network found it, in the variables Node follows
- * (`--use-env-proxy`). What Chromium did beyond that isn't here: a proxy chosen by a script (PAC, WPAD), a SOCKS
- * proxy, a proxy's sign-in by the system's own account (NTLM, Kerberos), a client certificate, and Chromium's
- * revocation checks.
+ * and with a proxy of its own on this computer in the variables Node follows (`--use-env-proxy`), which goes on as the
+ * system is set to for each address, as Chromium's network did: one chosen by a script (PAC, WPAD) or SOCKS among them
+ * (apps/native, `runtime/relay.rs`). What Chromium did beyond that isn't here: a proxy's sign-in by the system's own
+ * account (NTLM, Kerberos), a client certificate, and Chromium's revocation checks.
  */
 
 /**
@@ -40,7 +40,7 @@ const MOST_CONNECTIONS = 64
 /**
  * What the app set in the runtime's environment for the runtime's own process alone, given back as the person had it, so
  * what the runtime starts inherits what it did under Electron: `NODE_EXTRA_CA_CERTS`, which agents' Node reads and the
- * runtime's doesn't (it trusts the system's), the proxy the app found in the system's settings, and on Linux glibc's
+ * runtime's doesn't (it trusts the system's), the app's proxy, and on Linux glibc's
  * tunables, which the app sets so the runtime's allocator gives freed memory back (glibc read them as the runtime
  * started). Node read the proxy as it started, but for `NO_PROXY`, which its fetch reads again on each call, so that one
  * stays as the app set it.

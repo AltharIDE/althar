@@ -2,6 +2,9 @@
 //! (net/proxy_resolution/proxy_config_service_linux.cc), given to Node in the variables it follows with
 //! `--use-env-proxy`, `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`.
 //!
+//! Node is given the app's own relay ([`super::relay`]), which asks the system for each address, a script's and a SOCKS
+//! proxy's among them. What follows is what it is given where the relay can't be opened.
+//!
 //! On Linux, a desktop that keeps its settings in GSettings, GNOME and those built on it, says the proxy there, and its
 //! word is final, as it was for Chromium; elsewhere the environment says it. KDE's own settings (`kioslaverc`), macOS's
 //! (`SCDynamicStoreCopyProxies`) and Windows' (`WinHttpGetIEProxyConfigForCurrentUser`) aren't read yet: there, the
@@ -40,6 +43,8 @@ pub enum System {
         https: Option<String>,
         bypass: Vec<String>,
     },
+    /// The app's own relay, by its address, which goes on as the settings say for each address and as they change.
+    Relay(String),
     /// What Node can't follow: a proxy script, or a SOCKS proxy alone. The environment says instead.
     Unfollowed,
 }
@@ -128,6 +133,11 @@ pub fn found(env: &dyn Fn(&str) -> Option<String>, system: Option<System>) -> Pr
             http: http.as_deref().and_then(as_url),
             https: https.as_deref().and_then(as_url),
             bypass,
+        },
+        Some(System::Relay(address)) => Proxy {
+            http: Some(address.clone()),
+            https: Some(address),
+            bypass: Vec::new(),
         },
         Some(System::Unfollowed) | None => from_environment(env),
     }

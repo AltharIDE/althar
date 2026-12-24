@@ -144,8 +144,9 @@ flowchart LR
   folder grants, screenshots, pages, computer use, state, shutdown), typed
   once in the contract so both ends are generated.
 - **The runtime's own requests leave through Node**, not Electron's `net`:
-  the shell resolves the system's proxies and certificate store and passes
-  them in (`--use-system-ca`, proxy settings), so a company proxy or a
+  it trusts the system's certificates (`--use-system-ca`) and goes through a
+  relay of the shell's on this computer (`--use-env-proxy`), which asks the
+  system for each address, so a company proxy, one chosen by a script or a
   private root still works.
 - **Secrets stay sealed with the device.** Today Electron's `safeStorage`
   seals them; the shell seals with the platform keychain (Keychain, DPAPI,
