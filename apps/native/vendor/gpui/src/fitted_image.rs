@@ -18,6 +18,24 @@ use std::{collections::HashMap, io::Cursor, sync::Arc};
 /// hardly drawn so much smaller that some of its pixels are passed over, as a window's picture in a thumbnail is.
 const LARGE: u64 = 256 * 256;
 
+/// The most a picture may take decoded, in bytes: its header says how large it is before a byte of it is read, so one that
+/// claims more than there is would end the app rather than be shown.
+pub(crate) const MOST: u64 = 1 << 30;
+
+/// Whether a picture is as small as may be decoded, by what its header says.
+pub(crate) fn may_be_decoded(bytes: &[u8], format: ImageFormat) -> Result<()> {
+    let decoder = ImageReader::with_format(Cursor::new(bytes), format).into_decoder()?;
+    let (width, height) = decoder.dimensions();
+    let pixels = u64::from(width) * u64::from(height);
+    // As it is read, and as it is drawn, four bytes a pixel.
+    let most = decoder.total_bytes().max(pixels.saturating_mul(4));
+    anyhow::ensure!(
+        most <= MOST,
+        "a picture of {width} by {height} is too large to decode"
+    );
+    Ok(())
+}
+
 pub(crate) struct FittedImage {
     bytes: Arc<[u8]>,
     format: ImageFormat,
@@ -199,6 +217,29 @@ fn scaled(mut pixels: RgbaImage, width: u32, height: u32) -> RgbaImage {
     scaled
 }
 
+/// A PNG of a few bytes whose header says it is 60,000 pixels a side: 14 GB decoded.
+#[cfg(test)]
+pub(crate) fn vast_png() -> Vec<u8> {
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut chunk = |kind: &[u8], data: &[u8]| {
+        let said = [kind, data].concat();
+        let crc = said.iter().fold(u32::MAX, |crc, &byte| {
+            (0..8).fold(crc ^ u32::from(byte), |crc, _| match crc & 1 {
+                1 => (crc >> 1) ^ 0xedb8_8320,
+                _ => crc >> 1,
+            })
+        });
+        png.extend((data.len() as u32).to_be_bytes());
+        png.extend(said);
+        png.extend((!crc).to_be_bytes());
+    };
+    let side = 60_000u32.to_be_bytes();
+    chunk(b"IHDR", &[&side[..], &side, &[8, 6, 0, 0, 0]].concat());
+    chunk(b"IDAT", &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
+    chunk(b"IEND", &[]);
+    png
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,6 +359,25 @@ mod tests {
     }
 
     /// What is clear gives no colour to what it is scaled with.
+    #[test]
+    fn one_that_says_it_is_larger_than_can_be_held_is_an_error_before_it_is_read() {
+        let refused = |bytes: &[u8], format| match crate::platform::decode_image(bytes, format) {
+            Ok(_) => panic!("it was taken"),
+            Err(error) => error.to_string(),
+        };
+        let said = refused(&vast_png(), ImageFormat::Png);
+        assert!(said.contains("60000 by 60000"), "{said}");
+        // A GIF of one pixel on a screen as large as a GIF may say it has.
+        let mut gif = b"GIF89a\xff\xff\xff\xff\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+        gif.extend(b",\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;");
+        let said = refused(&gif, ImageFormat::Gif);
+        assert!(said.contains("65535 by 65535"), "{said}");
+        // One that says a frame of its is as large.
+        let mut gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+        gif.extend(b",\0\0\0\0\xff\xff\xff\xff\0\x02\x02D\x01\0;");
+        assert!(crate::platform::decode_image(&gif, ImageFormat::Gif).is_err());
+    }
+
     #[test]
     fn a_clear_pixel_has_no_colour() {
         let pixels = ImageBuffer::from_fn(8, 8, |x, _| match x % 2 {

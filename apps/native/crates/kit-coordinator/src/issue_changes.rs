@@ -265,6 +265,7 @@ impl RenderOnce for IssueChanges {
         let foot = has_foot.then(|| {
             let note = el(&STYLES, "note")
                 .tag("span")
+                .live((id.clone(), "note"))
                 .when(failed, |note| note.class(&STYLES, "noteFailed"))
                 .when(applying, |note| note.text(text.applying))
                 .when(!applying && failed, |note| note.text(text.failed))

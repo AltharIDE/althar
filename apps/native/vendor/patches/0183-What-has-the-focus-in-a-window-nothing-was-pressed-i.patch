@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 09:17:10 +0000
+Subject: [PATCH] What has the focus in a window nothing was pressed in shows
+ it
+
+What takes the focus by itself as a window opens, as the button a question starts on, is shown to have it: a page just
+opened matches :focus-visible until a pointer is pressed in it.
+---
+ gpui/src/kept.rs   | 4 +++-
+ gpui/src/window.rs | 8 +++++---
+ 2 files changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index af7aad6..9e011c0 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -3091,7 +3091,9 @@ lines"
+             said.borrow_mut().clear();
+             since.last().copied()
+         };
+-        since(cx);
++        assert_eq!(since(cx), Some(true), "nothing was pressed yet");
++        cx.simulate_click(point(px(5.), px(5.)), Modifiers::none());
++        assert_eq!(since(cx), Some(false));
+         cx.simulate_keystrokes("a");
+         assert_eq!(since(cx), Some(true));
+         cx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::none());
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 503981f..0f5a155 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1805,7 +1805,7 @@ pub struct Window {
+     #[cfg(feature = "profiler")]
+     pub(crate) window_profiler: profiler::WindowProfiler,
+     pub(crate) last_input_modality: InputModality,
+-    /// Whether a key was pressed since the last press of a pointer.
++    /// Whether a key was pressed since the last press of a pointer, or nothing was pressed yet.
+     pub(crate) keyed_since_press: bool,
+     /// Whether the person moves by Tab: lists draw the rows of their overdraw for it to reach ([`Window::focus_next`]).
+     tabbing: bool,
+@@ -3276,7 +3276,8 @@ impl Window {
+             #[cfg(feature = "profiler")]
+             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
+             last_input_modality: InputModality::Mouse,
+-            keyed_since_press: false,
++            // Nothing was pressed yet: what takes the focus by itself as it opens shows it, as in a page just opened.
++            keyed_since_press: true,
+             tabbing: false,
+             measured_rows: false,
+             tabs_waiting: SmallVec::new(),
+@@ -5087,7 +5088,8 @@ impl Window {
+         self.asked_focus(crate::kept::Asked::Keyboard)
+     }
+ 
+-    /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since the last press.
++    /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since the last press,
++    /// or nothing was pressed in the window yet.
+     /// Unlike [`Window::last_input_was_keyboard`], moving the mouse keeps it.
+     pub fn focus_is_visible(&self) -> bool {
+         self.asked_focus(crate::kept::Asked::Visible)

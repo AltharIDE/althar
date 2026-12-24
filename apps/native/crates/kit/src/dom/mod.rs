@@ -56,7 +56,7 @@ pub use controlled::Controlled;
 pub use focus_quietly::{Block, Scroller, focus_quietly, reveal_in_scroller};
 pub use in_front::InFront;
 pub use on_screen::{OnScreen, on_screen, shows};
-pub use refocus::refocus;
+pub use refocus::{refocus, takes_lost_focus};
 pub use rhythm::Rhythm;
 pub use safe_href::safe_href;
 pub use stick::{Stick, stick_to_bottom};

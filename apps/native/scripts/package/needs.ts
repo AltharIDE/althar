@@ -21,11 +21,16 @@ export const needsOn = (platform: string): Needs => ({
   trial: '1',
 })
 
+/** What glibc names by what it does rather than by its version, and the version it came with. */
+const NAMED: Readonly<Record<string, string>> = { ABI_DT_RELR: '2.36' }
+/** Newer than any: a name this doesn't know is asked about, not passed over. */
+const UNKNOWN = '99'
+
 /** The newest glibc a program can't start without, from what `readelf -V` says of it: a version asked for weakly is done without. */
 export const glibcIn = (said: string): string => {
-  const asked = [...said.matchAll(/Name: GLIBC_([\d.]+)\s+Flags: (\w+)/g)]
+  const asked = [...said.matchAll(/Name: GLIBC_(\w[\w.]*)\s+Flags: (\w+)/g)]
     .filter(([, , flags]) => flags !== 'WEAK')
-    .map(([, version]) => version!)
+    .map(([, version]) => (/^\d/.test(version!) ? version! : (NAMED[version!] ?? UNKNOWN)))
   return asked.toSorted((one, other) => one.localeCompare(other, 'en', { numeric: true })).at(-1) ?? '0'
 }
 

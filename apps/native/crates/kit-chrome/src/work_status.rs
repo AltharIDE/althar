@@ -212,6 +212,8 @@ struct Count {
     expanded: Option<bool>,
 }
 
+impl althar_kit::primitives::Presses for Count {}
+
 impl Opener for Count {
     fn opening(mut self, opening: Opening) -> (AnyElement, bool) {
         self.focus = Some(opening.focus);
