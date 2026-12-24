@@ -9,9 +9,10 @@
 //! Electron's own minidumps, where Althar ran under Electron in the same folder, are still read and said once.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
-use super::crash_reports::{CrashHow, CrashReports, NATIVE_FOLDER, Thrown, new_crashes};
+use super::crash_reports::{CrashReports, MOST_A_LAUNCH, NATIVE_FOLDER, Thrown, new_crashes};
 use super::logs::MainLog;
 use super::mask::MaskOptions;
 
@@ -86,6 +87,9 @@ pub fn start(reports: CrashReports, crash_dumps: PathBuf, profile: PathBuf) {
         .spawn(move || {
             for crash in new_crashes(&crash_dumps, &profile) {
                 sending.native(&crash.process, crash.at);
+            }
+            for (thrown, at, kept) in unsaid(&crash_dumps.join(NATIVE_FOLDER)) {
+                sending.panicked(&thrown, Some(at), forget(kept));
             }
         });
 }
@@ -191,9 +195,68 @@ fn panic_thrown(info: &std::panic::PanicHookInfo<'_>) -> Thrown {
     }
 }
 
-/// Watches the app's own panics: each one into main.log, as Electron's main kept an uncaught error, and, once crash
-/// reports are started, sent. What Rust does with a panic stays as it was.
-pub fn watch_panics(log: MainLog) {
+/// A panic on the disk until its report went, so one Althar ends with, or that couldn't go, is said by the next launch: as
+/// main.log has it, masked before it leaves as any report is.
+fn keep(folder: &Path, thrown: &Thrown) -> Option<PathBuf> {
+    let path = folder.join(format!("{}.panic", uuid::Uuid::new_v4()));
+    let said = serde_json::json!({ "message": thrown.message, "stack": thrown.stack });
+    std::fs::create_dir_all(folder).ok()?;
+    std::fs::write(&path, said.to_string()).ok()?;
+    Some(path)
+}
+
+fn forget(kept: PathBuf) -> Box<dyn FnOnce() + Send> {
+    Box::new(move || {
+        let _ = std::fs::remove_file(kept);
+    })
+}
+
+/// The panics earlier launches kept whose reports never went, the latest first, as many as a launch sends; older ones go.
+fn unsaid(folder: &Path) -> Vec<(Thrown, SystemTime, PathBuf)> {
+    // What this launch keeps is its own to send.
+    let ours = KEPT.lock().unwrap_or_else(|held| held.into_inner());
+    let mut found: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|kind| kind == "panic"))
+        .filter(|entry| !ours.contains(&entry.path()))
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    drop(ours);
+    found.sort();
+    found.reverse();
+    let mut said = Vec::new();
+    for (at, path) in found {
+        let read = std::fs::read(&path).ok();
+        let read = read.and_then(|read| serde_json::from_slice::<serde_json::Value>(&read).ok());
+        let text = |key: &str| Some(read.as_ref()?.get(key)?.as_str()?.to_owned());
+        match (text("message"), text("stack")) {
+            (Some(message), Some(stack)) if said.len() < MOST_A_LAUNCH => {
+                let name = "panic".to_owned();
+                said.push((
+                    Thrown {
+                        name,
+                        message,
+                        stack,
+                    },
+                    at,
+                    path,
+                ));
+            }
+            _ => forget(path)(),
+        }
+    }
+    said
+}
+
+/// The panics this launch kept.
+static KEPT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Watches the app's own panics: each one into main.log, as Electron's main kept an uncaught error, onto the disk under
+/// `crash_dumps` while the person's switch is on, and, once crash reports are started, sent. What Rust does with a panic stays as it was.
+pub fn watch_panics(log: MainLog, crash_dumps: &Path) {
+    let folder = crash_dumps.join(NATIVE_FOLDER);
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let thrown = panic_thrown(info);
@@ -210,8 +273,18 @@ pub fn watch_panics(log: MainLog) {
             ],
         );
         log.file.flush(std::time::Duration::from_millis(500));
-        if let Some(reports) = REPORTS.get() {
-            reports.thrown(&thrown, "main", CrashHow::Uncaught);
+        // Before they start, whether the person has them on isn't read yet: the next launch knows.
+        let reports = REPORTS.get();
+        let kept = reports
+            .is_none_or(CrashReports::allowed)
+            .then(|| keep(&folder, &thrown))
+            .flatten();
+        if let (Some(kept), Ok(mut all)) = (&kept, KEPT.try_lock()) {
+            all.push(kept.clone());
+        }
+        if let Some(reports) = reports {
+            let done = kept.map_or_else(|| Box::new(|| {}) as Box<dyn FnOnce() + Send>, forget);
+            reports.panicked(&thrown, None, done);
         }
         before(info);
     }));
@@ -449,6 +522,29 @@ mod tests {
         );
         assert_eq!(crashes[0].process, "main");
         assert!(new_crashes(folder.path(), profile.path()).is_empty());
+    }
+
+    #[test]
+    fn keeps_a_panic_until_its_report_went_and_the_next_launch_reads_one_that_didnt() {
+        let folder = tempfile::tempdir().unwrap();
+        let thrown = Thrown {
+            name: "panic".into(),
+            message: "the store went away (at store.rs:1:1)".into(),
+            stack: "    at althar-native+0x10".into(),
+        };
+        let kept = keep(folder.path(), &thrown).unwrap();
+        std::fs::write(folder.path().join("half.panic"), "{").unwrap();
+        std::fs::write(folder.path().join("other.crash"), "main").unwrap();
+        let mut said = unsaid(folder.path());
+        assert_eq!(said.len(), 1);
+        let (read, _, path) = said.remove(0);
+        assert_eq!((read, &path), (thrown, &kept));
+        // Not gone, it is there for the launch after; gone, it isn't, nor what can't be read.
+        assert_eq!(unsaid(folder.path()).len(), 1);
+        forget(path)();
+        assert!(unsaid(folder.path()).is_empty());
+        let left = std::fs::read_dir(folder.path()).unwrap().count();
+        assert_eq!(left, 1);
     }
 
     /// Crashes, where the test above runs it.

@@ -48,6 +48,7 @@ pub use visual_test_context::*;
 #[cfg(any(feature = "inspector", debug_assertions))]
 use crate::InspectorElementRegistry;
 use crate::asset_cache::CachedLoad;
+use crate::panics::{UnderWay, carrying_on, catching, let_go, on_with};
 use crate::subscription::SingleSubscriberSet;
 use crate::{
     Action, ActionBuildError, ActionRegistry, ActivationPolicy, ActivityGuard, Any, AnyView,
@@ -65,6 +66,7 @@ use crate::{
     colors::{Colors, GlobalColors},
     hash, init_app_menus,
 };
+use std::panic::resume_unwind;
 
 mod async_context;
 #[cfg(feature = "bench-support")]
@@ -378,9 +380,11 @@ impl Application {
     {
         let this = Rc::downgrade(&self.0);
         self.0.borrow_mut().platform.on_reopen(Box::new(move || {
-            if let Some(app) = this.upgrade() {
-                callback(&mut app.borrow_mut());
-            }
+            carrying_on(|| {
+                if let Some(app) = this.upgrade() {
+                    callback(&mut app.borrow_mut());
+                }
+            });
         }));
         self
     }
@@ -966,6 +970,7 @@ enum PlatformOwnedDragState {
 /// You need a reference to an `App` to access the state of a [Entity].
 pub struct App {
     pub(crate) this: Weak<AppCell>,
+    pub(crate) on_panicked: Option<crate::panics::OnPanicked>,
     pub(crate) platform: Rc<dyn Platform>,
     text_system: Arc<TextSystem>,
 
@@ -1068,7 +1073,7 @@ pub struct App {
     /// Whether the app was created by [`Application::new_inaccessible`]. No
     /// accesskit APIs will be called when this flag is set.
     pub(crate) accessibility_force_disabled: bool,
-    pending_updates: usize,
+    pending_updates: Rc<Cell<usize>>,
     /// What the parts kept from frame to frame are in that GPUI doesn't know of (`kept.rs`).
     pub(crate) surroundings: Option<Rc<dyn crate::kept::Surroundings>>,
     quit_mode: QuitMode,
@@ -1116,12 +1121,13 @@ impl App {
             borrow_origin: Cell::new(None),
             app: RefCell::new(App {
                 this: this.clone(),
+                on_panicked: None,
                 platform: platform.clone(),
                 text_system,
                 text_rendering_mode: Rc::new(Cell::new(TextRenderingMode::default())),
                 mode: GpuiMode::Production,
                 actions: Rc::new(ActionRegistry::default()),
-                pending_updates: 0,
+                pending_updates: Rc::default(),
                 surroundings: None,
                 active_drag: None,
                 platform_owned_drag: None,
@@ -1589,24 +1595,26 @@ impl App {
     #[inline(always)]
     pub(crate) fn update<R>(&mut self, update: impl FnOnce(&mut Self) -> R) -> R {
         self.start_update();
+        let mut under_way = UnderWay(Some(self.pending_updates.clone()));
         let result = update(self);
+        under_way.0 = None;
         self.finish_update();
         result
     }
 
     pub(crate) fn start_update(&mut self) {
-        if self.pending_updates == 0 {
+        if self.pending_updates.get() == 0 {
             crate::touched::begin();
         }
-        self.pending_updates += 1;
+        self.pending_updates.update(|count| count + 1);
     }
 
     #[inline(never)]
     pub(crate) fn finish_update(&mut self) {
-        if self.pending_updates == 1 {
+        if self.pending_updates.get() == 1 {
             self.flush_effects();
         }
-        self.pending_updates -= 1;
+        self.pending_updates.update(|count| count - 1);
     }
 
     /// Arrange a callback to be invoked when the given entity calls `notify` on its respective context.
@@ -2287,9 +2295,11 @@ impl App {
         let this = self.this.clone();
         self.platform
             .on_system_notification_response(Box::new(move |response| {
-                if let Some(app) = this.upgrade() {
-                    callback(response, &mut app.borrow_mut());
-                }
+                carrying_on(|| {
+                    if let Some(app) = this.upgrade() {
+                        callback(response, &mut app.borrow_mut());
+                    }
+                });
             }));
     }
 
@@ -2477,36 +2487,36 @@ impl App {
             self.release_dropped_entities();
             self.release_dropped_focus_handles();
             if let Some(effect) = self.pending_effects.pop_front() {
-                match effect {
+                self.caught(|cx| match effect {
                     Effect::Notify { emitter } => {
-                        self.apply_notify_effect(emitter);
+                        cx.apply_notify_effect(emitter);
                     }
 
                     Effect::Emit {
                         emitter,
                         event_type,
                         event,
-                    } => self.apply_emit_effect(emitter, event_type, &*event),
+                    } => cx.apply_emit_effect(emitter, event_type, &*event),
 
                     Effect::RefreshWindows => {
-                        self.apply_refresh_effect();
+                        cx.apply_refresh_effect();
                     }
 
                     Effect::NotifyGlobalObservers { global_type } => {
-                        self.apply_notify_global_observers_effect(global_type);
+                        cx.apply_notify_global_observers_effect(global_type);
                     }
 
                     Effect::Defer { callback } => {
-                        self.apply_defer_effect(callback);
+                        cx.apply_defer_effect(callback);
                     }
                     Effect::EntityCreated {
                         entity,
                         tid,
                         window,
                     } => {
-                        self.apply_entity_created_effect(entity, tid, window);
+                        cx.apply_entity_created_effect(entity, tid, window);
                     }
-                }
+                });
             } else {
                 #[cfg(any(test, feature = "test-support"))]
                 if matches!(self.mode, GpuiMode::Test { .. }) {
@@ -2519,8 +2529,10 @@ impl App {
                         })
                         .collect::<Vec<_>>()
                     {
-                        self.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
-                            .unwrap();
+                        let drawn =
+                            self.update_window(window, |_, window, cx| window.draw(cx).clear(cx));
+                        // One that panicked as it was drawn is given up.
+                        assert!(drawn.is_ok() || self.on_panicked.is_some());
                     }
                 }
 
@@ -3625,7 +3637,11 @@ impl App {
         update: &mut dyn FnMut(Option<(AnyView, &mut Window, &mut App)>),
     ) {
         self.update(|cx| {
-            let Some(mut window) = cx.windows.get_mut(window_id).and_then(Option::take) else {
+            let there = cx.windows.get_mut(window_id);
+            let Some(mut window) = there
+                .filter(|window| !window.as_ref().is_some_and(|window| window.given_up))
+                .and_then(Option::take)
+            else {
                 update(None);
                 return;
             };
@@ -3637,12 +3653,13 @@ impl App {
                 display_id: window.display_id(),
                 pending_image_drops: Vec::new(),
             });
-            update(Some((root_view, &mut window, cx)));
+            let updated = catching(|| update(Some((root_view, &mut window, cx))));
             if let Some(entry) = cx.window_update_stack.pop() {
                 for image in entry.pending_image_drops {
                     window.drop_image(image).log_err();
                 }
             }
+            let panicked = updated.is_err().then(|| window.panicked());
             fn trail(window_id: WindowId, window: Box<Window>, cx: &mut App) -> Option<()> {
                 if window.removed {
                     cx.end_platform_drag(window_id);
@@ -3683,6 +3700,13 @@ impl App {
             if trail(window_id, window, cx).is_none() {
                 update(None);
             }
+            if let Err(thrown) = updated {
+                if !panicked.is_some_and(|panicked| cx.goes_on_past(panicked)) {
+                    resume_unwind(thrown);
+                }
+                let_go(thrown);
+                update(None);
+            }
         });
     }
 
@@ -3695,8 +3719,10 @@ impl App {
     ) {
         self.update(|cx| {
             let mut lease = cx.entities.lease_erased(handle, entity_type);
-            update(lease.entity.as_deref_mut().unwrap(), cx);
+            // Given back though it panicked: what it was half way through is as an error in a page leaves it.
+            let updated = catching(|| update(lease.entity.as_deref_mut().unwrap(), cx));
             cx.entities.end_lease_erased(handle.entity_id, lease);
+            on_with(updated);
         });
     }
 
