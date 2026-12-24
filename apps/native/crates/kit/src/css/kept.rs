@@ -20,6 +20,7 @@ use gpui_kit::{App, BorrowAppContext as _, ElementId, Entity, Surroundings, Wind
 pub use gpui_kit::kept;
 
 use super::{el::Seat, sticky};
+use crate::control::{fieldset_disabled, within_fieldset};
 use crate::{
     primitives::{overlay, provide, retheme},
     text::selection::{self, Selection},
@@ -46,6 +47,8 @@ struct Around {
     page: Option<&'static althar_tokens::Theme>,
     layers: overlay::Within,
     selected_in: Vec<Entity<Selection>>,
+    /// Whether it is in a disabled fieldset.
+    off: bool,
     /// What scrolls it, for what sticks in it: none of what it is drawn from, as it is drawn anew where it is moved.
     holding: sticky::Around,
 }
@@ -79,6 +82,7 @@ impl Surroundings for Kit {
             page: retheme::around(),
             layers: overlay::Within::now(),
             selected_in: selection::around(),
+            off: fieldset_disabled(cx),
             holding: sticky::Around::now(),
         })
     }
@@ -92,6 +96,7 @@ impl Surroundings for Kit {
             && std::ptr::eq(was.theme, now.theme)
             && was.page.map(std::ptr::from_ref) == now.page.map(std::ptr::from_ref)
             && was.layers == now.layers
+            && was.off == now.off
             && was.selected_in == now.selected_in
             && was.gives_the_same(&was.provided.borrow(), &now.provided.borrow());
         if same {
@@ -140,7 +145,11 @@ impl Surroundings for Kit {
             provide::providing_all(given, around.read.clone(), || {
                 (around.layers).run(|| {
                     selection::within_all(&around.selected_in, || {
-                        retheme::within_page(around.page, || around.holding.within(|| draw(cx)))
+                        retheme::within_page(around.page, || {
+                            around
+                                .holding
+                                .within(|| within_fieldset(around.off, cx, |cx| draw(cx)))
+                        })
                     })
                 })
             })

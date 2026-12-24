@@ -11148,8 +11148,9 @@ R - .note
 D margin 0 0 10px
 D font-size 12px
 D color var(--t-2)
-R - .diff
+R - .code .diff
 D min-width min-content
+D overflow clip
 R - .quiet
 D display flex
 D align-items center
@@ -30287,6 +30288,7 @@ D text-align right
 D color var(--t-3)
 D user-select none
 R - .sign
+D position relative
 D font-weight 700
 D color var(--t-3)
 D user-select none

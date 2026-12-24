@@ -3,15 +3,17 @@ import { app, autoUpdater as squirrel, BrowserWindow, dialog } from 'electron'
 import updater from 'electron-updater'
 
 import { answer } from '../ipc/ipc'
+import { follow } from './channel'
+import { runsHere } from './runsHere'
 import { checkFor, SETTLE, type UpdateGlance, type Updates, updating } from './updates'
 
 /*
  * The updater wired to Electron (ADR-024): electron-updater reads the feed,
- * latest-mac.yml on the repository's latest GitHub Release, and downloads
+ * althar-mac.yml on the repository's latest GitHub Release, and downloads
  * the zip it names; Squirrel.Mac checks the new app is signed as this one
  * is, and puts it in place, to install when Althar restarts or quits. On
- * Windows the feed is latest.yml and the download the NSIS installer, which
- * runs silently as Althar quits; on Linux, latest-linux.yml and the
+ * Windows the feed is althar.yml and the download the NSIS installer, which
+ * runs silently as Althar quits; on Linux, althar-linux.yml and the
  * AppImage. There, the update is ready once it is down. Checks run a little
  * after launch, then every four hours, and from the app menu. Only a
  * packaged app updates.
@@ -46,6 +48,9 @@ export const startUpdates = (
   // Squirrel puts a downloaded update in place at once, and it installs as Althar quits.
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.allowPrerelease = false
+  follow(autoUpdater)
+  const { isUpdateSupported } = autoUpdater
+  autoUpdater.isUpdateSupported = async (info) => runsHere(info) && (await isUpdateSupported(info))
   const feed = testFeed(process.env.ALTHAR_UPDATE_FEED)
   if (feed !== null) autoUpdater.setFeedURL({ provider: 'generic', url: feed })
 

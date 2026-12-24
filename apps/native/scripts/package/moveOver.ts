@@ -22,6 +22,7 @@ import { join } from 'node:path'
 
 import { defaultProfile } from '../../../../packages/runtime/src/kit/files/locations.ts'
 import { macBuild } from '../../../desktop/scripts/archs.ts'
+import { signer } from './mac.ts'
 import { desktop, productName, version } from './stage.ts'
 import { FIRST_NATIVE, lastElectron } from './storeKnown.ts'
 
@@ -129,6 +130,14 @@ const install = async () => {
   return true
 }
 
+/** What a Mac's signature says any newer version of an app has to be (`codesign -d -r-`). */
+const requirementOf = (app: string) => {
+  const said = spawnSync('codesign', ['-d', '-r-', app], { encoding: 'utf8' })
+  const found = /designated => (.+)/.exec(`${said.stdout}${said.stderr}`)?.[1]
+  if (found === undefined) throw new Error(`${app} says no requirement: ${said.stderr}`)
+  return found
+}
+
 const start = (env: NodeJS.ProcessEnv, ...args: ReadonlyArray<string>) => {
   const given: NodeJS.ProcessEnv = { ...process.env, DO_NOT_TRACK: '1', APPIMAGE_EXTRACT_AND_RUN: '1', ALTHAR_UPDATE_FEED: NOWHERE, ...env }
   for (const name of ['ALTHAR_PROFILE', 'ALTHAR_NODE', 'ALTHAR_RUNTIME', 'NODE_OPTIONS']) delete given[name]
@@ -141,14 +150,15 @@ const ended = ({ exitCode, signalCode }: Started) => exitCode !== null || signal
 /** Serves the native package as a release's feed does, on this computer. */
 const serve = async () => {
   const file = native(windows ? '-setup.exe' : '.AppImage')
-  const feed = windows ? 'latest.yml' : 'latest-linux.yml'
+  // By both names: 0.12.1 reads the one, every later version the other.
+  const feed = windows ? /(latest|althar)\.yml$/ : /(latest|althar)-linux\.yml$/
   const name = `${productName}-${NEWER}${windows ? '-x64-setup.exe' : '.AppImage'}`
   const sha512 = createHash('sha512').update(readFileSync(file)).digest('base64')
   const { size } = statSync(file)
   const said = `version: ${NEWER}\nfiles:\n  - url: ${name}\n    sha512: ${sha512}\n    size: ${size}\npath: ${name}\nsha512: ${sha512}\nreleaseDate: '2026-12-23T00:00:00.000Z'\n`
   const server = createServer((asked, answer) => {
     const path = new URL(asked.url ?? '/', 'http://localhost').pathname
-    if (path.endsWith(feed)) return void answer.end(said)
+    if (feed.test(path)) return void answer.end(said)
     if (!path.endsWith(name)) return void answer.writeHead(404).end()
     answer.writeHead(200, { 'content-length': size })
     createReadStream(file).pipe(answer)
@@ -360,8 +370,16 @@ await throughElectron(feed?.url)
 
 if (mac) {
   // As dragging the new one onto the old does: the old goes whole.
+  const theirs = requirementOf(macApp)
   rmSync(macApp, { recursive: true })
   execFileSync('ditto', ['-x', '-k', join(dist, macBuild(productName, version, process.arch).zip), applications])
+  // What a Mac knows an app by: its permissions (the microphone, notifications, folders) stay with one that meets the requirement
+  // they were given to, and Squirrel lets no other in its place. Only a release is signed so.
+  if (signer() === '-') process.stdout.write("      signed by nobody, so not held to the old app's requirement\n")
+  else {
+    const met = spawnSync('codesign', ['--verify', '-R', `=${theirs}`, macApp], { encoding: 'utf8' })
+    check('a Mac takes it for the same app, with what it was allowed', met.status === 0, `${theirs}\n${met.stderr}`)
+  }
 } else check('the native app is in its place', await until(() => existsSync(program) && statSync(program).ctimeMs !== was, 120))
 if (windows) await until(() => !spawnSync('tasklist', { encoding: 'utf8' }).stdout.toLowerCase().includes('-setup'), 120)
 if (process.platform !== 'linux') {

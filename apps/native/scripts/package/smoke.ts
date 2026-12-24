@@ -221,9 +221,9 @@ const newer = () => {
     signApp(app, signer(), arch)
     const zip = join(home, `Althar-${NEWER}-${arch}-mac.zip`)
     execFileSync('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip])
-    return { file: zip, feed: 'latest-mac.yml' }
+    return { file: zip, feed: 'althar-mac.yml' }
   }
-  return windows ? { file: made('-setup.exe'), feed: 'latest.yml' } : { file: made('.AppImage'), feed: 'latest-linux.yml' }
+  return windows ? { file: made('-setup.exe'), feed: 'althar.yml' } : { file: made('.AppImage'), feed: 'althar-linux.yml' }
 }
 
 /** Serves the newer version as a release's feed does, on this computer. */
@@ -307,7 +307,8 @@ process.stdout.write(`      ${said?.includes('"kind":"inventory"') === true ? 'w
 check('and goes as they close', inventory.gone)
 /**
  * What an agent's adapter answers to its first message, started as the runtime starts it: on the package's own Node, in the
- * person's folder. The agent's own program isn't here: Claude Code's adapter answers without it, and Codex's that it isn't.
+ * person's folder. The agent's own program isn't here: Claude Code's adapter answers without it, and Codex's that it
+ * couldn't start it: on Windows, where a shell starts it, that it stopped.
  */
 const greeted = async (adapter: string) => {
   const project = join(home, 'Мои проекты')
@@ -340,8 +341,8 @@ check(
 )
 const codexSaid = await greeted('codex-acp')
 check(
-  "Codex's adapter answers that Codex isn't there",
-  codexSaid.answer !== '' && codexSaid.wrong.includes('could not be started'),
+  "Codex's adapter answers, with no Codex to start",
+  codexSaid.answer.includes('"error"') && codexSaid.wrong.includes('APP-SERVER'),
   `${codexSaid.answer} ${codexSaid.wrong}`.slice(0, 400),
 )
 check("no agent's own program ships", agentProgramsIn(resources).length === 0)

@@ -35,6 +35,7 @@ use gpui_kit::{
     px,
 };
 
+use althar_kit::foundations::loops;
 use althar_kit_screens::Launch;
 use althar_kit_screens::not_open::{
     ApiVersionMismatch, DataNotMoved, OpenFailed, ProfileInUse, StoppedAt,
@@ -151,6 +152,14 @@ impl Screen {
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),
             Screen::Page(_) | Screen::News(_) => true,
+        }
+    }
+
+    /// Whether the window may show it: ready, or, as the launch's `first` screen, what is read before the agents are asked about.
+    fn opens(&self, first: bool, cx: &App) -> bool {
+        match self {
+            Screen::Board(board) if first => board.read(cx).opens(cx),
+            _ => self.ready(cx),
         }
     }
 
@@ -294,7 +303,7 @@ pub struct WindowView {
     /// Why the window couldn't go to a workspace from it.
     workspaces_problem: Option<String>,
     started: Instant,
-    /// Once the first screen shows as itself: what the window says then, once.
+    /// Once the first screen is up: what the window says then, once.
     first_screen: Option<Then>,
     /// The open tabs of its own workspace, kept warm.
     warm: Option<Warm>,
@@ -424,7 +433,7 @@ impl WindowView {
         window
     }
 
-    /// What to do once the first screen shows as itself.
+    /// What to do once the first screen is up: as itself, or its outline while it is read.
     pub fn on_first_screen(&mut self, then: impl FnOnce(&mut App) + 'static) {
         self.first_screen = Some(Box::new(then));
     }
@@ -551,6 +560,7 @@ impl WindowView {
         };
         let from = on_view(&from, room);
         self.origins.went(Some(&from), &place, by_tab);
+        let first = self.navigator.shown().is_none();
         let ready = match self.screen(&key, &place, cx) {
             Some(screen) => {
                 if let (Screen::Thread(thread), At::Thread { thread_id }) = (&screen, &place.at) {
@@ -559,7 +569,7 @@ impl WindowView {
                 }
                 screen.set_shown(true, cx);
                 self.shown.insert(key, true);
-                screen.ready(cx)
+                screen.opens(first, cx)
             }
             None => false,
         };
@@ -1250,12 +1260,12 @@ impl WindowView {
     }
 
     fn look(&mut self, cx: &mut Context<WindowView>) {
-        let ready = self.asked_screen().is_some_and(|screen| screen.ready(cx));
+        let first = self.navigator.shown().is_none();
+        let ready = (self.asked_screen()).is_some_and(|screen| screen.opens(first, cx));
         let now = self.now(cx);
         let shows = self.navigator.look(now, ready);
         if shows != self.shows {
             self.shows = shows;
-            self.first_screen(cx);
             cx.notify();
         }
         if shows == Shows::Screen {
@@ -1270,25 +1280,21 @@ impl WindowView {
                 let _ = this.update(cx, |this, cx| this.look(cx));
             })
         });
+        self.first_screen(cx);
     }
 
-    /// Tells the app its first screen is up, once: a screen that has what it shows, or the outline of one opening, as
-    /// Electron's is once it has opened. The runtime holds its checks of the agents until then, which a project's own
-    /// screen waits for.
     fn first_screen(&mut self, cx: &mut Context<WindowView>) {
         if self.first_screen.is_none() {
             return;
         }
-        let shown = match self.navigator.opening() {
-            true => self.shows == Shows::Outline,
-            false => {
-                (self.navigator.shown())
-                    .and_then(|key| self.screens.get(key))
-                    .is_some_and(|screen| screen.ready(cx))
-                    || self.starting().is_some()
-            }
+        // One opening has its screen from once its workspace is open: nothing is read, and nothing held, before then.
+        let screen = match self.navigator.opening() {
+            true => self.asked_screen(),
+            false => (self.navigator.shown()).and_then(|key| self.screens.get(key)),
         };
-        if shown && let Some(then) = self.first_screen.take() {
+        let up = screen.is_some_and(|screen| self.shows.is_up(screen.opens(true, cx)))
+            || !self.navigator.opening() && self.starting().is_some();
+        if up && let Some(then) = self.first_screen.take() {
             cx.defer(then);
         }
     }
@@ -2039,6 +2045,7 @@ pub static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> impl IntoElement {
+        loops::drawn_by(window);
         let page = self.page(window, cx);
         match self.launching(cx) {
             Some(launch) => page.relative().child(launch),

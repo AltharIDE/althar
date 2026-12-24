@@ -1068,7 +1068,7 @@ impl RenderOnce for Composer {
                     if follows && next != was {
                         arriving.set_offset(point(px(0.), px(-next)));
                         newest.update(cx, |newest, _| *newest = next);
-                        window.refresh();
+                        window.refresh_before_shown();
                     }
                 },
                 |_, _, _, _| {},
@@ -1396,30 +1396,32 @@ impl RenderOnce for Composer {
                     .when_some(send_now, |right, send_now| right.child(send_now))
                     .when_some(self.meter, |right, meter| right.element(meter))
                     .when_some(on.on_add_files.clone(), |right, add| {
-                        right.element(
-                            IconButton::new(
-                                (id.clone(), "add-files"),
-                                IconName::Clip,
-                                t.add_files.clone(),
+                        // What is picked is read from its paths.
+                        let took: althar_kit::files::picker::Took =
+                            Rc::new(move |paths, window, cx| {
+                                read_paths(paths, AddedBy::Pick, add.clone(), window, cx)
+                            });
+                        let input = althar_kit::files::picker::file_input(took.clone(), window);
+                        right
+                            .element(
+                                IconButton::new(
+                                    (id.clone(), "add-files"),
+                                    IconName::Clip,
+                                    t.add_files.clone(),
+                                )
+                                .on_click(move |_, window, cx| {
+                                    // The system's picker, as the web's file input opens it.
+                                    let picked = althar_kit::files::picker::pick_files(cx);
+                                    let took = took.clone();
+                                    window
+                                        .spawn(cx, async move |cx| {
+                                            let paths = picked.await;
+                                            cx.update(|window, cx| took(paths, window, cx)).ok();
+                                        })
+                                        .detach();
+                                }),
                             )
-                            .on_click(move |_, window, cx| {
-                                // The system's picker, as the web's file input opens it; what is picked is read
-                                // from its paths.
-                                let picked = althar_kit::files::picker::pick_files(cx);
-                                let add = add.clone();
-                                window
-                                    .spawn(cx, async move |cx| {
-                                        let paths = picked.await;
-                                        if !paths.is_empty() {
-                                            cx.update(|window, cx| {
-                                                read_paths(paths, AddedBy::Pick, add, window, cx)
-                                            })
-                                            .ok();
-                                        }
-                                    })
-                                    .detach();
-                            }),
-                        )
+                            .child(input)
                     })
                     .when_some(recording, |right, recording| right.child(recording))
                     .when_some(mic, |right, mic| right.element(mic))

@@ -276,8 +276,19 @@ impl El {
     /// Draws it as `component`, which takes the style as a component given a `className` does
     /// (`<Icon className={s.mark} />`): its box, its place and its colour, over the component's own. It has no
     /// children here; what the component holds is its own.
-    pub fn styling<E: Styled + IntoElement + 'static>(mut self, component: E) -> El {
+    pub fn styling<E: Styled + IntoElement + 'static>(self, component: E) -> El {
+        self.styling_told(|_| {}, component)
+    }
+
+    /// [`El::styling`], `told` how opaque its rules have it, from where a transition starts to it: what the component
+    /// moves with it goes at once, not a frame on, as the first of it shows.
+    pub fn styling_told<E: Styled + IntoElement + 'static>(
+        mut self,
+        told: impl FnOnce(f32) + 'static,
+        component: E,
+    ) -> El {
         self.host = Host::Styled(Box::new(move |dress| {
+            told(dress.css.opacity.unwrap_or(1.));
             // A `className` that says no `display` leaves the component its own: a grid stays a grid.
             let unsaid = dress.css.display.is_none();
             let mut component = dress.style(component).0;
@@ -469,6 +480,30 @@ fn beneath(path: u64, kind: &str, index: usize) -> u64 {
     let mut hasher = DefaultHasher::new();
     (path, kind, index).hash(&mut hasher);
     hasher.finish()
+}
+
+/// What is forced on the button a component is drawn as ([`El::styling`] of a `button`): a story's selector picks the
+/// element, whose look its rules give, and the component draws what it does then itself, its ring among it.
+pub(crate) fn forced_on_drawn_as() -> crate::forced::Forced {
+    if !crate::forced::any() {
+        return crate::forced::Forced::NONE;
+    }
+    ABOVE.with_borrow(|above| {
+        let Some(above) = above.last().filter(|above| above.under) else {
+            return crate::forced::Forced::NONE;
+        };
+        let node = above.tree.node(above.slot);
+        if &*node.tag != "button" {
+            return crate::forced::Forced::NONE;
+        }
+        crate::forced::Forced {
+            hover: node.states.has(State::Hover),
+            focus: node.states.has(State::Focus),
+            focus_visible: node.states.has(State::FocusVisible),
+            focus_within: node.states.has(State::FocusWithin),
+            pressed: node.states.has(State::Active),
+        }
+    })
 }
 
 thread_local! {
@@ -890,7 +925,15 @@ fn collapsed(text: &SharedString) -> SharedString {
 #[derive(Clone, PartialEq)]
 struct Shadows(Vec<BoxShadow>);
 
+/// Between two colours. Its ends are the colours themselves, to the last bit: a transition sent back to where it started is
+/// told by that, and shortened.
 fn mix_colour(from: Hsla, to: Hsla, progress: f32) -> Hsla {
+    if from == to || progress == 1. {
+        return to;
+    }
+    if progress == 0. {
+        return from;
+    }
     Premultiplied::from(from)
         .interpolate(&Premultiplied::from(to), progress)
         .into()
@@ -940,12 +983,21 @@ impl Interpolate for Shadows {
 /// Chromium draws it (CSS Color 4), and one between two legacy colours in sRGB. Only a background says so yet:
 /// `color`, a border's and a shadow's are eased in sRGB whatever made them.
 #[derive(Clone, Copy)]
-struct Colour(Option<Hsla>, bool);
+struct Colour(Option<Hsla>, bool, Current);
+
+/// A background and `currentColor`: how much of it it is, where it is that thinned ([`Css::background_current`]), and
+/// what it is to the element now. Chromium keeps `currentColor` as itself through a change, so one that starts from it
+/// is drawn from the colour the element has by then, not the one it had.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Current {
+    share: Option<f32>,
+    colour: Option<Hsla>,
+}
 
 impl Colour {
     /// One of CSS's legacy colours, or none.
     fn legacy(colour: Option<Hsla>) -> Colour {
-        Colour(colour, false)
+        Colour(colour, false, Current::default())
     }
 }
 
@@ -962,15 +1014,21 @@ impl Interpolate for Colour {
     fn interpolate(&self, target: &Colour, progress: f32) -> Colour {
         let mixed = self.1 || target.1;
         match (self.0, target.0) {
-            (None, None) => Colour(None, mixed),
+            (None, None) => Colour(None, mixed, target.2),
             (from, to) => {
+                let from = match (self.2.share, target.2.colour) {
+                    (Some(share), Some(now)) => Some(now.opacity(share)),
+                    _ => from,
+                };
                 let from = from.unwrap_or_else(gpui_kit::transparent_black);
                 let to = to.unwrap_or_else(gpui_kit::transparent_black);
                 let colour = match mixed {
                     true => mix_in_oklab(from, to, progress),
                     false => mix_colour(from, to, progress),
                 };
-                Colour(Some(colour), mixed)
+                // There, it is `currentColor` where what it went to is.
+                let share = target.2.share.filter(|_| progress >= 1.);
+                Colour(Some(colour), mixed, Current { share, ..target.2 })
             }
         }
     }
@@ -978,6 +1036,12 @@ impl Interpolate for Colour {
 
 /// Between two colours of which one isn't a legacy colour: in Oklab, premultiplied, as the tokens' own mix.
 fn mix_in_oklab(from: Hsla, to: Hsla, progress: f32) -> Hsla {
+    if from == to || progress == 1. {
+        return to;
+    }
+    if progress == 0. {
+        return from;
+    }
     let mixed = |colour: Hsla| {
         let gpui_kit::Rgba { r, g, b, a } = colour.into();
         althar_tokens::Rgba::mixed(r, g, b, a)
@@ -1124,6 +1188,8 @@ struct Look {
     background: Option<Hsla>,
     /// Whether its background is a colour `color-mix()` made ([`Css::background_mixed`]).
     background_mixed: bool,
+    /// What of it is `currentColor`.
+    background_current: Current,
     colour: Option<Hsla>,
     /// Its underline's colour, where it says one (`text-decoration-color`).
     decoration: Option<Hsla>,
@@ -1188,6 +1254,10 @@ impl Look {
                 _ => None,
             },
             background_mixed: css.background_mixed,
+            background_current: Current {
+                share: css.background_current,
+                colour: css.current,
+            },
             // Words filled by their background are drawn opaque for it to colour, whatever hides them of their own.
             colour: match css.extra.filled && css.extra.layers.is_some() {
                 true => Some(gpui_kit::black()),
@@ -1274,14 +1344,28 @@ impl Look {
         } != crate::observe::Moves::default()
     }
 
+    fn background_colour(&self) -> Colour {
+        let Look {
+            background,
+            background_mixed,
+            background_current,
+            ..
+        } = *self;
+        Colour(background, background_mixed, background_current)
+    }
+
     fn mix(&self, to: &Look, progress: f32) -> Look {
         let none = Shadows(Vec::new());
         Look {
             ran: true,
-            background: Colour(self.background, self.background_mixed)
-                .interpolate(&Colour(to.background, to.background_mixed), progress)
+            background: (self.background_colour())
+                .interpolate(&to.background_colour(), progress)
                 .0,
             background_mixed: self.background_mixed || to.background_mixed,
+            background_current: Current {
+                share: None,
+                ..to.background_current
+            },
             // An element with no colour of its own has its parent's, which isn't known here: it changes at once.
             colour: match (self.colour, to.colour) {
                 (Some(from), Some(to)) => Some(mix_colour(from, to, progress)),
@@ -1652,6 +1736,15 @@ struct Measured {
 /// ([`Window::refresh_before_shown`](gpui_kit::Window)).
 pub fn is_a_step(was: f32, now: f32) -> bool {
     (was - now).abs() < 64.
+}
+
+/// Draws again what goes by a size that is `now`, and `was` another or not known yet: before it is shown, or in the next
+/// frame where it only took a step ([`is_a_step`]).
+pub fn measured_anew(was: Option<f32>, now: f32, window: &mut gpui_kit::Window) {
+    match was.is_some_and(|was| is_a_step(was, now)) {
+        true => window.refresh(),
+        false => window.refresh_before_shown(),
+    }
 }
 
 /// An element of the tree being drawn: its node, and what the node doesn't keep.
@@ -2237,8 +2330,8 @@ impl Build {
             ))
         };
         if let Some((id, policy)) = eased("css-background", &["background", "background-color"]) {
-            let background = Colour(look.background, look.background_mixed);
-            Colour(look.background, look.background_mixed) =
+            let background = look.background_colour();
+            Colour(look.background, look.background_mixed, _) =
                 ease(ran, id, background, policy, window, cx);
         }
         if let Some((id, policy)) = eased("css-color", &["color"]) {
@@ -3660,6 +3753,7 @@ impl Build {
                     ("padding-bottom".into(), padding(2)),
                     ("padding-left".into(), padding(3)),
                     ("overflow".into(), overflow.into()),
+                    ("opacity".into(), format!("{}", look.opacity).into()),
                     ("overflow-x".into(), word(across).into()),
                     ("overflow-y".into(), word(down).into()),
                     (
@@ -3703,7 +3797,13 @@ impl Build {
                 })),
                 focus: None,
                 hears: hears(&css),
-                child: component(dress),
+                // Its states forced are the control's it draws too.
+                child: match part.kept().map(crate::forced::on) {
+                    Some(forced) if crate::observe::READS && forced.any() => {
+                        crate::forced::stood(forced, component(dress))
+                    }
+                    _ => component(dress),
+                },
             }
             .into_any_element(),
             (Host::Stateful(host), followed, _) => {
@@ -4972,8 +5072,14 @@ mod tests {
         assert_eq!(bytes(legacy), [128, 0, 128]);
         assert!(!legacy.1);
         for (from, to) in [
-            (Colour(Some(red), false), Colour(Some(blue), true)),
-            (Colour(Some(red), true), Colour(Some(blue), false)),
+            (
+                Colour(Some(red), false, Current::default()),
+                Colour(Some(blue), true, Current::default()),
+            ),
+            (
+                Colour(Some(red), true, Current::default()),
+                Colour(Some(blue), false, Current::default()),
+            ),
         ] {
             let mixed = from.interpolate(&to, 0.5);
             assert_eq!(bytes(mixed), [140, 83, 162]);
@@ -4984,7 +5090,11 @@ mod tests {
         // eighth of the way and three sevenths, as Chromium sampled them (`#e5e9fa`, `#afbfff`), to a byte: in sRGB
         // they would be `#e7e8f8` and `#b6bafa`.
         let n_3 = Colour::legacy(Some(rgb(251. / 255., 250. / 255., 247. / 255.)));
-        let live_step = Colour(Some(rgb(89. / 255., 101. / 255., 253. / 255.)), true);
+        let live_step = Colour(
+            Some(rgb(89. / 255., 101. / 255., 253. / 255.)),
+            true,
+            Current::default(),
+        );
         for (progress, chromium) in [(0.1235, [0xe5, 0xe9, 0xfa]), (0.426, [0xaf, 0xbf, 0xff])] {
             let eased = bytes(n_3.interpolate(&live_step, progress));
             assert!(
@@ -4996,7 +5106,33 @@ mod tests {
             );
         }
         // A colour written another way paints the same, and starts no transition.
-        assert!(Colour(Some(red), true) == Colour(Some(red), false));
+        assert!(
+            Colour(Some(red), true, Current::default())
+                == Colour(Some(red), false, Current::default())
+        );
+    }
+
+    /// A disc of the button's own ink, thinned, that turns to a colour as the ink itself does (GNOME's close button in
+    /// Yaru): the ink it is thinned from is the new one from the first.
+    #[test]
+    fn starts_from_the_ink_an_element_has_by_now() {
+        let (black, white) = (gpui_kit::black(), gpui_kit::white());
+        let orange: Hsla = gpui_kit::rgb(0xe95420).into();
+        let current = |share, colour| Current {
+            share,
+            colour: Some(colour),
+        };
+        let rest = Colour(Some(black.opacity(0.1)), true, current(Some(0.1), black));
+        let over = Colour(Some(orange), true, current(None, white));
+        let from_white = Colour(Some(white.opacity(0.1)), true, Current::default());
+        let drawn = |colour: Colour| u32::from(gpui_kit::Rgba::from(colour.0.expect("a colour")));
+        let half = rest.interpolate(&over, 0.5);
+        assert_eq!(drawn(half), drawn(from_white.interpolate(&over, 0.5)));
+        // At rest at the end of a change, it is the ink thinned as before.
+        let settled = over.interpolate(&rest, 1.);
+        assert_eq!(drawn(settled.interpolate(&over, 0.5)), drawn(half));
+        // Turned back on its way, it goes on from what is drawn.
+        assert_eq!(drawn(half.interpolate(&rest, 0.)), drawn(half));
     }
 
     #[test]
@@ -5004,6 +5140,7 @@ mod tests {
         let base = Look {
             background: None,
             background_mixed: false,
+            background_current: Current::default(),
             colour: None,
             decoration: None,
             border: None,
@@ -5558,6 +5695,45 @@ mod tests {
             ..still()
         };
         assert!(faded.stacks_apart());
+    }
+
+    /// A colour sent back halfway takes half as long to return as it would have to arrive, as CSS shortens a reversal
+    /// ("reversing shortening factor"): a switch let go of before it is dark isn't grey for its whole time again.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_colour_sent_back_halfway_returns_in_half_the_time() {
+        let mut app = app();
+        let lit = Rc::new(Cell::new(false));
+        let state = lit.clone();
+        let cx = open(&mut app, move |_, _| {
+            let colour = if state.get() { "#141419" } else { "#1a1a1a14" };
+            El::new()
+                .id("switch")
+                .style("width", "38px")
+                .style("height", "22px")
+                .style("transition", "background 400ms linear")
+                .style("background", colour)
+                .into_any_element()
+        });
+        let alpha = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| {
+                let solid = |quad: &gpui_kit::Quad| quad.background.as_solid();
+                (window.painted_quads().iter().rev().find_map(solid)).map_or(0., |colour| colour.a)
+            })
+        };
+        let rest = alpha(cx);
+        lit.set(true);
+        after(Duration::ZERO, cx);
+        after(Duration::from_millis(200), cx);
+        let half = alpha(cx);
+        assert!((0.45..0.65).contains(&half), "{half}");
+        lit.set(false);
+        after(Duration::ZERO, cx);
+        after(Duration::from_millis(100), cx);
+        let back = alpha(cx);
+        assert!(back < half && back > rest + 0.1, "{back}");
+        after(Duration::from_millis(125), cx);
+        assert_eq!(alpha(cx), rest, "at rest in half the time");
     }
 
     /// A row whose colour has eased, as one the pointer has been over, still stacks what it holds with what the rows beside

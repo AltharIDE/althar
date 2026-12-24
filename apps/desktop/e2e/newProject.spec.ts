@@ -64,8 +64,12 @@ test('makes a project in a tab of its own: named first, then its folders, found 
     await tabs.getByRole('button', { name: /^Northwind/ }).click()
     await expect(folders.getByRole('button', { name: 'Leave out' })).toHaveCount(2)
 
-    // Made, its tab is the project's, open on its conversation.
+    // Made, its tab is the project's, open on its conversation. While it is being made, nothing of its setup moves.
+    const release = await page.holdRuntime('OpenProject')
     await page.getByRole('button', { name: /^Create Northwind/ }).click()
+    await expect(page.getByRole('radio', { name: /^Start empty/ })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Add a folder…' })).toBeDisabled()
+    await release()
     await expect(page.getByRole('heading', { name: 'Northwind', level: 1 })).toBeVisible()
     await expect(tabs.getByRole('button', { name: /^Northwind/ })).toHaveAttribute('aria-current', 'page')
     await expect(page.getByRole('textbox', { name: /^Tell .* something/ })).toBeVisible()

@@ -1068,6 +1068,9 @@ const judges = (session: SessionState) => {
   return typeof fake === 'object' && fake !== null && 'tools' in fake && Array.isArray(fake.tools) && fake.tools.length === 0
 }
 
+/** What a model writes at a time: some four letters, as its tokens are, wherever they fall in a word or in Markdown. */
+const piecesOf = (words: string): ReadonlyArray<string> => words.match(/[\s\S]{1,4}/gu) ?? []
+
 /**
  * Plays a turn a test scripted (`script.ts`) for a session of this role: each act in order, then the turn's end, keeping
  * what it was given and what each call was answered, and where a call went otherwise than its act says. It reads nothing
@@ -1102,7 +1105,13 @@ const playTurn = async (
   try {
     for (const act of turn) {
       if ('say' in act) await aloud.say(act.say)
-      else if ('uses' in act) await aloud.step(act.uses)
+      else if ('writes' in act) {
+        for (const piece of piecesOf(act.writes)) {
+          if (session.cancelled || session.closed) return { stopReason: 'cancelled' }
+          await aloud.say(piece)
+          await pause(act.every)
+        }
+      } else if ('uses' in act) await aloud.step(act.uses)
       else if ('call' in act) {
         if (client === undefined) throw acp.RequestError.internalError({ details: `No tools to call ${act.call} with` })
         const input = typeof act.input === 'function' ? act.input(given) : act.input
