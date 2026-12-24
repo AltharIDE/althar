@@ -196,10 +196,11 @@ fn file_uri(path: &Path) -> String {
 /// The person's Downloads folder: on Linux, the one their desktop names (XDG_DOWNLOAD_DIR in user-dirs.dirs), else
 /// Downloads in their home folder.
 pub fn downloads() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    #[cfg(windows)]
+    if let Some(folder) = known_downloads() {
+        return folder;
+    }
+    let home = std::env::home_dir().unwrap_or_default();
     if cfg!(all(unix, not(target_os = "macos"))) {
         let config = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -212,6 +213,25 @@ pub fn downloads() -> PathBuf {
         }
     }
     home.join("Downloads")
+}
+
+/// Where Windows keeps Downloads, which the person may have moved to another drive or to OneDrive.
+#[cfg(windows)]
+fn known_downloads() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt as _;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
+    let mut path = std::ptr::null_mut();
+    // SAFETY: the shell gives a string that ends, its own memory, which is copied and let go.
+    unsafe {
+        let got = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut path);
+        let folder = (got == 0 && !path.is_null()).then(|| {
+            let long = (0..).take_while(|at| *path.add(*at) != 0).count();
+            std::ffi::OsString::from_wide(std::slice::from_raw_parts(path, long)).into()
+        });
+        CoTaskMemFree(path.cast());
+        folder
+    }
 }
 
 /// XDG_DOWNLOAD_DIR as user-dirs.dirs names it: `"$HOME/Downloads"` or an absolute path.

@@ -82,9 +82,7 @@ impl Here {
             connected,
             attempt: Cell::new(0),
             failure: RefCell::new(None),
-            home: std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-                .map(PathBuf::from)
-                .unwrap_or_default(),
+            home: std::env::home_dir().unwrap_or_default(),
             launch,
             began: Cell::new(None),
         })

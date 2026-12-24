@@ -7,7 +7,13 @@
 //! Node verified the chain to the paired certificate too, the system's roots beside it; here the pin alone decides,
 //! which is the check the pairing code makes: a chain to the paired certificate adds nothing a matching key doesn't.
 
+use std::future::poll_fn;
+use std::io;
+use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::Poll;
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -186,7 +192,10 @@ pub async fn connect(
     let (to_host, to_port) = dial.map_or((host.as_str(), port), |dial| {
         (dial.host.as_str(), dial.port)
     });
-    let tcp = async_net::TcpStream::connect((to_host, to_port))
+    let addresses = async_net::resolve((to_host, to_port))
+        .await
+        .map_err(|error| unreachable_host(error.to_string()))?;
+    let tcp = first_of(in_turn(addresses))
         .await
         .map_err(|error| unreachable_host(error.to_string()))?;
     let name =
@@ -195,6 +204,63 @@ pub async fn connect(
         .connect(name, tcp)
         .await
         .map_err(|error| unreachable_host(error.to_string()))
+}
+
+/// How long an address is tried alone before the next is tried beside it, as Node and browsers do: one that leads
+/// nowhere, as IPv6 does on many a network, holds nothing up.
+const BESIDE: Duration = Duration::from_millis(250);
+
+/// A name's addresses with its two families taken in turn, beginning with the one the system puts first.
+fn in_turn(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let first = addresses.first().is_some_and(SocketAddr::is_ipv6);
+    let (one, other): (Vec<_>, Vec<_>) =
+        (addresses.into_iter()).partition(|at| at.is_ipv6() == first);
+    let (mut one, mut other) = (one.into_iter(), other.into_iter());
+    let mut turns = Vec::new();
+    loop {
+        let pair = (one.next(), other.next());
+        if pair == (None, None) {
+            return turns;
+        }
+        turns.extend(pair.0);
+        turns.extend(pair.1);
+    }
+}
+
+type Joining = Pin<Box<dyn Future<Output = io::Result<async_net::TcpStream>> + Send>>;
+
+/// The first of the addresses that answers; where none does, why the last didn't.
+fn first_of(mut addresses: Vec<SocketAddr>) -> Joining {
+    if addresses.is_empty() {
+        return Box::pin(async { Err(io::Error::other("the name has no address")) });
+    }
+    let next = addresses.remove(0);
+    let mut this: Option<Joining> = Some(Box::pin(async_net::TcpStream::connect(next)));
+    let mut others: Option<Joining> = (!addresses.is_empty()).then(|| -> Joining {
+        Box::pin(async move {
+            async_io::Timer::after(BESIDE).await;
+            first_of(addresses).await
+        })
+    });
+    Box::pin(poll_fn(move |cx| {
+        let mut failed = None;
+        for way in [&mut this, &mut others] {
+            if let Some(joining) = way {
+                match joining.as_mut().poll(cx) {
+                    Poll::Ready(Ok(there)) => return Poll::Ready(Ok(there)),
+                    Poll::Ready(Err(error)) => {
+                        failed = Some(error);
+                        *way = None;
+                    }
+                    Poll::Pending => {}
+                }
+            }
+        }
+        match (failed, &this, &others) {
+            (Some(error), None, None) => Poll::Ready(Err(error)),
+            _ => Poll::Pending,
+        }
+    }))
 }
 
 /// Just enough of DER to read a certificate's key and the dates it is good between.
@@ -296,7 +362,10 @@ mod der {
 
 #[cfg(test)]
 mod tests {
-    use super::host_and_port;
+    use std::net::SocketAddr;
+    use std::time::Duration;
+
+    use super::{first_of, host_and_port};
 
     #[test]
     fn reads_an_origins_host_and_port() {
@@ -314,5 +383,25 @@ mod tests {
         );
         assert_eq!(host_and_port("https://host/path"), None);
         assert_eq!(host_and_port("http://host"), None);
+    }
+
+    #[test]
+    fn an_address_that_leads_nowhere_holds_the_next_up_no_longer_than_a_moment() {
+        let open = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let there = open.local_addr().unwrap();
+        let shut = {
+            let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            gone.local_addr().unwrap()
+        };
+        // Kept for documentation (RFC 5737): nothing answers there.
+        let nowhere: SocketAddr = "192.0.2.1:443".parse().unwrap();
+        for first in [shut, nowhere] {
+            let began = std::time::Instant::now();
+            let joined = futures_lite::future::block_on(first_of(vec![first, there])).unwrap();
+            assert_eq!(joined.peer_addr().unwrap(), there);
+            assert!(began.elapsed() < Duration::from_secs(5));
+        }
+        assert!(futures_lite::future::block_on(first_of(vec![shut, shut])).is_err());
+        assert!(futures_lite::future::block_on(first_of(Vec::new())).is_err());
     }
 }

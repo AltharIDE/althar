@@ -30,6 +30,8 @@ thread_local! {
     static KEEPING: Cell<u32> = const { Cell::new(0) };
     /// Pages whose context is being made, and what they were told meanwhile.
     static PENDING: RefCell<HashMap<PageId, Vec<ToHelper>>> = RefCell::new(HashMap::new());
+    /// What each of those waits for, said where it waits long ([`Late`]).
+    static WAITS: RefCell<HashMap<PageId, &'static str>> = RefCell::new(HashMap::new());
 }
 
 static CACHE: OnceLock<PathBuf> = OnceLock::new();
@@ -215,6 +217,23 @@ wrap_task! {
     }
 }
 
+/// How long a page may take to be made before the log says what it waits for: one that never is only looks as if it loads.
+const LATE: i64 = 10_000;
+
+wrap_task! {
+    struct Late {
+        page: PageId,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            if let Some(what) = WAITS.with(|waits| waits.borrow().get(&self.page).copied()) {
+                eprintln!("althar-web-helper: page {} isn't made after {} s: it waits for {what}", self.page, LATE / 1000);
+            }
+        }
+    }
+}
+
 wrap_cookie_visitor! {
     struct SessionCookies {
         _then: Arc<Forgotten>,
@@ -239,6 +258,7 @@ fn make_fresh(making: Making, context: &mut RequestContext) {
     let Some(cookies) = context.cookie_manager(None) else {
         return make(making, context);
     };
+    WAITS.with(|waits| waits.borrow_mut().insert(making.page, "its cookies"));
     let then = Forgotten(Mutex::new(Some((making, context.clone()))));
     // Refused, the visitor goes at once, and the page is made all the same.
     cookies.visit_all_cookies(Some(&mut SessionCookies::new(Arc::new(then))));
@@ -261,6 +281,7 @@ wrap_request_context_handler! {
                 Purpose::Beside | Purpose::Shot => true,
             };
             if !confined {
+                WAITS.with(|waits| waits.borrow_mut().remove(&making.page));
                 // Never opened with more in reach than its run, or with Althar's own listeners.
                 say(&FromHelper::Crashed {
                     page: making.page,
@@ -349,8 +370,11 @@ fn context_for(purpose: Purpose, profile: Option<&str>, making: Making) {
     let page = making.page;
     let mut handler = PageContext::new(Arc::new(Mutex::new(Some(making))));
     PENDING.with(|pending| pending.borrow_mut().insert(page, Vec::new()));
+    WAITS.with(|waits| waits.borrow_mut().insert(page, "its profile"));
+    post_delayed_task(ThreadId::UI, Some(&mut Late::new(page)), LATE);
     if request_context_create_context(Some(&settings), Some(&mut handler)).is_none() {
         PENDING.with(|pending| pending.borrow_mut().remove(&page));
+        WAITS.with(|waits| waits.borrow_mut().remove(&page));
         say(&FromHelper::Crashed {
             page,
             why: "CEF didn't make the page's context".into(),
@@ -373,6 +397,7 @@ fn make(making: Making, context: &mut RequestContext) {
         windowless_frame_rate: 60,
         ..Default::default()
     };
+    WAITS.with(|waits| waits.borrow_mut().remove(&page));
     let waited = PENDING
         .with(|pending| pending.borrow_mut().remove(&page))
         .unwrap_or_default();
