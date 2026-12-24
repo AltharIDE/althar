@@ -49,6 +49,8 @@ const panes =
 const face =
   (title: string, name: RegExp) =>
   async ({ window }: App) => {
+    // From its project, so its way back is the same whatever screen came before it.
+    await project(window)
     await window.go(`#/threads/${threadOf(title)}`)
     // A task looked at before is kept, hidden, with a switch of its own.
     await expect(window.getByRole('heading', { name: title, level: 1 }).filter({ visible: true })).toBeVisible()

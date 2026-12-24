@@ -4019,7 +4019,7 @@ mod tests {
                     wrong.push(format!(
                         "as shaped, {:.2} wide: {letters}; its glyphs begin at {:?}",
                         f32::from(stretch.line.width),
-                        (stretch.line.runs().iter().flat_map(|run| run.glyphs.iter()))
+                        (stretch.line.runs.iter().flat_map(|run| run.glyphs.iter()))
                             .map(|glyph| (glyph.index, f32::from(glyph.position.x)))
                             .collect::<Vec<_>>()
                     ));
