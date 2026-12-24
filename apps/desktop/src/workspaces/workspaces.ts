@@ -207,6 +207,9 @@ export const appVersionFromArgs = (argv: ReadonlyArray<string>): string | undefi
   return value !== undefined && /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(value) ? value : undefined
 }
 
+/** Handed to every window of a packaged app, which carries the licences of what it is made with (main/places/licences.ts). */
+export const LICENCES_ARG = '--althar-licences'
+
 export const isWorkspaceSetup = (value: unknown): value is WorkspaceSetup | null => {
   if (value === null) return true
   if (typeof value !== 'object') return false
