@@ -469,7 +469,7 @@ impl Plans {
             return;
         }
         let request = self.request();
-        let now = jiff::Timestamp::now().as_millisecond() as f64;
+        let now = althar_kit::clock::now().as_millisecond() as f64;
         let at = now.max(self.0.last_chosen.get() + 1.);
         self.0.last_chosen.set(at);
         self.0.pressed.update(|pressed| {

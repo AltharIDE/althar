@@ -7,7 +7,6 @@ use std::cell::{Cell, RefCell};
 use althar_client::reads::{Watch, keys};
 use althar_client::{HERE, Workspace};
 use althar_contract::{ConnectionList, HostReach, HostRepository, Lane};
-use jiff::Timestamp;
 use std::rc::Rc;
 
 use super::folders::Folders;
@@ -143,7 +142,7 @@ impl HostLists {
                 reach: &reach,
                 found: &found,
                 projects_here: &here,
-                now: Timestamp::now(),
+                now: althar_kit::clock::now(),
             },
             query,
             like,

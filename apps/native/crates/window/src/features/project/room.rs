@@ -21,7 +21,6 @@ use althar_contract::{Call, CoordinatorSnapshot, Lane, calls};
 use althar_store::store::Edit;
 use althar_store::wire::ObjectKind;
 use futures_lite::future::{BoxedLocal, FutureExt};
-use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -101,7 +100,7 @@ where
 
 /// Now, as JavaScript's `toISOString` says it.
 fn now_iso() -> String {
-    Timestamp::now()
+    althar_kit::clock::now()
         .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string()
 }

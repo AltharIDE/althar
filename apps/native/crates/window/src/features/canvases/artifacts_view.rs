@@ -369,7 +369,7 @@ impl ArtifactsScreen {
     }
 
     fn list(&self, cx: &mut Context<ArtifactsScreen>) -> Artifacts {
-        let now = Timestamp::now();
+        let now = althar_kit::clock::now();
         let (layout, filter) = LEFT.get();
         let (canvases, drawing) = (self.model.canvases(), self.model.drawing());
         let drawn = drawing.iter().map(|one| drawing_row_of(one, now));

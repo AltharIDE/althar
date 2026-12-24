@@ -1179,7 +1179,7 @@ impl TalkScreen {
                 asked.borrow_mut().see(&items, session.as_ref());
                 Rc::new(move |task| asked.borrow().asked(&items, session.as_ref(), task))
             },
-            now: Timestamp::now(),
+            now: althar_kit::clock::now(),
             on: Rc::new(move |act, _, cx| {
                 let _ = me.update(cx, |this, cx| this.on_card(act, cx));
             }),
@@ -1208,7 +1208,7 @@ impl TalkScreen {
             CardAct::OpenUrl(url) => self.act(ThreadAct::OpenUrl(url), cx),
             // The coordinator is asked for it in the person's words, which show in the thread at once.
             CardAct::PlanDraft { task, title, slug } => {
-                let now = Timestamp::now().as_millisecond() as f64;
+                let now = althar_kit::clock::now().as_millisecond() as f64;
                 self.asked
                     .borrow_mut()
                     .ask(&self.model.items(), &task, &title, &slug, now);
@@ -1401,7 +1401,7 @@ impl Render for TalkScreen {
             self.open_canvas(canvas, cx);
         }
         let open = self.asides.open();
-        let now = Timestamp::now();
+        let now = althar_kit::clock::now();
         let pill = self.pill(&open, now, cx);
         if self.flights.landing().is_some() {
             window.request_animation_frame();
@@ -1579,7 +1579,7 @@ impl Render for TalkScreen {
                 let draw =
                     move |this: &mut TalkScreen, window: &mut Window, cx: &mut Context<_>| {
                         let ran = ran_last(&this.model.items());
-                        let now = Timestamp::now();
+                        let now = althar_kit::clock::now();
                         this.opened
                             .panel(width, now, &ran, &|_| String::new(), window, cx)
                             .unwrap_or_else(|| div().into_any_element())
@@ -1690,7 +1690,7 @@ fn moves_of(
     let (moves, id) = (asides.clone(), task.id.clone());
     let mut shown = KitMoves::new("aside-moves", move |_, _| moves.make_task(&id));
     let (request, started) = (task.request.as_deref(), task.started_at.as_deref());
-    if let Some(note) = note_of(request, started, items, Timestamp::now()) {
+    if let Some(note) = note_of(request, started, items, althar_kit::clock::now()) {
         shown = shown.note(note);
     }
     Some(shown.into_any_element())
@@ -2007,7 +2007,7 @@ impl TalkComposer {
             .cloned()
             .collect();
         own.iter().find(|launch| launch.ended.is_none())?;
-        let processes = pill_of(&[], &own, Timestamp::now(), true);
+        let processes = pill_of(&[], &own, althar_kit::clock::now(), true);
         let (stops, opens, me) = (self.model.clone(), self.opens.clone(), me.clone());
         Some(
             Behind::new(
