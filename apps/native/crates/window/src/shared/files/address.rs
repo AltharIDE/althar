@@ -75,12 +75,3 @@ pub fn file_url(asked: &FileAsked) -> String {
         encode(&asked.path)
     )
 }
-
-/// A canvas version's entry's address, where a viewer draws it.
-pub fn canvas_file_url(canvas_id: &str, number: u32, entry: &str, jpeg: bool) -> String {
-    let query = query(&[("as", jpeg.then_some("jpeg"))]);
-    format!(
-        "{FILE_SCHEME}://canvas/{canvas_id}/{number}/{}{query}",
-        encode(entry)
-    )
-}

@@ -18,13 +18,12 @@ use super::draft::{
     Draft, DraftHome, DraftIssues, DraftPlan, FolderGit, Named, Publish, StepState, Way, back_of,
     repository_folder,
 };
-use crate::features::connections::ways::{service_brand, service_name};
-use crate::shared::repositories::host_repositories::{
-    HostRepositories, SetupHost, service_of_product, thing_of,
-};
+use crate::shared::repositories::host_repositories::{HostRepositories, SetupHost, thing_of};
 use crate::shared::repositories::projects_here::connections_of;
 use crate::shared::repositories::remotes::{changes_on, hostname_of, remote_of};
+use crate::shared::words::service_of_product;
 use crate::shared::words::{Brand, product_brand};
+use crate::shared::words::{service_brand, service_name};
 
 /// The trackers a project's issues can go to, beside its code host's own.
 const TRACKERS: [Service; 4] = [
@@ -336,7 +335,7 @@ pub fn at_owner(owner: Option<&RepositoryOwner>, name: &str) -> String {
 }
 
 fn away_of(host: &SetupHost) -> Option<Away> {
-    let service = crate::features::connections::ways::service_named(&host.id)?;
+    let service = crate::shared::words::service_named(&host.id)?;
     Some(Away {
         service,
         name: host.name.clone(),

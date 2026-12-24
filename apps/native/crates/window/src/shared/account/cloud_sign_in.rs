@@ -18,15 +18,10 @@ use jiff::Timestamp;
 
 use crate::model::{Scope, State, Task};
 
-/// What Settings' address asks of Your account to start signing in, as the window's bar does:
-/// /settings/account?signIn=althar.
-pub const CLOUD_SIGN_IN: &str = "althar";
-
 /// How often the window asks how a sign-in stands, in milliseconds.
 const POLL: u64 = 1_000;
 
 /// Where a sign-in stands, as the door and Settings draw it.
-// kit: screens/AccountDoorStep once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountDoorStep {
     Door,

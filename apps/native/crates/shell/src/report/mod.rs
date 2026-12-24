@@ -43,7 +43,6 @@ pub const LARGEST_PNG: usize = 3_500_000;
 
 /// The widest the screenshot goes, and its preview, in pixels.
 pub const WIDEST_SENT: u32 = 1_600;
-pub const WIDEST_PREVIEW: u32 = 720;
 
 /// How long the runtime has to say its facts; it answers at once when it can't.
 pub const WAIT_RUNTIME: Duration = Duration::from_secs(8);

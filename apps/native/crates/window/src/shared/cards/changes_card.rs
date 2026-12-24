@@ -21,7 +21,6 @@ pub trait ChangesActions {
 }
 
 /// One issue on the card.
-// kit: coordinator/IssueChanges once ported
 #[derive(Clone, Debug, PartialEq)]
 pub struct IssueRow {
     pub mark: Brand,

@@ -1,15 +1,11 @@
-//! The projects whose first-connections card was put away, as the window's storage keeps them: a store of its own, apart
-//! from the card's view, so what reads or resets it (each test, as it starts) loads none of the view. Storage that can't
-//! be read keeps none.
+//! The projects whose first-connections card was put away, as the window's storage keeps them. Storage that can't be read
+//! keeps none.
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::cell::RefCell;
 
 use serde_json::Value;
 
 use crate::state::Saved;
-
-type Listener = Rc<dyn Fn()>;
 
 const STORED: &str = "althar.firstConnections";
 
@@ -19,11 +15,9 @@ struct Last {
     hidden: Vec<String>,
 }
 
-/// The cards put away, as the window last read them, and who listens for a change. The caller owns it, one for the window.
+/// The cards put away, as the window last read them. The caller owns it, one for the window.
 #[derive(Default)]
 pub struct HiddenCards {
-    listeners: RefCell<Vec<(u64, Listener)>>,
-    next: Cell<u64>,
     last: RefCell<Last>,
 }
 
@@ -72,33 +66,6 @@ impl HiddenCards {
             saved.set(STORED, raw.clone());
         }
         *self.last.borrow_mut() = Last { raw, hidden };
-        let listeners: Vec<Rc<dyn Fn()>> = self
-            .listeners
-            .borrow()
-            .iter()
-            .map(|(_, listener)| Rc::clone(listener))
-            .collect();
-        for listener in listeners {
-            listener();
-        }
-    }
-
-    /// Hears the cards put away change, until the id given is let go.
-    pub fn subscribe_hidden(&self, listener: impl Fn() + 'static) -> u64 {
-        self.next.set(self.next.get() + 1);
-        self.listeners
-            .borrow_mut()
-            .push((self.next.get(), Rc::new(listener)));
-        self.next.get()
-    }
-
-    pub fn unsubscribe_hidden(&self, id: u64) {
-        self.listeners.borrow_mut().retain(|(one, _)| *one != id);
-    }
-
-    /// Forgets the cards put away, as each test starts.
-    pub fn forget_hidden_cards(&self) {
-        *self.last.borrow_mut() = Last::default();
     }
 }
 
@@ -111,18 +78,11 @@ mod tests {
         let saved = Saved::in_memory();
         let cards = HiddenCards::new();
         assert!(cards.read_hidden(&saved).is_empty());
-        let heard = Rc::new(Cell::new(0));
-        let count = Rc::clone(&heard);
-        let id = cards.subscribe_hidden(move || count.set(count.get() + 1));
         cards.hide_card(&saved, "p1");
         cards.hide_card(&saved, "p2");
         cards.hide_card(&saved, "p1");
         assert_eq!(cards.read_hidden(&saved), vec!["p1", "p2"]);
         assert_eq!(saved.get(STORED).as_deref(), Some(r#"["p1","p2"]"#));
-        assert_eq!(heard.get(), 3);
-        cards.unsubscribe_hidden(id);
-        cards.hide_card(&saved, "p3");
-        assert_eq!(heard.get(), 3);
     }
 
     #[test]
@@ -134,7 +94,6 @@ mod tests {
         saved.set(STORED, "{not json");
         assert!(cards.read_hidden(&saved).is_empty());
         saved.set(STORED, r#"["c"]"#);
-        cards.forget_hidden_cards();
         assert_eq!(cards.read_hidden(&saved), vec!["c"]);
     }
 }

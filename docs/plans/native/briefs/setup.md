@@ -7,7 +7,7 @@ You take over the setup and settings components of the native kit: `crates/kit-s
 4. Dark (464 of 629), then scale 2.
 5. `conformance/ledger.json` for your components, by its script, never by hand.
 
-**What this is.** Althar's desktop app is being rewritten from Electron to Rust on GPUI, under `apps/native`, with complete parity: the look, the motion, the words, the keys, the accessibility tree. Read, by ranges and only what you need: `docs/plans/native.md` (the plan), `apps/native/crates/kit/PORTING.md` (kit) or `apps/native/crates/window/PORTING.md` (window), `apps/native/conformance/README.md` (how a story is compared). `AGENTS.md` at the root applies.
+**What this is.** Althar's desktop app is being rewritten from Electron to Rust on GPUI, under `apps/native`, with complete parity: the look, the motion, the words, the keys, the accessibility tree. Read, by ranges and only what you need: `docs/plans/native.md` (the plan), `apps/native/crates/kit/PORTING.md` (kit) or `apps/native/ARCHITECTURE.md` (window), `apps/native/conformance/README.md` (how a story is compared). `AGENTS.md` at the root applies.
 
 **Start.**
 1. `git fetch origin claude/busy-bardeen-0ie3jc && git checkout -B claude/native-p3-setup FETCH_HEAD`. That is the shared branch: everything the sessions before you pushed is merged in it, so your branch only moves forward. Older `claude/native-*` branches are finished; don't use them.

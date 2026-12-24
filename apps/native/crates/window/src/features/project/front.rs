@@ -7,16 +7,16 @@ use std::fmt;
 use std::rc::Rc;
 
 use althar_contract::{
-    BoardTask, CardIssue, CommandRuleDecision, ConnectionList, ConnectionSummary,
-    ConnectionSummaryState, CoordinatorSnapshotHost, HeardConnectionSummary, HeardProductOption,
-    Product, ProductOption, ProjectRepository, ProjectRulesView, ProjectRulesViewPermissions,
-    ProjectTracker, RepositoryHost, RuleKind,
+    BoardTask, CardIssue, ConnectionList, ConnectionSummary, ConnectionSummaryState,
+    CoordinatorSnapshotHost, HeardConnectionSummary, HeardProductOption, Product, ProductOption,
+    ProjectRepository, ProjectTracker, RepositoryHost,
 };
 use althar_words::{types::AppProjectsFront, words};
 use indexmap::IndexMap;
 
 use crate::features::board::lanes::{Lanes, Task};
-use crate::shared::words::{Brand, device, product_brand, product_name};
+use crate::shared::repositories::remotes::parse_url;
+use crate::shared::words::{Brand, product_brand, product_name};
 
 pub fn text() -> &'static AppProjectsFront {
     &words().app.projects.front
@@ -36,71 +36,9 @@ pub fn issues_text(tracker: &Tracker) -> String {
 /// The code host or tracker a project is on, as its coordinator's thread says.
 pub type Host = CoordinatorSnapshotHost;
 
-/// An address, read as a URL is: its scheme, its host (lower case, no port), its port where it has one and its path.
-struct Address {
-    scheme: String,
-    host: String,
-    port: Option<String>,
-    path: String,
-}
-
-impl Address {
-    /// Reads an address of the `scheme://host/path` form (`new URL`); none for anything else.
-    fn of(text: &str) -> Option<Address> {
-        let (scheme, rest) = text.split_once("://")?;
-        if !scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-            || !scheme
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-        {
-            return None;
-        }
-        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-        let (authority, after) = rest.split_at(end);
-        let host_port = authority
-            .rsplit_once('@')
-            .map_or(authority, |(_, host)| host);
-        let (host, port) = match host_port.rsplit_once(':') {
-            Some((host, port)) if !host.ends_with(']') || host.starts_with('[') => {
-                (host, Some(port.to_owned()).filter(|port| !port.is_empty()))
-            }
-            _ => (host_port, None),
-        };
-        let path = after.split(['?', '#']).next().unwrap_or("");
-        let scheme = scheme.to_lowercase();
-        let special = matches!(
-            scheme.as_str(),
-            "http" | "https" | "ssh" | "git" | "ftp" | "ws" | "wss"
-        );
-        Some(Address {
-            scheme,
-            host: host.to_lowercase(),
-            port,
-            path: if path.is_empty() && special {
-                "/".to_owned()
-            } else {
-                path.to_owned()
-            },
-        })
-    }
-
-    /// Where it is on the web: its scheme, host and port, the port left out where it is the scheme's own.
-    fn origin(&self) -> String {
-        let own = match self.scheme.as_str() {
-            "https" => Some("443"),
-            "http" => Some("80"),
-            _ => None,
-        };
-        match self.port.as_deref().filter(|port| Some(*port) != own) {
-            Some(port) => format!("{}://{}:{}", self.scheme, self.host, port),
-            None => format!("{}://{}", self.scheme, self.host),
-        }
-    }
-}
-
 /// An address's host name, lower case; none for one that isn't an address.
 pub fn host_name_of(url: Option<&str>) -> Option<String> {
-    Some(Address::of(url?)?.host)
+    Some(parse_url(url?)?.host)
 }
 
 /// A tracker a project's tasks name, where it is, and one key their issues share (KES of KES-231).
@@ -137,7 +75,7 @@ pub fn tracker_id_of(tracker: &Tracker) -> String {
 
 /// A key's space on the web, from the link of one of its issues: linear.app/acme/team/KES, acme.atlassian.net/browse/KES.
 pub fn tracker_url_of(product: Product, key: Option<&str>, issue_url: &str) -> Option<String> {
-    let url = Address::of(issue_url)?;
+    let url = parse_url(issue_url)?;
     if url.scheme != "https" && url.scheme != "http" {
         return None;
     }
@@ -190,7 +128,7 @@ fn workspace_of(issue: &CardIssue, list: Option<&ConnectionList>) -> String {
     if let Some(named) = named {
         return named;
     }
-    Address::of(&issue.url)
+    parse_url(&issue.url)
         .and_then(|url| url.path.split('/').nth(1).map(str::to_owned))
         .unwrap_or_default()
 }
@@ -338,7 +276,6 @@ impl From<&ProjectRepository> for RepositoryPart {
 }
 
 /// A part of the project's header: a repository or a tracker, with its host's mark, and where it opens.
-// kit: chrome/ProjectPart once ported
 #[derive(Clone)]
 pub struct ProjectPart {
     pub id: String,
@@ -468,114 +405,6 @@ pub fn parts_of(input: PartsInput<'_>) -> Vec<ProjectPart> {
 fn has_web_scheme(url: &str) -> bool {
     let lower = |len: usize| url.get(..len).map(str::to_ascii_lowercase);
     lower(7).as_deref() == Some("http://") || lower(8).as_deref() == Some("https://")
-}
-
-/// A host's mark, as the setup draws it.
-// kit: setup/MarkGlance once ported
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MarkGlance {
-    pub id: Brand,
-    pub name: String,
-    pub brand: Brand,
-    pub faint: bool,
-}
-
-/// The hosts a project's repositories are on, a mark each: faint where Althar isn't connected to it.
-pub fn host_marks_of<'a>(
-    hosts: impl IntoIterator<Item = Option<&'a RepositoryHost>>,
-) -> Vec<MarkGlance> {
-    let mut marks: Vec<MarkGlance> = Vec::new();
-    for host in hosts {
-        let Some(product) = host.and_then(|host| host.product) else {
-            continue;
-        };
-        let brand = product_brand(product);
-        let connected = host
-            .and_then(|host| host.account.as_ref())
-            .is_some_and(|account| account.state == ConnectionSummaryState::Ready);
-        // One mark a brand, as Cloud and a company's own server share one: faint only while neither is connected.
-        let was = marks.iter().position(|mark| mark.brand == brand);
-        let faint = !connected && was.is_none_or(|at| marks[at].faint);
-        let mark = MarkGlance {
-            id: brand,
-            name: product_name(product).to_owned(),
-            brand,
-            faint,
-        };
-        match was {
-            Some(at) => marks[at] = mark,
-            None => marks.push(mark),
-        }
-    }
-    marks
-}
-
-/// The kinds of request, in the order the rules list them.
-const KINDS: [RuleKind; 6] = [
-    RuleKind::DefaultBranch,
-    RuleKind::ForcePush,
-    RuleKind::ManyBranches,
-    RuleKind::DeleteBranch,
-    RuleKind::Deploy,
-    RuleKind::Outside,
-];
-
-/// The project's rules in a line.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RulesLine {
-    pub policy: String,
-    pub asks: String,
-}
-
-/// The project's rules in a line: who answers what agents ask, and what always asks you whoever would.
-pub fn rules_line_of(rules: &ProjectRulesView) -> RulesLine {
-    let kinds = &words().kit.screens.project_rules(device().this).kinds;
-    let name_of = |kind: RuleKind| match kind {
-        RuleKind::DefaultBranch => kinds.default_branch.name.clone(),
-        RuleKind::ForcePush => kinds.force_push.name.clone(),
-        RuleKind::ManyBranches => kinds.many_branches.name.clone(),
-        RuleKind::DeleteBranch => kinds.delete_branch.name.clone(),
-        RuleKind::Deploy => kinds.deploy.name.clone(),
-        RuleKind::Outside => kinds.outside.name.clone(),
-        RuleKind::Speak => kinds.speak.name.clone(),
-    };
-    // Each kind where a request meets it first: one Never also lists doesn't ask.
-    let asking: Vec<String> = KINDS
-        .into_iter()
-        .filter(|kind| rules.always_ask.contains(kind) && !rules.never.contains(kind))
-        .map(name_of)
-        .chain(
-            rules
-                .commands
-                .iter()
-                .filter(|rule| rule.decision == CommandRuleDecision::Ask)
-                .map(|rule| text().command(&rule.pattern)),
-        )
-        .collect();
-    let policy = &words().kit.foundations.permission_policy;
-    let title = if rules.allow_everything {
-        policy.all.title
-    } else {
-        match rules.permissions {
-            ProjectRulesViewPermissions::Rules => policy.rules.title,
-            ProjectRulesViewPermissions::Coordinator => policy.coordinator.title,
-            ProjectRulesViewPermissions::Ask => policy.ask.title,
-        }
-    };
-    RulesLine {
-        policy: title.to_owned(),
-        // With everything allowed, what always asks is kept for later, but asks nothing now.
-        asks: if rules.allow_everything {
-            text().nothing_waits.to_owned()
-        } else if asking.is_empty() {
-            text().nothing_asks.to_owned()
-        } else if asking.len() > 2 {
-            text().always_asks_many(asking.len() as f64)
-        } else {
-            let asking: Vec<&str> = asking.iter().map(String::as_str).collect();
-            text().always_asks(&asking)
-        },
-    }
 }
 
 /// A tracker's page on the web: its server's, or the workspace's on it where the connection reaches one.

@@ -922,7 +922,7 @@ impl SettingsScreen {
                 .as_ref()
                 .map(ToolsSection::draw)
                 .unwrap_or_default(),
-            // Not ported yet (this folder's `mod`).
+            // Every section the settings list is above (`sections`).
             _ => Vec::new(),
         }
     }
