@@ -2,6 +2,8 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { OLDEST_GLIBC } from './needs.ts'
+
 /*
  * The AppImage opened on Linuxes older than the runner that made it (`bun run older-linux`, after `bun run package`), each in a
  * container with no more than Althar asks for: a C library as old as its feed promises (needs.ts), and a Mesa whose software
@@ -10,6 +12,8 @@ import { join } from 'node:path'
  * It passes only once the first screen can be seen: a program too new for the computer doesn't start, and one that starts can
  * still leave its window black. So what is on the display is read as well as what Althar says: Xvfb keeps its screen in a
  * file, as an XWD picture. Pictures and logs are left in out/older-linux.
+ *
+ * On one older than its feed promises, where the loader refuses it, the AppImage says so in words (beforeAppImage.ts).
  *
  * `--app=<path>` tries another AppImage.
  */
@@ -20,6 +24,7 @@ const LINUXES = {
   'ubuntu:22.04': `RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libxcb1 libfontconfig1 libxkbcommon0 \\
   libxkbcommon-x11-0 mesa-vulkan-drivers libgl1-mesa-dri libegl1 libgl1 fonts-dejavu-core xvfb`,
 }
+const TOO_OLD = 'debian:11'
 /** Fewer colours than any screen of Althar's, whose letters alone are drawn in more; a black window is one or two. */
 const FEWEST = 100
 
@@ -127,5 +132,26 @@ for (const linux of Object.keys(LINUXES) as Array<keyof typeof LINUXES>) {
   if (wrong === undefined) continue
   failed = true
   process.stdout.write(`FAIL: Althar doesn't open on ${linux}: ${wrong}\n`)
+}
+// As nobody in particular, with no display: it never comes to that.
+const refused = docker(
+  'run',
+  '--rm',
+  '--network',
+  'none',
+  '--env',
+  'APPIMAGE_EXTRACT_AND_RUN=1',
+  '--volume',
+  `${app}:/Althar.AppImage:ro`,
+  TOO_OLD,
+  '/Althar.AppImage',
+)
+if (refused.status !== 0 && refused.stderr.includes(`it needs glibc ${OLDEST_GLIBC} or later`))
+  process.stdout.write(`PASS: on ${TOO_OLD} it says what it needs\n`)
+else {
+  failed = true
+  process.stdout.write(
+    `FAIL: on ${TOO_OLD}, too old for it, it ended with ${refused.status}: ${refused.stdout.slice(-1000)}${refused.stderr.slice(-1000)}\n`,
+  )
 }
 process.exit(failed ? 1 : 0)
