@@ -41,6 +41,5 @@ Found on 24 December by reading Electron's main process, its preload and the run
 - On Linux, sign-ins kept by an Althar started with `--password-store=kwallet` aren't found. [platforms]
 - On a Mac, an account that isn't an administrator's gets no updates, where Electron's asked for a password. [platforms]
 - On a Mac, Edit has no Speech or Substitutions. [platforms]
-- A picture over 64 MB doesn't open in the viewer (to check). [window-task]
 - A public page beside a conversation that reads from this computer is refused without a word (to check in both). [platforms]
 - A link with a name in it (`https://me@host`) isn't opened, on purpose; Electron opened it. [the person's to decide]
