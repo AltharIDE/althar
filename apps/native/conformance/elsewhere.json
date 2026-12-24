@@ -1,0 +1,8 @@
+[
+  {
+    "story": "screens-newproject--*",
+    "window": "project--new",
+    "reason": "These are the page drawing its folders itself, which it does where it is given no side; the app always gives it one (its own setup of the project), so native has no other. What is pressed in it is held by kit-screens' new_project.rs tests, not by the window",
+    "by": "native-window-home"
+  }
+]

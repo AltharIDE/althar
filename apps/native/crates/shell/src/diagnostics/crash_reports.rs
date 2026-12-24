@@ -21,7 +21,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Map, Value, json};
 
 use super::mask::{MaskOptions, Masker};
-use super::posthog::{self, PostHog, Target};
+use super::posthog::{self, Done, PostHog, Target};
 use super::usage::AppFacts;
 use crate::preferences::{Preferences, file};
 
@@ -401,7 +401,8 @@ pub fn exceptions_of(
 }
 
 /// What makes two reports the same one: the first exception's type, and where in Althar it was thrown, or what it
-/// says where it has no frames.
+/// says where it has no frames. A panic says its own place, which its frames don't: they begin in what every panic goes
+/// through, and a packaged app's have no lines.
 pub fn fingerprint_of(exceptions: &[Value]) -> String {
     let Some(first) = exceptions.first() else {
         return String::new();
@@ -412,6 +413,12 @@ pub fn fingerprint_of(exceptions: &[Value]) -> String {
         Some(other) => other.to_string(),
         None => "undefined".to_owned(),
     };
+    if first.get("type").and_then(Value::as_str) == Some("panic")
+        && let Some(value) = first.get("value").and_then(Value::as_str)
+        && let Some((_, place)) = value.rsplit_once(" (at ")
+    {
+        return format!("panic|{place}");
+    }
     let frames = first
         .get("stacktrace")
         .and_then(|trace| trace.get("frames"))
@@ -483,6 +490,8 @@ struct Job {
     at: Option<SystemTime>,
     place: Place,
     generation: u64,
+    /// Done once it went, or never will.
+    done: Option<Done>,
 }
 
 #[derive(Default)]
@@ -531,12 +540,14 @@ impl CrashReports {
             .name("althar-crashes".into())
             .spawn(move || {
                 let mut known = HiddenNames::default();
-                while let Ok(job) = taken.recv() {
+                while let Ok(mut job) = taken.recv() {
+                    let done = job.done.take();
                     let allowed = |generation| {
                         options.preferences.crashes_allowed()
                             && options.preferences.crashes_generation() == generation
                     };
                     if !allowed(job.generation) {
+                        done.into_iter().for_each(|done| done());
                         continue;
                     }
                     // The names as they stand: every one learned this launch, so a project renamed is hidden still.
@@ -554,13 +565,16 @@ impl CrashReports {
                     if let Some(event) = event {
                         let preferences = options.preferences.clone();
                         let generation = job.generation;
-                        sending.send(
+                        sending.send_and(
                             event,
                             Arc::new(move || {
                                 preferences.crashes_allowed()
                                     && preferences.crashes_generation() == generation
                             }),
+                            done,
                         );
+                    } else {
+                        done.into_iter().for_each(|done| done());
                     }
                 }
             });
@@ -580,13 +594,27 @@ impl CrashReports {
         at: Option<SystemTime>,
         place: Place,
     ) {
-        let Some(jobs) = &self.jobs else { return };
-        if !self.preferences.crashes_allowed() {
+        self.send_and(exceptions, process, how, at, place, None);
+    }
+
+    fn send_and(
+        &self,
+        exceptions: Value,
+        process: &str,
+        how: CrashHow,
+        at: Option<SystemTime>,
+        place: Place,
+        done: Option<Done>,
+    ) {
+        let Some(jobs) = self.jobs.as_ref().filter(|_| self.allowed()) else {
+            done.into_iter().for_each(|done| done());
             return;
-        }
+        };
         {
             let mut counts = self.counts.lock().unwrap_or_else(|held| held.into_inner());
             if !counts.room(how) || counts.asked >= MOST_ASKED {
+                drop(counts);
+                done.into_iter().for_each(|done| done());
                 return;
             }
             counts.asked += 1;
@@ -603,10 +631,31 @@ impl CrashReports {
             at,
             place,
             generation: self.preferences.crashes_generation(),
+            done,
         };
         if let Ok(jobs) = jobs.lock() {
             let _ = jobs.send(job);
         }
+    }
+
+    /// Whether the person has their switch on.
+    pub fn allowed(&self) -> bool {
+        self.preferences.crashes_allowed()
+    }
+
+    /// The app's own panic, now or `at` an earlier launch's; `done` once it went or never will, so one that couldn't go stays
+    /// to be said again.
+    pub fn panicked(&self, thrown: &Thrown, at: Option<SystemTime>, done: Done) {
+        let exceptions = exception_list_of(thrown, false);
+        let place = Place::default();
+        self.send_and(
+            exceptions,
+            "main",
+            CrashHow::Uncaught,
+            at,
+            place,
+            Some(done),
+        );
     }
 
     /// Something a process threw and nobody caught: the app's own panic, by its message and where it was.
@@ -935,6 +984,23 @@ mod tests {
         assert_eq!(frames[2]["filename"], "~/…/settings.js");
         assert!(frames[2].get("context_line").is_none());
         assert!(!serde_json::to_string(&kept).unwrap().contains("kestrel"));
+    }
+
+    #[test]
+    fn two_panics_are_the_same_one_only_where_they_are_in_one_place() {
+        let panicked = |said: &str| {
+            let thrown = Thrown {
+                name: "panic".into(),
+                message: said.into(),
+                // As every panic's begins, by the lines Rust's own library carries.
+                stack: "    at core::panicking::panic_fmt (/rustc/0ef1/library/core/src/panicking.rs:80:14)\n    at althar-native+0x10".into(),
+            };
+            let list = exception_list_of(&thrown, false);
+            fingerprint_of(list.as_array().unwrap())
+        };
+        let first = panicked("no row 3 (at crates/window/src/a.rs:4:2)");
+        assert_eq!(first, panicked("no row 9 (at crates/window/src/a.rs:4:2)"));
+        assert_ne!(first, panicked("no row 3 (at crates/window/src/a.rs:40:2)"));
     }
 
     #[test]

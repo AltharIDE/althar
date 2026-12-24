@@ -1681,6 +1681,10 @@ pub struct Window {
     pub(crate) handle: AnyWindowHandle,
     pub(crate) invalidator: WindowInvalidator,
     pub(crate) removed: bool,
+    /// It panicked as it was drawn: nothing updates it, and it closes ([`crate::Panicked`]).
+    pub(crate) given_up: bool,
+    /// A frame of it is being drawn.
+    drawing: bool,
     pub(crate) platform_window: Box<dyn PlatformWindow>,
     pub(crate) display_id: Option<DisplayId>,
     pub(crate) display_observers: SingleSubscriberSet<AnyObserver>,
@@ -3187,6 +3191,8 @@ impl Window {
             handle,
             invalidator,
             removed: false,
+            given_up: false,
+            drawing: false,
             platform_window,
             display_id,
             display_observers: SingleSubscriberSet::new(),
@@ -3849,6 +3855,15 @@ impl Window {
     /// after it has been closed
     pub fn window_bounds(&self) -> WindowBounds {
         self.platform_window.window_bounds()
+    }
+
+    /// What an update of it that panicked ended.
+    pub(crate) fn panicked(&self) -> crate::Panicked {
+        crate::Panicked {
+            window: self.handle,
+            bounds: self.window_bounds(),
+            drawing: self.drawing,
+        }
     }
 
     pub(crate) fn display_id(&self) -> Option<DisplayId> {
@@ -5127,7 +5142,10 @@ impl Window {
 
     #[profiling::function]
     fn draw_frame(&mut self, cx: &mut App) -> ArenaClearNeeded {
-        crate::touched::while_drawing(|| self.draw_frame_now(cx))
+        self.drawing = true;
+        let drawn = crate::touched::while_drawing(|| self.draw_frame_now(cx));
+        self.drawing = false;
+        drawn
     }
 
     fn draw_frame_now(&mut self, cx: &mut App) -> ArenaClearNeeded {
@@ -10312,9 +10330,28 @@ impl Window {
                     .and_then(|focus| FocusHandle::for_id(*focus, &cx.focus_handles)) =>
             {
                 self.focus(&handle, cx);
+                use accesskit::Role;
+                let role = self.a11y.focus_roles.get(&request.target_node).copied();
+                let key = match role.unwrap_or(Role::Unknown) {
+                    // A press on a field puts the caret in it: Enter would send what it holds.
+                    Role::TextInput
+                    | Role::MultilineTextInput
+                    | Role::SearchInput
+                    | Role::EmailInput
+                    | Role::NumberInput
+                    | Role::PasswordInput
+                    | Role::PhoneNumberInput
+                    | Role::TimeInput
+                    | Role::UrlInput
+                    | Role::SpinButton
+                    | Role::EditableComboBox => return,
+                    // Which take no Enter.
+                    Role::CheckBox | Role::RadioButton | Role::Switch => "space",
+                    _ => "enter",
+                };
                 // The keys go to what has the focus as it is drawn.
                 self.draw(cx).clear(cx);
-                let keystroke = Keystroke::parse("enter").expect("a key");
+                let keystroke = Keystroke::parse(key).expect("a key");
                 self.dispatch_event(
                     PlatformInput::KeyDown(KeyDownEvent {
                         keystroke: keystroke.clone(),
@@ -13393,6 +13430,67 @@ mod tests {
             said(cx),
             [one("Dialog", "", false), one("Label", "Words in it", false)]
         );
+    }
+
+    /// A part of each kind that takes the focus, and the keys each heard.
+    struct Kinds {
+        heard: Rc<RefCell<Vec<(&'static str, String)>>>,
+        parts: Vec<(&'static str, accesskit::Role, crate::FocusHandle)>,
+    }
+
+    impl Render for Kinds {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().children(self.parts.iter().map(|(name, role, focus)| {
+                let (name, heard) = (*name, self.heard.clone());
+                div()
+                    .id(name)
+                    .role(*role)
+                    .track_focus(focus)
+                    .on_key_down(move |event, _, _| {
+                        heard.borrow_mut().push((name, event.keystroke.key.clone()));
+                    })
+            }))
+        }
+    }
+
+    #[gpui::test]
+    fn assistive_technology_presses_a_part_by_the_key_its_kind_takes_and_a_field_by_none(
+        cx: &mut TestAppContext,
+    ) {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let (pressed, cx) = cx.add_window_view(|_, cx| Kinds {
+            heard: heard.clone(),
+            parts: vec![
+                ("button", accesskit::Role::Button, cx.focus_handle()),
+                ("radio", accesskit::Role::RadioButton, cx.focus_handle()),
+                ("check", accesskit::Role::CheckBox, cx.focus_handle()),
+                ("words", accesskit::Role::MultilineTextInput, cx.focus_handle()),
+            ],
+        });
+        cx.simulate_accessibility_activation();
+        for at in 0..4 {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let focus = pressed.read(cx).parts[at].2.clone();
+                let ids = &window.a11y.focus_ids;
+                let target = *ids
+                    .iter()
+                    .find(|(_, id)| **id == focus.id)
+                    .expect("a node")
+                    .0;
+                let press = accesskit::ActionRequest {
+                    action: accesskit::Action::Click,
+                    target_tree: accesskit::TreeId::ROOT,
+                    target_node: target,
+                    data: None,
+                };
+                window.handle_a11y_action(press, cx);
+                assert!(focus.is_focused(window));
+            });
+        }
+        let keys = [("button", "enter"), ("radio", "space"), ("check", "space")];
+        assert_eq!(*heard.borrow(), keys.map(|(on, key)| (on, key.to_owned())));
     }
 
     /// A page that stays as it is, a dialog that opens over it, and a part of it that changes by itself.

@@ -59,10 +59,13 @@ test('a link dragged to a folder of the file manager is kept there, and a file d
     pictureScreen('test-results/real-drags-out.png')
     const kept = () => readdirSync(folder).filter((name) => name !== 'refunds.log' && !name.startsWith('.'))
     await expect.poll(kept).toHaveLength(1)
-    // A `.webloc` of Finder's, or a `.url` of Explorer's.
+    // A `.webloc` of Finder's, or a `.url` of Explorer's, named by the link's words.
+    expect(kept()[0]).toMatch(/^Refunds\.(webloc|url)$/)
     expect(readFileSync(join(folder, kept()[0]!), 'latin1')).toContain('https://example.com/refunds')
 
-    dragOnScreen([files.item, on(field.x + 20, field.y + field.height / 2)])
+    const into = on(field.x + 20, field.y + field.height / 2)
+    console.warn(`The composer is at ${into.join(', ')} of the screen, the file at ${files.item.join(', ')}`)
+    dragOnScreen([files.item, into])
     pictureScreen('test-results/real-drags-in.png')
     await expect(page.getByRole('list', { name: '1 attachment to send' }).getByText('refunds.log', { exact: true })).toBeVisible()
   } finally {

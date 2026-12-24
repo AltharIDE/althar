@@ -146,9 +146,11 @@ impl Question {
 }
 
 /// Asks the system's questions so, where it has no box of its own; and wherever a spec drives the app, as none can press
-/// the system's.
+/// the system's, but for the one that is about it (`ALTHAR_SYSTEM_BOXES=1`).
 pub fn set_up(cx: &mut App) {
-    let driven = cfg!(feature = "test-hooks") && std::env::var_os("ALTHAR_DRIVER").is_some();
+    let driven = cfg!(feature = "test-hooks")
+        && std::env::var_os("ALTHAR_DRIVER").is_some()
+        && std::env::var_os("ALTHAR_SYSTEM_BOXES").is_none();
     if !cfg!(target_os = "linux") && !driven {
         return;
     }
