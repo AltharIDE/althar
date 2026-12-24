@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, ConnectGuideEmail to ErrorCodePairingRefused.
+//! The wire's types, ConnectGuideEmail to ErrorCodeOutwardUncertain.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -882,6 +882,7 @@ tagged_union! {
         TurnInProgress(ErrorCodeTurnInProgress) = "TurnInProgress",
         CoordinatorUnavailable(ErrorCodeCoordinatorUnavailable) = "CoordinatorUnavailable",
         DatabaseInUse(ErrorCodeDatabaseInUse) = "DatabaseInUse",
+        DiskFull(ErrorCodeDiskFull) = "DiskFull",
         SnapshotRequired(ErrorCodeSnapshotRequired) = "SnapshotRequired",
         RequestFailed(ErrorCodeRequestFailed) = "RequestFailed",
         ConnectionClosed(ErrorCodeConnectionClosed) = "ConnectionClosed",
@@ -1549,6 +1550,16 @@ open_literals! {
 }
 
 /// Part of `ErrorCode`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct ErrorCodeDiskFull {
+    #[serde(rename = "_tag")]
+    pub tag: Lit<{ lit::DISK_FULL }>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `ErrorCode`, as the wire has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ErrorCodeDocumentRefused {
     #[serde(rename = "_tag")]
@@ -2152,17 +2163,6 @@ pub struct ErrorCodeOtherAccount {
 pub struct ErrorCodeOutwardUncertain {
     #[serde(rename = "_tag")]
     pub tag: Lit<{ lit::OUTWARD_UNCERTAIN }>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `ErrorCode`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ErrorCodePairingRefused {
-    #[serde(rename = "_tag")]
-    pub tag: Lit<{ lit::PAIRING_REFUSED }>,
-    pub why: ErrorCodePairingRefusedWhy,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,

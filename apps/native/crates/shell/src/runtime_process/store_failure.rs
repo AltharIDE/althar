@@ -15,6 +15,8 @@ use crate::runtime::FromRuntime;
 pub enum Stopped {
     Moving,
     Copying,
+    /// A newer Althar moved it on.
+    Newer,
     /// Another Althar, or the command line, has the profile open.
     Held,
 }
@@ -25,6 +27,8 @@ pub struct StoreFailure {
     /// The copy's path; none where none was made.
     pub backup: Option<String>,
     pub reason: String,
+    /// With `Newer`, the version that opened it last, where one said.
+    pub version: Option<String>,
 }
 
 /// What a window shows of it: the copy where the person knows it, from ~.
@@ -33,6 +37,8 @@ pub struct ShownFailure {
     pub stopped: Stopped,
     pub backup: Option<String>,
     pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// The runtime's message as a failure; none for anything else, or a stop the app doesn't know.
@@ -42,19 +48,23 @@ pub fn store_failure_of(said: &FromRuntime) -> Option<StoreFailure> {
             stopped: Stopped::Held,
             backup: None,
             reason: reason.clone(),
+            version: None,
         }),
         FromRuntime::StoreFailed {
             stopped,
             backup,
             reason,
+            version,
         } => Some(StoreFailure {
             stopped: match stopped.as_str() {
                 "moving" => Stopped::Moving,
                 "copying" => Stopped::Copying,
+                "newer" => Stopped::Newer,
                 _ => return None,
             },
             backup: backup.clone(),
             reason: reason.clone(),
+            version: version.clone(),
         }),
         _ => None,
     }
@@ -76,13 +86,14 @@ pub fn failure_for_window(failure: &StoreFailure, home: &Path) -> ShownFailure {
     ShownFailure {
         stopped: failure.stopped,
         backup: match failure.stopped {
-            Stopped::Held => None,
+            Stopped::Held | Stopped::Newer => None,
             _ => failure
                 .backup
                 .as_deref()
                 .map(|backup| shown_at(backup, home)),
         },
         reason: failure.reason.clone(),
+        version: failure.version.clone(),
     }
 }
 
@@ -105,6 +116,7 @@ mod tests {
             stopped: "moving".into(),
             backup: Some(at("/home/ana/.local/share/althar/backup/store.db")),
             reason: "migration 18 failed".into(),
+            version: None,
         })
         .unwrap();
         let shown = failure_for_window(&moving, home);
@@ -120,10 +132,21 @@ mod tests {
             store_failure_of(&FromRuntime::StoreFailed {
                 stopped: "else".into(),
                 backup: None,
-                reason: "r".into()
+                reason: "r".into(),
+                version: None,
             })
             .is_none()
         );
         assert!(store_failure_of(&FromRuntime::RuntimeReady).is_none());
+        let newer = store_failure_of(&FromRuntime::StoreFailed {
+            stopped: "newer".into(),
+            backup: None,
+            reason: "at migration 131".into(),
+            version: Some("0.15.0".into()),
+        })
+        .unwrap();
+        let shown = failure_for_window(&newer, home);
+        assert_eq!(shown.stopped, Stopped::Newer);
+        assert_eq!(shown.version.as_deref(), Some("0.15.0"));
     }
 }

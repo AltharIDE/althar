@@ -108,6 +108,8 @@ pub struct ErrorsGeneralCodes {
     pub turn_in_progress: &'static str,
     pub(crate) coordinator_unavailable: fn(&str) -> String,
     pub database_in_use: &'static str,
+    /// The disk its record is on has no room left: nothing of what was asked is kept.
+    pub disk_full: &'static str,
     pub request_failed: &'static str,
     pub connection_closed: &'static str,
     pub(crate) open_elsewhere: fn(&str) -> String,
