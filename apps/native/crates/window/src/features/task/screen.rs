@@ -1294,6 +1294,43 @@ impl TaskScreen {
     }
 }
 
+impl TaskScreen {
+    /// What the task changed, over its window, while it is open.
+    fn changes_over(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<TaskScreen>,
+    ) -> Option<althar_kit_outputs::ChangeView> {
+        let head = self.model.head()?;
+        if !self.model.changes().is_open() {
+            return None;
+        }
+        let refused = self.model.turn_undo().review_files();
+        let (actions, open) = self.open_in_change(&head, cx);
+        let image = pictures(
+            "change-pictures",
+            self.model.workspace(),
+            self.model.scope(),
+            &head.thread_id,
+            window,
+            cx,
+        );
+        let opens_in = OpensIn {
+            actions,
+            open,
+            own_app: self.opened.own_app(),
+        };
+        changes(
+            &head,
+            &self.model,
+            &refused,
+            Timestamp::now(),
+            opens_in,
+            Some(image),
+        )
+    }
+}
+
 impl Render for TaskScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<TaskScreen>) -> impl IntoElement {
         if let Some(thread) = self.thread.clone() {
@@ -1399,31 +1436,15 @@ impl Render for TaskScreen {
             over.extend(every.map(IntoElement::into_any_element));
         }
         over.extend(self.models_browser(cx).map(IntoElement::into_any_element));
-        let refused = self.model.turn_undo().review_files();
-        let open = self.open_in_change(&head, cx);
-        let image = self.model.changes().is_open().then(|| {
-            let model = &self.model;
-            let at = &head.thread_id;
-            pictures(
-                "change-pictures",
-                model.workspace(),
-                model.scope(),
-                at,
-                window,
-                cx,
-            )
-        });
-        over.extend(
-            {
-                let opens_in = OpensIn {
-                    actions: open.0,
-                    open: open.1,
-                    own_app: self.opened.own_app(),
-                };
-                changes(&head, &self.model, &refused, now, opens_in, image)
-            }
-            .map(IntoElement::into_any_element),
-        );
+        // What it changed, in a part of its own: read through, it draws neither its task's window under it nor the bar.
+        self.model.changes().look(&head);
+        if self.model.changes().is_open() {
+            let changes = parts::part("changes", cx, |this, window, cx| {
+                this.changes_over(window, cx)
+                    .map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
+            });
+            over.push(changes.into_any_element());
+        }
         if let Some(asked) = self.model.turn_undo().asked()
             && !self.model.changes().is_open()
         {
