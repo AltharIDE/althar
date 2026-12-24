@@ -50,7 +50,7 @@ const quitUnanswered = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_QUIT_UNANSWER
 const quitWithoutAsking = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_QUIT_WITHOUT_ASKING === '1'
 
 export interface QuitOptions {
-  readonly runtime: Pick<RuntimeProcess, 'current' | 'ask'>
+  readonly runtime: Pick<RuntimeProcess, 'current' | 'ask' | 'unopened'>
   readonly windows: Pick<Windows, 'all' | 'count' | 'bringForward'>
   /** Where the edge shows, once it is drawn: working in the background keeps Althar in reach there. */
   readonly edge: () => Promise<EdgeState> | undefined
@@ -78,7 +78,7 @@ export const askingToQuit = ({ runtime, windows, edge, update, preferences, prof
       const left = Math.max(0, until - Date.now())
       const said = await Promise.race([runtime.ask('work', null), new Promise<null>((resolve) => setTimeout(() => resolve(null), left))])
       const work = workIn(said)
-      if (work !== null || runtime.current() === undefined || Date.now() >= until) return work
+      if (work !== null || runtime.current() === undefined || runtime.unopened() || Date.now() >= until) return work
       await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN))
     }
   }
@@ -171,8 +171,9 @@ export const askingToQuit = ({ runtime, windows, edge, update, preferences, prof
     quitAsking = { settle }
     try {
       const work = await workNow()
-      // A runtime that is gone has nothing at work; one that doesn't answer may have, so the question is asked without counts.
-      const unknown = work === null && runtime.current() !== undefined
+      // A runtime that is gone, or couldn't open the store, has nothing at work, and the page that says so has no place for a
+      // question; one that doesn't answer may have, so the question is asked without counts.
+      const unknown = work === null && runtime.current() !== undefined && !runtime.unopened()
       let answer: QuitAnswer
       // Whether the edge keeps Althar in reach with its windows closed: round the notch, where there is one, or in a tray.
       let background = false

@@ -27,6 +27,7 @@ pub mod connected;
 pub mod dictation;
 pub mod elsewhere;
 pub mod errors;
+pub mod kept;
 pub mod limits;
 pub mod live;
 pub mod press;

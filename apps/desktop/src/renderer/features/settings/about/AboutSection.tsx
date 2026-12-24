@@ -42,6 +42,7 @@ export function AboutSection({
   const own = useAppVersion()
   const version = client.connection === undefined ? (own ?? appVersion) : own
   const report = host.reportProblem
+  const licences = host.licences
   return (
     <>
       <AboutHeader
@@ -53,6 +54,7 @@ export function AboutSection({
         notes={CHANGELOG}
         {...(onWhatsNew === undefined ? {} : { onNotes: onWhatsNew })}
         community={COMMUNITY}
+        {...(licences === undefined ? {} : { onLicences: () => void licences() })}
         {...(report === undefined ? {} : { onReport: () => report({ kind: 'asked', from: 'settings' }) })}
       />
       {/* This computer's storage, measured by its own runtime: in its own window, where freeing space goes to its task folders. */}

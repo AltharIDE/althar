@@ -169,6 +169,14 @@ impl Default for TreeId {
 }
 
 impl Tree {
+    /// Which of its list's items `node` is, counted from the list's `start` (`<ol start>`), or from 1.
+    pub fn ordinal(&self, node: u32) -> usize {
+        let start = (self.node(node).parent).and_then(|list| self.node(list).attr("start"));
+        let first = start.and_then(|start| start.parse().ok()).unwrap_or(1);
+        let before = std::iter::successors(self.node(node).prev, |at| self.node(*at).prev);
+        first + before.filter(|at| &*self.node(*at).tag == "li").count()
+    }
+
     /// Whether `node`, or an element above it, is settled.
     pub fn settled(&self, node: u32) -> bool {
         std::iter::successors(Some(node), |at| self.node(*at).parent)
@@ -469,6 +477,19 @@ impl<'a> Element<'a> for At<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A list that goes on from another is numbered from where it says it starts, as a markdown list from `3.` is.
+    #[test]
+    fn a_list_counts_from_its_start() {
+        let mut tree = Tree::default();
+        let mut later = Node::new("ol");
+        later.attrs.push(("start".into(), "3".into()));
+        for (list, first) in [(Node::new("ol"), 1), (later, 3)] {
+            let list = tree.add(None, list);
+            let items = [0, 1].map(|_| tree.add(Some(list), Node::new("li")));
+            assert_eq!(items.map(|item| tree.ordinal(item)), [first, first + 1]);
+        }
+    }
 
     /// What a component drew in its place is read by what comes after it: a conversation's parts are spaced by the
     /// `data-rhythm` of the one before, each a component's own.
