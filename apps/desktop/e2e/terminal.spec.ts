@@ -8,7 +8,7 @@ import { test } from '@playwright/test'
 import { budget } from '@althar/testing/budget'
 
 import { repository } from '../tests/repository'
-import { expect, launch, type Win } from './driver/driver'
+import { appKind, expect, launch, type Win } from './driver/driver'
 import { openFirstProject } from './driver/flows'
 import { terminalKeys } from './driver/edges'
 
@@ -164,6 +164,34 @@ test('a terminal opens in the project’s repository, says what runs in it, and 
     await expect(run).toHaveCount(0)
     await page.still()
     await page.screenshot({ path: 'test-results/terminal-line-at-rest.png' })
+  } finally {
+    await app.close()
+  }
+})
+
+test('a terminal closed as the runtime crashes says why it couldn’t be, along the foot, until that is put away', async () => {
+  test.skip(appKind() === 'electron', 'its window is made anew on the runtime after it: foot.test.tsx holds what its foot says')
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home)
+  const page = app.window
+  try {
+    await page.setSize(1280, 820)
+    await openFirstProject(app, repository(home))
+    await openTerminal(page)
+    const item = line(page).getByRole('listitem').filter({ hasText: 'kestrel' })
+    // Gone at once; the runtime never answers for it.
+    const release = await page.holdRuntime('CloseTerminal')
+    await item.hover()
+    await item.getByRole('button', { name: 'Close kestrel' }).click()
+    await expect(item).toHaveCount(0)
+    await app.crashRuntime()
+    await release()
+    const why = page.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Dismiss', exact: true }) })
+    await expect(why).toBeVisible()
+    await page.still()
+    await page.screenshot({ path: 'test-results/terminal-not-closed.png' })
+    await why.getByRole('button', { name: 'Dismiss', exact: true }).click()
+    await expect(why).toHaveCount(0)
   } finally {
     await app.close()
   }

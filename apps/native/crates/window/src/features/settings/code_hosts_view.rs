@@ -22,11 +22,11 @@ use crate::features::connections::model::ConnectionsModel;
 use crate::features::connections::view::Connecting;
 use crate::features::connections::walk::Connect;
 use crate::features::connections::ways::{
-    ConnectionShown, ServiceKind, ServiceShown, connections_of, host_of, service_brand, service_id,
-    service_name, services_of,
+    ConnectionShown, ServiceKind, ServiceShown, connections_of, host_of, services_of,
 };
 use crate::shared::window::pending_view::part_pending;
 use crate::shared::window::read_failed::read_failed;
+use crate::shared::words::{service_brand, service_id, service_name};
 use crate::views::brands::service_mark;
 
 static HOSTS: Module = Module::new("renderer/features/connections/Connections.module.css");

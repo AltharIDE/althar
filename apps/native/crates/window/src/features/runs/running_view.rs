@@ -1,7 +1,5 @@
 //! The Run button and, on the project, where it runs beside it (`Runs.tsx`), over [`Running`], with the dialogs they
 //! open. A project's header and a task's bar draw the same.
-//!
-//! Not ported: a terminal from the list, until the window has its foot.
 
 use std::rc::Rc;
 

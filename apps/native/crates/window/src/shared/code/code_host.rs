@@ -19,7 +19,7 @@ use althar_contract::{
 use futures_lite::future::{BoxedLocal, FutureExt};
 use jiff::Timestamp;
 
-use super::finds::{ChangedFile, CodeAsks, change_read, code_keys, place_read, text_read};
+use super::finds::{ChangedFile, CodeAsks, change_read, place_read, text_read};
 use super::open_in::{EditorChoice, EditorList, WorkspaceEditors, open_on_workspace};
 use crate::model::{Scope, State};
 use crate::shared::files::address::FileAsked;
@@ -29,7 +29,6 @@ use crate::shared::words::ago;
 
 /// How a file is shown: as it is, as it was when the message was said, or what its task changed in it. A markdown file is
 /// also a page (`rendered`), `change` is that page with what changed marked, and `source` its source.
-// kit: thread/CodeMode once ported
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CodeMode {
     Rendered,
@@ -41,7 +40,6 @@ pub enum CodeMode {
 
 /// What a name names, as one reference: its name and what it was found to be. The same name in two messages may name two
 /// files, by the folders each names, or the same lines at two times; each is a reference of its own.
-// kit: thread/codeKey once ported
 pub fn code_key(found: &CodeFound) -> String {
     let parts: Vec<String> = match found {
         CodeFound::CodeFile(file) => vec![
@@ -62,14 +60,11 @@ pub fn code_key(found: &CodeFound) -> String {
             .into_iter()
             .chain(several.paths.iter().cloned())
             .collect(),
-        #[allow(unreachable_patterns)]
-        _ => Vec::new(),
     };
     parts.join("\n")
 }
 
 /// How it opens first: as it was when said, where the lines it named were rewritten since; else as it is.
-// kit: thread/firstMode once ported
 pub fn first_mode(found: &CodeFound) -> CodeMode {
     match found {
         CodeFound::CodeFile(file) if rewritten(file) => CodeMode::Then,
@@ -94,14 +89,12 @@ fn extension_of(path: &str) -> String {
 }
 
 /// A markdown file the panel can show as a page.
-// kit: thread/isMarkdown once ported
 pub fn is_markdown(found: &CodeFound) -> bool {
     matches!(found, CodeFound::CodeFile(file) if file.content == althar_contract::CodeFileContent::Text
         && matches!(extension_of(&file.path).as_str(), "md" | "markdown"))
 }
 
 /// A file that is text and shows as something else first, where the host shows it: a drawing, a table, a notebook.
-// kit: thread/isWritten once ported
 pub fn is_written(found: &CodeFound) -> bool {
     matches!(found, CodeFound::CodeFile(file) if file.content == althar_contract::CodeFileContent::Text
         && matches!(extension_of(&file.path).as_str(), "svg" | "csv" | "tsv" | "ipynb"))
@@ -109,7 +102,6 @@ pub fn is_written(found: &CodeFound) -> bool {
 
 /// How the panel first shows a file: a markdown file as a page, with what the task changed in it marked where it changed
 /// it, unless the lines named in it are what was asked for; a drawing, a table or a notebook as what it is.
-// kit: thread/panelMode once ported
 pub fn panel_mode(found: &CodeFound) -> CodeMode {
     match found {
         CodeFound::CodeFile(file) if file.line.is_none() => {
@@ -131,7 +123,6 @@ pub fn panel_mode(found: &CodeFound) -> CodeMode {
 
 /// The lines to mark in what is shown: those named, followed to where they are now; none past the file's end, nor
 /// rewritten.
-// kit: thread/markOf once ported
 pub fn mark_of(file: &CodeFile, mode: CodeMode) -> Option<(i64, i64)> {
     let line = file.line?;
     if file.since.is_none() && line as f64 > file.lines.get() {
@@ -148,7 +139,6 @@ pub fn mark_of(file: &CodeFile, mode: CodeMode) -> Option<(i64, i64)> {
 }
 
 /// The line to open the file at in an editor: where the lines named are now.
-// kit: thread/lineToOpen once ported
 pub fn line_to_open(file: &CodeFile) -> Option<i64> {
     if let Some(now) = moved_to(file) {
         return Some(now.line);
@@ -158,7 +148,6 @@ pub fn line_to_open(file: &CodeFile) -> Option<i64> {
 
 /// Where it was read from: the task's folder on its branch, or the default branch; and when the message was said, in
 /// words.
-// kit: thread/CodeWhere once ported
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodeWhere {
     pub kind: althar_contract::CodePlaceKind,
@@ -181,8 +170,6 @@ pub fn where_of(place: Option<&CodePlace>, found: &CodeFound, now: Timestamp) ->
         CodeFound::Several(_) => "",
         CodeFound::CodeFile(file) => &file.path,
         CodeFound::Missing(missing) => &missing.path,
-        #[allow(unreachable_patterns)]
-        _ => "",
     };
     let repository = if place.repositories.len() > 1 {
         place
@@ -727,14 +714,4 @@ impl CodePanel {
     pub fn editors(&self) -> &CodeEditors {
         &self.editors
     }
-}
-
-/// The keys the panel reads by, for a test to say them.
-pub fn text_key(
-    thread_id: &str,
-    path: &str,
-    commit: Option<&str>,
-    line: Option<i64>,
-) -> althar_client::ReadKey {
-    code_keys::text(thread_id, path, commit, line)
 }

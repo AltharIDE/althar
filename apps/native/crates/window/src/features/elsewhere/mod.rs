@@ -6,8 +6,7 @@
 //! One module for each of the renderer's files: `tiles` (`tiles.tsx`), `model` (`useElsewhere.ts`), `unsent`
 //! (`unsent.ts`), `not_brought_in` (`NotBroughtInOf.tsx`) and `unsent_bring_in` (`UnsentBringIn.tsx`).
 //!
-//! What draws them: `tiles_view` makes the kit's tiles, which the welcome's step shows (`features::start`). Not ported:
-//! the kit's `NotBroughtIn` in a project's conversation.
+//! What draws them: `tiles_view` makes the kit's tiles, which the welcome's step shows (`features::start`).
 
 pub mod model;
 pub mod not_brought_in;

@@ -6,7 +6,7 @@
 //! `inspect` and `connect` calls, the name `vps`, and the dialog closing); `Cancel` calling the setup off and closing the
 //! dialog (`starts over on another host…`'s `setupAct`/`close` calls); that the Connect button and Name field are gone for
 //! a stranger; the Flathub form's link to the docs (`sends a server set up by hand…`'s two form links); and the chip's
-//! click opening the dialog (`workspacesUi`). Their model halves are ported below.
+//! click opening the dialog (`workspacesUi`). Their model halves are below.
 
 use althar_client::elsewhere::model::{
     CheckedWorkspace, Progress, SetupFacts, SetupIdentity, SetupPhase, SetupTarget, WorkspaceSetup,

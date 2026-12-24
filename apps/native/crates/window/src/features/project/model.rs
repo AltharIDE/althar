@@ -1,7 +1,7 @@
 //! A project's Talk room (`useProject`): the project as it is listed, and the coordinator's conversation, as every
 //! thread with a composer has it (`shared::conversation`: its thread's head, what the person says to the coordinator,
 //! and the agent it runs on). What is the room's own beyond that (changing, holding or starting a plan before it starts
-//! on its own, clearing the thread's view, the project's runs) is made of the conversation's presses as it is ported.
+//! on its own, clearing the thread's view, the project's runs) is made of the conversation's presses.
 
 use std::rc::Rc;
 

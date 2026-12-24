@@ -1,5 +1,5 @@
 //! What a task used of each account (`shared/models/usage.ts`, tests/renderer/shared/models/usage.test.tsx): the logic of
-//! its cases. What Outputs' Usage card draws (rows, tooltips, the context ring) is the views', not ported here.
+//! its cases. What Outputs' Usage card draws is the views'.
 
 mod models_fixtures;
 

@@ -1,4 +1,4 @@
-//! `tests/renderer/shared/items/handed.test.ts`, ported.
+//! `tests/renderer/shared/items/handed.test.ts`.
 
 mod thread_fixtures;
 
@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use althar_contract::{FileMention, Picture, ThreadItem};
 use althar_window::shared::items::handed::{
-    LINES_SHOWN, OutputSoFar, PartHanded, Ran, ShotStatus, VersionPart, bytes_text,
+    Handed, LINES_SHOWN, OutputSoFar, PartHanded, Ran, ShotStatus, VersionPart, bytes_text,
     document_versions, editor_path, handed_by, is_table, kind_of, lines_of, outputs_caught_up,
     ran_of, shown_path, whole_path, with_output,
 };
@@ -28,7 +28,7 @@ fn files_of(value: &Value) -> Vec<FileMention> {
 }
 
 /// What each part of a turn hands back, as the thread makes its blocks of them (`partHanded` in `thread.ts`).
-fn handed_of(thread: &[ThreadItem]) -> althar_window::shared::items::handed::Handed {
+fn handed_of(thread: &[ThreadItem]) -> Handed {
     let parts: Vec<PartHanded> = thread
         .iter()
         .filter_map(|item| match item {
@@ -182,13 +182,16 @@ fn what_a_turn_hands_back_ignores_an_agents_own_markdown_outside_the_task_keeps_
         files: files_of(&json!([mention(memory, "wrote", None)])),
         ..Default::default()
     };
-    assert!(handed_by(&[part], Some(WORKTREE)).is_nothing());
+    assert_eq!(handed_by(&[part], Some(WORKTREE)), Handed::default());
 }
 
 #[test]
 fn what_a_turn_hands_back_hands_back_nothing_for_a_turn_that_only_worked() {
-    assert!(handed_of(&[tool(json!({})), says("Done.")]).is_nothing());
-    assert!(handed_by(&[], None).is_nothing());
+    assert_eq!(
+        handed_of(&[tool(json!({})), says("Done.")]),
+        Handed::default()
+    );
+    assert_eq!(handed_by(&[], None), Handed::default());
     // A part's own pictures read as the wire says them.
     assert_eq!(pictures_of(&json!([picture(json!({}))])).len(), 1);
 }

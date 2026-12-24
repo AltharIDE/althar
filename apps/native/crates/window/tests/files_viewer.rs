@@ -1,7 +1,7 @@
 //! A file opened in the window's viewer, wherever the thread has one: handed back by a turn, sent with a message, changed
 //! by the task, or named in what its lead says (`shared/files/viewer.test.tsx`). The logic of it is here: which files
 //! the window shows, where its viewer reads one from, and the app each kind has. What the thread's cards, the diff and
-//! the panel draw of them is their views' to show once those are ported.
+//! the panel draw of them is their views'.
 
 mod support;
 
@@ -12,7 +12,7 @@ use althar_contract::{CanvasKind, ErrorCode, ErrorCodeNotFound, FileSide};
 use althar_window::shared::files::address::{FileAsked, file_url};
 use althar_window::shared::files::own_app::{OwnApp, viewed_in};
 use althar_window::shared::files::shown::{
-    ArtifactKind, artifact_kind, has_own_app, shows_file, shows_file_on, viewed_canvas, viewed_file,
+    ArtifactKind, artifact_kind, has_own_app, shows_file, shows_file_on, viewed_file,
 };
 use althar_window::shared::words::Platform;
 use serde_json::json;
@@ -61,11 +61,6 @@ fn tells_an_artifact_that_is_a_file_from_one_that_is_a_picture() {
     assert_eq!(
         artifact_kind(CanvasKind::Markdown, Some("plan.md")),
         ArtifactKind::Canvas(CanvasKind::Markdown)
-    );
-    assert_eq!(viewed_canvas("cnv_1", 2, "q3/plan.pdf").name, "plan.pdf");
-    assert_eq!(
-        viewed_canvas("cnv_1", 2, "q3/plan.heic").url,
-        "althar-file://canvas/cnv_1/2/q3%2Fplan.heic?as=jpeg"
     );
 }
 
