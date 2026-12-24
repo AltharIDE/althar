@@ -17,10 +17,11 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::control::{Ask, FromRuntime, Said, ToRuntime};
+use super::fetching::Fetching;
 use super::frames::{
     decode, encode, kind_in, read_channel, read_frame, write_channel, write_frame,
 };
-use super::launch::{self, Pipe, Process, find_bundle, find_node, keep_to_itself, launching};
+use super::launch::{self, Pipe, Process, find_bundle, find_node, launching, leaves_no_core};
 use super::log::RuntimeLog;
 use super::proxy;
 use super::restarts::{AfterExit, Exited, Restarts};
@@ -93,6 +94,8 @@ struct Launch {
     /// Frames on their way to the pipe: whose, and the body.
     tell: Sender<(u32, Vec<u8>)>,
     open: Mutex<Open>,
+    /// What it asks of code hosts and trackers, which the app's client does for it.
+    fetching: Fetching,
 }
 
 /// What a launch has open, under one lock, so a window or an ask is either taken before the launch ends, and ended with
@@ -159,7 +162,7 @@ impl Runtime {
             }),
             changed: Condvar::new(),
         });
-        keep_to_itself();
+        leaves_no_core();
         let (commands, heard) = mpsc::channel();
         let supervisor = {
             let shared = shared.clone();
@@ -347,7 +350,11 @@ impl Shared {
 
 impl Launch {
     fn new(number: u32, pid: u32, tell: Sender<(u32, Vec<u8>)>) -> Launch {
+        let says = tell.clone();
         Launch {
+            fetching: Fetching::new(move |said| {
+                encode(said).is_ok_and(|body| says.send((CONTROL, body)).is_ok())
+            }),
             number,
             pid,
             tell,
@@ -510,6 +517,7 @@ impl Launch {
                 std::mem::take(&mut open.asks),
             )
         };
+        self.fetching.end();
         for window in windows.into_values() {
             let _ = stream::end(&window.end);
         }
@@ -739,6 +747,15 @@ fn watch(
 /// What the runtime said on the control channel: kept where the app's own state hangs on it, and handed to the app.
 /// What the shell doesn't know goes in the log by its type alone, never its contents, which may hold a secret.
 fn hear(shared: &Shared, launch: &Launch, message: Value) {
+    let kind = message.get("type").and_then(Value::as_str);
+    if let Some(kind) = kind.filter(|kind| Fetching::is_of(kind)).map(str::to_owned) {
+        return match serde_json::from_value(message) {
+            Ok(asks) => launch.fetching.hear(asks),
+            Err(_) => shared.say(&format!(
+                "The runtime said something the app doesn't know: type={kind}"
+            )),
+        };
+    }
     let message = match FromRuntime::read(message) {
         Ok(message) => message,
         Err(kind) => {

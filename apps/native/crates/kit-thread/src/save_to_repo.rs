@@ -30,7 +30,7 @@ use althar_kit::{
     foundations::{Icon, IconName},
     observe::Observe as _,
     primitives::{
-        Button, ButtonSize, ButtonVariant, ClickHandler, LinkButton, Pressable, Select,
+        Button, ButtonSize, ButtonVariant, ClickHandler, LineInput, LinkButton, Pressable, Select,
         SelectOption, Switch,
     },
     theme::colour,
@@ -40,7 +40,7 @@ use gpui_kit::{
     App, ClickEvent, ElementId, Entity, Focusable as _, Hsla, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Subscription, Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
     rgb,
@@ -614,7 +614,7 @@ fn name_field(
                     .observe()
                     .into_any_element()
                 })
-                .element(Input::new(field)),
+                .element(LineInput::new(field)),
         )
         .child(slash())
         .child(
@@ -815,7 +815,7 @@ impl RenderOnce for SaveToRepo {
                                         .into_any_element()
                                 }
                             })
-                            .element(Input::new(&find)),
+                            .element(LineInput::new(&find)),
                     ),
             );
 

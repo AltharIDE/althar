@@ -55,12 +55,18 @@ if (mac && ci && !unsigned && identity === '-')
 if (mac && ci && !unsigned && auth === null) throw new Error(NOT_NOTARIZING)
 
 // Before the hour a release takes: a person must be able to go back to the Electron app.
-if (ci && !unsigned) assertStoreKnown()
+const lastElectron = ci && !unsigned ? assertStoreKnown() : undefined
 
 const RUST: Readonly<Record<string, string>> = { arm64: 'aarch64-apple-darwin', x64: 'x86_64-apple-darwin' }
 const target = process.env.CARGO_TARGET_DIR ?? join(native, 'target')
 
-const env = { ...process.env, ...SYMBOLS_ENV, ALTHAR_APP_VERSION: version }
+const env = {
+  ...process.env,
+  ...SYMBOLS_ENV,
+  ALTHAR_APP_VERSION: version,
+  // Where the app sends whoever it can't open a window for (crates/app/src/unopened.rs).
+  ...(lastElectron === undefined ? {} : { ALTHAR_LAST_ELECTRON: lastElectron }),
+}
 
 /** Builds the app and its web helper for a processor; the folder they are in. Windows' helper is put together after (windowsHelper.ts). */
 const buildPrograms = (arch: string) => {
@@ -174,7 +180,7 @@ const installers = async (prepackaged: string, arch: string) => {
                 createStartMenuShortcut: true,
                 shortcutName: productName,
                 artifactName: '${productName}-${version}-x64-setup.${ext}',
-                include: join(resources, 'installer.nsh'),
+                include: join(import.meta.dirname, 'installer.nsh'),
               },
             }
           : {

@@ -10,13 +10,15 @@
 //! A canvas's reference ([`CanvasRef`]) is `thread/Canvas/canvas.ts`' on the web; it is here, beside the host that
 //! opens one, as the thread's canvas line is in `althar-kit-thread`, above this crate.
 
-use std::{collections::HashMap, fmt, rc::Rc};
+use std::{cell::Cell, collections::HashMap, fmt, rc::Rc};
 
 use althar_kit::{
     foundations::vocabulary::StepState,
     primitives::{ModelInfo, Provide, provided},
 };
-use gpui_kit::{AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, Task, Window};
+use gpui_kit::{
+    AnyElement, App, Bounds, ElementId, IntoElement, Pixels, RenderOnce, SharedString, Task, Window,
+};
 use serde::Deserialize;
 
 use crate::code::FoundCode;
@@ -224,8 +226,21 @@ pub struct CodeShell {
     /// The reference open beside the thread, as its [`code_key`](crate::code::code_key): its chips show it open, and
     /// pressing one again closes it.
     pub opened: Option<SharedString>,
+    /// The name to say where it is as it is drawn, for the thread to bring it into view: its key, and the item it is in.
+    pub sought: Option<Sought>,
     pub close: Option<Close>,
 }
+
+/// A name of a thread's looked for: where it is, once it is drawn.
+#[derive(Clone)]
+pub struct Sought {
+    pub said_in: SharedString,
+    pub key: SharedString,
+    pub at: NameAt,
+}
+
+/// Where a name is in the window, once it is drawn.
+pub type NameAt = Rc<Cell<Option<Bounds<Pixels>>>>;
 
 impl fmt::Debug for CodeShell {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

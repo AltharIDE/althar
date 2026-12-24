@@ -96,6 +96,8 @@ pub struct StartScreen {
     door: Option<Rc<CloudSignIn>>,
     /// Its last step opened the project, or it was left: the window shows its own screens again.
     ended: bool,
+    /// It ended by its last step's Open.
+    opened: bool,
     preferences: PreferencesModel,
     find: Rc<Cell<bool>>,
     _telling: Task<()>,
@@ -213,6 +215,7 @@ impl StartScreen {
             putting,
             door,
             ended: false,
+            opened: false,
             find: Rc::new(Cell::new(false)),
             _telling,
         }
@@ -221,6 +224,11 @@ impl StartScreen {
     /// The project was opened, by its last step or by going elsewhere once it was made: the window's own screens show.
     pub fn ended(&self) -> bool {
         self.ended
+    }
+
+    /// Its last step's Open was pressed, which goes with it: Tab goes on into the project.
+    pub fn opened(&self) -> bool {
+        self.opened
     }
 
     /// The person went elsewhere: once the project is made, the welcome is over.
@@ -381,6 +389,7 @@ impl StartScreen {
         let Some(made) = &self.made else { return };
         let place = Place::project(made.id.clone()).in_workspace(HERE);
         self.ended = true;
+        self.opened = true;
         self.goes.go(place, cx);
         self.host.welcome_usage(WelcomeMilestone::Completed);
         cx.notify();

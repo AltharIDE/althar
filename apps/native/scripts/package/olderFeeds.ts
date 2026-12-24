@@ -6,7 +6,7 @@ import { FEEDS } from '../../../desktop/scripts/feeds.ts'
 import { assetOf, lastElectronOut } from './storeKnown.ts'
 
 /*
- * What a native release says to an Althar older than 0.13: that the last Electron version is the newest. Those read `latest*.yml`
+ * What a native release says to an Althar that reads no feed of ours: that the last Electron version is the newest. Those read `latest*.yml`
  * on the latest release and nothing else (apps/desktop/src/main/updates/channel.ts), can't tell that a Linux is too old for the
  * native app, and couldn't open its store again. So a native release carries the last Electron release's own feeds under those
  * names, each file named where it is, in that release. They update to that version, which reads `althar*.yml` and goes on from there.
@@ -33,5 +33,5 @@ if (import.meta.main) {
   // Every one is read before any is written.
   const said = FEEDS.map((name) => [name, from(tag, assetOf(last, name))] as const)
   for (const [name, feed] of said) writeFileSync(join(folder, name), feed)
-  process.stdout.write(`An Althar older than 0.13 is told of ${tag}, the last Electron release.\n`)
+  process.stdout.write(`An Althar older than ${tag}, the last Electron release, is told of that one.\n`)
 }
