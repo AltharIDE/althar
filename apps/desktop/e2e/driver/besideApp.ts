@@ -34,6 +34,8 @@ def press(x, y):
 PARTS = '''
   on run {wanted}
     set saying to {}
+    -- It is started by the first it shows.
+    tell application "System Events" to if not (exists process "NotificationCenter") then return ""
     tell application "System Events" to tell process "NotificationCenter"
       repeat with aWindow in windows
         repeat with part in (entire contents of aWindow)
@@ -77,7 +79,8 @@ if ask['does'] == 'notice':
         time.sleep(0.3)
     else:
         subprocess.run(['screencapture', '-x', ask['picture']], check=True)
-        raise SystemExit('No notification said it. The last the centre showed: ' + seen)
+        running = script('AppleScript', 'tell application "System Events" to return name of every process')
+        raise SystemExit(f'No notification said it. The last the centre showed: {seen}. Running: {running}')
 elif ask['does'] == 'mark':
     # Its own item's window, on the menu bar's layer, once it has gone back there: it steps aside while Althar is in front.
     for _ in range(30):
@@ -112,6 +115,7 @@ $user = Add-Type -PassThru -Name Beside -Namespace Althar -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr more);
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint how, UIntPtr more);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 '@
@@ -137,54 +141,67 @@ function Picture($to) {
 function Tops { @($element::RootElement.FindAll($scope::Children, [System.Windows.Automation.Condition]::TrueCondition)) }
 switch ($ask.does) {
   'notice' {
+    $asks = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
     $until = (Get-Date).AddSeconds($ask.seconds)
     $found = $null
+    $taken = $null
     while (-not $found -and (Get-Date) -lt $until) {
       foreach ($top in Tops) {
-        if ($top.Current.ClassName -ne 'Windows.UI.Core.CoreWindow') { continue }
+        if ($top.Current.ClassName -notin 'Windows.UI.Core.CoreWindow', 'XamlExplorerHostIslandWindow') { continue }
         $found = $top.FindFirst($scope::Descendants, (Is $element::NameProperty $ask.title))
         if ($found) { break }
+      }
+      # Taken with no banner over the screen, as one is not disturbed: it waits in the notification centre, which a person opens.
+      if (-not $taken -and @($asks::History.GetHistory($ask.app)).Count) {
+        $taken = Get-Date
+        Picture $ask.picture
+        [Console]::Error.WriteLine('Windows took it, with these on the screen: ' + ((Tops | ForEach-Object { $_.Current.ClassName + ' ' + $_.Current.Name }) -join '; '))
+      }
+      if ($taken -and -not $found -and ((Get-Date) - $taken).TotalSeconds -gt 8) {
+        [Console]::Error.WriteLine('No banner of it: the notification centre is opened')
+        foreach ($key in 0x5B, 0x4E) { $user::keybd_event($key, 0, 0, [UIntPtr]::Zero) }
+        foreach ($key in 0x4E, 0x5B) { $user::keybd_event($key, 0, 2, [UIntPtr]::Zero) }
+        $taken = (Get-Date).AddSeconds(20)
+        Start-Sleep -Milliseconds 1500
       }
       Start-Sleep -Milliseconds 100
     }
     if (-not $found) {
       Picture $ask.picture
-      # What Windows itself says of the app's: whether it may show any, and those it took.
-      $asks = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
-      $setting = try { "$($asks::CreateToastNotifier($ask.app).Setting)" } catch { "$_" }
-      $kept = try { @($asks::History.GetHistory($ask.app) | ForEach-Object { $_.Content.GetXml() }) -join ' ' } catch { "$_" }
-      $quiet = Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications, HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings, HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer -ErrorAction SilentlyContinue | Out-String
-      throw ("No notification said it. May show: $setting. Kept: $kept. Settings: $quiet On the screen: " + ((Tops | ForEach-Object { $_.Current.ClassName + ' ' + $_.Current.Name }) -join '; '))
+      # What Windows itself says of the app's: whether it may show any, and how many it took.
+      $setting = $asks::CreateToastNotifier($ask.app).Setting
+      $kept = @($asks::History.GetHistory($ask.app)).Count
+      throw ("No notification said it. May show: $setting. Kept: $kept. On the screen: " + ((Tops | ForEach-Object { $_.Current.ClassName + ' ' + $_.Current.Name }) -join '; '))
     }
     # Its banner slides in, and is pressed where it comes to rest.
     Start-Sleep -Milliseconds 1000
-    Picture $ask.picture
+    Picture $ask.picture.Replace('.png', '-pressed.png')
     Press-Part $found
     'null'
   }
   'mark' {
-    # On the taskbar, or among those it hides behind its arrow. The window's own button there is no mark.
-    $find = {
-      foreach ($top in Tops) {
-        if ($top.Current.ClassName -notin 'Shell_TrayWnd', 'TopLevelWindowForOverflowXamlIsland') { continue }
-        foreach ($one in $top.FindAll($scope::Descendants, (Is $element::AutomationIdProperty 'NotifyItemIcon'))) {
-          if ($one.Current.Name -like 'Althar*') { return $one }
-        }
-      }
-    }
-    $mark = & $find
-    if (-not $mark) {
+    # Windows puts a new one behind its arrow, whose own press would put the sheet away: shown on the taskbar, as a person keeps
+    # one there. The window's own button there is no mark.
+    $program = (Get-Process -Id $ask.pid).Path
+    $until = (Get-Date).AddSeconds(30)
+    $mark = $null
+    while (-not $mark -and (Get-Date) -lt $until) {
+      Get-ChildItem 'HKCU:\\Control Panel\\NotifyIconSettings' -ErrorAction SilentlyContinue |
+        Where-Object { $_.GetValue('ExecutablePath') -like ('*' + (Split-Path $program -Leaf)) -and $_.GetValue('IsPromoted') -ne 1 } |
+        ForEach-Object { Set-ItemProperty $_.PSPath IsPromoted 1 -Type DWord }
       $bar = $element::RootElement.FindFirst($scope::Children, (Is $element::ClassNameProperty 'Shell_TrayWnd'))
-      $said = @($bar.FindAll($scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
-        ForEach-Object { $_.Current.AutomationId + ' ' + $_.Current.Name })
-      $arrow = $bar.FindFirst($scope::Descendants, (Is $element::NameProperty 'Show Hidden Icons'))
-      if (-not $arrow) { throw ('No arrow on the taskbar: ' + ($said -join '; ')) }
-      Press-Part $arrow
-      Start-Sleep -Milliseconds 1500
-      $mark = & $find
-      if (-not $mark) { Picture $ask.picture; throw ('No mark in the tray: ' + ($said -join '; ')) }
+      foreach ($one in $bar.FindAll($scope::Descendants, (Is $element::AutomationIdProperty 'NotifyItemIcon'))) {
+        if ($one.Current.Name -like 'Althar*') { $mark = $one }
+      }
+      Start-Sleep -Milliseconds 300
     }
     Picture $ask.picture
+    if (-not $mark) {
+      $said = @($bar.FindAll($scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+        ForEach-Object { $_.Current.AutomationId + ' ' + $_.Current.Name })
+      $kept = @(Get-ChildItem 'HKCU:\\Control Panel\\NotifyIconSettings' | ForEach-Object { "$($_.GetValue('ExecutablePath')) $($_.GetValue('IsPromoted'))" })
+      throw ('No mark on the taskbar: ' + ($said -join '; ') + '. Kept: ' + ($kept -join '; '))
+    }
     Press-Part $mark
     'null'
   }
