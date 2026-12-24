@@ -160,7 +160,19 @@ function Send-Keys($keys) {
 }
 switch ($ask.does) {
   'window' {
-    $window = (Get-Process -Id $ask.pid).MainWindowHandle
+    # The largest of the app's own: the one Windows calls its main is whichever came forward last, a drag's picture too.
+    $window = [IntPtr]::Zero
+    $largest = 0
+    $one = [IntPtr]::Zero
+    while (($one = $user::FindWindowEx([IntPtr]::Zero, $one, $null, $null)) -ne [IntPtr]::Zero) {
+      $process = [uint32]0
+      [void]$user::GetWindowThreadProcessId($one, [ref]$process)
+      if ($process -ne $ask.pid -or -not $user::IsWindowVisible($one)) { continue }
+      $size = New-Object Althar.Screen+Rect
+      [void]$user::GetClientRect($one, [ref]$size)
+      if ($size.Right * $size.Bottom -gt $largest) { $largest = $size.Right * $size.Bottom; $window = $one }
+    }
+    if ($window -eq [IntPtr]::Zero) { throw 'The app shows no window' }
     $at = New-Object Althar.Screen+Point
     $size = New-Object Althar.Screen+Rect
     [void]$user::ClientToScreen($window, [ref]$at)
