@@ -109,7 +109,7 @@ test('works Local: asks before it takes the checkout, waits for it, and gives it
     const startIn = page.getByRole('main').getByRole('radiogroup', { name: 'New tasks start in' })
     await startIn.getByRole('radio', { name: 'Local' }).click()
     await expect(startIn.getByRole('radio', { name: 'Local' })).toHaveAttribute('aria-checked', 'true')
-    await shoot(page, blockWith(page, startIn, page.getByText(/^Local works in your own checkout/)), 'settings')
+    await shoot(page, blockWith(page, startIn, page.getByText('Your checkout, one task at a time', { exact: true })), 'settings')
     await backToWork(page)
 
     // Planned, it works Local, as the project starts tasks; the person's own edit to a file git tracks isn't committed there

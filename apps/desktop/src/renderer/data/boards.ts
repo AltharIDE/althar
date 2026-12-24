@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 
-import { type BoardSnapshot, type CardObject, codedError, type HomeCall, type HomeTask } from '@althar/contracts'
+import { type BoardSnapshot, type BoardTask, type CardObject, codedError, type HomeCall, type HomeTask } from '@althar/contracts'
 import type { Board, HeldPart, HomeScreen } from '@althar/client-store'
 
 import { messageOf } from './client'
@@ -30,13 +30,36 @@ export const heldError = (held: HeldPart, what: 'project' | 'task', why: unknown
   return why === undefined ? UNREADABLE : messageOf(why)
 }
 
+/**
+ * Its tasks with the other tasks each names filled in from those tasks' own cards: a card names another it waits behind, for
+ * a place among the agents or for a checkout, by id alone (`cardObject`, in the runtime's `read/queries/objects.ts`), and
+ * keeps its own title and its own holder's line whole. One whose card isn't held stays as it came.
+ */
+export const namedIn = <T extends BoardTask>(tasks: ReadonlyArray<T>): ReadonlyArray<T> => {
+  const byId = new Map(tasks.map((task) => [task.taskId, task]))
+  const holderOf = (taskId: string) => byId.get(taskId)?.queued?.holders?.find((holder) => holder.taskId === taskId)
+  return tasks.map((task) => {
+    const wait = task.waitsForCheckout
+    const by = wait?.why === 'taken' && wait.by.title === '' ? byId.get(wait.by.taskId) : undefined
+    const holders = task.queued?.holders
+    const named = holders?.map((holder) => (holder.taskId === task.taskId ? holder : (holderOf(holder.taskId) ?? holder)))
+    const renamed = named !== undefined && named.some((holder, index) => holder !== holders?.[index])
+    if (by === undefined && !renamed) return task
+    return {
+      ...task,
+      ...(by === undefined || wait?.why !== 'taken' ? {} : { waitsForCheckout: { ...wait, by: { ...wait.by, title: by.title } } }),
+      ...(!renamed || task.queued == null ? {} : { queued: { ...task.queued, holders: named } }),
+    }
+  })
+}
+
 /** A board's cards as its screens draw them: the open first, oldest first, then the settled, newest first; null before the open are read. */
 export const boardSnapshotOf = (board: Board): BoardSnapshot | null => {
   if (!board.openHeld.read) return null
   const cards = [...board.open, ...board.settled]
   return {
     cursor: 0,
-    tasks: cards.flatMap((card) => (card.task === null ? [] : [card.task])),
+    tasks: namedIn(cards.flatMap((card) => (card.task === null ? [] : [card.task]))),
     // The project's own calls, its coordinator's questions, first; then each card's, in its order.
     calls: [...(board.own?.calls ?? []), ...cards.flatMap((card) => card.calls)],
     // Before the projects are read, as many as it holds.
@@ -74,6 +97,6 @@ export const homeOf = (home: HomeScreen): { readonly tasks: ReadonlyArray<HomeTa
   !home.held.read
     ? null
     : {
-        tasks: home.cards.flatMap(homeTaskOf),
+        tasks: namedIn(home.cards.flatMap(homeTaskOf)),
         calls: home.calls.map(({ card, call }): HomeCall => ({ ...call, projectId: card.projectId })).toSorted(byCreated),
       }

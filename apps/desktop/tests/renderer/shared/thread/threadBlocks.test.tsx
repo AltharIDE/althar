@@ -52,6 +52,19 @@ describe('Althar setting up a worktree', () => {
     expect(screen.getByText('Installed dependencies in kestrel')).toBeTruthy()
   })
 
+  it('says what it cloned and copied from the person’s checkout first, as it runs and once it went through', () => {
+    show([
+      items.setup({ cloned: ['node_modules', '.env'] }),
+      items.setup({ kept: true, copied: ['.env'], ended: ended(0) }),
+      items.setup({ cloned: ['node_modules'], copied: ['.env', 'config'], ended: ended(0) }),
+    ])
+    expect(screen.getByText('Installing dependencies in kestrel… · cloned node_modules and .env from your checkout')).toBeTruthy()
+    expect(screen.getByText('Set up kestrel · copied .env from your checkout')).toBeTruthy()
+    expect(
+      screen.getByText('Installed dependencies in kestrel · cloned node_modules and copied .env, config from your checkout'),
+    ).toBeTruthy()
+  })
+
   it('shows a setup that failed with nothing printed as its command alone', () => {
     show([items.setup({ kept: true, ended: ended(1) })])
     expect(screen.getByText('Couldn’t set up kestrel.')).toBeTruthy()

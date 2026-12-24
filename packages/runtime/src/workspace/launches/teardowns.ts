@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
+import type { WorkerTorn } from '@althar/worker-protocol/agent-runs'
 import { Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -10,6 +11,7 @@ import { RuntimeConfig } from '../../store/instance/config'
 import { Instance } from '../../store/instance/instance'
 import { taskWorker } from '../../store/plans/workerExecution'
 import { addItem } from '../../store/threads/threads'
+import { workerCalled } from '../workers/workerRun'
 import { recordedOf } from './recordedSetup'
 import { lineOf, runLine } from './setups'
 
@@ -34,9 +36,12 @@ import { lineOf, runLine } from './setups'
  * still work beside is left to the last of them to go: joining one change
  * to another, dropping one or moving one to Local undoes nothing they use.
  * Never where nothing set the folder up (an aside's), in
- * another tool's folder, nor in the person's own checkout, Local; nor yet on
- * a worker, which keeps one with its setup (`worker_setup`) but whose
- * folders, a run's own there, close without one.
+ * another tool's folder, nor in the person's own checkout, Local; nor here
+ * for a task on a worker, whose setup ran there. A worker that keeps each
+ * task's folder keeps its teardown too (`worker_setup`'s, else the
+ * repository's), as each start there sends it (workerOpening.ts), and runs
+ * it as it lets the folder go; `workerTornDown` says one that didn't go
+ * through. An older worker's folders, a run's own there, close without one.
  *
  * A teardown never holds the folder up: it has two minutes, and one that
  * fails, runs out of time or can't start is logged and said in the task's
@@ -46,9 +51,13 @@ import { lineOf, runLine } from './setups'
 /** How long a teardown may run before it is stopped, unless a test says otherwise. */
 const WITHIN = Duration.minutes(2)
 
-/** What the thread says of a teardown that didn't go through: the folder goes all the same. */
-export const tornWords = (name: string, ran: { readonly code: number | null; readonly timedOut: boolean; readonly started: boolean }) =>
-  `${name}’s teardown ${ran.timedOut ? 'ran out of time and was stopped' : !ran.started ? 'couldn’t start' : ran.code === null ? 'didn’t finish' : `failed with exit code ${ran.code}`}, so what its setup started may still be running.`
+/** What the thread says of a teardown that didn't go through, here or on the worker named (`on`): the folder goes all the same. */
+export const tornWords = (
+  name: string,
+  ran: { readonly code: number | null; readonly timedOut: boolean; readonly started: boolean },
+  on?: string,
+) =>
+  `${name}’s teardown${on === undefined ? '' : ` on ${on}`} ${ran.timedOut ? 'ran out of time and was stopped' : !ran.started ? 'couldn’t start' : ran.code === null ? 'didn’t finish' : `failed with exit code ${ran.code}`}, so what its setup started${on === undefined ? '' : ' there'} may still be running.`
 
 /**
  * Runs the teardown recorded for a worktree's repository in it, before it goes; nothing where there is none, or it
@@ -110,3 +119,45 @@ export const tearDown = (folderId: string) =>
         details: ran.printed === '' ? shown : `${shown}\n\n${ran.printed}`,
       })
   }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tear down a task’s folder before it went', cause)))
+
+/**
+ * Says in each task's thread a teardown its worker ran as it let the task's folder go (ADR-103) that didn't go through, as one
+ * here is said: each repository's, with the teardown recorded now and the end of what it printed there. The folder went all
+ * the same, and one that went through says nothing. Never fails.
+ */
+export const workerTornDown = (workerId: string, torn: ReadonlyArray<WorkerTorn>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const platform = (yield* RuntimeConfig).workers
+    for (const ran of torn.flatMap((one) => one.repositories)) {
+      if (ran.code === 0 && !ran.timedOut) continue
+      const [one] = yield* sql<{
+        projectId: ProjectId
+        name: string
+        recorded: string | null
+        worker: string | null
+        threadId: string | null
+      }>`
+        SELECT w.project_id, b.display_name AS name, b.recorded_setup AS recorded, b.worker_setup AS worker,
+          (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task' ORDER BY t.created_at, t.rowid LIMIT 1) AS thread_id
+        FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
+        WHERE w.id = ${ran.folderId}`
+      if (one === undefined) continue
+      // What a worker runs: what a lead recorded on one, where one did; else the repository's own.
+      const shown = (recordedOf(one.worker)?.teardown ?? recordedOf(one.recorded)?.teardown ?? []).join('\n')
+      const words = tornWords(
+        one.name,
+        { code: ran.code, timedOut: ran.timedOut, started: true },
+        workerCalled(platform, one.projectId, workerId),
+      )
+      yield* Effect.logWarning(words, { folderId: ran.folderId, workerId, code: ran.code, timedOut: ran.timedOut })
+      if (one.threadId !== null)
+        yield* addItem({ projectId: one.projectId, threadId: one.threadId }, 'notice', {
+          source: 'runtime',
+          severity: 'warning',
+          title: words,
+          description: null,
+          details: ran.printed === '' ? shown : shown === '' ? ran.printed : `${shown}\n\n${ran.printed}`,
+        })
+    }
+  }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not say how a worker’s teardown went', cause)))

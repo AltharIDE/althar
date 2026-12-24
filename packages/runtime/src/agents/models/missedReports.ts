@@ -29,9 +29,10 @@ export interface MissedReports {
 export const missedReports = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const since = new Date((yield* Clock.currentTimeMillis) - MISSED_SPAN_DAYS * 24 * 60 * 60_000).toISOString()
+  // The type as it is written, not given, so SQLite finds the facts by the index of them alone (0127), not every fact.
   const rows = yield* sql<{ agentId: string | null; model: string | null; count: number }>`
     SELECT json_extract(payload, '$.agentId') AS agent_id, json_extract(payload, '$.model') AS model, count(*) AS count
-    FROM record_events WHERE type = ${NO_REPORT} AND occurred_at >= ${since}
+    FROM record_events WHERE type = 'node_attempt.no_report' AND occurred_at >= ${since}
     GROUP BY 1, 2 ORDER BY 3 DESC`
   return rows.flatMap((row): ReadonlyArray<MissedReports> =>
     row.agentId === null ? [] : [{ agentId: row.agentId, model: row.model, count: row.count }],

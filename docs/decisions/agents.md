@@ -15,6 +15,18 @@ Althar connects to every agent through the Agent Client Protocol (ACP), behind i
 
 How sessions, processes and sign-in work is in [architecture 03](../architecture/03-agent-runtime-and-auth.md).
 
+## Steering a turn
+
+What the person sends now while an agent works (Send now, or Enter where Settings › Tasks says to steer the agent) is said in the turn it is at, where its agent can take it: the turn goes on, and reads the words at its next step. Everywhere else the turn is stopped and the words go first in the next, as before. It is the same press and the same setting either way, so there is no new control: only how the words reach the agent differs.
+
+- **Which agents:** Claude Code. Its adapter, claude-agent-acp, takes words into the turn running over `_session/steering` and holds the turn open until it has answered them. Asked never to start a turn of its own with them, it says so where no turn could take them.
+- **Not Codex,** though its adapter advertises steering too. Over ACP v1, codex-acp's answer says only that Codex took the request: nothing says when the words reach the turn, and its own code says Codex can drop words a turn that is finishing never took. It stays on stop-and-resend until that changes. The other agents don't advertise steering.
+- **Each agent's entry says it** (`strategy.steers`), and the connection must say so too. The runtime never asks by an agent's name.
+- **Althar's queue still decides** ([01](../architecture/01-concepts-and-project-model.md)). The words go into the running turn's delivery, recorded as given before they are said, as a turn's prompt is, so a restart never says them twice. All that waits goes, in its order, as the next turn would take it.
+- **Falling back:** where the agent says no turn could take the words, fails, or doesn't answer within ten seconds, they go back to wait in their place, and the turn is stopped and told them in the next. An answer that came too late may leave the agent reading them twice, never not at all.
+- **Only what no turn was given before** is steered, with nothing held for the person, no goal round running, and no image or file the agent can't have. Otherwise the turn is stopped and the next turn says them, with its notes.
+- **The thread shows the message where the agent read it,** and what the agent says next after it.
+
 ## Which agents join
 
 An agent joins where Althar sees every command before it runs and can stop it. That is what keeps the irreversible list asking and the person's Never rules holding ([what-agents-may-do.md](what-agents-may-do.md)). In practice that means:
@@ -203,3 +215,4 @@ People asked what a task cost. What they want to know is how much of each subscr
 
 - 13 Nov 2026: account selection is a choice of strategies in Settings and project rules. Model pickers show models and effort; account quota stays in Plan usage. Keep model records its next-turn choice immediately; a work headline excludes queue and startup time and never joins separate model turns across an idle gap.
 - 2 Dec 2026: an agent can be turned off as a whole, its work going to the next fallback and never to a sign-in; any account can be removed, the usual folder's too, with Undo.
+- 19 Dec 2026: what is sent now is said in the turn running where its agent can take it (Claude Code), rather than the turn being stopped ([Steering a turn](#steering-a-turn), DEV-244).

@@ -7,7 +7,10 @@ import type {
   WorkerLocalMcpCommand,
   WorkerManagedCommand,
   WorkerManagedProcess,
+  WorkerServerProgram,
   WorkerSetup,
+  WorkerTeardown,
+  WorkerTorn,
   WorkerSkillFile,
   WorkerTerminalProcess,
 } from '@althar/worker-protocol/agent-runs'
@@ -123,9 +126,15 @@ export interface WorkerOpening {
   readonly providerId: string
   readonly toolPort: number
   readonly setup?: WorkerSetup
+  /** What undoes its setup, kept by a worker that keeps the task's folder, run just before it lets it go. */
+  readonly teardown?: WorkerTeardown
   readonly repositories?: ReadonlyArray<AssignedRepository>
+  /** Said as its folder opens there with its setup, not where it is joined open: its thread shows the setup under way. */
+  readonly begins?: Effect.Effect<void>
   /** Keeps what opening it found, as a lead's start keeps it: its setup's outcome. */
   readonly record?: (opened: Pick<WorkerExecution, 'setup' | 'repositorySetup' | 'sent'>) => Effect.Effect<void>
+  /** It didn't open after all, its setup begun: what `begins` said under way says it stopped. */
+  readonly unfinished?: Effect.Effect<void>
 }
 
 /**
@@ -283,8 +292,21 @@ export interface WorkerAdmin {
 }
 
 export interface WorkerExecutionPlatform {
+  /** A returning task can join or reopen its folder, or is waiting for its kept run to reconnect. */
+  readonly resumeOf?: (workerId: string, folderId: string) => 'ready' | 'away' | undefined
   /** Agent programs installed on the workspace, for the workers it manages. */
   readonly wantAgents?: (ids: ReadonlyArray<string>) => void
+  /**
+   * The programs the person's MCP servers start, by name or absolute path, for the workers that run those servers to find,
+   * or install where a package runner is missing: added to those asked for before, as sessions read the servers.
+   */
+  readonly wantServerPrograms?: (programs: ReadonlyArray<string>) => void
+  /**
+   * Where a connected worker has each program asked for, as its check last said (a path, or none where it isn't there); null
+   * for one whose release doesn't run the person's servers; undefined for one that doesn't look for their programs, set up
+   * by hand, and where it isn't connected.
+   */
+  readonly serverPrograms?: (workerId: string) => ReadonlyArray<WorkerServerProgram> | null | undefined
   /**
    * The workspace's names at Althar's relay (`h-…`), in order, none without one, given as they change: its workers hear its
    * names for them there (`w-…`), to reach it through the relay where its own addresses don't answer (apps/relay/PROTOCOL.md,
@@ -342,6 +364,11 @@ export interface WorkerExecutionPlatform {
    * the runtime, which says so in the task's thread. `came` where it came back too, under the same ref; else why not.
    */
   readonly setAsideOn?: (tell: (kept: WorkerSetAside) => Promise<void>) => void
+  /**
+   * Who hears how the teardowns a worker ran went, as it let task folders go: given once by the runtime, which says one that
+   * didn't go through in its task's thread. The folders went all the same.
+   */
+  readonly tornOn?: (tell: (workerId: string, torn: ReadonlyArray<WorkerTorn>) => Promise<void>) => void
   /**
    * Pushes a commit of a task's repository to its code host as its branch, from the task's folder on the worker that owns
    * it (ADR-103), with the sign-in the workspace lends: its folder there opened for it where nothing of the task has it open, and
@@ -483,7 +510,13 @@ export interface WorkerExecutionPlatform {
     readonly worktree: string
     readonly toolPort: number
     readonly setup?: WorkerSetup
+    readonly teardown?: WorkerTeardown
     readonly repositories?: ReadonlyArray<AssignedRepository>
     readonly skills?: ReadonlyArray<WorkerSkillFile>
+    /**
+     * Said as the folder opens there with its setup, before it is sent and set up, which can take minutes: not where the
+     * start joins it open already, when no setup runs.
+     */
+    readonly setupBegins?: Effect.Effect<void>
   }) => Effect.Effect<WorkerExecution, AgentStartFailed | WorkerTaken, Scope.Scope>
 }

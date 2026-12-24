@@ -56,8 +56,9 @@ export interface EdgeHost {
   /** The end-to-end tests' quiet run (main/main.ts): the island is drawn clear and never takes the pointer. */
   readonly quiet?: boolean
   /**
-   * Chromium draws on no display (`--ozone-platform=headless`, the end-to-end tests' run on Linux without Xvfb): the sheet
-   * is made, but no mark goes in a tray, which there would fall back to GTK's, and GTK aborts the app without a display.
+   * Chromium draws on no display (`--ozone-platform=headless`, the end-to-end tests' run on Linux without Xvfb): no mark
+   * goes in a tray, which there would fall back to GTK's, and GTK aborts the app without a display; the tests' own click
+   * makes the sheet (`altharClickMark`).
    */
   readonly headless?: boolean
 }
@@ -73,6 +74,11 @@ const fakeTray = trayHook === '1' ? true : trayHook === '0' ? false : undefined
 const ISLAND = { width: 600, height: 640 }
 /** The menu bar's sheet, as wide as the page draws it; as tall as what it holds, up to the screen. */
 const SHEET = { width: 360, height: 420, gap: 6 }
+/**
+ * How long the menu bar's sheet is kept, hidden, after it was last shown or made: opened again within it, it opens at
+ * once, as read; past it, it goes, and with it its page's process (some 65 MB on Linux) and its watch on the runtime.
+ */
+const SHEET_KEPT = 3 * 60_000
 /** How long the screens settle after a change before the notch is looked for again. */
 const SETTLE = 400
 /** How often the pointer is looked at, while there is an island: often enough to feel at once, rarely enough to cost nothing. */
@@ -143,6 +149,10 @@ export const startEdge = (host: EdgeHost): Edge => {
   let inFront = false
   /** The system said it has no tray to put the mark in, the last time it was asked for one. */
   let trayless = false
+  /** Puts the menu bar's sheet away for good once it has stayed hidden for `SHEET_KEPT`. */
+  let sheetGoing: ReturnType<typeof setTimeout> | undefined
+  /** Sheets drawn once: one made as the pointer came may be, and still loading, when the click comes. */
+  const drawnSheets = new WeakSet<BrowserWindow>()
   /** The mark leaves the menu bar while Althar is in front only on a Mac: elsewhere a tray's icon stays, as the system's own do. */
   const markSteps = process.platform === 'darwin'
 
@@ -277,6 +287,17 @@ export const startEdge = (host: EdgeHost): Edge => {
     if (sheet !== undefined && !sheet.isDestroyed()) sheet.setBackgroundColor(sheetPaper())
   })
 
+  /** Keeps the sheet, hidden, for `SHEET_KEPT`, then lets it go: shown again before then, it stays. */
+  const keepSheetAWhile = (kept: BrowserWindow) => {
+    clearTimeout(sheetGoing)
+    sheetGoing = setTimeout(() => {
+      if (kept.isDestroyed() || kept.isVisible()) return
+      kept.destroy()
+      if (sheet === kept) sheet = undefined
+    }, SHEET_KEPT)
+    sheetGoing.unref?.()
+  }
+
   const makeSheet = (): BrowserWindow => {
     const made = new BrowserWindow({
       ...shared(host.preload),
@@ -288,12 +309,26 @@ export const startEdge = (host: EdgeHost): Edge => {
     })
     // Clicking anywhere else puts it away, as a menu goes.
     made.on('blur', () => made.hide())
+    made.once('ready-to-show', () => drawnSheets.add(made))
+    made.on('show', () => clearTimeout(sheetGoing))
+    made.on('hide', () => keepSheetAWhile(made))
     made.on('closed', () => {
       if (sheet === made) sheet = undefined
     })
     load(made, { place: 'menu' })
     sheet = made
+    // Made but not yet shown, it goes too if no click comes.
+    keepSheetAWhile(made)
     return made
+  }
+
+  /**
+   * Made as the pointer comes onto the mark, where the system says so (a Mac's menu bar, a Windows taskbar), so the click
+   * after finds it read, and kept a while longer if it is made already; elsewhere the click makes it.
+   */
+  const readySheet = () => {
+    if (sheet === undefined || sheet.isDestroyed()) makeSheet()
+    else if (!sheet.isVisible()) keepSheetAWhile(sheet)
   }
 
   const toggleSheet = () => {
@@ -305,8 +340,8 @@ export const startEdge = (host: EdgeHost): Edge => {
       made.show()
       made.focus()
     }
-    if (made.webContents.isLoading()) made.once('ready-to-show', open)
-    else open()
+    if (drawnSheets.has(made)) open()
+    else made.once('ready-to-show', open)
   }
 
   const showTray = () => {
@@ -315,14 +350,15 @@ export const startEdge = (host: EdgeHost): Edge => {
       tray = new Tray(picture(waiting > 0))
       tray.setToolTip('Althar')
       tray.on('click', toggleSheet)
+      if (process.platform === 'darwin') tray.on('mouse-enter', readySheet)
+      if (process.platform === 'win32') tray.on('mouse-move', readySheet)
       // Off a Mac the sheet's click may never come (AppIndicator), so the menu carries what it would.
       if (process.platform !== 'darwin') tray.setContextMenu(trayMenu())
     }
-    // Made now and kept hidden, so the first click opens it at once, already read.
-    if (sheet === undefined || sheet.isDestroyed()) makeSheet()
+    // The sheet isn't made until it is wanted: a page kept hidden all day holds a process of its own and a watch on the runtime.
   }
 
-  /** Takes the mark out of the menu bar; its sheet is kept, hidden, for when it comes back. */
+  /** Takes the mark out of the menu bar; its sheet is kept, hidden, a while (`SHEET_KEPT`), for when it comes back. */
   const hideMark = () => {
     tray?.destroy()
     tray = undefined
@@ -331,9 +367,14 @@ export const startEdge = (host: EdgeHost): Edge => {
 
   const dropTray = () => {
     hideMark()
+    clearTimeout(sheetGoing)
     sheet?.destroy()
     sheet = undefined
   }
+
+  // The end-to-end tests' click on the mark, which no spec can press in a desktop's tray (e2e/inTray.spec.ts). Packaged
+  // builds leave this out.
+  if (__ALTHAR_TEST_HOOKS__) (globalThis as { altharClickMark?: () => void }).altharClickMark = toggleSheet
 
   /* ---- which, and where ---- */
 

@@ -674,6 +674,8 @@ export const lineWords = (line: PageLine | null): string | null => {
       return `The page tried to download ${line.name === '' ? 'a file' : line.name}. Downloads are refused here${line.offered ? ', and offered to the person’s browser instead' : ''}.`
     case 'failed':
       return `${line.host === '' ? 'The page' : line.host} didn’t answer.`
+    case 'preview':
+      return 'A worker preview file failed to load. Check page_logs and reload the page.'
     case 'gone':
       return 'The page’s process stopped. page_move with reload starts it again.'
   }

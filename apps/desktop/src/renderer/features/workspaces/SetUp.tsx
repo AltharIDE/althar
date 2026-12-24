@@ -8,17 +8,28 @@ import { SetupFailed, SetupHostKey, type SetupStepState, SetupSteps } from '@alt
 import { Snippet } from '@althar/ui/thread'
 import { words } from '@althar/words'
 
-import { SETUP_STEPS, type WorkspaceSetup, type WorkspacesHost, type SetupAction } from '../../../workspaces/workspaces'
+import {
+  SETUP_STEPS,
+  isWslTarget,
+  targetName,
+  type SetupAction,
+  type SetupTarget,
+  type WorkspaceSetup,
+  type WorkspacesHost,
+  type WslWorkspaceTarget,
+} from '../../../workspaces/workspaces'
 import { optionsOf, targetOf } from './ConnectWorkspace'
 import type { Flow } from './useFlow'
 import { workspaceProblem, hostOf, useWorkspaceSetup } from './useWorkspaces'
+import { wslText } from './useWsl'
 import workspaces from './Workspaces.module.css'
 import s from './SetUp.module.css'
 
 /*
- * Setting a workspace up over SSH, as main runs it (main/workspaces/setup.ts): a run of steps on the server, each said as it goes,
- * with what it ran kept to show. It goes on with the dialog closed, on the window's workspaces chip, and picks up again after
- * Althar quits. Here: what each step did, where it stopped and what to do, and the buttons for where it stands.
+ * Setting a workspace up, as main runs it (main/workspaces/setup.ts): a run of steps on a server over SSH, or in a distro in
+ * WSL on this PC, each said as it goes, with what it ran kept to show. It goes on with the dialog closed, on the window's
+ * workspaces chip, and picks up again after Althar quits. Here: what each step did, where it stopped and what to do, and
+ * the buttons for where it stands.
  */
 
 /** Setting a workspace up on a server by hand, in the workspaces docs. */
@@ -33,8 +44,11 @@ export interface Trouble {
   readonly command?: string
   /** Try again can help; where it can't (a server that can't run a workspace), there's none. */
   readonly retry: boolean
-  /** A way round it, beside Try again. */
-  readonly other?: 'upload'
+  /**
+   * A way round it, beside Try again: send althar-host from here; turn systemd on in a distro and restart it (or only
+   * restart it, where it's on already); or choose another distro.
+   */
+  readonly other?: 'upload' | 'systemd' | 'restart' | 'pick'
 }
 
 const text = words.app.connections.setUp
@@ -44,6 +58,7 @@ const PRINT_HOST_KEY = 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub'
 
 /** What stopped a setup, in words: what happened, what to do, and the command that does it. */
 export const troubleOf = (code: string, setup: WorkspaceSetup): Trouble => {
+  if (isWslTarget(setup.target)) return wslTroubleOf(code, setup.target, setup.at)
   const target = setup.target.target
   const host = hostOf(target)
   const port = setup.target.port === undefined ? '' : ` -p ${setup.target.port}`
@@ -144,6 +159,8 @@ export const troubleOf = (code: string, setup: WorkspaceSetup): Trouble => {
         body: troubles.badRelease.body,
         retry: true,
       }
+    case 'NeedsNewerApp':
+      return { title: troubles.needsNewerApp.title, body: troubles.needsNewerApp.body, retry: false }
     case 'KnownHostsUnwritable':
       return {
         title: troubles.knownHosts.title(host),
@@ -191,6 +208,103 @@ export const troubleOf = (code: string, setup: WorkspaceSetup): Trouble => {
   }
 }
 
+/** A command run in the distro from a Windows terminal, as the user the workspace runs as there. */
+const inDistro = (target: WslWorkspaceTarget, command: string) =>
+  `wsl --distribution ${target.distro}${target.user === undefined ? '' : ` --user ${target.user}`} -- ${command}`
+const SHUTDOWN = 'wsl --shutdown'
+
+/** What stopped a setup in a distro, in words: WSL's own troubles, and a server's said of the distro, each command for a Windows terminal. */
+export const wslTroubleOf = (code: string, target: WslWorkspaceTarget, at: number): Trouble => {
+  const distro = target.distro
+  const { troubles } = wslText.setUp
+  switch (code) {
+    case 'WslDistroMissing':
+      return { title: troubles.missing.title(distro), body: troubles.missing.body, retry: false, other: 'pick' }
+    case 'WslNotInstalled':
+      return {
+        title: troubles.notInstalled.title(device.this),
+        body: troubles.notInstalled.body(device.this),
+        command: 'wsl --install',
+        retry: true,
+      }
+    case 'WslWontStart':
+      return { title: troubles.wontStart.title(distro), body: troubles.wontStart.body, command: SHUTDOWN, retry: true }
+    case 'Unreachable':
+    case 'Dropped':
+      return { title: troubles.dropped.title(distro), body: troubles.dropped.body, command: inDistro(target, 'true'), retry: true }
+    case 'NoSystemd':
+      return { title: troubles.noSystemd.title(distro), body: troubles.noSystemd.body(distro), retry: false, other: 'systemd' }
+    case 'SystemdPending':
+      return {
+        title: troubles.systemdPending.title(distro),
+        body: troubles.systemdPending.body(distro),
+        command: `wsl --terminate ${distro}`,
+        retry: false,
+        other: 'restart',
+      }
+    case 'NoUserManager':
+      return {
+        title: troubles.noUserManager.title(distro),
+        body: troubles.noUserManager.body(distro),
+        command: `wsl --terminate ${distro}`,
+        retry: true,
+      }
+    case 'UnsupportedOS':
+    case 'UnsupportedArchitecture':
+      return { title: troubles.unsupported.title(distro), body: troubles.unsupported.body, retry: false, other: 'pick' }
+    case 'AccountConflict':
+      return { title: troubles.accountConflict.title(distro), body: troubles.accountConflict.body(distro), retry: false, other: 'pick' }
+    case 'DedicatedUserRequired':
+    case 'AccountCreationFailed':
+    case 'AccountLingerFailed':
+      return { title: troubles.account.title(distro), body: troubles.account.body(distro), retry: true }
+    case 'UploadFailed':
+    case 'CannotDownload':
+      return {
+        title: troubles.uploadFailed.title(device.this, distro),
+        body: troubles.uploadFailed.body,
+        command: SHUTDOWN,
+        retry: true,
+      }
+    case 'NotEnoughDisk':
+    case 'DiskUnavailable':
+      return { title: text.troubles.disk.title(distro), body: text.troubles.disk.body, command: inDistro(target, 'df -h ~'), retry: true }
+    case 'NoRelease':
+      return {
+        title: text.troubles.noRelease.title,
+        body: (
+          <>
+            {inOrder(
+              text.troubles.noRelease.body<ReactNode>(
+                <a key="byHand" className={s.link} href={BY_HAND} target="_blank" rel="noreferrer">
+                  {text.troubles.noRelease.byHand}
+                </a>,
+              ),
+            )}
+          </>
+        ),
+        retry: false,
+      }
+    case 'SignatureMismatch':
+    case 'ReleaseExtractionFailed':
+    case 'ReleaseRejected':
+      return { title: text.troubles.badRelease.title, body: text.troubles.badRelease.body, retry: true }
+    case 'NeedsNewerApp':
+      return { title: text.troubles.needsNewerApp.title, body: text.troubles.needsNewerApp.body, retry: false }
+    case 'IdentityMismatch':
+      return {
+        title: text.troubles.identity.title(distro),
+        body: text.troubles.identity.body,
+        command: inDistro(target, JOURNAL),
+        retry: true,
+      }
+    case 'LockHeld':
+      return { title: text.troubles.lockHeld.title(distro), body: text.troubles.lockHeld.body, retry: true }
+    default:
+      return { title: troubles.other.title(distro, at), body: troubles.other.body, command: inDistro(target, JOURNAL), retry: true }
+  }
+}
+
 type Phase = 'idle' | WorkspaceSetup['phase']
 type StepState = SetupStepState
 
@@ -209,6 +323,7 @@ export const useSetup = (host: WorkspacesHost, flow: Flow) => {
     latest.current = flow
   })
   // Main moves the target (to althar@host, as it makes that user), or the dialog opens on a setup under way: the form follows.
+  // In WSL, the distro being set up is the one picked.
   const synced = useRef('')
   useEffect(() => {
     if (told === null) {
@@ -218,16 +333,28 @@ export const useSetup = (host: WorkspacesHost, flow: Flow) => {
     const key = JSON.stringify(told.target)
     if (synced.current === key) return
     synced.current = key
+    const target = told.target
+    if (isWslTarget(target)) {
+      if (latest.current.method !== 'wsl') latest.current.setMethod('wsl')
+      if (latest.current.wsl.picked?.name !== target.distro) latest.current.wsl.pick(target.distro)
+      return
+    }
     if (JSON.stringify(targetOf(latest.current.ssh.target, latest.current.ssh.options)) !== key)
-      latest.current.ssh.reset(told.target.target, optionsOf(told.target))
+      latest.current.ssh.reset(target.target, optionsOf(target))
   }, [told])
-  // Set up: its identity is read as any host's is, by the form's own check.
+  // Set up: its identity is read as any host's is, by the form's own check; a distro's, as the user it runs as there.
   const phase: Phase = setup === null ? 'idle' : setup.phase
   useEffect(() => {
-    if (phase !== 'done' || latest.current.method !== 'ssh') return
-    const { ssh } = latest.current
-    if (ssh.phase === 'idle' && ssh.target.trim() === told?.target.target) ssh.check()
-  }, [phase, told, flow.ssh.target])
+    if (phase !== 'done' || told === null) return
+    const target = told.target
+    const now = latest.current
+    if (isWslTarget(target)) {
+      if (now.method === 'wsl' && now.wsl.phase === 'idle') now.wsl.check(target)
+      return
+    }
+    if (now.method !== 'ssh') return
+    if (now.ssh.phase === 'idle' && now.ssh.target.trim() === target.target) now.ssh.check()
+  }, [phase, told, flow.ssh.target, flow.method])
 
   const predict = (next: WorkspaceSetup | null) => setHeld({ setup: next, over: told })
   const act = (action: SetupAction, next: WorkspaceSetup | null) => {
@@ -235,17 +362,27 @@ export const useSetup = (host: WorkspacesHost, flow: Flow) => {
     void host.setupAct?.(action).catch(() => setHeld(null))
   }
   // Setup installs althar-host where it always goes, with its own profile: a launcher or profile of the form's isn't used.
-  const typed = () => {
+  // In WSL, the distro picked, as its default user: setup moves it to the user it makes, where that's root.
+  const typed = (): SetupTarget | null => {
+    if (flow.method === 'wsl') return flow.wsl.picked === null ? null : { distro: flow.wsl.picked.name }
     const { launcher: _launcher, profile: _profile, ...target } = targetOf(flow.ssh.target, flow.ssh.options)
-    return target
+    return target.target === '' ? null : target
   }
-  /** Another server typed since it stopped: what was done was done there, so it starts over, here. */
-  const movedOn = () => setup !== null && JSON.stringify(typed()) !== JSON.stringify(setup.target)
+  /** Another server typed, or another distro picked, since it stopped: what was done was done there, so it starts over, here. */
+  const movedOn = () => {
+    if (setup === null) return false
+    const now = typed()
+    if (now === null) return false
+    return isWslTarget(now)
+      ? !isWslTarget(setup.target) || setup.target.distro !== now.distro
+      : JSON.stringify(now) !== JSON.stringify(setup.target)
+  }
   const start = () => {
     const target = typed()
-    if (target.target === '' || host.setUp === undefined) return
+    if (target === null || host.setUp === undefined) return
     setRefused(null)
-    predict({ target, phase: 'running', at: 0, upload: false, madeUser: false, log: [`$ ssh ${target.target}`] })
+    const first = isWslTarget(target) ? `$ wsl --distribution ${target.distro}` : `$ ssh ${target.target}`
+    predict({ target, phase: 'running', at: 0, upload: false, madeUser: false, log: [first] })
     void host.setUp(target).catch((error: unknown) => {
       setHeld(null)
       setRefused(workspaceProblem(error))
@@ -263,7 +400,8 @@ export const useSetup = (host: WorkspacesHost, flow: Flow) => {
       found.workspaceId !== setup.identity.workspaceId ||
       found.hostDeviceId !== setup.identity.hostDeviceId)
   const problem = setup?.phase === 'failed' && setup.problem !== undefined ? troubleOf(setup.problem, setup) : null
-  const target = setup?.target.target ?? flow.ssh.target.trim()
+  const inWsl = setup === null ? flow.method === 'wsl' : isWslTarget(setup.target)
+  const target = setup !== null ? targetName(setup.target) : inWsl ? flow.wsl.name : flow.ssh.target.trim()
   const stepState = (step: number): StepState => {
     if (setup === null) return 'later'
     if (step === 5) {
@@ -290,8 +428,12 @@ export const useSetup = (host: WorkspacesHost, flow: Flow) => {
     warning: setup?.linger,
     upload: setup?.upload === true,
     log: setup?.log ?? [],
-    host: hostOf(target),
+    host: inWsl ? target : hostOf(target),
     target,
+    /** In a distro in WSL on this PC, not on a server. */
+    inWsl,
+    /** The user it runs as in the distro, where it's said: althar, where Althar made it. */
+    login: setup !== null && isWslTarget(setup.target) ? setup.target.user : undefined,
     own: setup?.madeUser === true,
     version: setup?.version,
     hostKey: setup?.hostKey,
@@ -304,11 +446,13 @@ export const useSetup = (host: WorkspacesHost, flow: Flow) => {
     retry: () => (movedOn() ? start() : act('resume', going({}))),
     resume: () => (movedOn() ? start() : act('resume', going({}))),
     send: () => (movedOn() ? start() : act('upload', going({ upload: true }))),
+    /** Turns systemd on in the distro and restarts it (or only restarts it), then goes on. */
+    systemd: () => act('systemd', going({ systemd: true })),
     trust: () => act('trust', going({ hostKey: undefined })),
     stop: () => act('stop', setup === null ? null : { ...setup, phase: 'stopped' }),
     dismiss: () => act('dismiss', null),
     /** Set up, but its identity couldn't be read: reads it again; the setup itself stands. */
-    reread: () => flow.ssh.check(),
+    reread: () => (setup !== null && isWslTarget(setup.target) ? flow.wsl.check(setup.target) : flow.ssh.check()),
   }
 }
 export type Install = ReturnType<typeof useSetup>
@@ -318,16 +462,19 @@ export function InstallSteps({ install }: { install: Install }) {
   const mb = install.megabytes
   const detail = (index: number, state: StepState) => {
     const facts = install.setup?.facts
-    if (index === 0 && state === 'done') return install.target
+    // A server by the target it was reached at; a distro, named in the step already, by the user it runs as there.
+    if (index === 0 && state === 'done')
+      return install.inWsl ? (install.login === undefined ? null : wslText.setUp.runsAs(install.login)) : install.target
     if (index === 1 && state === 'done' && facts !== undefined)
       return text.facts(facts.arch, Math.round(facts.freeKiB / 1_048_576), install.own)
     if (index === 2 && state === 'now' && install.phase === 'reconnecting') return text.dropped
+    if (index === 2 && state === 'now' && install.inWsl && install.upload && mb === 0) return wslText.setUp.copying(device.this)
     if (index === 2 && state === 'now' && mb > 0) {
       const done = Math.round(install.progress * mb)
       return install.upload ? text.sending(device.this, done, mb) : text.downloading(done, mb)
     }
     if (index === 2 && state === 'done' && install.version !== undefined) return text.checked(install.version, install.upload)
-    if (index === 4 && state === 'done') return text.starts
+    if (index === 4 && state === 'done') return install.inWsl ? wslText.setUp.starts(device.this) : text.starts
     return null
   }
   return (
@@ -343,7 +490,7 @@ export function InstallSteps({ install }: { install: Install }) {
         steps={SETUP_STEPS.map((_step, index) => {
           const state = install.stepState(index)
           return {
-            label: text.steps[index],
+            label: (install.inWsl ? wslText.setUp.steps(install.target) : text.steps)[index],
             state,
             asks: install.phase === 'trust',
             detail: detail(index, state),
@@ -364,7 +511,7 @@ export function InstallSteps({ install }: { install: Install }) {
                     problem={{
                       title: text.stranger.title(install.target),
                       body: text.stranger.body,
-                      command: `ssh -G ${install.target} | grep -E '^(user|hostname|port) '`,
+                      ...(install.inWsl ? {} : { command: `ssh -G ${install.target} | grep -E '^(user|hostname|port) '` }),
                       retry: true,
                     }}
                   />
@@ -421,7 +568,14 @@ export function installActions(install: Install) {
       return { primary: text.trust, secondary: 'cancel' as const }
     case 'failed':
       return {
-        primary: install.problem?.retry === true ? text.tryAgain : null,
+        primary:
+          install.problem?.other === 'systemd'
+            ? wslText.setUp.turnOnSystemd
+            : install.problem?.other === 'restart'
+              ? wslText.setUp.restart(install.host)
+              : install.problem?.retry === true
+                ? text.tryAgain
+                : null,
         other: install.problem?.other,
         secondary: 'cancel' as const,
       }
@@ -436,15 +590,19 @@ export function installActions(install: Install) {
 }
 
 /** Set up and found: what it is now, and anything still to do on the server, kept in view as it's named and connected. */
-export function InstallDone({ install }: { install: Install }) {
+export function InstallDone({ install, shortcut }: { install: Install; shortcut?: string }) {
   return (
     <div className={s.install}>
       <p className={s.doneNote}>
         <span className={s.doneTick}>
           <Icon name="check" size={10} />
         </span>
-        {text.running(install.version, install.host, install.own, install.warning === undefined)}
+        {install.inWsl
+          ? wslText.setUp.running(install.version, install.host, install.login)
+          : text.running(install.version, install.host, install.own, install.warning === undefined)}
       </p>
+      {/* A distro's window is a keystroke away from this PC's: the same one that goes between any workspaces. */}
+      {install.inWsl && shortcut !== undefined && <p className={s.note}>{wslText.form.opens(device.This, install.host, shortcut)}</p>}
       {install.warning !== undefined && <LeftToDo command={install.warning} />}
     </div>
   )
@@ -455,7 +613,9 @@ export function InstallDone({ install }: { install: Install }) {
  * back as it is. It's the person's to answer where it waits (its key), red where it stopped on a trouble.
  */
 export function SetupChip({ setup, onShow }: { setup: WorkspaceSetup; onShow: () => void }) {
-  const host = hostOf(setup.target.target)
+  // A distro by its name, whole (Ubuntu-24.04); a server by its host's first name.
+  const inWsl = isWslTarget(setup.target)
+  const host = inWsl ? targetName(setup.target) : hostOf(targetName(setup.target))
   const percent =
     setup.progress === undefined || setup.progress.total === 0 ? null : Math.round((100 * setup.progress.bytes) / setup.progress.total)
   const [icon, said, tone] =
@@ -471,19 +631,20 @@ export function SetupChip({ setup, onShow }: { setup: WorkspaceSetup; onShow: ()
               ? (['spin', text.chip.reconnecting, 'quiet'] as const)
               : setup.at === 2 && percent !== null
                 ? (['spin', text.chip.getting(percent), 'quiet'] as const)
-                : (['spin', text.chip.at(setup.at), 'quiet'] as const)
+                : (['spin', inWsl ? wslText.setUp.chipAt(host, setup.at) : text.chip.at(setup.at), 'quiet'] as const)
   return (
     <button
       type="button"
       className={workspaces.chip}
+      data-setup=""
       data-down={tone === 'down' || undefined}
       data-ask={tone === 'ask' || undefined}
-      title={setup.target.target}
+      title={targetName(setup.target)}
       aria-label={text.chip.label(host, said)}
       onClick={onShow}
     >
       {icon === 'spin' ? <Spinner size="small" /> : <Icon name={icon} size={13} className={tone === 'ask' ? s.askIcon : undefined} />}
-      <span className={workspaces.chipName}>{host.split('.')[0]}</span>
+      <span className={workspaces.chipName}>{inWsl ? host : host.split('.')[0]}</span>
       <span className={tone === 'down' ? workspaces.chipDown : tone === 'ask' ? s.chipAsk : workspaces.chipQuiet}>{said}</span>
     </button>
   )

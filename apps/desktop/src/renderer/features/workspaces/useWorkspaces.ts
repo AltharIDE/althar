@@ -15,6 +15,7 @@ import {
 } from '../../../workspaces/workspaces'
 
 import { useServices } from '../../data/Services'
+import { device } from '../../shared/words/device'
 import { useFollowed, useWorkspaceName, useWorkspaceState } from '../../shared/words/workspaceName'
 
 /*
@@ -42,8 +43,9 @@ const quoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
  * launcher and profile its connection runs, so it's the very installation
  * the window talks to: `known` where that's where Althar installs one,
  * `custom` where it's one saved for the workspace, which may be a source
- * checkout's. Paired, or before the window knows, the window can't see how
- * it was installed: `unknown`, by where Althar installs one.
+ * checkout's. In WSL, Althar installed it, where it always does: `known`.
+ * Paired, or before the window knows, the window can't see how it was
+ * installed: `unknown`, by where Althar installs one.
  */
 export interface WorkspaceUpdate {
   readonly command: string
@@ -56,9 +58,23 @@ export const updateOf = (current: WindowWorkspace | undefined): WorkspaceUpdate 
   const profile = ssh?.profile === undefined ? '' : ` --profile ${quoted(ssh.profile)}`
   return {
     command: `sh ${launcher} update --apply --wait${profile}`,
-    installed: ssh === undefined ? 'unknown' : ssh.launcher === undefined ? 'known' : 'custom',
+    installed:
+      current !== undefined && current.kind === 'wsl'
+        ? 'known'
+        : ssh === undefined
+          ? 'unknown'
+          : ssh.launcher === undefined
+            ? 'known'
+            : 'custom',
   }
 }
+
+/** Where a saved workspace is, under its name: its SSH target, its address, or WSL on this PC. */
+export const whereOf = (workspace: RemoteWorkspace) =>
+  workspace.wsl !== undefined ? words.app.connections.wsl.where(device.this) : (workspace.ssh?.target ?? workspace.https?.origin ?? '')
+
+/** A saved workspace's glyph: a terminal for a distro in WSL on this PC, a home for another computer's. */
+export const glyphOf = (workspace: RemoteWorkspace) => (workspace.wsl !== undefined ? ('terminal' as const) : ('home' as const))
 
 /** How the workspace the window is on updates, as its connection says. */
 export const useWorkspaceUpdate = (): WorkspaceUpdate => {
