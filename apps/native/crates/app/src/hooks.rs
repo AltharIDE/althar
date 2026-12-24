@@ -481,6 +481,8 @@ fn on_window(
     session: &mut Session,
     cx: &mut AsyncApp,
 ) -> String {
+    // What scrolled is drawn where it is, for what is read of where things are.
+    let _ = cx.update(|cx| window.update(cx, |_, window, cx| window.settle(cx)));
     if let Some(at) = hand::clicks_at(line) {
         return said(hand::click(at, window, cx));
     }
@@ -973,7 +975,7 @@ async fn run(
         ["conversation", at] => match at.parse::<f32>() {
             Ok(at) => cx.update(|cx| match view.read(cx).shown_list(cx) {
                 Some(list) => {
-                    list.scroll_by(px(at) + list.scroll_px_offset_for_scrollbar().y);
+                    scroll_to(&list, px(at));
                     view.update(cx, |_, cx| cx.notify());
                     cx.refresh_windows();
                     Ok(json!({}))
@@ -2192,6 +2194,13 @@ fn end(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
     Ok(cx.update(|cx| state(view, cx)))
 }
 
+/// Scrolls `list` to `at` px down it. From its start, and not by how far that is from where it is: while a row above isn't
+/// measured, where it is counts nothing for it, and scrolling by a distance counts what it is guessed at.
+fn scroll_to(list: &gpui_kit::ListState, at: gpui_kit::Pixels) {
+    list.scroll_to(gpui_kit::ListOffset::default());
+    list.scroll_by(at);
+}
+
 /// `conversation end`, `conversation by <px>`: the conversation on show, a task's or a project's, brought to its end,
 /// or scrolled that far, as a wheel does.
 fn scroll(view: &Entity<WindowView>, by: Option<f32>, cx: &mut AsyncApp) -> Result<Value, String> {
@@ -2316,6 +2325,19 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
 mod tests {
     use super::*;
     use gpui_kit::{point, size};
+
+    #[test]
+    fn a_conversation_is_scrolled_to_a_place_whatever_of_it_is_measured() {
+        let list = gpui_kit::ListState::new(3, gpui_kit::ListAlignment::Top, px(10.));
+        list.scroll_to_end();
+        super::scroll_to(&list, px(0.));
+        assert_eq!(list.logical_scroll_top().item_ix, 0);
+        assert_eq!(list.logical_scroll_top().offset_in_item, px(0.));
+        // Each is guessed to be 160 tall until one is measured.
+        super::scroll_to(&list, px(170.));
+        assert_eq!(list.logical_scroll_top().item_ix, 1);
+        assert_eq!(list.logical_scroll_top().offset_in_item, px(10.));
+    }
 
     #[test]
     fn a_folder_is_one_path_or_a_json_list_of_them() {

@@ -772,6 +772,15 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     its side. As CSS's scrollable overflow has it, that counts too; what a box clips still doesn't.
 180. **An input marks its wrong words as Chromium does** (`gpui-base`). With patch 176's mark, where they had an editor's
     diagnostic.
+181. **What is kept goes where it is scrolled to** (`gpui`, `gpui-base`). A kept part (patch 107) that moved was drawn
+    again in every frame of a scroll, a tall row whole. One that says it travels (`Kept::travels`) is put there from the
+    last frame: what it painted, its hitboxes and its tab stops, by whole device pixels, cut where its scroller now cuts it
+    (`PaintOperation::Cut`); it is painted up to 600 px past that, to have what comes into sight. The closures of its
+    elements hold where they were drawn, so it is drawn where it is before anything but the wheel is heard
+    (`Window::settle`), and once it has rested for 80 ms. It isn't put but drawn there with a button down, with something
+    over the window, by part of a pixel, with a blur, a path or an animation in it, read whole, or where an
+    element says its look or what it tells goes by where it stands (`Window::stands_here`). What is in sight is asked of
+    `Window::shown_mask`.
 182. **What is live is said to be, and what can be pressed is out of reach behind a dialog** (`gpui`). A status and an alert
     are live by their role, as ARIA has it, where AccessKit reads out only what a node says is live. Behind a modal
     dialog what is live still speaks (patch 109), and what holds it was kept with it: a Copy button, for the region in it
