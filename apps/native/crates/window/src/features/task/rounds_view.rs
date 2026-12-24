@@ -827,6 +827,8 @@ impl Rounds {
                     .map(|again| HashMap::from([(settle.id.clone(), again.clone())]))
                     .unwrap_or_default(),
                 last: self.last.clone(),
+                started: self.started.clone(),
+                gallery: self.gallery.clone(),
                 on_failed: HashSet::new(),
             };
             let settle = settle.clone();

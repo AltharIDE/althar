@@ -1857,6 +1857,7 @@ impl TaskScreen {
             && waiting <= 1
             && calls(&closing_head, permitting, &refused, &by, now, &on_call).is_empty()
             && (self.computer.as_ref()).is_none_or(|here| here.drawn(&screen).is_none());
+        let opens = (earlier.clone(), opening_model.is_some());
         let render = move |at: usize, window: &mut Window, cx: &mut App| -> Vec<Held> {
             if at == 0 {
                 let me = me.clone();
@@ -1907,6 +1908,9 @@ impl TaskScreen {
         let list = VirtualBlocks::new(&self.blocks, render)
             // Its rounds; what opens the thread and what closes it are drawn with it.
             .drawn_from(move |at| {
+                if at == 0 {
+                    return Some(DrawnOf::new(opens.clone()).every_frame());
+                }
                 // What the person said moves between the thread and the queue, by the frame.
                 let moves = |at: usize| {
                     let block = rows_drawn.blocks.get(at);
@@ -2843,6 +2847,11 @@ impl TaskScreen {
             return None;
         };
         if only.remote.is_some() {
+            return None;
+        }
+        // An older workspace doesn't let a window on another computer.
+        let calls = self.live.read(cx).workspace().calls().clone();
+        if !(calls.can_call("ListRepositoryOwners") && calls.can_call("PublishRepository")) {
             return None;
         }
         let list = self.connections.data();

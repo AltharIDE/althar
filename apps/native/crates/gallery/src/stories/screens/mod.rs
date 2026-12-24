@@ -11,6 +11,7 @@ mod home;
 mod launch;
 mod not_open;
 mod project_task_rules;
+mod welcome;
 mod whats_new;
 mod workspace_welcome;
 mod your_account;
@@ -26,6 +27,7 @@ pub fn register(registry: &mut Registry) {
     launch::register(registry);
     not_open::register(registry);
     project_task_rules::register(registry);
+    welcome::register(registry);
     whats_new::register(registry);
     workspace_welcome::register(registry);
     your_account::register(registry);

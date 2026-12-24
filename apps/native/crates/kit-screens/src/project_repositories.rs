@@ -41,6 +41,7 @@ pub struct ProjectRepositories {
     note: Option<Said>,
     cloning: Option<AnyElement>,
     adding: bool,
+    place: Option<SharedString>,
     error: Option<SharedString>,
     heading_level: HeadingLevel,
     on_add: Option<Then>,
@@ -58,6 +59,7 @@ impl ProjectRepositories {
             note: None,
             cloning: None,
             adding: false,
+            place: None,
             error: None,
             heading_level: HeadingLevel::H2,
             on_add: None,
@@ -77,6 +79,12 @@ impl ProjectRepositories {
     /// What chooses a repository to clone and where it goes, under the map, while one is being chosen.
     pub fn cloning(mut self, cloning: Option<AnyElement>) -> ProjectRepositories {
         self.cloning = cloning;
+        self
+    }
+
+    /// Where they are, inside a sentence, where that isn't this device.
+    pub fn place(mut self, place: impl Into<SharedString>) -> ProjectRepositories {
+        self.place = Some(place.into());
         self
     }
 
@@ -219,6 +227,9 @@ impl RenderOnce for ProjectRepositories {
             }))
         } else {
             let mut map = RepositoryMap::new(sub(&id, "map"), self.map);
+            if let Some(place) = self.place {
+                map = map.place(place);
+            }
             if let Some(on) = self.on_open {
                 map = map.on_open(move |id, window, cx| on(id, window, cx));
             }
