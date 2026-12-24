@@ -43,10 +43,11 @@ use althar_web::protocol::{
 use althar_web::tunnels::Way;
 use althar_web::web::{Opening, PageEvent, Web};
 use althar_words::words;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyWindowHandle, App, Bounds, Context, Corners, CursorStyle, DispatchPhase, DragMoveEvent,
-    ElementInputHandler, EntityInputHandler, ExternalPaths, FocusHandle, Focusable, Hsla,
-    InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    ElementInputHandler, EntityInputHandler, ExternalPaths, ExternalText, FocusHandle, Focusable,
+    Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement, PathKind, PathPromptOptions, Pixels, Point,
     Render, RenderImage, Rgba, Role, ScrollDelta, ScrollEvent, SharedString,
     StatefulInteractiveElement, Styled, Task, TestSupportExt, UTF16Selection, Window, canvas, div,
@@ -94,7 +95,7 @@ pub struct PageView {
     /// The wait before the tree is asked for again, once the page has stopped scrolling.
     again: Option<Task<()>>,
     /// Files are dragged over the page.
-    files_over: bool,
+    dragged_over: bool,
     /// The left button or the middle one went down on the page and hasn't come up.
     pressed: Option<MouseButton>,
     /// What the middle button does on a canvas of boards: moves around, and is heard by none of its pages.
@@ -105,6 +106,8 @@ pub struct PageView {
     dialogs: usize,
     /// A prompt opened: its field takes the keys as it is drawn.
     asks_for_words: Rc<Cell<bool>>,
+    /// Its Cancel, which Return presses where it has the keys.
+    cancel: FocusHandle,
     standing: Standing,
     frame: Option<Arc<RenderImage>>,
     /// Frames painted before the newest, dropped from the atlas as the next frame is drawn.
@@ -175,7 +178,7 @@ impl PageView {
             marked: None,
             caret: None,
             cursor: CursorStyle::Arrow,
-            files_over: false,
+            dragged_over: false,
             said: Tree::default(),
             saying: false,
             asked_to_say: false,
@@ -185,6 +188,7 @@ impl PageView {
             dialog: None,
             dialogs: 0,
             asks_for_words: Rc::default(),
+            cancel: cx.focus_handle(),
             standing,
             frame: None,
             stale: Vec::new(),
@@ -244,7 +248,7 @@ impl PageView {
             marked: None,
             caret: None,
             cursor: CursorStyle::Arrow,
-            files_over: false,
+            dragged_over: false,
             said: Tree::default(),
             saying: false,
             asked_to_say: false,
@@ -254,6 +258,7 @@ impl PageView {
             dialog: None,
             dialogs: 0,
             asks_for_words: Rc::default(),
+            cancel: cx.focus_handle(),
             standing: Standing::Open,
             frame: None,
             stale: Vec::new(),
@@ -334,6 +339,28 @@ impl PageView {
             });
             cx.notify();
         }
+    }
+
+    /// A key with a dialog up, as the system's own has it: Return is OK, or Cancel where that has the focus, and Escape
+    /// Cancel. Whether it was one of those.
+    fn dialog_key(
+        &mut self,
+        stroke: &gpui_kit::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.dialog.is_none() || stroke.modifiers.modified() {
+            return false;
+        }
+        let accept = match stroke.key.as_str() {
+            "enter" => !self.cancel.is_focused(window),
+            "escape" => false,
+            _ => return false,
+        };
+        self.answer(accept, cx);
+        // The page has the keys again, as before it asked.
+        self.focus.focus(window, cx);
+        true
     }
 
     pub fn title(&self) -> &str {
@@ -683,6 +710,10 @@ impl PageView {
                 focused: true,
             });
         }
+        if event.button == MouseButton::Middle {
+            // The page scrolls by it itself, or takes it as it likes.
+            cx.stop_propagation();
+        }
         self.pressed = Some(event.button);
         self.mouse(
             MouseKind::Down,
@@ -759,15 +790,16 @@ impl PageView {
         self.said.parts()
     }
 
-    /// Files dragged over the page from outside Althar, as the window hears them.
+    /// Files, or words, dragged over the page from outside Althar, as the window hears them.
     fn dragged(
         &mut self,
         kind: DragKind,
         at: Point<Pixels>,
         files: &[std::path::PathBuf],
+        text: &str,
         modifiers: u32,
     ) {
-        self.files_over = kind == DragKind::Over;
+        self.dragged_over = kind == DragKind::Over;
         let Some(page) = self.page else { return };
         let (x, y) = self.inside(at);
         self.web.send(ToHelper::Drag {
@@ -779,6 +811,7 @@ impl PageView {
                 .iter()
                 .map(|path| path.to_string_lossy().into_owned())
                 .collect(),
+            text: text.to_owned(),
             modifiers,
         });
     }
@@ -786,6 +819,11 @@ impl PageView {
     fn key(&self, kind: KeyKind, event_key: &str, typed: Option<&str>, modifiers: u32) {
         let Some(page) = self.page else { return };
         let key_code = keys::windows_code(event_key);
+        let modifiers = if keys::shifted(event_key) {
+            modifiers | althar_web::protocol::modifiers::SHIFT
+        } else {
+            modifiers
+        };
         let character = typed.and_then(|typed| {
             let mut chars = typed.chars();
             let first = chars.next()?;
@@ -994,9 +1032,9 @@ impl Render for PageView {
         self.say_accessible(listened);
         let nodes = (self.said.parts().filter(|_| self.saying))
             .map(|page| accessible::node(&page, (0., 0.)));
-        // The files went out of the window, which the window says only by drawing again without them.
-        if self.files_over && !cx.has_active_drag() {
-            self.dragged(DragKind::Leave, window.mouse_position(), &[], 0);
+        // What was dragged went out of the window, which the window says only by drawing again without them.
+        if self.dragged_over && !cx.has_active_drag() {
+            self.dragged(DragKind::Leave, window.mouse_position(), &[], "", 0);
         }
         // The frames drawn before the newest leave the atlas now that it is drawn in their place.
         for old in self.stale.drain(..) {
@@ -1019,7 +1057,13 @@ impl Render for PageView {
                         .bg(colour(if accept { theme.ink_fill } else { theme.paper }))
                         .text_color(colour(if accept { theme.on_ink } else { theme.t_1 }))
                         .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| this.answer(accept, cx)))
+                        .when(!accept, |button| button.track_focus(&self.cancel))
+                        .focusable()
+                        .tab_stop(true)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.answer(accept, cx);
+                            this.focus.focus(window, cx);
+                        }))
                         .test_support()
                 };
             let cancel =
@@ -1145,15 +1189,31 @@ impl Render for PageView {
                             let held = keys::flags(&event.event.modifiers);
                             if event.bounds.contains(&at) {
                                 let files = event.drag(cx).paths().to_vec();
-                                this.dragged(DragKind::Over, at, &files, held);
-                            } else if this.files_over {
-                                this.dragged(DragKind::Leave, at, &[], held);
+                                this.dragged(DragKind::Over, at, &files, "", held);
+                            } else if this.dragged_over {
+                                this.dragged(DragKind::Leave, at, &[], "", held);
                             }
                         },
                     ))
                     .on_drop(cx.listener(|this, files: &ExternalPaths, window, _| {
                         let at = window.mouse_position();
-                        this.dragged(DragKind::Drop, at, files.paths(), 0);
+                        this.dragged(DragKind::Drop, at, files.paths(), "", 0);
+                    }))
+                    .on_drag_move(cx.listener(
+                        |this, event: &DragMoveEvent<ExternalText>, _, cx| {
+                            let at = event.event.position;
+                            let held = keys::flags(&event.event.modifiers);
+                            if event.bounds.contains(&at) {
+                                let words = event.drag(cx).0.clone();
+                                this.dragged(DragKind::Over, at, &[], &words, held);
+                            } else if this.dragged_over {
+                                this.dragged(DragKind::Leave, at, &[], "", held);
+                            }
+                        },
+                    ))
+                    .on_drop(cx.listener(|this, words: &ExternalText, window, _| {
+                        let at = window.mouse_position();
+                        this.dragged(DragKind::Drop, at, &[], &words.0, 0);
                     }))
                     .on_mouse_up(
                         MouseButton::Right,
@@ -1202,6 +1262,11 @@ impl Render for PageView {
                             dy,
                             modifiers: keys::flags(&event.modifiers),
                         });
+                    }))
+                    .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if this.dialog_key(&event.keystroke, window, cx) {
+                            cx.stop_propagation();
+                        }
                     }))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         let stroke = &event.keystroke;
@@ -1284,5 +1349,46 @@ mod tests {
         let (resized, frames) = frame(20, 4);
         assert!(resized > first && frames == 4);
         assert_eq!(frame(20, 5), (resized, 5));
+    }
+
+    /// A page asking is answered from the keyboard, as the system's own dialog is: Return is OK, Escape is Cancel.
+    #[gpui_kit::test]
+    fn a_page_s_dialog_is_answered_by_return_and_escape(cx: &mut TestAppContext) {
+        cx.update(althar_kit::init);
+        let (_events, heard) = std::sync::mpsc::channel();
+        let web = Web::new("no-helper".into(), std::env::temp_dir(), "t");
+        let (around, cx) = cx.add_window_view(|_, cx| Around {
+            page: cx.new(|cx| PageView::watching(web, 1, heard, cx)),
+            drawn: Rc::default(),
+        });
+        let page = around.read_with(cx, |around, _| around.page.clone());
+        for (kind, key) in [
+            ("confirm", "enter"),
+            ("confirm", "escape"),
+            ("prompt", "enter"),
+            ("prompt", "escape"),
+        ] {
+            page.update_in(cx, |page, window, cx| {
+                page.focus.focus(window, cx);
+                let said = FromHelper::Dialog {
+                    page: 1,
+                    kind: kind.into(),
+                    message: "Leave?".into(),
+                    default: "no".into(),
+                };
+                page.heard(Heard::Page(PageEvent::Said(said)), cx);
+            });
+            cx.run_until_parked();
+            assert!(page.read_with(cx, |page, _| page.dialog().is_some()));
+            // Another key is the page's, or its field's.
+            cx.simulate_keystrokes("a");
+            assert!(page.read_with(cx, |page, _| page.dialog().is_some()));
+            cx.simulate_keystrokes(key);
+            assert!(
+                page.read_with(cx, |page, _| page.dialog().is_none()),
+                "{kind} {key}"
+            );
+            assert!(page.update_in(cx, |page, window, _| page.focus.is_focused(window)));
+        }
     }
 }

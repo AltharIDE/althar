@@ -102,7 +102,11 @@ impl Model {
         if let Some((module, class)) = self.class {
             label = label.class(module, class);
         }
+        // Named short, with no way it is reached to say: its whole name.
         let label = label
+            .when(self.short && model.via.is_none(), |label| {
+                label.attr("title", model.name.clone())
+            })
             .when_some(model.mark, |label, mark| {
                 label.child(El::new().tag("svg").styling(BrandMark::new(mark)))
             })

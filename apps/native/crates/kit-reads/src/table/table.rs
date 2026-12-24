@@ -589,7 +589,7 @@ impl RenderOnce for Table {
                                 measured.phase = 2;
                             }
                         });
-                        window.refresh();
+                        window.refresh_before_shown();
                     },
                     |_, _, _, _| {},
                 )
