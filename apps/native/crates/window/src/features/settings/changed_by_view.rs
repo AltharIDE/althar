@@ -13,7 +13,7 @@ static STYLES: Module = Module::new("renderer/features/settings/setting/ChangedB
 
 /// None where no agent changed the section, by its address.
 pub fn changed_by(model: &Rc<ChangedBy>, section: &str) -> Option<AnyElement> {
-    let changes = model.shown(section, althar_kit::clock::now());
+    let changes = model.shown(section, althar_words::clock::now());
     if changes.is_empty() {
         return None;
     }

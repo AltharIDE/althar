@@ -441,7 +441,7 @@ impl Agents<'_> {
 
     /// An agent's accounts, in the order work tries them, and the sign-in under way in the line it is for.
     fn agent_accounts(&self, agent: &AgentStatus) -> AnyElement {
-        let now = althar_kit::clock::now();
+        let now = althar_words::clock::now();
         let flow = self
             .accounts
             .signing_in()

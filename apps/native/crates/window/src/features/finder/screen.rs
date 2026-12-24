@@ -106,7 +106,7 @@ impl FinderOverlay {
                 usage_key: mod_key("U"),
                 dictate_key: shortcut(),
             },
-            now: Rc::new(|| althar_kit::clock::now().as_millisecond() as f64),
+            now: Rc::new(|| althar_words::clock::now().as_millisecond() as f64),
             ranker: Ranker::Apart,
             drafts: Drafts::of(&saved, &scope),
         };

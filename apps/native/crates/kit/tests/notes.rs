@@ -39,7 +39,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit-board/src/card.rs", "OWN", Event),
     ("kit-reads/src/markdown/long.rs", "WHOLE", Observed),
     ("kit-thread/src/thread_navigator.rs", "READY", Observed),
-    ("kit/src/clock.rs", "PASSED", Observed),
+    ("words/src/clock.rs", "PASSED", Observed),
     ("kit/src/control.rs", "BEGAN_ON", Event),
     ("kit/src/control.rs", "ENDED_ON", Event),
     ("kit/src/control.rs", "FieldsetOff", Around),

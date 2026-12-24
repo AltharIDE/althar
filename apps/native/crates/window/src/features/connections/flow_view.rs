@@ -428,7 +428,7 @@ impl Making<'_> {
             .split_once("://")
             .map_or(sign_in.url.as_str(), |(_, page)| page);
         let page = page.split('?').next().unwrap_or(page);
-        let left = minutes_left(sign_in.expires_at.as_deref(), althar_kit::clock::now());
+        let left = minutes_left(sign_in.expires_at.as_deref(), althar_words::clock::now());
         let url = sign_in.url.clone();
         let mut on = vec![self.link(
             "open-again",

@@ -101,7 +101,7 @@ pub(crate) fn glance_of(model: &EdgeModel) -> HomeGlance {
                     has_summary: glance.summary.is_some(),
                 }
             },
-            now: althar_kit::clock::now(),
+            now: althar_words::clock::now(),
         },
     )
 }
