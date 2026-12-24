@@ -877,6 +877,20 @@ pub(crate) struct HitboxPlace {
     passes: bool,
     /// Whether it scrolls what is in it.
     scrolls: bool,
+    /// What cuts it besides what the window shows, for one in a part that can be drawn from this frame elsewhere
+    /// ([`crate::Kept::travels`]).
+    loose: Option<ContentMask<Pixels>>,
+}
+
+impl HitboxPlace {
+    /// As a frame shows it: not what is kept of it for the next.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn shown(&self) -> HitboxPlace {
+        HitboxPlace {
+            loose: None,
+            ..*self
+        }
+    }
 }
 
 impl Hitbox {
@@ -1129,6 +1143,13 @@ pub(crate) struct PrepaintStateIndex {
 }
 
 impl PrepaintStateIndex {
+    /// Whether what was prepainted from here to `end` put nothing over the window, and told assistive technology nothing.
+    pub(crate) fn only_itself_to(&self, end: &Self) -> bool {
+        self.tooltips_index == end.tooltips_index
+            && self.deferred_draws_index == end.deferred_draws_index
+            && self.a11y_index == end.a11y_index
+    }
+
     /// Where it is, in a stretch copied from one that began at `was` to `now`.
     pub(crate) fn moved(&self, was: &Self, now: &Self) -> Self {
         PrepaintStateIndex {
@@ -1170,6 +1191,17 @@ pub(crate) struct PaintIndex {
 }
 
 impl PaintIndex {
+    /// Whether what was painted from here to `end` is only drawn and pressed: nothing the system was told the place of.
+    pub(crate) fn only_drawn_to(&self, end: &Self) -> bool {
+        self.input_handlers_index == end.input_handlers_index
+            && self.window_controls_index == end.window_controls_index
+            && self.a11y_actions_index == end.a11y_actions_index
+    }
+
+    pub(crate) fn scene_to(&self, end: &Self) -> Range<usize> {
+        self.scene_index..end.scene_index
+    }
+
     /// Where it is, in a stretch copied from one that began at `was` to `now`.
     pub(crate) fn moved(&self, was: &Self, now: &Self) -> Self {
         PaintIndex {
@@ -1712,6 +1744,9 @@ pub struct Window {
     pub(crate) element_opacity: f32,
     /// The hitbox what is prepainted now stands in, by where it is among the next frame's ([`Self::within_hitbox`]).
     pub(crate) hitbox_within: Option<usize>,
+    /// What all that is drawn now shows in, where it is drawn past that too, for the next frames to draw from this one
+    /// elsewhere ([`crate::Kept::travels`]): the content mask is then wider than this.
+    pub(crate) cut: Option<ContentMask<Pixels>>,
     /// Whether what is prepainted now hears the pointer ([`Self::with_pointer_events`]).
     pub(crate) pointer_events: bool,
     /// How opaque each thing is painted: all of [`Self::element_opacity`] but what the scene fades as one.
@@ -3217,6 +3252,7 @@ impl Window {
             rounded_mask: None,
             element_opacity: 1.0,
             hitbox_within: None,
+            cut: None,
             pointer_events: true,
             painted_opacity: 1.0,
             paint_scale: PaintScale::default(),
@@ -4942,7 +4978,7 @@ impl Window {
     /// which is its own edge rounded the same way, except that a box more than 4 LayoutUnits
     /// across keeps a pixel.
     #[inline]
-    fn snap_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
+    pub(crate) fn snap_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
         let scale_factor = self.scale_factor();
         let snap_span = |origin: Pixels, length: Pixels| {
             let origin = round_to_layout_unit(origin.0 * scale_factor);
@@ -4967,7 +5003,7 @@ impl Window {
 
     /// Floors the near edge and ceils the far edge, producing a strict superset of the raw region.
     #[inline]
-    fn cover_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
+    pub(crate) fn cover_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
         let scale_factor = self.scale_factor();
         let left = floor_to_device_pixel(bounds.left().0, scale_factor);
         let top = floor_to_device_pixel(bounds.top().0, scale_factor);
@@ -5864,10 +5900,22 @@ impl Window {
                 .iter()
                 .map(|(at, mark)| (at - was + now, *mark)),
         );
+        let travel = self.keeping.travel;
+        let copied = range.start.hitboxes_index..range.end.hitboxes_index;
         self.next_frame.hitboxes.extend(
-            self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
-                .iter()
-                .cloned(),
+            (self.rendered_frame.hitboxes[copied.clone()].iter())
+                .zip(&self.rendered_frame.hitbox_places[copied])
+                .map(|(hitbox, place)| match (&travel, place.loose) {
+                    (Some(travel), Some(loose)) => Hitbox {
+                        bounds: hitbox.bounds + travel.by,
+                        content_mask: ContentMask {
+                            bounds: loose.bounds + travel.by,
+                        }
+                        .intersect(&travel.cut),
+                        ..hitbox.clone()
+                    },
+                    _ => hitbox.clone(),
+                }),
         );
         (copying.hitboxes).push((range.start.hitboxes_index..range.end.hitboxes_index, now));
         self.next_frame.hitbox_places.extend(
@@ -5875,6 +5923,12 @@ impl Window {
                 .iter()
                 .map(|place| HitboxPlace {
                     within: copying.hitbox(place.within),
+                    loose: match &travel {
+                        Some(travel) => place.loose.map(|loose| ContentMask {
+                            bounds: loose.bounds + travel.by,
+                        }),
+                        None => place.loose,
+                    },
                     ..*place
                 }),
         );
@@ -6009,8 +6063,9 @@ impl Window {
         for (selector, bounds) in &self.rendered_frame.debug_bounds_records
             [range.start.debug_bounds_index..range.end.debug_bounds_index]
         {
+            let by = (self.keeping.travel).map_or(Point::default(), |travel| travel.by);
             self.next_frame
-                .record_debug_bounds(selector.clone(), *bounds);
+                .record_debug_bounds(selector.clone(), *bounds + by);
         }
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
@@ -6039,14 +6094,21 @@ impl Window {
         self.next_frame.tab_stops.replay(
             &self.rendered_frame.tab_stops.insertion_history
                 [range.start.tab_handle_index..range.end.tab_handle_index],
+            (self.keeping.travel).map_or(Point::default(), |travel| travel.by),
         );
 
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
-        self.next_frame.scene.replay(
-            range.start.scene_index..range.end.scene_index,
-            &self.rendered_frame.scene,
-        );
+        let painted = range.start.scene_index..range.end.scene_index;
+        match self.keeping.travel {
+            Some(travel) => self.next_frame.scene.replay_moved(
+                painted,
+                &self.rendered_frame.scene,
+                travel.drawn,
+                travel.shows,
+            ),
+            None => (self.next_frame.scene).replay(painted, &self.rendered_frame.scene),
+        }
         self.next_frame.painted_images.extend_from_slice(
             &self.rendered_frame.painted_images
                 [range.start.painted_images_index..range.end.painted_images_index],
@@ -6744,6 +6806,16 @@ impl Window {
     pub(crate) fn element_opacity(&self) -> f32 {
         self.invalidator.debug_assert_paint_or_prepaint();
         self.element_opacity
+    }
+
+    /// What shows of what is drawn now: the [content mask](Self::content_mask), and what cuts a part drawn past that for
+    /// the frames to come ([`crate::Kept::travels`]). What says whether a thing is in sight goes by this.
+    pub fn shown_mask(&self) -> ContentMask<Pixels> {
+        let mask = self.content_mask();
+        match &self.cut {
+            Some(cut) => mask.intersect(cut),
+            None => mask,
+        }
     }
 
     /// Obtain the current content mask. This method should only be called during element drawing.
@@ -8274,7 +8346,8 @@ impl Window {
     pub fn insert_hitbox(&mut self, bounds: Bounds<Pixels>, behavior: HitboxBehavior) -> Hitbox {
         self.invalidator.debug_assert_prepaint();
 
-        let content_mask = self.content_mask();
+        let loose = self.cut.is_some().then(|| self.content_mask());
+        let content_mask = self.shown_mask();
         let id = self.next_hitbox_id;
         self.next_hitbox_id = self.next_hitbox_id.next();
         let hitbox = Hitbox {
@@ -8289,6 +8362,7 @@ impl Window {
             within: self.hitbox_within,
             passes: !self.pointer_events,
             scrolls: false,
+            loose,
         });
         hitbox
     }
@@ -8653,6 +8727,9 @@ impl Window {
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
+        if !matches!(event, PlatformInput::Scroll(_)) {
+            self.settle(cx);
+        }
         self.press_came(&event, cx);
         if self.middle_scroll_hears(&event, cx) {
             #[cfg(feature = "profiler")]
@@ -8690,6 +8767,15 @@ impl Window {
         }
         if self.last_input_modality != old_modality || self.keyed_since_press != was_keyed {
             self.draw_what_changed();
+        }
+
+        match &event {
+            PlatformInput::MouseDown(_) => self.keeping.pressing = true,
+            PlatformInput::MouseUp(_) => self.keeping.pressing = false,
+            PlatformInput::MouseMove(moved) => {
+                self.keeping.pressing = moved.pressed_button.is_some()
+            }
+            _ => {}
         }
 
         // Handlers may set this to false by calling `stop_propagation`.

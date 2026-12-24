@@ -109,6 +109,7 @@ impl Shot {
 
 /// What `state`'s frame has of where it `stands`, which a copy of it into another says of that one's.
 fn note(state: &Entity<State>, stands: Stands, window: &mut Window, cx: &App) {
+    window.stands_here();
     let (state, notes) = (state.clone(), state.read(cx).notes.clone());
     window.note(&notes, move |cx| {
         state.update(cx, |state, _| state.now.take(stands.clone()))

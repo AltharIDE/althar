@@ -4092,6 +4092,7 @@ pub(crate) const KIT: Kit = Kit {
             website: "Website",
             notes: "What’s new",
             community: "Discord",
+            licences: "Licences",
             report: "Report a problem",
             check: "Check for updates",
             checking: "Checking…",

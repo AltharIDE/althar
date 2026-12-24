@@ -39,7 +39,7 @@ use crate::runtime::{
     AfterExit, FromRuntime, RESTARTS_PER_MINUTE, Runtime, RuntimeEvent, ToRuntime,
 };
 use crate::runtime_process::asks::{Asks, value_of};
-use crate::runtime_process::online::{EVERY, is_online, watch_online};
+use crate::runtime_process::online::{EVERY, is_online, watch};
 use crate::runtime_process::store_failure::{Stopped, store_failure_of};
 use crate::system::open;
 use crate::system::sealing::{Sealing, system_keyring};
@@ -219,6 +219,7 @@ pub struct Services {
     sealing: OnceLock<Sealing>,
     window: PathBuf,
     online: Mutex<Option<crate::runtime_process::online::Watching>>,
+    proxy: Mutex<Option<crate::runtime_process::online::Watching>>,
     /// Whether the computer is online, as last said.
     is_online: Arc<AtomicBool>,
     online_changed: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -399,6 +400,7 @@ impl Services {
             sealing: OnceLock::new(),
             window: options.window,
             online: Mutex::new(None),
+            proxy: Mutex::new(None),
             is_online: Arc::new(AtomicBool::new(true)),
             online_changed: options.online_changed.clone(),
             watching: Arc::default(),
@@ -424,9 +426,31 @@ impl Services {
                 &[("error", error.to_string().into())],
             ),
         }
+        // And the proxy the desktop's settings say, as that changes.
+        if let Some(mut changing) = crate::runtime::proxy::Changing::here() {
+            let telling = runtime.clone();
+            let watching = watch(
+                "althar-proxy",
+                move || changing.now(),
+                move |said| {
+                    telling.post(said);
+                },
+                EVERY,
+            );
+            match watching {
+                Ok(watching) => {
+                    *self.proxy.lock().unwrap_or_else(|held| held.into_inner()) = Some(watching)
+                }
+                Err(error) => self.log.error(
+                    "The system's proxy isn't watched",
+                    &[("error", error.to_string().into())],
+                ),
+            }
+        }
         let log = self.log.clone();
         let (now, changed) = (self.is_online.clone(), self.online_changed.clone());
-        let watching = watch_online(
+        let watching = watch(
+            "althar-online",
             is_online,
             move |online| {
                 if now.swap(online, Ordering::Relaxed) != online
@@ -700,6 +724,10 @@ impl Services {
     pub fn quit(&self, stop_runtime: impl FnOnce()) {
         self.quitting.store(true, Ordering::Relaxed);
         self.online
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .take();
+        self.proxy
             .lock()
             .unwrap_or_else(|held| held.into_inner())
             .take();

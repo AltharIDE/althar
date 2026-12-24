@@ -251,6 +251,11 @@ pub trait Host {
         None
     }
 
+    /// What opens the licences of what Althar is made with, where this build carries them: a package does.
+    fn licences(&self) -> Option<Rc<dyn Fn()>> {
+        None
+    }
+
     /// The person's language, as the system says it (`host.language()`).
     fn language(&self) -> Option<String> {
         None

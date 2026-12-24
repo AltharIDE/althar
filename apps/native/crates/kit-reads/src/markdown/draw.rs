@@ -12,7 +12,7 @@ use std::{
 };
 
 use althar_kit::{
-    css::{El, Module, el},
+    css::{self, El, Module, el},
     observe::Observe as _,
     primitives::{CopyButton, VisuallyHidden},
 };
@@ -857,6 +857,7 @@ impl Drawing<'_> {
 /// A fenced block's text, as code, with its copy waiting in the corner over a band the code keeps clear of; beside a
 /// single line instead.
 pub(super) fn code_block(copy: ElementId, text: &str) -> El {
+    let words = SharedString::from(text.to_owned());
     let mut block = el(&STYLES, "block");
     if !text.contains('\n') {
         block = block.class(&STYLES, "oneLine");
@@ -867,13 +868,17 @@ pub(super) fn code_block(copy: ElementId, text: &str) -> El {
                 .tag("pre")
                 .child(El::new().tag("code").text(text.to_owned())),
         )
-        .child(
-            el(&STYLES, "copy")
-                .tag("span")
-                .id((copy.clone(), "code"))
-                .element(CopyButton::new(copy, text.to_owned()).ghost(true))
-                // the web's CopyButton says what it did in a span beside it, which the corner's gap spaces
-                .child(El::new().tag("span").attr("aria-live", "polite")),
+        // Drawn alone as it comes and goes with the pointer over the block, and not all that the text says with it.
+        .element_like(
+            el(&STYLES, "copy").tag("span"),
+            css::kept((copy.clone(), "copy-kept"), words.clone(), move |_, _| {
+                el(&STYLES, "copy")
+                    .tag("span")
+                    .id((copy.clone(), "code"))
+                    .element(CopyButton::new(copy.clone(), words.clone()).ghost(true))
+                    // the web's CopyButton says what it did in a span beside it, which the corner's gap spaces
+                    .child(El::new().tag("span").attr("aria-live", "polite"))
+            }),
         )
 }
 
