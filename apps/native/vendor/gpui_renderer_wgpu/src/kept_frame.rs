@@ -2,7 +2,7 @@
 //! window. A software renderer pays for each pixel, so a word that comes costs it that word, and not the window. A
 //! graphics card pays little for them, and the copy and the texture are its own cost: it draws every frame whole.
 
-use gpui::{DevicePixels, Scene, Size, Squares};
+use gpui::{DevicePixels, Moved, Scene, Size, Squares};
 
 pub(crate) struct KeptFrame {
     pub(crate) texture: wgpu::Texture,
@@ -11,6 +11,8 @@ pub(crate) struct KeptFrame {
     /// What of a scene is drawn again, kept for its room.
     pub(crate) part: Scene,
     empties: Empties,
+    /// What a part that moves goes through, as a texture can't be copied over itself.
+    through: Option<wgpu::Texture>,
 }
 
 /// Sets what is in the scissor to one colour, whatever was there, as clearing a target does all of it.
@@ -46,7 +48,9 @@ impl KeptFrame {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
@@ -57,6 +61,7 @@ impl KeptFrame {
             squares: Squares::default(),
             part: Scene::default(),
             empties: Empties::new(device, format, depth),
+            through: None,
         }
     }
 
@@ -64,6 +69,48 @@ impl KeptFrame {
         self.texture.width() == size.width.0 as u32
             && self.texture.height() == size.height.0 as u32
             && self.texture.format() == format
+    }
+
+    /// Moves a part of it.
+    pub(crate) fn moves(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, moved: Moved) {
+        let [width, height] = moved.size;
+        let through = self
+            .through
+            .take()
+            .filter(|through| through.width() >= width && through.height() >= height)
+            .unwrap_or_else(|| {
+                device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("kept_frame_through"),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: self.texture.format(),
+                    usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+            });
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let part = |[x, y]: [u32; 2]| wgpu::TexelCopyTextureInfo {
+            origin: wgpu::Origin3d { x, y, z: 0 },
+            ..self.texture.as_image_copy()
+        };
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("kept_frame_moves"),
+        });
+        encoder.copy_texture_to_texture(part(moved.from), through.as_image_copy(), size);
+        encoder.copy_texture_to_texture(through.as_image_copy(), part(moved.to), size);
+        queue.submit(std::iter::once(encoder.finish()));
+        self.through = Some(through);
     }
 
     pub(crate) fn emptying(&self) -> &wgpu::RenderPipeline {
