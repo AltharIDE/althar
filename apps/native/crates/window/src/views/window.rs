@@ -88,6 +88,7 @@ use crate::shared::words::device;
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::around::Around;
+use althar_kit::css::el::stacked;
 use althar_kit::dom::InFront;
 
 /// What the person asks of a workspace that couldn't open or stopped, which the app does.
@@ -2148,7 +2149,7 @@ impl Render for WindowView {
             // Over the bar too, which stands before the rest of the window.
             Some(launch) => page
                 .relative()
-                .child(InFront::at(althar_tokens::Z_FLOAT + 1, launch)),
+                .child(stacked(launch, althar_tokens::Z_FLOAT + 1)),
             None => page,
         }
     }

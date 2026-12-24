@@ -1,4 +1,4 @@
-//! What is drawn over what comes after it, as `z-index` draws it: read, and reached by Tab, in its own place.
+//! What is drawn over what comes after it, as `z-index: 1` draws it: read, and reached by Tab, in its own place.
 
 use gpui_kit::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
@@ -6,16 +6,11 @@ use gpui_kit::{
 };
 
 /// `child`, laid out as it is, and seen and pressed before the rest of what it stands in.
-pub struct InFront(i32, AnyElement);
+pub struct InFront(AnyElement);
 
 impl InFront {
     pub fn new(child: impl IntoElement) -> InFront {
-        InFront::at(2, child)
-    }
-
-    /// At a level of its own, as over a bar at `Z_FLOAT`.
-    pub fn at(level: i32, child: impl IntoElement) -> InFront {
-        InFront(level, child.into_any_element())
+        InFront(child.into_any_element())
     }
 }
 
@@ -38,7 +33,7 @@ impl Element for InFront {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        (self.1.request_layout(window, cx), ())
+        (self.0.request_layout(window, cx), ())
     }
 
     fn prepaint(
@@ -50,7 +45,7 @@ impl Element for InFront {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_stacking(self.0, |window| self.1.prepaint(window, cx));
+        window.with_stacking(2, |window| self.0.prepaint(window, cx));
     }
 
     fn paint(
@@ -63,6 +58,6 @@ impl Element for InFront {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_stacking(self.0, |window| self.1.paint(window, cx));
+        window.with_stacking(2, |window| self.0.paint(window, cx));
     }
 }
