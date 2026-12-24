@@ -399,5 +399,33 @@
     "saying": ["motion.json is missing on native*"],
     "reason": "The plan's countdown, a second at a time: its card is seen a frame sooner on the web's page, so its first second ends just within the samples there and a frame after them natively, as in the card's own story (coordinator-tasklaunch--a-review) on both sides. The bar and the words are the web's at rest",
     "by": "native-window-home"
+  },
+  {
+    "case": "outputs-linecomments--empty/*@*",
+    "component": "LineComments",
+    "rules": ["motion"],
+    "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later",
+    "by": "native-engine-paint"
+  },
+  {
+    "case": "outputs-linecomments--by-key/*@*",
+    "component": "LineComments",
+    "rules": ["motion"],
+    "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later",
+    "by": "native-engine-paint"
+  },
+  {
+    "case": "outputs-linecomments--gathering/*@*",
+    "component": "LineComments",
+    "rules": ["motion"],
+    "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later",
+    "by": "native-engine-paint"
+  },
+  {
+    "case": "screens-welcome--makers/*@*",
+    "component": "Welcome",
+    "rules": ["texts", "pixels"],
+    "reason": "The tour draws its scenes scaled down, and the web's step graph measures its markers as they are drawn (getBoundingClientRect), so a marker is given less room than its words take and says \"You as…\". Native measures the layout, and says \"You asked\"",
+    "by": "native-engine-paint"
   }
 ]
