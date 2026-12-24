@@ -40,3 +40,15 @@ Faults native has because it does what the web does, left so in both until the w
 
 - With two windows open, a setting of this computer's (light or dark, a notification) changed in one holds in both, but the other's
   Settings, open, still show the old choice, and pressing that one there does nothing. [settings]
+
+## Once the branches rest
+
+Files of over 2,000 lines, to split by what each part does, as the composer's, the tabs', what a project runs and the pages beside
+were. Not while others work on them: every branch would merge each move.
+
+- `kit`: `css/el.rs`, `text/inline.rs`, `css/value.rs`, `primitives/menu.rs`, `primitives/overlay.rs`
+- `kit-outputs/src/change_view.rs`, `kit-board/src/next_line.rs`, `kit-thread/src/permission.rs`, `kit-thread/src/virtual_blocks.rs`,
+  `kit-setup/src/agent_catalog.rs`, `kit-coordinator/src/task_launch.rs`
+- `window`: `features/finder/finder.rs`, `views/window.rs`, `features/project/talk_view.rs`, `shared/thread/view.rs`,
+  `features/board/view.rs`
+- `shell/src/windows/chrome.rs`, `shell/src/windows/desktop.rs`, `app/src/hooks.rs`
