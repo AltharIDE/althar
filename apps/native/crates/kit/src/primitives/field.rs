@@ -329,11 +329,15 @@ impl Styled for Field {
     }
 }
 
+/// How long a text is as `maxLength` counts it: in the units a script counts a string by.
+fn units(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
 /// What a field should hold where `value` is over `longest`: what it held before, where that was already full, else
-/// `value` cut short. `None` where `value` will do.
+/// `value` cut short. `None` where `value` will do: one given longer than it may be is only ever shortened.
 fn within_length(longest: usize, before: &str, value: &str) -> Option<SharedString> {
-    let units = |text: &str| text.encode_utf16().count();
-    if units(value) <= longest {
+    if units(value) <= longest || units(value) < units(before) {
         return None;
     }
     if units(before) >= longest {
@@ -361,6 +365,8 @@ mod length_tests {
         assert_eq!(within_length(4, "abc", "abcd"), None);
         assert_eq!(within_length(4, "abcd", "abXcd"), Some("abcd".into()));
         assert_eq!(within_length(4, "", "abcdefg"), Some("abcd".into()));
+        assert_eq!(within_length(4, "abcdef", "abcde"), None);
+        assert_eq!(within_length(4, "abcdef", "abcdefg"), Some("abcdef".into()));
     }
 }
 
@@ -438,6 +444,31 @@ struct Listening {
     last: SharedString,
     /// What was last told of words still being composed: an `<input>` says each of their changes too.
     composed: Option<SharedString>,
+}
+
+/// What a field holds once `value` is put in it, as far as it may be long: the change is heard here, and `state` is given
+/// back what is over.
+fn held_to(
+    listening: &WeakEntity<Listening>,
+    value: SharedString,
+    put_back: impl FnOnce(SharedString, &mut App),
+    cx: &mut App,
+) -> SharedString {
+    let Some(listening) = listening.upgrade() else {
+        return value;
+    };
+    let over = {
+        let listening = listening.read(cx);
+        listening
+            .longest
+            .and_then(|longest| within_length(longest, &listening.last, &value))
+    };
+    let held = over.clone().unwrap_or(value);
+    listening.update(cx, |listening, _| listening.last = held.clone());
+    if let Some(over) = over {
+        put_back(over, cx);
+    }
+    held
 }
 
 /// Tells what a field holds as its words are composed, and once they are given up: its own change comes only with what
@@ -576,7 +607,10 @@ impl RenderOnce for Field {
         let longest = self.longest;
         listening.update(cx, |listening, _| {
             listening.longest = longest;
-            if !composing {
+            // Drawn before a change of its own is heard, it may hold a letter too many: only what it was given is let be
+            // longer than it may.
+            let given = again || listening.subscription.is_none();
+            if !composing && (given || longest.is_none_or(|longest| units(&held) <= longest)) {
                 listening.last = held;
             }
             listening.on_change = self.on_change.clone();
@@ -616,15 +650,11 @@ impl RenderOnce for Field {
                 Kept::Line(state) => {
                     window.subscribe(state, cx, move |state, event, window, cx| match event {
                         InputEvent::Change => {
-                            let mut value = state.read(cx).value();
-                            let over = handler.upgrade().and_then(|listening| {
-                                let listening = listening.read(cx);
-                                within_length(listening.longest?, &listening.last, &value)
-                            });
-                            if let Some(held) = over {
-                                value = held.clone();
-                                state.update(cx, |input, cx| input.set_value(held, window, cx));
-                            }
+                            let value = state.read(cx).value();
+                            let put_back = |over, cx: &mut App| {
+                                state.update(cx, |input, cx| input.set_value(over, window, cx))
+                            };
+                            let value = held_to(&handler, value, put_back, cx);
                             on_change(value, window, cx)
                         }
                         InputEvent::PressEnter { .. } => {
@@ -641,15 +671,11 @@ impl RenderOnce for Field {
                 Kept::Lines(state) => {
                     window.subscribe(state, cx, move |state, event, window, cx| match event {
                         InputEvent::Change => {
-                            let mut value = state.read(cx).value();
-                            let over = handler.upgrade().and_then(|listening| {
-                                let listening = listening.read(cx);
-                                within_length(listening.longest?, &listening.last, &value)
-                            });
-                            if let Some(held) = over {
-                                value = held.clone();
-                                state.update(cx, |input, cx| input.set_value(held, window, cx));
-                            }
+                            let value = state.read(cx).value();
+                            let put_back = |over, cx: &mut App| {
+                                state.update(cx, |input, cx| input.set_value(over, window, cx))
+                            };
+                            let value = held_to(&handler, value, put_back, cx);
                             on_change(value, window, cx)
                         }
                         InputEvent::PressEnter {
@@ -1307,6 +1333,93 @@ mod tests {
         cx.simulate_input("abcde");
         frame(cx);
         assert_eq!(held.borrow().as_ref(), "abc");
+    }
+
+    /// A field in a line and one in an area, holding `words` and at most three letters: what it was last told to hold, its
+    /// words typed to and given back.
+    fn of_three<'a>(
+        area: bool,
+        words: &str,
+        app: &'a mut gpui_kit::TestAppContext,
+    ) -> (
+        Rc<RefCell<SharedString>>,
+        &'a mut gpui_kit::VisualTestContext,
+    ) {
+        let held = Rc::new(RefCell::new(SharedString::from(words.to_owned())));
+        let given = held.clone();
+        let cx = open(app, move |_, _| {
+            let typed = given.clone();
+            let field = match area {
+                true => Field::area("name"),
+                false => Field::new("name"),
+            };
+            let field = field
+                .aria_label("Name")
+                .default_value(given.borrow().to_string())
+                .max_length(3)
+                .on_change(move |value, window, _| {
+                    *typed.borrow_mut() = value.clone();
+                    window.refresh();
+                });
+            div().w(px(300.)).child(field).into_any_element()
+        });
+        keys("tab", cx);
+        keys("end", cx);
+        (held, cx)
+    }
+
+    fn shown(cx: &mut gpui_kit::VisualTestContext) -> Option<String> {
+        frame(cx);
+        (crate::harness::nodes(cx).into_iter())
+            .find_map(|node| node.node.value().map(|value| value.to_string()))
+    }
+
+    /// Full, it takes no more, though it is drawn with a letter too many before its change is heard: letters that come in
+    /// one update, a frame drawn after each.
+    #[test]
+    fn a_letter_past_the_longest_is_never_held() {
+        for area in [false, true] {
+            let mut app = app();
+            let (held, cx) = of_three(area, "nn", &mut app);
+            cx.update(|window, cx| {
+                for letter in ["a", "b"] {
+                    let key = gpui_kit::Keystroke {
+                        key: letter.into(),
+                        key_char: Some(letter.into()),
+                        ..Default::default()
+                    };
+                    window.dispatch_keystroke(key, cx);
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                }
+            });
+            assert_eq!(shown(cx).as_deref(), Some("nna"), "area {area}");
+            assert_eq!(held.borrow().as_ref(), "nna", "area {area}");
+        }
+    }
+
+    /// Given longer than it may be, it can be shortened, and takes nothing until it is short enough.
+    #[test]
+    fn one_given_too_long_is_only_shortened() {
+        for area in [false, true] {
+            let mut app = app();
+            let (held, cx) = of_three(area, "abcde", &mut app);
+            for (key, holds) in [
+                ("x", "abcde"),
+                ("end", "abcde"),
+                ("backspace", "abcd"),
+                ("backspace", "abc"),
+                ("backspace", "ab"),
+                ("x", "abx"),
+            ] {
+                match key {
+                    "x" => cx.simulate_input(key),
+                    key => keys(key, cx),
+                }
+                assert_eq!(shown(cx).as_deref(), Some(holds), "{key}, area {area}");
+            }
+            assert_eq!(held.borrow().as_ref(), "abx", "area {area}");
+        }
     }
 
     /// What it says where it holds nothing follows the field, as an attribute given anew does on the web.
