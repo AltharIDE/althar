@@ -143,13 +143,19 @@ impl<T: 'static> Read<T> {
     }
 
     /// Its answers compared, as a call's are ([`Read::call`]).
-    pub fn compared(mut self) -> Read<T>
+    pub fn compared(self) -> Read<T>
     where
         T: PartialEq,
     {
-        self.same = Some(Rc::new(|one, other| {
+        self.compared_by(T::eq)
+    }
+
+    /// Its answers compared by `same`: for one that also says where in the feed it was read, which moves with every change
+    /// anywhere, and which nothing that watches it draws.
+    pub fn compared_by(mut self, same: fn(&T, &T) -> bool) -> Read<T> {
+        self.same = Some(Rc::new(move |one, other| {
             match (one.downcast_ref::<T>(), other.downcast_ref::<T>()) {
-                (Some(one), Some(other)) => one == other,
+                (Some(one), Some(other)) => same(one, other),
                 _ => false,
             }
         }));
