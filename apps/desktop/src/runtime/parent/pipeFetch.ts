@@ -131,8 +131,15 @@ export const pipeFetch = (post: (message: unknown) => void): PipeFetch => {
           if (message.type === 'fetch-more') {
             room += 1
             send()
-          } else if (message.type === 'fetch-head') answered(message)
-          else if (message.type === 'fetch-piece') {
+          } else if (message.type === 'fetch-head') {
+            // What a Response can't be made of fails its own call: thrown here, it would close the whole pipe.
+            try {
+              answered(message)
+            } catch (error) {
+              fail(error)
+              post({ type: 'fetch-cancel', requestId })
+            }
+          } else if (message.type === 'fetch-piece') {
             pieces.push(Buffer.from(String(message.piece), 'base64'))
             wake()
           } else if (message.type === 'fetch-end') {
