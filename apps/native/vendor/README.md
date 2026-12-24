@@ -761,6 +761,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     Chromium puts it at each scale, the same under text of any size.
 180. **An input marks its wrong words as Chromium does** (`gpui-base`). With patch 176's mark, where they had an editor's
     diagnostic.
+186. **What a transform moves is scrolled to where it is shown** (`taffy`, `gpui`). Patch 179 counted a box where it is laid
+    out. A conversation's wide picture begins at the middle of its column and is moved back by half of itself, so the
+    conversation scrolled sideways and kept the room of a scrollbar at its foot, where its last line was cut. A style says
+    how far its transform moves it at rest (`Style::moved`), and what holds it scrolls by that.
 
 ### What the patches don't do yet
 
