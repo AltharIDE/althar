@@ -4,9 +4,10 @@
 // something to see, leaves out half of what a software Vulkan presents. X11 alone, with XTEST and MIT-SHM (Xvfb has both).
 //
 //   seen X Y WIDTH HEIGHT    then a line of stdin each time, answered by one of JSON:
-//   key NAME… | type EVERY_MS LETTERS X Y WIDTH HEIGHT | click X Y | wheel NOTCHES EVERY_MS X Y | drag X Y X Y MS | size WINDOW W H W H MS | wait MS
+//   key NAME… | type EVERY_MS LETTERS X Y WIDTH HEIGHT | click X Y | wheel NOTCHES EVERY_MS X Y | drag X Y X Y MS | size WINDOW W H W H MS | wait MS |
+//   send NAME… | watch MS
 //
-// Each ends once nothing changed for QUIET ms. `first` is when the box first changed after the act began, `whole` when it first
+// Each ends once nothing changed for QUIET ms, but the last two: keys sent and left to do what they do, and so long watched. `first` is when the box first changed after the act began, `whole` when it first
 // was as it stayed, but for one pixel in 200, and `frames` when each change showed, in ms from the act's start. A press's
 // first change counts where MOST_CARET pixels changed: less is a caret's blink. Letters typed are each timed to the change
 // after it in the field at X Y, in `letters`, the next kept back until it showed: typed on, a caret doesn't blink.
@@ -152,8 +153,9 @@ int main(int argc, char **argv) {
     double ms;
     unsigned long window;
     char text[64];
-    if (!strncmp(line, "key ", 4)) {
-      for (char *name = strtok(line + 4, " \n"); name; name = strtok(NULL, " \n")) {
+    int ends = !strncmp(line, "send ", 5) || !strncmp(line, "watch ", 6);
+    if (!strncmp(line, "key ", 4) || !strncmp(line, "send ", 5)) {
+      for (char *name = strtok(strchr(line, ' '), " \n"); name; name = strtok(NULL, " \n")) {
         // `ctrl+k`: held with it.
         int held = !strncmp(name, "ctrl+", 5);
         KeyCode control = XKeysymToKeycode(display, XK_Control_L);
@@ -228,7 +230,7 @@ int main(int argc, char **argv) {
       XResizeWindow(display, window, c, d);
       XFlush(display);
       last = now();
-    } else if (sscanf(line, "wait %lf", &ms) == 1) {
+    } else if (sscanf(line, "wait %lf", &ms) == 1 || sscanf(line, "watch %lf", &ms) == 1) {
       until(began, began + ms);
       last = now();
     } else {
@@ -236,7 +238,7 @@ int main(int argc, char **argv) {
       return 1;
     }
     // Until it stays: a second and a half for the first change, then a quiet while after each.
-    for (;;) {
+    while (!ends) {
       keep(began);
       double t = now(), since = count ? began + at[count - 1] : began;
       if (t > began + 15000 || (count ? t - since > QUIET && t >= (last < since ? last : since) + QUIET : t > last)) break;
