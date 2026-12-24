@@ -48,7 +48,6 @@ pub fn memory_of(bytes: f64) -> String {
 }
 
 /// One piece of Althar's work, and its share of this computer.
-// kit: load_meter::LoadRow once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub id: String,
@@ -75,7 +74,6 @@ pub struct Swap {
 const NOTICED: f64 = 0.05;
 
 /// The runtime's reading, as the meter draws it.
-// kit: load_meter::LoadGlance once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Glance {
     pub cpu: f64,

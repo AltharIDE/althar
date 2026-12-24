@@ -1,6 +1,7 @@
-import { expect, test } from 'bun:test'
+import { deepEqual } from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { test } from 'node:test'
 
 const root = join(import.meta.dir, '../../..')
 
@@ -31,7 +32,16 @@ test('every shared spec is on the native app’s list, or is said to run elsewhe
   const specs = readdirSync(join(root, 'apps/desktop/e2e'))
     .filter((name) => name.endsWith('.spec.ts'))
     .map((name) => name.slice(0, -'.spec.ts'.length))
-  expect(specs.filter((name) => !listed().includes(name) && ELSEWHERE[name] === undefined)).toEqual([])
-  expect([...listed(), ...Object.keys(ELSEWHERE)].filter((name) => !specs.includes(name))).toEqual([])
-  expect(listed().filter((name, at, all) => all.indexOf(name) !== at || ELSEWHERE[name] !== undefined)).toEqual([])
+  deepEqual(
+    specs.filter((name) => !listed().includes(name) && ELSEWHERE[name] === undefined),
+    [],
+  )
+  deepEqual(
+    [...listed(), ...Object.keys(ELSEWHERE)].filter((name) => !specs.includes(name)),
+    [],
+  )
+  deepEqual(
+    listed().filter((name, at, all) => all.indexOf(name) !== at || ELSEWHERE[name] !== undefined),
+    [],
+  )
 })

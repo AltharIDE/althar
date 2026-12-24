@@ -1,8 +1,6 @@
 //! What the comments need of the browser's words: an element the person pointed at, the sizes a page can be drawn at, and
 //! an address as the bar shows it (the renderer's `main/browser/{picked,devices,addresses,elementWords}.ts`, the parts a
 //! comment reads). Read as untrusted: its kind and its length are checked, and anything else is dropped.
-//!
-//! The browser's own area owns these; they stand here until it is ported.
 
 use althar_words::words;
 use serde_json::{Value, json};

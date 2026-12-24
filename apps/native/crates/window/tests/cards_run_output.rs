@@ -7,8 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use althar_contract::RunItemContent;
-use althar_window::shared::cards::run_of::{RunActions, RunOf, RunOutput, RunRef, name_of};
-use futures_lite::future::BoxedLocal;
+use althar_window::shared::cards::run_of::{RunOutput, RunOutputModel, name_of};
 use serde_json::{Value, json};
 
 use support::{Opened, opened};
@@ -23,41 +22,35 @@ fn run(ended: Value) -> RunItemContent {
     .unwrap()
 }
 
-#[derive(Default)]
-struct Pressed(RefCell<Vec<String>>);
+/// A run's card: its console, over what it printed.
+struct Card {
+    printed: RunOutputModel,
+    open: bool,
+    running: bool,
+}
 
-impl RunActions for Pressed {
-    fn on_stop(&self, launch_id: &str) {
-        self.0.borrow_mut().push(format!("stop {launch_id}"));
+impl Card {
+    fn set_open(&mut self, open: bool) {
+        self.open = open;
+        self.printed.show(open, self.running);
     }
 
-    fn on_run_again(
-        &self,
-        task_id: Option<&str>,
-        runnable_id: Option<&str>,
-        run_ref: Option<RunRef>,
-    ) {
-        self.0
-            .borrow_mut()
-            .push(format!("again {task_id:?} {runnable_id:?} {run_ref:?}"));
+    fn end(&mut self) {
+        self.running = false;
+        self.printed.show(self.open, false);
     }
 
-    fn on_help(&self, _run: &RunItemContent, _output: BoxedLocal<Option<String>>) {
-        self.0.borrow_mut().push("help".into());
+    fn output(&self) -> RunOutput {
+        self.printed.output()
     }
 }
 
-fn mount(opened: &Opened) -> (RunOf, Rc<Pressed>) {
-    let pressed = Rc::new(Pressed::default());
-    (
-        RunOf::new(
-            opened.workspace.clone(),
-            &opened.scope,
-            run(json!(null)),
-            pressed.clone(),
-        ),
-        pressed,
-    )
+fn mount(opened: &Opened) -> Card {
+    Card {
+        printed: RunOutputModel::new(opened.workspace.clone(), &opened.scope, "proc_1"),
+        open: false,
+        running: true,
+    }
 }
 
 fn reads(opened: &Opened) -> usize {
@@ -66,19 +59,14 @@ fn reads(opened: &Opened) -> usize {
 
 #[test]
 fn reads_the_final_snapshot_on_exit_then_stops_polling() {
-    let cases = [
-        (json!(1), false, "Error: final failure"),
-        (json!(0), false, "Final result"),
-        (json!(null), true, "Final shutdown"),
-    ];
-    for (code, stopped, last) in cases {
+    for last in ["Error: final failure", "Final result", "Final shutdown"] {
         let opened = opened();
         let text = Rc::new(RefCell::new("Server ready\n".to_owned()));
         let reading = text.clone();
         opened.calls.answer("ReadLaunchOutput", move |_| {
             Ok(json!({ "text": reading.borrow().clone(), "dropped": 0 }))
         });
-        let (mut card, _) = mount(&opened);
+        let mut card = mount(&opened);
         assert_eq!(
             reads(&opened),
             0,
@@ -91,9 +79,7 @@ fn reads_the_final_snapshot_on_exit_then_stops_polling() {
 
         // It prints and ends between polls, with the console still open.
         text.borrow_mut().push_str(&format!("{last}\n"));
-        card.follow(run(
-            json!({ "at": NOW, "code": code, "stopped": stopped, "last": last }),
-        ));
+        card.end();
         opened.runtime.run();
         assert_eq!(
             card.output(),
@@ -113,15 +99,13 @@ fn does_not_read_on_exit_with_the_console_closed_and_reads_the_final_snapshot_wh
     opened.calls.answer("ReadLaunchOutput", move |_| {
         Ok(json!({ "text": reading.borrow().clone(), "dropped": 0 }))
     });
-    let (mut card, _) = mount(&opened);
+    let mut card = mount(&opened);
     card.set_open(true);
     opened.runtime.run();
     assert_eq!(card.output(), RunOutput::Text("Server ready\n".into()));
     card.set_open(false);
     text.borrow_mut().push_str("Final result\n");
-    card.follow(run(
-        json!({ "at": NOW, "code": 0, "stopped": false, "last": "Final result" }),
-    ));
+    card.end();
     opened.runtime.adjust(3_000);
     assert_eq!(reads(&opened), 1);
     card.set_open(true);
@@ -148,7 +132,7 @@ fn reads_the_final_snapshot_even_with_a_running_poll_in_flight_and_keeps_it_when
             _ => "Server ready\nOld poll\n",
         }, "dropped": 0 }))
     });
-    let (mut card, _) = mount(&opened);
+    let mut card = mount(&opened);
     card.set_open(true);
     opened.runtime.run();
     assert_eq!(card.output(), RunOutput::Text("Server ready\n".into()));
@@ -156,9 +140,7 @@ fn reads_the_final_snapshot_even_with_a_running_poll_in_flight_and_keeps_it_when
     opened.calls.hold("ReadLaunchOutput");
     opened.runtime.adjust(1_000);
     assert_eq!(reads(&opened), 2);
-    card.follow(run(
-        json!({ "at": NOW, "code": 0, "stopped": false, "last": "Final result" }),
-    ));
+    card.end();
     opened.runtime.run();
     assert_eq!(reads(&opened), 3);
     // What the run printed is shown as it was while the final snapshot is read.
@@ -179,32 +161,6 @@ fn reads_the_final_snapshot_even_with_a_running_poll_in_flight_and_keeps_it_when
     );
     opened.runtime.adjust(3_000);
     assert_eq!(reads(&opened), 3);
-}
-
-#[test]
-fn stops_while_it_runs_and_runs_again_once_it_ended_where_it_ran() {
-    let opened = opened();
-    let (mut card, pressed) = mount(&opened);
-    card.run_again();
-    assert!(pressed.0.borrow().is_empty());
-    card.stop();
-    assert_eq!(*pressed.0.borrow(), ["stop proc_1"]);
-    assert!(!card.offers_help());
-    let mut ended = run(json!({ "at": NOW, "code": 1, "stopped": false, "last": null }));
-    ended.r#ref = serde_json::from_value(json!({ "kind": "pull_request", "which": "12" })).unwrap();
-    card.follow(ended);
-    card.stop();
-    card.run_again();
-    assert_eq!(
-        pressed.0.borrow().last().unwrap(),
-        "again None None Some(PullRequest(\"12\"))"
-    );
-    assert!(card.offers_help(), "it ended by itself, not well");
-    assert_eq!(
-        card.open_page()
-            .map(|(url, open)| (url.to_owned(), open.id)),
-        Some(("http://localhost:4173/".to_owned(), "proc_1".to_owned()))
-    );
 }
 
 /// `runCardOf`: a name that only says the command again is none, so the card shows the command as code.

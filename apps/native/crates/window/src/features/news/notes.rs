@@ -180,7 +180,6 @@ pub fn lead_of(release: &Release) -> Lead {
 }
 
 /// A feature's small picture on its tile.
-// kit: screens/FeatureArtKey once the kit is a dependency without GPUI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Art {
     ComputerUse,

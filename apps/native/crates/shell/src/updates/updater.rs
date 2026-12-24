@@ -227,7 +227,10 @@ impl Updater {
                 },
             ),
             Err(why) => {
-                let fetched = self.whole(url, file, &temp)?;
+                let fetched = self.whole(url, file, &temp).inspect_err(|_| {
+                    // Its half would only fill a disk that is full.
+                    let _ = fs::remove_file(&temp);
+                })?;
                 let whole = Some(why);
                 (None, Came { fetched, whole })
             }

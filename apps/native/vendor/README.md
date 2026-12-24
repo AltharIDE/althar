@@ -744,12 +744,17 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     the focus was Enter whatever it was, since patch 109. A radio, a checkbox and a switch take Space and no Enter, so
     nothing happened, and a field sent what it held. The first three are pressed by Space, and a field is given the focus
     alone, as Chromium does.
+172. **A press goes to what is there as the pointer comes** (`gpui`). A press was heard by what the last frame drew, so one in
+    the same frame as the pointer's coming missed a button its coming showed, and a tap, which brought no pointer before
+    it, missed every one. What changed is drawn before a press is heard, as it is before a key, and a tap brings the
+    pointer first, as a browser's does.
 173. **A picture copied on Wayland is offered as one** (`gpui_platform_linux`). Whatever was copied was offered to other
     programs as words alone, so a picture, which has none, pasted as nothing.
 174. **A screen on Wayland is as large as it is under a fractional scale** (`gpui_platform_linux`). A display's bounds were
     its pixels over its whole-number scale, which 1.25 is rounded up from: they are asked of the compositor (xdg-output).
-175. **A keyboard with no keymap ends nothing on Wayland** (`gpui_platform_linux`). Its modifiers were read by a keymap
-    there may be none of, as after a virtual keyboard's that has said none, and the app ended there.
+175. **A keyboard with no keymap ends no app on Wayland** (`gpui_platform_linux`). A compositor may give a keyboard with no
+    keymap, as one a program makes until it presses something, and its modifiers and keys unwrapped one. They are passed
+    by, and a keymap that can't be read leaves the one before.
 
 ### What the patches don't do yet
 
@@ -777,6 +782,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
   in its turned box. Lines that go left to right (`vertical-lr`) have no turn of their own.
 - The test platform rasterises no glyphs, so `painted_glyph_bounds` is empty there and no test reads it yet: the
   turn of a glyph's sprite is checked by eye, on a real renderer.
+179. **A box scrolls to what a box inside it shows past its own edges** (`taffy`). Patch 85's scroll range counted a
+    box's children alone, so what overflowed a box inside one, visibly, couldn't be scrolled to: a column wider than
+    its side. As CSS's scrollable overflow has it, that counts too; what a box clips still doesn't.
 
 ## What is pruned
 

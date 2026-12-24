@@ -66,7 +66,6 @@ pub fn status_of(phase: TaskPhase) -> TaskStatus {
 }
 
 /// How a plan ends, as the kit names it.
-// kit: foundations/TaskEnd once the kit is the model's to name
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
     DraftPr,
@@ -98,7 +97,6 @@ pub fn end_of(ending: Ending) -> TaskEnd {
 }
 
 /// Where a task works, as the kit names it (ADR-091).
-// kit: foundations/WorksIn once the kit is the model's to name
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Local,
@@ -122,7 +120,6 @@ pub fn where_of(place: Place) -> WorksIn {
 }
 
 /// An issue as the kit marks it.
-// kit: coordinator/IssueRefProps once the kit is the model's to name
 #[derive(Clone, Debug, PartialEq)]
 pub struct IssueRef {
     pub mark: Brand,
@@ -158,7 +155,6 @@ pub fn from_of(card: &TaskCard) -> Option<IssueRef> {
 }
 
 /// A step as the kit shows it, by model; the agent's id rides on the model's runtime.
-// kit: coordinator/LaunchStep once the kit is the model's to name
 #[derive(Clone, Debug, PartialEq)]
 pub struct LaunchStep<A> {
     pub id: PlanStepKey,
@@ -242,7 +238,6 @@ fn js_number(number: f64) -> String {
 }
 
 /// Where an aside stands, as its card says it.
-// kit: coordinator/AsideState once the kit is the model's to name
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AsideState {
     Ready,

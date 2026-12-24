@@ -27,7 +27,6 @@ pub fn runs_on_text() -> &'static AppProjectsRunsOn {
 }
 
 /// What a place is, as the picker draws it.
-// kit: coordinator/LaunchPlace once ported
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaceKind {
     Workspace,
@@ -36,7 +35,6 @@ pub enum PlaceKind {
 }
 
 /// A place a plan can be launched on, as the picker offers it.
-// kit: coordinator/LaunchPlace once ported
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchPlace {
     pub value: String,
