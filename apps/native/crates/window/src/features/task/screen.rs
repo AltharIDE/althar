@@ -72,7 +72,7 @@ use super::graph_view;
 use super::helper_work::HelperWork;
 use super::issues::waiting_issues;
 use super::limits::FreshLimits;
-use super::model::{TaskModel, ToClose, doing, presses};
+use super::model::{Heard, Streams as Streaming, TaskModel, ToClose, doing, presses};
 use super::moving;
 use super::no_outputs::{looked_of, nothing_of};
 use super::opening_view::{file_all, issues, reach};
@@ -210,6 +210,17 @@ struct MadeOf {
     tick: i64,
 }
 
+impl MadeOf {
+    /// Whether all but what streams is as it was.
+    fn but_streams(&self, now: &MadeOf) -> bool {
+        let streams = (self.heard.0, now.heard.1);
+        *now == MadeOf {
+            heard: streams,
+            ..*self
+        }
+    }
+}
+
 /// What a row of its thread is drawn from.
 struct Row {
     of: Rc<RowsOf<ThreadSnapshot, Vec<ThreadItem>>>,
@@ -273,6 +284,9 @@ pub struct TaskScreen {
     outputs_words: Entity<Selection>,
     rounds: Option<Rc<Rounds>>,
     made_of: Option<MadeOf>,
+    /// What of them streams, and how many rounds were made again alone as a word came in.
+    streams_in: Option<Streaming>,
+    rounds_made: u64,
     /// Told how often anything it hears moved.
     heard: u64,
     /// What streams on it, which it draws alone.
@@ -584,6 +598,8 @@ impl TaskScreen {
             outputs_words: cx.new(|_| Selection::new()),
             rounds: None,
             made_of: None,
+            streams_in: None,
+            rounds_made: 0,
             heard: 0,
             streams,
             parts,
@@ -815,6 +831,11 @@ impl TaskScreen {
     /// How many times its thread was made: what a test reads to see it made nothing while hidden.
     pub fn views_made(&self) -> u64 {
         self.views_made
+    }
+
+    /// How many times a word that came in made its round again, and no other.
+    pub fn rounds_made(&self) -> u64 {
+        self.rounds_made
     }
 
     pub fn rows(&self) -> usize {
@@ -1352,9 +1373,14 @@ impl TaskScreen {
         {
             return rounds.clone();
         }
+        if let Some(rounds) = self.heard_more(&made_of, items, now) {
+            self.made_of = Some(made_of);
+            return rounds;
+        }
         self.views_made += 1;
         let me = cx.entity().downgrade();
-        let blocks = self.model.rounds(head, items, now);
+        let (blocks, streams) = self.model.rounds(head, items, now);
+        self.streams_in = Some(streams);
         let versions = {
             let parts: Vec<crate::shared::items::handed::VersionPart> = blocks
                 .iter()
@@ -1463,6 +1489,35 @@ impl TaskScreen {
             self.show_item(&item, cx);
         }
         rounds
+    }
+
+    /// Its rounds where only what streams moved since they were made, and it changes nothing but the words of the round at
+    /// work: that round is made again, and every other stays as it was. None where they are to be made again.
+    fn heard_more(
+        &mut self,
+        made_of: &MadeOf,
+        items: &[ThreadItem],
+        now: Timestamp,
+    ) -> Option<Rc<Rounds>> {
+        let rounds = self.rounds.clone()?;
+        if !self.made_of.as_ref()?.but_streams(made_of) {
+            return None;
+        }
+        let round = match self.model.hears(self.streams_in.as_mut()?, items, now) {
+            Heard::Nothing => return Some(rounds),
+            Heard::Round(round) => round,
+            Heard::More => return None,
+        };
+        let (at, rounds) = rounds.with(round)?;
+        self.rounds_made += 1;
+        // Under what opens the thread. The message before it says how its answer begins.
+        for at in at.saturating_sub(1)..=at {
+            self.blocks.set_one(at + 1, rounds.key(at));
+        }
+        self.blocks.list().remeasure();
+        let rounds = Rc::new(rounds);
+        self.rounds = Some(rounds.clone());
+        Some(rounds)
     }
 
     /// Its conversation: what opens its thread, its rounds, and what closes it, over its composer.
@@ -1615,7 +1670,7 @@ impl TaskScreen {
     /// The thread's items, in the order they read.
     fn said(&self) -> Vec<String> {
         let blocks = self.rounds.iter().flat_map(|rounds| rounds.blocks.iter());
-        blocks.flat_map(items_in).collect()
+        blocks.flat_map(|block| items_in(block)).collect()
     }
 
     /// Opens the code the thread names next, or last, beside it, and brings where it is named into view.
@@ -1634,15 +1689,15 @@ impl TaskScreen {
             return true;
         };
         let holds = |block: &RoundBlock| items_in(block).iter().any(|held| *held == item);
-        let Some(at) = rounds.blocks.iter().position(holds) else {
+        let Some(at) = rounds.blocks.iter().position(|block| holds(block)) else {
             return false;
         };
-        if let RoundBlock::Verdict(verdict) = &rounds.blocks[at] {
+        if let RoundBlock::Verdict(verdict) = &*rounds.blocks[at] {
             let mut revealed = self.revealed.borrow_mut();
             let times = revealed.as_ref().map_or(0, |(_, times)| *times);
             *revealed = Some((verdict.id.clone(), times + 1));
         }
-        let id = crate::shared::thread::lines::fold_lines::Foldable::id(&rounds.blocks[at]);
+        let id = crate::shared::thread::lines::fold_lines::Foldable::id(&*rounds.blocks[at]);
         self.blocks.bring_to_middle(id);
         true
     }
@@ -1750,7 +1805,7 @@ impl TaskScreen {
         );
         let revealed = self.revealed.borrow().clone();
         let count = rounds.blocks.len();
-        let moves = messages_of(rounds.blocks.iter().filter_map(|block| match block {
+        let moves = messages_of(rounds.blocks.iter().filter_map(|block| match &**block {
             RoundBlock::Block(block) => Some(block),
             _ => None,
         }));
@@ -1846,7 +1901,7 @@ impl TaskScreen {
                 }
                 // What the person said moves between the thread and the queue, by the frame.
                 let moves = |at: usize| {
-                    let block = rows_drawn.blocks.get(at);
+                    let block = rows_drawn.blocks.get(at).map(Rc::as_ref);
                     matches!(block, Some(RoundBlock::Block(Block::You(_))))
                 };
                 ((1..=count).contains(&at) && !moves(at - 1)).then(|| {
