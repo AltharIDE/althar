@@ -155,6 +155,14 @@ impl Screen {
         }
     }
 
+    /// Whether the window may show it: ready, or, as the launch's `first` screen, what it can have before one is up.
+    fn opens(&self, first: bool, cx: &App) -> bool {
+        match self {
+            Screen::Board(board) if first => board.read(cx).opens(cx),
+            _ => self.ready(cx),
+        }
+    }
+
     fn set_shown(&self, shown: bool, cx: &mut App) {
         match self {
             Screen::Home(home) => home.update(cx, |home, cx| home.set_shown(shown, cx)),
@@ -552,6 +560,7 @@ impl WindowView {
         };
         let from = on_view(&from, room);
         self.origins.went(Some(&from), &place, by_tab);
+        let first = self.first_screen.is_some();
         let ready = match self.screen(&key, &place, cx) {
             Some(screen) => {
                 if let (Screen::Thread(thread), At::Thread { thread_id }) = (&screen, &place.at) {
@@ -560,7 +569,7 @@ impl WindowView {
                 }
                 screen.set_shown(true, cx);
                 self.shown.insert(key, true);
-                screen.ready(cx)
+                screen.opens(first, cx)
             }
             None => false,
         };
@@ -1251,7 +1260,8 @@ impl WindowView {
     }
 
     fn look(&mut self, cx: &mut Context<WindowView>) {
-        let ready = self.asked_screen().is_some_and(|screen| screen.ready(cx));
+        let first = self.first_screen.is_some();
+        let ready = (self.asked_screen()).is_some_and(|screen| screen.opens(first, cx));
         let now = self.now(cx);
         let shows = self.navigator.look(now, ready);
         if shows != self.shows {
@@ -1280,7 +1290,7 @@ impl WindowView {
             .navigator
             .shown()
             .and_then(|key| self.screens.get(key))
-            .is_some_and(|screen| screen.ready(cx))
+            .is_some_and(|screen| screen.opens(true, cx))
             || self.starting().is_some();
         if shown && let Some(then) = self.first_screen.take() {
             cx.defer(then);
