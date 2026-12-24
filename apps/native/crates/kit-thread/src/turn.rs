@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use althar_kit::{
     control,
-    css::{El, Module, State, el},
+    css::{self, El, Module, State, el, kept::Latest},
     forced::{self, Kind},
     observe::ObservePart as _,
     primitives::{ActionButton, CopyButton, CopyText, Model, ModelInfo},
@@ -165,9 +165,51 @@ impl RenderOnce for Turn {
     }
 }
 
+/// The row of what can be done with a turn: Copy, Quote where it can be, and the note at its end.
+fn actions_of(
+    id: &ElementId,
+    copy: Option<SharedString>,
+    quotes: bool,
+    on_quote: &Latest<Option<OnQuote>>,
+    meta: Option<AnyElement>,
+) -> El {
+    let t = words().kit.thread.turn;
+    let mut actions = el(&STYLES, "actions")
+        .attr("data-turn-actions", "")
+        .on(div().id((id.clone(), "actions")))
+        .finish(|actions| actions.part("actions").into_any_element());
+    if let Some(copy) = copy {
+        let text = t.copy.map_or_else(CopyText::default, |copy| CopyText {
+            copy: copy.copy.map(Into::into),
+            copied: copy.copied.map(Into::into),
+            failed: copy.failed.map(Into::into),
+        });
+        // Copy, and beside it the live region the web says its result through: empty, and an item of the row.
+        actions = actions
+            .element(CopyButton::new((id.clone(), "copy"), copy).text(text))
+            .child(El::new().tag("span"));
+    }
+    if quotes {
+        let on_quote = on_quote.clone();
+        let quote: ElementId = (id.clone(), "quote").into();
+        actions = actions.element(lazy(move |_, _| {
+            ActionButton::new(quote, t.quote)
+                .icon(IconName::Quote)
+                .on_click(move |_, window, cx| {
+                    if let Some(on_quote) = on_quote.get() {
+                        on_quote(window, cx);
+                    }
+                })
+        }));
+    }
+    if let Some(meta) = meta {
+        actions = actions.child(el(&STYLES, "meta").tag("span").element(meta));
+    }
+    actions
+}
+
 impl IntoEl for Turn {
     fn into_el(self, window: &mut Window, cx: &mut App) -> El {
-        let t = words().kit.thread.turn;
         let name = self.name();
         let id = self.id.clone();
         // A story's forced hover, which shows its actions as the pointer over it does.
@@ -215,33 +257,22 @@ impl IntoEl for Turn {
         }
         turn = holding(turn, self.children);
         if self.copy.is_some() || self.on_quote.is_some() || self.meta.is_some() {
-            let mut actions = el(&STYLES, "actions")
-                .attr("data-turn-actions", "")
-                .on(div().id((id.clone(), "actions")))
-                .finish(|actions| actions.part("actions").into_any_element());
-            if let Some(copy) = self.copy {
-                let text = t.copy.map_or_else(CopyText::default, |copy| CopyText {
-                    copy: copy.copy.map(Into::into),
-                    copied: copy.copied.map(Into::into),
-                    failed: copy.failed.map(Into::into),
-                });
-                // Copy, and beside it the live region the web says its result through: empty, and an item of the row.
-                actions = actions
-                    .element(CopyButton::new((id.clone(), "copy"), copy).text(text))
-                    .child(El::new().tag("span"));
-            }
-            if let Some(on_quote) = self.on_quote {
-                let quote: ElementId = (id.clone(), "quote").into();
-                actions = actions.element(lazy(move |_, _| {
-                    ActionButton::new(quote, t.quote)
-                        .icon(IconName::Quote)
-                        .on_click(move |_, window, cx| on_quote(window, cx))
-                }));
-            }
-            if let Some(meta) = self.meta {
-                actions = actions.child(el(&STYLES, "meta").tag("span").element(meta));
-            }
-            turn = turn.child(actions);
+            let quotes = self.on_quote.is_some();
+            let quote = Latest::of((id.clone(), "on-quote"), self.on_quote, window, cx);
+            let actions = {
+                let (id, copy) = (id.clone(), self.copy.clone());
+                move |meta| actions_of(&id, copy.clone(), quotes, &quote, meta)
+            };
+            turn = match self.meta {
+                Some(meta) => turn.child(actions(Some(meta))),
+                // Drawn alone as they come and go with the pointer over the turn, and not all it says with them.
+                None => turn.element_like(
+                    el(&STYLES, "actions").attr("data-turn-actions", ""),
+                    css::kept((id, "actions-kept"), (self.copy, quotes), move |_, _| {
+                        actions(None)
+                    }),
+                ),
+            };
         }
         turn
     }
