@@ -172,6 +172,8 @@ pub struct AccountSection {
     scope: Scope,
     /// Signed out from here: the way in says so.
     left: State<bool>,
+    /// Somebody was signed in as the page was last drawn.
+    held: Cell<bool>,
 }
 
 impl AccountSection {
@@ -190,6 +192,7 @@ impl AccountSection {
             host,
             scope: scope.clone(),
             left: State::new(false, scope),
+            held: Cell::new(false),
         })
     }
 
@@ -198,7 +201,13 @@ impl AccountSection {
         self.model.window_focused();
     }
 
-    pub fn draw(self: &Rc<AccountSection>, own: &OwnAccount) -> Vec<AnyElement> {
+    /// Its parts, and `at_top` as they become the short way in: the page goes back to its top, as a browser's scroll
+    /// anchoring takes it, rather than stay past the end of what is left.
+    pub fn draw(
+        self: &Rc<AccountSection>,
+        own: &OwnAccount,
+        at_top: impl FnOnce(),
+    ) -> Vec<AnyElement> {
         self.model.sign_in_moved();
         let Some(account) = self.model.account() else {
             return Vec::new();
@@ -206,6 +215,9 @@ impl AccountSection {
         // Taken once: signing out later starts nothing, and signed in there is nothing to start.
         if own.asked.take() && account.person.is_none() {
             self.sign_in.sign_in();
+        }
+        if self.held.replace(account.person.is_some()) && account.person.is_none() {
+            at_top();
         }
         match &account.person {
             Some(person) => self.signed_in(person),

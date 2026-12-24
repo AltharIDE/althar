@@ -609,6 +609,66 @@ mod dictation {
         (numbers[0], numbers[numbers.len() - 1])
     }
 
+    /// The tray closed with the focus in it, the microphone has it again: Enter opens it afresh.
+    #[test]
+    fn its_microphone_takes_the_focus_back_as_its_tray_closes() {
+        use crate::dictation_tray::{DictationState, DictationTray};
+        let log = log();
+        set(&log, |log| log.dictation = Some(Dictation::default()));
+        let asks = Rc::new(std::cell::Cell::new(false));
+        let mut app = app();
+        let (opens, at) = (asks.clone(), asks.clone());
+        let draws = host(
+            &log,
+            |_, _| {},
+            move |composer, _| {
+                let (opens, closes) = (opens.clone(), at.clone());
+                let composer = composer.handlers(ComposerHandlers {
+                    on_start_dictation: Some(Rc::new(move |window: &mut Window, _: &mut App| {
+                        opens.set(true);
+                        window.refresh();
+                    })),
+                    ..ComposerHandlers::default()
+                });
+                match at.get() {
+                    true => composer.tray(
+                        DictationTray::new(
+                            "tray",
+                            DictationState::Offer {
+                                size: "480 MB".into(),
+                            },
+                        )
+                        .on_download(|_, _| {})
+                        .on_dismiss(move |window, _| {
+                            closes.set(false);
+                            window.refresh();
+                        }),
+                    ),
+                    false => composer,
+                }
+            },
+        );
+        let cx = open(&mut app, draws);
+        let presses = |name: &str, cx: &mut VisualTestContext| {
+            let all = with_role(Role::Button, cx);
+            let names: Vec<_> = all.iter().map(|node| node.node.label()).collect();
+            let node = (all.iter())
+                .find(|node| node.node.label() == Some(name))
+                .unwrap_or_else(|| panic!("{name}, among {names:?}"));
+            click(node.bounds.center(), cx);
+            (0..3).for_each(|_| frame(cx));
+        };
+        presses("Dictate", cx);
+        assert!(asks.get());
+        // The focus is in the tray, on what was pressed there.
+        presses("Download", cx);
+        for (key, open) in [("escape", false), ("enter", true)] {
+            keys(key, cx);
+            (0..3).for_each(|_| frame(cx));
+            assert_eq!(asks.get(), open, "{key}");
+        }
+    }
+
     /// The field is the same one once its words stop arriving: what it keeps, its focus and its scroll among it, is
     /// known by its id.
     #[test]
@@ -1424,6 +1484,53 @@ mod send_now {
             let send_now = button("Send now", cx).expect("Send now is named");
             let words = crate::harness::words_of(&send_now, cx);
             assert_eq!(words.contains("Send now"), said, "{width} px: {words:?}");
+        }
+    }
+}
+
+mod narrowest {
+    use gpui_kit::{ParentElement as _, Styled as _, div, px};
+
+    use super::*;
+    use crate::model_pick::{ModelPick, ModelPickProps};
+
+    /// Narrowest, the picker is its mark and effort: its model's name goes, and how it is reached with it.
+    #[test]
+    fn the_picker_says_how_its_model_is_reached_only_beside_its_name() {
+        for (width, said) in [(700., true), (300., false)] {
+            let log = log();
+            let draw = host(
+                &log,
+                |_, _| {},
+                |composer, _| {
+                    let model = serde_json::json!({
+                        "id": "small", "name": "Small", "short": "Small", "via": "via the kestrel runtime",
+                    });
+                    composer.picker(ModelPick::new(
+                        "pick",
+                        ModelPickProps {
+                            model: serde_json::from_value(model).unwrap(),
+                            owner: "Lead".into(),
+                            ..ModelPickProps::default()
+                        },
+                    ))
+                },
+            );
+            let mut app = app();
+            let cx = open(&mut app, move |window, cx| {
+                div()
+                    .w(px(width))
+                    .child(draw(window, cx))
+                    .into_any_element()
+            });
+            cx.simulate_accessibility_activation();
+            // The container's size holds from the frame after it was measured.
+            frame(cx);
+            frame(cx);
+            let tree = cx
+                .update(|window, _| window.debug_a11y_tree_json())
+                .unwrap_or_default();
+            assert_eq!(tree.contains("via the kestrel runtime"), said, "{width} px");
         }
     }
 }

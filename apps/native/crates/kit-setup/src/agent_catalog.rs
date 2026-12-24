@@ -1093,7 +1093,7 @@ fn catalog_picker(picker: Picker, window: &mut Window, cx: &mut App) -> El {
                 .attr("type", "search")
                 .on(field_host)
                 .observed()
-                .element(LineInput::new(&find)),
+                .element(LineInput::new(&find).spell_check(false)),
         );
 
     let mut results = el(&PICKER, "results").id((id.clone(), "results")).child({
@@ -1322,7 +1322,6 @@ mod tests {
         use gpui_kit::{Role, div, prelude::*, px};
 
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let cx = open(&mut app, |_, _| {
             let props: AgentCatalogProps = serde_json::from_value(serde_json::json!({
                 "active": true, "items": [], "connections": [], "busy": [],
@@ -1562,7 +1561,6 @@ mod drawn {
         heard: &Heard,
         app: &'a mut TestAppContext,
     ) -> &'a mut VisualTestContext {
-        app.update(gpui_kit::base::init);
         let heard = heard.clone();
         open(app, move |_, _| {
             let (refreshed, checked, removed, saved) = (
@@ -1722,7 +1720,6 @@ mod drawn {
         }
 
         fn open<'a>(&self, app: &'a mut TestAppContext) -> &'a mut VisualTestContext {
-            app.update(gpui_kit::base::init);
             let live = self.clone();
             let cx = open(app, move |_, _| {
                 let heard = live.heard.clone();
@@ -1770,7 +1767,6 @@ mod drawn {
         use gpui_kit::{Role, prelude::*};
         let top = |refreshing: bool| {
             let mut app = app();
-            app.update(gpui_kit::base::init);
             let cx = open(&mut app, move |_, _| {
                 let props: AgentCatalogProps = serde_json::from_value(serde_json::json!({
                     "active": true, "connections": [], "refreshing": refreshing,

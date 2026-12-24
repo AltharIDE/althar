@@ -106,6 +106,8 @@ struct Info {
     description: Option<SharedString>,
 }
 
+impl althar_kit::primitives::Presses for Info {}
+
 impl Opener for Info {
     fn opening(mut self, opening: Opening) -> (AnyElement, bool) {
         self.focus = Some(opening.focus);

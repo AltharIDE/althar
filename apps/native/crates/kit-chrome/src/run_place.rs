@@ -117,11 +117,6 @@ impl BranchChoice {
     }
 }
 
-/// `choiceKey`.
-pub fn choice_key(choice: &BranchChoice) -> String {
-    choice.key()
-}
-
 /// What a place is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -887,7 +882,12 @@ impl RenderOnce for Places {
                             .text_size(px(13.))
                             .text_color(colour(theme.t_1))
                             .cursor_text()
-                            .child(div().flex_1().min_w(px(0.)).child(LineInput::new(&input)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .child(LineInput::new(&input).spell_check(false)),
+                            )
                             .observe(),
                     )
                     .element(
@@ -1082,8 +1082,7 @@ impl RenderOnce for Places {
             .child(
                 El::new()
                     .tag("span")
-                    .attr("aria-live", "polite")
-                    .element(althar_kit::aria::says((id.clone(), "found"), found.clone()))
+                    .live((id.clone(), "found"))
                     .when(typed, |live| live.element(VisuallyHidden::new(found))),
             )
             .children(hosts)
@@ -1361,7 +1360,7 @@ mod tests {
     #[test]
     fn a_choice_becomes_a_place_keyed_as_it_is() {
         let place = place_of(&pr());
-        assert_eq!(place.key, choice_key(&pr()));
+        assert_eq!(place.key, pr().key());
         assert_eq!(
             (place.kind, place.label.as_str(), place.detail.as_deref()),
             (PlaceKind::Pull, "PR #12", Some("Batch payouts"))

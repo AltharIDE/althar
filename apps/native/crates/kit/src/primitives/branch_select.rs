@@ -315,6 +315,7 @@ impl RenderOnce for BranchSelect {
                 })
                 .child(
                     Field::new((id.clone(), "find"))
+                        .spell_check(false)
                         .combobox()
                         .placeholder(text.find)
                         .aria_label(text.find)
@@ -682,7 +683,7 @@ mod plays {
     use gpui_kit::{IntoElement as _, SharedString, VisualTestContext, accesskit};
 
     use super::{BranchSelect, BranchSelectProps};
-    use crate::primitives::harness::{after, app, keys, nodes, open};
+    use crate::harness::{after, app, keys, nodes, open};
 
     fn options(cx: &mut VisualTestContext) -> Vec<accesskit::Node> {
         nodes(cx)

@@ -220,6 +220,7 @@ impl RenderOnce for CommandComposer {
         };
         let typed = changes(|one, value| one.typed = value.to_string());
         let field = Field::new("command-typed")
+            .spell_check(false)
             .placeholder(t.placeholder)
             .aria_label(t.field)
             .invalid(matches!(added, Added::Problem(_)))

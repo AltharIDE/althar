@@ -137,7 +137,7 @@ pub struct Shared {
     /// Its last load failed, until it sets out again: what Chrome shows in its place, which loads as a page does and is
     /// titled as one, is none, and is drawn as none.
     pub failed: AtomicBool,
-    /// It makes no sound.
+    /// It makes no sound, whatever the others do.
     pub muted: AtomicBool,
     /// The address the page's last navigation set out for, before any redirect, and the one its document stands at.
     pub setting_out: Mutex<String>,
@@ -154,7 +154,15 @@ pub struct Held<T>(pub T);
 // SAFETY: CEF's ref-counted callbacks are thread-safe; one is only called, never shared mutably.
 unsafe impl<T> Send for Held<T> {}
 
+/// Every page makes no sound for now (`ToHelper::Silent`).
+pub static SILENT: AtomicBool = AtomicBool::new(false);
+
 impl Shared {
+    /// Whether it is to make no sound: muted itself, or while every page is.
+    pub fn quiet(&self) -> bool {
+        self.muted.load(Ordering::SeqCst) || SILENT.load(Ordering::SeqCst)
+    }
+
     /// Where Althar sent the page, or nowhere.
     pub fn send_to(&self, host: Option<String>) {
         *self
@@ -341,6 +349,18 @@ wrap_render_handler! {
             say(&FromHelper::Caret { page: self.shared.page, x: left, y: top, width: right - left, height: bottom - top });
         }
 
+        fn on_text_selection_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            selected_text: Option<&CefString>,
+            _selected_range: Option<&Range>,
+        ) {
+            let text = selected_text.map(ToString::to_string).unwrap_or_default();
+            if cfg!(any(target_os = "linux", target_os = "macos")) {
+                say(&FromHelper::Selected { page: self.shared.page, text });
+            }
+        }
+
         fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
             if crate::debugging() {
                 eprintln!("althar-web-helper: page {} popup shown {show}", self.shared.page);
@@ -486,7 +506,7 @@ wrap_load_handler! {
         ) {
             let Some(browser) = browser else { return };
             // Muted before it first loads, Chromium forgets it.
-            if self.shared.muted.load(Ordering::SeqCst) && let Some(host) = browser.host() {
+            if self.shared.quiet() && let Some(host) = browser.host() {
                 host.set_audio_muted(1);
             }
             // Where Althar sent it has ended, however it did.

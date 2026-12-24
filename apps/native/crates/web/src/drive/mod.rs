@@ -14,10 +14,6 @@ pub mod logs;
 pub mod read;
 pub mod words;
 
-/// The isolated world an agent's script runs in: neither the page's (0), the overlay and driver's (7301), nor
-/// Electron's for a preload (999).
-pub const WORLD_EVAL: u32 = 7_302;
-
 /// How long things take, in milliseconds; a test sets its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pace {

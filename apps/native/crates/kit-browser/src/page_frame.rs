@@ -331,6 +331,7 @@ impl RenderOnce for CommentBox {
                 muted_foreground: colour(theme.t_3),
                 caret: colour(theme.t_1),
                 selection: colour(theme.selection),
+                diagnostics: althar_kit::spelling::marks(),
                 ..InputEditorStyle::default()
             })
         });
@@ -368,6 +369,8 @@ impl RenderOnce for CommentBox {
             });
         }
         let focus = gpui_kit::Focusable::focus_handle(area.read(cx), cx);
+        let focused = focus.is_focused(window);
+        althar_kit::spelling::follow(&area, true, focused, window, cx);
         let note = area.read(cx).value();
         let blank = note.trim().is_empty();
 

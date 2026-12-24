@@ -116,6 +116,7 @@ impl RenderOnce for WorkerUpdateStrip {
             });
         let text = el(&STYLES, "updateText")
             .tag("span")
+            .live(sub(&id, "said"))
             .child(
                 el(&STYLES, "updateTitle")
                     .tag("span")
@@ -276,7 +277,6 @@ mod tests {
     }
 
     fn strip<'a>(app: &'a mut TestAppContext, shown: &Shown) -> &'a mut VisualTestContext {
-        app.update(gpui_kit::base::init);
         let shown = shown.clone();
         open(app, move |_, _| {
             let fleet = shown.fleet.borrow().clone().expect("a fleet");

@@ -312,7 +312,7 @@ impl RenderOnce for Finder {
             // The `<input>`'s box, which is a line of its own type high (below).
             .h_full()
             .cursor_text()
-            .child(LineInput::new(&line))
+            .child(LineInput::new(&line).spell_check(false))
             .aria(Aria {
                 has_popup: Some(HasPopup::Listbox),
                 ..Aria::default()
@@ -452,11 +452,7 @@ impl RenderOnce for Finder {
             .child(
                 el(&STYLES, "said")
                     .tag("span")
-                    .attr("aria-live", "polite")
-                    .element(althar_kit::aria::says(
-                        (id.clone(), "said"),
-                        said.clone().unwrap_or_default(),
-                    ))
+                    .live((id.clone(), "said"))
                     .when_some(said, |said, words| said.element(VisuallyHidden::new(words))),
             )
             .child(results)
@@ -491,105 +487,6 @@ impl RenderOnce for Finder {
                     .flex()
                     .justify_center()
                     .child(dialog.into_any_element()),
-            )
-            .into_any_element();
-        deferred(
-            anchored()
-                .position(point(px(0.), px(0.)))
-                .child(Layered(layer)),
-        )
-        .with_priority(althar_tokens::Z_DIALOG as usize)
-    }
-}
-
-/// `chrome/Finder/SearchDialog`: a shortcut-opened palette, a modal over the window that holds what its consumer gives
-/// it, named by `title`. Escape is left to what it holds (the search field owns its steps), a press on the scrim
-/// closes it, and Tab is the consumer's: the web's Radix traps focus and gives it back to what had it on close, which
-/// a part that is only drawn while open can't see to; the consumer, which draws it, returns focus itself.
-///
-/// The web hands it the `box` and `scrim` elements as refs and their classes; here the consumer styles the box
-/// through [`Styled`] and the scrim is the kit's.
-#[derive(IntoElement)]
-pub struct SearchDialog {
-    id: ElementId,
-    title: SharedString,
-    on_close: OnClose,
-    children: Vec<AnyElement>,
-    style: gpui_kit::StyleRefinement,
-}
-
-impl SearchDialog {
-    pub fn new(
-        id: impl Into<ElementId>,
-        title: impl Into<SharedString>,
-        on_close: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> SearchDialog {
-        SearchDialog {
-            id: id.into(),
-            title: title.into(),
-            on_close: Rc::new(on_close),
-            children: Vec::new(),
-            style: gpui_kit::StyleRefinement::default(),
-        }
-    }
-}
-
-impl gpui_kit::ParentElement for SearchDialog {
-    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
-    }
-}
-
-impl gpui_kit::Styled for SearchDialog {
-    fn style(&mut self) -> &mut gpui_kit::StyleRefinement {
-        &mut self.style
-    }
-}
-
-impl RenderOnce for SearchDialog {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
-        let viewport = window.viewport_size();
-        let id = self.id.clone();
-        let close = self.on_close.clone();
-        let mut dialog = div()
-            .id((id.clone(), "box"))
-            .role(Role::Dialog)
-            .aria_label(self.title.clone())
-            // A press in the box is not one on the scrim under it.
-            .occlude()
-            .children(self.children);
-        gpui_kit::Refineable::refine(dialog.style(), &self.style);
-        let layer = div()
-            .id((id.clone(), "layer"))
-            .relative()
-            .w(viewport.width)
-            .h(viewport.height)
-            .occlude()
-            .child(
-                div()
-                    .id((id.clone(), "scrim"))
-                    .absolute()
-                    .size_full()
-                    .bg(colour(theme.scrim))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| close(window, cx)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(viewport.height * 0.14)
-                    .left_0()
-                    .w_full()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        dialog
-                            .aria(Aria {
-                                covers: true,
-                                ..Aria::default()
-                            })
-                            .observe(),
-                    ),
             )
             .into_any_element();
         deferred(
@@ -742,7 +639,7 @@ impl Element for Layered {
 mod tests {
     use std::cell::RefCell;
 
-    use gpui_kit::{Role, div};
+    use gpui_kit::Role;
 
     use super::*;
     use crate::offline::harness;
@@ -1083,24 +980,5 @@ mod tests {
         assert_eq!(shown.borrow().closed, 0);
         harness::click(gpui_kit::point(gpui_kit::px(8.), gpui_kit::px(8.)), cx);
         assert_eq!(shown.borrow().closed, 1);
-    }
-
-    /// `the Finder dialog`: Escape is the search field's, a press on the scrim closes it, and what it holds is drawn.
-    #[test]
-    fn the_dialog_leaves_escape_to_what_it_holds() {
-        let (closed, mut app) = (Rc::new(Cell::new(0)), harness::app());
-        let seen = closed.clone();
-        let cx = harness::open(&mut app, move |_, _| {
-            let seen = seen.clone();
-            SearchDialog::new("palette", "Finder", move |_, _| seen.set(seen.get() + 1))
-                .child(div().id("held").child("Search tasks"))
-                .into_any_element()
-        });
-        harness::node(cx, Role::Dialog, "Finder");
-        assert!(harness::texts(cx).iter().any(|t| t == "Search tasks"));
-        harness::keys("escape", cx);
-        assert_eq!(closed.get(), 0);
-        harness::click(gpui_kit::point(gpui_kit::px(8.), gpui_kit::px(8.)), cx);
-        assert_eq!(closed.get(), 1);
     }
 }

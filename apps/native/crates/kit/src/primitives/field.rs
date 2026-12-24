@@ -107,6 +107,8 @@ pub struct Field {
     on_change: Option<ChangeHandler>,
     /// Enter in an area sends rather than breaking the line.
     enter_sends: bool,
+    /// Its spelling isn't checked (`spellCheck={false}`).
+    unchecked: bool,
     on_secondary_enter: Option<Then>,
     focus_when: Option<Rc<Cell<bool>>>,
     forced: Forced,
@@ -151,6 +153,7 @@ impl Field {
             on_change: None,
             on_secondary_enter: None,
             enter_sends: false,
+            unchecked: false,
             focus_when: None,
             attrs: Vec::new(),
             given_on: None,
@@ -275,6 +278,12 @@ impl Field {
         window.with_id(ElementId::from(std::any::type_name::<Field>()), |window| {
             window.use_keyed_state((id, "line"), cx, InputState::new)
         })
+    }
+
+    /// Whether its spelling is checked (`spellCheck`), as a browser checks it unless it is told not to.
+    pub fn spell_check(mut self, checked: bool) -> Field {
+        self.unchecked = !checked;
+        self
     }
 
     /// Called with what it holds each time it changes.
@@ -549,6 +558,7 @@ impl RenderOnce for Field {
                 muted_foreground: colour(theme.t_3),
                 caret: colour(theme.t_1),
                 selection: colour(theme.selection),
+                diagnostics: crate::spelling::marks(),
                 ..InputEditorStyle::default()
             },
             disabled,
@@ -724,8 +734,14 @@ impl RenderOnce for Field {
                 .into_any_element()
         } else {
             match &kept {
-                Kept::Line(state) => super::LineInput::new(state).into_any_element(),
-                Kept::Lines(state) => Textarea::new(state).into_any_element(),
+                Kept::Line(state) => super::LineInput::new(state)
+                    .spell_check(!self.unchecked)
+                    .into_any_element(),
+                Kept::Lines(state) => {
+                    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+                    crate::spelling::follow(state, !self.unchecked, focused, window, cx);
+                    Textarea::new(state).into_any_element()
+                }
             }
         };
 
@@ -1101,7 +1117,7 @@ mod tests {
     use super::*;
     use crate::{
         css::El,
-        primitives::harness::{app, frame, keys, open},
+        harness::{app, frame, keys, open},
     };
 
     /// Tab leaves a field of several lines for the next, and Shift-Tab goes back, its words as they were.
@@ -1251,8 +1267,7 @@ mod tests {
                 .child(Field::area("notes").aria_label("Notes").rows(3))
                 .into_any_element()
         });
-        let tall =
-            |cx: &mut gpui_kit::VisualTestContext| crate::primitives::harness::nodes(cx)[0].bounds;
+        let tall = |cx: &mut gpui_kit::VisualTestContext| crate::harness::nodes(cx)[0].bounds;
         let before = tall(cx);
         let grip = before.bottom_right() - gpui_kit::point(px(4.), px(4.));
         let none = gpui_kit::Modifiers::default();
@@ -1284,7 +1299,7 @@ mod tests {
                 .p(px(3.))
                 .into_any_element()
         });
-        let tall = crate::primitives::harness::nodes(cx)[0].bounds.size.height;
+        let tall = crate::harness::nodes(cx)[0].bounds.size.height;
         assert_eq!(tall, px(2. * 14. * 1.5 + 6.));
     }
 

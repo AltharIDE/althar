@@ -16,7 +16,8 @@ use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::brands::Brand;
 use althar_kit::foundations::{BrandMark, Icon, IconName};
 use althar_kit::primitives::{
-    Button, ButtonSize, ButtonVariant, Dialog, IconButton, IconButtonSize, Problem, Switch,
+    Button, ButtonSize, ButtonVariant, Dialog, HeadingLevel, IconButton, IconButtonSize, Problem,
+    Switch,
 };
 use althar_kit_setup::tool_tiles::{
     AddServerDialog, AddSkillDialog, Failed, Reach, ServerSheet, ServerStarter, ServerTileModel,
@@ -271,12 +272,14 @@ fn picture(name: &str, brand: Option<Brand>) -> AnyElement {
     }
 }
 
-fn waits(tone: TileTone, said: impl Into<SharedString>) -> Said {
+fn waits(item: SettingItem, tone: TileTone, said: impl Into<SharedString>) -> SettingItem {
     let class = match tone {
         TileTone::Failed => "failed",
         TileTone::Yours => "yours",
     };
-    Said::element(el(&STYLES, class).tag("span").text(said.into()))
+    let said = said.into();
+    let line = el(&STYLES, class).tag("span").text(said.clone());
+    item.detail_saying(said, Said::element(line))
 }
 
 fn names_of(agents: &[ToolAgentView], ids: &[SharedString]) -> Vec<String> {
@@ -773,12 +776,16 @@ impl ToolsSection {
             false => reach_of(server, projects, &words().kit.setup.tool_words),
         };
         drawn = match server_waits(server, agents, sync) {
-            Some((tone, said)) => drawn.detail(waits(tone, said)),
+            Some((tone, said)) => waits(drawn, tone, said),
             None if reach.is_empty() => drawn.detail(runs).mono(true),
-            None => drawn.detail(Said::Line(vec![
-                Bit::Words(format!("{reach} · ").into()),
-                Bit::Span(Box::new(el(&STYLES, "code").tag("code").text(runs))),
-            ])),
+            None => {
+                let heard = format!("{reach} · {runs}");
+                let line = vec![
+                    Bit::Words(format!("{reach} · ").into()),
+                    Bit::Span(Box::new(el(&STYLES, "code").tag("code").text(runs))),
+                ];
+                drawn.detail_saying(heard, Said::Line(line))
+            }
         };
         self.item(
             Item {
@@ -854,6 +861,7 @@ impl ToolsSection {
             sync,
             files,
         )
+        .heading_level(HeadingLevel::H2)
         .files_error(unread)
         .on_retry_files(self.act(move |me| {
             let read = keys::server_detail(&detail_name, detail_repository.as_deref());
@@ -1336,10 +1344,17 @@ impl ToolsSection {
     ) -> SettingItem {
         let t = &words().kit.setup.skill_tiles;
         // It didn't load, an update waits, else who gets it where that differs and what it is.
-        let detail = match &skill.failed {
-            Some(failed) if failed.loads == Some(true) => waits(TileTone::Failed, t.front_ignored),
-            Some(_) => waits(TileTone::Failed, t.didnt_load),
-            None if skill.update => waits(TileTone::Yours, t.update_ready),
+        let drawn = SettingItem::new(
+            (ElementId::from("skill"), skill.id.clone()),
+            skill.name.clone(),
+        )
+        .icon(IconName::Knowledge);
+        let drawn = match &skill.failed {
+            Some(failed) if failed.loads == Some(true) => {
+                waits(drawn, TileTone::Failed, t.front_ignored)
+            }
+            Some(_) => waits(drawn, TileTone::Failed, t.didnt_load),
+            None if skill.update => waits(drawn, TileTone::Yours, t.update_ready),
             None => {
                 let reach = match skill.roles.is_empty() {
                     true => String::new(),
@@ -1349,7 +1364,7 @@ impl ToolsSection {
                     .into_iter()
                     .filter(|one| !one.is_empty())
                     .collect();
-                said.join(" · ").into()
+                drawn.detail(said.join(" · "))
             }
         };
         self.item(
@@ -1360,12 +1375,7 @@ impl ToolsSection {
                 on: !skill.roles.is_empty(),
                 holders: holders_of(&skill.here, agents),
                 removes: skill.from.is_some() && skill.repository.is_none(),
-                drawn: SettingItem::new(
-                    (ElementId::from("skill"), skill.id.clone()),
-                    skill.name.clone(),
-                )
-                .icon(IconName::Knowledge)
-                .detail(detail),
+                drawn,
             },
             agents,
         )
@@ -1390,6 +1400,7 @@ impl ToolsSection {
             projects.to_vec(),
             self.back(),
         )
+        .heading_level(HeadingLevel::H2)
         .back(words().app.settings.tool_item.skills.back)
         .on_roles(move |roles, _, _| {
             let roles: Vec<&str> = roles.iter().map(|role| role.name()).collect();

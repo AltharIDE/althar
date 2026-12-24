@@ -3,8 +3,9 @@
 GPUI, and the crates our patches to it reach, as crates.io published them, with our patches applied. The workspace
 takes them in place of the published crates through `[patch.crates-io]` (`../Cargo.toml`); they aren't members of it,
 so `cargo fmt --all` and the workspace's clippy and tests don't descend into them, and Vite+'s format and lint skip
-this folder (the root `vite.config.ts`). Each patch is offered upstream; when one lands, the pin moves and the patch
-goes ([the plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](../../../docs/research/native-gates.md)).
+this folder (the root `vite.config.ts`). Which patches could be offered upstream, by number, is in [the
+architecture](../ARCHITECTURE.md#the-vendored-patches); when one lands, the pin moves and the patch goes ([the
+plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](../../../docs/research/native-gates.md)).
 
 | Crate | Version | Upstream | Licence |
 |---|---|---|---|
@@ -755,6 +756,29 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 175. **A keyboard with no keymap ends no app on Wayland** (`gpui_platform_linux`). A compositor may give a keyboard with no
     keymap, as one a program makes until it presses something, and its modifiers and keys unwrapped one. They are passed
     by, and a keymap that can't be read leaves the one before.
+176. **A wrong word is marked as Chromium marks it** (`gpui`, `gpui_renderer_wgpu`, `gpui_renderer_d3d11`,
+    `gpui_platform_apple`). GPUI's wave is nine pixels long and hangs from the font's descent.
+    `UnderlineStyle::spelling_mark` is Chromium's: six pixels long, begun at its top, and as far under the baseline as
+    Chromium puts it at each scale, the same under text of any size.
+177. **What a picture may do is what it is in a browser** (`gpui`). An SVG drawn as a picture shows the pictures written in it
+    alone: usvg read a file by the path an `<image>` named, whoever wrote it, and waited on a pipe for ever. A picture that
+    says it is larger than 1 GB decoded, one in an SVG and a GIF's frame among them, can't be drawn: its buffer was made by
+    its header's word, which ended the app. An SVG packed with gzip is unpacked only where what it makes can be held.
+178. **A window on Wayland has its own icon** (`gpui_platform_linux`). GPUI gave a window's icon to X11 alone. A desktop that
+    takes one on Wayland (xdg-toplevel-icon, as KDE's does) is given it, as Chromium gives its own: without it, an AppImage,
+    which no desktop entry stands for, shows none.
+179. **A box scrolls to what a box inside it shows past its own edges** (`taffy`). Patch 85's scroll range counted a
+    box's children alone, so what overflowed a box inside one, visibly, couldn't be scrolled to: a column wider than
+    its side. As CSS's scrollable overflow has it, that counts too; what a box clips still doesn't.
+180. **An input marks its wrong words as Chromium does** (`gpui-base`). With patch 176's mark, where they had an editor's
+    diagnostic.
+182. **What is live is said to be, and what can be pressed is out of reach behind a dialog** (`gpui`). A status and an alert
+    are live by their role, as ARIA has it, where AccessKit reads out only what a node says is live. Behind a modal
+    dialog what is live still speaks (patch 109), and what holds it was kept with it: a Copy button, for the region in it
+    that says it copied, could still be reached and pressed. What is live in what can be pressed is read alone.
+    What had the focus in the dialog gone, the focus is said to be on the dialog, not on the window.
+183. **What has the focus in a window nothing was pressed in shows it** (`gpui`). What takes the focus by itself as a window
+    opens, as the button a question starts on, matches `:focus-visible` in a page until a pointer is pressed in it.
 184. **A frame draws what it changed of the last** (`gpui`, `gpui_renderer_wgpu`), where the processor draws: with a
     graphics card it is drawn whole as ever. The window is cut into squares of 64 device px (`gpui::Squares`), all that is
     drawn in one is folded into a number in the order it is drawn, and those whose number is another are drawn again over
@@ -767,6 +791,23 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     both wait for the drawing. `GPUI_KEEP_FRAME` says `1` or `0` over the
     adapter, and `GPUI_CHECK_KEPT_FRAME=<file>` has the headless renderer draw every frame both ways and write whether
     they are the same, to the pixel: `GPUI_CHECK_KEPT_FRAME=out.log althar-gallery capture …` does that over the stories.
+185. **An old software Vulkan comes after OpenGL** (`gpui_renderer_wgpu`). Mesa's Vulkan on the processor before 25, as
+    Ubuntu 22.04 and Debian 12 have it, opens a window and shows nothing in it, while the same Mesa's OpenGL draws it whole.
+186. **What a transform moves is scrolled to where it is shown** (`taffy`, `gpui`). Patch 179 counted a box where it is laid
+    out. A conversation's wide picture begins at the middle of its column and is moved back by half of itself, so the
+    conversation scrolled sideways and kept the room of a scrollbar at its foot, where its last line was cut. A style says
+    how far its transform moves it at rest (`Style::moved`), and what holds it scrolls by that.
+189. **A window whose GPU doesn't come back is drawn by software** (`gpui_renderer_wgpu`). Once a device was lost, only another
+    GPU was taken for it, looked for each frame for as long as it took: a computer whose GPU is gone (an external one
+    unplugged, a driver that stays down), or that never had one, showed its last frame for good. Software is taken after ten
+    tries, or at once where it was software that drew, as Chromium goes over to it.
+190. **A window on X11 follows the desktop's scale as it changes** (`gpui_platform_linux`). A desktop's text size and scale come
+    by `Xft.dpi`, which was read once, as the app started. The root window's resources are listened to, and each window is
+    drawn at the new scale where it is, as Chromium draws its own. The least a window may be was said in pixels of scale 1, too.
+191. **Work asked for as Windows ends the process is let be** (`gpui_platform_windows`). A value a thread keeps for itself is
+    dropped as the process ends, and may ask for work or a timer as it goes. The thread pool raises an exception at that
+    (0xC000000D), by which an app that quit as it was asked to had crashed: Windows reported it, and Althar's next launch
+    said so.
 
 ### What the patches don't do yet
 
@@ -794,9 +835,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
   in its turned box. Lines that go left to right (`vertical-lr`) have no turn of their own.
 - The test platform rasterises no glyphs, so `painted_glyph_bounds` is empty there and no test reads it yet: the
   turn of a glyph's sprite is checked by eye, on a real renderer.
-179. **A box scrolls to what a box inside it shows past its own edges** (`taffy`). Patch 85's scroll range counted a
-    box's children alone, so what overflowed a box inside one, visibly, couldn't be scrolled to: a column wider than
-    its side. As CSS's scrollable overflow has it, that counts too; what a box clips still doesn't.
 
 ## What is pruned
 

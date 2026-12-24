@@ -2,7 +2,8 @@
 
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement, IntoElement,
-    RenderOnce, Rgba, SharedString, StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
+    RenderOnce, Rgba, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
+    Window, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -34,6 +35,7 @@ pub struct LinkButtonProps {
 /// hover, so the row names itself a group (`.group("row")`) and the link is told it ([`LinkButton::reveal_in`]).
 #[derive(IntoElement)]
 pub struct LinkButton {
+    link: bool,
     id: ElementId,
     label: SharedString,
     props: LinkButtonProps,
@@ -67,6 +69,7 @@ pub struct LinkButton {
 impl LinkButton {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> LinkButton {
         LinkButton {
+            link: false,
             id: id.into(),
             label: label.into(),
             props: LinkButtonProps::default(),
@@ -172,6 +175,12 @@ impl LinkButton {
         self
     }
 
+    /// It goes to an address, as an `<a>` looking as it does: read out as a link.
+    pub fn link(mut self, link: bool) -> LinkButton {
+        self.link = link;
+        self
+    }
+
     pub fn track_focus(mut self, focus: &FocusHandle) -> LinkButton {
         self.focus = Some(focus.clone());
         self
@@ -222,6 +231,7 @@ impl RenderOnce for LinkButton {
             )
         }
         .build(window, cx);
+        let root = root.when(self.link, |root| root.role(gpui_kit::Role::Link));
         // `.reveal`: hidden until its row is hovered (`:hover > .reveal`, which the engine follows under a row with an
         // id) or it takes focus from the keyboard. A row that names itself a group reveals it too.
         let root = root.when_some(self.row.filter(|_| self.props.reveal), |root, row| {
@@ -300,7 +310,7 @@ mod tests {
     use gpui_kit::{IntoElement, Role};
 
     use super::LinkButton;
-    use crate::primitives::harness::{Count, app, click, inside, nodes, open};
+    use crate::harness::{Count, app, click, inside, nodes, open};
 
     /// `aria-busy` is only said: the web's link is still a button a press reaches, and its consumer leaves the press
     /// out while it is busy.

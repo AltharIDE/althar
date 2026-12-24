@@ -102,7 +102,8 @@ impl Installs {
                 let folder = running.parent().unwrap_or(Path::new("/"));
                 let from_a_copy =
                     (running.components()).any(|part| part.as_os_str() == "AppTranslocation");
-                match !from_a_copy && takes_files(folder) {
+                // One in a folder that isn't this account's to change goes in by an administrator's password.
+                match !from_a_copy && (takes_files(folder) || asks_a_password(folder)) {
                     true => Ok(()),
                     false => Err(format!(
                         "Althar can’t update itself in {}. Move it to Applications and open it from there.",
@@ -125,6 +126,11 @@ impl Installs {
         }
     }
 
+    /// Whether an update goes in only by an administrator's password: on a Mac, where the app isn't this account's.
+    pub fn asks(&self) -> bool {
+        matches!(self, Installs::App { running } if !is_ours(running))
+    }
+
     /// Makes what was downloaded ready to go in, and checks it: what goes in.
     pub fn ready(&self, downloaded: &Path, version: &str) -> Result<PathBuf, String> {
         match self {
@@ -138,11 +144,23 @@ impl Installs {
         match self {
             Installs::AppImage { running } => install_appimage(running, ready, opens).map(drop),
             Installs::App { running } => {
-                replace(running, ready)?;
+                // It was unpacked hours ago, maybe, where any program of the person's may write: what goes in is what was
+                // checked, as Squirrel.Mac asks again as it installs.
+                #[cfg(target_os = "macos")]
+                signed_as(ready, running)?;
+                let put = if is_ours(running) {
+                    replace(running, ready)
+                } else if opens {
+                    replace_as_administrator(running, ready, None)
+                } else {
+                    // A password is asked for only where the person asked for the update, never of one who only quits.
+                    return Ok(());
+                };
                 if opens {
+                    // The version there is comes back where the person thought better of the password.
                     after_this(Path::new("/usr/bin/open"), &[running], &[])?;
                 }
-                Ok(())
+                put
             }
             Installs::Setup => {
                 Command::new(ready)
@@ -161,6 +179,28 @@ fn takes_files(folder: &Path) -> bool {
     fs::create_dir(&probe)
         .and_then(|()| fs::remove_dir(&probe))
         .is_ok()
+}
+
+/// Whether a folder this account can't change is one an administrator can: not one on a disk image, which nobody can.
+fn asks_a_password(folder: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let Ok(folder) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else {
+            return false;
+        };
+        let mut disk = std::mem::MaybeUninit::<libc::statfs>::zeroed();
+        // SAFETY: a path ended by a nul, and room for what is said of its disk, which is read only where the call filled it.
+        unsafe {
+            libc::statfs(folder.as_ptr(), disk.as_mut_ptr()) == 0
+                && disk.assume_init().f_flags & libc::MNT_RDONLY as u32 == 0
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = folder;
+        false
+    }
 }
 
 fn said(error: impl std::fmt::Display) -> String {
@@ -270,14 +310,19 @@ fn unpack(zip: &Path, running: &Path, version: &str) -> Result<PathBuf, String> 
     Ok(app)
 }
 
-fn signed_as(app: &Path, running: &Path) -> Result<(), String> {
-    let requirement = asked(
+/// What an app must be signed by to be the running one's own maker's.
+fn requirement_of(running: &Path) -> Result<String, String> {
+    asked(
         "/usr/bin/codesign",
         &["-d".as_ref(), "-r-".as_ref(), running.as_ref()],
     )
     .ok()
     .and_then(|said| requirement_in(&said))
-    .ok_or_else(|| "Could not get code signature for running application".to_owned())?;
+    .ok_or_else(|| "Could not get code signature for running application".to_owned())
+}
+
+fn signed_as(app: &Path, running: &Path) -> Result<(), String> {
+    let requirement = requirement_of(running)?;
     asked(
         "/usr/bin/codesign",
         &[
@@ -323,6 +368,65 @@ fn replace(running: &Path, new: &Path) -> Result<(), String> {
     }
     let _ = fs::remove_dir_all(&going);
     Ok(())
+}
+
+/// Whether the bundle is this account's to replace: its folder, and what is in it, which another's would leave behind.
+fn is_ours(running: &Path) -> bool {
+    takes_files(running.parent().unwrap_or(Path::new("/")))
+        && takes_files(&running.join("Contents"))
+}
+
+/// What root does to put the new bundle (`$2`) where the one that runs (`$1`) is, once it is signed by its requirement (`$3`):
+/// checked again as a copy nobody else can reach, since what was unpacked is where any program of the person's may write. It
+/// is given to whoever the old one is, and the old one goes back where the new can't take its place.
+const AS_ROOT: &str = r#"set -e
+room=$(/usr/bin/mktemp -d "$(/usr/bin/dirname "$1")/.althar.XXXXXX")
+trap '/bin/rm -rf "$room"' EXIT
+/usr/bin/ditto "$2" "$room/new.app"
+/usr/bin/codesign --verify --deep --strict "-R=$3" "$room/new.app"
+/usr/sbin/chown -R "$(/usr/bin/stat -f %u:%g "$1")" "$room/new.app"
+/bin/mv "$1" "$room/old.app"
+/bin/mv "$room/new.app" "$1" || { /bin/mv "$room/old.app" "$1"; exit 1; }"#;
+
+/// AppleScript that runs `/bin/sh -c` with its arguments as root, the system asking an administrator's name and password with
+/// the first of them; or, where the last two are given, with those.
+const ASKS: &str = r#"on run argv
+  set toRun to "/bin/sh -c"
+  repeat with one in items 4 thru -1 of argv
+    set toRun to toRun & " " & quoted form of one
+  end repeat
+  if item 2 of argv is "" then
+    do shell script toRun with prompt (item 1 of argv) with administrator privileges
+  else
+    do shell script toRun user name (item 2 of argv) password (item 3 of argv) with administrator privileges
+  end if
+end run"#;
+
+/// Puts `new` where `running` is, in a folder that isn't this account's to change, as Squirrel.Mac did by a helper of
+/// root's: the system asks an administrator's password, or takes `as_who`'s, name and password, in a test.
+fn replace_as_administrator(
+    running: &Path,
+    new: &Path,
+    as_who: Option<(&str, &str)>,
+) -> Result<(), String> {
+    let requirement = requirement_of(running)?;
+    let (name, password) = as_who.unwrap_or_default();
+    asked(
+        "/usr/bin/osascript",
+        &[
+            "-e".as_ref(),
+            ASKS.as_ref(),
+            (althar_words::words().main.app.updates.password).as_ref(),
+            name.as_ref(),
+            password.as_ref(),
+            AS_ROOT.as_ref(),
+            "sh".as_ref(),
+            running.as_ref(),
+            new.as_ref(),
+            requirement.as_ref(),
+        ],
+    )
+    .map(drop)
 }
 
 /// Has two on one disk change names in one step (`renamex_np`); false where nothing changed.
@@ -553,7 +657,11 @@ mod tests {
             running: running.clone(),
         };
         installs.can().unwrap();
-        installs.put_in_place(&new, false).unwrap();
+        // One nobody signed goes no further on a Mac.
+        if cfg!(target_os = "macos") {
+            assert!(installs.put_in_place(&new, false).is_err());
+        }
+        replace(&running, &new).unwrap();
         assert_eq!(
             fs::read_to_string(running.join("Contents/version")).unwrap(),
             "new"
@@ -565,6 +673,67 @@ mod tests {
             running: "/private/var/folders/x/AppTranslocation/y/d/Althar.app".into(),
         };
         assert!(translocated.can().is_err());
+    }
+
+    /// On a Mac whose account may use sudo, which makes an administrator of the test's own and takes it away again.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "makes an administrator's account on this Mac"]
+    fn an_app_in_a_folder_that_isnt_ours_goes_in_by_an_administrators_password() {
+        let sudo = |words: &[&str]| {
+            let done = Command::new("/usr/bin/sudo").arg("-n").args(words).output();
+            let done = done.unwrap();
+            assert!(done.status.success(), "{words:?}: {done:?}");
+        };
+        let home = tempfile::tempdir().unwrap();
+        // A space and a quote, as a person may name a folder.
+        let apps = home.path().join("Everyone's Apps");
+        let running = apps.join("Althar.app");
+        let new = home.path().join("cache/Althar.app");
+        let make = |app: &Path, version: &str, identifier: &str| {
+            fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+            fs::copy("/usr/bin/true", app.join("Contents/MacOS/Althar")).unwrap();
+            let plist = format!(
+                "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>Althar</string><key>CFBundleIdentifier</key><string>{identifier}</string><key>CFBundleShortVersionString</key><string>{version}</string></dict></plist>"
+            );
+            fs::write(app.join("Contents/Info.plist"), plist).unwrap();
+            let requirement = format!("-r=designated => identifier \"{identifier}\"");
+            let signs = ["--force", "--sign", "-", requirement.as_str()].map(std::ffi::OsStr::new);
+            asked("/usr/bin/codesign", &[&signs[..], &[app.as_ref()]].concat()).unwrap();
+        };
+        let version = || fs::read_to_string(running.join("Contents/Info.plist")).unwrap();
+        make(&running, "1.0.0", "dev.althar.tried");
+        make(&new, "2.0.0", "dev.althar.tried");
+        sudo(&["chown", "-R", "root:wheel", apps.to_str().unwrap()]);
+        let installs = Installs::App {
+            running: running.clone(),
+        };
+        // It may be updated, and nothing is asked of one who only quits.
+        installs.can().unwrap();
+        assert!(!is_ours(&running));
+        installs.put_in_place(&new, false).unwrap();
+        assert!(version().contains("1.0.0"));
+
+        let (who, word) = ("altharadmin", "tried-by-althar-1");
+        sudo(&["sysadminctl", "-addUser", who, "-password", word, "-admin"]);
+        let wrong = replace_as_administrator(&running, &new, Some((who, "not-it")));
+        let as_who = Some((who, word));
+        // One that isn't its maker's goes no further, though root is asked.
+        let others = home.path().join("other/Althar.app");
+        make(&others, "3.0.0", "com.example.other");
+        let foreign = replace_as_administrator(&running, &others, as_who);
+        let before = version();
+        let put = replace_as_administrator(&running, &new, as_who);
+        sudo(&["sysadminctl", "-deleteUser", who]);
+        assert!(wrong.is_err() && foreign.is_err(), "{wrong:?} {foreign:?}");
+        assert!(before.contains("1.0.0"));
+        put.unwrap();
+        assert!(version().contains("2.0.0"));
+        signed_as(&running, &new).unwrap();
+        let owner = std::os::unix::fs::MetadataExt::uid(&fs::metadata(&running).unwrap());
+        assert_eq!(owner, 0, "it is whose the old one was");
+        assert_eq!(fs::read_dir(&apps).unwrap().count(), 1, "nothing left over");
+        sudo(&["rm", "-rf", apps.to_str().unwrap()]);
     }
 
     #[cfg(unix)]

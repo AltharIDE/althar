@@ -29,6 +29,8 @@ test('a conversation scrolled up is where it was after another tab or a task, an
       await say(page, `${name} ${i} ${LONG}`)
       // The task's own words are the first: a mark for each message, from the second on.
       await expect.poll(() => marks.count()).toBeGreaterThanOrEqual(i + 2)
+      // At its end before the next is sent, as it is for a person who types it.
+      await page.still()
     }
   }
   try {

@@ -28,7 +28,7 @@ pub use pane::{
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use althar_kit::ActiveTheme as _;
 use althar_kit::files::picker::answered;
@@ -122,6 +122,10 @@ fn contents_of(item: &ClipboardItem) -> Contents {
     }
 }
 
+/// How long after what the person did in a page a change of what is selected there is theirs.
+#[cfg(target_os = "linux")]
+const BY_HAND: Duration = Duration::from_secs(1);
+
 /// Whether a key pastes, as Chromium has it off a Mac.
 fn pastes(stroke: &Keystroke) -> bool {
     let held = &stroke.modifiers;
@@ -174,6 +178,8 @@ pub struct PageView {
     dragging: Option<ExternalDragPayload>,
     /// The left button or the middle one went down on the page and hasn't come up.
     pressed: Option<MouseButton>,
+    /// When the person last did something in the page.
+    worked: Option<Instant>,
     /// What the middle button does on a canvas of boards: moves around, and is heard by none of its pages.
     pan: Option<(Panning, Pans)>,
     /// The dialog the page shows, until it is answered: its kind, words and a prompt's own answer.
@@ -261,6 +267,7 @@ impl PageView {
             asked_to_say: false,
             again: None,
             pressed: None,
+            worked: None,
             pan: None,
             dialog: None,
             dialogs: 0,
@@ -332,6 +339,7 @@ impl PageView {
             asked_to_say: false,
             again: None,
             pressed: None,
+            worked: None,
             pan: None,
             dialog: None,
             dialogs: 0,
@@ -607,7 +615,28 @@ impl PageView {
                         ..
                     } => {
                         let held = self.pressed.is_some();
+                        let file = file.filter(|file| {
+                            althar_web::frames::is_dragged(std::path::Path::new(file))
+                        });
                         self.dragging = held.then(|| for_others(text, html, link, file));
+                        return;
+                    }
+                    FromHelper::Selected { text, .. } => {
+                        // Selected by the person, not by the page itself, as Chromium has it.
+                        #[cfg(target_os = "linux")]
+                        if !text.is_empty() && self.worked.is_some_and(|at| at.elapsed() < BY_HAND)
+                        {
+                            cx.write_to_primary(ClipboardItem::new_string(text));
+                        }
+                        #[cfg(not(target_os = "linux"))]
+                        althar_kit::editing::focused(
+                            &self.focus,
+                            move |_| althar_kit::editing::Said {
+                                selected: text.clone(),
+                                ..Default::default()
+                            },
+                            cx,
+                        );
                         return;
                     }
                     FromHelper::Cursor { cursor, .. } => {
@@ -750,6 +779,9 @@ impl PageView {
         modifiers: u32,
     ) {
         let Some(page) = self.page else { return };
+        if button.is_some() {
+            self.worked = Some(Instant::now());
+        }
         let (x, y) = self.inside(at);
         if let Some((panning, pans)) = &mut self.pan {
             let does = panning.event(&heard(kind, button, x, y), 1.0);
@@ -803,7 +835,11 @@ impl PageView {
         );
     }
 
-    fn let_go(&mut self, event: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+    fn let_go(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // Chromium pastes as it is let go.
+        let _held = (event.button == MouseButton::Middle)
+            .then(|| self.lends_selected(cx))
+            .flatten();
         self.pressed = None;
         self.dragging = None;
         self.mouse(
@@ -926,6 +962,28 @@ impl PageView {
         cx.background_executor()
             .spawn(async move {
                 shared.put(contents);
+                drop(until);
+            })
+            .detach();
+        Some(held)
+    }
+
+    /// What the middle button pastes, given to pages whose clipboard is apart by the time it is let go in one.
+    fn lends_selected(&self, cx: &mut Context<Self>) -> Option<Holding> {
+        if !clipboard::is_apart(&self.web) {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        let selected = (cx.read_from_primary())
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        #[cfg(not(target_os = "linux"))]
+        let selected = String::new();
+        let shared = cx.try_global::<Shared>()?.0.clone();
+        let (held, until) = (self.web.holds(self.page?), self.web.holds(self.page?));
+        cx.background_executor()
+            .spawn(async move {
+                shared.lend(selected);
                 drop(until);
             })
             .detach();
@@ -1390,6 +1448,7 @@ impl Render for PageView {
                         if the_window_s(stroke) || !this.focus.is_focused(window) {
                             return;
                         }
+                        this.worked = Some(Instant::now());
                         let _held = this.clipboard_for(Some(stroke), cx);
                         this.key(
                             KeyKind::Down,

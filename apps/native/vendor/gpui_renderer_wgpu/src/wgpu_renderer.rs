@@ -189,6 +189,22 @@ enum InstanceData {
     },
 }
 
+/// How long a window's GPU has been looked for since it was lost.
+#[derive(Default)]
+struct Recovery {
+    was_software: bool,
+    tried: u32,
+}
+
+impl Recovery {
+    /// How often a GPU is looked for, a third of a second apart, before software is taken for it.
+    const TRIES: u32 = 10;
+
+    fn takes_software(&self) -> bool {
+        self.was_software || self.tried >= Self::TRIES
+    }
+}
+
 /// GPU resources that must be dropped together during device recovery.
 struct WgpuResources {
     device: Arc<wgpu::Device>,
@@ -279,6 +295,8 @@ pub struct WgpuRenderer {
     max_texture_size: u32,
     is_bgr: bool,
     failed_frame_count: u32,
+    /// Whether the device lost was software's, and how often a GPU has been looked for since.
+    recovery: Recovery,
     device_errors: Arc<DeviceErrorState>,
     observed_error_generation: u64,
     last_surface_error: Option<String>,
@@ -537,6 +555,7 @@ impl WgpuRenderer {
             max_texture_size,
             is_bgr: false,
             failed_frame_count: 0,
+            recovery: Recovery::default(),
             device_errors: Arc::clone(context.errors()),
             observed_error_generation: 0,
             last_surface_error: None,
@@ -2599,6 +2618,12 @@ impl WgpuRenderer {
         let surface = if needs_new_context {
             log::warn!("GPU device lost, recreating context...");
 
+            if let Some(lost) = gpu_context.borrow().as_ref() {
+                self.recovery.was_software = lost.is_software();
+            }
+            let takes_software = self.recovery.takes_software();
+            self.recovery.tried += 1;
+
             // Drop old resources to release Arc<Device>/Arc<Queue> and GPU resources
             self.state = RendererState::Released;
             *gpu_context.borrow_mut() = None;
@@ -2607,16 +2632,22 @@ impl WgpuRenderer {
             // recreate the context without software renderers. If this fails
             // the caller should request another frame and retry — the real GPU
             // may need more time to come back (e.g. after suspend/resume).
+            // One that doesn't come back (unplugged, its driver gone) isn't
+            // waited for longer: software draws the window from then on.
             std::thread::sleep(std::time::Duration::from_millis(350));
 
             let instance = WgpuContext::instance(Some(Box::new(window.clone())));
             let surface = create_surface(&instance, window_handle.as_raw())?;
-            let new_context = WgpuContext::new_rejecting_software(
-                instance,
-                &surface,
-                &config,
-                self.compositor_gpu,
-            )?;
+            let new_context = if takes_software {
+                WgpuContext::new(instance, &surface, &config, self.compositor_gpu)?
+            } else {
+                WgpuContext::new_rejecting_software(
+                    instance,
+                    &surface,
+                    &config,
+                    self.compositor_gpu,
+                )?
+            };
             *gpu_context.borrow_mut() = Some(new_context);
             surface
         } else {
@@ -3316,7 +3347,7 @@ mod tests {
             .into(),
             Underline {
                 order: 0,
-                pad: 0,
+                mark: 0,
                 bounds,
                 content_mask,
                 color,
