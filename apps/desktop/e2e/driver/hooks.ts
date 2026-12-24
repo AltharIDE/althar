@@ -293,3 +293,13 @@ export const stillNative = (app: App) => {
     },
   }
 }
+
+/** Opens a page beside the conversation on show, whatever the setting. */
+export const openBeside = async (app: App, url: string): Promise<void> => void (await nativeOf(app)(`page open ${url}`))
+
+/** What the window's words, and what is behind them, are drawn in, each as `#rrggbb`. */
+export const coloursOf = async (app: App) => (await nativeOf(app)('colours')) as { readonly text: string; readonly behind: string }
+
+/** Puts a contrast theme on, by its six colours: the window, words, a link, what is disabled, what is chosen, and words on that; or takes it off. */
+export const contrastOf = async (app: App, colours?: ReadonlyArray<string>): Promise<void> =>
+  void (await nativeOf(app)(`contrast ${colours?.join(' ') ?? 'off'}`))

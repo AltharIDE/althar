@@ -7,6 +7,7 @@
 //!
 //! The model is GPUI-free: it reaches the app's workspaces through a [`ConnectHost`], which a test fakes.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
@@ -216,6 +217,8 @@ struct Inner {
     generation: u64,
     /// How many times a field was put to a value the person didn't type, which names the fields afresh.
     resets: u32,
+    /// How many times a press turned one page into another, and the page it last turned from.
+    turned: Option<(u32, Page)>,
 }
 
 /// What the dialog's button does with WSL chosen: set the distro up, start it and set it up, or look for distros again.
@@ -306,10 +309,20 @@ fn host_in(origin: &str) -> &str {
     }
 }
 
+/// What the dialog is on: its view, and the ways chosen in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Page {
+    pub view: View,
+    pub method: Method,
+    pub route: Method,
+}
+
 /// Connect a workspace.
 pub struct Connect {
     host: Rc<dyn ConnectHost>,
     state: State<Inner>,
+    /// The page it is read as, while the one before is drawn again.
+    reads_as: Cell<Option<Page>>,
     /// The setup is heard while it stands.
     _hears: Rc<dyn Fn()>,
     /// Itself, for what a check comes to.
@@ -373,6 +386,7 @@ impl Connect {
             });
             Connect {
                 state,
+                reads_as: Cell::new(None),
                 _hears: hears,
                 host,
                 me,
@@ -389,16 +403,52 @@ impl Connect {
 
     /* ---- what it shows ---- */
 
+    /// The page it is on, or is read as.
+    pub fn page(&self) -> Page {
+        self.reads_as.get().unwrap_or_else(|| {
+            self.state.read(|state| Page {
+                view: state.view,
+                method: state.method,
+                route: state.route,
+            })
+        })
+    }
+
+    /// How many times a press has turned one page into another, and the page it last turned from. What comes by itself
+    /// (WSL offered once its distros are read, a setup under way) turns nothing.
+    pub fn turned(&self) -> Option<(u32, Page)> {
+        self.state.read(|state| state.turned)
+    }
+
+    /// Reads it as it was on `page`, for as long as `draws` draws that page again.
+    pub fn as_on<R>(&self, page: Page, draws: impl FnOnce() -> R) -> R {
+        let around = self.reads_as.replace(Some(page));
+        let drawn = draws();
+        self.reads_as.set(around);
+        drawn
+    }
+
+    /// A press is about to turn the page to `to`.
+    fn turns_to(&self, to: Page) {
+        let from = self.page();
+        if from != to {
+            self.state.quietly(|state| {
+                let turns = state.turned.map_or(0, |(turns, _)| turns);
+                state.turned = Some((turns + 1, from));
+            });
+        }
+    }
+
     pub fn view(&self) -> View {
-        self.state.read(|state| state.view)
+        self.page().view
     }
 
     pub fn method(&self) -> Method {
-        self.state.read(|state| state.method)
+        self.page().method
     }
 
     pub fn route(&self) -> Method {
-        self.state.read(|state| state.route)
+        self.page().route
     }
 
     /// The way the connection is made, as the form has it or as chosen to set one up.
@@ -812,6 +862,10 @@ impl Connect {
             return;
         }
         self.state.quietly(|state| state.switched = true);
+        self.turns_to(Page {
+            method,
+            ..self.page()
+        });
         self.set_method(method);
     }
 
@@ -831,18 +885,30 @@ impl Connect {
 
     /// Chooses the way to set one up.
     pub fn choose_route(&self, route: Method) {
+        self.turns_to(Page {
+            route,
+            ..self.page()
+        });
         self.state
             .update(|state| (state.route, state.routed) = (route, true));
     }
 
     /// To how to set one up, from the code's help.
     pub fn show_routes(&self) {
+        self.turns_to(Page {
+            view: View::Setup,
+            ..self.page()
+        });
         self.state.update(|state| state.view = View::Setup);
     }
 
     /// Back from how to set one up: to what a workspace is, the first time, else the form.
     pub fn back(&self, first: bool) {
         let to = if first { View::Intro } else { View::Form };
+        self.turns_to(Page {
+            view: to,
+            ..self.page()
+        });
         self.state.update(|state| state.view = to);
     }
 
@@ -912,6 +978,11 @@ impl Connect {
             View::Intro => return self.show_routes(),
             View::Setup => {
                 let route = self.route();
+                self.turns_to(Page {
+                    view: View::Form,
+                    method: route,
+                    route,
+                });
                 self.set_method(route);
                 return self.state.update(|state| {
                     state.chose = route == Method::Ssh;

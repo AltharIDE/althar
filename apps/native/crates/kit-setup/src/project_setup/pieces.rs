@@ -6,7 +6,7 @@ use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     aria::{Aria, AriaExt as _},
-    control::{Pointer, focus_as_drawn, focus_handle},
+    control::{Pointer, fieldset_disabled, focus_as_drawn, focus_handle},
     css::{El, el},
     forced::{self, Kind},
     foundations::{BrandMark, Icon, IconName, brands::Brand},
@@ -286,7 +286,7 @@ impl SetupPick {
             Some(note) => format!("{} {note}", self.title).into(),
             None => self.title.clone(),
         };
-        let disabled = self.disabled;
+        let disabled = self.disabled || fieldset_disabled(cx);
         let mut host = div()
             .id(head_id.clone())
             .role(Role::RadioButton)
@@ -542,6 +542,8 @@ impl RenderOnce for SetupWays {
         let t = self.text;
         let id = self.id;
         let way = self.way;
+        // In a form being sent: nothing moves the way.
+        let off = fieldset_disabled(cx);
         let ids: Vec<ElementId> = WAYS
             .iter()
             .map(|one| sub(&id, format!("way-{}", one.as_str())))
@@ -562,6 +564,9 @@ impl RenderOnce for SetupWays {
             .role(Role::RadioGroup)
             .aria_label(t.ways.clone())
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                if off {
+                    return;
+                }
                 let step = match event.keystroke.key.as_str() {
                     "right" | "down" => 1,
                     "left" | "up" => WAYS.len() - 1,
@@ -617,11 +622,11 @@ impl RenderOnce for SetupWays {
                 .role(Role::RadioButton)
                 .aria_label(format!("{title} {note}"))
                 .aria_toggled(toggled(on))
-                .cursor_pointer()
+                .when(!off, |host| host.cursor_pointer())
                 // One stop in the tab order: the way chosen.
-                .track_focus(&focuses[at].clone().tab_stop(on));
+                .track_focus(&focuses[at].clone().tab_stop(on && !off));
             host = Pointer::track(&ids[at], host, window, cx);
-            if let Some(on_way) = self.on_way.clone() {
+            if let Some(on_way) = self.on_way.clone().filter(|_| !off) {
                 host = host.on_click(move |_, window, cx| on_way(one, window, cx));
             }
             row = row.child(
@@ -639,8 +644,16 @@ impl RenderOnce for SetupWays {
                 .attr("data-way", one.as_str())
                 .id(ids[at].clone())
                 .pointer(pointer)
+                .disabled(off)
                 .on(host)
-                .observed()
+                .finish(move |host| {
+                    host.aria(Aria {
+                        disabled: off,
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
+                })
                 .child(el(&STYLES, "wayArt").tag("span").child(art))
                 .child(el(&STYLES, "wayTitle").tag("span").text(title))
                 .child(el(&STYLES, "wayNote").tag("span").text(note)),
@@ -930,6 +943,7 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
 
     use althar_kit::{
+        control::fieldset,
         foundations::{Icon, IconName, brands::Brand},
         observe::Node,
         primitives::Button,
@@ -1158,6 +1172,48 @@ mod tests {
         let choose = named(cx, Role::Button, "Choose a folder…").expect("the way to choose one");
         click(choose.bounds.center(), cx);
         assert_eq!(chosen.get(), 2);
+    }
+
+    #[test]
+    fn in_a_form_being_sent_nothing_of_the_setup_is_pressed_or_moved() {
+        let (chosen, ways, off) = (
+            Count::default(),
+            Count::default(),
+            Rc::new(std::cell::Cell::new(true)),
+        );
+        let mut app = app();
+        let (picked, moved, sending) = (chosen.clone(), ways.clone(), off.clone());
+        let cx = open(&mut app, move |_, _| {
+            let (picked, moved) = (picked.clone(), moved.clone());
+            let ways = SetupWays::new("ways", SetupWay::Folder, vec![], 100.)
+                .on_way(move |_, _, _| moved.bump())
+                .child(
+                    SetupPick::new("pick", false, div().child("M"), "Stay here")
+                        .on_choose(move |_, _| picked.bump()),
+                )
+                .child(Button::new("add", "Add a folder"));
+            fieldset(sending.get(), ways).into_any_element()
+        });
+        let radio = named(cx, Role::RadioButton, "Stay here").expect("the pick");
+        let way = named(cx, Role::RadioButton, "Clone").expect("a way");
+        let add = named(cx, Role::Button, "Add a folder").expect("the button");
+        assert!(radio.node.is_disabled(), "pick");
+        assert!(way.node.is_disabled(), "way");
+        assert!(add.node.is_disabled(), "add");
+        click(radio.bounds.center(), cx);
+        click(way.bounds.center(), cx);
+        // No Tab stop is left in it, so the arrows have nothing to move.
+        keys("tab right down", cx);
+        assert_eq!((chosen.get(), ways.get()), (0, 0));
+
+        // Refused, the form is the person's again.
+        off.set(false);
+        frame(cx);
+        let radio = named(cx, Role::RadioButton, "Stay here").expect("the pick");
+        assert!(!radio.node.is_disabled());
+        click(radio.bounds.center(), cx);
+        click(way.bounds.center(), cx);
+        assert_eq!((chosen.get(), ways.get()), (1, 1));
     }
 
     #[test]
