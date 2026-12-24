@@ -1,3 +1,5 @@
+use crate::oklab::{from_oklab_f32, to_oklab_f32};
+
 /// A colour in sRGB, each channel from 0 to 1 and not premultiplied: as CSS writes one, and as GPUI's `Rgba` takes it.
 ///
 /// `legacy` says how it was written, which decides how it animates: hex, `rgb()`, `rgba()` and `transparent` are
@@ -77,13 +79,13 @@ impl Rgba {
         let ends = if legacy {
             [[self.r, self.g, self.b], [to.r, to.g, to.b]]
         } else {
-            [oklab(self), oklab(to)]
+            [self, to].map(|c| to_oklab_f32([c.r, c.g, c.b]))
         };
         let [r, g, b, a] = blend(ends, [self.a, to.a], [1.0 - t, t]);
         let [r, g, b] = if legacy {
             [r, g, b]
         } else {
-            from_oklab([r, g, b])
+            from_oklab_f32([r, g, b])
         };
         let [r, g, b, a] = [r, g, b, a].map(|channel| channel.clamp(0.0, 1.0));
         Rgba { r, g, b, a, legacy }
@@ -109,49 +111,6 @@ fn blend(ends: [[f32; 3]; 2], alphas: [f32; 2], weights: [f32; 2]) -> [f32; 4] {
     let total = shares[0] + shares[1];
     let channel = |i: usize| (ends[0][i] * shares[0] + ends[1][i] * shares[1]) / total;
     [channel(0), channel(1), channel(2), a]
-}
-
-fn to_linear(c: f64) -> f64 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn to_gamma(c: f64) -> f64 {
-    if c <= 0.0031308 {
-        12.92 * c
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    }
-}
-
-// Oklab as Björn Ottosson gives it, as the generator and the kit's tests/tokens.test.ts convert.
-fn oklab(colour: Rgba) -> [f32; 3] {
-    let [r, g, b] = [colour.r, colour.g, colour.b].map(|c| to_linear(f64::from(c)));
-    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
-    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
-    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
-    [
-        0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-        1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-        0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
-    ]
-    .map(|c| c as f32)
-}
-
-fn from_oklab(lab: [f32; 3]) -> [f32; 3] {
-    let [lightness, a, b] = lab.map(f64::from);
-    let l = (lightness + 0.3963377774 * a + 0.2158037573 * b).powi(3);
-    let m = (lightness - 0.1055613458 * a - 0.0638541728 * b).powi(3);
-    let s = (lightness - 0.0894841775 * a - 1.291485548 * b).powi(3);
-    [
-        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-        -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
-    ]
-    .map(|c| to_gamma(c) as f32)
 }
 
 #[cfg(test)]

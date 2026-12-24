@@ -28,7 +28,7 @@ althar-kit-outputs = { path = "../kit-outputs", optional = true }
 althar-kit-coordinator = { path = "../kit-coordinator", optional = true }
 althar-kit-thread = { path = "../kit-thread", optional = true }
 althar-store = { path = "../store" }
-althar-tokens = { path = "../tokens", optional = true }
+althar-tokens = { path = "../tokens" }
 althar-words = { path = "../words" }
 # How a store's moves, and the workspaces' changes, reach the window: said from where they change, heard on the
 # window's thread after.
@@ -82,7 +82,6 @@ default = ["views"]
 views = [
   "dep:base64",
   "dep:gpui-kit",
-  "dep:althar-tokens",
   "dep:althar-kit",
   "dep:althar-kit-board",
   "dep:althar-kit-browser",
