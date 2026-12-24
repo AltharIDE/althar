@@ -3,20 +3,12 @@
 //! added and grants it, so the window never has its path; the runtime copies it where the agent reads as the message
 //! goes.
 
+use althar_client::limits;
 use althar_contract::{AttachedFile, AttachedFileKind};
 use althar_words::words;
 
 use super::handed::bytes_text;
 use super::images::{AttachmentKind, MessageAttachment};
-
-const MB: f64 = 1024.0 * 1024.0;
-
-/// Bytes in one file or folder sent with a message (the contract's `MESSAGE_FILES.bytes`).
-pub const MESSAGE_FILES_BYTES: f64 = 50.0 * MB;
-/// Entries in one folder (the contract's `MESSAGE_FILES.entries`).
-pub const MESSAGE_FILES_ENTRIES: f64 = 2000.0;
-/// Files and folders in one message (the contract's `MESSAGE_FILES.count`).
-pub const MESSAGE_FILES_COUNT: f64 = 10.0;
 
 /// What the host says of a file or folder added to a message: its grant, name and size; or why it can't go.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,19 +40,23 @@ pub enum Why {
 pub fn refused_text(name: &str, why: Why) -> String {
     let text = &words().app.conversation.files;
     match why {
-        Why::TooLarge => text.too_large(name, MESSAGE_FILES_BYTES / MB),
-        Why::TooManyFiles => text.too_many_files(name, MESSAGE_FILES_ENTRIES),
+        Why::TooLarge => text.too_large(name, (limits::FILE_BYTES / limits::MB) as f64),
+        Why::TooManyFiles => text.too_many_files(name, limits::FOLDER_ENTRIES as f64),
         Why::Elsewhere => text.elsewhere(name),
         Why::Unreadable => text.unreadable(name),
     }
 }
 
 pub fn too_many() -> String {
-    words().app.conversation.files.too_many(MESSAGE_FILES_COUNT)
+    words()
+        .app
+        .conversation
+        .files
+        .too_many(limits::FILES as f64)
 }
 
 pub fn no_room() -> String {
-    words().app.conversation.files.no_room(MESSAGE_FILES_COUNT)
+    words().app.conversation.files.no_room(limits::FILES as f64)
 }
 
 /// What a chip says beside a file's name: its size, or a folder's files and size.

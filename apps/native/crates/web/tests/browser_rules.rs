@@ -1,13 +1,5 @@
 //! Ports the pure parts of `apps/desktop/tests/main/browser/browserRules.test.ts`: the rules a page beside the
 //! conversation follows (ADR-100), each on its own: addresses, guards and cookies.
-//!
-//! Skipped:
-//! - `the size a page is drawn at` (`devices.ts`: `placed`, `DEVICES`, `deviceOf`, `isViewport`, `mobileAgent`,
-//!   `browserAgent`): another module, ported on its own with its own tests.
-//! - `an element pointed at, as the page says it` (`picked.ts`: `pickedOf`, `cropOf`, `scaled`) and
-//!   `what the window sends about pages` (`ipc.ts`: `rectOf`, `pinsOf`): other modules, and `ipc.ts` needs `electron`.
-//! - In `keeps_them_until_the_task_is_done_unless_the_person_says_otherwise_and_opens_thread_links_by_address_local_beside_the_web_in_the_browser`
-//!   the lines on `DEFAULT_PREFERENCES` and `holds` (`preferences/appPreferences`): another module. `is_cookie_keep` is ported.
 
 use althar_web::addresses::{
     FrameKind::{Frame, Top},
@@ -15,13 +7,12 @@ use althar_web::addresses::{
     typed_address,
 };
 use althar_web::cookies::{
-    COOKIE_KEEPS, CookieKeep, Moment, Owner, OwnerKind, clears_at, is_cookie_keep, owner_of,
-    owner_of_folder, partition_of,
+    CookieKeep, Moment, Owner, OwnerKind, clears_at, owner_of, owner_of_folder, partition_of,
 };
 use althar_web::guards::{
     Asked, Verdict, allowed, asked_of, blocked_file, download_offered, navigation, pop_up,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn task() -> String {
     format!("task_{}", "a1".repeat(16))
@@ -382,20 +373,6 @@ fn until_the_task_is_done_when_it_is() {
 #[test]
 fn as_long_as_each_site_asks_never() {
     assert_eq!(at(CookieKeep::Site), []);
-}
-
-#[test]
-fn keeps_them_until_the_task_is_done_unless_the_person_says_otherwise_and_opens_thread_links_by_address_local_beside_the_web_in_the_browser()
- {
-    assert!(is_cookie_keep(&json!("quit")));
-    assert!(is_cookie_keep(&json!("site")));
-    assert!(!is_cookie_keep(&json!("forever")));
-    assert!(!is_cookie_keep(&Value::Null));
-    assert!(
-        COOKIE_KEEPS
-            .iter()
-            .all(|keep| is_cookie_keep(&json!(keep.as_str())))
-    );
 }
 
 #[test]

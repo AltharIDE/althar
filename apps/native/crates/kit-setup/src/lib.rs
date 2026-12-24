@@ -2,7 +2,7 @@
 //! alone and the reading parts (`althar-kit-reads`): areas never import each other (`packages/ui/layers.js`).
 //!
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
-//! says how one is ported and shown to match.
+//! says how it is made from it and shown to match.
 
 mod about_althar;
 mod account_sign_in;
@@ -28,6 +28,7 @@ mod harness;
 mod instructions;
 mod model_switches;
 pub mod new_project_defaults;
+mod oklab;
 mod other_tools;
 mod own_setup;
 pub mod phones;

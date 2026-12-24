@@ -104,7 +104,7 @@ use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::{Block, TurnAtWork, held_by_failed, with_turn};
 use crate::shared::thread::host_view::{KeptShell, ThreadHost};
-use crate::shared::thread::rows::{MadeOf, RowsOf};
+use crate::shared::thread::rows::{MadeOf, RowsOf, Times};
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
@@ -117,7 +117,7 @@ use crate::shared::window::read_failed::read_failed;
 use crate::shared::words::{MINUTE, SECOND, ago};
 use crate::state::Saved;
 use crate::styles;
-use crate::views::live::{Holds, Live, Streams, scope};
+use crate::views::live::{Holds, Live, Streams, clocked, scope};
 use crate::views::parts;
 use crate::views::{Goes, Going, host};
 
@@ -166,11 +166,12 @@ struct Row {
     /// Whether it is the last turn or wait, and what the failed last one holds.
     last: bool,
     held: bool,
+    times: Times,
 }
 
 impl PartialEq for Row {
     fn eq(&self, other: &Row) -> bool {
-        self.of == other.of && self.says_the_same(other)
+        self.of == other.of && self.times == other.times && self.says_the_same(other)
     }
 }
 
@@ -266,6 +267,9 @@ pub struct TalkScreen {
     ticks: Ticks,
     _observing: [Subscription; 3],
     _telling: Task<()>,
+    _ticking: Task<()>,
+    /// It is told that only the time moved.
+    ticked: bool,
 }
 
 /// What the asides are read from of the board.
@@ -292,7 +296,8 @@ impl TalkScreen {
         let kept = saved.clone();
         let (scope, telling) = scope(&workspace, cx);
         let (scope, streams) = Streams::of(scope, cx);
-        let ticks = Ticks::new(&scope);
+        let (clock, ticking) = clocked(&scope, cx, |this: &mut TalkScreen| this.ticked = true);
+        let ticks = Ticks::new(&clock);
         let asides = AsidesModel::new(
             workspace.clone(),
             project_id,
@@ -381,7 +386,9 @@ impl TalkScreen {
         let observing = [
             cx.observe(&live, |this: &mut TalkScreen, _, cx| this.refresh(cx)),
             cx.observe_self(|this: &mut TalkScreen, cx| {
-                this.heard += 1;
+                if !std::mem::take(&mut this.ticked) {
+                    this.heard += 1;
+                }
                 if this.shown {
                     this.composer.update(cx, |_, cx| cx.notify());
                     if let Some((_, aside)) = &this.aside {
@@ -389,7 +396,11 @@ impl TalkScreen {
                     }
                 }
             }),
-            cx.observe(&board, |this: &mut TalkScreen, _, cx| {
+            cx.observe(&board, |this: &mut TalkScreen, board, cx| {
+                // It ticks for itself.
+                if board.read(cx).ticked() {
+                    return;
+                }
                 this.see_board(cx);
                 cx.notify();
             }),
@@ -401,6 +412,7 @@ impl TalkScreen {
             thread_id,
             Rc::new(EditorKept(PreferencesModel::new(preferences, &scope))),
             &scope,
+            cx,
         );
         let opened = ThreadHost::new(workspace.clone(), thread_id, code, parts.clone(), &scope);
         let (mut benches, board_place) = (Benches::new(&kept, &scope), OverBoard::default());
@@ -476,6 +488,8 @@ impl TalkScreen {
             ticks,
             _observing: observing,
             _telling: telling,
+            _ticking: ticking,
+            ticked: false,
         };
         screen.see_board(cx);
         screen.refresh(cx);
@@ -1469,8 +1483,8 @@ impl Render for TalkScreen {
             &placed.items,
             self.heard,
             self.model.conversation().pending(),
-            self.tick(&head, now),
         );
+        let tick = self.tick(&head, now);
         let (rows_made, rows_held) = (made.clone(), held.clone());
         let opens = (
             earlier.clone(),
@@ -1527,6 +1541,7 @@ impl Render for TalkScreen {
                     block: rows_made.blocks[at - 1].clone(),
                     last: Some(at - 1) == last,
                     held: rows_held.contains(&(at - 1)),
+                    times: rows_made.draws.times(&rows_made.blocks[at - 1], tick),
                 })
             })
         })
@@ -1571,16 +1586,20 @@ impl Render for TalkScreen {
                 }),
             }
         }));
-        let face = (self.benches).lay(face, page, window, cx, |width, window, cx| match beside {
+        let me = cx.entity();
+        let face = (self.benches).lay(face, page, window, cx, |width, _, _| match beside {
             Some(beside) => Some(opened.code().over(div().size_full().child(beside))),
-            None => opened.panel(
-                width,
-                now,
-                &ran_last(&self.model.items()),
-                &|_| String::new(),
-                window,
-                cx,
-            ),
+            None => opened.is_open().then(|| {
+                let draw =
+                    move |this: &mut TalkScreen, window: &mut Window, cx: &mut Context<_>| {
+                        let ran = ran_last(&this.model.items());
+                        let now = Timestamp::now();
+                        this.opened
+                            .panel(width, now, &ran, &|_| String::new(), window, cx)
+                            .unwrap_or_else(|| div().into_any_element())
+                    };
+                parts::part_of("beside", width.to_bits(), &me, draw).into_any_element()
+            }),
         });
         let of = (
             moved(),

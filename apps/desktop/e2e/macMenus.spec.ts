@@ -18,7 +18,7 @@ test('holds every way of editing in a Mac’s Edit menu, by the system’s names
   try {
     const words = (await menuWords(app)).filter((label) => label !== '')
     const at = words.indexOf('Edit')
-    expect(words.slice(at, at + 9)).toEqual([
+    expect(words.slice(at, at + 11)).toEqual([
       'Edit',
       'Undo',
       'Redo',
@@ -28,6 +28,8 @@ test('holds every way of editing in a Mac’s Edit menu, by the system’s names
       'Paste and Match Style',
       'Delete',
       'Select All',
+      'Substitutions',
+      'Speech',
     ])
   } finally {
     await app.close()

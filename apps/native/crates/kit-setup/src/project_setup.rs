@@ -873,8 +873,8 @@ mod tests {
 
     use althar_kit::{observe::Node, primitives::Button};
     use gpui_kit::{
-        IntoElement as _, ParentElement as _, Role, TestAppContext, VisualTestContext,
-        accesskit::Toggled, div,
+        IntoElement as _, ParentElement as _, Role, Styled as _, TestAppContext, VisualTestContext,
+        accesskit::Toggled, div, px,
     };
     use serde_json::{Value, json};
 
@@ -891,6 +891,20 @@ mod tests {
         assert!(lines(cx).contains(&"ISSUES".to_owned()));
         let heading = of_role(cx, Role::Heading);
         assert_eq!(heading[0].node.label(), Some("ISSUES"));
+    }
+
+    /// A fact longer than its room wraps in it, and never widens the page it is on.
+    #[test]
+    fn a_fact_wraps_in_the_room_it_has() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let said = "On GitHub, at kestrel/api and kestrel/web. Tasks open pull requests there.";
+            div()
+                .w(px(240.))
+                .child(super::SetupFixed::new(div(), said))
+                .into_any_element()
+        });
+        assert!(lines(cx).len() > 1, "{:?}", lines(cx));
     }
 
     fn github() -> Value {
@@ -1062,13 +1076,6 @@ mod tests {
             .collect()
     }
 
-    /// A test app whose fields take keys, as the plays' harness makes one.
-    fn typing_app() -> TestAppContext {
-        let app = app();
-        app.update(gpui_kit::base::init);
-        app
-    }
-
     fn matching() -> Value {
         json!([
             repository(
@@ -1108,7 +1115,7 @@ mod tests {
             ..Given::default()
         };
         let heard = Heard::default();
-        let mut app = typing_app();
+        let mut app = app();
         let cx = list(&mut app, given.clone(), &heard);
         assert_eq!(
             rows(cx),
@@ -1135,7 +1142,7 @@ mod tests {
         assert_eq!(*heard.typed.borrow(), ["KESTREL apix"]);
         // Where the walk went is read by what Return presses: the second row, two down from the field.
         let heard = Heard::default();
-        let mut app = typing_app();
+        let mut app = crate::harness::app();
         let cx = list(&mut app, given, &heard);
         let field = of_role(cx, Role::SearchInput).remove(0);
         click(field.bounds.center(), cx);
@@ -1306,7 +1313,6 @@ mod tests {
         let said = |one: Vec<Value>| {
             let heard = Heard::default();
             let mut app = app();
-            app.update(gpui_kit::base::init);
             let given = Given {
                 limited: one,
                 ..Given::default()

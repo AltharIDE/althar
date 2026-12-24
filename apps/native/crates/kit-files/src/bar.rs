@@ -12,9 +12,7 @@ use althar_kit::{
     primitives::{Align, IconButton, IconButtonSize, Placement},
 };
 use althar_words::words;
-use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement, RenderOnce, Role, SharedString, Window, div,
-};
+use gpui_kit::{AnyElement, App, IntoElement, RenderOnce, Role, SharedString, Window, div};
 
 use althar_kit::css::El;
 use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
@@ -321,11 +319,4 @@ impl RenderOnce for Find {
             )
             .into_any_element()
     }
-}
-
-#[allow(unused_imports)]
-use ParentElement as _;
-#[allow(dead_code)]
-fn _unused(_: &dyn Fn() -> bool) -> bool {
-    false.then_some(1).is_some()
 }

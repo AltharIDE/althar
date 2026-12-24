@@ -6,6 +6,7 @@ import { macBuild, wrongArchs } from '../../../desktop/scripts/archs.ts'
 import { joinFeeds, refresh, withNeeds } from '../../../desktop/scripts/feed.ts'
 import { NOT_NOTARIZING, notarize, notaryAuth } from '../../../desktop/scripts/notarize.ts'
 import { agedWords } from '../order/age.ts'
+import { beforeAppImage } from './beforeAppImage.ts'
 import { layOut, signApp, signDmg, signer } from './mac.ts'
 import { assertGlibc, needsOn } from './needs.ts'
 import { electronBuilder, nsisOf } from './nsis.ts'
@@ -244,7 +245,7 @@ for (const arch of arches) {
     if (windows) {
       cpSync(join(programs, 'althar-native.exe'), join(app, 'Althar.exe'))
       windowsHelper(app, PROFILE, env)
-    } else
+    } else {
       for (const [built, name] of [
         ['althar-native', 'althar'],
         ['althar-web-helper', 'althar-web-helper'],
@@ -254,6 +255,8 @@ for (const arch of arches) {
         stripped(join(app, name))
         chmodSync(join(app, name), 0o755)
       }
+      writeFileSync(join(app, 'resources', 'before.sh'), beforeAppImage(lastElectron))
+    }
     process.stdout.write(`${app}\n`)
     if (folderOnly) continue
     await installers(app, arch)

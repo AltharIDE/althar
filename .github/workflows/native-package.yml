@@ -204,6 +204,19 @@ jobs:
         if: ${{ !cancelled() && steps.package.outputs.made == 'true' }}
         timeout-minutes: 15
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1400x900x24 -noreset" ' || '' }}bun run smoke
+      # In containers with the oldest C library the feed promises and with a Mesa older than the runner's: it fails where nothing
+      # is seen on the display, not only where Althar doesn't start.
+      - name: Open on older Linuxes
+        if: ${{ !cancelled() && steps.package.outputs.made == 'true' && runner.os == 'Linux' }}
+        timeout-minutes: 15
+        run: bun run older-linux
+      - if: ${{ failure() && runner.os == 'Linux' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-older-linux
+          path: apps/native/out/older-linux
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Open the Intel build, under Rosetta
         if: ${{ !cancelled() && steps.package.outputs.made == 'true' && runner.os == 'macOS' }}
         timeout-minutes: 15

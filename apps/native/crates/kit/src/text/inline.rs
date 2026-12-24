@@ -4299,10 +4299,8 @@ mod tests {
             .close()
             .text(" first");
         let layout = inline.layout().clone();
-        cx.draw(Default::default(), AvailableSpace::min_size(), |_, _| {
-            inline.into_any_element()
-        });
-        let read = layout.0.borrow().as_ref().map(|core| core.reading(&[0]));
+        cx.draw(Point::default(), AvailableSpace::min_size(), |_, _| inline);
+        let read = (layout.0.borrow().as_ref()).map(|core| core.reading(&[0]));
         let words = |words: &str| Read::Words(words.to_owned());
         let wanted = vec![words("Read "), Read::Host(0), words(" first")];
         assert_eq!(read, Some(wanted));
@@ -4320,11 +4318,8 @@ mod tests {
                 .text("kestrel/api")
                 .close();
             let layout = inline.layout().clone();
-            cx.draw(Default::default(), AvailableSpace::min_size(), |_, _| {
-                inline.into_any_element()
-            });
-            let core = layout.0.borrow();
-            core.as_ref().map(|core| core.reading(&[]))
+            cx.draw(Point::default(), AvailableSpace::min_size(), |_, _| inline);
+            (layout.0.borrow().as_ref()).map(|core| core.reading(&[]))
         };
         let words = |words: &str| Some(vec![Read::Words(words.to_owned())]);
         assert_eq!(read(6., cx), words("PR 12 kestrel/api"));

@@ -2769,7 +2769,8 @@ fn a_page_drags_what_it_has_and_takes_files_dropped_on_it() {
 
     // Files from the person's desktop: out again, then let go on the tray.
     evaluate("log=[]");
-    let file = cache.path().join("notes.txt");
+    // By a name not in ASCII, which a session with no locale of its own hasn't the letters of.
+    let file = cache.path().join("notes – été.txt");
     std::fs::write(&file, "buy milk").unwrap();
     let files = |kind, x, y| {
         web.send(ToHelper::Drag {
@@ -2792,7 +2793,7 @@ fn a_page_drags_what_it_has_and_takes_files_dropped_on_it() {
     until(
         "the file taken",
         "log.join(', ')",
-        "left, took notes.txt: buy milk",
+        "left, took notes – été.txt: buy milk",
     );
 
     // Words, or a link's address, from another app: in the field they are let go on.

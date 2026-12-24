@@ -693,30 +693,6 @@ impl RenderOnce for TilesFailed {
     }
 }
 
-/// One fact of a sheet: its label and what it is.
-#[derive(IntoElement)]
-pub struct SheetFact {
-    label: SharedString,
-    value: AnyElement,
-}
-
-impl SheetFact {
-    pub fn new(label: impl Into<SharedString>, value: impl IntoElement) -> SheetFact {
-        SheetFact {
-            label: label.into(),
-            value: value.into_any_element(),
-        }
-    }
-}
-
-impl RenderOnce for SheetFact {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        el(&STYLES, "fact")
-            .child(el(&STYLES, "factLabel").tag("span").text(self.label))
-            .child(el(&STYLES, "factValue").element(self.value))
-    }
-}
-
 /// Taking a tool out, at the foot of its sheet: a quiet button.
 #[derive(IntoElement)]
 pub struct RemoveAction {

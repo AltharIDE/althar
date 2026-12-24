@@ -89,7 +89,7 @@ use crate::shared::models::browser::{Browsing as TeamModels, ModelsBrowser};
 use crate::shared::tasks::by_thread::task_of_thread;
 use crate::shared::thread::host_view::{KeptShell, ThreadHost};
 use crate::shared::thread::rounds::RoundAtWork;
-use crate::shared::thread::rows::{MadeOf, RowsOf};
+use crate::shared::thread::rows::{MadeOf, RowsOf, Times};
 use crate::shared::thread::view::{Answering, PartReads, ThreadAct, Trusting};
 use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::thread::writing::Streams as Writing;
@@ -99,7 +99,7 @@ use crate::shared::window::read_failed::read_failed;
 use crate::shared::words::{WorkspaceName, workspace_name};
 use crate::state::Saved;
 use crate::styles;
-use crate::views::live::{Holds, Live, Streams, scope};
+use crate::views::live::{Holds, Live, Streams, clocked, scope};
 use crate::views::parts;
 use crate::views::{Goes, Going, taken, typed};
 
@@ -150,11 +150,12 @@ struct Row {
     block: DrawnBlock,
     /// The review last shown, opened in the thread, and how often one was.
     revealed: Option<(String, usize)>,
+    times: Times,
 }
 
 impl PartialEq for Row {
     fn eq(&self, other: &Row) -> bool {
-        self.of == other.of && self.says_the_same(other)
+        self.of == other.of && self.times == other.times && self.says_the_same(other)
     }
 }
 
@@ -205,6 +206,8 @@ pub struct TaskScreen {
     board: Option<Arc<Board>>,
     /// A task its lead started counts down to starting.
     counting: bool,
+    /// Of how many it was found.
+    counted: usize,
     shown: bool,
     views_made: u64,
     blocks: Blocks,
@@ -295,6 +298,9 @@ pub struct TaskScreen {
     focus: FocusHandle,
     _observing: [Subscription; 2],
     _telling: Task<()>,
+    _ticking: Task<()>,
+    /// It is told that only the time moved.
+    ticked: bool,
     /// Something of it moves by itself, as it was last drawn: its clock runs each second.
     ticks: Ticks,
     /// Shown inside another screen: its conversation alone, with its composer, and no header, faces or keys of its own.
@@ -355,6 +361,7 @@ impl TaskScreen {
             &thread_id,
             choice.clone(),
             &scope,
+            cx,
         );
         let opened = ThreadHost::new(workspace.clone(), &thread_id, code, parts.clone(), &scope);
         let told = scope.clone();
@@ -367,7 +374,8 @@ impl TaskScreen {
             .watch(&keys::projects(), true, move || told.changed());
         let own_scope = scope.clone();
         let benches = Benches::new(&saved, &scope);
-        let ticks = Ticks::new(&scope);
+        let (clock, ticking) = clocked(&scope, cx, |this: &mut TaskScreen| this.ticked = true);
+        let ticks = Ticks::new(&clock);
         // The screen's own scope hears the task; what is written is told to the composer alone.
         let composer = {
             let (at, id) = (workspace.clone(), thread_id.clone());
@@ -468,7 +476,9 @@ impl TaskScreen {
             }),
             // Its composer moves as what it draws of the task does, and it draws itself.
             cx.observe_self(|this: &mut TaskScreen, cx| {
-                this.heard += 1;
+                if !std::mem::take(&mut this.ticked) {
+                    this.heard += 1;
+                }
                 if this.shown {
                     this.composer.update(cx, |_, cx| cx.notify());
                 }
@@ -513,6 +523,7 @@ impl TaskScreen {
             project: None,
             board: None,
             counting: false,
+            counted: 0,
             shown: false,
             views_made: 0,
             blocks,
@@ -573,6 +584,8 @@ impl TaskScreen {
             thread_id,
             _observing: observing,
             _telling: telling,
+            _ticking: ticking,
+            ticked: false,
             ticks,
             within: false,
             pill: 0.,
@@ -815,15 +828,22 @@ impl TaskScreen {
             .is_some_and(|was| Arc::ptr_eq(was, &board))
         {
             self.board = Some(board);
-            self.counting = (self.model.head()).is_some_and(|head| {
-                let started = head.started.as_deref().unwrap_or_default();
-                !started.is_empty()
-                    && board_of(&self.model, project)
-                        .is_some_and(|board| counts_down(&board, started))
-            });
+            if let Some(head) = self.model.head() {
+                self.count(&head);
+            }
             // `heard` moves as this is told, so its rounds are made again.
             cx.notify();
         }
+    }
+
+    /// Finds whether a task its lead started counts down, by the board as it stands. Again as `head` names another: the board
+    /// may have had its card before.
+    fn count(&mut self, head: &ThreadSnapshot) {
+        let started = head.started.as_deref().unwrap_or_default();
+        self.counted = started.len();
+        self.counting = !started.is_empty()
+            && board_of(&self.model, &head.project.id)
+                .is_some_and(|board| counts_down(&board, started));
     }
 
     /// The person scrolled: within a view of the top, the next earlier page is read, where there is one. A page that failed is read
@@ -1294,6 +1314,43 @@ impl TaskScreen {
     }
 }
 
+impl TaskScreen {
+    /// What the task changed, over its window, while it is open.
+    fn changes_over(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<TaskScreen>,
+    ) -> Option<althar_kit_outputs::ChangeView> {
+        let head = self.model.head()?;
+        if !self.model.changes().is_open() {
+            return None;
+        }
+        let refused = self.model.turn_undo().review_files();
+        let (actions, open) = self.open_in_change(&head, cx);
+        let image = pictures(
+            "change-pictures",
+            self.model.workspace(),
+            self.model.scope(),
+            &head.thread_id,
+            window,
+            cx,
+        );
+        let opens_in = OpensIn {
+            actions,
+            open,
+            own_app: self.opened.own_app(),
+        };
+        changes(
+            &head,
+            &self.model,
+            &refused,
+            Timestamp::now(),
+            opens_in,
+            Some(image),
+        )
+    }
+}
+
 impl Render for TaskScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<TaskScreen>) -> impl IntoElement {
         if let Some(thread) = self.thread.clone() {
@@ -1331,6 +1388,9 @@ impl Render for TaskScreen {
             && let Some(item) = take_for(&self.thread_id)
         {
             self.show_item(&item, cx);
+        }
+        if self.counted != head.started.as_ref().map_or(0, Vec::len) {
+            self.count(&head);
         }
         self.ticks.shown(self.shown, self.moves(&head));
         if self.shown {
@@ -1399,31 +1459,15 @@ impl Render for TaskScreen {
             over.extend(every.map(IntoElement::into_any_element));
         }
         over.extend(self.models_browser(cx).map(IntoElement::into_any_element));
-        let refused = self.model.turn_undo().review_files();
-        let open = self.open_in_change(&head, cx);
-        let image = self.model.changes().is_open().then(|| {
-            let model = &self.model;
-            let at = &head.thread_id;
-            pictures(
-                "change-pictures",
-                model.workspace(),
-                model.scope(),
-                at,
-                window,
-                cx,
-            )
-        });
-        over.extend(
-            {
-                let opens_in = OpensIn {
-                    actions: open.0,
-                    open: open.1,
-                    own_app: self.opened.own_app(),
-                };
-                changes(&head, &self.model, &refused, now, opens_in, image)
-            }
-            .map(IntoElement::into_any_element),
-        );
+        // What it changed, in a part of its own: read through, it draws neither its task's window under it nor the bar.
+        self.model.changes().look(&head);
+        if self.model.changes().is_open() {
+            let changes = parts::part("changes", cx, |this, window, cx| {
+                this.changes_over(window, cx)
+                    .map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
+            });
+            over.push(changes.into_any_element());
+        }
         if let Some(asked) = self.model.turn_undo().asked()
             && !self.model.changes().is_open()
         {

@@ -4851,6 +4851,14 @@ impl Dress<'_> {
         if css.extra.container == Some(true) {
             part.style().contain_inline_size = Some(true);
         }
+        // Where its transform puts it once it rests, which what holds it scrolls to; what eases it there moves no scroll.
+        if css.extra.transform.is_some() || css.extra.translate.is_some() {
+            let rest = Look::of(css, font);
+            let (share, by) = (point(rest.sx, rest.sy), point(px(rest.dx), px(rest.dy)));
+            if share != point(0., 0.) || by != point(px(0.), px(0.)) {
+                part.style().moved = Some((share, by));
+            }
+        }
         let style = part.style();
         if let Some(now) = &look.spans {
             let own = spans(css, font);
@@ -4958,7 +4966,7 @@ mod tests {
     use gpui_kit::{IntoElement, Modifiers, MouseButton, Role, div, px};
 
     use super::*;
-    use crate::primitives::harness::{after, app, frame, inside, nodes, open};
+    use crate::harness::{after, app, frame, inside, nodes, open};
 
     static BUTTON: Module = Module::new("primitives/Button/Button.module.css");
     static NOTICE: Module = Module::new("primitives/Notice/Notice.module.css");
@@ -6955,7 +6963,7 @@ mod tests {
         cx.update(|window, _| window.keep_painted_text(true));
         frame(cx);
         let line = cx.update(|window, _| crate::observe::painted_text(window).remove(0));
-        let button = line.bounds.origin.y - crate::primitives::harness::inside(0., 0.).y;
+        let button = line.bounds.origin.y - crate::harness::inside(0., 0.).y;
         assert_eq!(button, px(10.));
     }
 
@@ -7117,7 +7125,7 @@ mod tests {
     #[test]
     fn a_link_among_words_is_a_span_of_their_lines() {
         let mut app = app();
-        let pressed = crate::primitives::harness::Count::default();
+        let pressed = crate::harness::Count::default();
         let count = pressed.clone();
         let cx = open(&mut app, move |_, _| {
             let count = count.clone();
@@ -7186,7 +7194,7 @@ mod tests {
             first.bounds.right() - px(4.),
             first.bounds.origin.y + first.baseline - px(3.),
         );
-        crate::primitives::harness::click(on_words, cx);
+        crate::harness::click(on_words, cx);
         assert_eq!(pressed.get(), 1);
     }
 
@@ -7916,7 +7924,7 @@ mod tests {
         assert_eq!(f32::from(after.origin.y - last.bottom()), 9.);
 
         // The same of parts drawn as elements of their own, a component's.
-        let mut app = crate::primitives::harness::app();
+        let mut app = crate::harness::app();
         let cx = open(&mut app, |_, _| {
             div()
                 .w(px(300.))
@@ -8515,6 +8523,51 @@ mod tests {
         }
     }
 
+    /// What a transform moves is scrolled to where it puts it: a conversation's wide picture, begun at the middle of its
+    /// column and moved back by half of itself, fits, and the conversation doesn't scroll sideways.
+    /// One that sticks counts where the flow has it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_a_transform_moves_is_scrolled_to_where_it_puts_it() {
+        for (position, transform, moves) in [
+            ("static", "translateX(-50%)", 0.),
+            ("static", "none", 45.),
+            ("sticky", "none", 45.),
+            ("sticky", "translateX(-50%)", 0.),
+        ] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let picture = seen("wide", Role::Heading, "10px")
+                    .style("width", "95px")
+                    .style("margin-left", "50%")
+                    .style("position", position)
+                    .style("top", "0")
+                    .style("transform", transform);
+                let side = El::new()
+                    .style("width", "100px")
+                    .style("height", "100px")
+                    .style("overflow", "auto")
+                    .child(El::new().style("width", "100px").child(picture));
+                El::new().child(side).into_any_element()
+            });
+            let rest = bounds_of(cx, Role::Heading).left();
+            cx.simulate_event(gpui_kit::ScrollEvent {
+                position: inside(10., 5.),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(-500.), px(0.))),
+                modifiers: Modifiers::none(),
+                touch_phase: gpui_kit::TouchPhase::Moved,
+                source: gpui_kit::ScrollSource::Pointer,
+            });
+            frame(cx);
+            frame(cx);
+            assert_eq!(
+                bounds_of(cx, Role::Heading).left(),
+                rest - px(moves),
+                "{position}, {transform}"
+            );
+        }
+    }
+
     /// An item that nothing stretches and that is wider at its narrowest than its track (the side panel in a narrow
     /// thread) is as tall as what it holds is at its own width, not at the track's.
     #[cfg(feature = "test-support")]
@@ -8623,8 +8676,8 @@ mod tests {
             }
         });
         let fills = |cx: &mut gpui_kit::VisualTestContext| {
-            crate::primitives::harness::after(Duration::from_millis(200), cx);
-            crate::primitives::harness::after(Duration::from_millis(200), cx);
+            crate::harness::after(Duration::from_millis(200), cx);
+            crate::harness::after(Duration::from_millis(200), cx);
             let quads = cx.update(|window, _| window.painted_quads());
             (quads.iter().map(|quad| quad.background)).collect::<Vec<_>>()
         };
@@ -8883,17 +8936,17 @@ mod tests {
         // keyboard gave it.
         focus(1, cx);
         assert_eq!(drawn(cx), (rest + 1, unlit));
-        crate::primitives::harness::click(gpui_kit::point(px(300.), px(300.)), cx);
+        crate::harness::click(gpui_kit::point(px(300.), px(300.)), cx);
         focus(1, cx);
         assert_eq!(drawn(cx), (rest, unlit));
-        crate::primitives::harness::keys("a", cx);
+        crate::harness::keys("a", cx);
         frame(cx);
         assert_eq!(drawn(cx), (rest + 1, unlit));
         // `.lights:focus-within .close::before`: red while the focus is among the lights, once its
         // `transition: background var(--fast)` has run.
         let fast = std::time::Duration::from_millis(200);
         focus(2, cx);
-        crate::primitives::harness::after(fast, cx);
+        crate::harness::after(fast, cx);
         let (rings, lit) = drawn(cx);
         assert_eq!(rings, rest);
         assert_ne!(lit, unlit);
@@ -8902,7 +8955,7 @@ mod tests {
         assert_eq!(drawn(cx).0, rest + 1);
         cx.update(|window, cx| window.blur(cx));
         frame(cx);
-        crate::primitives::harness::after(fast, cx);
+        crate::harness::after(fast, cx);
         assert_eq!(drawn(cx), (rest, unlit));
     }
 

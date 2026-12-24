@@ -1,10 +1,9 @@
 //! The kit's files area, `packages/ui/src/files`: the viewers of documents, notebooks, workbooks, slides and PDFs.
-//! It stands on `althar-kit` alone, and will on the reading parts (`althar-kit-reads`) once they are ported: until
-//! then a notebook's words and code are drawn by `notebook_parts`. Areas never import each other
-//! (`packages/ui/layers.js`).
+//! It stands on `althar-kit` alone: areas never import each other (`packages/ui/layers.js`), so a notebook's words and
+//! code are drawn by `notebook_parts`.
 //!
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
-//! says how one is ported and shown to match.
+//! says how it is made from it and shown to match.
 
 mod a11y;
 mod bar;

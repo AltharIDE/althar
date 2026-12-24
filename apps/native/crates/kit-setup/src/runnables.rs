@@ -4,8 +4,7 @@
 //! and remove. Each is a dialog the consumer mounts to open (`AddRunnable`, `EditRunnable`, `Runnables`), the list
 //! itself (`RunnableList`) on a page of the project's settings or in the dialog.
 //!
-//! `EmptyState` (`setup/EmptyState`) is another session's and isn't ported: [`empty`] stands in for it, drawn on its
-//! own module as it renders, until it lands. `AddWay` and `RunFrom` are `chrome/RunButton`'s types, which another
+//! `AddWay` and `RunFrom` are `chrome/RunButton`'s types, which another
 //! area's crate can't be imported for: they are written here as the web writes them (`RunButton.tsx`, lines 33–36).
 
 use std::{
@@ -15,9 +14,9 @@ use std::{
 
 use althar_kit::{
     css::{Module, el},
-    foundations::{Icon, IconName},
+    foundations::IconName,
     primitives::{
-        Button, ButtonVariant, CheckItem, CheckList, Dialog, Field, FormRow, Heading, HeadingLevel,
+        Button, ButtonVariant, CheckItem, CheckList, Dialog, Field, FormRow, HeadingLevel,
         IconButton, IconButtonSize, IconButtonTone, LinkButton, Problem, Segmented,
         SegmentedOption, Select, SelectOption, Spinner, SpinnerSize,
     },
@@ -37,8 +36,9 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
+use crate::empty_state::EmptyState;
+
 static STYLES: Module = Module::new("setup/Runnables/Runnables.module.css");
-static EMPTY: Module = Module::new("setup/EmptyState/EmptyState.module.css");
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 type Named = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
@@ -247,37 +247,6 @@ pub fn place_of(at: usize, from: usize, to: usize) -> usize {
     } else {
         at
     }
-}
-
-/// `EmptyState`, as a card: a mark, what will be here and how it gets here. A stand-in (the module's doc).
-fn empty(
-    id: &ElementId,
-    title: &'static str,
-    line: &'static str,
-    level: HeadingLevel,
-) -> AnyElement {
-    el(&EMPTY, "empty card")
-        .tag("section")
-        .on(div()
-            .id(sub(id, "none"))
-            .role(Role::Region)
-            .aria_label(title))
-        .observed()
-        .child(
-            el(&EMPTY, "glyph")
-                .tag("span")
-                .glyph(Icon::new(IconName::Play).size(17.)),
-        )
-        .child(
-            el(&EMPTY, "words")
-                .child(el(&EMPTY, "title").styling(Heading::new(
-                    sub(id, "none-title"),
-                    level,
-                    title,
-                )))
-                .child(el(&EMPTY, "line").tag("p").text(line)),
-        )
-        .into_any_element()
 }
 
 fn level_of(rank: Option<u8>) -> HeadingLevel {
@@ -1300,12 +1269,12 @@ impl RenderOnce for RunnableList {
         }
 
         if shown.is_empty() {
-            out.push(empty(
-                &id,
-                t.empty,
-                t.empty_line,
-                level_of(props.heading_level),
-            ));
+            out.push(
+                EmptyState::new(sub(&id, "none"), t.empty, t.empty_line)
+                    .icon(IconName::Play)
+                    .heading_level(level_of(props.heading_level))
+                    .into_any_element(),
+            );
         } else if listed.is_empty() {
             let kept = kept.clone();
             out.push(
@@ -1783,7 +1752,6 @@ mod tests {
         .expect("the props");
         let ordered = Rc::new(RefCell::new(Vec::<Vec<SharedString>>::new()));
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let cx = open(&mut app, {
             let ordered = ordered.clone();
             move |_, _| {
@@ -1836,10 +1804,6 @@ mod drawn {
     use super::*;
     use crate::harness::{Count, app, click, frame, keys, named, nodes, open, painted, press};
 
-    fn window(app: &mut TestAppContext) {
-        app.update(gpui_kit::base::init);
-    }
-
     fn settle(cx: &mut VisualTestContext) {
         for _ in 0..3 {
             frame(cx);
@@ -1878,7 +1842,6 @@ mod drawn {
         repositories: &'static [&'static str],
         added: &Added,
     ) -> &'a mut VisualTestContext {
-        window(app);
         let added = added.clone();
         let cx = open(app, move |_, _| {
             let added = added.clone();
@@ -1955,7 +1918,6 @@ mod drawn {
         busy: bool,
         saves: &Saves,
     ) -> &'a mut VisualTestContext {
-        window(app);
         let saves = saves.clone();
         let cx = open(app, move |_, _| {
             let saves = saves.clone();
@@ -2042,7 +2004,6 @@ mod drawn {
         count: usize,
         heard: &Heard,
     ) -> &'a mut VisualTestContext {
-        window(app);
         let heard = heard.clone();
         let cx = open(app, move |_, _| {
             let (ordered, edited, closed) = (

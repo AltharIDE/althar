@@ -86,6 +86,7 @@
 //! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
 //! - `timed <label>`, `took`: how long the last press took to show in the part by that label, in ms (timed.rs);
 //! - `presses`: each press since last asked, by the engine's own clock: from its event to its frame in the system's hands;
+//! - `felt <what>`: a hand's movement, and when each frame after it was handed to the system (felt.rs);
 //! - `say <words> <ms>`: the agent of the task on show says so many words, one more each `ms` (said.rs);
 //! - `memory`: what the app holds, in MB;
 //! - `computers`: the tasks that use the computer, or ask to;
@@ -133,6 +134,7 @@ mod aloud;
 mod app;
 mod back;
 mod case;
+pub mod felt;
 mod hand;
 mod hold;
 mod said;
@@ -913,6 +915,7 @@ async fn run(
             (Ok(count), Ok(every)) => said::say(count, every, view, cx).await,
             _ => Err("how many words, and how many ms apart".to_owned()),
         },
+        ["felt", ..] => felt::answer(line.trim().trim_start_matches("felt "), window, cx).await,
         ["presses"] => Ok(json!({
             "presses": crate::slow_frames::presses()
                 .into_iter()

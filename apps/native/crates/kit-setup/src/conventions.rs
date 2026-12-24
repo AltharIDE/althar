@@ -446,7 +446,6 @@ mod tests {
     fn goes_back_to_following_the_repository_when_its_pattern_is_emptied() {
         let heard = Rc::new(RefCell::new(Vec::new()));
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let cx = open(&mut app, rule(Some("mer/{key}"), heard.clone()));
         click(field(cx).bounds.center(), cx);
         keys("ctrl-a backspace", cx);
@@ -461,7 +460,6 @@ mod tests {
     fn empties_what_was_typed_on_escape_where_there_was_none_of_its_own() {
         let heard = Rc::new(RefCell::new(Vec::new()));
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let cx = open(&mut app, rule(None, heard.clone()));
         click(field(cx).bounds.center(), cx);
         cx.simulate_input("mer/");
@@ -479,7 +477,6 @@ mod tests {
         use gpui_kit::{ParentElement as _, Styled as _};
         let heard = Rc::new(RefCell::new(Vec::new()));
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let rule = rule(None, heard.clone());
         let cx = open(&mut app, move |window, cx| {
             gpui_kit::div()

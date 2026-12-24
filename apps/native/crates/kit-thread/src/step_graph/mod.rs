@@ -16,9 +16,6 @@
 //! - The wheel, the drag and the keys are the canvas host's, doing what the web's handlers do through [`layout`]'s
 //!   functions. A drag follows the pointer while it is over the canvas (no pointer capture here).
 //! - `z-index` isn't drawn: the gutter, strip and controls come after what they cover, as they do in the tree.
-//!
-//! Not ported: the step's `<VisuallyHidden>, state` inside its label (its button is named with it), the `text`
-//! override, `aria-describedby` of the keys.
 
 pub mod layout;
 

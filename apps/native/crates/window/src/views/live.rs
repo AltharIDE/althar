@@ -2,6 +2,7 @@
 //! screen observes; and the scope a view's models run on, whose changes notify it (`scope`).
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use althar_store::store::ListenerId;
 use althar_store::sync::Runtime;
@@ -92,6 +93,28 @@ pub fn hears<V: 'static>(runtime: Runtime, cx: &mut Context<V>) -> (Scope, Task<
     (scope, hearing)
 }
 
+/// `scope`, for the ticks of the view's own clock: the view is notified as ever, and `ticked` tells it first that it is only
+/// for the time. The task it gives runs while the view holds it.
+pub fn clocked<V: 'static>(
+    scope: &Scope,
+    cx: &mut Context<V>,
+    ticked: fn(&mut V),
+) -> (Scope, Task<()>) {
+    let (telling, told) = once_drawn();
+    let hearing = cx.spawn(async move |this, cx| {
+        while told.next().await {
+            let told = this.update(cx, |this, cx| {
+                ticked(this);
+                cx.notify();
+            });
+            if told.is_err() {
+                break;
+            }
+        }
+    });
+    (scope.told_to(telling), hearing)
+}
+
 /// What streams on the thread a view shows, an agent's words and a command's output: a view that reads it as it draws is
 /// drawn again as it moves, and those that only observe the view, its composer, the board beside it, are not.
 pub struct Streams {
@@ -102,6 +125,22 @@ pub struct Streams {
 impl Streams {
     /// `scope`, with what streams on it told to the streams this gives.
     pub fn of(scope: Scope, cx: &mut App) -> (Scope, Entity<Streams>) {
+        let (telling, streams) = Streams::told(loops::words_wait, cx);
+        (scope.streaming_to(telling), streams)
+    }
+
+    /// As `scope`, for what one part of its view alone draws, as what is read for a file beside a conversation: told to the
+    /// streams this gives, which that part reads as it draws, so no other part of the view is drawn again. A press tells
+    /// them for itself, at once.
+    pub fn part_of(scope: &Scope, cx: &mut App) -> (Scope, Entity<Streams>) {
+        let (telling, streams) = Streams::told(|| None, cx);
+        (scope.told_to(telling), streams)
+    }
+
+    fn told(
+        wait: fn() -> Option<Duration>,
+        cx: &mut App,
+    ) -> (impl Fn() + 'static, Entity<Streams>) {
         let (telling, told) = once_drawn();
         let streams = cx.new(|cx| Streams {
             moves: 0,
@@ -115,13 +154,13 @@ impl Streams {
                         break;
                     }
                     // What comes meanwhile is told with the next.
-                    if let Some(wait) = loops::words_wait() {
+                    if let Some(wait) = wait() {
                         cx.background_executor().timer(wait).await;
                     }
                 }
             }),
         });
-        (scope.streaming_to(telling), streams)
+        (telling, streams)
     }
 
     /// How many times it moved, for what is made of what streams.

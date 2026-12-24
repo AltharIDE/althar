@@ -66,13 +66,8 @@ impl TaskScreen {
         let rounds = self.made(head, items, now, cx);
         let rounds_drawn = rounds.draws.clone();
         let rows_drawn = rounds.clone();
-        let rows = RowsOf::new(
-            head,
-            items,
-            self.heard,
-            self.conversation().pending(),
-            self.tick(head, now),
-        );
+        let rows = RowsOf::new(head, items, self.heard, self.conversation().pending());
+        let tick = self.tick(head, now);
         let revealed = self.revealed.borrow().clone();
         let count = rounds.blocks.len();
         let moves = messages_of(rounds.blocks.iter().filter_map(|block| match &**block {
@@ -184,6 +179,7 @@ impl TaskScreen {
                     of: rows.clone(),
                     block: rows_drawn.block(at - 1)?,
                     revealed: revealed.clone(),
+                    times: rows_drawn.times(at - 1, tick),
                 }))
             })
             .ending(ending)
@@ -239,9 +235,19 @@ impl TaskScreen {
         let page = beside.is_some() || opened.is_page();
         let versions = rounds_drawn.versions.clone();
         let ran = ran_last(items);
-        let face = (self.benches).lay(face, page, window, cx, |width, window, cx| match beside {
+        let me = cx.entity();
+        let face = (self.benches).lay(face, page, window, cx, |width, _, _| match beside {
             Some(beside) => Some(opened.code().over(div().size_full().child(beside))),
-            None => opened.panel(width, now, &ran, &*versions, window, cx),
+            None => opened.is_open().then(|| {
+                let key = (width.to_bits(), ran.clone());
+                let draw =
+                    move |this: &mut TaskScreen, window: &mut Window, cx: &mut Context<_>| {
+                        this.opened
+                            .panel(width, Timestamp::now(), &ran, &*versions, window, cx)
+                            .unwrap_or_else(|| div().into_any_element())
+                    };
+                parts::part_of("beside", key, &me, draw).into_any_element()
+            }),
         });
         // What the lead names opens beside the thread, from any part of it.
         let canvas = match &self.room {

@@ -3,14 +3,14 @@
 //! (`packages/ui/layers.js`).
 //!
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
-//! says how one is ported and shown to match.
+//! says how it is made from it and shown to match.
 
 mod change_set;
 mod change_track;
 mod change_view;
 mod checks_wait;
 #[cfg(test)]
-mod harness;
+use althar_kit::harness;
 mod line_comments;
 pub(crate) mod merge_needs;
 mod no_outputs;

@@ -101,7 +101,8 @@ impl Styled for Path {
 }
 
 /// What a path shows in a room: its "…/" where folders gave way, the folders that fit, then its end.
-pub fn visible_path(path: &str, dropped: usize) -> String {
+#[cfg(test)]
+fn visible_path(path: &str, dropped: usize) -> String {
     let parts = parts_of(path);
     let out = dropped.min(parts.folders.len());
     let mut shown = String::new();
@@ -334,7 +335,7 @@ mod tests {
 
         use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, div, px};
 
-        use crate::primitives::harness::{app, frame, open};
+        use crate::harness::{app, frame, open};
 
         let path = "~/Projects/kestrel";
         let out = Rc::new(Cell::new(usize::MAX));
@@ -362,7 +363,7 @@ mod tests {
     fn narrow_it_is_drawn_as_the_web_s_spans_with_the_folders_that_gave_way_out_of_sight() {
         use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, div, px};
 
-        use crate::primitives::harness::{app, frame, open};
+        use crate::harness::{app, frame, open};
 
         let path = "packages/runtime/tests/coordinatorTools.test.ts";
         let mut app = app();
