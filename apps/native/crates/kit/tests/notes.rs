@@ -48,7 +48,6 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/css/tree.rs", "MADE", Stays),
     ("kit/src/css/value.rs", "DEVICE", Within),
     ("kit/src/forced.rs", "FORCERS", Observed),
-    ("kit/src/foundations/loops.rs", "LIGHTS", Stays),
     ("kit/src/motion/mod.rs", "SHUT", Observed),
     ("kit/src/observe.rs", "ABOVE", Observed),
     ("kit/src/observe.rs", "AMONG", Observed),

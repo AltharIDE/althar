@@ -63,7 +63,9 @@ impl Pressable {
     /// The button's root, and where the pointer and the keyboard have it.
     pub fn build(self, window: &mut Window, cx: &mut App) -> (Stateful<Div>, Pointer) {
         let id = self.id;
-        let forced = self.forced.or(crate::forced::on_control(&id));
+        let forced = (self.forced)
+            .or(crate::forced::on_control(&id))
+            .or(crate::css::el::forced_on_drawn_as());
         let disabled = self.disabled || crate::control::fieldset_disabled(cx);
         let slot = self.slot;
         let focus = slot

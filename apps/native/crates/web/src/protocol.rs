@@ -48,13 +48,15 @@ pub enum MouseKind {
     Leave,
 }
 
-/// Files dragged over a page: over it, gone from it, or let go on it.
+/// Something dragged over a page: over it, gone from it, or let go on it; and one of the page's own, gone out of the window
+/// for other apps to take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DragKind {
     Over,
     Leave,
     Drop,
+    Out,
 }
 
 /// What a key did: pressed, let go, or the character it typed (Chromium's `RawKeyDown`, `KeyUp` and `Char`).
@@ -300,6 +302,16 @@ pub enum FromHelper {
     Title {
         page: PageId,
         title: String,
+    },
+    /// The page starts dragging something of its own, and what of it another app could take: its words, their HTML, the web
+    /// address it links to, and a file with the picture it is.
+    Dragging {
+        page: PageId,
+        text: String,
+        html: String,
+        link: String,
+        #[serde(default)]
+        file: Option<String>,
     },
     /// What the page holds for assistive technology, as Chromium says it (JSON, read by [`crate::accessible`]): changes
     /// to its tree, or where its parts are now.

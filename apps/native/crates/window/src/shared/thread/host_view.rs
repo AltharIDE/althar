@@ -7,7 +7,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use althar_client::Workspace;
+use althar_client::reads::keys;
 use althar_contract::FileSide;
+use althar_contract::Lane;
 use althar_kit_files::{FilePanel, FilePanelProps};
 use althar_kit_reads::lightbox::Lightbox;
 use althar_kit_reads::shell::{DocRef, ImageRef, ShownFile, ThreadShell};
@@ -86,6 +88,8 @@ struct Beside {
     pictures: RefCell<Option<Pictures>>,
     openings: Cell<usize>,
     open: RefCell<Option<Open>>,
+    /// A document just opened is read again, whatever was read of it before: its panel shows it as it is now.
+    reopened: Cell<bool>,
     scope: Scope,
     own_app: Option<Rc<OwnApp>>,
     away: Cell<bool>,
@@ -103,7 +107,7 @@ impl ThreadHost {
         reads: PartReads,
         scope: &Scope,
     ) -> ThreadHost {
-        ThreadHost(Rc::new(Beside {
+        let host = ThreadHost(Rc::new(Beside {
             editor: RefCell::default(),
             thread_id: thread_id.to_owned(),
             code,
@@ -111,11 +115,19 @@ impl ThreadHost {
             pictures: RefCell::default(),
             openings: Cell::default(),
             open: RefCell::default(),
+            reopened: Cell::default(),
             own_app: OwnApp::new(workspace.clone(), Some(thread_id), false, scope).map(Rc::new),
             away: Cell::new(true),
             workspace,
             scope: scope.clone(),
-        }))
+        }));
+        let under = Rc::downgrade(&host.0);
+        host.code().set_clear_under(move || {
+            if let Some(under) = under.upgrade() {
+                ThreadHost(under).shut();
+            }
+        });
+        host
     }
 
     /// Whether the thread's files are elsewhere, as those of a task at work on a worker are, or it has none of its own.
@@ -233,17 +245,21 @@ impl ThreadHost {
             return Some(panel);
         }
         let open = self.0.open.borrow().clone()?;
-        Some(match open {
+        let panel = match open {
             Open::Document(doc) => self.document(doc, version),
             Open::Table(table) => self.table(&table, version),
             Open::File(file) => self.file(&file, version, window, cx),
-        })
+        };
+        Some(self.0.code.over(panel))
     }
 
     fn opens_document(&self, doc: DocRef) {
         let source = doc.source.as_ref().or(doc.path.as_ref());
         let open = match source.filter(|source| is_table(source)) {
-            None => Open::Document(doc),
+            None => {
+                self.0.reopened.set(true);
+                Open::Document(doc)
+            }
             Some(source) => Open::Table(Rc::new(TableDocument::new(
                 self.0.workspace.clone(),
                 self.0.code.clone(),
@@ -286,7 +302,12 @@ impl ThreadHost {
         let mut id = SharedString::from("document");
         if let Some(source) = source {
             id = format!("document:{source}").into();
-            let read = (self.0.reads).document(&self.0.thread_id, &source, &version(&source));
+            let version = version(&source);
+            let read = (self.0.reads).document(&self.0.thread_id, &source, &version);
+            if self.0.reopened.replace(false) {
+                let key = keys::document(&self.0.thread_id, &source, &version).key;
+                self.0.workspace.reads().refetch(&key, Lane::Immediate);
+            }
             if let Some(read) = read.data() {
                 doc.body = read.body.clone().into();
             } else if let Some(failed) = read.failed() {
