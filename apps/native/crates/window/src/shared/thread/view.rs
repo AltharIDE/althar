@@ -14,7 +14,7 @@ use althar_client::{Workspace, reads::keys};
 use althar_contract::{
     ArrivalItemContentKind, ArrivalItemContentVerdict, BoardTask, CanvasItemContentAction,
     CanvasSummary, CheckLogShown, ClientIdentity, CountTableRowsSuccess, DocumentText, FieldAnswer,
-    NoticeItemContentOffer, NoticeItemContentSeverity, OutputText, QuestionItemContent,
+    NoticeItemContentOffer, NoticeItemContentSeverity, OutputText, Product, QuestionItemContent,
     QuestionItemContentState, SessionSummary, TablePage, TaskCard, ToolCallItemContentWeb,
 };
 use althar_kit::css::{El, Module, el};
@@ -23,6 +23,7 @@ use althar_kit::foundations::{
     AllowedBy as KitAllowedBy, HalftoneMark, HalftoneMarkProps, IconName,
 };
 use althar_kit::primitives::{LinkButton, Problem, ProblemWords, Provide};
+use althar_kit_coordinator::{IssueRef, IssueRefProps};
 use althar_kit_outputs::{CommentExcerpt, ShownComment};
 use althar_kit_reads::markdown::Markdown;
 use althar_kit_reads::shell::{CanvasKind, CanvasRef, ShownFile, TableRef};
@@ -73,6 +74,7 @@ use super::kit;
 use super::lines::fold_lines::{Line, LineMore, LinesBlock, Link, summary_of, words_of};
 use super::model::{ToolKind, ToolState};
 use super::parts::{MessagePart, NoticePart, Part, SetupStanding, ToolPart, setup_standing};
+use super::pasted::{Pasted, key_of, pasted_in, product_of};
 use super::turn_time::{Spent, duration, line_of, spent_words};
 use crate::data::boards::task_of;
 use crate::model::Scope;
@@ -340,6 +342,8 @@ pub struct Draws {
     pub asking: Option<String>,
     /// Files open in the person's editor here.
     pub editor: bool,
+    /// The agents the person turned off: none is ever offered a sign-in, though what failed did for want of one.
+    pub agents_off: std::collections::BTreeSet<String>,
     pub reads: PartReads,
     pub previews: Rc<std::cell::RefCell<Previews>>,
     /// The person's own connection, where this window's workspace is on another computer.
@@ -378,6 +382,32 @@ pub fn earlier_turns(
 /// An id of a part of the thread's.
 pub fn id_of(kind: &str, id: &str) -> SharedString {
     SharedString::from(format!("{kind}:{id}"))
+}
+
+/// What the person said, each link that unfurled read as its key where they pasted it; its card, under the words, says the
+/// rest.
+fn said_with_links(text: &str, links: &[althar_contract::Unfurl]) -> impl FnOnce(El) -> El + use<> {
+    enum Said {
+        Words(String),
+        Link(IssueRefProps),
+    }
+    let pieces: Vec<Said> = (pasted_in(text, links).into_iter())
+        .map(|piece| match piece {
+            Pasted::Words(words) => Said::Words(words.to_owned()),
+            Pasted::Link(link) => Said::Link(IssueRefProps {
+                mark: kit::brand(&format!("{:?}", product_brand(product_of(link)))),
+                id: key_of(link).to_owned().into(),
+                linear: Some(product_of(link) == Product::Linear),
+                also: Vec::new(),
+            }),
+        })
+        .collect();
+    move |said| {
+        pieces.into_iter().fold(said, |said, piece| match piece {
+            Said::Words(words) => said.text(words),
+            Said::Link(issue) => said.child(IssueRef::new(issue).el()),
+        })
+    }
 }
 
 /// A link that opens in the person's browser, among words: an `<a>`, as the line it is in draws its links.
@@ -677,7 +707,9 @@ impl Draws {
                     .as_ref()
                     .map(|session| session.agent_id.clone())
             });
-            if let Some(who) = who.filter(|_| failure == Some("auth_required")) {
+            if let Some(who) =
+                who.filter(|who| failure == Some("auth_required") && !self.agents_off.contains(who))
+            {
                 offer("sign-in", way.sign_in, ThreadAct::SignIn(who));
             }
             if failure == Some("context_full") {
@@ -920,7 +952,9 @@ impl Draws {
             } else {
                 text.server.failed(agent, &name)
             };
-            let sign_in = server.agent_id.clone().filter(|_| needs).map(|agent| {
+            let sign_in = server.agent_id.clone();
+            let sign_in = sign_in.filter(|agent| needs && !self.agents_off.contains(agent));
+            let sign_in = sign_in.map(|agent| {
                 let press = self.act(ThreadAct::SignIn(agent));
                 LinkButton::new(id_of("server-sign-in", &part.id), text.server.sign_in)
                     .on_click(move |_, window, cx| press(window, cx))
@@ -1402,7 +1436,10 @@ impl Draws {
             you = you.focus(focus);
         }
         if !block.text.is_empty() {
-            you = you.said(block.text.clone());
+            you = match block.links.is_empty() {
+                true => you.said(block.text.clone()),
+                false => you.said_with(said_with_links(&block.text, &block.links)),
+            };
         }
         if self.undoable.contains(&block.id) {
             you = you.on_undo(self.act(ThreadAct::UndoFrom(block.id.clone())));

@@ -1284,6 +1284,7 @@ impl TalkScreen {
                 trusting: BTreeMap::new(),
                 asking: None,
                 editor: false,
+                agents_off: self.model.agents_off(),
                 reads: self.parts.clone(),
                 previews: self.model.composing().previews.clone(),
                 pushing: HashSet::new(),

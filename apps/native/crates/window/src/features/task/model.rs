@@ -519,6 +519,11 @@ impl TaskModel {
         self.models.known()
     }
 
+    /// The agents the person turned off as a whole: none of them is ever asked to be signed in to.
+    pub fn agents_off(&self) -> std::collections::BTreeSet<String> {
+        self.models.agents_off()
+    }
+
     /// The naming of models and efforts, as they are known now.
     pub fn names(&self) -> ModelNames {
         let models = self.models.known();
