@@ -4,8 +4,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
-    App, ElementId, FontWeight, Hsla, IntoElement, RenderOnce, Rgba, SharedString, StyleRefinement,
-    Styled, Window, canvas,
+    App, ElementId, FontWeight, Hsla, IntoElement, Refineable as _, RenderOnce, Rgba, SharedString,
+    StyleRefinement, Styled, Window, canvas,
 };
 
 use crate::{
@@ -142,8 +142,9 @@ impl RenderOnce for Path {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let parts = parts_of(&self.path);
         let mark = ellipsis_of(&parts.folders);
-        // Each piece as the type it inherits draws it.
-        let style = window.text_style();
+        // Each piece as it is drawn: in the type it inherits, under what it is itself given.
+        let mut style = window.text_style();
+        style.refine(&self.style.text);
         let size = style.font_size.to_pixels(window.rem_size());
         let set = |text: &str, weight: Option<FontWeight>| -> f32 {
             if text.is_empty() {

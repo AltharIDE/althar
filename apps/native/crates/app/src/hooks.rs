@@ -103,6 +103,8 @@
 //!   as from the file manager;
 //! - `drag text <x> <y> "<words>"`, `drop text <x> <y>`: words held over a point of the window, then let go, as from
 //!   another app;
+//! - `contrast <window> <text> <link> <gray> <highlight> <on it>`, `contrast off`: a contrast theme on, each colour as
+//!   `#rrggbb`, as Windows gives one, and off; `colours`: what words, and what is behind them, are drawn in;
 //! - `middle scrolls`: what scrolls does by the middle button from now on, as it does on Windows;
 //! - `caret`: how long each phase of a field's caret's blink is;
 //! - `copy files ["<path>", …]`: files on the clipboard, as the file manager's Copy puts them there;
@@ -755,6 +757,23 @@ async fn run(
             let message = line.trim().trim_start_matches("panic ").to_owned();
             Ok(watch::panic(message))
         }
+        ["contrast", "off"] => Ok({
+            cx.update(|cx| crate::window_host::show_contrast(None, cx));
+            json!({})
+        }),
+        ["contrast", colours @ ..] => contrast_of(colours).map(|theme| {
+            cx.update(|cx| crate::window_host::show_contrast(Some(theme), cx));
+            json!({})
+        }),
+        // What the window's words and what is behind them are drawn in, each as `#rrggbb`.
+        ["colours"] => Ok({
+            let tokens = cx.update(|cx| cx.theme().tokens);
+            let hex = |colour: althar_tokens::Rgba| {
+                let [r, g, b, _] = colour.bytes();
+                format!("#{r:02x}{g:02x}{b:02x}")
+            };
+            json!({ "text": hex(tokens.t_1), "behind": hex(tokens.n_2) })
+        }),
         ["middle", "scrolls"] => Ok({
             cx.update(|cx| cx.set_middle_button_scrolls(true));
             json!({})
@@ -1082,6 +1101,24 @@ fn watch(label: String, window: &mut Window) {
             watch(label, window);
         }
     });
+}
+
+/// The contrast theme of six colours: the window, words, a link, what is disabled, what is chosen, and words on that.
+fn contrast_of(colours: &[&str]) -> Result<althar_shell::windows::contrast::ContrastTheme, String> {
+    let read: Vec<_> = (colours.iter())
+        .filter_map(|hex| althar_shell::windows::desktop::parse_hex_accent(hex))
+        .collect();
+    let [window, text, link, gray, highlight, highlight_text] = read[..] else {
+        return Err("contrast takes six colours".to_owned());
+    };
+    Ok(althar_shell::windows::contrast::ContrastTheme {
+        window,
+        text,
+        link,
+        gray,
+        highlight,
+        highlight_text,
+    })
 }
 
 /// Files on disk as the person hands them to the window: picked, held over it and let go, or copied. Words too, held over
@@ -2164,6 +2201,7 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
             "whole": thread.whole(),
             "ready": thread.ready(),
             "made": thread.views_made(),
+            "roundsMade": thread.rounds_made(),
             "composer": thread.model().composing().drafts.text(thread.model().draft()),
             "unsent": thread.conversation().error(),
         })

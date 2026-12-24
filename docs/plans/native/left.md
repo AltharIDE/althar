@@ -20,13 +20,11 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 ## Settings and setting up
 
-- The welcome's scenes are uncovered without the pencil sketch traced under them first. [setup]
 - Tab after Open on the welcome's last step starts at the window's bar, where Electron's goes on into the project. [setup]
 - "Find a repository on this computer" stands a pixel higher in its field than Electron's. [setup]
 
 ## What a browser gives by itself
 
 - H.264 and AAC, so most .mp4 and .m4a files don't play ([shell.md](shell.md)): a licence. [the person's to decide]
-- A proxy that signs in with the system's account (NTLM, Kerberos): reports, usage and updates don't go through it. [window-computers]
+- The runtime's own calls, to code hosts and trackers, know only the environment's proxy on a Mac and on Windows, read as it starts, where Electron's go by the system's, its script and its sign-in. How they should is being decided. [window-computers]
 - Spelling, underlined and corrected. [engine]
-- Windows' contrast themes ([native.md](../native.md)). [platforms]
