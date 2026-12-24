@@ -1026,6 +1026,12 @@ impl<H: Host> Driver<'_, H> {
     /// Files dragged over the element from outside the window, and dropped, or taken away.
     fn drag(&mut self, event: &str, element: &Element, init: &Value) -> Run<()> {
         let at = self.spot(element)?;
+        // A drag that carries no files (text, say) reaches no window as a drag of files: nothing hears it.
+        let carries_files = (init["dataTransfer"]["types"].as_array())
+            .is_none_or(|types| types.iter().any(|kind| kind == "Files"));
+        if !self.dragging && !carries_files {
+            return Ok(());
+        }
         if !self.dragging && event != "dragLeave" {
             let paths = files(&init["dataTransfer"]["files"])
                 .map_err(|error| Stop::Play(format!("{error:#}")))?;
@@ -1043,7 +1049,12 @@ impl<H: Host> Driver<'_, H> {
         if matches!(event, FileDropEvent::Submit { .. } | FileDropEvent::Exited) {
             self.dragging = false;
         }
+        let gone = matches!(event, FileDropEvent::Submit { .. } | FileDropEvent::Exited);
         self.op(Op::Input(PlatformInput::FileDrop(event)))?;
+        // The web's synthetic drag moves no pointer: once it is over, the pointer is on nothing again.
+        if gone {
+            self.pointer_to(point(px(-1.), px(-1.)))?;
+        }
         self.moved = true;
         self.settle_input()
     }
