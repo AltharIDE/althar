@@ -931,7 +931,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         let wrap_width = (width - self.end_margin()).max(px(1.));
         self.display_map.set_font(font, font_size, cx);
         self.display_map
-            .set_tab_size(self.mode.tab_size().tab_size, cx);
+            .set_tab_size(self.tab_stops(), cx);
         self.display_map
             .on_layout_changed(self.soft_wrap.then_some(wrap_width), cx);
         self.display_map
@@ -984,6 +984,16 @@ impl<M: InputModeKind> InputBaseState<M> {
     #[inline]
     pub fn is_single_line(&self) -> bool {
         !M::MULTI_LINE
+    }
+
+    /// How many spaces apart a tab's stops are drawn: eight in a field, as a browser has them (CSS
+    /// `tab-size`), and as many as it indents by in an editor.
+    pub(in crate::input) fn tab_stops(&self) -> usize {
+        if self.is_single_line() || self.mode.is_auto_grow() {
+            8
+        } else {
+            self.mode.tab_size().tab_size
+        }
     }
 
     /// Whether this input is a source-code editor.
@@ -12532,6 +12542,21 @@ mod tests {
                 assert_eq!(rows, 2);
             }
         }
+    }
+
+    /// A browser's field: a tab in it reaches the next eighth space, whatever an editor indents by.
+    #[gpui::test]
+    fn test_a_field_has_a_browsers_tab_stops(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        cx.open_window(size(px(400.), px(100.)), |window, cx| {
+            let line = cx.new(|cx| crate::input::InputState::new(window, cx));
+            assert_eq!(line.read(cx).tab_stops(), 8);
+            let area = cx.new(|cx| crate::input::TextareaState::new(window, cx).auto_grow(1, 4));
+            assert_eq!(area.read(cx).tab_stops(), 8);
+            let editor = cx.new(|cx| crate::input::EditorState::new(window, cx));
+            assert_eq!(editor.read(cx).tab_stops(), 2);
+            gpui::EmptyView
+        });
     }
 
     #[gpui::test]

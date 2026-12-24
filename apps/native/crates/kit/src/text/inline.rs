@@ -59,9 +59,9 @@ use gpui_kit::{
     InspectorElementId, IntoElement, LayoutId, MouseButton, MouseUpEvent, OverflowWrap, Pixels,
     Point, Refineable, ShapedLine, SharedString, Size, Style, StyleRefinement, Styled, TextAlign,
     TextRun, TextStyle, TextStyleRefinement, Window, baseline_in_line, point, px, quad, relative,
-    size,
+    size, unicode_line_breaks,
 };
-use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
+use icu_segmenter::GraphemeClusterSegmenter;
 use unicode_bidi::{BidiInfo, Level};
 
 use super::selection::{Pick, Stand};
@@ -1536,9 +1536,7 @@ impl Core {
             return;
         }
         let uax: std::collections::HashSet<usize> =
-            LineSegmenter::new_for_non_complex_scripts(Default::default())
-                .segment_str(&self.text)
-                .collect();
+            unicode_line_breaks(&self.text).into_iter().collect();
         let mut letters = std::collections::HashSet::new();
         for piece in &self.pieces {
             if piece.kind == Kind::Text
