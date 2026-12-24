@@ -831,6 +831,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           return async () => void (await ask(`drop files ${at.x} ${at.y}`))
         },
         boundingBox: async () => boundsOf((await one(steps, false)).found),
+        boxNow: async () => {
+          const [first] = resolve(await tree(), steps)
+          return first === undefined ? null : boundsOf(first)
+        },
         // Its screen's own view, by which it is made: another would be another part.
         held: async () => {
           await one(steps, false)
