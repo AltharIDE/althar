@@ -258,6 +258,8 @@ export interface Host {
   readonly platform: string
   /** This app's version: on another computer's workspace, its runtime says the workspace's own, not this. */
   readonly appVersion?: string
+  /** Opens the licences of what Althar is made with; absent where this app carries none, as a build from source. */
+  readonly licences?: () => Promise<void>
   /** The locale the main process chose for the words, which the page puts in use as it loads; English without. */
   readonly language?: () => string
   /** The languages the person can choose, by tag, as main offers them; the locales there are without. */
