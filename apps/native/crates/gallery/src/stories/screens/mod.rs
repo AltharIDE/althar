@@ -11,6 +11,7 @@ mod home;
 mod launch;
 mod not_open;
 mod project_home;
+mod project_repositories;
 mod project_task_rules;
 mod welcome;
 mod whats_new;
@@ -29,6 +30,7 @@ pub fn register(registry: &mut Registry) {
     launch::register(registry);
     not_open::register(registry);
     project_home::register(registry);
+    project_repositories::register(registry);
     project_task_rules::register(registry);
     welcome::register(registry);
     whats_new::register(registry);
