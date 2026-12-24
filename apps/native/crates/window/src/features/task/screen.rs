@@ -81,13 +81,13 @@ use super::outputs::has_outputs;
 use super::outputs_view::{PutOn, Shown, outputs};
 use super::parts_view::{Act, PartsActions, task_parts};
 use super::review_outcomes::ReviewOutcomes;
-use super::rounds_view::{Revealed, Reviewing, Rounds, items_in, reviewing_line};
+use super::rounds_view::{Revealed, Reviewing, Rounds, Started, items_in, reviewing_line};
 use super::small_change::{self, Findings};
 use super::small_change_view::{self, planned};
 use super::standing::{
     Face, StandingBy, StepStands, calls_of, elapsed_of, opening_face, status_of, steps_of, took_of,
 };
-use super::started_view::{Opens, started_part};
+use super::started_view::{Opens, board_of, counts_down, started_chip, started_part};
 use super::stuck_view::StuckBy;
 use super::turn_undo::{Asked, RefusedFor};
 use crate::data::merges::merge_standing_of;
@@ -146,13 +146,13 @@ use crate::shared::thread::kit;
 use crate::shared::thread::rounds::RoundBlock;
 use crate::shared::thread::rows::RowsOf;
 use crate::shared::thread::view::{
-    Answering, DrawSmall, Draws, PartReads, ThreadAct, earlier_turns,
+    Answering, DrawSmall, Draws, PartReads, ThreadAct, Trusting, earlier_turns,
 };
 use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::window::read_failed::read_failed;
-use crate::shared::words::{MINUTE, SECOND, clock, short_folder, workspace_name};
+use crate::shared::words::{MINUTE, SECOND, WorkspaceName, clock, short_folder, workspace_name};
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Holds, Live, Streams, scope};
@@ -252,6 +252,8 @@ pub struct TaskScreen {
     runs: Option<RunsView>,
     thread_id: String,
     workspace: String,
+    /// Its workspace's name, where that is another computer's.
+    away: Option<String>,
     live: Entity<Live>,
     goes: Goes,
     holds: Holds,
@@ -264,6 +266,8 @@ pub struct TaskScreen {
     project: Option<String>,
     /// Its project's board, as it was last drawn with.
     board: Option<Arc<Board>>,
+    /// A task its lead started counts down to starting.
+    counting: bool,
     shown: bool,
     views_made: u64,
     blocks: Blocks,
@@ -292,6 +296,8 @@ pub struct TaskScreen {
     asking: Option<String>,
     permitting: bool,
     answers: BTreeMap<String, Answering>,
+    /// Bots trusted from the thread, by the item each spoke in.
+    trusting: BTreeMap<String, Trusting>,
     /// Answers that didn't go through, by call: its card starts afresh.
     refused: HashMap<String, usize>,
     /// The local causes its coordinator was asked to fix here, from the press on.
@@ -566,6 +572,7 @@ impl TaskScreen {
             draft_versions,
             runs: None,
             workspace: workspace.id.clone(),
+            away: None,
             holds: Holds::new(workspace),
             live,
             goes,
@@ -577,6 +584,7 @@ impl TaskScreen {
             task: None,
             project: None,
             board: None,
+            counting: false,
             shown: false,
             views_made: 0,
             blocks,
@@ -594,6 +602,7 @@ impl TaskScreen {
             asking: None,
             permitting: false,
             answers: BTreeMap::new(),
+            trusting: BTreeMap::new(),
             refused: HashMap::new(),
             fixing: Vec::new(),
             renaming: false,
@@ -874,6 +883,12 @@ impl TaskScreen {
             .is_some_and(|was| Arc::ptr_eq(was, &board))
         {
             self.board = Some(board);
+            self.counting = (self.model.head()).is_some_and(|head| {
+                let started = head.started.as_deref().unwrap_or_default();
+                !started.is_empty()
+                    && board_of(&self.model, project)
+                        .is_some_and(|board| counts_down(&board, started))
+            });
             // `heard` moves as this is told, so its rounds are made again.
             cx.notify();
         }
@@ -944,6 +959,22 @@ impl TaskScreen {
         screen.within = true;
         (screen.composer).update(cx, |composer, _| composer.within = true);
         screen
+    }
+
+    /// The workspace it is on, by name, where that is another computer's.
+    pub fn away(mut self, name: Option<String>) -> TaskScreen {
+        self.away = name;
+        self
+    }
+
+    /// Something of what it shows moves by itself: its thread, or a task its lead started, counting down.
+    fn moves(&self, head: &ThreadSnapshot) -> bool {
+        self.counting || self.model.moves(head)
+    }
+
+    /// Its workspace, as the window's words name it.
+    fn place(&self) -> WorkspaceName {
+        workspace_name(self.workspace != althar_client::HERE, self.away.as_deref())
     }
 
     /// An artifact's own chat, in its room (`TaskAside`'s `artifact`): what the person writes is kept by the artifact, in
@@ -1089,7 +1120,22 @@ impl TaskScreen {
                     sending.await;
                 });
             }
-            ThreadAct::TrustBot(login) => model.trust_bot(&login),
+            ThreadAct::TrustBot { item, login } => {
+                self.trusting.insert(item.clone(), Trusting::Sent);
+                let trusting = model.trust_bot(&login);
+                cx.spawn(async move |this, cx| {
+                    let came = match trusting.await {
+                        None => Trusting::Trusted,
+                        Some(why) => Trusting::Failed(why),
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        this.trusting.insert(item, came);
+                        cx.notify();
+                    });
+                })
+                .detach();
+                cx.notify();
+            }
             ThreadAct::UndoFrom(item) => model.turn_undo().ask(&model.items(), &item),
             ThreadAct::Answer {
                 attention_id,
@@ -1326,7 +1372,7 @@ impl TaskScreen {
     /// The time its thread says things relative to, as often as it is said again.
     fn tick(&self, head: &ThreadSnapshot, now: Timestamp) -> i64 {
         now.as_millisecond()
-            / match self.model.moves(head) {
+            / match self.moves(head) {
                 true => SECOND,
                 false => MINUTE,
             }
@@ -1358,7 +1404,12 @@ impl TaskScreen {
         let versions = {
             let parts: Vec<crate::shared::items::handed::VersionPart> = blocks
                 .iter()
-                .filter_map(|block| block.as_round())
+                // A round folded into its review's line too, as the lead settles it.
+                .filter_map(|block| match block {
+                    RoundBlock::Round(round) => Some(round),
+                    RoundBlock::Verdict(verdict) => verdict.settle.as_ref(),
+                    _ => None,
+                })
                 .flat_map(|round| round.parts.iter())
                 .map(crate::shared::thread::parts::version_part)
                 .collect();
@@ -1415,6 +1466,7 @@ impl TaskScreen {
                 head.undoable.iter().flatten().cloned().collect()
             },
             answers: self.answers.clone(),
+            trusting: self.trusting.clone(),
             asking: self.asking.clone(),
             editor: self.editor(head).is_some(),
             reads: self.parts.clone(),
@@ -1444,7 +1496,21 @@ impl TaskScreen {
             self.helpers.clone(),
             self.outcomes.clone(),
         );
-        let rounds = Rc::new(rounds.revealing(self.revealed.clone()));
+        // The board is read for it only where its lead started any.
+        let started = (head.started.as_ref())
+            .filter(|started| !started.is_empty())
+            .and_then(|_| board_of(&self.model, &head.project.id))
+            .map(|board| {
+                let (model, opens) = (self.model.clone(), self.opens_tasks(cx));
+                let draw = move |thread: &str, title: &str| {
+                    started_chip(&model, &board, thread, title, now, &opens)
+                };
+                Rc::new(draw) as Started
+            });
+        let rounds = (rounds.revealing(self.revealed.clone()))
+            .starting(started)
+            .collected(outcome_of(head, items));
+        let rounds = Rc::new(rounds);
         let mut keys = vec![KitBlock {
             key: "opening".into(),
             ..KitBlock::default()
@@ -1491,7 +1557,7 @@ impl TaskScreen {
             known: self.model.models().unwrap_or_default(),
             names: self.model.names(),
             pins: ModelPrefs::read(&self.saved).pins,
-            place: crate::shared::words::device().this.to_string(),
+            place: self.place().name,
             asked: self.fixing.clone(),
             worker: self.model.head().and_then(|head| {
                 let id = head.task.worker_id.clone()?;
@@ -1837,6 +1903,7 @@ impl TaskScreen {
             }
         };
         self.opened.code().set_task(Some(&head.task.id));
+        self.opened.set_worktree(head.task.worktree.as_deref());
         let list = VirtualBlocks::new(&self.blocks, render)
             // Its rounds; what opens the thread and what closes it are drawn with it.
             .drawn_from(move |at| {
@@ -2003,7 +2070,8 @@ impl TaskScreen {
                     .cloned()
                     .map(HeardAttentionRequest::AttentionRequest)
                     .collect();
-                calls(&head, false, &refused, &by, now, &on_call)
+                // Opened by the person, a permission takes the keys.
+                calls(&head, true, &refused, &by, now, &on_call)
             }),
             on: Rc::new(move |act, _, cx| {
                 let _ = acts.update(cx, |this, cx| this.act(act, cx));
@@ -2165,7 +2233,7 @@ impl TaskScreen {
                 confirmed: list.is_some() && !workers.failed(),
                 failed: workers.failed(),
             },
-            &workspace_name(self.workspace != althar_client::HERE, None).title,
+            &self.place().title,
             &|id| {
                 let agent = agents.iter().find(|agent| agent.id == id);
                 agent.map_or_else(|| id.to_owned(), |agent| agent.name.clone())
@@ -2515,6 +2583,15 @@ impl TaskScreen {
         cx.notify();
     }
 
+    /// Opens a task its lead started.
+    fn opens_tasks(&self, cx: &Context<TaskScreen>) -> Opens {
+        let me = cx.entity().downgrade();
+        Rc::new(move |thread, _, cx| {
+            let thread = thread.to_owned();
+            let _ = me.update(cx, |this, cx| this.act(ThreadAct::OpenTask(thread), cx));
+        })
+    }
+
     /// What its parts do that is the screen's: what they open, and what they say to its lead.
     fn parts_actions(
         &self,
@@ -2523,11 +2600,8 @@ impl TaskScreen {
         cx: &mut Context<TaskScreen>,
     ) -> PartsActions {
         let me = cx.entity().downgrade();
-        let (outs, asks, opens) = (me.clone(), me.clone(), me.clone());
-        let open_task: Opens = Rc::new(move |thread, _, cx| {
-            let thread = thread.to_owned();
-            let _ = opens.update(cx, |this, cx| this.act(ThreadAct::OpenTask(thread), cx));
-        });
+        let (outs, asks) = (me.clone(), me.clone());
+        let open_task = self.opens_tasks(cx);
         let attaches = self.model.clone();
         PartsActions {
             see_changes: Some({
@@ -2553,7 +2627,10 @@ impl TaskScreen {
                 let me = me.clone();
                 move |url, _, cx| {
                     let url = url.to_owned();
-                    let _ = me.update(cx, |this, cx| this.act(ThreadAct::OpenUrl(url), cx));
+                    let _ = me.update(cx, |this, cx| {
+                        let task = this.model.head().map(|head| head.task.id.clone());
+                        this.with_runs(|runs| open_run(task.as_deref(), &url, None, runs, cx));
+                    });
                 }
             }),
             to_outputs: Rc::new(move |_, cx| {
@@ -2605,7 +2682,7 @@ impl TaskScreen {
                         .find(|agent| agent.id == id)
                         .map_or_else(|| id.to_owned(), |agent| agent.name.clone())
                 },
-                place: crate::shared::words::device().this,
+                place: &self.place().title,
                 merge_waits: &|change| outputs.waits_green(&head.task, ship.as_ref(), change),
                 clock: &|iso| clock(iso, now),
             },
@@ -2901,10 +2978,10 @@ impl TaskScreen {
                 cx.notify();
             });
         });
-        let place = workspace_name(self.workspace != althar_client::HERE, None).name;
+        let place = self.place().name;
         let put_on = self.put_on(head, cx);
         let connecting = self.connecting.read(Clone::clone);
-        let home = workspace_name(self.workspace != althar_client::HERE, None).title;
+        let home = self.place().title;
         let connects = cx.entity().downgrade();
         // A file a lead's report names, beside it, as beside the thread.
         self.opened.code().set_steps(None);
@@ -3396,7 +3473,7 @@ impl Render for TaskScreen {
         {
             self.show_item(&item, cx);
         }
-        self.ticks.shown(self.shown, self.model.moves(&head));
+        self.ticks.shown(self.shown, self.moves(&head));
         if self.shown {
             self.draft_versions.check();
         }

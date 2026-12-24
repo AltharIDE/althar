@@ -75,7 +75,7 @@ impl EditorChoice for PickedEditor {
 }
 
 /// What the wire says of a name, as the kit takes it: they say it alike.
-fn as_kit<T: DeserializeOwned>(found: &impl serde::Serialize) -> Option<T> {
+pub(crate) fn as_kit<T: DeserializeOwned>(found: &impl serde::Serialize) -> Option<T> {
     serde_json::from_value(serde_json::to_value(found).ok()?).ok()
 }
 
@@ -298,6 +298,16 @@ impl CodeBeside {
         if kept.as_deref() != task_id {
             *kept = task_id.map(str::to_owned);
         }
+    }
+
+    /// The task its files are shown with the changes of.
+    pub fn task(&self) -> Option<String> {
+        self.0.task_id.borrow().clone()
+    }
+
+    /// Opens the file a path names, over what names it.
+    pub fn open_over(&self, path: &str) {
+        self.open_by_name(path, true);
     }
 
     /// Watches which file a path names, where the thread's agent works.
@@ -646,6 +656,8 @@ impl CodeBeside {
                     change.lines.iter().filter_map(as_kit::<DiffLine>).collect(),
                 ))
                 .change_whole(change.whole);
+        } else if panel.change_failed() {
+            drawn = drawn.change(None);
         }
         // A picture, a PDF, a workbook: as what it is, for one this computer shows.
         if let Some((file, before, unopened)) = panel

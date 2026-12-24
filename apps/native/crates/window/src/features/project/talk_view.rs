@@ -1090,7 +1090,7 @@ impl TalkScreen {
                 opens_artifact(&self.goes, &workspace, project_id, &artifact, cx);
             }
             // A task's own: none of these is in the coordinator's thread.
-            ThreadAct::TrustBot(_)
+            ThreadAct::TrustBot { .. }
             | ThreadAct::UndoFrom(_)
             | ThreadAct::Push { .. }
             | ThreadAct::JoinChange(_)
@@ -1281,6 +1281,7 @@ impl TalkScreen {
                 ways_out: !busy,
                 undoable: HashSet::new(),
                 answers: self.answers.clone(),
+                trusting: BTreeMap::new(),
                 asking: None,
                 editor: false,
                 reads: self.parts.clone(),

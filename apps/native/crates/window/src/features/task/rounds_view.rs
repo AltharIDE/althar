@@ -25,6 +25,7 @@ use althar_kit_thread::relayed::Relayed;
 use althar_kit_thread::review_line::{ReviewLine, ReviewLineProps};
 use althar_kit_thread::reviewer::{Reviewer, ReviewerFinding, ReviewerProps};
 use althar_kit_thread::round::Round as KitRound;
+use althar_kit_thread::started_task::StartedTask;
 use althar_kit_thread::virtual_blocks::{Block as KitBlock, Ending};
 use althar_kit_thread::work_line::{WorkLine, WorkNote, WorkSaid, WorkShots};
 use althar_kit_thread::work_step::{Tone, WorkStep as StepRow};
@@ -32,6 +33,7 @@ use althar_words::{Part as WordPart, words};
 use gpui_kit::{App, IntoElement, SharedString, Window};
 
 use super::helper_work::{HelperWork, LineKind, Shows};
+use super::outcome::Outcome;
 use super::review_outcomes::ReviewOutcomes;
 use crate::shared::cards::issue_view::change_card;
 use crate::shared::code::view::{NamedIn, SaidIn};
@@ -87,7 +89,15 @@ pub struct Rounds {
     last: Option<String>,
     /// What the person said that the failed last round took and holds for them.
     on_failed: HashSet<String>,
+    /// A task its lead started, by its thread and title, as the board stands; none before the board is read.
+    started: Option<Started>,
+    /// The latest handoff's report, by its id, and every picture as it stands now, which its round shows in place of its
+    /// own; the rounds before keep theirs.
+    gallery: Option<(String, Vec<GalleryShot>)>,
 }
+
+/// Draws a task the lead started, by its thread and title.
+pub type Started = Rc<dyn Fn(&str, &str) -> StartedTask>;
 
 /// What a report showed, as pictures to see large, and runs and notes as what it checked.
 struct ShownBy {
@@ -192,6 +202,8 @@ impl Rounds {
             settled_steps,
             shipped,
             over,
+            started: None,
+            gallery: None,
             helpers,
             outcomes,
             revealed: Revealed::default(),
@@ -351,7 +363,24 @@ impl Rounds {
         }
     }
 
-    /// Something Althar says; a task its lead started, by its title, which opens it.
+    /// The latest handoff shows all of the task's pictures as they stand.
+    pub fn collected(mut self, made: Outcome) -> Rounds {
+        let shots = made.shots.into_iter().map(|shot| GalleryShot {
+            shot: shot.shot,
+            id: shot.id,
+            caption: shot.caption,
+        });
+        self.gallery = made.latest.map(|report| (report, shots.collect()));
+        self
+    }
+
+    /// Shows the tasks its lead started as the board stands.
+    pub fn starting(mut self, started: Option<Started>) -> Rounds {
+        self.started = started;
+        self
+    }
+
+    /// Something Althar says; a task its lead started, as it stands, or by its title until that is read, which opens it.
     fn althar(&self, line: &Said1, window: &mut Window, cx: &mut App) -> Held {
         let Some((thread_id, title)) = &line.task else {
             return self.draws.notice_line(
@@ -365,6 +394,9 @@ impl Rounds {
                 cx,
             );
         };
+        if let Some(started) = &self.started {
+            return Held::part(started(thread_id, title), window, cx);
+        }
         let press = self.draws.act(ThreadAct::OpenTask(thread_id.clone()));
         let open = LinkButton::new(id_of("started", &line.id), title.clone())
             .on_click(move |_, window, cx| press(window, cx));
@@ -509,10 +541,14 @@ impl Rounds {
         let shown = block.report.as_ref().map(shown_by);
         let nothing = HashSet::new();
         let before = self.retakes.get(&block.id).unwrap_or(&nothing);
-        let (retaken, fresh): (Vec<GalleryShot>, Vec<GalleryShot>) = shown
-            .iter()
-            .flat_map(|shown| shown.shots.iter().cloned())
-            .partition(|shot| before.contains(&name_of(shot)));
+        let collected = (self.gallery.as_ref())
+            .filter(|(latest, _)| (block.report.as_ref()).is_some_and(|own| own.id == *latest));
+        let (retaken, fresh): (Vec<GalleryShot>, Vec<GalleryShot>) = match collected {
+            Some((_, shots)) => (Vec::new(), shots.clone()),
+            None => (shown.iter())
+                .flat_map(|shown| shown.shots.iter().cloned())
+                .partition(|shot| before.contains(&name_of(shot))),
+        };
         let names: HashSet<String> = fresh
             .iter()
             .filter_map(|shot| shot_name(&shot.caption))
@@ -772,7 +808,7 @@ impl Rounds {
             _ => 0,
         };
         let mut within = vec![
-            lazy(move |window, cx| apart(review_report(&id, &result, &on, window, cx)))
+            lazy(move |window, cx| apart(review_report(&id, &result, false, &on, window, cx)))
                 .into_any_element(),
         ];
         if let Some(settle) = &block.settle {
@@ -879,10 +915,12 @@ pub(super) fn published(
     published
 }
 
-/// A review's report under its line, which says its verdict already: each finding in a line, then what the reviewer said.
+/// A review's report: its verdict in words where `said`, as under its own line it isn't, each finding in a line, then what
+/// the reviewer said.
 pub(super) fn review_report(
     id: &str,
     result: &HomeEventStepResult,
+    said: bool,
     on: &OnAct,
     window: &mut Window,
     cx: &mut App,
@@ -928,7 +966,7 @@ pub(super) fn review_report(
                 KitVerdict::Changes
             },
             findings,
-            said: false,
+            said,
         },
     )
     .on_open(move |index, window, cx| {

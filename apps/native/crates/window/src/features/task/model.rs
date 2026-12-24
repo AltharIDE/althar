@@ -1109,8 +1109,14 @@ impl TaskModel {
         self.told::<calls::DropChange>(json!({ "change": change }));
     }
 
-    pub fn trust_bot(&self, login: &str) {
-        self.told::<calls::TrustBot>(json!({ "login": login }));
+    /// Trusts a bot in the task's project: why it didn't go, if it didn't.
+    pub fn trust_bot(&self, login: &str) -> BoxedLocal<Option<String>> {
+        let Some(head) = self.conversation.head() else {
+            return async { None }.boxed_local();
+        };
+        let call = (self.conversation)
+            .call::<calls::TrustBot>(json!({ "taskId": head.task.id, "login": login }));
+        async move { call.await.err().map(|failed| failed.words()) }.boxed_local()
     }
 
     pub fn stop_listening(&self, url: &str) {

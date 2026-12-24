@@ -7,12 +7,7 @@ Automations are left out, as they are being moved to main's newer ones.
 
 ## The conversation
 
-- A task a lead started is a plain line where it was, not a chip that says how the task stands.
 - A link pasted to an issue or a pull request stays an address in the person's words, not its key.
-- A document open beside the thread draws no pictures it names, has no Changes where the task changed it, nor is read again as
-  the lead edits it while settling a review.
-- The latest handoff shows its own pictures, not the task's whole gallery as it stands.
-- Trust, under a review bot's comment, says nothing there of what became of it.
 - Signing in is offered for an agent the person turned off, under a call to a server, a turn that failed and a stuck step.
 - Shift with a click extends nothing after a plain click, nor do the arrows with Shift; and copying a selection made across
   messages never drawn leaves those out (to check).
@@ -20,14 +15,6 @@ Automations are left out, as they are being moved to main's newer ones.
 ## The composer
 
 - A chat on no project offers commands that need a board: Scratch, Board, and Make it a change or Run (to check).
-
-## Changes, code and tables
-
-- A change that can't be read says it is being read for ever, in the code panel.
-- A task's header says "this Mac" of another computer, as a stuck step's card does, and in small letters where it starts.
-- On the graph, a review's popover leaves out its verdict's words, and a permission's doesn't take the keys (to check).
-- Open on a run in the header's parts goes by where links open, not beside the conversation always; and a started task's
-  countdown there moves once a minute.
 
 ## Home, the board, the edge and the finder
 
