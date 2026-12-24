@@ -836,19 +836,22 @@ impl TextMeasure {
 
         // Chromium keeps the glyphs it kept where the whole line had them, and sets the affix,
         // shaped on its own, where the first character it cut was: shaped with the affix, the
-        // last letter would be kerned against it ("v…" by most of a pixel at 13px).
+        // last letter would be kerned against it ("v…" by most of a pixel at 13px). It has no
+        // letter-spacing, as it was measured.
         if let Some((cut, whole)) = cut_line
             && let [line] = lines.as_mut_slice()
             && line.layout.wrap_boundaries.is_empty()
             && let Some(affix_run) = runs.last()
         {
+            let mut affix_run = TextRun {
+                len: truncation_affix.len(),
+                ..affix_run.clone()
+            };
+            affix_run.font.letter_spacing = Pixels::ZERO;
             let affix = window.text_system().layout_line(
                 truncation_affix.clone(),
                 font_size,
-                &[TextRun {
-                    len: truncation_affix.len(),
-                    ..affix_run.clone()
-                }],
+                &[affix_run],
                 None,
             );
             line.layout = Arc::new(WrappedLineLayout {

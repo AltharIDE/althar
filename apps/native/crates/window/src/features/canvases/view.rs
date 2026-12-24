@@ -538,15 +538,16 @@ impl CanvasScreen {
     fn measured_page(&self, cx: &mut Context<CanvasScreen>) -> impl IntoElement + use<> {
         let measured = cx.weak_entity();
         canvas(
-            move |bounds, _, cx| {
+            move |bounds, window, cx| {
                 let room = Room {
                     width: bounds.size.width.into(),
                     height: bounds.size.height.into(),
                 };
                 let _ = measured.update(cx, |this, cx| {
                     if this.page_room != room {
-                        this.page_room = room;
+                        let was = std::mem::replace(&mut this.page_room, room).width;
                         cx.notify();
+                        althar_kit::css::measured_anew(Some(was), room.width, window);
                     }
                 });
             },
@@ -556,9 +557,24 @@ impl CanvasScreen {
         .inset_0()
     }
 
+    /// Where the keys were in a view that goes, as another version's takes its place, they stay the canvas's.
+    fn keep_keys(&self, window: &mut Window, cx: &mut App) {
+        if self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
     /// The view of a page or of boards, made as its version first shows and let go with it.
-    fn place(&mut self, at: CanvasAt, cx: &mut Context<CanvasScreen>) -> Option<CanvasPlace> {
+    fn place(
+        &mut self,
+        at: CanvasAt,
+        window: &mut Window,
+        cx: &mut Context<CanvasScreen>,
+    ) -> Option<CanvasPlace> {
         if self.placed.as_ref().is_none_or(|placed| placed.at != at) {
+            if self.placed.is_some() {
+                self.keep_keys(window, cx);
+            }
             let me: WeakEntity<CanvasScreen> = cx.weak_entity();
             let of = at.clone();
             let hears = Rc::new(move |news: CanvasNews, cx: &mut App| {
@@ -732,7 +748,7 @@ impl CanvasScreen {
                 .flex_col()
                 .child(
                     canvas(
-                        move |bounds, _, cx| {
+                        move |bounds, window, cx| {
                             let room = size(
                                 (bounds.size.width - ROUND * 2.).max(px(1.)),
                                 (bounds.size.height - ROUND * 2.).max(px(1.)),
@@ -740,6 +756,7 @@ impl CanvasScreen {
                             let _ = measured.update(cx, |this, cx| {
                                 if this.room.replace(room) != Some(room) {
                                     cx.notify();
+                                    window.refresh_before_shown();
                                 }
                             });
                         },
@@ -848,10 +865,12 @@ impl CanvasScreen {
                         comment: commentable,
                     }),
                 };
-                self.place(at, cx)
+                self.place(at, window, cx)
             }
             _ => {
-                self.placed = None;
+                if self.placed.take().is_some() {
+                    self.keep_keys(window, cx);
+                }
                 None
             }
         };

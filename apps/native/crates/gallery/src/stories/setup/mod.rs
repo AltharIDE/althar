@@ -32,7 +32,7 @@ mod own_setup;
 mod plans_and_reviews;
 mod preferences;
 mod review_seal;
-mod runtimes;
+pub(crate) mod runtimes;
 mod server_sheet;
 mod server_tiles;
 mod setting_parts;

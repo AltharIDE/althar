@@ -330,7 +330,8 @@ impl LineWrapper {
 
     /// Truncates a line at its end as CSS's `text-overflow: ellipsis` does: it keeps the most
     /// graphemes whose shaped advance (kerning and letter-spacing included), with the affix
-    /// after them, fits the width, and trims nothing before the affix. `shaped` is the whole
+    /// after them, fits the width, and trims nothing before the affix. The affix is measured by
+    /// the font alone, with no letter-spacing, as Chromium shapes its own. `shaped` is the whole
     /// line, shaped with `runs`. Where it cut, if it did, is the cut line's length less the
     /// affix's; [`LineLayout::cut_with_affix`] sets the affix there as Chromium does.
     pub fn truncate_shaped_line_end<'a>(
@@ -344,9 +345,10 @@ impl LineWrapper {
         if shaped.width <= truncate_width {
             return (line, Cow::Borrowed(runs));
         }
+        let spacing = runs.last().map_or(px(0.), |run| run.font.letter_spacing);
         let affix_width: Pixels = truncation_affix
             .chars()
-            .map(|c| self.width_for_char(c))
+            .map(|c| self.width_for_char(c) - spacing)
             .sum();
         let mut cut = 0;
         for (ix, _) in line.grapheme_indices(true) {
