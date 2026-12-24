@@ -26,7 +26,7 @@ impl Render for Page {
         self.drawn.set(self.drawn.get() + 1);
         let pool = ["tidy my desktop", "make room on my desktop"];
         let props = IdeasProps {
-            ideas: pool.map(Into::into).to_vec().into(),
+            ideas: pool.map(Into::into).to_vec(),
             resting: true,
             every: EVERY,
             start: Some(0),
