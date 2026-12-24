@@ -1529,7 +1529,8 @@ fn shows_itself(view: &WindowView, cx: &App) -> bool {
         && view.navigator().shown().is_some()
         && view.asked_screen().is_some_and(|screen| match screen {
             Screen::Home(home) => home.read(cx).ready(),
-            Screen::Board(board) => board.read(cx).ready(cx),
+            // It may come up before its conversation is read, as the window opens on it.
+            Screen::Board(board) => board.read(cx).opens(cx),
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),
@@ -1655,8 +1656,10 @@ async fn through(
                 LONG_WAIT.as_secs()
             ));
         }
-        let one = thread.clone();
+        let (one, whole) = (thread.clone(), view.clone());
         next_frame(window, cx, move |cx| {
+            // As a wheel's step says.
+            whole.read(cx).used(cx);
             one.update(cx, |thread, cx| {
                 thread.list().scroll_by(px(step));
                 cx.notify();

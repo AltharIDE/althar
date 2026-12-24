@@ -9,6 +9,7 @@ import { test } from '@playwright/test'
 import { repository } from '../tests/repository'
 import { appKind, expect, launch, type Loc } from './driver/driver'
 import { openFirstProject, say, startTask, toConversation } from './driver/flows'
+import { seedHistory, TURNS } from './driver/longHistory'
 
 /*
  * A day in one conversation, as a person lives in it, in either app: rounds of questions, words copied across messages and
@@ -187,6 +188,81 @@ test('a day in a conversation: rounds, copying across, quoting, undoing, files, 
       await expect(box).toHaveValue('Half a thought')
     })
     expect(wrong).toEqual([])
+  } finally {
+    await app.close()
+  }
+})
+
+test('a conversation 200 exchanges long: work unfolded and folded again, read back as more comes, and found at its start', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-day-'))
+  let app = await launch(home)
+  await openFirstProject(app, repository(home))
+  await say(app.window, 'Hello [answers-after:0s]')
+  await expect(app.window.getByRole('region', { name: 'Conversation' }).getByText(/Looked into it/)).toBeVisible()
+  await app.close()
+  seedHistory(home)
+  app = await launch(home)
+  const page = app.window
+  const talk = page.getByRole('region', { name: 'Conversation' })
+  const stop = page.getByRole('button', { name: 'Interrupt the coordinator', exact: true })
+  const latest = page.getByRole('button', { name: /Latest/ })
+  const topOf = async (part: Loc) => (await part.boundingBox())!.y
+  try {
+    await page.setSize(1280, 820)
+    await page
+      .getByRole('navigation', { name: 'Projects' })
+      .getByRole('button', { name: /^kestrel/ })
+      .click()
+    await expect(talk.getByText(`History turn ${TURNS}`, { exact: true })).toBeInViewport()
+
+    // What it did, folded once it is done: opened at the thread's end it makes its room upwards, and folded gives it back.
+    await say(page, 'Look into it [reads-after:2s]')
+    await expect(stop).toBeVisible()
+    await expect(stop).toHaveCount(0)
+    await page.still()
+    const work = talk.getByRole('button', { name: /^Worked for/ }).last()
+    await expect(work).toHaveAttribute('aria-expanded', 'false')
+    const folded = await topOf(work)
+    await work.click()
+    await expect(work).toHaveAttribute('aria-expanded', 'true')
+    await page.still()
+    expect(await topOf(work)).toBeLessThan(folded)
+    await expect(latest).toHaveCount(0)
+    await work.click()
+    await expect(work).toHaveAttribute('aria-expanded', 'false')
+    await page.still()
+    expect(Math.abs((await topOf(work)) - folded)).toBeLessThan(2)
+
+    // Read back over while a long answer comes in below: what is read stays where it is.
+    await say(page, 'At length [streams:12]')
+    await expect(stop).toBeVisible()
+    const turn = talk.getByText(`History turn ${TURNS - 6}`, { exact: true })
+    await page.mouse.move(400, 300)
+    for (let turned = 0; turned < 20 && (await turn.count()) === 0; turned++) await page.mouse.wheel(0, -300)
+    await expect(latest).toBeVisible()
+    await turn.scrollIntoViewIfNeeded()
+    await page.still()
+    const read = await topOf(turn)
+    await expect(stop).toBeVisible()
+    await expect(stop).toHaveCount(0, { timeout: budget.large })
+    expect(Math.abs((await topOf(turn)) - read)).toBeLessThan(2)
+
+    // Found at its start, which was never read back to, and back at its end at a press.
+    await page.keyboard.press('ControlOrMeta+k')
+    const dialog = page.getByRole('dialog', { name: 'Search' })
+    const field = dialog.getByRole('combobox')
+    await field.fill('"Question 3')
+    await dialog
+      .getByRole('option', { name: /Question 3\b/ })
+      .first()
+      .waitFor()
+    await field.press('Enter')
+    await expect(dialog).toHaveCount(0)
+    await expect(talk.getByText('Question 3', { exact: true })).toBeInViewport()
+    await page.still()
+    await latest.click()
+    await expect(talk.getByText('Paragraph 12 of this answer')).toBeInViewport()
+    await expect(latest).toHaveCount(0)
   } finally {
     await app.close()
   }

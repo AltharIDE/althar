@@ -380,7 +380,10 @@ A case passes when:
    tree's (`diverged`).
 
 A case that fails is fixed, or listed in `accepted.json` with its reason,
-who accepted it and the component it belongs to. A component's entries are
+who accepted it and the component it belongs to. An entry says what differs
+(`saying`) or where (`area`), so that a fault of ours in the same story still
+fails; one that can say neither gives why as `whole`, and `compare` refuses one
+without. A component's entries are
 frozen when it is marked done, and from then on may only shrink. The report
 lists every case with what failed, and a side-by-side picture: web, native and
 their difference.
@@ -396,7 +399,7 @@ itself, and why it is no story here.
     "case": "primitives-button--busy/*@*",  // a case's key, or a glob over keys
     "component": "Button",
     "rules": ["pixels"],      // the rules whose failure it accepts, of which
-    "saying": ["a spot at *"],  // only the differences that say one of these, globs, where it is there; or, in their place,
+    "saying": ["a spot at *"],  // only the differences that say one of these, globs; or, in their place,
     "threshold": 0.02,        // the share of the judged pixels that may differ, and with
     "area": { "x": 0, "y": 0, "width": 24, "height": 24 },  // an area (frame CSS px), only there
     "reason": "The spinner's arc is drawn by each engine's own path rasteriser",
@@ -447,10 +450,10 @@ counts only the cases the last comparison compared.
 
 The stories hold the parts; `windows/` holds the apps put together. It seeds one home with the specs' fake agents and
 fake GitHub (`windows/seed.ts`: a project, a task reviewed and fixed, one with an artifact, one whose change is several
-files, an automation), opens Electron's app on it and then the native one, and brings each by the same steps, through the specs' driver
+files, an automation) and another with what waits on the person (a question, a failed step, a project with nothing in it), opens Electron's app on it and then the native one, and brings each by the same steps, through the specs' driver
 (`apps/desktop/e2e/driver`), to every screen of `windows/screens.ts`: Home, a project's conversation, board and
 artifacts, a task's thread, graph, outputs and an open file, the finder, the menus and dialogs, each page of a project's
-settings and of Althar's, and the welcome. Each is read at 1280×840 and 880×600, in light and dark, as a story is
+settings and of Althar's, what waits on the person, and the welcome. Each is read at 1280×840 and 880×600, in light and dark, as a story is
 ([A case](#a-case), its root the whole window), and `compare.ts` holds the two by the rules under [Passing](#passing).
 
 ```bash
@@ -460,6 +463,7 @@ bun run --cwd ../desktop build                                         # Electro
 cargo build --release -p althar-native -p althar-web-helper --features althar-native/test-hooks
 bun run windows                                                        # both apps, every screen, then the comparison
 bun run windows --app native --screens 'task--*' --sizes 1280x840 --themes light
+bun run windows --screens 'waiting--*' --scales 1,2                      # at a denser screen's 2x too
 bun run windows --list                                                 # the screens, by name
 ```
 

@@ -764,6 +764,18 @@ impl AppleTextSystemState {
         let mut previous_cluster: Option<(usize, f32)> = None;
         // The room given to marks nobody sees, taken back from what follows them.
         let mut unseen = 0.0f32;
+        // The spaces that end a line read from its right hang at its left, before 0, though its width counts them: the
+        // line starts where they do.
+        let hung = glyph_runs.iter().next().map_or(0.0, |run| {
+            let space = (run.string_indices().first())
+                .and_then(|&ix| text.encode_utf16().nth(usize::try_from(ix).ok()?))
+                .and_then(|unit| char::from_u32(unit.into()))
+                .is_some_and(char::is_whitespace);
+            match run.positions().first() {
+                Some(first) if space && first.x < 0.0 => -first.x as f32,
+                _ => 0.0,
+            }
+        });
         for run in glyph_runs.into_iter() {
             let attributes = run.attributes().unwrap();
             let font = unsafe {
@@ -832,7 +844,7 @@ impl AppleTextSystemState {
                 glyphs.push(ShapedGlyph {
                     id: GlyphId(glyph_id as u32),
                     position: point(
-                        position.x as f32 + spacing_offset - unseen,
+                        position.x as f32 + hung + spacing_offset - unseen,
                         position.y as f32,
                     )
                     .map(px),
@@ -1407,24 +1419,34 @@ mod tests {
                 let len = text.len();
                 fonts.layout_line(text, px(16.), &[FontRun { font_id, len }])
             };
-            let bare = f32::from(laid("one two").width);
-            for marked in [
-                "\u{200f}one two",
-                "one\u{200e} two",
-                "one two\u{200f}",
-                "\u{61c}one two",
-                "\u{202a}one two\u{202c}",
-                "\u{200e}\u{202d}one two\u{202c}",
-                "\u{2066}one two\u{2069}",
-                "\u{202e}one two\u{202c}",
-                "\u{200f}\u{202e}one two\u{202c}",
-                "\u{200f}\u{202e}one two",
+            for (bare, marked) in [
+                ("one two", "\u{200f}one two"),
+                ("one two", "one\u{200e} two"),
+                ("one two", "one two\u{200f}"),
+                ("one two", "\u{61c}one two"),
+                ("one two", "\u{202a}one two\u{202c}"),
+                ("one two", "\u{200e}\u{202d}one two\u{202c}"),
+                ("one two", "\u{2066}one two\u{2069}"),
+                ("one two", "\u{202e}one two\u{202c}"),
+                ("one two", "\u{200f}\u{202e}one two\u{202c}"),
+                ("one two", "\u{200f}\u{202e}one two"),
+                // The spaces a line ends in are at its left where it reads from the right.
+                ("one two ", "\u{200f}\u{202e}one two "),
+                ("one two ", "\u{200f}\u{202e}one two\u{202c} "),
+                ("one two ", "\u{200f}\u{202e}one two \u{202c}"),
             ] {
+                let bare = f32::from(laid(bare).width);
                 let layout = laid(marked);
                 let marked_width = f32::from(layout.width);
                 assert!(
                     (marked_width - bare).abs() < 0.01,
                     "{marked:?}: {marked_width}, not {bare}, as {:?}",
+                    layout.runs
+                );
+                let starts = f32::from(layout.runs[0].glyphs[0].position.x);
+                assert!(
+                    starts.abs() < 0.01,
+                    "{marked:?} starts at {starts}, as {:?}",
                     layout.runs
                 );
             }

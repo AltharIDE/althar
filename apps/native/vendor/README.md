@@ -660,6 +660,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 147. **On macOS a mark for the direction takes no room** (`gpui_platform_apple`). CoreText gives one its font lacks (U+200F,
     U+200E, U+061C, and those that embed, override and isolate) the room of a space, so a paragraph of Hebrew that begins
     with one stood 3.6 px in from its edge. That room is taken back from what follows, and the mark takes no letter spacing.
+    The spaces that end a line read from its right hang before 0, though the line's width counts them: it starts at 0 with them.
 148. **What the elements of a hidden view keep is held** (`gpui`). An element's state goes with the first frame it isn't in,
     so a screen left for another lost what was picked, unfolded and scrolled in it. `Kept::holding` keeps the states of a
     view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
