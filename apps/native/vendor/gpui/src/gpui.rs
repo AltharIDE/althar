@@ -148,7 +148,7 @@ pub(crate) use path_winding::*;
 pub use platform::*;
 pub use profiler::*;
 pub use refineable::*;
-pub use damage::{Damage, Squares};
+pub use damage::{Damage, Moved, Squares};
 pub use scene::*;
 pub use shared_uri::*;
 pub use spring::*;

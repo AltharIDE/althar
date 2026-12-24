@@ -5,10 +5,13 @@
 //! square whose number is what it was is drawn as it was: whatever moved, came, went, changed colour or changed places in
 //! it changes the number. No one that paints has to say what they changed.
 
+use gpui_util::collections::FxHashMap;
+use smallvec::SmallVec;
+
 use crate::{
     AtlasTile, Backdrop, BackdropKind, Bounds, ContentMask, DevicePixels, MonochromeSprite,
-    PaintedPath, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size,
-    SubpixelSprite, TransformationMatrix, Underline, point, size,
+    PaintedPath, PolychromeSprite, PrimitiveBatch, Quad, Rounding, ScaledPixels, Scene, Shadow,
+    Size, SubpixelSprite, TransformationMatrix, Underline, point, size,
 };
 
 /// The side of a square, in device pixels: that of the tiles a software renderer draws in, so what is around a change
@@ -21,15 +24,37 @@ const MOST: usize = 12;
 /// How much of the window may change before all of it is drawn: past that, keeping the rest saves less than it costs.
 const NEARLY_ALL: f32 = 0.85;
 
+/// How much of it changes before it is worth looking for what moved.
+const WORTH_MOVING: f32 = 0.08;
+
+/// How many places the same thing is looked for in.
+const FEW: usize = 6;
+
 /// What a renderer has to draw again of the frame it kept.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Damage {
     /// Nothing: the frame is as it was.
     Nothing,
-    /// What is in these, which don't overlap, each `[x, y, width, height]` in device pixels.
-    Parts(Vec<[u32; 4]>),
+    /// Some of it.
+    Parts {
+        /// What of the frame kept is moved first.
+        moved: Option<Moved>,
+        /// Then what is in these is drawn, which don't overlap, each `[x, y, width, height]` in device pixels.
+        parts: Vec<[u32; 4]>,
+    },
     /// All of it.
     All,
+}
+
+/// A part of the frame kept that shows somewhere else, as what scrolls does, in device pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moved {
+    /// Its corner.
+    pub from: [u32; 2],
+    /// Where its corner goes.
+    pub to: [u32; 2],
+    /// How large it is.
+    pub size: [u32; 2],
 }
 
 impl Damage {
@@ -38,7 +63,7 @@ impl Damage {
         match self {
             Damage::Nothing => 0.,
             Damage::All => 1.,
-            Damage::Parts(parts) => {
+            Damage::Parts { parts, .. } => {
                 let drawn: f32 = parts.iter().map(|part| (part[2] * part[3]) as f32).sum();
                 drawn / (window.width.0 * window.height.0) as f32
             }
@@ -50,12 +75,43 @@ impl Damage {
 #[derive(Default)]
 pub struct Squares {
     window: Size<DevicePixels>,
-    /// Whether `last` is of a frame that is kept.
+    /// Whether the last frame is kept.
     kept: bool,
-    last: Vec<u64>,
-    now: Vec<u64>,
+    last: Frame,
+    now: Frame,
+    /// The last frame with a part of it moved.
+    moved: Vec<u64>,
     /// Those drawn again, whatever their numbers say.
     forced: Vec<bool>,
+}
+
+/// What a frame draws, in order, and what that comes to in each square.
+#[derive(Default)]
+struct Frame {
+    items: Vec<Item>,
+    squares: Vec<u64>,
+}
+
+/// A primitive, as far as it is told from another.
+#[derive(Clone, Copy)]
+struct Item {
+    /// All a renderer is told of it, but where it is, its mask and its rounding.
+    number: u64,
+    at: [f32; 2],
+    /// Where it may put ink.
+    drawn: Bounds<ScaledPixels>,
+    mask: Bounds<ScaledPixels>,
+    rounding: Rounding,
+    /// Where it is one opaque colour, which hides what is under it, and which as a number.
+    plain: Option<(Bounds<ScaledPixels>, u64)>,
+}
+
+/// The grid of squares over a window.
+#[derive(Clone, Copy)]
+struct Grid {
+    columns: i32,
+    rows: i32,
+    window: Size<DevicePixels>,
 }
 
 impl Squares {
@@ -72,15 +128,14 @@ impl Squares {
         window: Size<DevicePixels>,
         uploaded: impl Fn(&AtlasTile) -> bool,
     ) -> Damage {
-        let (columns, rows) = (squares(window.width), squares(window.height));
-        let count = (columns * rows) as usize;
+        let grid = Grid {
+            columns: squares(window.width),
+            rows: squares(window.height),
+            window,
+        };
+        let count = (grid.columns * grid.rows) as usize;
         self.kept &= self.window == window;
         self.window = window;
-        std::mem::swap(&mut self.last, &mut self.now);
-        self.now.clear();
-        self.now.resize(count, 0);
-        self.forced.clear();
-        self.forced.resize(count, false);
 
         // What a renderer shows of these isn't in the scene; and a blur shows what is round it.
         let unknown = !scene.surfaces.is_empty()
@@ -90,107 +145,469 @@ impl Squares {
             self.kept = false;
             return Damage::All;
         }
-        self.fold(scene, columns, rows, uploaded);
-        if !std::mem::replace(&mut self.kept, true) || self.last.len() != count {
+        std::mem::swap(&mut self.last, &mut self.now);
+        self.now.items.clear();
+        self.forced.clear();
+        self.forced.resize(count, false);
+        let forced = &mut self.forced;
+        items_of(scene, uploaded, &mut self.now.items, |drawn| {
+            grid.each(drawn, |square| forced[square] = true);
+        });
+        grid.fold(&self.now.items, &mut self.now.squares);
+        if !std::mem::replace(&mut self.kept, true) {
             return Damage::All;
         }
-        let mut changed: Vec<bool> = (self.now.iter().zip(&self.last).zip(&self.forced))
-            .map(|((now, last), forced)| now != last || *forced)
-            .collect();
-        whole_groups(&mut changed, scene, window, columns, rows);
-        let squares = changed.iter().filter(|changed| **changed).count();
-        if squares == 0 {
+
+        let mut changed = self.changed(&self.last.squares);
+        let mut moved = None;
+        let of = |changed: &[bool]| changed.iter().filter(|changed| **changed).count();
+        if of(&changed) as f32 > count as f32 * WORTH_MOVING
+            && let Some(found) = self.moved(&changed, grid)
+        {
+            grid.fold_moved(&self.last, &found, &mut self.moved);
+            let after = self.changed(&self.moved);
+            // The copy has its own cost: a quarter less to draw pays for it.
+            if of(&after) * 4 < of(&changed) * 3 {
+                changed = after;
+                moved = Some(found);
+            }
+        }
+        whole_groups(&mut changed, scene, window, grid);
+        let squares = of(&changed);
+        if squares == 0 && moved.is_none() {
             return Damage::Nothing;
         }
         if squares as f32 > count as f32 * NEARLY_ALL {
             return Damage::All;
         }
-        Damage::Parts(rectangles(&changed, columns, rows, window))
+        Damage::Parts {
+            moved,
+            parts: rectangles(&changed, grid),
+        }
     }
 
-    fn fold(
-        &mut self,
-        scene: &Scene,
-        columns: i32,
-        rows: i32,
-        uploaded: impl Fn(&AtlasTile) -> bool,
-    ) {
-        let Squares { now, forced, .. } = self;
-        let mut put = |kind: u64, bounds: Bounds<ScaledPixels>, number: u64, force: bool| {
-            let Some([left, top, right, bottom]) = covers(bounds, columns, rows) else {
-                return;
-            };
-            let number = mix(kind, number);
-            for row in top..=bottom {
-                let first = (row * columns) as usize;
-                let row = first + left as usize..=first + right as usize;
-                for square in &mut now[row.clone()] {
-                    *square = mix(*square, number);
-                }
-                if force {
-                    forced[row].fill(true);
-                }
-            }
+    fn changed(&self, last: &[u64]) -> Vec<bool> {
+        (self.now.squares.iter().zip(last).zip(&self.forced))
+            .map(|((now, last), forced)| now != last || *forced)
+            .collect()
+    }
+
+    /// The part of the last frame that shows in this one somewhere else, as what scrolls does: by how much most of what is
+    /// drawn in the squares that changed has moved, up or down or else sideways, and in what it is cut to.
+    fn moved(&self, changed: &[bool], grid: Grid) -> Option<Moved> {
+        let within = |item: &&Item| {
+            let mut some = false;
+            grid.each(item.drawn, |square| some |= changed[square]);
+            some
         };
-        for batch in scene.batches() {
-            match batch {
-                PrimitiveBatch::Shadows(range) => {
-                    for it in &scene.shadows[range] {
-                        put(1, it.drawn(), number_of(it), false);
-                    }
+        let last: Vec<&Item> = self.last.items.iter().filter(within).collect();
+        let now: Vec<&Item> = self.now.items.iter().filter(within).collect();
+        [1, 0].into_iter().find_map(|along| {
+            let across = 1 - along;
+            let key = |item: &Item| mix(item.number, u64::from(item.at[across].to_bits()));
+            let mut places: FxHashMap<u64, SmallVec<[(f32, Bounds<ScaledPixels>); 2]>> =
+                FxHashMap::default();
+            for item in &last {
+                let those = places.entry(key(item)).or_default();
+                // A letter is in many lines: a few of them say as much as all.
+                if those.len() < FEW {
+                    those.push((item.at[along], item.mask));
                 }
-                PrimitiveBatch::Quads(range) => {
-                    for it in &scene.quads[range] {
-                        put(2, it.drawn(), number_of(it), false);
-                    }
-                }
-                PrimitiveBatch::Paths(range) => {
-                    for it in &scene.paths[range] {
-                        put(3, it.drawn(), it.number(), false);
-                    }
-                }
-                PrimitiveBatch::Underlines(range) => {
-                    for it in &scene.underlines[range] {
-                        put(4, it.drawn(), number_of(it), false);
-                    }
-                }
-                PrimitiveBatch::MonochromeSprites { range, .. } => {
-                    for it in &scene.monochrome_sprites[range] {
-                        // Which animation moves it is for the scene alone, which has moved it.
-                        let mut it = *it;
-                        it.animation = it.animation.unmoved();
-                        put(5, it.drawn(), number_of(&it), uploaded(&it.tile));
-                    }
-                }
-                PrimitiveBatch::SubpixelSprites { range, .. } => {
-                    for it in &scene.subpixel_sprites[range] {
-                        put(6, it.drawn(), number_of(it), uploaded(&it.tile));
-                    }
-                }
-                PrimitiveBatch::PolychromeSprites { range, .. } => {
-                    for it in &scene.polychrome_sprites[range] {
-                        put(7, it.drawn(), number_of(it), uploaded(&it.tile));
-                    }
-                }
-                PrimitiveBatch::Backdrop(index) => {
-                    let backdrop = &scene.backdrops[index];
-                    let mut number = match backdrop.kind {
-                        BackdropKind::Blur => 0,
-                        BackdropKind::Keep(_) => 1,
-                        BackdropKind::LayBack { .. } => 2,
-                    };
-                    for strip in scene.strips_of(backdrop) {
-                        number = mix(number, bytes_of(strip, 0));
-                    }
-                    put(
-                        8,
-                        backdrop.bounds,
-                        mix(number, bytes_of(&backdrop.bounds, 0)),
-                        false,
-                    );
-                }
-                PrimitiveBatch::Surfaces(_) | PrimitiveBatch::NativeViews(_) => {}
             }
+            let mut votes: FxHashMap<(i32, [u32; 4]), usize> = FxHashMap::default();
+            for item in &now {
+                for (was, mask) in places.get(&key(item)).into_iter().flatten() {
+                    let by = item.at[along] - was;
+                    if by != 0. && by.fract() == 0. && *mask == item.mask {
+                        *votes
+                            .entry((by as i32, sides(mask).map(f32::to_bits)))
+                            .or_default() += 1;
+                    }
+                }
+            }
+            let ((by, mask), votes) = (votes.into_iter())
+                .max_by_key(|((by, _), votes)| (*votes, std::cmp::Reverse(by.abs())))?;
+            if votes < 4 {
+                return None;
+            }
+            let by = if along == 1 { [0, by] } else { [by, 0] };
+            grid.moved(mask.map(f32::from_bits), by)
+        })
+    }
+}
+
+/// Where a primitive's sides are: its left, top, right and bottom.
+fn sides(bounds: &Bounds<ScaledPixels>) -> [f32; 4] {
+    [
+        bounds.left().0,
+        bounds.top().0,
+        bounds.right().0,
+        bounds.bottom().0,
+    ]
+}
+
+/// What `scene` draws, in order; `came` hears where a picture that came since the last frame is.
+fn items_of(
+    scene: &Scene,
+    uploaded: impl Fn(&AtlasTile) -> bool,
+    items: &mut Vec<Item>,
+    mut came: impl FnMut(Bounds<ScaledPixels>),
+) {
+    let place = |bounds: Bounds<ScaledPixels>| [bounds.origin.x.0, bounds.origin.y.0];
+    // From where the primitive is, so that it is the same wherever that is.
+    let from = |mut bounds: Bounds<ScaledPixels>, at: [f32; 2]| {
+        bounds.origin.x.0 -= at[0];
+        bounds.origin.y.0 -= at[1];
+        bounds
+    };
+    let nowhere = ContentMask::default;
+    for batch in scene.batches() {
+        match batch {
+            PrimitiveBatch::Shadows(range) => items.extend(scene.shadows[range].iter().map(|it| {
+                let at = place(it.bounds);
+                let alone = Shadow {
+                    bounds: from(it.bounds, at),
+                    shape_bounds: from(it.shape_bounds, at),
+                    element_bounds: from(it.element_bounds, at),
+                    content_mask: nowhere(),
+                    rounding: Rounding::default(),
+                    ..*it
+                };
+                Item::new(
+                    1,
+                    number_of(&alone),
+                    at,
+                    it.drawn(),
+                    &it.content_mask,
+                    it.rounding,
+                )
+            })),
+            PrimitiveBatch::Quads(range) => items.extend(scene.quads[range].iter().map(|it| {
+                let at = place(it.bounds);
+                let alone = Quad {
+                    bounds: from(it.bounds, at),
+                    content_mask: nowhere(),
+                    rounding: Rounding::default(),
+                    ..*it
+                };
+                let mut item = Item::new(
+                    2,
+                    number_of(&alone),
+                    at,
+                    it.drawn(),
+                    &it.content_mask,
+                    it.rounding,
+                );
+                item.plain = (it.plain()).map(|(inside, colour)| {
+                    // The pixels all of which are.
+                    let [left, top, right, bottom] = sides(&inside);
+                    let corner = |x, y| point(ScaledPixels(x), ScaledPixels(y));
+                    let inside = Bounds::from_corners(
+                        corner(left.ceil(), top.ceil()),
+                        corner(right.floor(), bottom.floor()),
+                    );
+                    (inside, mix(9, bytes_of(&colour, 0)))
+                });
+                item
+            })),
+            PrimitiveBatch::Paths(range) => items.extend(scene.paths[range].iter().map(|it| {
+                // Its curves are where they are in the window: it is told by them, and as another wherever else.
+                Item::new(
+                    3,
+                    it.number(),
+                    [0.; 2],
+                    it.drawn(),
+                    &it.paint.content_mask,
+                    it.paint.rounding,
+                )
+            })),
+            PrimitiveBatch::Underlines(range) => {
+                items.extend(scene.underlines[range].iter().map(|it| {
+                    let at = place(it.bounds);
+                    let alone = Underline {
+                        bounds: from(it.bounds, at),
+                        content_mask: nowhere(),
+                        rounding: Rounding::default(),
+                        ..*it
+                    };
+                    Item::new(
+                        4,
+                        number_of(&alone),
+                        at,
+                        it.drawn(),
+                        &it.content_mask,
+                        it.rounding,
+                    )
+                }))
+            }
+            PrimitiveBatch::MonochromeSprites { range, .. } => {
+                items.extend(scene.monochrome_sprites[range].iter().map(|it| {
+                    let at = placed(it.bounds, &it.transformation);
+                    let alone = MonochromeSprite {
+                        bounds: from(it.bounds, at),
+                        content_mask: nowhere(),
+                        rounding: Rounding::default(),
+                        // Which animation moves it is for the scene alone, which has moved it.
+                        animation: it.animation.unmoved(),
+                        ..*it
+                    };
+                    let drawn = it.drawn();
+                    if uploaded(&it.tile) {
+                        came(drawn);
+                    }
+                    Item::new(
+                        5,
+                        number_of(&alone),
+                        at,
+                        drawn,
+                        &it.content_mask,
+                        it.rounding,
+                    )
+                }))
+            }
+            PrimitiveBatch::SubpixelSprites { range, .. } => {
+                items.extend(scene.subpixel_sprites[range].iter().map(|it| {
+                    let at = placed(it.bounds, &it.transformation);
+                    let alone = SubpixelSprite {
+                        bounds: from(it.bounds, at),
+                        content_mask: nowhere(),
+                        rounding: Rounding::default(),
+                        ..*it
+                    };
+                    let drawn = it.drawn();
+                    if uploaded(&it.tile) {
+                        came(drawn);
+                    }
+                    Item::new(
+                        6,
+                        number_of(&alone),
+                        at,
+                        drawn,
+                        &it.content_mask,
+                        it.rounding,
+                    )
+                }))
+            }
+            PrimitiveBatch::PolychromeSprites { range, .. } => {
+                items.extend(scene.polychrome_sprites[range].iter().map(|it| {
+                    let at = place(it.bounds);
+                    let alone = PolychromeSprite {
+                        bounds: from(it.bounds, at),
+                        content_mask: nowhere(),
+                        rounding: Rounding::default(),
+                        ..*it
+                    };
+                    let drawn = it.drawn();
+                    if uploaded(&it.tile) {
+                        came(drawn);
+                    }
+                    Item::new(
+                        7,
+                        number_of(&alone),
+                        at,
+                        drawn,
+                        &it.content_mask,
+                        it.rounding,
+                    )
+                }))
+            }
+            PrimitiveBatch::Backdrop(index) => {
+                let backdrop = &scene.backdrops[index];
+                let mut number = match backdrop.kind {
+                    BackdropKind::Blur => 0,
+                    BackdropKind::Keep(_) => 1,
+                    BackdropKind::LayBack { .. } => 2,
+                };
+                for strip in scene.strips_of(backdrop) {
+                    number = mix(number, bytes_of(strip, 0));
+                }
+                let number = mix(number, bytes_of(&backdrop.bounds, 0));
+                let mask = ContentMask {
+                    bounds: backdrop.bounds,
+                };
+                items.push(Item::new(
+                    8,
+                    number,
+                    [0.; 2],
+                    backdrop.bounds,
+                    &mask,
+                    Rounding::default(),
+                ));
+            }
+            PrimitiveBatch::Surfaces(_) | PrimitiveBatch::NativeViews(_) => {}
+        }
+    }
+}
+
+/// Where a glyph is: one that is turned is told by its turn, which is about a point of the window, so it is as another
+/// wherever else.
+fn placed(bounds: Bounds<ScaledPixels>, turn: &TransformationMatrix) -> [f32; 2] {
+    match *turn == TransformationMatrix::unit() {
+        true => [bounds.origin.x.0, bounds.origin.y.0],
+        false => [0.; 2],
+    }
+}
+
+impl Item {
+    fn new(
+        kind: u64,
+        number: u64,
+        at: [f32; 2],
+        drawn: Bounds<ScaledPixels>,
+        mask: &ContentMask<ScaledPixels>,
+        rounding: Rounding,
+    ) -> Item {
+        Item {
+            number: mix(kind, number),
+            at,
+            drawn,
+            mask: mask.bounds,
+            rounding,
+            plain: None,
+        }
+    }
+
+    /// As it shows with the pixels it was drawn in moved.
+    fn moved(mut self, by: [i32; 2]) -> Item {
+        let by = by.map(|by| by as f32);
+        let move_ = |bounds: &mut Bounds<ScaledPixels>| {
+            bounds.origin.x.0 += by[0];
+            bounds.origin.y.0 += by[1];
+        };
+        // One that is told by where it is isn't told by where it went: its number is made another's.
+        match self.at == [0.; 2] {
+            true => self.number = mix(self.number, 1),
+            false => self.at = [self.at[0] + by[0], self.at[1] + by[1]],
+        }
+        move_(&mut self.drawn);
+        move_(&mut self.mask);
+        move_(&mut self.rounding.bounds);
+        if let Some((bounds, _)) = &mut self.plain {
+            move_(bounds);
+        }
+        self
+    }
+
+    /// Adds what it shows in the square whose sides these are to `square`, what is drawn there before it.
+    fn show(&self, square: &mut u64, sides_of: [f32; 4]) {
+        let holds = |bounds: &Bounds<ScaledPixels>| {
+            let [left, top, right, bottom] = sides(bounds);
+            left <= sides_of[0]
+                && top <= sides_of[1]
+                && right >= sides_of[2]
+                && bottom >= sides_of[3]
+        };
+        if let Some((bounds, colour)) = &self.plain
+            && holds(bounds)
+        {
+            *square = *colour;
+            return;
+        }
+        let mut number = mix(self.number, pair(self.at[0], self.at[1]));
+        // Where it is cut, as far as that shows here.
+        if !holds(&self.mask) {
+            let [left, top, right, bottom] = sides(&self.mask);
+            number = mix(number, pair(left.max(sides_of[0]), top.max(sides_of[1])));
+            number = mix(
+                number,
+                pair(right.min(sides_of[2]), bottom.min(sides_of[3])),
+            );
+        }
+        let radii = &self.rounding.corner_radii;
+        let round =
+            (radii.top_left.max(radii.top_right)).max(radii.bottom_right.max(radii.bottom_left));
+        if round.0 > 0. && !holds(&self.rounding.bounds.dilate(ScaledPixels(-1. - round.0))) {
+            number = mix(number, bytes_of(&self.rounding, 0));
+        }
+        *square = mix(*square, number);
+    }
+}
+
+impl Grid {
+    /// The squares `bounds` is in.
+    fn each(self, bounds: Bounds<ScaledPixels>, mut hears: impl FnMut(usize)) {
+        let Some([left, top, right, bottom]) = covers(bounds, self) else {
+            return;
+        };
+        for row in top..=bottom {
+            for column in left..=right {
+                hears((row * self.columns + column) as usize);
+            }
+        }
+    }
+
+    fn sides_of(self, square: usize) -> [f32; 4] {
+        let (row, column) = (square as i32 / self.columns, square as i32 % self.columns);
+        let (right, bottom) = ((column + 1) * SIDE, (row + 1) * SIDE);
+        // Those along the window's far sides are cut short by them.
+        let (right, bottom) = (
+            right.min(self.window.width.0),
+            bottom.min(self.window.height.0),
+        );
+        [column * SIDE, row * SIDE, right, bottom].map(|side| side as f32)
+    }
+
+    fn fold(self, items: &[Item], squares: &mut Vec<u64>) {
+        squares.clear();
+        squares.resize((self.columns * self.rows) as usize, 0);
+        for item in items {
+            self.each(item.drawn, |square| {
+                item.show(&mut squares[square], self.sides_of(square));
+            });
+        }
+    }
+
+    /// The part of a frame cut to `mask` that is still in it moved `by`, in whole squares of where it goes.
+    fn moved(self, mask: [f32; 4], by: [i32; 2]) -> Option<Moved> {
+        let [left, top, right, bottom] = mask;
+        let most = [self.window.width.0, self.window.height.0];
+        let (mut to, mut end) = ([0; 2], [0; 2]);
+        for (side, (from, till)) in [(left, right), (top, bottom)].into_iter().enumerate() {
+            let from = (from.ceil() as i32).clamp(0, most[side]);
+            let till = (till.floor() as i32).clamp(0, most[side]);
+            let from = from.max(from + by[side]);
+            let till = till.min(till + by[side]);
+            to[side] = (from + SIDE - 1).div_euclid(SIDE) * SIDE;
+            // The last square of a side may be cut short by the window's.
+            end[side] = if till >= most[side] {
+                most[side]
+            } else {
+                till.div_euclid(SIDE) * SIDE
+            };
+            if end[side] <= to[side] {
+                return None;
+            }
+        }
+        Some(Moved {
+            from: [(to[0] - by[0]) as u32, (to[1] - by[1]) as u32],
+            to: to.map(|side| side as u32),
+            size: [(end[0] - to[0]) as u32, (end[1] - to[1]) as u32],
+        })
+    }
+
+    /// The squares of `frame` with a part of its pixels moved: those it is moved to alone are others'.
+    fn fold_moved(self, frame: &Frame, moved: &Moved, squares: &mut Vec<u64>) {
+        squares.clear();
+        squares.extend_from_slice(&frame.squares);
+        let by = [0, 1].map(|side| moved.to[side] as i32 - moved.from[side] as i32);
+        let [left, top] = moved.to.map(|side| side as i32 / SIDE);
+        let right = (moved.to[0] + moved.size[0]).div_ceil(SIDE as u32) as i32;
+        let bottom = (moved.to[1] + moved.size[1]).div_ceil(SIDE as u32) as i32;
+        let within = |square: usize| {
+            let (row, column) = (square as i32 / self.columns, square as i32 % self.columns);
+            (left..right).contains(&column) && (top..bottom).contains(&row)
+        };
+        for row in top..bottom {
+            squares[(row * self.columns + left) as usize..(row * self.columns + right) as usize]
+                .fill(0);
+        }
+        for item in &frame.items {
+            let item = item.moved(by);
+            self.each(item.drawn, |square| {
+                if within(square) {
+                    item.show(&mut squares[square], self.sides_of(square));
+                }
+            });
         }
     }
 }
@@ -236,15 +653,20 @@ trait Drawn {
     fn drawn(&self) -> Bounds<ScaledPixels>;
 }
 
-/// A pixel more on every side than its bounds say, as a renderer puts some on whole pixels and softens edges, but nothing
-/// past what it is cut to.
+/// A pixel more on every side than its bounds say, as a renderer puts some on whole pixels and softens edges, but no pixel
+/// that none of what it is cut to is in.
 fn round_about(
     bounds: Bounds<ScaledPixels>,
     mask: &ContentMask<ScaledPixels>,
 ) -> Bounds<ScaledPixels> {
+    let [left, top, right, bottom] = sides(&mask.bounds);
+    let corner = |x, y| point(ScaledPixels(x), ScaledPixels(y));
     bounds
         .dilate(ScaledPixels(1.))
-        .intersect(&mask.bounds.dilate(ScaledPixels(1.)))
+        .intersect(&Bounds::from_corners(
+            corner(left.floor(), top.floor()),
+            corner(right.ceil(), bottom.ceil()),
+        ))
 }
 
 fn turned(
@@ -303,7 +725,7 @@ fn squares(side: DevicePixels) -> i32 {
 }
 
 /// The squares `bounds` is in, the first and the last of each way: `None` where it is in none.
-fn covers(bounds: Bounds<ScaledPixels>, columns: i32, rows: i32) -> Option<[i32; 4]> {
+fn covers(bounds: Bounds<ScaledPixels>, Grid { columns, rows, .. }: Grid) -> Option<[i32; 4]> {
     // What isn't a number is nowhere it could be told of: it is taken to be everywhere.
     let known = |at: f32, else_at: f32| if at.is_nan() { else_at } else { at };
     let (left, top) = (known(bounds.left().0, 0.), known(bounds.top().0, 0.));
@@ -330,26 +752,20 @@ fn touches(bounds: Bounds<ScaledPixels>, part: &[u32; 4]) -> bool {
 
 /// A group that fades as one is drawn from a copy of what is under it, which is made as the frame is drawn: where any of it
 /// changes, all of it is drawn again.
-fn whole_groups(
-    changed: &mut [bool],
-    scene: &Scene,
-    window: Size<DevicePixels>,
-    columns: i32,
-    rows: i32,
-) {
+fn whole_groups(changed: &mut [bool], scene: &Scene, window: Size<DevicePixels>, grid: Grid) {
     let groups: Vec<[i32; 4]> = (scene.backdrops.iter())
         .filter_map(|backdrop: &Backdrop| {
             let [x, y, width, height] = backdrop.region(window)?;
             let at = point(ScaledPixels(x), ScaledPixels(y));
             let region = Bounds::new(at, size(ScaledPixels(width), ScaledPixels(height)));
-            covers(region, columns, rows)
+            covers(region, grid)
         })
         .collect();
     loop {
         let mut more = false;
         for [left, top, right, bottom] in &groups {
             let squares = (*top..=*bottom).flat_map(|row| {
-                (*left..=*right).map(move |column| (row * columns + column) as usize)
+                (*left..=*right).map(move |column| (row * grid.columns + column) as usize)
             });
             let some = squares.clone().any(|square| changed[square]);
             if some && !squares.clone().all(|square| changed[square]) {
@@ -366,9 +782,11 @@ fn whole_groups(
 /// The squares that changed, as rectangles: the runs of each row, one with those as wide right above it.
 fn rectangles(
     changed: &[bool],
-    columns: i32,
-    rows: i32,
-    window: Size<DevicePixels>,
+    Grid {
+        columns,
+        rows,
+        window,
+    }: Grid,
 ) -> Vec<[u32; 4]> {
     // Each `[left, top, right, bottom]`, in squares, the last left out.
     let mut found: Vec<[i32; 4]> = Vec::new();
@@ -415,6 +833,11 @@ fn rectangles(
 }
 
 const ODD: u64 = 0x9e37_79b9_7f4a_7c15;
+
+/// Two sides as one number.
+fn pair(one: f32, two: f32) -> u64 {
+    u64::from(one.to_bits()) << 32 | u64::from(two.to_bits())
+}
 
 /// Two numbers as one, which way round they are told.
 #[inline]
@@ -496,6 +919,13 @@ mod tests {
         scene
     }
 
+    fn parts(parts: &[[u32; 4]]) -> Damage {
+        Damage::Parts {
+            moved: None,
+            parts: parts.to_vec(),
+        }
+    }
+
     fn after(first: Vec<Primitive>, then: Vec<Primitive>) -> Damage {
         let mut squares = Squares::default();
         assert_eq!(squares.next(&scene(first), WINDOW, |_| false), Damage::All);
@@ -513,7 +943,7 @@ mod tests {
         let at = |x| vec![quad(boxed(x, 70., 20., 20.), black())];
         assert_eq!(
             after(at(70.), at(330.)),
-            Damage::Parts(vec![[64, 64, 64, 64], [320, 64, 64, 64]])
+            parts(&[[64, 64, 64, 64], [320, 64, 64, 64]])
         );
     }
 
@@ -523,7 +953,7 @@ mod tests {
         let (one, two) = (boxed(70., 70., 40., 40.), boxed(80., 80., 40., 40.));
         let first = vec![quad(one, black()), quad(two, crate::red())];
         let then = vec![quad(two, crate::red()), quad(one, black())];
-        assert_eq!(after(first, then), Damage::Parts(vec![[64, 64, 64, 64]]));
+        assert_eq!(after(first, then), parts(&[[64, 64, 64, 64]]));
     }
 
     #[test]
@@ -573,7 +1003,7 @@ mod tests {
         squares.next(&sprite(), WINDOW, |_| false);
         assert_eq!(
             squares.next(&sprite(), WINDOW, |tile| tile.tile_id.0 == 3),
-            Damage::Parts(vec![[192, 192, 64, 64]])
+            parts(&[[192, 192, 64, 64]])
         );
         assert_eq!(squares.next(&sprite(), WINDOW, |_| false), Damage::Nothing);
     }
@@ -603,7 +1033,7 @@ mod tests {
         };
         assert_eq!(
             after(with(black()), with(crate::red())),
-            Damage::Parts(vec![[64, 64, 256, 128]])
+            parts(&[[64, 64, 256, 128]])
         );
     }
 
@@ -616,5 +1046,41 @@ mod tests {
         let mut part = Scene::default();
         whole.part(&[[64, 64, 64, 64]], &mut part);
         assert_eq!(part.quads.len(), 2, "what is behind it all, and the one");
+    }
+
+    /// A list in the middle of the window, `by` px down: its lines go with it, and what is round it doesn't.
+    #[test]
+    fn what_scrolls_is_moved_and_what_comes_with_it_drawn() {
+        let pane = boxed(128., 64., 384., 384.);
+        let list = |by: f32| {
+            let lines = (0..60).map(|line| {
+                let bounds = boxed(150., line as f32 * 30. - 600. + by, 40. + line as f32, 12.);
+                Primitive::Quad(Quad {
+                    bounds,
+                    content_mask: ContentMask { bounds: pane },
+                    background: black().into(),
+                    corner_radii: crate::Corners::all(ScaledPixels(3.)),
+                    ..Quad::default()
+                })
+            });
+            let mut all = vec![
+                quad(boxed(10., 10., 30., 30.), black()),
+                quad(pane, crate::red()),
+            ];
+            all.extend(lines);
+            all
+        };
+        let Damage::Parts { moved, parts } = after(list(0.), list(-40.)) else {
+            panic!("only some of it is drawn");
+        };
+        assert_eq!(
+            moved,
+            Some(Moved {
+                from: [128, 104],
+                to: [128, 64],
+                size: [384, 320],
+            })
+        );
+        assert_eq!(parts, [[128, 384, 128, 64]], "the row that came");
     }
 }

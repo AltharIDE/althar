@@ -1471,7 +1471,10 @@ impl WgpuRendererCore {
         match damage {
             Damage::Nothing => {}
             Damage::All => self.render_frame(scene, &view, size, clear_color, None, None)?,
-            Damage::Parts(parts) => {
+            Damage::Parts { moved, parts } => {
+                if let Some(moved) = moved {
+                    kept.moves(&self.resources.device, &self.resources.queue, moved);
+                }
                 scene.part(&parts, &mut kept.part);
                 let over = Some((&parts[..], kept.emptying()));
                 self.render_frame(&kept.part, &view, size, clear_color, over, None)?;
@@ -4020,8 +4023,10 @@ mod tests {
         };
         let mut things: Vec<(Quad, u64)> = Vec::new();
         let mut shares = Vec::new();
-        for frame in 0..160 {
-            match any(6) {
+        let mut scrolled = 0.;
+        let mut moves = 0;
+        for frame in 0..240 {
+            match any(8) {
                 0 if things.len() > 3 => {
                     things.remove(any(things.len() as u64) as usize);
                 }
@@ -4035,6 +4040,8 @@ mod tests {
                     things[one].0.bounds.origin.x += (by * 1.3).into();
                     things[one].0.content_mask.bounds.origin.x += (by * 1.3).into();
                 }
+                // Those in the pane, scrolled.
+                3 | 4 => scrolled += any(90) as f32 - 45.,
                 _ => {
                     let color = Hsla {
                         h: any(100) as f32 / 100.,
@@ -4081,16 +4088,33 @@ mod tests {
                     _ => scene.insert_primitive(*quad),
                 }
             }
+            let pane = solid_quad(200., 80., 330., 390., gpui::white());
+            scene.insert_primitive(pane);
+            for line in 0..70 {
+                let (x, y) = (
+                    210. + (line % 7) as f32 * 9.5,
+                    line as f32 * 23.25 - 500. + scrolled,
+                );
+                let mut quad = solid_quad(x, y, 40. + line as f32, 11., gpui::black());
+                quad.corner_radii = Corners::all(((line % 4) as f32).into());
+                quad.content_mask = pane.content_mask;
+                scene.insert_primitive(quad);
+            }
             scene.finish();
             renderer.render(&scene, size, false)?;
             let share = renderer
                 .check_kept(&scene, size)
                 .with_context(|| format!("frame {frame}"))?;
             shares.push(share);
+            moves += usize::from(matches!(
+                &renderer.core.redrawn,
+                Damage::Parts { moved: Some(_), .. }
+            ));
         }
         assert_eq!(shares[0], 1., "the first is drawn whole");
         shares.sort_by(f32::total_cmp);
-        assert!(shares[80] < 0.3, "half of them draw little: {shares:?}");
+        assert!(shares[120] < 0.35, "half of them draw little: {shares:?}");
+        assert!(moves > 30, "{moves} of them moved what scrolled");
         Ok(())
     }
 }

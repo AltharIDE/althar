@@ -2459,7 +2459,7 @@ pub struct Quad {
 
 impl Quad {
     /// Where it is one opaque colour, inside its borders and its corners, and which.
-    fn plain(&self) -> Option<(Bounds<ScaledPixels>, Hsla)> {
+    pub(crate) fn plain(&self) -> Option<(Bounds<ScaledPixels>, Hsla)> {
         let colour = self.background.as_solid().filter(|colour| colour.a >= 1.)?;
         let (corners, borders) = (&self.corner_radii, &self.border_widths);
         let round = (corners.top_left.max(corners.top_right))
