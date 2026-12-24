@@ -177,6 +177,18 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         run: swift .github/scripts/larger-display.swift
+      # Nor has it a microphone: one that hears what the Mac plays, which the dictation of realEdge.spec.ts is tried by. Without it
+      # that one skips itself.
+      - if: runner.os == 'macOS' && contains(inputs.specs, 'realEdge')
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          brew install blackhole-2ch switchaudio-osx
+          sudo killall coreaudiod
+          for _ in $(seq 20); do SwitchAudioSource -a | grep -q 'BlackHole 2ch' && break; sleep 1; done
+          SwitchAudioSource -t output -s 'BlackHole 2ch'
+          SwitchAudioSource -t input -s 'BlackHole 2ch'
+          echo "ALTHAR_E2E_LOOPBACK=1" >> "$GITHUB_ENV"
       # A window grows no larger than the screen on Windows, and a runner's starts smaller than the specs' windows.
       - if: runner.os == 'Windows'
         shell: pwsh
