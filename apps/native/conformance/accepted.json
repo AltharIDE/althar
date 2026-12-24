@@ -56,14 +56,6 @@
     "by": "native-window-rooms"
   },
   {
-    "case": "thread-relayed--*/*@2",
-    "component": "Relayed",
-    "rules": ["texts"],
-    "saying": ["\"*keys 1–9 and ←/→ switch too. (2)*\" at * isn't on native"],
-    "reason": "ours: The line after the last that fits stands a pixel into its box, under a mask that is clear there: the web counts it as drawn at 1.05 px and native doesn't. Neither shows any of it",
-    "by": "native-window-rooms"
-  },
-  {
     "case": "screens-home--all-states/*@*",
     "component": "Home",
     "rules": ["boxes"],
@@ -535,14 +527,6 @@
     "rules": ["motion"],
     "saying": ["at * ms, part \"sign span*\": color *", "at * ms, part \"line span*\": color *"],
     "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later",
-    "by": "native-engine-paint"
-  },
-  {
-    "case": "screens-welcome--makers/*@*",
-    "component": "Welcome",
-    "rules": ["texts", "pixels"],
-    "saying": ["\"You as…\" at *", "native paints \"You asked\" at *", "a spot at 275, 400, *"],
-    "reason": "The tour draws its scenes scaled down, and the web's step graph measures its markers as they are drawn (getBoundingClientRect), so a marker is given less room than its words take and says \"You as…\". Native measures the layout, and says \"You asked\"",
     "by": "native-engine-paint"
   }
 ]
