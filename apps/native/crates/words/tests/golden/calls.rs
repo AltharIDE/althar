@@ -9298,6 +9298,7 @@ pub fn keys(w: &Words) -> Vec<(String, &'static str, Value)> {
         ("main.processes.computer.sessionChanged", "text", Value::from(w.main.processes.computer.session_changed)),
         ("main.processes.computer.layoutChanged", "text", Value::from(w.main.processes.computer.layout_changed)),
         ("main.processes.computer.stoppedByYou", "text", Value::from(w.main.processes.computer.stopped_by_you)),
+        ("main.processes.computer.stopKey", "text", Value::from(w.main.processes.computer.stop_key)),
         ("main.processes.computer.observedDisplay", "text", Value::from(w.main.processes.computer.observed_display)),
         ("main.processes.dictation.processStopped", "text", Value::from(w.main.processes.dictation.process_stopped)),
         ("main.processes.dictation.busy", "text", Value::from(w.main.processes.dictation.busy)),

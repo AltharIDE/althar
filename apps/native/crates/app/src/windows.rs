@@ -315,6 +315,7 @@ impl Shell {
     pub fn set_up_windows(self: &Rc<Shell>, cx: &mut App) {
         dictation::set_up(&Places::here().profile, cx);
         let (opens, asks) = (self.clone(), self.clone());
+        let log = self.services.log().clone();
         computer::set_up(
             move |thread, cx| {
                 let thread = thread.to_owned();
@@ -325,6 +326,12 @@ impl Shell {
                 );
             },
             move |cx| !asks.quitting.get() && asks.view_of(HERE, cx).is_some(),
+            move || {
+                #[cfg(target_os = "linux")]
+                crate::hotkey::ask_the_desktop(&log);
+                #[cfg(not(target_os = "linux"))]
+                let _ = &log;
+            },
             cx,
         );
         let elsewhere = self.elsewhere.clone();
