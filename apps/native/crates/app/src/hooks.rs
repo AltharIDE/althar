@@ -74,6 +74,8 @@
 //! - `apart <saved id>`: opens a workspace in a window of its own, beside this one;
 //! - `reopen`: a click on Althar's icon on the Dock, which opens a window where none is;
 //! - `menu report`: presses a Mac's Help › Report a problem;
+//! - `question`, `question answered`: asks one as the app does what it hasn't a part for, by the system's own box where
+//!   `ALTHAR_SYSTEM_BOXES=1`; and which of its two answers was given, none until one is;
 //! - `features`: the features the window is told are on, and whether it may change them;
 //! - `shown`: the files the app showed in the file manager, which opens nothing for a spec;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
@@ -121,7 +123,9 @@
 //! - `dock`: the picture last put on the Dock;
 //! - `grow cards`: each card of a task that isn't at work grows, as one does when a line comes under its title;
 //! - `fault`: a fault of the app's own, which ends it, unanswered: it reads what isn't there;
-//! - `panic <message>`: a panic on a thread of its own, as a bug in the app would be one.
+//! - `panic <message>`: a panic on a thread of its own, as a bug in the app would be one;
+//! - `break draw <times>`: what a task's conversation says can't be drawn, the next so many times;
+//! - `break press`, `break task`: a panic as the window answers a press, halfway through what it does, and in a task of it.
 //!
 //! `ALTHAR_WINDOW_CLOCK` fixes the window's clock from its first screen (watch.rs).
 
@@ -187,6 +191,34 @@ const LOOK: Duration = Duration::from_millis(25);
 const STILL_LOOKS: u32 = 4;
 
 type Line = (String, async_channel::Sender<String>);
+
+/// The answer given to the question a spec had asked ([`asks`]).
+static ANSWERED: Mutex<Option<usize>> = Mutex::new(None);
+
+/// Asks a question over the window, Go on or Cancel, and keeps which was answered.
+fn asks(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
+    let asked = window
+        .update(cx, |_, window, cx| {
+            let answers = [
+                gpui_kit::PromptButton::ok("Go on"),
+                gpui_kit::PromptButton::cancel("Cancel"),
+            ];
+            window.prompt(
+                gpui_kit::PromptLevel::Info,
+                "Go on?",
+                Some("Asked by a spec."),
+                &answers,
+                cx,
+            )
+        })
+        .map_err(|error| error.to_string())?;
+    cx.spawn(async move |_| {
+        let answer = asked.await.ok();
+        *ANSWERED.lock().unwrap_or_else(|poison| poison.into_inner()) = answer;
+    })
+    .detach();
+    Ok(json!({}))
+}
 
 /// The files shown in the file manager, in order.
 static SHOWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -345,6 +377,21 @@ async fn heard_line(
     session: &mut Session,
     cx: &mut AsyncApp,
 ) -> String {
+    let said = heard_once(line, shell, session, cx).await;
+    // Reading a window draws it: one that couldn't be is read again once it is back.
+    let reads = ["tree", "aloud", "window"].contains(&named(line).1);
+    if reads && shell.opens_again() {
+        return heard_once(line, shell, session, cx).await;
+    }
+    said
+}
+
+async fn heard_once(
+    line: &str,
+    shell: &Rc<Shell>,
+    session: &mut Session,
+    cx: &mut AsyncApp,
+) -> String {
     let (name, line) = named(line);
     if let Some(answer) = app::answer(line, shell, cx) {
         return said(answer);
@@ -360,6 +407,8 @@ async fn heard_line(
     if line == "ready" {
         let _ = wait(LONG_WAIT, cx, |_| !shell.os_windows().is_empty()).await;
     }
+    // One that couldn't be drawn has closed, and is on its way back.
+    let _ = wait(WAIT, cx, |_| !shell.opens_again()).await;
     let windows = shell.os_windows();
     let on = match &name {
         Named::One(name) => cx.update(|cx| {
@@ -619,7 +668,7 @@ async fn workspace_command(
             Ok(json!({}))
         }
         ["remake"] => cx
-            .update(|cx| shell.remake(shown, cx))
+            .update(|cx| shell.remake(shown, None, cx))
             .map(|view| json!({ "id": name_of(&view) })),
         ["state", "workspace"] => {
             let state = controller.state(owner);
@@ -752,6 +801,38 @@ async fn run(
             Ok(json!({}))
         }
         ["fault"] => watch::fault(),
+        ["break", "draw", times] => match times.parse() {
+            Ok(times) => {
+                althar_window::views::breaking::draws(times);
+                cx.update(|cx| cx.refresh_windows());
+                Ok(json!({}))
+            }
+            Err(_) => Err(format!("how many times, not {times}")),
+        },
+        ["break", "press"] => {
+            // Refused, as the window has no answer: it goes on.
+            let answered = cx.update(|cx| {
+                window.update(cx, |_, _, cx| {
+                    view.update(cx, |_, cx| {
+                        cx.notify();
+                        panic!("a press broke");
+                    })
+                })
+            });
+            Ok(json!({ "answered": answered.is_ok() }))
+        }
+        ["break", "task"] => {
+            let view = view.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                view.update(cx, |_, _| {
+                    let none: Vec<u8> = Vec::new();
+                    let at = std::hint::black_box(3);
+                    println!("{}", none[at]);
+                });
+            })
+            .detach();
+            Ok(json!({}))
+        }
         ["below", width, height] => size::below(width, height, window, cx),
         ["panic", ..] => {
             let message = line.trim().trim_start_matches("panic ").to_owned();
@@ -907,6 +988,11 @@ async fn run(
         ["menu", "report"] => {
             cx.update(|cx| cx.dispatch_action(&crate::menus::Report));
             Ok(json!({}))
+        }
+        ["question"] => asks(window, cx),
+        ["question", "answered"] => {
+            let answered = *ANSWERED.lock().unwrap_or_else(|poison| poison.into_inner());
+            Ok(json!({ "answered": answered }))
         }
         ["features"] => Ok(cx.update(|cx| {
             let host = view.read(cx).host();
@@ -1443,7 +1529,8 @@ fn shows_itself(view: &WindowView, cx: &App) -> bool {
         && view.navigator().shown().is_some()
         && view.asked_screen().is_some_and(|screen| match screen {
             Screen::Home(home) => home.read(cx).ready(),
-            Screen::Board(board) => board.read(cx).ready(cx),
+            // It may come up before its conversation is read, as the window opens on it.
+            Screen::Board(board) => board.read(cx).opens(cx),
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),
@@ -1569,8 +1656,10 @@ async fn through(
                 LONG_WAIT.as_secs()
             ));
         }
-        let one = thread.clone();
+        let (one, whole) = (thread.clone(), view.clone());
         next_frame(window, cx, move |cx| {
+            // As a wheel's step says.
+            whole.read(cx).used(cx);
             one.update(cx, |thread, cx| {
                 thread.list().scroll_by(px(step));
                 cx.notify();

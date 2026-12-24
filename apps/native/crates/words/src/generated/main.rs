@@ -27,6 +27,7 @@ pub struct MainApp {
     pub windows: MainAppWindows,
     pub folders: MainAppFolders,
     pub task_folders: MainAppTaskFolders,
+    pub window: MainAppWindow,
     pub save_picture: MainAppSavePicture,
     pub canvases: MainAppCanvases,
     pub kinds_of_file: MainAppKindsOfFile,
@@ -228,6 +229,16 @@ impl MainAppTaskFolders {
     }
 }
 
+/// The native app's page in a screen's place, once drawing it failed twice in a row.
+///
+/// `main.app.window`
+#[derive(Clone, Copy)]
+pub struct MainAppWindow {
+    pub broke_title: &'static str,
+    pub broke: &'static str,
+    pub home: &'static str,
+}
+
 /// A picture in a thread saved on this computer.
 ///
 /// `main.app.savePicture`
@@ -247,6 +258,8 @@ impl MainAppSavePicture {
     }
 }
 
+/// Downloading a canvas, or one board of it.
+///
 /// `main.app.canvases`
 #[derive(Clone, Copy)]
 pub struct MainAppCanvases {
@@ -915,6 +928,8 @@ pub struct MainProcessesComputer {
     pub session_changed: &'static str,
     pub layout_changed: &'static str,
     pub stopped_by_you: &'static str,
+    /// What Ctrl+Shift+Esc does, in the desktop's settings of shortcuts.
+    pub stop_key: &'static str,
     pub(crate) opening: fn(&str) -> String,
     pub(crate) opened: fn(&str) -> String,
     pub(crate) observed: fn(&str) -> String,

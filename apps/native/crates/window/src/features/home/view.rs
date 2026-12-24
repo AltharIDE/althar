@@ -1111,7 +1111,8 @@ impl HomeScreen {
                     let (id, shows) = (thread_id.clone(), self.model.shown());
                     let preferences = self.preferences.clone();
                     let chat = cx.new(|cx| {
-                        let mut chat = TaskScreen::aside(id, live, goes, saved, &preferences, cx);
+                        let mut chat =
+                            TaskScreen::aside(id, live, goes, saved, &preferences, cx).own(cx);
                         chat.set_shown(shows, cx);
                         chat.opened(cx);
                         chat

@@ -15,6 +15,7 @@
 //! live: still being written, so it streams in view.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
 use indexmap::IndexMap;
 
@@ -35,6 +36,7 @@ use super::parts::{
     part_handed, part_of, split_of, timed,
 };
 use super::turn_time::{Spent, spent_of, turn_of_items};
+use super::writing::{AtWork, hear_in};
 use crate::shared::items::handed::{Handed, OutputSoFar, handed_by};
 use crate::shared::items::model::{Sendings, is_sending};
 use crate::shared::words::{took, took_between};
@@ -579,6 +581,16 @@ pub fn blocks_of(
     ago: &dyn Fn(&str) -> String,
     now: &str,
 ) -> Vec<Block> {
+    blocks_at_work(source, streaming, ago, now).0
+}
+
+/// The same, with the turn running, to be made again by itself as its words stream.
+pub fn blocks_at_work(
+    source: &ThreadSource,
+    streaming: &Streaming,
+    ago: &dyn Fn(&str) -> String,
+    now: &str,
+) -> (Vec<Block>, Option<TurnAtWork>) {
     let turn_running = source.turn_running;
     let worktree = source.worktree;
     let queue = source.queue.unwrap_or(turn_running);
@@ -1095,37 +1107,6 @@ pub fn blocks_of(
             to: end_of(index, known),
         });
         let running = index as isize == live;
-        let parts = nested(timed(
-            &turn.parts,
-            &gathering.at_of,
-            running,
-            span.as_ref().map(|span| span.to.as_str()),
-        ));
-        let before_step = !running && matches!(merged.get(index + 1), Some(Block::Step(_)));
-        let (work, said) = split_of(&parts, before_step, running);
-        // Running, what it writes after its work may be its answer: its work is over then, as long as it took until it began
-        // it.
-        let writing = if running { parts.last() } else { None };
-        let answer = match writing {
-            Some(Part::Message(message))
-                if !work.is_empty() && answers(&message.text, message.answer) =>
-            {
-                Some(message)
-            }
-            _ => None,
-        };
-        let until: Option<String> = match answer {
-            None if running => Some(now.to_owned()),
-            None => span.as_ref().map(|span| span.to.clone()),
-            Some(answer) => Some(
-                gathering
-                    .at_of
-                    .get(&answer.id)
-                    .cloned()
-                    .unwrap_or_else(|| now.to_owned()),
-            ),
-        };
-        let handed_parts: Vec<_> = turn.parts.iter().map(part_handed).collect();
         let spent = match source.turns {
             Some(turns) if !running => spent_of(
                 turn.parts
@@ -1135,28 +1116,31 @@ pub fn blocks_of(
             ),
             _ => None,
         };
-        drawn.push(Block::Turn(Box::new(TurnBlock {
-            took: match (&span, &until) {
-                (Some(span), Some(until)) => took(&span.from, until),
-                _ => String::new(),
-            },
-            doing: if running {
-                doing_of(&work, matches!(writing, Some(Part::Message(_))))
-            } else {
-                None
-            },
-            handed: handed_by(&handed_parts, worktree),
-            spent,
-            live: running,
-            answering: answer.is_some(),
-            parts,
-            work,
-            said,
-            ..(**turn).clone()
-        })));
+        let before_step = !running && matches!(merged.get(index + 1), Some(Block::Step(_)));
+        let folded = folded(
+            turn,
+            span.as_ref(),
+            &gathering.at_of,
+            (running, before_step),
+            worktree,
+            now,
+        );
+        drawn.push(Block::Turn(Box::new(TurnBlock { spent, ..folded })));
     }
+    let at_work = usize::try_from(live).ok().and_then(|live| {
+        let span = gathering.spans.remove(merged[live].id());
+        match merged.swap_remove(live) {
+            Block::Turn(turn) => Some(TurnAtWork {
+                turn,
+                span,
+                at_of: std::mem::take(&mut gathering.at_of),
+                worktree: worktree.map(str::to_owned),
+            }),
+            _ => None,
+        }
+    });
     let Some(asked_when) = asked_when.filter(|_| waiting) else {
-        return drawn;
+        return (drawn, at_work);
     };
     // Counted from when it was asked, through the agent's start where it starts for it. Where it waited behind something
     // first, as what the person sent while the agent was at work, or a task's request behind its setup, from when the turn
@@ -1180,7 +1164,100 @@ pub fn blocks_of(
             .map(|since| took_between(Some(since as i64), Some(millis(now) as i64))),
         slow: waited >= WAIT_SLOW,
     }));
-    drawn
+    (drawn, at_work)
+}
+
+/// A turn as its fold and what stays open under it: its work, what it said, and for how long. While it is `running`, what
+/// it is doing as of `now`.
+fn folded(
+    turn: &TurnBlock,
+    span: Option<&Span>,
+    at_of: &HashMap<String, String>,
+    (running, before_step): (bool, bool),
+    worktree: Option<&str>,
+    now: &str,
+) -> TurnBlock {
+    let ended = span.map(|span| span.to.as_str());
+    let parts = nested(timed(&turn.parts, at_of, running, ended));
+    let (work, said) = split_of(&parts, before_step, running);
+    // Running, what it writes after its work may be its answer: its work is over then, as long as it took until it began
+    // it.
+    let writing = if running { parts.last() } else { None };
+    let answer = match writing {
+        Some(Part::Message(message))
+            if !work.is_empty() && answers(&message.text, message.answer) =>
+        {
+            Some(message)
+        }
+        _ => None,
+    };
+    let until: Option<&str> = match answer {
+        None if running => Some(now),
+        None => ended,
+        Some(answer) => Some(at_of.get(&answer.id).map_or(now, String::as_str)),
+    };
+    let handed_parts: Vec<_> = turn.parts.iter().map(part_handed).collect();
+    TurnBlock {
+        took: match (span, until) {
+            (Some(span), Some(until)) => took(&span.from, until),
+            _ => String::new(),
+        },
+        doing: if running {
+            doing_of(&work, matches!(writing, Some(Part::Message(_))))
+        } else {
+            None
+        },
+        handed: handed_by(&handed_parts, worktree),
+        live: running,
+        answering: answer.is_some(),
+        parts,
+        work,
+        said,
+        ..turn.clone()
+    }
+}
+
+/// The turn running, as it was last made (`writing`).
+pub struct TurnAtWork {
+    turn: Box<TurnBlock>,
+    span: Option<Span>,
+    at_of: HashMap<String, String>,
+    worktree: Option<String>,
+}
+
+impl AtWork for TurnAtWork {
+    type Made = TurnBlock;
+
+    fn hear(&mut self, id: &str, was: &str, text: &str) -> bool {
+        hear_in(self.turn.parts.iter_mut(), id, was, text)
+    }
+
+    fn made(&self, now: &str) -> TurnBlock {
+        let turn = folded(
+            &self.turn,
+            self.span.as_ref(),
+            &self.at_of,
+            (true, false),
+            self.worktree.as_deref(),
+            now,
+        );
+        // Where its time went is said once it is over.
+        TurnBlock {
+            spent: None,
+            ..turn
+        }
+    }
+}
+
+/// A thread's blocks with the turn at work as it is now, and where that stands: every other is the very one it was. None
+/// where the turn isn't one of them.
+pub fn with_turn(blocks: &[Rc<Block>], turn: TurnBlock) -> Option<(usize, Vec<Rc<Block>>)> {
+    let at = blocks
+        .iter()
+        .rposition(|block| (block.as_turn()).is_some_and(|was| was.live && was.id == turn.id))?;
+    let mut now = blocks.to_vec();
+    now[at] = Rc::new(Block::Turn(Box::new(turn)));
+    Some((at, now))
 }
 
 /// What the person said that the thread's failed last turn took and holds for them: that turn's Try again is the one for

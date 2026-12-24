@@ -2,10 +2,11 @@
  * The home both apps are opened on (windows.ts), seeded as a person would fill it, through the desktop's own specs' steps
  * (apps/desktop/e2e/driver/flows.ts) with their fake agents and their fake GitHub: a project with a task that was
  * reviewed, fixed and has its draft pull request, one that kept an artifact, one that changed several files, and an
- * automation, paused.
+ * automation, paused. A second home has what waits on the person: a question, a step that failed, a project with nothing in
+ * it yet.
  *
  * What it says of when is moved three days back once the app is closed, so "3 days ago" is the same however long after
- * one app the other is opened. It is kept in out/windows/seed.tar and put back in the same place before each launch, as
+ * one app the other is opened. It is kept in out/windows/seed.tar (waiting.tar) and put back in the same place before each launch, as
  * its worktrees and its store name it by its path; --reseed makes it again.
  */
 
@@ -33,7 +34,20 @@ export const CHANGED = 'Rate-limit refunds per partner'
 /** An automation, paused: one that is on would be due once what is said of when is moved back. */
 export const AUTOMATED = 'Release notes'
 
+/** The homes seeded: the project worked in, and what waits on the person. */
+export const SEEDED = ['seeded', 'waiting'] as const
+type Seeded = (typeof SEEDED)[number]
+/** Its lead asks the person, who hasn't answered. */
+export const ASKED = 'Cache the exchange rates'
+/** Its lead's agent went twice, so its step waits on the person. */
+export const BROKEN = 'Keep a session alive through a deploy'
+/** A project nothing was asked of. */
+export const UNUSED = 'halyard'
+
 const HOME = join(tmpdir(), 'althar-windows', 'home')
+const WAITING = join(tmpdir(), 'althar-windows', 'waiting')
+/** The home put back last, whose threads `threadOf` finds. */
+let last = HOME
 /** An empty home, for the welcome. */
 const EMPTY = join(tmpdir(), 'althar-windows', 'empty')
 const REMOTE = join(HOME, 'api.git')
@@ -138,9 +152,46 @@ const seed = async () => {
   }
 }
 
-/** Every moment the store says, `by` ms earlier: they are ISO 8601 in UTC, alone or in JSON. */
-const moveBack = (by: number) => {
-  const store = new DatabaseSync(join(HOME, 'profile', 'althar.sqlite'))
+const seedWaiting = async () => {
+  const [repo, unused] = [PROJECT, UNUSED].map((name) => {
+    const made = repository(WAITING, name)
+    write(made, FILES)
+    git(made, 'add', '.')
+    git(made, 'commit', '-q', '-m', 'Checkout and refunds')
+    return made
+  }) as [string, string]
+  const app = await launchElectron(WAITING, ENV, {})
+  const { window } = app
+  try {
+    await window.setSize(1280, 840)
+    await openFirstProject(app, repo)
+    await startTask(window, ASKED, '[lead:ask] [lead:finish]')
+    await startTask(window, BROKEN, '[lead:gone-twice] [lead:finish]')
+    await showPanes(window, { conversation: true, board: true })
+    const needs = window.getByRole('region', { name: 'The project’s work' }).getByRole('region', { name: 'Needs you' })
+    for (const title of [ASKED, BROKEN]) await expect(needs.getByText(title)).toBeVisible({ timeout: 120_000 })
+
+    await window.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'New project' }).click()
+    await window.getByRole('textbox', { name: 'Name' }).fill(UNUSED)
+    // Its colour is one at random until one is picked.
+    await window.getByRole('radio', { name: 'Moss' }).click()
+    await window
+      .getByRole('radiogroup', { name: 'Where its code comes from' })
+      .getByRole('radio', { name: /^A folder/ })
+      .click()
+    await app.chooseFolder(unused)
+    await window.getByRole('button', { name: 'Choose a folder…' }).click()
+    await expect(window.getByRole('region', { name: 'Its folders' }).getByText(UNUSED, { exact: true })).toBeVisible()
+    await window.getByRole('button', { name: new RegExp(`^Create ${UNUSED}`) }).click()
+    await expect(window.getByRole('heading', { name: UNUSED, level: 1 })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+}
+
+/** Every moment the store of `home` says, `by` ms earlier: they are ISO 8601 in UTC, alone or in JSON. */
+const moveBack = (home: string, by: number) => {
+  const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'))
   const moment = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g
   store.function('moved', { deterministic: true }, (words) =>
     typeof words === 'string' ? words.replace(moment, (at) => new Date(Date.parse(at) - by).toISOString()) : words,
@@ -171,27 +222,35 @@ const moveBack = (by: number) => {
 
 const DAYS = 24 * 60 * 60 * 1000
 
-/** The seeded home, as it was left, in its place; the task threads in it by their titles. */
-export const seeded = async (out: string, reseed: boolean): Promise<string> => {
-  const archive = join(out, 'seed.tar')
-  const said = join(out, 'seed.json')
+/** How each seeded home is made, where, and the name it is kept by. */
+const HOMES: Readonly<Record<Seeded, { readonly home: string; readonly kept: string; readonly seed: () => Promise<void> }>> = {
+  seeded: { home: HOME, kept: 'seed', seed },
+  waiting: { home: WAITING, kept: 'waiting', seed: seedWaiting },
+}
+
+/** A seeded home, as it was left, in its place. */
+export const seeded = async (which: Seeded, out: string, reseed: boolean): Promise<string> => {
+  const { home, kept: name, seed } = HOMES[which]
+  const archive = join(out, `${name}.tar`)
+  const said = join(out, `${name}.json`)
   const kept =
     existsSync(said) && existsSync(archive) ? (JSON.parse(readFileSync(said, 'utf8')) as { version: number; home: string }) : undefined
-  rmSync(HOME, { recursive: true, force: true })
-  mkdirSync(HOME, { recursive: true })
-  if (reseed || kept?.version !== SEED_VERSION || kept.home !== HOME) {
-    process.stderr.write(`Seeding ${HOME}…\n`)
+  rmSync(home, { recursive: true, force: true })
+  mkdirSync(home, { recursive: true })
+  if (reseed || kept?.version !== SEED_VERSION || kept.home !== home) {
+    process.stderr.write(`Seeding ${home}…\n`)
     await seed()
-    moveBack(3 * DAYS)
+    moveBack(home, 3 * DAYS)
     mkdirSync(out, { recursive: true })
     // Not the links to git, Node and Bun each launch makes in its home.
-    execFileSync('tar', ['-cf', archive, '--exclude=./.e2e-path', '-C', HOME, '.'])
-    writeFileSync(said, `${JSON.stringify({ version: SEED_VERSION, home: HOME })}\n`)
-    rmSync(HOME, { recursive: true, force: true })
-    mkdirSync(HOME, { recursive: true })
+    execFileSync('tar', ['-cf', archive, '--exclude=./.e2e-path', '-C', home, '.'])
+    writeFileSync(said, `${JSON.stringify({ version: SEED_VERSION, home })}\n`)
+    rmSync(home, { recursive: true, force: true })
+    mkdirSync(home, { recursive: true })
   }
-  execFileSync('tar', ['-xf', archive, '-C', HOME])
-  return HOME
+  execFileSync('tar', ['-xf', archive, '-C', home])
+  last = home
+  return home
 }
 
 /** A home no one has used. */
@@ -201,9 +260,9 @@ export const empty = () => {
   return EMPTY
 }
 
-/** The thread of the task titled `title`, in the seeded home. */
+/** The thread of the task titled `title`, in the seeded home put back last. */
 export const threadOf = (title: string): string => {
-  const store = new DatabaseSync(join(HOME, 'profile', 'althar.sqlite'), { readOnly: true })
+  const store = new DatabaseSync(join(last, 'profile', 'althar.sqlite'), { readOnly: true })
   try {
     const found = store
       .prepare(

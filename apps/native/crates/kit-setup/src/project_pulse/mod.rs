@@ -645,6 +645,12 @@ mod tests {
             after(Duration::from_millis(500), cx);
         }
         assert!(!rolling(cx));
+        // Its end said, as a `transitionend` heard early, it lands there and then.
+        press("Surprise me", cx);
+        assert!(rolling(cx));
+        cx.update(althar_kit::motion::end_all);
+        frame(cx);
+        assert!(!rolling(cx));
         // The wheel's copies either side are the pointer's alone: buttons in the page with no node of their own. The
         // strip holds the wheel over and over, so the dot's place in it says which ink it is.
         let dots: Vec<_> = cx

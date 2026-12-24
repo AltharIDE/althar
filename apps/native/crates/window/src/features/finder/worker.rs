@@ -1,6 +1,6 @@
 //! Where the finder ranks (the renderer's `features/finder/rank.worker.ts`): on a thread of its own, so a large catalog
 //! never holds up what is typed. The thread starts with the first words and stays, waiting, for the finders after it: it
-//! keeps what matching makes of each title. Of what is asked while it ranks, only the last is ranked: the rest is no
+//! keeps what matching makes of each title, until other entries are ranked. Of what is asked while it ranks, only the last is ranked: the rest is no
 //! longer wanted.
 
 use std::sync::{Arc, OnceLock, mpsc};
@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock, mpsc};
 use futures_lite::future::{BoxedLocal, FutureExt as _, yield_now};
 
 use super::finder::{Hit, hit_of};
+use super::matching::clear_prepared;
 use super::model::{Ask, Context, Entry, search};
 
 /// What is ranked, for which words.
@@ -78,12 +79,17 @@ impl Ranker {
 fn started() -> Option<mpsc::Sender<Asked>> {
     let (asks, asked) = mpsc::channel::<Asked>();
     let ranking = move || {
+        let mut ranked: Arc<Vec<Entry>> = Arc::default();
         while let Ok(mut last) = asked.recv() {
             while let Ok(newer) = asked.try_recv() {
                 last = newer;
             }
             let (job, tells) = last;
             if !tells.is_closed() {
+                if !Arc::ptr_eq(&ranked, &job.entries) {
+                    clear_prepared();
+                    ranked = job.entries.clone();
+                }
                 let _ = tells.send_blocking(job.done());
             }
         }

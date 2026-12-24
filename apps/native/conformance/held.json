@@ -53,5 +53,50 @@
     "story": "composer-dictationpill--width-holds",
     "at": 2000,
     "why": "Its words come in from script, over and over"
+  },
+  {
+    "story": "screens-welcome--projects",
+    "at": 4000,
+    "why": "Its scene goes on by a script's timers, which no capture waits for: read between two of its beats"
+  },
+  {
+    "story": "screens-welcome--coordinator",
+    "at": 4000,
+    "why": "Its scene goes on by a script's timers, which no capture waits for: read between two of its beats"
+  },
+  {
+    "story": "screens-welcome--makers",
+    "at": 5000,
+    "why": "Its scene goes on by a script's timers, which no capture waits for: read between two of its beats"
+  },
+  {
+    "story": "screens-welcome--review",
+    "at": 4500,
+    "why": "Its scene goes on by a script's timers, which no capture waits for: read between two of its beats"
+  },
+  {
+    "story": "screens-whatsnew-yourworkers--playing",
+    "at": 4000,
+    "why": "Its lead's picture plays its own 17 s loop from script"
+  },
+  {
+    "story": "screens-whatsnew-yourworkers--dark",
+    "at": 4000,
+    "why": "Its lead's picture plays its own 17 s loop from script"
+  },
+  {
+    "story": "screens-whatsnew--dark",
+    "at": 4000,
+    "why": "Its lead's picture plays its own 17 s loop from script"
+  },
+  {
+    "story": "screens-whatsnew--from-two-before",
+    "at": 4000,
+    "why": "Its lead's picture plays its own 17 s loop from script"
+  },
+  {
+    "story": "screens-whatsnew--narrow",
+    "at": 4000,
+    "why": "Its lead's picture plays its own 17 s loop from script"
   }
 ]

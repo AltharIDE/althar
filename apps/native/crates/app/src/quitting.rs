@@ -67,8 +67,8 @@ impl QuitHooks for AppQuit {
         let work = self.services.ask_work(wait)?;
         serde_json::to_value(work).ok()
     }
-    fn runtime_running(&self) -> bool {
-        self.runtime.pid().is_some()
+    fn runtime(&self) -> Option<u32> {
+        self.runtime.pid()
     }
     fn edge(&self) -> Option<Edge> {
         self.reach.now()

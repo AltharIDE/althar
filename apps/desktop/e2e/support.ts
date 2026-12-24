@@ -64,7 +64,9 @@ const quiet = process.platform === 'darwin' && process.env.ALTHAR_E2E_FOREGROUND
 export const displaySwitches: ReadonlyArray<string> =
   process.platform === 'linux' && process.env.ALTHAR_E2E_OZONE === 'headless'
     ? ['--ozone-platform=headless', '--ozone-override-screen-size=1280,1024']
-    : []
+    : process.platform === 'linux' && process.env.DISPLAY === undefined && process.env.WAYLAND_DISPLAY !== undefined
+      ? ['--ozone-platform=wayland']
+      : []
 
 /** The commands the app runs as it would on any computer: git, Node and its npm, and Bun. */
 const TOOLS = ['git', 'node', 'npm', 'npx', 'bun', 'bunx'] as const
@@ -272,6 +274,12 @@ export const launch = async (
     env: own ? ownEnv(home, env) : appEnv(home, env),
   })
   electronApp.once('close', () => failRefused(refused))
+  // With no graphics card, as in a headless Wayland session, Chromium never says a hidden window has drawn, which the app waits for to show it.
+  if (displaySwitches.includes('--ozone-platform=wayland'))
+    await electronApp.evaluate(({ app, BrowserWindow }) => {
+      for (const window of BrowserWindow.getAllWindows()) window.show()
+      app.on('browser-window-created', (_event, window) => window.show())
+    })
   // And once a spec's own close has ended, should the app's end come after it.
   const close = electronApp.close.bind(electronApp)
   electronApp.close = async () => {
