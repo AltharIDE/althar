@@ -1,20 +1,38 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 20:01:33 +0000
+Date: Thu, 24 Dec 2026 08:04:52 +0000
 Subject: [PATCH] On macOS a mark for the direction takes no room
 
 CoreText gives a mark its font lacks (U+200F, U+200E, U+061C) the room of a space, so a paragraph of Hebrew or Arabic that begins
-with one stood 3.6 px in from its edge. What a mark is given is taken back from all that follows it, and it takes no letter
-spacing, as in a browser.
+with one stood 3.6 px in from its edge. What a mark is given, by its own advance, is taken back from all that follows it, and it
+takes no letter spacing, as in a browser. Where the next glyph begins doesn't say it of a line that ends in spaces and reads from
+its right.
 ---
- gpui_platform_apple/src/text_system.rs | 80 ++++++++++++++++++++++++--
- 1 file changed, 74 insertions(+), 6 deletions(-)
+ gpui_platform_apple/src/text_system.rs | 105 +++++++++++++++++++++++--
+ 1 file changed, 99 insertions(+), 6 deletions(-)
 
 diff --git a/gpui_platform_apple/src/text_system.rs b/gpui_platform_apple/src/text_system.rs
-index e172586..3958599 100644
+index e172586..235d51b 100644
 --- a/gpui_platform_apple/src/text_system.rs
 +++ b/gpui_platform_apple/src/text_system.rs
-@@ -762,6 +762,8 @@ impl AppleTextSystemState {
+@@ -11,7 +11,7 @@ use core_graphics::{
+     base::{CGFloat, CGGlyph, kCGImageAlphaPremultipliedLast},
+     color_space::CGColorSpace,
+     context::{CGContext, CGTextDrawingMode},
+-    geometry::CGPoint,
++    geometry::{CGPoint, CGSize},
+ };
+ use core_text::{
+     font::CTFont,
+@@ -21,6 +21,7 @@ use core_text::{
+         kCTFontWidthTrait,
+     },
+     line::CTLine,
++    run::{CTRun, CTRunRef},
+     string_attributes::{kCTFontAttributeName, kCTParagraphStyleAttributeName},
+ };
+ use font_kit::{
+@@ -762,6 +763,8 @@ impl AppleTextSystemState {
          };
          let mut spacing_offset = 0.0f32;
          let mut previous_cluster: Option<(usize, f32)> = None;
@@ -23,31 +41,20 @@ index e172586..3958599 100644
          for run in glyph_runs.into_iter() {
              let attributes = run.attributes().unwrap();
              let font = unsafe {
-@@ -784,10 +786,21 @@ impl AppleTextSystemState {
+@@ -784,10 +787,11 @@ impl AppleTextSystemState {
                      &mut runs.last_mut().unwrap().glyphs
                  }
              };
 -            for ((&glyph_id, position), &glyph_utf16_ix) in run
-+            let positions = run.positions();
-+            let run_end = positions
-+                .first()
-+                .map_or(0.0, |first| first.x + run.get_typographic_bounds().width);
-+            // Where each glyph ends: where the next begins.
-+            let ends = positions
-+                .iter()
-+                .skip(1)
-+                .map(|next| next.x)
-+                .chain(std::iter::once(run_end));
-+            for (((&glyph_id, position), end), &glyph_utf16_ix) in run
++            for (((&glyph_id, position), advance), &glyph_utf16_ix) in run
                  .glyphs()
                  .iter()
--                .zip(run.positions().iter())
-+                .zip(positions.iter())
-+                .zip(ends)
+                 .zip(run.positions().iter())
++                .zip(advances(&run))
                  .zip(run.string_indices().iter())
              {
                  let glyph_utf16_ix = usize::try_from(glyph_utf16_ix).unwrap();
-@@ -796,6 +809,10 @@ impl AppleTextSystemState {
+@@ -796,6 +800,10 @@ impl AppleTextSystemState {
                      ix_converter = StringIndexConverter::new(text);
                  }
                  ix_converter.advance_to_utf16_ix(glyph_utf16_ix);
@@ -58,7 +65,7 @@ index e172586..3958599 100644
                  if has_spacing {
                      match previous_cluster {
                          Some((ix, _)) if ix == glyph_utf16_ix => {}
-@@ -803,17 +820,28 @@ impl AppleTextSystemState {
+@@ -803,17 +811,28 @@ impl AppleTextSystemState {
                              if let Some((_, spacing)) = previous_cluster {
                                  spacing_offset += spacing;
                              }
@@ -85,12 +92,12 @@ index e172586..3958599 100644
                      is_emoji: self.is_emoji(font_id),
                  });
 +                if is_mark {
-+                    unseen += (end - position.x) as f32;
++                    unseen += advance.width as f32;
 +                }
              }
          }
          let typographic_bounds = line.get_typographic_bounds();
-@@ -821,7 +849,7 @@ impl AppleTextSystemState {
+@@ -821,7 +840,7 @@ impl AppleTextSystemState {
          LineLayout {
              runs,
              font_size,
@@ -99,10 +106,29 @@ index e172586..3958599 100644
              ascent: max_ascent.into(),
              descent: max_descent.into(),
              len: text.len(),
-@@ -830,6 +858,15 @@ impl AppleTextSystemState {
+@@ -830,6 +849,34 @@ impl AppleTextSystemState {
      }
  }
  
++/// The room CoreText gives each glyph of `run`: said by it, as where the next glyph begins doesn't say it of the last one
++/// before the spaces that end a line read from its right.
++fn advances(run: &CTRun) -> Vec<CGSize> {
++    unsafe extern "C" {
++        fn CTRunGetAdvances(run: CTRunRef, range: CFRange, buffer: *mut CGSize);
++    }
++    let count = usize::try_from(run.glyph_count()).unwrap_or(0);
++    let mut advances = vec![CGSize::new(0., 0.); count];
++    // A length of 0 asks for them all.
++    unsafe {
++        CTRunGetAdvances(
++            run.as_concrete_TypeRef(),
++            CFRange::init(0, 0),
++            advances.as_mut_ptr(),
++        )
++    };
++    advances
++}
++
 +/// A mark that says which way the words beside it are read, and is never seen. CoreText gives one its font
 +/// lacks the room of a space.
 +fn is_direction_mark(character: char) -> bool {
@@ -115,7 +141,7 @@ index e172586..3958599 100644
  #[derive(Debug, Clone)]
  struct StringIndexConverter<'a> {
      text: &'a str,
-@@ -1353,6 +1390,47 @@ mod tests {
+@@ -1353,6 +1400,52 @@ mod tests {
          assert_eq!(layout.runs[0].glyphs[1].id, GlyphId(69u32)); // b
      }
  
@@ -136,19 +162,24 @@ index e172586..3958599 100644
 +                let len = text.len();
 +                fonts.layout_line(text, px(16.), &[FontRun { font_id, len }])
 +            };
-+            let bare = f32::from(laid("one two").width);
-+            for marked in [
-+                "\u{200f}one two",
-+                "one\u{200e} two",
-+                "one two\u{200f}",
-+                "\u{61c}one two",
-+                "\u{202a}one two\u{202c}",
-+                "\u{200e}\u{202d}one two\u{202c}",
-+                "\u{2066}one two\u{2069}",
-+                "\u{202e}one two\u{202c}",
-+                "\u{200f}\u{202e}one two\u{202c}",
-+                "\u{200f}\u{202e}one two",
++            for (bare, marked) in [
++                ("one two", "\u{200f}one two"),
++                ("one two", "one\u{200e} two"),
++                ("one two", "one two\u{200f}"),
++                ("one two", "\u{61c}one two"),
++                ("one two", "\u{202a}one two\u{202c}"),
++                ("one two", "\u{200e}\u{202d}one two\u{202c}"),
++                ("one two", "\u{2066}one two\u{2069}"),
++                ("one two", "\u{202e}one two\u{202c}"),
++                ("one two", "\u{200f}\u{202e}one two\u{202c}"),
++                ("one two", "\u{200f}\u{202e}one two"),
++                // The spaces a line ends in are at its left where it reads from the right.
++                ("one two ", "\u{200f}\u{202e}one two "),
++                ("one two ", "\u{200f}\u{202e}one two\u{202c} "),
++                ("one two ", "\u{200f}\u{202e}one two \u{202c}"),
++                (" one two ", " \u{202e}one two\u{202c} "),
 +            ] {
++                let bare = f32::from(laid(bare).width);
 +                let layout = laid(marked);
 +                let marked_width = f32::from(layout.width);
 +                assert!(

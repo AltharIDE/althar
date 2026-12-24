@@ -11,7 +11,7 @@ use core_graphics::{
     base::{CGFloat, CGGlyph, kCGImageAlphaPremultipliedLast},
     color_space::CGColorSpace,
     context::{CGContext, CGTextDrawingMode},
-    geometry::CGPoint,
+    geometry::{CGPoint, CGSize},
 };
 use core_text::{
     font::CTFont,
@@ -21,6 +21,7 @@ use core_text::{
         kCTFontWidthTrait,
     },
     line::CTLine,
+    run::{CTRun, CTRunRef},
     string_attributes::{kCTFontAttributeName, kCTParagraphStyleAttributeName},
 };
 use font_kit::{
@@ -786,21 +787,11 @@ impl AppleTextSystemState {
                     &mut runs.last_mut().unwrap().glyphs
                 }
             };
-            let positions = run.positions();
-            let run_end = positions
-                .first()
-                .map_or(0.0, |first| first.x + run.get_typographic_bounds().width);
-            // Where each glyph ends: where the next begins.
-            let ends = positions
-                .iter()
-                .skip(1)
-                .map(|next| next.x)
-                .chain(std::iter::once(run_end));
-            for (((&glyph_id, position), end), &glyph_utf16_ix) in run
+            for (((&glyph_id, position), advance), &glyph_utf16_ix) in run
                 .glyphs()
                 .iter()
-                .zip(positions.iter())
-                .zip(ends)
+                .zip(run.positions().iter())
+                .zip(advances(&run))
                 .zip(run.string_indices().iter())
             {
                 let glyph_utf16_ix = usize::try_from(glyph_utf16_ix).unwrap();
@@ -840,7 +831,7 @@ impl AppleTextSystemState {
                     is_emoji: self.is_emoji(font_id),
                 });
                 if is_mark {
-                    unseen += (end - position.x) as f32;
+                    unseen += advance.width as f32;
                 }
             }
         }
@@ -856,6 +847,25 @@ impl AppleTextSystemState {
             bidi: None,
         }
     }
+}
+
+/// The room CoreText gives each glyph of `run`: said by it, as where the next glyph begins doesn't say it of the last one
+/// before the spaces that end a line read from its right.
+fn advances(run: &CTRun) -> Vec<CGSize> {
+    unsafe extern "C" {
+        fn CTRunGetAdvances(run: CTRunRef, range: CFRange, buffer: *mut CGSize);
+    }
+    let count = usize::try_from(run.glyph_count()).unwrap_or(0);
+    let mut advances = vec![CGSize::new(0., 0.); count];
+    // A length of 0 asks for them all.
+    unsafe {
+        CTRunGetAdvances(
+            run.as_concrete_TypeRef(),
+            CFRange::init(0, 0),
+            advances.as_mut_ptr(),
+        )
+    };
+    advances
 }
 
 /// A mark that says which way the words beside it are read, and is never seen. CoreText gives one its font
@@ -1407,19 +1417,24 @@ mod tests {
                 let len = text.len();
                 fonts.layout_line(text, px(16.), &[FontRun { font_id, len }])
             };
-            let bare = f32::from(laid("one two").width);
-            for marked in [
-                "\u{200f}one two",
-                "one\u{200e} two",
-                "one two\u{200f}",
-                "\u{61c}one two",
-                "\u{202a}one two\u{202c}",
-                "\u{200e}\u{202d}one two\u{202c}",
-                "\u{2066}one two\u{2069}",
-                "\u{202e}one two\u{202c}",
-                "\u{200f}\u{202e}one two\u{202c}",
-                "\u{200f}\u{202e}one two",
+            for (bare, marked) in [
+                ("one two", "\u{200f}one two"),
+                ("one two", "one\u{200e} two"),
+                ("one two", "one two\u{200f}"),
+                ("one two", "\u{61c}one two"),
+                ("one two", "\u{202a}one two\u{202c}"),
+                ("one two", "\u{200e}\u{202d}one two\u{202c}"),
+                ("one two", "\u{2066}one two\u{2069}"),
+                ("one two", "\u{202e}one two\u{202c}"),
+                ("one two", "\u{200f}\u{202e}one two\u{202c}"),
+                ("one two", "\u{200f}\u{202e}one two"),
+                // The spaces a line ends in are at its left where it reads from the right.
+                ("one two ", "\u{200f}\u{202e}one two "),
+                ("one two ", "\u{200f}\u{202e}one two\u{202c} "),
+                ("one two ", "\u{200f}\u{202e}one two \u{202c}"),
+                (" one two ", " \u{202e}one two\u{202c} "),
             ] {
+                let bare = f32::from(laid(bare).width);
                 let layout = laid(marked);
                 let marked_width = f32::from(layout.width);
                 assert!(
