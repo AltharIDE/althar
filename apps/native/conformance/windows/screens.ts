@@ -391,12 +391,17 @@ export const SCREENS: ReadonlyArray<Screen> = [
     open: async (app) => {
       await panes(true, false)(app)
       const { window } = app
+      // From its end, wherever it was left.
+      const latest = window.getByRole('button', { name: 'Latest', exact: true }).filter({ visible: true })
+      if (await latest.isVisible()) await latest.click()
+      await expect(latest).toHaveCount(0)
+      await window.still()
       await window.mouse.move(400, 300)
       for (let time = 0; time < 5; time++) {
         await window.mouse.wheel(0, -400)
         await window.still()
       }
-      await expect(window.getByRole('button', { name: 'Latest', exact: true }).filter({ visible: true })).toBeVisible()
+      await expect(latest).toBeVisible()
     },
   },
   { name: 'busy--working', what: 'A task at work', on: 'busy', open: face(WORKING, /Conversation/) },
