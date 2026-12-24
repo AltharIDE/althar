@@ -73,6 +73,8 @@ mod unstarted;
 mod updating;
 mod window_host;
 mod windows;
+#[cfg(target_os = "macos")]
+mod words;
 mod worker_copy;
 mod workers;
 mod workspace_updates;
