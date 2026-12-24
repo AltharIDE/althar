@@ -62,8 +62,10 @@ test('a link in the conversation reaches the browser whole, and a folder of Alth
       .getByRole('main')
       .getByRole('button', { name: /^Show in (Finder|Explorer), Logs$/ })
       .click()
-    await expect.poll(() => inFileManager().folders).toContain(join(home, 'profile', 'logs'))
-    pictureScreen('test-results/real-outside-folder.png')
+    await expect
+      .poll(() => inFileManager().folders)
+      .toContain(join(home, 'profile', 'logs'))
+      .finally(() => pictureScreen('test-results/real-outside-folder.png'))
   } finally {
     await app.close()
     server.close()
