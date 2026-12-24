@@ -226,3 +226,83 @@ fn hosts_a_stand_in_for_the_runtime_over_the_one_pipe_through_a_crash_to_a_clean
         &["The runtime exited", "code=Some(0)", "killed=false"],
     );
 }
+
+/// The stand-in, whose first launch finds the profile held, and then does as `then` says.
+fn held_at_first(then: &str) -> String {
+    let ready = "say({ type: 'runtime-ready' })\n";
+    assert!(STAND_IN.ends_with(ready));
+    let rest = STAND_IN.strip_suffix(ready).unwrap();
+    format!(
+        "{rest}const {{ existsSync, writeFileSync }} = require('fs')
+const told = __dirname + '/told'
+if (existsSync(told)) {ready}else {{
+  writeFileSync(told, '')
+  say({{ type: 'profile-in-use', reason: 'held' }})
+  {then}
+}}
+"
+    )
+}
+
+#[test]
+fn tries_a_profile_in_use_again_though_the_runtime_that_found_it_so_has_gone() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_owned();
+    fs::write(
+        root.join("runtime.js"),
+        held_at_first("setTimeout(() => process.exit(0), 50)"),
+    )
+    .unwrap();
+    let (runtime, events) = Runtime::start(move || options(&root)).unwrap();
+    next(&events, |event| {
+        matches!(event, RuntimeEvent::Said(FromRuntime::ProfileInUse { .. }))
+    });
+    next(&events, |event| {
+        matches!(
+            event,
+            RuntimeEvent::Exited {
+                launch: 1,
+                next: AfterExit::Stay,
+                ..
+            }
+        )
+    });
+    runtime.try_again();
+    next(&events, |event| {
+        matches!(event, RuntimeEvent::Started { launch: 2, .. })
+    });
+    next(&events, |event| {
+        matches!(event, RuntimeEvent::Said(FromRuntime::RuntimeReady))
+    });
+    window(&runtime);
+}
+
+#[test]
+fn waits_for_the_runtime_an_althar_that_was_killed_left_stopping() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_owned();
+    fs::write(root.join("runtime.js"), held_at_first("")).unwrap();
+    // This test's own process stands for that runtime: it runs.
+    fs::create_dir_all(root.join("profile")).unwrap();
+    fs::write(
+        root.join("profile/runtime.pid"),
+        std::process::id().to_string(),
+    )
+    .unwrap();
+    let (runtime, events) = {
+        let root = root.clone();
+        Runtime::start(move || options(&root)).unwrap()
+    };
+    let said = next(&events, |event| {
+        matches!(
+            event,
+            RuntimeEvent::Said(FromRuntime::ProfileInUse { .. } | FromRuntime::RuntimeReady)
+        )
+    });
+    assert!(matches!(
+        said,
+        RuntimeEvent::Said(FromRuntime::RuntimeReady)
+    ));
+    let kept = fs::read_to_string(root.join("profile/runtime.pid")).unwrap();
+    assert_eq!(kept.parse().ok(), runtime.pid());
+}

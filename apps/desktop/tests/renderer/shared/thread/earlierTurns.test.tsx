@@ -42,6 +42,12 @@ it('loads once near the top, anchors the visible item and stops at the beginning
   top = 400
   shown.rerender(view(false, 2))
   expect(box.scrollTop).toBe(300)
+  // What came takes more height yet, before the browser says the view moved.
+  top = 130
+  act(() => resized())
+  expect(box.scrollTop).toBe(330)
+  top = 400
+  box.scrollTop = 300
   fireEvent.scroll(box)
   expect(load).toHaveBeenCalledTimes(1)
   top = 450

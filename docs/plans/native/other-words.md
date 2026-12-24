@@ -49,7 +49,7 @@ Chromium makes of the same words. Stories: `thread-markdown--from-the-right`, `b
 | Linux: Chinese, Korean, Arabic, Thai and Hindi in bold were thickened twice as much as Chrome's | patch 196 |
 | Linux: ✍🏾 was a sign and a box | patch 197 |
 | A tab in a field stopped every two spaces, not eight, and one in a heading wasn't a space | patch 198, the kit's `Heading` |
-| Ctrl with an arrow, Backspace or Delete took signs one at a time (`).`), `a.example` whole and Thai a letter at a time | patch 200 |
+| Ctrl with an arrow, Backspace or Delete took signs one at a time (`).`), `a.example` whole and Thai a letter at a time | patch 201 |
 | A comment on a line of a change drew a ring round the whole change from its first letter, and Tab after Escape went behind the view | the kit's `El::holding`, `ChangeView` |
 
 ## Electron's own faults, mended in the kit both share

@@ -170,7 +170,8 @@ where no program may press on a runner's display or look at it). The same acts c
 would, and each app says when it handed each frame to the system: the native app's window by its own clock (`felt`,
 `crates/app/src/hooks/felt.rs`), Electron's by its compositor's `Swap` in Chromium's trace. A frame counts there whether or
 not it changed anything, so a time to the whole is to the last of its fades and compares only with the other app's beside
-it, not with Linux's from outside; and neither says when the screen showed it. It says what drew, and whether the native
+it, not with Linux's from outside; and neither says when the screen showed it. A letter is timed in both to
+the frame it is in, which Chromium's trace follows it to, not to the next of something that moves already. It says what drew, and whether the native
 window was the active one: one that isn't draws 30 frames a second at most. Written to `out/budget/feel-inside.json`.
 `native-budget`, run by hand with `feel` ticked, takes it on a Mac's runner, whose card is a virtual machine's share of one
 (Metal through its paravirtual device), and on Windows', which has none.
