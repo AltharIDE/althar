@@ -665,6 +665,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
     it. A state that acts as it is let go of, or for as long as it is asked for, is made with `Window::use_passing_state`
     and goes as ever: a tooltip's life is one, and what a test finds an element by (`gpui-component`, `gpui-base`).
+    What a pointer does to an element that hasn't scrolled isn't held, nor where a transition was (`gpui-base`): most of a
+    screen's states are those, and nothing of them is there once it is hidden.
 149. **The Dock is heard whatever is open, and a window comes forward by a token given for it** (`gpui`,
     `gpui_platform_macos`, `gpui_platform_linux`). A press on the Dock's icon was passed on only with no window open, and
     AppKit counts a panel round the notch as one, so it opened nothing. And a notification's daemon or a launcher on Wayland
@@ -698,6 +700,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 159. **A Mac's pickers are sheets of the window they are asked from** (`gpui_platform_macos`), as Electron has them: the
      app's main window, where it has no sheet over it already, else by themselves as they were. What an alias stands for is
      picked, not the alias. `tests/panel.rs` holds the sheet, on a real window.
+160. **A drag goes out of the app to others, on every system** (`gpui`, and each `gpui_platform_*`). X11 and Windows took none
+     out, macOS and Wayland only files. `Window::drag_out` hands the system what would be copied
+     (`ExternalDragPayload::Item`): a file, a web address as a link, words with their HTML. X11 is spoken to as XDND's
+     source has it (`x11/drag_out.rs`), the window with the button down telling each it goes over; Windows drags with the
+     shell's own object and loop. A payload an element already gave by `external_drag_payload` goes out there too.
+
 161. **A fallback family named is drawn at its nearest weight** (`cosmic-text`, tested in `gpui_renderer_wgpu`). A family
     of the words' list with no face at exactly their weight was passed over for the font the system finds for the
     character: Inter's files at 500 and 600 drew no arrow among words at 550, and another font's stood there. Its nearest face is

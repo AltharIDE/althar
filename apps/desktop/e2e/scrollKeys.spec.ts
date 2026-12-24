@@ -17,8 +17,7 @@ const top = async (part: Loc) => (await part.boundingBox())?.y ?? Number.NaN
 
 /** Whether `part` is drawn in the window, 640 px high: the thread draws only what is near. */
 const inView = async (part: Loc) => {
-  if ((await part.count()) === 0) return false
-  const y = await top(part)
+  const y = (await part.boxNow())?.y ?? Number.NaN
   return y > 0 && y < 640
 }
 
