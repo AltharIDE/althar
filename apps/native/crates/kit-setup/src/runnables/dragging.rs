@@ -7,6 +7,8 @@ use gpui_kit::SharedString;
 pub struct Dragged {
     /// Which pointer picked it up.
     pub pointer: usize,
+    /// The rows it was picked up among: a list that has changed since is another, where its places mean nothing.
+    pub ids: Vec<SharedString>,
     pub from: usize,
     /// Where the pointer went down.
     pub y: f32,

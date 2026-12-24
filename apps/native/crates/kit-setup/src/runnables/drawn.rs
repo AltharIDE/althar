@@ -1,6 +1,9 @@
 //! The dialogs and the list as they are drawn, pressed and typed in.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use gpui_kit::{
     Modifiers, MouseButton, Pixels, Point, Role, Styled as _, TestAppContext, VisualTestContext,
@@ -188,6 +191,8 @@ struct Heard {
     edited: Rc<RefCell<Vec<String>>>,
     closed: Count,
     error: Rc<RefCell<Option<SharedString>>>,
+    /// The first is dropped, as another window or the coordinator drops one.
+    first_gone: Rc<Cell<bool>>,
 }
 
 fn props(count: usize, error: Option<SharedString>) -> RunnableListProps {
@@ -218,7 +223,11 @@ fn listed<'a>(
             heard.edited.clone(),
             heard.closed.clone(),
         );
-        let list = RunnableList::new("list", props(count, heard.error.borrow().clone()))
+        let mut props = props(count, heard.error.borrow().clone());
+        if heard.first_gone.get() {
+            props.runnables.remove(0);
+        }
+        let list = RunnableList::new("list", props)
             .on_order(move |ids, _, _| {
                 ordered
                     .borrow_mut()
@@ -308,6 +317,30 @@ fn lands_a_row_where_it_is_dropped_the_rest_making_way() {
     assert_eq!(*heard.ordered.borrow(), [["storybook", "desktop", "dev"]]);
     // It shows where it was put while the order is kept.
     assert_eq!(names(cx), ["Storybook", "Desktop app", "bun run dev"]);
+}
+
+/// Dropped by its place, a row held as another came or went would be a different one.
+#[test]
+fn a_list_that_changes_while_a_row_is_held_puts_it_back_and_moves_no_other() {
+    let heard = Heard::default();
+    let mut app = app();
+    let cx = listed(&mut app, true, 3, &heard);
+    let (from, next) = (grips(cx)[0].1, grips(cx)[1].1);
+    let to = point(from.x, next.y);
+    down(from, cx);
+    moving(to, cx);
+    heard.first_gone.set(true);
+    cx.update(|window, _| window.refresh());
+    settle(cx);
+    moving(to, cx);
+    up(to, cx);
+    assert!(heard.ordered.borrow().is_empty());
+    assert_eq!(names(cx), ["Storybook", "Desktop app"]);
+    // And the next drag goes as any does.
+    down(from, cx);
+    moving(to, cx);
+    up(to, cx);
+    assert_eq!(*heard.ordered.borrow(), [["desktop", "storybook"]]);
 }
 
 #[test]
