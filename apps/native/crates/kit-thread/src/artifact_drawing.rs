@@ -420,6 +420,18 @@ fn frame(plan: &DrawingPlan, t: f64) -> Vec<Drawn> {
     out
 }
 
+/// The radius, in device pixels, of the quad whose smoothed edge covers as much as a canvas's dot of radius `r`
+/// does. A quad's pixel is covered by `0.5 - distance` to its edge, which over a circle of radius `q` sums to
+/// `π(q² + 1/12)` from half a pixel up, and to `π(q + 0.5)³ / 3` below it, not to `πq²`: on dots a pixel across,
+/// a tenth to half as much ink again.
+fn quad_radius(r: f64) -> f64 {
+    if r * r >= 1. / 3. {
+        (r * r - 1. / 12.).sqrt()
+    } else {
+        (3. * r * r).cbrt() - 0.5
+    }
+}
+
 fn paint(
     plan: &DrawingPlan,
     t: f64,
@@ -430,13 +442,15 @@ fn paint(
 ) {
     // Painted twice as large at half the scale: a box drawn as it is stands on whole pixels, where a canvas's dots are
     // where they fall, their edges smoothed.
+    let device = f64::from(window.scale_factor());
     window.with_paint_scale(0.5, bounds.origin, |window| {
         for one in frame(plan, t) {
             let colour = match one.live {
                 true => live,
                 false => ink,
             };
-            let (x, y, r) = (one.x as f32 * 2., one.y as f32 * 2., one.r as f32 * 2.);
+            let r = (quad_radius(one.r * device) / device) as f32;
+            let (x, y, r) = (one.x as f32 * 2., one.y as f32 * 2., r * 2.);
             let round = Bounds {
                 origin: bounds.origin + point(px(x - r), px(y - r)),
                 size: size(px(r * 2.), px(r * 2.)),
@@ -608,6 +622,22 @@ mod tests {
             .map(|one| (one.y + one.h / 2.).round() as i64)
             .collect::<BTreeSet<_>>()
             .len()
+    }
+
+    #[test]
+    fn draws_a_dot_as_a_quad_that_covers_what_the_canvas_does() {
+        // What the quad's smoothed edge covers, summed out from its middle.
+        let covered = |q: f64| {
+            let step = 1e-4;
+            (0..40_000)
+                .map(|at| (f64::from(at) + 0.5) * step)
+                .map(|d| (0.5 - (d - q)).clamp(0., 1.) * std::f64::consts::TAU * d * step)
+                .sum::<f64>()
+        };
+        for r in [0.25, 0.4, 0.577, 0.8, 1.2, 2.4] {
+            let area = std::f64::consts::PI * r * r;
+            assert!((covered(quad_radius(r)) - area).abs() < 1e-3, "r {r}");
+        }
     }
 
     #[test]
