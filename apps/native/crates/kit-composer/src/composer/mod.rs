@@ -7,11 +7,6 @@
 //!
 //! The field is gpui-base's `Textarea`, which edits, selects, scrolls and takes an input method's marked text as a
 //! browser's textarea does; the frame round it carries the textbox's role, name and value.
-//!
-//! Not yet here, and said in the port's report: the commands' panel and picks typed after a sign (`commands`,
-//! `picks`), the words still arriving while dictating drawn over the field (`dictation.interim`), the recording
-//! button with its levels, the composer's own Undo of attachments (`history`), and files dropped or pasted on it
-//! (GPUI hands a window external paths, not a browser's `File`s). Their props are read and left alone.
 
 mod commanding;
 pub mod history;

@@ -16,7 +16,7 @@ use unicode_script::{Script, UnicodeScript as _};
 #[cfg(target_os = "linux")]
 mod hunspell;
 #[cfg(target_os = "macos")]
-mod mac;
+pub(crate) mod mac;
 #[cfg(windows)]
 mod windows;
 

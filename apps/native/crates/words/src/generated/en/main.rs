@@ -34,6 +34,9 @@ pub(crate) const MAIN: Main = Main {
             ready: crate::generated::en::main::app::updates_ready,
             ready_detail: "Restart now to use it. Otherwise it installs when you quit Althar.",
             ready_working: "Work is running, so Althar won’t restart now. It installs when you quit Althar, or restart once the work is done.",
+            ready_asks: "Restart now to use it. Your Mac asks for an administrator’s password first.",
+            ready_asks_working: "Work is running, so Althar won’t restart now. Restart once the work is done. Your Mac asks for an administrator’s password first.",
+            password: "Althar needs an administrator’s password to update itself.",
             restart: "Restart",
             later: "Later",
             ok: "OK",
@@ -42,6 +45,8 @@ pub(crate) const MAIN: Main = Main {
         runtime: MainAppRuntime {
             stopped_title: "Althar stopped",
             stopped: crate::generated::en::main::app::runtime_stopped,
+            no_room: crate::generated::en::main::app::runtime_no_room,
+            no_writing: crate::generated::en::main::app::runtime_no_writing,
             start_local_first: "Start the local workspace before connecting to the worker.",
         },
         unopened: MainAppUnopened {
@@ -490,6 +495,16 @@ pub(crate) mod app {
     /// `main.app.preview.sentElsewhere`
     pub(crate) fn preview_sent_elsewhere(site: &str) -> String {
         format!("The app sent this preview on to {}, which a preview doesn’t open. Open it in your browser instead.", if site == "" { "another site" } else { site })
+    }
+
+    /// `main.app.runtime.noRoom`
+    pub(crate) fn runtime_no_room(folder: &str) -> String {
+        format!("There is no room left in {}, where Althar keeps its data. Make some, then open Althar again.", folder)
+    }
+
+    /// `main.app.runtime.noWriting`
+    pub(crate) fn runtime_no_writing(folder: &str) -> String {
+        format!("Althar can’t write in {}, where it keeps its data. Allow it to, then open Althar again.", folder)
     }
 
     /// `main.app.runtime.stopped`

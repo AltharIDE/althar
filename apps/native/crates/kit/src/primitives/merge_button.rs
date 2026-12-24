@@ -852,13 +852,8 @@ mod plays {
     use gpui_kit::{IntoElement, VisualTestContext, accesskit};
 
     use super::{MergeButton, MergeStanding};
-    use crate::{
-        observe::Node,
-        primitives::{
-            NextSteps,
-            harness::{Count, app, click, nodes, open},
-        },
-    };
+    use crate::harness::{Count, app, click, nodes, open};
+    use crate::{observe::Node, primitives::NextSteps};
     use gpui_kit::ParentElement as _;
 
     fn find(role: accesskit::Role, name: &str, cx: &mut VisualTestContext) -> Option<Node> {

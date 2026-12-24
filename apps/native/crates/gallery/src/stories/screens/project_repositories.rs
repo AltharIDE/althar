@@ -8,7 +8,7 @@ use althar_kit_setup::repository_map::RepositoryMapProps;
 use gpui_kit::{AnyElement, App, IntoElement as _, SharedString, Window};
 use serde_json::{Value, json};
 
-use crate::tree::{Props, Registry};
+use crate::tree::{Node, Props, Registry};
 
 const MODULE: &str = "src/screens/ProjectRepositories/ProjectRepositories.tsx";
 const STORIES: &str = "src/screens/ProjectRepositories/ProjectRepositories.stories.tsx";
@@ -18,7 +18,7 @@ pub fn register(registry: &mut Registry) {
         drawn(
             props,
             props.de::<RepositoryMapProps>(),
-            props.node("cloning"),
+            props.nodes("cloning").pop(),
         )
         .into_any_element()
     });
@@ -26,15 +26,13 @@ pub fn register(registry: &mut Registry) {
 }
 
 /// The component with the story's words and handlers.
-fn drawn(
-    props: &Props,
-    map: RepositoryMapProps,
-    cloning: Option<AnyElement>,
-) -> ProjectRepositories {
+fn drawn(props: &Props, map: RepositoryMapProps, cloning: Option<Node>) -> ProjectRepositories {
     let mut screen = ProjectRepositories::new(props.id(), map)
         .adding(props.bool("adding"))
         .error(props.str("error").map(SharedString::from))
-        .cloning(cloning);
+        .cloning(
+            cloning.map(|part| move |_: &mut Window, _: &mut App| part.clone().into_any_element()),
+        );
     if let Some(note) = props.str("note") {
         screen = screen.note(SharedString::from(note.to_string()));
     }

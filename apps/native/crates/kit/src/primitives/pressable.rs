@@ -139,10 +139,8 @@ mod tests {
         StatefulInteractiveElement as _, Styled as _, div,
     };
 
-    use crate::primitives::{
-        LinkButton,
-        harness::{Count, app, click, inside, open},
-    };
+    use crate::harness::{Count, app, click, inside, open};
+    use crate::primitives::LinkButton;
 
     /// A press on a control that is off is nobody's: what holds it, a card pressed anywhere else, isn't pressed by it,
     /// as a browser sends no click of a disabled button's to what is round it.

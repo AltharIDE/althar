@@ -82,7 +82,6 @@ pub fn target_words(target: Option<&Target>) -> String {
 
 pub const NO_PAGE: &str = "That isn’t a page Althar can open.";
 pub const QUITTING: &str = "Althar is quitting, so the page is going.";
-pub const NOT_READY: &str = "Althar’s pages aren’t ready yet.";
 /// An address that isn't a web address, typed in to open.
 pub const NOT_AN_ADDRESS: &str =
     "That isn’t a web address. Give one such as http://localhost:5173/ or example.com.";

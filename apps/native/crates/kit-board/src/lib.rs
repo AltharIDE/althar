@@ -2,7 +2,7 @@
 //! alone: areas never import each other (`packages/ui/layers.js`).
 //!
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
-//! says how one is ported and shown to match. What the cards and rows share (`Board.module.css`'s card and row, and
+//! says how it is made from it and shown to match. What the cards and rows share (`Board.module.css`'s card and row, and
 //! `CardTitle`) is [`card`].
 
 mod accept_card;
@@ -14,7 +14,7 @@ pub mod card;
 mod chips;
 mod folded_row;
 #[cfg(test)]
-mod harness;
+use althar_kit::harness;
 mod kept_row;
 mod next_line;
 mod next_row;

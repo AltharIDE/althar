@@ -48,8 +48,20 @@ impl MessageMotion {
 
 impl RenderOnce for MessageMotion {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let held = (self.id.clone(), "scope");
+        let held = window.use_keyed_state(held, cx, |_, _| None::<Rc<Scope>>);
         let lists = list_motion(self.id, self.version, Options::default(), window, cx);
-        Provide::new(Rc::new(Scope(lists.clone())), lists.root(self.child))
+        // The same while nothing moves: another would have every message kept from the last frame drawn again.
+        let was = held.read(cx).clone();
+        let scope = match was.filter(|was| lists.rest_as(&was.0, cx)) {
+            Some(was) => was,
+            None => {
+                let scope = Rc::new(Scope(lists.clone()));
+                held.update(cx, |held, _| *held = Some(scope.clone()));
+                scope
+            }
+        };
+        Provide::new(scope, lists.root(self.child))
     }
 }
 
@@ -91,7 +103,7 @@ mod tests {
     use gpui_kit::{AppContext as _, InteractiveElement as _, ParentElement as _, canvas, div, px};
 
     use super::*;
-    use crate::primitives::harness::{after, app, frame, open};
+    use crate::harness::{after, app, frame, open};
 
     type Seen = Rc<RefCell<HashMap<SharedString, f32>>>;
 
@@ -183,5 +195,40 @@ mod tests {
             !scoped.is_empty() && scoped.iter().all(|within| *within),
             "{scoped:?}"
         );
+    }
+    /// What a kept message reads of the scope is no reason to draw it again while nothing moves.
+    #[test]
+    fn the_scope_is_the_same_one_until_a_message_comes() {
+        let mut app = app();
+        let (thread, given) = (
+            Rc::new(RefCell::new(vec![SharedString::from("one")])),
+            Rc::new(RefCell::new(Vec::<Rc<Scope>>::new())),
+        );
+        let (held, said) = (thread.clone(), given.clone());
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            let part = crate::css::kept("part", (), move |_, _| {
+                (said.borrow_mut()).push(provided::<Scope>().expect("a scope"));
+                div()
+            });
+            MessageMotion::new("motion", vec![], held.borrow().clone(), part).into_any_element()
+        });
+        after(Duration::from_millis(400), cx);
+        frame(cx);
+        let last_two = || {
+            let given = given.borrow();
+            let [.., one, two] = &given[..] else {
+                panic!("drawn twice");
+            };
+            Rc::ptr_eq(one, two)
+        };
+        assert!(last_two(), "nothing moved");
+        thread.borrow_mut().push("two".into());
+        frame(cx);
+        assert!(!last_two(), "a message came");
+        after(Duration::from_millis(1500), cx);
+        frame(cx);
+        frame(cx);
+        assert!(last_two(), "it has come");
     }
 }

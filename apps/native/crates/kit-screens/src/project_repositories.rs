@@ -4,16 +4,15 @@
 //! repository cloned. The screen gives what chooses one to clone ([`ProjectRepositories::cloning`]), which opens under the
 //! map as everything opens, and folds away as it is cloned or put away. With none, and none being read, one line says how
 //! one gets here.
-//!
-//! The web keeps a picture of what is put away while it folds (`Afterimage`); here it is gone as the fold closes.
 
-use std::{path::PathBuf, rc::Rc};
+use std::{path::PathBuf, rc::Rc, time::Duration};
 
 use althar_kit::{
     aria::{Aria, AriaExt as _, Live},
     css::{El, Module, el},
     dom::drag_over::takes_files,
     foundations::IconName,
+    motion::leave_behind::afterimage,
     observe::Observe as _,
     primitives::{Button, ButtonSize, ButtonVariant, Disclosure, Fold, HeadingLevel, Problem},
 };
@@ -24,7 +23,8 @@ use althar_kit_setup::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, ExternalPaths, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, Window, div, prelude::FluentBuilder as _,
+    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 
 static STYLES: Module = Module::new("screens/ProjectRepositories/ProjectRepositories.module.css");
@@ -33,13 +33,19 @@ type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 type Named = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 type OnDrop = Rc<dyn Fn(&[PathBuf], &mut Window, &mut App)>;
 
+/// What draws a part, live and then still.
+type Draws = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// How long the fold round what chose a clone takes to shut.
+const FOLDED: Duration = Duration::from_millis(400);
+
 /// A project's repositories, with the ways to add one.
 #[derive(IntoElement)]
 pub struct ProjectRepositories {
     id: ElementId,
     map: RepositoryMapProps,
     note: Option<Said>,
-    cloning: Option<AnyElement>,
+    cloning: Option<Draws>,
     adding: bool,
     place: Option<SharedString>,
     error: Option<SharedString>,
@@ -77,8 +83,12 @@ impl ProjectRepositories {
     }
 
     /// What chooses a repository to clone and where it goes, under the map, while one is being chosen.
-    pub fn cloning(mut self, cloning: Option<AnyElement>) -> ProjectRepositories {
-        self.cloning = cloning;
+    /// Once it is put away, what it last was is drawn still as it folds.
+    pub fn cloning(
+        mut self,
+        cloning: Option<impl Fn(&mut Window, &mut App) -> AnyElement + 'static>,
+    ) -> ProjectRepositories {
+        self.cloning = cloning.map(|draws| Rc::new(draws) as Draws);
         self
     }
 
@@ -240,14 +250,22 @@ impl RenderOnce for ProjectRepositories {
         };
         // Always there where one can be cloned, so it opens as everything does, rather than appearing.
         if self.on_clone.is_some() {
-            body = body.element(
-                Disclosure::new(sub(&id, "cloning")).open(open).child(
-                    Fold::new().child(
-                        el(&STYLES, "cloning")
-                            .children(self.cloning.map(|cloning| El::new().element(cloning))),
-                    ),
+            let was = afterimage(sub(&id, "cloning-was"), self.cloning, FOLDED, window, cx);
+            let shown = was.map(|was| {
+                let still = !was.live;
+                div()
+                    .relative()
+                    .child((was.value)(window, cx))
+                    // Put away, nothing in it answers.
+                    .when(still, |shown| {
+                        shown.child(div().absolute().inset_0().occlude())
+                    })
+            });
+            body = body.element(Disclosure::new(sub(&id, "cloning")).open(open).child(
+                Fold::new().child(
+                    el(&STYLES, "cloning").children(shown.map(|shown| El::new().element(shown))),
                 ),
-            );
+            ));
         }
         let group = group.child(body);
 

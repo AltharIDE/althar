@@ -75,6 +75,7 @@ pub fn answer(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<Result
                 items.push(menu.name.to_string());
                 items.extend(menu.items.iter().filter_map(|item| match item {
                     OwnedMenuItem::Action { name, .. } => Some(name.clone()),
+                    OwnedMenuItem::Submenu(menu) => Some(menu.name.to_string()),
                     _ => None,
                 }));
             }
@@ -82,7 +83,9 @@ pub fn answer(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<Result
                 for menu in &menus {
                     items.push(menu.label.clone());
                     items.extend(menu.items.iter().filter_map(|item| match item {
-                        Item::Command { label, .. } => Some(label.clone()),
+                        Item::Command { label, .. } | Item::Submenu { label, .. } => {
+                            Some(label.clone())
+                        }
                         _ => None,
                     }));
                 }

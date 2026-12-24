@@ -65,9 +65,13 @@ const until = async (what: string, ready: () => boolean, within = 180_000) => {
   }
 }
 
-/** Reads the store at `home`, read-only, and closes it. */
+/**
+ * Reads the store at `home`, read-only, and closes it. A Mac's own SQLite opens none read-only that the app closed, whose
+ * shared memory went with it, and it is there to be made: that one is opened as the app opens it, and only read.
+ */
 const reading = <T>(home: string, read: (store: DatabaseSync) => T): T => {
-  const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
+  const path = join(home, 'profile', 'althar.sqlite')
+  const store = new DatabaseSync(path, { readOnly: process.platform !== 'darwin' || existsSync(`${path}-shm`) })
   try {
     return read(store)
   } finally {

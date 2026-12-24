@@ -6,8 +6,7 @@
 //! On a task something else waits for, a part of its chip says what does ([`TaskWaitedBy`]), and opens the same
 //! list. [`TaskWaitsPopover`] is the popover the list opens in.
 //!
-//! The words are the kit's (`words().kit.chrome.task_waits`); the web's `text` override is not ported (no story or
-//! consumer of the native kit says them otherwise).
+//! The words are the kit's (`words().kit.chrome.task_waits`).
 
 use std::rc::Rc;
 

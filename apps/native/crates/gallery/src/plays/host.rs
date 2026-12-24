@@ -207,6 +207,7 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
             done.ending = done.animations.saturating_sub(observe::asked_for_ever());
             window.refresh();
             window.draw(cx).clear(cx);
+            crate::frame::check_kept(window);
             if let Some(keep) = keep {
                 *keep = Published {
                     tree: window.debug_a11y_tree_json(),
