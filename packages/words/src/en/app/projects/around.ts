@@ -16,6 +16,8 @@ const foot = {
   again: 'Run again',
   newTerminal: 'New terminal',
   newTerminalHere: 'New terminal here',
+  /** Puts away the line saying why a run or a terminal couldn't be closed. */
+  dismissProblem: 'Dismiss',
   /** The key that opens a terminal, as the window draws it. */
   terminalKey: 'Ctrl `',
   /** The key that lowers the drawer, as its cap says it. */

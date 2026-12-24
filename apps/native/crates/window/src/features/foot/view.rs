@@ -16,7 +16,8 @@ use althar_contract::{HeardEvent, HeardLiveLaneEvent, Launch, RunProjectPayload,
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{
-    Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, Path, Placement,
+    Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, Path, Placement, Problem,
+    ProblemSize,
 };
 use althar_kit_chrome::status_line::{
     RunMark, RunPhase, RunWords, StatusDrawer, StatusItem, StatusLine, address_of,
@@ -701,6 +702,26 @@ impl Render for FootView {
                     // The whole of the drawer's body: what fills it takes its height, which a share of an unsaid one
                     // doesn't give.
                     .child(div().absolute().top_0().left_0().size_full().child(body)),
+            );
+        }
+        if let Some(why) = state.problem.clone() {
+            let puts_away = store.clone();
+            foot = foot.child(
+                el(&STYLES, "problem").element(
+                    Problem::new("foot-problem", why)
+                        .size(ProblemSize::Small)
+                        .flex_1()
+                        .items_center()
+                        .action(
+                            IconButton::new(
+                                "foot-problem-away",
+                                IconName::Close,
+                                t.dismiss_problem,
+                            )
+                            .size(IconButtonSize::Small)
+                            .on_click(move |_, _, _| puts_away.dismiss_problem()),
+                        ),
+                ),
             );
         }
         let me = cx.entity();
