@@ -4,7 +4,10 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Entity, Window};
+use althar_kit::css::{El, el};
+use gpui_kit::{App, Entity, Window, prelude::FluentBuilder as _};
+
+use super::STYLES;
 
 use crate::commands::{
     CommandRow, CommandState, ComposerCommand, ComposerPick, PickSource, Picked, Picking,
@@ -292,4 +295,31 @@ impl Machine {
             _ => false,
         }
     }
+}
+
+/// A command picked, read as one, in cobalt, and what it takes written ahead of the caret in grey.
+pub(super) fn command_words(typed: &str, picked: &Picked) -> El {
+    let value = typed;
+    let head = value.len() - picked.words.len();
+    let said = picked.exact.as_ref().map_or(0, |exact| {
+        picked.words.len() - picked.words.trim_start().len() + exact.name.len()
+    });
+    let (command, rest) = value.split_at((head + said).min(value.len()));
+    let ahead = picked
+        .words
+        .trim()
+        .is_empty()
+        .then(|| picked.command.takes.clone())
+        .flatten();
+    el(&STYLES, "commandWords")
+        .attr("aria-hidden", "true")
+        .child(
+            el(&STYLES, "commandName")
+                .tag("span")
+                .text(command.to_string()),
+        )
+        .text(rest.to_string())
+        .when_some(ahead, |words, ahead| {
+            words.child(el(&STYLES, "ahead").tag("span").text(ahead))
+        })
 }
