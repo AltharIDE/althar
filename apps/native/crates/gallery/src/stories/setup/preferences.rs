@@ -508,6 +508,7 @@ fn notifications(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement
         .into_iter()
         .map(SharedString::from)
         .collect();
+    let (opened, tested) = (props.mock("onOpenSettings"), props.mock("onTest"));
     let body = SettingList::new()
         .rows(NotificationSettings::new(
             (id.clone(), "choices"),
@@ -530,8 +531,9 @@ fn notifications(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement
                     .unwrap_or_default(),
             )
             .sent(was_sent)
-            .on_open_settings(|_, _| {})
+            .on_open_settings(move |_, _| opened.call(()))
             .on_test(move |_, cx| {
+                tested.call(());
                 sent.update(cx, |sent, cx| {
                     *sent = true;
                     cx.notify();

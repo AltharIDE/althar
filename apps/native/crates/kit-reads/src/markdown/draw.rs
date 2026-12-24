@@ -40,8 +40,94 @@ use crate::{
 static STYLES: Module = Module::new("thread/Markdown/Markdown.module.css");
 static CODE: Module = Module::new("primitives/Code/Code.module.css");
 
+/// How many levels of a text are drawn inside one another (a list and its item are two), and how many of a file's HTML.
+/// Nobody writes as many; drawn without an end, a line of a few hundred `>` would take all of the window's stack, and the
+/// app with it. A browser stops too, further down.
+pub(super) const DEEPEST: usize = 64;
+
+/// How many inline tags of a file's HTML are drawn around one another: each takes several times what a level does.
+pub(super) const TAGS_DEEP: usize = 32;
+
+/// How many quotes and lists one line may open: reading more takes as long as their square, and a text with such a line is
+/// shown as it is written.
+const MOST_OPENED: usize = 100;
+
+/// Whether a line of `source` opens more quotes and lists than are read.
+fn opens_too_many(source: &str) -> bool {
+    source.lines().any(|line| {
+        let mut opened = 0;
+        let mut rest = line.trim_start();
+        while opened <= MOST_OPENED {
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            let after = &rest[digits..];
+            let Some(mark) = after.chars().next() else {
+                return false;
+            };
+            let marks = match digits {
+                0 => matches!(mark, '>' | '-' | '*' | '+'),
+                _ => matches!(mark, '.' | ')'),
+            };
+            let next = &after[mark.len_utf8()..];
+            if !marks || (mark != '>' && !next.starts_with([' ', '\t'])) {
+                return false;
+            }
+            opened += 1;
+            rest = next.trim_start();
+        }
+        true
+    })
+}
+
+fn plain(words: String) -> Node {
+    Node::Text(markdown::mdast::Text {
+        value: words,
+        position: None,
+    })
+}
+
+fn plain_paragraph(words: String) -> Node {
+    Node::Paragraph(markdown::mdast::Paragraph {
+        children: vec![plain(words)],
+        position: None,
+    })
+}
+
+/// Has nothing stand more than `left` levels inside `node`: what does is its words alone.
+fn level(node: &mut Node, left: usize) {
+    let holds_blocks = matches!(
+        node,
+        Node::Blockquote(_) | Node::ListItem(_) | Node::FootnoteDefinition(_)
+    );
+    // Rows and items are of what holds them: theirs is what is cut.
+    let holds_parts = matches!(node, Node::List(_) | Node::Table(_) | Node::TableRow(_));
+    if left == 0 && !holds_parts && node.children().is_some_and(|all| !all.is_empty()) {
+        let words = words_of(node);
+        if let Some(children) = node.children_mut() {
+            *children = vec![match holds_blocks {
+                true => plain_paragraph(words),
+                false => plain(words),
+            }];
+        }
+        return;
+    }
+    for child in node.children_mut().into_iter().flatten() {
+        level(child, left.saturating_sub(1));
+    }
+}
+
 /// The source's top-level blocks, without the definitions links are read with.
 pub fn blocks_of(source: &str) -> Vec<Node> {
+    if opens_too_many(source) {
+        return vec![plain_paragraph(source.to_owned())];
+    }
+    let mut blocks = read(source);
+    for block in &mut blocks {
+        level(block, DEEPEST);
+    }
+    blocks
+}
+
+fn read(source: &str) -> Vec<Node> {
     let options = markdown::ParseOptions::gfm();
     match markdown::to_mdast(source, &options) {
         Ok(Node::Root(root)) => root
@@ -65,6 +151,17 @@ pub fn words_of(node: &Node) -> String {
             .children()
             .map(|children| children.iter().map(words_of).collect())
             .unwrap_or_default(),
+    }
+}
+
+/// A node's words where its HTML is drawn as what it says, as in a repository's own file: a tag is none of them.
+fn words_drawn(node: &Node) -> String {
+    match node {
+        Node::Html(_) => String::new(),
+        node => (node.children()).map_or_else(
+            || words_of(node),
+            |children| children.iter().map(words_drawn).collect(),
+        ),
     }
 }
 
@@ -112,6 +209,8 @@ pub struct Drawing<'a> {
     pub dark: bool,
     /// What an inline tag of a file's HTML holds, while the tag is drawn around it.
     pub held: Option<Vec<Node>>,
+    /// How many of those tags are drawn around what is drawn now.
+    pub tags: usize,
     /// Where a file's headings are drawn, for a link in it to one of them.
     pub anchors: Option<Anchors>,
 }
@@ -212,6 +311,7 @@ impl Drawing<'_> {
             fading: Vec::new(),
             dark: self.dark,
             held: None,
+            tags: 0,
             anchors: self.anchors.clone(),
         };
         for block in &blocks_of(text) {
@@ -386,6 +486,14 @@ impl Drawing<'_> {
         )
     }
 
+    /// A node's words, as they are drawn here.
+    fn named_by(&self, node: &Node) -> String {
+        match self.file.is_some() {
+            true => words_drawn(node),
+            false => words_of(node),
+        }
+    }
+
     /// A heading of so many `#`, named by its words, to put them in.
     pub(super) fn heading(&mut self, depth: u8, words: &str) -> El {
         let level = (self.base + depth).saturating_sub(1).clamp(1, 6);
@@ -424,7 +532,7 @@ impl Drawing<'_> {
     pub fn block(&mut self, node: &Node) -> Drawn {
         Drawn::El(Box::new(match node {
             Node::Heading(heading) => {
-                let el = self.heading(heading.depth, &words_of(node));
+                let el = self.heading(heading.depth, &self.named_by(node));
                 self.inline(el, &heading.children)
             }
             Node::Paragraph(paragraph) => {
@@ -580,7 +688,7 @@ impl Drawing<'_> {
                 let anchors = self.anchors.clone();
                 // the ids a cell's parts take, apart from the rest
                 self.made += 1000;
-                Cell::drawn(words_of(cell), move |el| {
+                Cell::drawn(self.named_by(cell), move |el| {
                     Drawing {
                         id: &id,
                         source: "",
@@ -597,6 +705,7 @@ impl Drawing<'_> {
                         fading: Vec::new(),
                         dark,
                         held: None,
+                        tags: 0,
                         anchors: anchors.clone(),
                     }
                     .inline(el, &children)
@@ -660,7 +769,11 @@ impl Drawing<'_> {
                 },
                 Node::Break(_) => parent.child(El::new().tag("br")),
                 Node::Link(link) => {
-                    let words: String = link.children.iter().map(words_of).collect();
+                    let words: String = link
+                        .children
+                        .iter()
+                        .map(|child| self.named_by(child))
+                        .collect();
                     let title = link.title.as_deref();
                     let fill =
                         |drawing: &mut Self, link_: El| drawing.inline(link_, &link.children);
@@ -862,12 +975,45 @@ pub(super) fn ruled(rule: El) -> El {
 mod tests {
     use super::*;
 
+    /// In a repository's file a tag is drawn as what it says, so it is no word of the heading it is in.
+    #[test]
+    fn a_tag_drawn_is_no_word_of_what_holds_it() {
+        let blocks = blocks_of("##### Workers <sup><kbd>early access</kbd></sup> `now`");
+        assert_eq!(words_drawn(&blocks[0]), "Workers early access now");
+    }
+
     #[test]
     fn reads_blocks_without_their_definitions() {
         let blocks = blocks_of("# A\n\nWords [x][1].\n\n[1]: https://example.com\n\n- one\n- two");
         assert_eq!(blocks.len(), 3);
         assert!(matches!(blocks[0], Node::Heading(_)));
         assert!(matches!(blocks[2], Node::List(_)));
+    }
+
+    #[test]
+    fn what_stands_too_deep_is_its_words_alone_and_a_line_that_opens_too_much_is_as_written() {
+        fn depth(node: &Node) -> usize {
+            1 + (node.children().into_iter().flatten().map(depth).max()).unwrap_or(0)
+        }
+        for source in [
+            format!("{} deep", ">".repeat(90)),
+            format!("{}deep", "- ".repeat(90)),
+            format!("{}deep{}", "**a ".repeat(200), " a**".repeat(200)),
+        ] {
+            let blocks = blocks_of(&source);
+            assert!(depth(&blocks[0]) <= DEEPEST + 4, "{}", depth(&blocks[0]));
+            assert!(words_of(&blocks[0]).contains("deep"));
+        }
+        // As many as anyone writes stand as they are.
+        assert_eq!(depth(&blocks_of("> > > - > deep")[0]), 8);
+        for line in ["> ".repeat(5000), "1. ".repeat(5000), "* + ".repeat(5000)] {
+            let source = format!("Words.\n\n{line}deep");
+            let blocks = blocks_of(&source);
+            assert_eq!(blocks.len(), 1);
+            assert_eq!(words_of(&blocks[0]), source);
+        }
+        assert!(!opens_too_many(&"-".repeat(500)));
+        assert!(!opens_too_many(&"* ".repeat(40)));
     }
 
     #[test]

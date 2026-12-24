@@ -219,6 +219,8 @@ impl TaskMenu {
 /// only as a prop).
 struct Trigger(ChromeButton);
 
+impl althar_kit::primitives::Presses for Trigger {}
+
 impl Opener for Trigger {
     fn opening(self, opening: Opening) -> (AnyElement, bool) {
         let button = match opening.expanded {

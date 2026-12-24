@@ -615,6 +615,9 @@ impl PageView {
                         ..
                     } => {
                         let held = self.pressed.is_some();
+                        let file = file.filter(|file| {
+                            althar_web::frames::is_dragged(std::path::Path::new(file))
+                        });
                         self.dragging = held.then(|| for_others(text, html, link, file));
                         return;
                     }

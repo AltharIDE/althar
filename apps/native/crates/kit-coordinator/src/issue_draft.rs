@@ -389,7 +389,7 @@ impl IssueDraft {
             || self.on_change.is_some()
             || self.on_file.is_some();
         let foot = has_foot.then(|| {
-            let mut note = el(&STYLES, "note").tag("span");
+            let mut note = (el(&STYLES, "note").tag("span")).live(named(&id, "note"));
             if filing {
                 note = note.text(text.filing(&props.source));
             } else if waiting {
@@ -476,7 +476,7 @@ impl IssueDraft {
                     ),
                 )
             })
-            .child(El::new().when(unsure, |live| {
+            .child(El::new().live(named(&id, "came")).when(unsure, |live| {
                 live.child(
                     el(&STYLES, "unsure")
                         .tag("p")

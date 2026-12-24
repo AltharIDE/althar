@@ -9,8 +9,8 @@ import { still } from './support'
  * screenshot leaves out.
  */
 
-/** The canvas view's metadata; only a screenshot needs its composited picture, at 1×. */
-export const canvasView = (electronApp: ElectronApplication, capture = false) =>
+/** The canvas view's metadata; only a screenshot needs its composited picture, at 1× or in the screen's pixels. */
+export const canvasView = (electronApp: ElectronApplication, capture: false | 'css' | 'device' = false) =>
   electronApp.evaluate(async ({ BrowserWindow }, capture) => {
     const window = BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().includes('/renderer/index.html'))
     const view = window?.contentView.children.find(
@@ -22,8 +22,9 @@ export const canvasView = (electronApp: ElectronApplication, capture = false) =>
     if (view === undefined) return null
     const bounds = view.getBounds()
     // A view can have its address before its compositor has a frame. Metadata polling must not request a screenshot.
-    const picture = capture ? await view.webContents.capturePage() : null
-    const sized = picture !== null && picture.getSize().width > bounds.width ? picture.resize({ width: bounds.width }) : picture
+    const picture = capture !== false ? await view.webContents.capturePage() : null
+    const sized =
+      capture === 'css' && picture !== null && picture.getSize().width > bounds.width ? picture.resize({ width: bounds.width }) : picture
     return {
       bounds,
       address: view.webContents.getURL(),
@@ -72,11 +73,18 @@ const canvasStill = (electronApp: ElectronApplication) =>
 
 /**
  * A picture of a part of the window as the person sees it: the canvas is a view of its own over the window, which the
- * window's own screenshot leaves out, so its picture is laid where it is first, once it is still.
+ * window's own screenshot leaves out, so its picture is laid where it is first, once it is still. In CSS pixels, or in the
+ * screen's.
  */
-export const shoot = async (page: Page, electronApp: ElectronApplication, of: Locator | Page, path: string) => {
+export const shoot = async (
+  page: Page,
+  electronApp: ElectronApplication,
+  of: Locator | Page,
+  path: string,
+  scale: 'css' | 'device' = 'css',
+) => {
   if ((await canvasView(electronApp)) !== null) await canvasStill(electronApp)
-  const view = await canvasView(electronApp, true)
+  const view = await canvasView(electronApp, scale)
   if (view !== null)
     await page.evaluate((drawn) => {
       const picture = document.createElement('img')
@@ -95,7 +103,7 @@ export const shoot = async (page: Page, electronApp: ElectronApplication, of: Lo
     }, view)
   await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>('img[data-drawn]')].every((one) => one.complete))
   await still(page)
-  await of.screenshot({ path, animations: 'disabled', scale: 'css' })
+  await of.screenshot({ path, animations: 'disabled', scale })
   await page.evaluate(() => {
     for (const one of document.querySelectorAll('img[data-drawn]')) one.remove()
   })

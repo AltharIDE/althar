@@ -98,6 +98,11 @@ until the new one is in its place. So it is tried first, by what the last Electr
 - **An AppImage** is run where it came down. **A Mac's zip** is unpacked beside it and run once its signature meets the running
   app's requirement; Squirrel is asked for it only after. **Windows' installer** unpacks and tries the app before it removes the old
   one (`scripts/package/installer.nsh`), and opens the old one again where it was asked to open the new.
+- **Windows' installer puts the new files in one step** (`scripts/package/inPlace.nsh`): unpacked beside the old folder and weighed,
+  then the two folders are renamed, and the old one is removed last. Ended before, or on a full disk, it leaves the Althar that was
+  there; why is in `%LOCALAPPDATA%\althar-updater\not-installed.log`. Only ended in the milliseconds between the two renames does it
+  leave none in its place: the person runs the installer again, which starts by putting the old one back. `bun run cut-short` ends it
+  at eighty moments, on a runner.
 - **Where it can't open**, the person stays on Electron, which says nothing is newer, and a crash report goes where they share them.
   It is tried again when Althar is next opened, on Windows only with the next version. Too slow to say, it is tried again and
   nothing is reported.
@@ -160,6 +165,36 @@ What a person loses or meets, first; each line has its row below.
 
 **Left out knowingly**: H.264 needs an engine built with it, which is a licence and a build to decide on. The native app reads
 none of the cookies the Electron app kept for pages.
+
+## What protects the person
+
+What an agent's words, a project's files, a page or another program can make Althar do, beside what the Electron app let them.
+Read on 24 December, both sides, on our own code; "mended" is what was weaker in the native app, or in neither, and its test. By
+reading and by tests on Linux: nothing here was run on a Mac or on Windows.
+
+| What | Electron | Native | Test |
+| --- | --- | --- | --- |
+| Links opened | web addresses; https alone from a workspace elsewhere | same, and none with a name and password in it. Mended: what a page's process sends out is judged again as it leaves | external.rs |
+| `althar://`, a second launch's arguments | a draft to look at, never sent; the first launch's socket the person's alone | same. Mended: the socket of a very long path was in everyone's temporary folder | links.rs, instance.rs |
+| Pictures from the network, by a path | none (the window's policy) | none: a window reads `althar-picture:` alone. Mended: an SVG read a file by the path its `<image>` named | svg_renderer.rs (patch 177) |
+| A picture that says it is vast | Chromium shows none | mended: it ended the app, in a thread and in its thumbnail | fitted_image.rs, pictures.rs |
+| Markdown, and HTML in it | an allow-list; one nested too deep failed in its own place | the same list. Mended: a line of some hundred `- ` or `>` ended the app each time its thread opened. Drawn 64 levels deep now; Windows' main thread has the 8 MB the others have | html_tests.rs, draw.rs |
+| Terminal output | never the clipboard | same. A link a program names (OSC 8) opens with ⌘ or Ctrl held, web addresses alone; Electron asked, then opened none. Mended: a wide character in one a cell wide hung the app | emulator.rs |
+| A page's process | Chromium's sandbox; none in an AppImage where the system keeps it from one | same: the deb's AppArmor profile, CEF's own starter on Windows, seatbelt on a Mac | live, `…_sandbox_as_packaged` |
+| A page's permissions, devices, pop-ups, downloads | none, but writing what is copied; nothing kept here | same. A canvas may reach this computer, as in Electron, never Althar's own ports | live.rs, gate.rs |
+| What the helper says to the app | in one process with it | lines read as data: no file read or program run at its word. Mended: a dragged picture must be one the helper wrote | frames.rs |
+| Pages' cookies | not encrypted (its fuse was off); the folder the person's alone | not encrypted on a Mac (Chromium's stand-in for the Keychain). Mended: on Linux the folder, and the window's own, could be looked in by other users | instance.rs |
+| Sockets and pipes | the runtime's API socket and tokens | same runtime. Its channel is an unnamed socket, on Windows a pipe with one end and no remote; nothing else open crosses to it | launch.rs |
+| Secrets in arguments, logs, reports | none; masked | same masks; a crash leaves a marker, no memory | mask.rs |
+| Updates | from GitHub over https, SHA-512; never older; a Mac's signature | same. Mended: a Mac's is checked again as it goes in, as Squirrel did | updater.rs, install.rs |
+| Secrets sealed | Keychain, DPAPI, keyring; refused with none | same | sealing.rs |
+| A Mac's entitlements | hardened; the app JIT and microphone | hardened; the app the microphone alone. The web helper loads any library, as CEF is fetched (its SHA-256 pinned) | mac.ts, by reading |
+| Windows' installer | the scheme's keys, for the person | same, and a trial before it takes the Electron app away | installer.nsh, by reading |
+| What the environment may change in a release | test hooks off | same: they aren't built in | |
+
+**Open, in both apps**: Windows' installer isn't signed yet, so nothing but https and the feed's SHA-512 says an update is ours.
+Electron's updater would ask for the publisher once `package.ts` names one; the native one doesn't know how to yet, and must before
+the first signed release.
 
 ## Counts
 
@@ -1433,6 +1468,12 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | Icon on the Dock at start and as chosen; Cobalt the moment a season ends (mac) | yes |  | app/main.rs:1139; app/dock.rs:77; app/window_host.rs:755 | dock.rs a_seasons_icon_gives_way…, appkit_reads_every_icon (mac); christmasIcons.spec (mac) | compiled for a Mac; runs there in native-ci |
 | An editor's own icon, by id, in Settings › Editor (mac (where bundles exist)) | yes |  | window/features/settings/sections_view.rs:292 (`picture: None`) | editor_icons.rs an_editor_is_found_in_either_folder…, finder_draws_its_own_icon… (mac) | compiled for a Mac; runs there in native-ci |
+
+### Chromium's own: spelling
+
+| Feature | Ported | What differs | In the native app | Tested by | Seen |
+| --- | --- | --- | --- | --- | --- |
+| The red line under a wrong word, in the composer and every field without `spellCheck={false}`, from when it is first focused; no menu, as Electron has none. A path, a link and code are words too, as in Electron | yes | On Linux with the Hunspell dictionaries installed, in the system's languages; without one for any of them there is no line, where Electron downloaded its own. Nothing is downloaded and nothing shipped | shell/spelling; app/spelling.rs; kit/spelling.rs; patches 176, 180 | ut:spelling/mod.rs, hunspell.rs; kit spelling.rs a_field_is_checked_once_it_is_focused; gpui's a_spelling_marks_wave_is_where_chromium_puts_it | Linux, in the app, with an English dictionary; the line beside Chromium's; the Mac's and Windows' checkers type-checked for them, nowhere run |
 
 ## updates
 

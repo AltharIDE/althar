@@ -107,6 +107,8 @@ pub struct Field {
     on_change: Option<ChangeHandler>,
     /// Enter in an area sends rather than breaking the line.
     enter_sends: bool,
+    /// Its spelling isn't checked (`spellCheck={false}`).
+    unchecked: bool,
     on_secondary_enter: Option<Then>,
     focus_when: Option<Rc<Cell<bool>>>,
     forced: Forced,
@@ -151,6 +153,7 @@ impl Field {
             on_change: None,
             on_secondary_enter: None,
             enter_sends: false,
+            unchecked: false,
             focus_when: None,
             attrs: Vec::new(),
             given_on: None,
@@ -275,6 +278,12 @@ impl Field {
         window.with_id(ElementId::from(std::any::type_name::<Field>()), |window| {
             window.use_keyed_state((id, "line"), cx, InputState::new)
         })
+    }
+
+    /// Whether its spelling is checked (`spellCheck`), as a browser checks it unless it is told not to.
+    pub fn spell_check(mut self, checked: bool) -> Field {
+        self.unchecked = !checked;
+        self
     }
 
     /// Called with what it holds each time it changes.
@@ -549,6 +558,7 @@ impl RenderOnce for Field {
                 muted_foreground: colour(theme.t_3),
                 caret: colour(theme.t_1),
                 selection: colour(theme.selection),
+                diagnostics: crate::spelling::marks(),
                 ..InputEditorStyle::default()
             },
             disabled,
@@ -724,8 +734,14 @@ impl RenderOnce for Field {
                 .into_any_element()
         } else {
             match &kept {
-                Kept::Line(state) => super::LineInput::new(state).into_any_element(),
-                Kept::Lines(state) => Textarea::new(state).into_any_element(),
+                Kept::Line(state) => super::LineInput::new(state)
+                    .spell_check(!self.unchecked)
+                    .into_any_element(),
+                Kept::Lines(state) => {
+                    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+                    crate::spelling::follow(state, !self.unchecked, focused, window, cx);
+                    Textarea::new(state).into_any_element()
+                }
             }
         };
 
