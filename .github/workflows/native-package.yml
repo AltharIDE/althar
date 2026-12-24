@@ -248,36 +248,33 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           cd "$RUNNER_TEMP"
-          which -a openssl; ls /opt/homebrew/opt/openssl@3/bin/openssl
           password="$(openssl rand -base64 24)"
-          tries() {
-            n=$1; name="$2"; crit="$3"; ssl="$4"; extra="$5"
-            printf '[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=%s\n[ext]\nkeyUsage=%sdigitalSignature\nextendedKeyUsage=%scodeSigning\n%s\n' "$name" "$crit" "$crit" "$extra" > signs.cnf
-            "$ssl" req -x509 -newkey rsa:2048 -nodes -days 2 -config signs.cnf -keyout signs.key -out signs.crt 2>/dev/null
-            flag=''; if "$ssl" version | grep -q 'OpenSSL 3'; then flag=-legacy; fi
-            "$ssl" pkcs12 -export $flag -name "$name" -inkey signs.key -in signs.crt -out signs.p12 -passout "pass:$password"
-            security create-keychain -p "$password" "signs$n.keychain-db"
-            security set-keychain-settings -lut 21600 "signs$n.keychain-db"
-            security unlock-keychain -p "$password" "signs$n.keychain-db"
-            security import signs.p12 -k "signs$n.keychain-db" -P "$password" -T /usr/bin/codesign
-            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "signs$n.keychain-db" > /dev/null
-            security list-keychains -d user -s "signs$n.keychain-db" login.keychain-db
-            security default-keychain -d user -s "signs$n.keychain-db"
-            for trusted in no yes; do
-              if [ $trusted = yes ]; then sudo security add-trusted-cert -d -r trustRoot -p codeSign -k "$HOME/Library/Keychains/signs$n.keychain-db" signs.crt; fi
-              security find-identity -p codesigning "signs$n.keychain-db" | sed -n 3,3p
-              cp /bin/ls signed
-              if codesign --force --sign "$name" --options runtime signed; then echo "== $n trusted=$trusted SIGNED ($name, '$crit', $ssl, '$extra')"; else echo "== $n trusted=$trusted refused ($name, '$crit', $ssl, '$extra')"; fi
-            done
-          }
-          dev='Developer ID Application: Althar On This Runner'
-          brew=/opt/homebrew/opt/openssl@3/bin/openssl
-          tries 1 "$dev" '' openssl 'basicConstraints=CA:false' || true
-          tries 2 "$dev" 'critical,' openssl 'basicConstraints=CA:false' || true
-          tries 3 'Althar On This Runner' 'critical,' openssl 'basicConstraints=critical,CA:false' || true
-          tries 4 "$dev" 'critical,' "$brew" 'basicConstraints=critical,CA:false' || true
-          tries 5 'Althar On This Runner' '' "$brew" '' || true
-          exit 1
+          name='Developer ID Application: Althar On This Runner'
+          # Its extensions from here alone: given beside OpenSSL's own, one is there twice, and the Mac then finds no key for it.
+          printf '%s\n' '[req]' 'distinguished_name=dn' 'x509_extensions=ext' 'prompt=no' '[dn]' "CN=$name" '[ext]' \
+            'keyUsage=critical,digitalSignature' 'extendedKeyUsage=critical,codeSigning' 'basicConstraints=critical,CA:false' > signs.cnf
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -config signs.cnf -keyout signs.key -out signs.crt
+          # As the Mac's own tools read one: what OpenSSL 3 seals by, they don't open.
+          legacy=''; if openssl version | grep -q 'OpenSSL 3'; then legacy=-legacy; fi
+          openssl pkcs12 -export $legacy -name "$name" -inkey signs.key -in signs.crt -out signs.p12 -passout "pass:$password"
+          security create-keychain -p "$password" signs.keychain-db
+          security set-keychain-settings -lut 21600 signs.keychain-db
+          security unlock-keychain -p "$password" signs.keychain-db
+          security import signs.p12 -k signs.keychain-db -P "$password" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" signs.keychain-db > /dev/null
+          security list-keychains -d user -s signs.keychain-db login.keychain-db
+          security default-keychain -d user -s signs.keychain-db
+          # Where its key is: another copy of the certificate alone would be found first, and sign nothing.
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k "$HOME/Library/Keychains/signs.keychain-db" signs.crt
+          rm -f signs.key signs.p12
+          security find-identity -v -p codesigning
+          # It signs, before the hour the packages take.
+          cp /bin/ls signed
+          codesign --force --sign "$name" --timestamp --options runtime signed
+          codesign -dvv signed
+          rm signed
+          echo "ALTHAR_MAC_IDENTITY=$name" >> "$GITHUB_ENV"
+          echo 'ALTHAR_MAC_NO_TEAM=1' >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
