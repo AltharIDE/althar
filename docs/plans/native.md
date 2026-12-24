@@ -593,8 +593,8 @@ What must be true before a native release is cut, apart from its specs and budge
   without building, from `notices/crates.json`, which `bun run notices` writes again when the lock changes. CEF's own licence and
   Chromium's credits are kept as CEF is unpacked. The GLSL grammar, which C++ alone loads for a shader in a string of its own, is
   left out (`scripts/syntax.ts`): its project states no licence, and the one published under MIT was made from it. Electron's
-  package carries its npm packages' own files, Electron's licence and Chromium's credits, and none for what is bundled into its
-  window (React, the fonts, the icons), nor for that grammar.
+  package has a file of the same name, gathered the same way (`apps/desktop/scripts/notices.ts`, which holds what both share),
+  and says there that this grammar, which it carries, has no licence.
 - **A crash can be named.** The app ships with no symbols, so a panic says each place by how far into the program it is.
   Packaging keeps that build's own symbols in `out/symbols`, in no package, and the release carries them as
   `Althar-<version>-<system>-<processor>-symbols.tar.gz` beside its installers. Unpacked,
