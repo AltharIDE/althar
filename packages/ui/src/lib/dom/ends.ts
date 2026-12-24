@@ -16,8 +16,12 @@ export const endsSeen = () => {
       room = el.clientHeight
       most = Math.max(most, room)
     },
-    /** Whether a view that moved up stands where an end was: the browser moved it. */
+    /**
+     * Whether a view that moved up stands where an end was: the browser moved it. Not at the very top, where the end is of
+     * whatever fits the room: a reader goes there by one key.
+     */
     isAt: (el: HTMLElement): boolean =>
+      el.scrollTop > 0 &&
       [el.scrollHeight, contents].some((tall) =>
         [el.clientHeight, room, most].some((high) => high > 0 && Math.abs(tall - high - el.scrollTop) <= 1),
       ),

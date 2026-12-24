@@ -243,7 +243,14 @@ impl TaskScreen {
                 let draw =
                     move |this: &mut TaskScreen, window: &mut Window, cx: &mut Context<_>| {
                         this.opened
-                            .panel(width, Timestamp::now(), &ran, &*versions, window, cx)
+                            .panel(
+                                width,
+                                althar_words::clock::now(),
+                                &ran,
+                                &*versions,
+                                window,
+                                cx,
+                            )
                             .unwrap_or_else(|| div().into_any_element())
                     };
                 parts::part_of("beside", key, &me, draw).into_any_element()
@@ -579,7 +586,7 @@ impl TaskScreen {
                 let ran = ran_last(items);
                 let page = opened.is_page();
                 self.benches.beside(page, window, cx, |width, window, cx| {
-                    (opened.code()).panel(width, Timestamp::now(), &ran, window, cx)
+                    (opened.code()).panel(width, althar_words::clock::now(), &ran, window, cx)
                 })
             })
             .flatten();

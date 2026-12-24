@@ -290,7 +290,7 @@ impl ComposerPane {
             .model(Some(&given.agent_id), given.model.as_deref(), None)
             .name;
         let text = &words().app.shared.stand_in;
-        let now = jiff::Timestamp::now();
+        let now = althar_words::clock::now();
         let until = given.until.as_deref().map(|until| clock(until, now));
         let why = text.why(
             &name,
@@ -778,7 +778,7 @@ impl ComposerPane {
         items: &[ThreadItem],
         me: &WeakEntity<ComposerPane>,
     ) -> Behind {
-        let now = jiff::Timestamp::now();
+        let now = althar_words::clock::now();
         let task = &head.task;
         let left = head
             .session
