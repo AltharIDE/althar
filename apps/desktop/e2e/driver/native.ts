@@ -17,10 +17,11 @@ import type { Readable, Writable } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { budget } from '@althar/testing/budget'
-import { expect } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 
 import { appEnv, failRefused, ownEnv, refusedLog } from '../support'
 import { aloudInNative } from './aloud'
+import { endedBy, panicsIn } from './broke'
 import { endOf } from './electron'
 import { step } from './steps'
 import { onWayland, swayMove, swayShot, swayTouched } from './sway'
@@ -48,6 +49,7 @@ import {
   contentOf,
   type Element,
   type Found,
+  isNot,
   keystroke,
   nameOf,
   resolve,
@@ -55,6 +57,7 @@ import {
   textOf,
   type Tree,
   scrolledOut,
+  UNSAID_NOW,
   visibleOf,
 } from './nativeTree'
 
@@ -253,7 +256,6 @@ const xWindow = (pid: number) => {
 const xShot = (pid: number, path: string) =>
   onWayland() ? swayShot(pid, path) : void execFileSync('import', ['-window', xWindow(pid), `png:${path}`])
 
-/** What asks a native app's driver, for the little a spec reads past it (page.ts). */
 /**
  * Puts the file it is given on a Mac's clipboard as Finder does, by its address, failing where the clipboard takes none. It
  * stays a moment, as Finder does for good: a program gone as soon as it has copied can take what it copied with it.
@@ -276,9 +278,23 @@ const held = items.map((item) => ObjC.deepUnwrap(item.types) + ': ' + ObjC.unwra
 'change ' + board.changeCount + ', ' + items.length + ' items; ' + held.join('; ')`
 const clipboardOnMac = () => execFileSync('osascript', ['-l', 'JavaScript', '-e', SAYS_CLIPBOARD], { encoding: 'utf8' })
 
+/** What asks the app to break, as a bug in it would (hooks.ts, internals.ts): a spec that does means it. */
+const BREAKS = /^(panic|break|fault)\b/
+
+/** Fails the test that runs where the app broke or wouldn't quit, which no locator shows once the test has what it looked for. */
+const failBroken = (broke: ReadonlyArray<string>) => {
+  try {
+    test.info()
+  } catch {
+    return
+  }
+  expect.soft(broke, 'What broke in the native app').toEqual([])
+}
+
 /** Each window's name in the app, as the driver asks after it: another window opened in its place takes it on, and its parts with it. */
 export const NAMED = new WeakMap<Win, { name: string }>()
 
+/** What asks a native app's driver, for the little a spec reads past it (page.ts). */
 export const NATIVE = new WeakMap<App, (command: string) => Promise<Record<string, unknown>>>()
 
 /** Each app's window on the X display, by its process, as xdotool names it (frame.ts). */
@@ -297,6 +313,9 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   const folder = mkdtempSync(join(tmpdir(), 'althar-native-'))
   const socket = join(folder, 'driver.sock')
   const log = join(home, 'native.log')
+  const said = () => (existsSync(log) ? readFileSync(log, 'utf8') : '')
+  /** The panics an app launched before on this home left there, which its own test heard of. */
+  const before = panicsIn(said()).length
   // What GPUI itself opens outside goes past what the app catches: written down, where the system opens it by a program on
   // the path.
   const [opener, outside] = [join(folder, 'bin'), join(folder, 'outside')]
@@ -352,6 +371,9 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     return { child, hooks, ended }
   }
   let { child, hooks, ended } = await start(options.link)
+  /** Whether the spec broke the app itself; and that it didn't quit when asked, each time. */
+  let meant = false
+  const stayed: Array<string> = []
   const stop = async () => {
     const running = child
     const { pid } = child
@@ -364,11 +386,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       hooks.close()
       child.kill('SIGTERM')
     }
-    // Where it doesn't end in time, the whole group at once.
+    // Where it doesn't end in time, the whole group at once: which fails the spec as it closes, as a quit that hangs is a bug.
     await expect
-      .poll(() => running.exitCode !== null || running.signalCode !== null, { timeout: budget.small })
+      .poll(() => running.exitCode !== null || running.signalCode !== null, { timeout: budget.medium })
       .toBe(true)
       .catch(() => {
+        stayed.push(`Asked to quit, it was still there ${budget.medium / 1000} s later`)
         if (PIPED) execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'])
         else process.kill(-pid, 'SIGKILL')
       })
@@ -709,8 +732,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
             expect
               .poll(async () => {
                 const says = await read()
-                const so = wanted instanceof RegExp ? wanted.test(says) : says === wanted
-                return { says, isNot: !so && !/^\(\d+ parts\)$/.test(says) }
+                return { says, isNot: isNot(says, wanted) }
               }, wait(options))
               .toMatchObject({ isNot: true }),
           )
@@ -722,6 +744,15 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const state = (read: (element: Element) => boolean | undefined) => async () =>
         String(await now((_, found) => ('element' in found ? (read(found.element) ?? false) : false)))
       const stands = () => standing(steps)
+      /** Whether it is checked, by the web's own word or the tree's. */
+      const checkedNow = () => now((_, found) => attributeOf(found, 'aria-checked') ?? UNSAID_NOW)
+      /** Whether it has the keys. */
+      const focusedNow = () =>
+        now((_, found) => {
+          if (!('element' in found)) return 'false'
+          const { focused, role } = found.element
+          return focused === undefined && /input/.test(role ?? '') ? UNSAID_NOW : String(focused ?? false)
+        })
       /** As Playwright has it, a part scrolled out of what it is seen through is visible still: it is laid out, to be scrolled to. */
       const laidOut = async () => {
         const now = await tree()
@@ -758,8 +789,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         toContainText: (wanted, options) =>
           said(wanted instanceof RegExp ? wanted : new RegExp(escaped(normal(wanted))), textNow, not, options),
         toHaveAttribute: (name, value, options) => said(value, async () => String(await attributeNow(name)()), not, options),
-        toBeChecked: (options) =>
-          said(String(options?.checked ?? true), async () => String(await attributeNow('aria-checked')()), not, options),
+        toBeChecked: (options) => said(String(options?.checked ?? true), checkedNow, not, options),
         toBeDisabled: is(
           'true',
           state((element) => element.disabled),
@@ -775,11 +805,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           state((element) => element.disabled === true || element.readOnly === true),
           not,
         ),
-        toBeFocused: is(
-          'true',
-          state((element) => element.focused),
-          not,
-        ),
+        toBeFocused: is('true', focusedNow, not),
         toHaveAccessibleDescription: (description, options) =>
           said(description, () => now((_, found) => ('element' in found ? (found.element.description ?? '') : '')), not, options),
         toHaveAccessibleName: (name, options) =>
@@ -1185,9 +1211,13 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       await stop()
       rmSync(folder, { recursive: true, force: true })
       failRefused(refusedLog(home))
+      if (!meant) failBroken([...panicsIn(said()).slice(before), ...endedBy(child), ...stayed])
     },
   }
-  NATIVE.set(made, (command) => hooks.ask(command))
+  NATIVE.set(made, (command) => {
+    if (BREAKS.test(command)) meant = true
+    return hooks.ask(command)
+  })
   X_WINDOW.set(made, () => {
     if (child.pid === undefined) throw new Error('The native app doesn’t run')
     return xWindow(child.pid)
