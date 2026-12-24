@@ -142,7 +142,8 @@ impl RenderOnce for Path {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let parts = parts_of(&self.path);
         let mark = ellipsis_of(&parts.folders);
-        // Each piece as it is drawn: in the type it inherits, under what it is itself given.
+        // Each piece as it is drawn: in the type it inherits, under what is set on the path itself (a `className`'s
+        // font), which isn't the window's yet.
         let mut style = window.text_style();
         style.refine(&self.style.text);
         let size = style.font_size.to_pixels(window.rem_size());
@@ -255,6 +256,12 @@ impl RenderOnce for Path {
             .refine(&self.style)
             .child(shown)
             .child(whole);
+        // Cut, it is whole on the web's page all the same, its folders out of sight there: a test that reads the page's text
+        // finds it.
+        if out > 0 {
+            path =
+                (crate::observe::whole_text(self.path.clone()).into_iter()).fold(path, El::element);
+        }
         // The whole path on hover.
         if self.hover {
             path = path.attr("title", self.path);
@@ -322,6 +329,36 @@ mod tests {
 
     #[cfg(feature = "test-support")]
     #[test]
+    fn in_a_smaller_type_of_its_own_and_as_wide_as_it_asks_for_it_is_whole_and_named_so() {
+        use std::{cell::Cell, rc::Rc};
+
+        use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, div, px};
+
+        use crate::primitives::harness::{app, frame, open};
+
+        let path = "~/Projects/kestrel";
+        let out = Rc::new(Cell::new(usize::MAX));
+        let told = out.clone();
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            div()
+                .flex()
+                .items_start()
+                .child(
+                    super::Path::new("path", path)
+                        .telling(told.clone())
+                        .text_size(px(9.)),
+                )
+                .into_any_element()
+        });
+        frame(cx);
+        frame(cx);
+        assert_eq!(out.get(), 0);
+        assert_eq!(super::spoken_path(path, out.get()), path);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
     fn narrow_it_is_drawn_as_the_web_s_spans_with_the_folders_that_gave_way_out_of_sight() {
         use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, div, px};
 
@@ -339,12 +376,11 @@ mod tests {
         // Its room is read as it is laid out, and it is shortened in the frame after.
         frame(cx);
         frame(cx);
-        let (dom, painted) = cx.update(|window, _| {
-            let painted: Vec<String> = crate::observe::painted_text(window)
-                .into_iter()
-                .map(|line| line.text.to_string())
-                .collect();
-            (crate::observe::dom(window), painted)
+        let (dom, painted, whole) = cx.update(|window, _| {
+            let lines = crate::observe::painted_text(window);
+            let painted: Vec<String> = lines.iter().map(|line| line.text.to_string()).collect();
+            let whole: Vec<_> = lines.iter().map(crate::observe::whole_of).collect();
+            (crate::observe::dom(window), painted, whole)
         });
         let root = dom
             .iter()
@@ -366,5 +402,6 @@ mod tests {
             .collect();
         assert_eq!(seen, super::visible_path(path, out));
         assert_eq!(painted, [seen]);
+        assert_eq!(whole, [Some(path.to_owned())]);
     }
 }

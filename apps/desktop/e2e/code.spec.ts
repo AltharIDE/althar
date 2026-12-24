@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -92,6 +92,8 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await expect(panel).toBeVisible()
     await panel.getByRole('button', { name: 'The next reference' }).click()
     await expect(missing).toBeVisible()
+    // The name of the one shown stays in view in the conversation, however long the message it is in.
+    await expect(page.getByRole('button', { name: 'Open docs/plan.md' }).last()).toBeInViewport()
     await page.keyboard.press('Alt+ArrowUp')
     await expect(panel).toBeVisible()
     await page.keyboard.press('Alt+ArrowDown')
@@ -159,9 +161,14 @@ test('a name whose lines were rewritten since opens them as they were when it wa
   await say(app.window, 'The title is in `README.md:1`.')
   await expect(app.window.getByRole('button', { name: 'Open README.md:1' }).last()).toBeVisible()
   await app.close()
-  // The title rewritten, on the branch it is read from.
+  // The title rewritten, on the branch it is read from, a minute after it was said: git keeps whole seconds, and one made in the second
+  // the words came in would be what they were said of.
+  const later = new Date(Date.now() + 60_000).toISOString()
   const git = (...args: Array<string>) =>
-    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@althar.test', ...args], { cwd: checkout })
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@althar.test', ...args], {
+      cwd: checkout,
+      env: { ...process.env, GIT_AUTHOR_DATE: later, GIT_COMMITTER_DATE: later },
+    })
   writeFileSync(join(checkout, 'README.md'), '# Another name\n')
   git('commit', '-q', '-am', 'Rename it')
   app = await launch(home)
@@ -179,6 +186,36 @@ test('a name whose lines were rewritten since opens them as they were when it wa
     // And as they are now, a press away.
     await panel.getByRole('button', { name: 'See it now' }).click()
     await expect(panel.getByText('# Another name')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('a change that can’t be read ends its reading, beside the conversation', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const projects = join(home, 'Projects')
+  mkdirSync(projects)
+  const app = await launch(home)
+  const page = app.window
+  try {
+    const checkout = repository(projects)
+    await openFirstProject(app, checkout)
+    await startTask(page, 'Add a retry to checkout', '[lead:finish] [lead:edit]')
+    await expect(page.getByText('Ready', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /Open task/ }).click()
+    await toConversation(page)
+    await say(page, 'Is `change.txt:1` the one you changed?')
+    await page.getByRole('button', { name: 'Open change.txt:1' }).last().click()
+    const file = page.getByRole('complementary', { name: 'change.txt' })
+    const change = file.getByRole('radio', { name: /^Change/ })
+    await expect(change).toBeVisible()
+    await expect(change).not.toBeChecked()
+    // Its repository can't be read any more: the lines on show stay, and what changed in them can't be told.
+    renameSync(join(checkout, '.git', 'objects'), join(checkout, '.git', 'gone'))
+    await change.click()
+    await expect(file.getByText('The task didn’t change this file.')).toBeVisible()
+    await page.still()
+    await page.screenshot({ path: 'test-results/code-unread.png' })
   } finally {
     await app.close()
   }

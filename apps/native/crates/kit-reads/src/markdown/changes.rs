@@ -183,24 +183,13 @@ struct Block<'a> {
 }
 
 fn laid_out(source: &str) -> Vec<Block<'_>> {
-    let lines: Vec<&str> = source.split('\n').collect();
     blocks_of(source)
         .iter()
         .filter_map(|node| {
             let at = node.position()?;
-            let mut to = at.end.line;
-            // the blank lines after a heading, a rule or HTML are read as its own, as marked reads them
-            if matches!(
-                node,
-                Node::Heading(_) | Node::ThematicBreak(_) | Node::Html(_)
-            ) {
-                while lines.get(to).is_some_and(|line| line.trim().is_empty()) {
-                    to += 1;
-                }
-            }
             Some(Block {
                 from: at.start.line,
-                to,
+                to: at.end.line,
                 html: matches!(node, Node::Html(_)),
                 raw: source.get(at.start.offset..at.end.offset)?,
             })
@@ -419,6 +408,14 @@ mod tests {
                 (3, vec!["Gone.".to_owned()])
             ]
         );
+    }
+
+    #[test]
+    fn a_blank_line_added_after_a_heading_a_rule_or_html_marks_only_what_follows_it() {
+        for before in ["# Title", "---", "<p align=\"center\">Words.</p>"] {
+            let marked = marked(&format!(" {before}\n+\n+New words."));
+            assert_eq!(added(&marked), [1], "{before}");
+        }
     }
 
     #[test]

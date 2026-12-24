@@ -6,6 +6,7 @@ mod support;
 use std::cell::Cell;
 use std::rc::Rc;
 
+use althar_client::Failed;
 use althar_client::reads::keys;
 use althar_contract::{
     BoardTaskPlan, CoordinatorSnapshot, ErrorCode, ErrorCodeNotFound, PlanStepKey, TaskCard,
@@ -15,8 +16,10 @@ use althar_store::sync::GATHER;
 use althar_store::testing::ChangeOptions;
 use althar_store::wire::CollectionKey;
 use althar_window::data::boards::board_snapshot_of;
+use althar_window::features::project::model::ProjectModel;
 use althar_window::features::project::plan_card::{PlanNow, Plans};
 use althar_window::features::project::room::{ProjectRoom, RunRef};
+use althar_window::features::project::rooms::Room;
 use althar_window::features::project::runs_on::{ANY, HOME};
 use althar_window::features::project::talk::TalkModel;
 use althar_window::shared::cards::run_of::{self, RanAt};
@@ -667,4 +670,30 @@ fn runs_what_a_card_ran_again_where_it_ran() {
     let made = &view.sent("RunProject")[1];
     assert_eq!(made["pullRequest"], "12");
     assert_eq!(made["taskId"], Value::Null);
+}
+
+/// Said over the composer, what failed in the conversation isn't said over the page too, nor on the project's settings;
+/// why the projects can't be read is, on its home.
+#[test]
+fn what_failed_in_the_conversation_is_said_over_its_composer_alone() {
+    let on = opened();
+    on.calls.hold("GetCoordinator");
+    on.calls.answer("ListProjects", |_| {
+        Err(Failed::said("They couldn't be read."))
+    });
+    let model = ProjectModel::new(on.workspace.clone(), "p1", &on.scope);
+    on.runtime
+        .finish(
+            on.workspace
+                .reads()
+                .fetch(&keys::projects(), althar_contract::Lane::Immediate),
+        )
+        .err();
+    assert!(model.said_over(Room::Board).is_some());
+    assert_eq!(model.said_over(Room::Settings), None);
+    model.conversation().fail(&Failed::said("It didn't go."));
+    assert!(model.conversation().error().is_some());
+    for room in [Room::Both, Room::Board, Room::Talk, Room::Settings] {
+        assert_eq!(model.said_over(room), None);
+    }
 }

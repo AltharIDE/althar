@@ -87,6 +87,32 @@ fn says_when_a_file_read_fails_and_still_opens_that_path_in_the_sole_available_e
 }
 
 #[test]
+fn says_a_change_couldn_t_be_read_rather_than_that_it_is_being_read() {
+    let opened = opened();
+    let choice = Rc::new(Choice::default());
+    opened.calls.answer("ListEditors", |_| Ok(json!([])));
+    opened.calls.refuse(
+        "GetFileDiff",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    let host = code(&opened, &choice);
+    let panel = host.panel(
+        CodeOpen {
+            found: found(file()),
+            on_top: false,
+        },
+        Some("t1"),
+        choice.clone(),
+        None,
+    );
+    panel.choose_mode(CodeMode::Change);
+    assert!(!panel.change_failed());
+    opened.runtime.run();
+    assert!(panel.change().is_none());
+    assert!(panel.change_failed());
+}
+
+#[test]
 fn opens_in_the_existing_editor_without_changing_preferences_or_chooses_another_from_the_menu() {
     let opened = opened();
     let choice = Rc::new(Choice::default());
