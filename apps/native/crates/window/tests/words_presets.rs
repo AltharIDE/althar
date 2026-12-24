@@ -1,8 +1,5 @@
 //! A preset as the app says it: a built-in one by its id in the language in use, the person's own by the name they gave
 //! it; what it holds from its parts, as the workspace says it where the workspace names no model the parts name.
-//!
-//! Not ported: the pseudo-locale lines of "names a built-in one by its id in the language in use" (`setLocale('pseudo')`):
-//! the words have English only so far.
 
 use althar_contract::Preset;
 use althar_window::shared::words::{preset_about, preset_name, preset_name_of};

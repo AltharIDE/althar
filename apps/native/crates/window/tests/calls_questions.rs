@@ -1,8 +1,4 @@
 //! An agent's question (DEV-13): asked in the kit's terms and answered in the runtime's, listed with what it asks.
-//!
-//! Not ported: the cases that open a task (`TaskView`), its thread blocks (`blocksOf`), answer it in the window, and list
-//! it on the home and the board (`needsOf`, `callCardOf`): they stand on those features. The line a list says under a
-//! question (`brief_of`) is ported from the home case.
 
 use althar_contract::{AttentionRequestQuestion, FieldAnswer, QuestionField};
 use althar_window::shared::calls::{

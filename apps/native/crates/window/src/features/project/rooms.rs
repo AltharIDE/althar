@@ -6,7 +6,6 @@
 //! ⌘ and a number belongs to the window's tabs.
 
 /// The project window's views of its work.
-// kit: foundations/Room once ported
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Room {
     /// The conversation with the coordinator.
@@ -48,7 +47,6 @@ impl Room {
 }
 
 /// A pane of the project's home.
-// kit: chrome/Pane once ported
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pane {
     Talk,

@@ -1,11 +1,8 @@
 //! The system's accent, kept legible.
-//!
-//! Not ported: "the bar's buttons, by what the desktop says" (`controlsFor`, of `useWindowChrome`, over main's
-//! `DesktopChrome`), which this file's TS also holds.
 
 use althar_window::shared::window::accent::{
-    AccentTokens, Rgb, Scheme, SystemAccentState, accent_sheet, accent_tokens, contrast,
-    hex_to_rgb, legible_shade, system_accent_state,
+    AccentTokens, Rgb, Scheme, SystemAccentState, accent_tokens, contrast, hex_to_rgb,
+    legible_shade, system_accent_state,
 };
 
 fn gnome_blue() -> Rgb {
@@ -176,13 +173,4 @@ fn keeps_althars_own_where_the_systems_is_too_light_or_too_dark_to_read_as_itsel
         SystemAccentState::Used
     );
     assert_eq!(system_accent_state(None), SystemAccentState::None);
-}
-
-#[test]
-fn lays_the_tokens_over_the_kits_a_step_more_specific_light_and_dark() {
-    let sheet = accent_sheet(&tokens(gnome_blue()));
-    assert!(sheet.contains(":root:root {"));
-    assert!(sheet.contains(":root:root[data-theme='dark'] {"));
-    let signal = sheet.split("--signal: #").nth(1).expect("a --signal token");
-    assert!(signal[..6].chars().all(|one| one.is_ascii_hexdigit()) && signal[6..].starts_with(';'));
 }

@@ -9,7 +9,6 @@ use crate::state::Saved;
 const KEY: &str = "althar.updates.hidden";
 
 /// What an update is of.
-// kit: chrome/UpdateKind once the kit is a dependency without GPUI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     App,

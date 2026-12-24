@@ -58,7 +58,6 @@ pub fn tool_phrase(_server: &str, tool: &str) -> String {
 }
 
 /// What the person decides.
-// kit: foundations/Decision once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Decision {
     AllowOnce,
@@ -68,7 +67,6 @@ pub enum Decision {
 }
 
 /// How far an always reaches.
-// kit: foundations/PermissionScope once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PermissionScope {
     Exact,
@@ -124,7 +122,6 @@ pub struct IrreversibleCard {
 
 /// A permission call as the kit's card takes it (`PermissionRequest`): what it asks, why it waits, and the always answers
 /// the runtime offers, by scope.
-// kit: thread/PermissionRequest once ported.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PermissionRequest {
     pub id: String,

@@ -1,8 +1,6 @@
 //! A workspace's window before it first connects (the renderer's `features/workspaces/WorkspaceOpening.tsx`): the
 //! workspace's name and where it is, and how it is going; where it couldn't connect, why, with Try again, or Go back to
 //! the window it took the place of. Laid out by the renderer's own `Workspaces.module.css`.
-//!
-//! Stood in for until the kit's chrome is ported: the title bar with the workspace's chip leading it.
 
 use althar_client::elsewhere::model::{Reach, RemoteWorkspace};
 use althar_kit::css::{El, Module, el};

@@ -17,7 +17,7 @@ use althar_client::reads::{Again, ReadKey, keys};
 use althar_contract::{Lane, Machine, RemoveProjectPayload, Status, calls};
 use althar_kit::code::command_glance::command_glance;
 use althar_kit::css::{El, Module, el};
-use althar_kit::foundations::{IconName, TaskStatus as KitStatus};
+use althar_kit::foundations::IconName;
 use althar_kit::primitives::{
     Button, ButtonSize, ButtonVariant, LinkButton, MergeButton, MergeStanding, Problem,
 };
@@ -68,7 +68,7 @@ use crate::shared::models::browser::Browsing;
 use crate::shared::models::model_names::ModelNames;
 use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::tasks::TITLE;
-use crate::shared::tasks::TaskStatus;
+use crate::shared::tasks::kit_status::kit_status;
 use crate::shared::tasks::standing::{NextThing, doing_words, done_here, label_words, next_words};
 use crate::shared::tasks::waiting::kind_words;
 use crate::shared::window::preferences::PreferenceStore;
@@ -98,17 +98,6 @@ fn kit_project(project: &ProjectRef) -> Option<KitProject> {
         ink: kit(project.ink.as_str())?,
         name: project.name.clone().into(),
     })
-}
-
-fn kit_status(status: TaskStatus) -> KitStatus {
-    match status {
-        TaskStatus::Running => KitStatus::Running,
-        TaskStatus::Yours => KitStatus::Yours,
-        TaskStatus::Done => KitStatus::Done,
-        TaskStatus::Paused => KitStatus::Paused,
-        TaskStatus::Queued => KitStatus::Queued,
-        TaskStatus::Stopped => KitStatus::Stopped,
-    }
 }
 
 /// What the home's screen draws, made again as its model, its lines answered here or the minute move.

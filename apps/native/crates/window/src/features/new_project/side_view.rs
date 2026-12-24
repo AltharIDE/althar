@@ -34,11 +34,11 @@ use super::model::{NewProjectModel, Shown};
 use super::setup::{Away, Home, HomePicks, at_owner};
 use crate::features::connections::flow_view::connect_flow;
 use crate::features::connections::walk::Connect;
-use crate::features::connections::ways::{hosts_code, service_id, service_named};
 use crate::features::workspaces::folder_offer_view::folder_offer;
 use crate::shared::repositories::found::facts_of;
 use crate::shared::repositories::host_repositories as hosted;
 use crate::shared::words::{Brand, under};
+use crate::shared::words::{hosts_code, service_id, service_named};
 use crate::views::brands::service_mark;
 
 static STYLES: Module = Module::new("renderer/features/newProject/NewProject.module.css");

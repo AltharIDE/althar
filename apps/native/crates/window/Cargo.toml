@@ -1,7 +1,5 @@
-# The window (the renderer, apps/desktop/src/renderer): its features and the parts they share, as the renderer's are.
-# Where the window goes and what it keeps drawn (`navigation`), what each screen shows, worked out of the store's
-# selectors with no GPUI (`models`), and the views that draw it (`views`), on the workspaces althar-client keeps. The
-# kit's parts take the placeholder views' place as the kit lands.
+# The window: every screen, what it shows and how it is drawn, on the workspaces althar-client keeps
+# (apps/native/ARCHITECTURE.md, "The window").
 [package]
 name = "althar-window"
 version = "0.0.0"
@@ -103,9 +101,6 @@ views = [
 # What the native app's test driver finds the window's parts by: each observed for its role and label. Never in a
 # release.
 test-hooks = ["views", "gpui-kit/driver"]
-# A module still being written, behind its porter's own switch, so the window everyone else builds keeps compiling:
-# `#[cfg(feature = "wip-thread")] pub mod thread;`, built with `--features wip-thread`, and the switch taken off the
-# module once it compiles, passes clippy and its tests. Nothing is ever left behind one (PORTING.md).
 
 [dev-dependencies]
 # A program of the test's own, in a folder of its own.
