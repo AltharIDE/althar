@@ -191,10 +191,12 @@ impl Updater {
             serde_json::from_slice(&fs::read(self.pending().join("update-info.json")).ok()?)
                 .ok()?;
         let path = self.pending().join(name);
-        (info.get("fileName")?.as_str()? == name
-            && info.get("sha512")?.as_str()? == file.sha512
-            && path.is_file())
-        .then_some(path)
+        if info.get("fileName")?.as_str()? != name || info.get("sha512")?.as_str()? != file.sha512 {
+            return None;
+        }
+        // Read again, as electron-updater does: one damaged since would go in, and the app wouldn't open.
+        let (sha512, _) = sha512_of(&mut fs::File::open(&path).ok()?, |_| Ok(())).ok()?;
+        (sha512 == file.sha512).then_some(path)
     }
 
     /// Brings the update into the cache: the parts of it that aren't here, where that can be done (difference.rs), else
@@ -320,7 +322,7 @@ impl UpdaterPort for Updater {
             "application/x-yaml, text/yaml, */*",
         )?;
         let found = feed::parse(&said)?;
-        if !newer(&found.version, &self.version) {
+        if !newer(&found.version, &self.version) || !feed::runs_here(&found, &feed::Has::here()) {
             updates.none();
             return Ok(());
         }

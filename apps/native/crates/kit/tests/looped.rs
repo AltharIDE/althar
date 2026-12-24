@@ -5,7 +5,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use althar_kit::{
     css::{Module, el},
-    foundations::{Moving, ProjectInk, ProjectMark, TaskStatus, TrackStep},
+    foundations::{Light, Moving, ProjectInk, ProjectMark, TaskStatus, TrackStep},
     primitives::{LiveDot, Skeleton, Spinner, StepTrack, TaskGlyph, TrackItem},
 };
 use gpui_kit::{
@@ -238,5 +238,24 @@ fn a_window_glides_over_what_stands_still(cx: &mut TestAppContext) {
     near(at, 0.);
     near(left, 25.);
     near(right, 75.);
+    assert_eq!(drawn.get(), before);
+}
+
+/// Home stands still but for its light, in the frames of what turns: 30 a second, less what they come early by.
+#[gpui_kit::test]
+fn the_light_drifts_with_what_turns_and_draws_nothing_round_it(cx: &mut TestAppContext) {
+    let (drawn, cx) = shown(cx, |_, _| {
+        let light = Light::new("light").height(0.7);
+        div().size_full().child(light).into_any_element()
+    });
+    // It drifts in the active window alone.
+    cx.update(|window, _| window.activate_window());
+    // Risen, each column on its own beat.
+    for _ in 0..400 {
+        after(cx, 20);
+    }
+    let before = drawn.get();
+    let (_, next) = after(cx, 3000);
+    assert_eq!(next, Some(Duration::from_millis(28)));
     assert_eq!(drawn.get(), before);
 }
