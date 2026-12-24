@@ -2,21 +2,20 @@
 //! from it, one automation as its own page, which is how it is changed; or a new one, blank or from one of the starters
 //! the tab offers while there are none, which saving it or turning it on makes. Where they run is said while Althar doesn't
 //! open at login, with the way to have it so, where the system can.
-//!
-//! Not ported: what another computer's workspace keeps to itself (`WorkspaceHolds`).
 
 use std::rc::Rc;
 use std::time::Duration;
 
-use althar_client::Workspace;
 use althar_client::reads::Watch;
 use althar_client::reads::keys;
+use althar_client::{HERE, Workspace};
 use althar_contract::{
     AgentStatus, AutomationDefinition, AutomationLate, AutomationState, AutomationStep,
     AutomationWork, HeardAutomationDefinition, HeardAutomationSummary, PlanStepKey, Status,
     ThreadItem,
 };
-use althar_kit::css::{Module, el};
+use althar_kit::css::{El, Module, el};
+use althar_kit::foundations::IconName;
 use althar_kit::foundations::vocabulary::AutomationRunState as KitRun;
 use althar_kit::primitives::{Problem, SelectOption};
 use althar_kit_coordinator::AutomationStage;
@@ -42,14 +41,18 @@ use super::words::{
     in_order, limit_words, mark_of, minute_choices, paused_itself, review_options, review_work,
     standing_of, starters,
 };
+use crate::behind;
 use crate::data::models::{Models, Watching};
 use crate::features::project::talk_view::TalkScreen;
+use crate::features::workspaces::holds_view::{Holds, Part, Unshown};
+use crate::features::workspaces::updating::LAST_WITHOUT_PROJECT_SETTINGS;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
 use crate::shared::models::agents::can_pick;
 use crate::shared::models::browser::Browsing;
 use crate::shared::window::pending_view::part_pending;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
+use crate::shared::words::workspace_name;
 use crate::shared::words::{Platform, device, platform};
 use crate::state::Saved;
 use crate::views::Goes;
@@ -80,6 +83,8 @@ struct Written {
 /// The automations of a project, kept while its screen is.
 pub struct AutomationsScreen {
     workspace: Rc<Workspace>,
+    /// The workspace, by name.
+    home: String,
     project_id: String,
     project: String,
     goes: Goes,
@@ -111,12 +116,14 @@ pub struct AutomationsScreen {
 }
 
 impl AutomationsScreen {
+    /// `elsewhere`: the workspace, by name, where the window is on another computer's.
     pub fn new(
         project_id: &str,
         live: &Entity<Live>,
         preferences: &Rc<PreferenceStore>,
         goes: Goes,
         saved: Saved,
+        elsewhere: Option<&str>,
         cx: &mut Context<AutomationsScreen>,
     ) -> AutomationsScreen {
         let workspace = live.read(cx).workspace().clone();
@@ -124,6 +131,7 @@ impl AutomationsScreen {
         let told = scope.clone();
         AutomationsScreen {
             model: AutomationsModel::new(workspace.clone(), project_id, &scope),
+            home: workspace_name(workspace.id != HERE, elsewhere).title,
             preferences: PreferencesModel::new(preferences, &scope),
             status: workspace
                 .reads()
@@ -610,13 +618,37 @@ impl Render for AutomationsScreen {
             Some(Open::New(model, missing)) => self.new_page(&model, &missing, cx),
             Some(Open::One(model)) => self.page(&model, &now, cx),
         };
-        let shown = el(&STYLES, "room")
-            .on(div().id("automations-room").flex().flex_col())
-            .element(room);
+        let holds = Holds::of(&self.workspace, self.home.clone());
+        let shown = el(&STYLES, "room").on(div().id("automations-room").flex().flex_col());
+        let shown = (holds.part(held_part(&holds), move || vec![room.into_any_element()]))
+            .into_iter()
+            .fold(shown, El::element);
         match self.browsing.over("automations-models") {
             Some(every) => shown.element(every),
             None => shown,
         }
+    }
+}
+
+/// The automations as another computer's workspace lets this window have them.
+fn held_part(holds: &Holds) -> Part {
+    let t = &words().app.projects.automations_view;
+    let far = &words().app.connections.workspace_holds;
+    Part {
+        id: "held-automations",
+        reads: &["GetAutomations", "GetAutomation"],
+        changes: &[
+            "MakeAutomation",
+            "ChangeAutomation",
+            "PauseAutomation",
+            "DeleteAutomation",
+        ],
+        unshown: Unshown {
+            icon: IconName::Automation,
+            title: t.unshown_title(holds.name()),
+            line: t.unshown_line(&far.far("them")),
+        },
+        behind: behind!(shown, holds.name(), LAST_WITHOUT_PROJECT_SETTINGS),
     }
 }
 
