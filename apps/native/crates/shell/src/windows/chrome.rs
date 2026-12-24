@@ -1184,6 +1184,30 @@ struct Watch {
     on_change: Mutex<Box<dyn Fn(String) + Send>>,
 }
 
+/// Has a program end as the thread that starts it does, which the system sees to: killed outright, Althar stops nothing it
+/// started, and a monitor left alone waits on the bus for good.
+#[cfg(target_os = "linux")]
+fn ends_with_this_thread(command: &mut Command) {
+    use std::os::unix::process::CommandExt as _;
+    let own = std::process::id();
+    // SAFETY: only calls that may be made between fork and exec, and it takes no lock and no memory.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // Althar went before that was asked: nobody would end it.
+            if libc::getppid() as u32 != own {
+                libc::_exit(1);
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ends_with_this_thread(_: &mut Command) {}
+
 impl Watch {
     fn say(&self, text: String) {
         (relock(self.on_change.lock()))(text);
@@ -1245,6 +1269,7 @@ impl Watch {
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null());
+            ends_with_this_thread(&mut command);
             // No gdbus: the default stands.
             let Ok(mut child) = command.spawn() else {
                 return;
@@ -1420,6 +1445,26 @@ mod tests {
 
     // Every source here is a fixture: environments, file texts and what gdbus, xprop or gsettings would print. Nothing
     // touches this computer's own desktop, config or session bus.
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_monitor_ends_as_the_thread_that_listens_to_it_does() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let (say, said) = std::sync::mpsc::channel();
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        let listening = thread::spawn(move || {
+            let mut command = Command::new("sleep");
+            command.arg("600").stdin(Stdio::null());
+            ends_with_this_thread(&mut command);
+            say.send(command.spawn().unwrap()).unwrap();
+            let _ = ended.recv();
+        });
+        let mut child = said.recv().unwrap();
+        assert!(child.try_wait().unwrap().is_none());
+        drop(end);
+        listening.join().unwrap();
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGTERM));
+    }
 
     type AccentListener = Box<dyn Fn() + Send>;
     type Held = Arc<Mutex<Vec<(String, String, Box<dyn Fn(String) + Send>)>>>;

@@ -15,6 +15,8 @@ import { ThreadNavigator } from '../../../src/thread/ThreadNavigator/ThreadNavig
  */
 
 const VIEW = 400
+/** How tall the scroller is now: less where a composer under it takes of its room. */
+let room = VIEW
 
 let scroller: HTMLElement | null = null
 let observers: Array<{ callback: ResizeObserverCallback; targets: Set<Element> }> = []
@@ -48,11 +50,12 @@ let scrolled = 0
 let memory = ''
 let tests = 0
 const scrollTo = (to: number) => {
-  scrolled = Math.max(0, Math.min(to, columnOf().height - VIEW))
+  scrolled = Math.max(0, Math.min(to, columnOf().height - room))
 }
 
 beforeEach(() => {
   scrolled = 0
+  room = VIEW
   memory = `thread-${++tests}`
   observers = []
   vi.stubGlobal(
@@ -75,7 +78,7 @@ beforeEach(() => {
     },
   )
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    if (this === scroller) return rect(0, VIEW)
+    if (this === scroller) return rect(0, room)
     const at = columnOf().tops.get(this)
     return at === undefined ? rect(0, 0) : rect(at.top - scrolled, at.height)
   })
@@ -83,7 +86,7 @@ beforeEach(() => {
     return (this.isConnected ? [rect(0, 1)] : []) as unknown as DOMRectList
   })
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
-    return this === scroller ? VIEW : 0
+    return this === scroller ? room : 0
   })
   vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
     return this === scroller ? columnOf().height : 0
@@ -350,6 +353,54 @@ describe('a thread drawn only near the view', () => {
     }
     expect(shows('item-59')).toBe(true)
     expect(scrolled).toBe(columnOf().height - VIEW)
+  })
+
+  it('follows the bottom as a tall draft takes of its room, though an answer got shorter just before', async () => {
+    render(<Column list={blocks(0, 30)} />)
+    await frame()
+    // An answer settles 2px shorter, and the browser moves the view up by as much; a draft takes 178px before it says so.
+    document.querySelector<HTMLElement>('[data-item="item-29"]')!.dataset.h = '98'
+    scrollTo(scrolled)
+    room = VIEW - 178
+    act(() => {
+      fireEvent.scroll(scroller!)
+    })
+    await frame()
+    expect(scrolled).toBe(columnOf().height - room)
+  })
+
+  it('follows the bottom as a draft is sent and the next typed within a frame', async () => {
+    room = VIEW - 146
+    render(<Column list={blocks(0, 30)} />)
+    await frame()
+    // The room it had before that draft, for a moment, as the composer empties: the browser moves the view up to that end.
+    room = VIEW
+    scrollTo(scrolled)
+    act(() => {
+      fireEvent.scroll(scroller!)
+    })
+    await frame()
+    room = VIEW - 146
+    resized()
+    act(() => {
+      virtualThreadIn(scroller)!.followResize()
+    })
+    room = VIEW
+    scrollTo(scrolled)
+    room = VIEW - 146
+    act(() => {
+      fireEvent.scroll(scroller!)
+    })
+    await frame()
+    expect(scrolled).toBe(columnOf().height - room)
+    // A scroll of the person's own, as far, still leaves it.
+    await scrollBy(-150)
+    const left = scrolled
+    room = VIEW - 160
+    act(() => {
+      virtualThreadIn(scroller)!.followResize()
+    })
+    expect(scrolled).toBe(left)
   })
 
   it('keeps the block in view where it was as earlier blocks come before it', async () => {

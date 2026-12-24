@@ -526,13 +526,8 @@ impl TaskModel {
     }
 
     /// The naming of models and efforts, as they are known now.
-    pub fn names(&self) -> ModelNames {
-        let models = self.models.known();
-        let status = self.status.data();
-        ModelNames::new(
-            models.as_ref().map(|models| models.as_slice()),
-            status.as_ref().map(|status| status.agents.as_slice()),
-        )
+    pub fn names(&self) -> Rc<ModelNames> {
+        ModelNames::read(self.models.known(), self.status.data())
     }
 
     /// Who what the person says starts, where no lead is on the thread: the one picked, else the task's last lead while it

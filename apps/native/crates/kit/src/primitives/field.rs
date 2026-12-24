@@ -884,32 +884,18 @@ impl RenderOnce for Field {
                 ..Aria::default()
             })
             .focused_by(&kept.focus(cx));
-        // Its ring eases, so the web's motion capture lists it where its background changes meanwhile (a name that is
-        // paper only while it is typed in).
+        // What it is painted on, which changes at once: only its ring eases.
         let background = match crate::observe::READS {
             true => (field.style().background.as_ref())
                 .and_then(|fill| fill.color())
                 .and_then(|background| background.as_solid()),
             false => None,
         };
-        let turned = crate::observe::READS && {
-            let was = window.use_keyed_state((self.id.clone(), "background"), cx, |_, _| {
-                (background, false)
-            });
-            was.update(cx, |was, _| {
-                *was = (background, was.1 || was.0 != background);
-                was.1
-            })
-        };
         // The input's focus is the textbox's, as on the web's input: GPUI puts it on the input under the frame,
         // which has no node of its own (and tracking it here too would make the field two tab stops).
         crate::observe::say(crate::observe::Said {
             focus: Some(kept.focus(cx)),
             background,
-            moves: turned.then(|| crate::observe::Moves {
-                ran: true,
-                ..Default::default()
-            }),
             // What a play reads of the `<input>`: a secret one's `type`.
             attrs: masked
                 .then(|| ("type".into(), "password".into()))

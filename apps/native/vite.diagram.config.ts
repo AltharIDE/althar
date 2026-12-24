@@ -15,6 +15,8 @@ export default defineConfig({
     outDir: join(import.meta.dirname, '../desktop/dist/overlay'),
     emptyOutDir: false,
     target: 'chrome140',
+    // For the licences of what is in it (apps/native/scripts/package/notices.ts); no package carries it.
+    sourcemap: 'hidden',
     minify: true,
     rollupOptions: {
       input: { diagram: 'scripts/diagrams/live.ts' },

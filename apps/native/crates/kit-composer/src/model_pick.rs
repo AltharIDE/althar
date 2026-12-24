@@ -578,7 +578,7 @@ impl RenderOnce for Chip {
         let popup = self.popup;
         el(&STYLES, "button")
             .tag("button")
-            .class(&STYLES, self.variant.class())
+            .maybe_class(&STYLES, self.variant.class())
             .attr(
                 "aria-expanded",
                 if self.expanded { "true" } else { "false" },

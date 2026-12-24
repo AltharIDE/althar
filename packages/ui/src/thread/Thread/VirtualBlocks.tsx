@@ -2,6 +2,7 @@ import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, 
 import { flushSync } from 'react-dom'
 
 import { arrivesQuietly } from '../../lib/motion/arrivals'
+import { endsSeen } from '../../lib/dom/ends'
 import { registerVirtualThread, type VirtualStop } from '../../lib/dom/virtual'
 
 /*
@@ -207,6 +208,8 @@ export function VirtualBlocks({ count, keyOf, render, holds, stopOf, memory }: V
   const lastTop = useRef(0)
   /** How far the view was from the bottom as the person or the list last scrolled it: kept, following, as blocks come. */
   const below = useRef(Number.POSITIVE_INFINITY)
+  /** Where the bottom has been, to know the browser's own moves up by. */
+  const [ends] = useState(endsSeen)
   /** Where to put a block once it is drawn: its key and how far under the scroller's top. */
   const placing = useRef<{ key: string; offset: number } | null>(null)
   /**
@@ -369,14 +372,14 @@ export function VirtualBlocks({ count, keyOf, render, holds, stopOf, memory }: V
    * Counts a scroll of the person's own that the list hasn't heard yet, as it is about to move the view: one made in this
    * frame, whose event comes later. Following the bottom, a move up from it keeps its distance, or leaves it past the
    * slack; reckoned from the move itself, as what was just drawn may have changed the thread's height. A move up that
-   * leaves the view at the very bottom isn't one: the thread got shorter, as a task's card does when its task is ready,
-   * and the browser kept the view in it, whatever comes before that scroll's event.
+   * leaves the view where the very bottom is, or was, isn't one (`endsSeen`): the thread got shorter, as a task's card does
+   * when its task is ready, or its room taller, and the browser kept the view in it, whatever comes before that scroll's event.
    */
   const hear = (scroller: HTMLElement) => {
     const moved = lastTop.current - scroller.scrollTop
     if (!following.current || Math.abs(moved) < 1) return
     lastTop.current = scroller.scrollTop
-    if (moved > 0 && toBottom(scroller) < 1) {
+    if (moved > 0 && ends.isAt(scroller)) {
       below.current = 0
       return
     }
@@ -396,6 +399,7 @@ export function VirtualBlocks({ count, keyOf, render, holds, stopOf, memory }: V
     const to = was < SLACK ? was : 0
     if (Math.abs(toBottom(scroller) - to) >= 1) scrollTo(scroller, scroller.scrollHeight - scroller.clientHeight - to)
     below.current = toBottom(scroller)
+    ends.see(scroller)
   }
 
   /** Measures what is drawn and lays the gaps from it, keeping what is in view where it is. */
@@ -515,9 +519,14 @@ export function VirtualBlocks({ count, keyOf, render, holds, stopOf, memory }: V
     const onScroll = () => {
       // As useStickToBottom: near the bottom follows it, and only a move up leaves it.
       if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < SLACK) following.current = true
-      else if (scroller.scrollTop < lastTop.current) following.current = false
+      else if (scroller.scrollTop < lastTop.current) {
+        // The browser's own move, to a bottom that has gone again (`hear`), is no reader's: down to where it is now.
+        if (following.current && ends.isAt(scroller)) down(scroller)
+        else following.current = false
+      }
       lastTop.current = scroller.scrollTop
       below.current = toBottom(scroller)
+      ends.see(scroller)
       if (showing(scroller)) place.current = inView(scroller)
       later()
     }

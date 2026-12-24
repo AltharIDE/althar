@@ -33,16 +33,12 @@ Found on 24 December by reading Electron's main process, its preload and the run
   the Debian computers that say what they have (popcon, December 2026), 92 have a portal for every 100 with an X server. GTK's
   would be a process of its own that loads GTK. [the person's to decide]
 - A choice pressed in a select opened after typing gives focus back to its field with no ring, where Chromium's shows it: focus moved by a script shows as what had it did. [engine]
-- A public page beside a conversation that reads from this computer is refused without a word (to check in both). [platforms]
 - A link with a name in it (`https://me@host`) isn't opened, on purpose; Electron opened it. [the person's to decide]
 
 ## The web's own, the same in both
 
 Faults native has because it does what the web does, left so in both until the web's is mended.
 
-- In a narrow conversation (a window 880 px wide, the board beside it), a new project's card for a code host and a tracker is
-  wider than its room, and its Connect buttons are cut: `FirstConnections.module.css`'s `.card` is a grid with no
-  `minmax(0, 1fr)`. Electron's thread scrolls sideways to them; native's doesn't.
 - Under a step whose agent stopped twice, a task says "Thinking" above "Stuck". Seen in `waiting--failed-step` of the whole
   windows (`bun run windows --screens 'waiting--failed-step'`).
 - In the welcome's picture of a task's graph, "You asked" is cut to "You as…": `StepGraph.tsx` measures its markers by

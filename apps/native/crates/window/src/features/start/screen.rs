@@ -583,7 +583,7 @@ impl StartScreen {
                 .tag("p")
                 .element(Icon::new(IconName::Folder).size(14.))
                 .child(
-                    el(&STYLES, "staysHereWords")
+                    El::new()
                         .tag("span")
                         .text(t.stays_here(&only.name, device().this)),
                 )

@@ -197,6 +197,33 @@ describe('useStickToBottom', () => {
     expect(el.scrollTop).toBe(200)
   })
 
+  it('stays at the bottom when the browser moves it up to an end that has gone again as it says so', () => {
+    const o = observers()
+    render(<Scroller />)
+    const el = screen.getByTestId('scroller')
+    metrics(el, 1000, 400)
+    el.scrollTop = 600
+    fireEvent.scroll(el)
+    // Its contents 2px shorter, moved up as much; then a draft under it takes 178px, before that is heard.
+    metrics(el, 998, 222)
+    el.scrollTop = 598
+    fireEvent.scroll(el)
+    expect(el.scrollTop).toBe(998)
+    // The draft sent and another typed: the room there was before, for a moment.
+    el.scrollTop = 776
+    fireEvent.scroll(el)
+    el.scrollTop = 598
+    fireEvent.scroll(el)
+    expect(el.scrollTop).toBe(998)
+    // A reader's own scroll stands.
+    el.scrollTop = 776
+    fireEvent.scroll(el)
+    el.scrollTop = 560
+    fireEvent.scroll(el)
+    o.resize()
+    expect(el.scrollTop).toBe(560)
+  })
+
   it('does nothing without a ResizeObserver', () => {
     vi.stubGlobal('ResizeObserver', undefined)
     render(<Scroller />)

@@ -68,6 +68,9 @@ pub struct Moves {
     /// Whether an animation or a transition of its own runs, or has just ended: its size and its colours moved only
     /// where one did.
     pub ran: bool,
+    /// Whether what ran eased its background or its words' colour, as the engine tells and a component is taken to: another
+    /// colour it was given at once, as one it inherits, is painted anew, and moved nothing.
+    pub inks: bool,
     /// Whether it is its component that sizes it, and nothing eases on it ([`say_sized`]): its colours turn at once.
     pub sized: bool,
     /// Whether a script's animation plays on it: the web lists it for that, though it stand still all the while.
@@ -85,6 +88,7 @@ impl Default for Moves {
             turns: 0.,
             left: 0.,
             ran: false,
+            inks: true,
             sized: false,
             plays: false,
             slides: false,
@@ -1520,7 +1524,7 @@ mod recording {
 
     fn shows(bounds: Bounds<Pixels>, window: &Window) -> bool {
         let clipped = bounds
-            .intersect(&window.content_mask().bounds)
+            .intersect(&window.shown_mask().bounds)
             .intersect(&Bounds::new(Default::default(), window.viewport_size()));
         clipped.size.width > px(0.) && clipped.size.height > px(0.)
     }
@@ -1839,7 +1843,7 @@ mod recording {
                             laid: bounds,
                             visible: false,
                             layer: LAYER.get().0,
-                            clip: window.content_mask().bounds,
+                            clip: window.shown_mask().bounds,
                             lines: 0..0,
                             opacity: 1.,
                             said: self.said.clone(),
