@@ -42,7 +42,13 @@ impl Render for Nothing {
 
 /// Whether this launch is a trial.
 pub fn asked() -> bool {
-    std::env::args().nth(1).is_some_and(|first| first == ASKED)
+    asked_in(std::env::args().skip(1))
+}
+
+/// Wherever it is said: an AppImage puts `--no-sandbox` before what it was given where the computer keeps user namespaces
+/// from programs, as Ubuntu 24.04 does, and the whole app opened in the trial's place, on the person's own profile.
+fn asked_in(mut arguments: impl Iterator<Item = String>) -> bool {
+    arguments.any(|argument| argument == ASKED)
 }
 
 /// Tries, and ends the process.
@@ -90,4 +96,18 @@ pub fn run() -> ! {
     });
     // The app's own run ended with no answer: there is nothing here to open a window on.
     exit(1);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_trial_is_one_whatever_the_package_says_before_it() {
+        let asked = |arguments: &[&str]| {
+            super::asked_in(arguments.iter().map(|argument| (*argument).to_owned()))
+        };
+        assert!(asked(&["--althar-trial"]));
+        assert!(asked(&["--no-sandbox", "--althar-trial"]));
+        assert!(!asked(&["--no-sandbox", "althar://open"]));
+        assert!(!asked(&[]));
+    }
 }
