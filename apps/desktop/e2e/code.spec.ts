@@ -159,9 +159,14 @@ test('a name whose lines were rewritten since opens them as they were when it wa
   await say(app.window, 'The title is in `README.md:1`.')
   await expect(app.window.getByRole('button', { name: 'Open README.md:1' }).last()).toBeVisible()
   await app.close()
-  // The title rewritten, on the branch it is read from.
+  // The title rewritten, on the branch it is read from: a minute on, as git tells what was there by the second alone, and one
+  // made in the second it was said reads as there already.
+  const later = new Date(Date.now() + 60_000).toISOString()
   const git = (...args: Array<string>) =>
-    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@althar.test', ...args], { cwd: checkout })
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@althar.test', ...args], {
+      cwd: checkout,
+      env: { ...process.env, GIT_COMMITTER_DATE: later },
+    })
   writeFileSync(join(checkout, 'README.md'), '# Another name\n')
   git('commit', '-q', '-am', 'Rename it')
   app = await launch(home)
