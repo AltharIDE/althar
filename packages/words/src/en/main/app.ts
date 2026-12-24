@@ -52,6 +52,10 @@ const runtime = {
 const unopened = {
   title: 'Althar couldn’t open its window',
   body: 'This computer’s graphics driver can’t draw Althar. Your projects are as you left them.',
+  /** After either: the last version that draws another way, and the address it is downloaded from. */
+  earlier: (version: string, address: string) => `Althar ${version} may still open here: ${address}`,
+  /** The same, where the version isn’t known. */
+  earlierOnes: (address: string) => `An earlier version may still open here: ${address}`,
   bodyOnLinux:
     'Althar draws with Vulkan, and this computer has no driver for it. On most systems the package is mesa-vulkan-drivers. Your projects are as you left them.',
 }
