@@ -1323,9 +1323,13 @@ impl RenderOnce for Diff {
             root = root.children(room(&mut away, window));
             let says = (drawing.says(rows), corners);
             let (drawing, rows) = (drawing.clone(), rows.clone());
-            root = root.element(css::kept(("strip", k), says, move |window, cx| {
-                corners.cut(drawing.strip(k, &rows, &mut BTreeMap::new(), window, cx))
-            }));
+            root = root.element_apart(
+                css::kept(("strip", k), says, move |window, cx| {
+                    corners.cut(drawing.strip(k, &rows, &mut BTreeMap::new(), window, cx))
+                })
+                // As the diff scrolls it is put where it comes to be, not drawn again there in every frame.
+                .travels(true),
+            );
         }
         root = root.children(room(&mut away, window));
         let scroller = drawing.scroller.clone();
@@ -1855,6 +1859,17 @@ mod key_tests {
 
     type Picks = Rc<RefCell<Vec<(usize, bool)>>>;
 
+    /// `count` unchanged lines.
+    fn whole_file(count: u32) -> DiffLines {
+        (1..=count)
+            .map(|at| DiffLine::Context {
+                old: at,
+                new: at,
+                text: format!("line {at}"),
+            })
+            .collect()
+    }
+
     /// `count` unchanged lines in a view 60 px high, what they pick, and what scrolls them.
     fn lines(
         app: &mut gpui_kit::TestAppContext,
@@ -1864,13 +1879,7 @@ mod key_tests {
         let picked = Rc::new(Cell::new(None::<DiffPick>));
         let (said, scrolls) = (picks.clone(), scroll.clone());
         let cx = open(app, move |_, _| {
-            let lines = (1..=count)
-                .map(|at| DiffLine::Context {
-                    old: at,
-                    new: at,
-                    text: format!("line {at}"),
-                })
-                .collect::<Vec<_>>();
+            let lines = whole_file(count);
             let (said, now) = (said.clone(), picked.clone());
             div()
                 .id("view")
@@ -1977,6 +1986,72 @@ mod key_tests {
             click(inside(8., 30.), cx);
             let (picked, _) = *picks.borrow().last().expect("a line was picked");
             assert!(picked.abs_diff(at) <= 2, "{picked} at {at}");
+        }
+    }
+
+    /// A long diff in a view that scrolls it, as the changes' dialog has it.
+    struct Long {
+        lines: DiffLines,
+        scroll: ScrollHandle,
+    }
+
+    impl gpui_kit::Render for Long {
+        fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Long>) -> impl IntoElement {
+            let diff = Diff::new("diff", self.lines.clone())
+                .scroller(self.scroll.clone())
+                .cut();
+            div()
+                .id("view")
+                .h(px(60.))
+                .w(px(400.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(diff)
+        }
+    }
+
+    /// As a long diff scrolls, a strip is drawn as it comes to be near the view, and put where it comes to be from then on:
+    /// not drawn again as those over it go.
+    #[test]
+    fn a_strip_is_drawn_once_as_the_diff_scrolls() {
+        let mut app = app();
+        let scroll = ScrollHandle::new();
+        let shown = scroll.clone();
+        let (_, cx) = app.add_window_view(|_, _| Long {
+            lines: whole_file(1000),
+            scroll: shown,
+        });
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        let drawn = |cx: &mut VisualTestContext| cx.update(|window, _| window.kept_counts().0);
+        // Frame after frame, never at rest between two.
+        let wheel = |cx: &mut VisualTestContext| {
+            let turned = gpui_kit::ScrollEvent {
+                position: gpui_kit::point(px(40.), px(30.)),
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-40.))),
+                ..Default::default()
+            };
+            cx.update(|window, cx| {
+                window.dispatch_event(gpui_kit::InputEvent::to_platform_input(turned), cx);
+                window.draw(cx).clear(cx);
+            });
+        };
+        for _ in 0..4 {
+            wheel(cx);
+        }
+        let (before, from) = (drawn(cx), scroll.offset().y);
+        for _ in 0..40 {
+            wheel(cx);
+        }
+        let gone = f32::from(from - scroll.offset().y);
+        assert_eq!(gone, 1600.);
+        let strips = (gone / (STRIP as f32 * LINE)).ceil() as usize;
+        let anew = drawn(cx) - before;
+        assert!(anew <= strips * 2, "{anew} drawn, and {strips} came");
+        // Whole frames are drawn to tell, so it is asked apart from what is counted.
+        for at in 0..12 {
+            wheel(cx);
+            let stale = cx.update(|window, cx| window.stale_in_frame(cx));
+            assert_eq!(stale, None, "nothing is stale, {at} on");
         }
     }
 }
