@@ -4488,6 +4488,71 @@ fn killed(id: u32) {
     assert!(done.status.success(), "{done:?}");
 }
 
+/// A profile whose settings Chromium can't read, as it said once in some thirty launches on Windows (in a box nobody saw, which every
+/// page waited on: `noerrdialogs`), opens all the same, with what the person was signed in to, and keeps what they sign in to next.
+#[test]
+fn a_profile_whose_settings_cant_be_read_keeps_its_sign_ins() {
+    let cache = tempfile::tempdir().unwrap();
+    let url = serve("<html><body>signed in</body></html>");
+    let settings = cache.path().join("task-unread").join("Preferences");
+    // Signed in; again with the settings unread; and once more as they still are.
+    for (launch, had, set) in [
+        (0, "", "first=1"),
+        (1, "first=1", "second=2"),
+        (2, "first=1; second=2", "third=3"),
+    ] {
+        let Some(web) = web_for(&format!("unread-{launch}"), cache.path()) else {
+            eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+            return;
+        };
+        let (tell, events) = mpsc::channel();
+        let page = web
+            .open(
+                Opening {
+                    url: url.clone(),
+                    width: 200,
+                    height: 100,
+                    scale: 1.0,
+                    purpose: Purpose::Beside,
+                    profile: Some("task-unread".into()),
+                    listening: vec![],
+                    allowed: vec![],
+                },
+                move |event| {
+                    let _ = tell.send(event);
+                },
+            )
+            .unwrap();
+        wait_for(
+            &events,
+            "the load",
+            |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+        );
+        counted(&web, page, &format!("launch {launch}"));
+        let run = |script: &str| {
+            let asked = json!({ "expression": script, "returnByValue": true });
+            let answer = web
+                .devtools(page)
+                .unwrap()
+                .call("Runtime.evaluate", asked, WAIT);
+            answer.unwrap()["result"]["value"].clone()
+        };
+        assert_eq!(run("document.cookie"), had, "launch {launch}");
+        run(&format!("document.cookie = '{set}; max-age=3600'"));
+        web.close(page);
+        wait_for(&events, "the close", |event| {
+            matches!(event, PageEvent::Said(FromHelper::Closed { .. }))
+        });
+        web.stop_now();
+        if launch == 0 {
+            // A folder where the file goes: no one's to read, whoever runs this.
+            let _ = std::fs::remove_file(&settings);
+            std::fs::create_dir(&settings).unwrap();
+        }
+    }
+    assert!(settings.is_dir(), "they were unread throughout");
+}
+
 /// A person's sign-ins outlive a helper ended hard, whatever it was writing just then: each round opens the page again at
 /// once, finds what it was signed in with, has the profile write more, and ends the helper a different moment into it.
 /// `ALTHAR_WEB_ROUNDS` asks for more than the few of every run.
