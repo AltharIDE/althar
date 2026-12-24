@@ -6,14 +6,14 @@
 import type { App, Win } from '../../../desktop/e2e/driver/app'
 import { expect } from '../../../desktop/e2e/driver/driver'
 import { pastTheTour, showPanes } from '../../../desktop/e2e/driver/flows'
-import { AUTOMATED, CHANGED, DRAWN, PROJECT, REVIEWED, threadOf } from './seed'
+import { ASKED, AUTOMATED, BROKEN, CHANGED, DRAWN, PROJECT, REVIEWED, threadOf, UNUSED } from './seed'
 
 export interface Screen {
   /** Its case's name: `<area>--<screen>`, as a story's. */
   readonly name: string
   readonly what: string
-  /** The home it is opened on: the seeded one, or one no one has used. */
-  readonly on: 'seeded' | 'empty'
+  /** The home it is opened on: the seeded one, the one with what waits on the person, or one no one has used. */
+  readonly on: 'seeded' | 'waiting' | 'empty'
   readonly open: (app: App) => Promise<void>
   /** Puts away what it opened over the window. */
   readonly close?: (app: App) => Promise<void>
@@ -26,23 +26,23 @@ const escape =
     await expect(window.getByRole('dialog').or(window.getByRole('menu'))).toHaveCount(0)
   }
 
-const project = async (window: Win) => {
+const project = async (window: Win, called = PROJECT) => {
   await window
     .getByRole('navigation', { name: 'Projects' })
-    .getByRole('button', { name: new RegExp(`^${PROJECT}`) })
+    .getByRole('button', { name: new RegExp(`^${called}`) })
     .first()
     .click()
-  const back = window.getByRole('button', { name: `Back to ${PROJECT}` })
-  await expect(window.getByRole('heading', { name: PROJECT, level: 1 }).or(back).first()).toBeVisible()
+  const back = window.getByRole('button', { name: `Back to ${called}` })
+  await expect(window.getByRole('heading', { name: called, level: 1 }).or(back).first()).toBeVisible()
   if (await back.isVisible()) await back.click()
   const tasks = window.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Tasks' })
   if ((await tasks.getAttribute('aria-checked')) !== 'true') await tasks.click()
 }
 
 const panes =
-  (conversation: boolean, board: boolean) =>
+  (conversation: boolean, board: boolean, called = PROJECT) =>
   async ({ window }: App) => {
-    await project(window)
+    await project(window, called)
     await showPanes(window, { conversation, board })
   }
 
@@ -331,6 +331,21 @@ export const SCREENS: ReadonlyArray<Screen> = [
       await window.blur()
     },
   },
+  {
+    name: 'waiting--home',
+    what: 'Home, with a question and a failed step waiting',
+    on: 'waiting',
+    open: async ({ window }) => {
+      await window.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
+      await expect(window.getByRole('region', { name: 'Needs you' }).getByText(BROKEN).first()).toBeVisible()
+    },
+  },
+  { name: 'waiting--project', what: 'A project with both waiting on its board', on: 'waiting', open: panes(true, true) },
+  { name: 'waiting--question', what: 'A question waiting, in its task', on: 'waiting', open: face(ASKED, /Conversation/) },
+  { name: 'waiting--failed-step', what: 'A step that failed, in its task', on: 'waiting', open: face(BROKEN, /Conversation/) },
+  { name: 'waiting--failed-step-graph', what: 'A step that failed, in its graph', on: 'waiting', open: face(BROKEN, /Graph/) },
+  { name: 'waiting--empty-project', what: 'A project nothing was asked of', on: 'waiting', open: panes(true, true, UNUSED) },
+  { name: 'waiting--empty-board', what: 'The board of a project nothing was asked of', on: 'waiting', open: panes(false, true, UNUSED) },
   {
     name: 'welcome--tour',
     what: 'The welcome’s first step',
