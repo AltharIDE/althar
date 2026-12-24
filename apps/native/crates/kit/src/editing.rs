@@ -195,9 +195,9 @@ mod tests {
     use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, div, px};
 
     use super::*;
-    use crate::primitives::{
-        Field,
+    use crate::{
         harness::{app, frame, keys, open},
+        primitives::Field,
     };
 
     /// Curls the quote typed, and says a Mac's own "omw".

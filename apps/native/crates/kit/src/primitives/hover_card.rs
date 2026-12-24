@@ -1093,7 +1093,7 @@ mod tests {
         use gpui_kit::{IntoElement as _, ParentElement as _, RenderOnce, div};
 
         use super::{Delays, HoverCardProvider, provided};
-        use crate::primitives::harness::{app, frame, open};
+        use crate::harness::{app, frame, open};
 
         type Given = Rc<RefCell<Vec<Rc<Delays>>>>;
 
