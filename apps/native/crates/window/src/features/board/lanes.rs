@@ -53,11 +53,6 @@ pub fn paused_up_next(task: &BoardTask) -> bool {
     task.phase == TaskPhase::Running && task.continues == Some(true) && task.queued.is_none()
 }
 
-/// Up next though it is under way or started: it goes on by itself, and no agent of it is at work.
-pub fn waits_up_next(task: &BoardTask) -> bool {
-    starts_when_free(task) || (task.phase == TaskPhase::Running && task.continues == Some(true))
-}
-
 /// Where in Up next or Running a task stands: what continues, the line, what is paused, or Running.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {

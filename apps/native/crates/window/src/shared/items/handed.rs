@@ -62,7 +62,6 @@ pub enum ShotStatus {
 }
 
 /// A screenshot, as Shots and the lightbox draw it.
-// kit: thread/ImageRef once ported.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Shot {
     pub id: String,
@@ -98,13 +97,6 @@ pub struct Handed {
     pub documents: Vec<HandedFile>,
     /// Any other file it pointed at.
     pub files: Vec<HandedFile>,
-}
-
-impl Handed {
-    /// Nothing handed back (the renderer's `NOTHING_HANDED`).
-    pub fn is_nothing(&self) -> bool {
-        self.pictures.is_empty() && self.documents.is_empty() && self.files.is_empty()
-    }
 }
 
 /// A size in bytes, as people read it.

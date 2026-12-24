@@ -1,7 +1,5 @@
 //! A task that waits for other tasks says so the same way on its row in Up next and in its header: when it starts, by
 //! what it waits for; and that it waits on the person once one of them was abandoned.
-//!
-//! Not ported: "says so in its header, as its row does" stands on `TaskView`'s `statusOf`.
 
 use althar_contract::{BlockerStanding, TaskBlocker, TaskPhase};
 use althar_window::shared::tasks::{

@@ -66,8 +66,6 @@ pub fn detail_of(line: &IssueChangeLine) -> String {
             };
             said.detail(named, status.to.as_deref().unwrap_or(said.none))
         }
-        #[allow(unreachable_patterns)]
-        _ => String::new(),
     }
 }
 

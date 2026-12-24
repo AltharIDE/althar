@@ -2915,6 +2915,7 @@ pub(crate) const APP: App = App {
             again: "Run again",
             new_terminal: "New terminal",
             new_terminal_here: "New terminal here",
+            dismiss_problem: "Dismiss",
             terminal_key: "Ctrl `",
             lower_key: "Esc",
         },

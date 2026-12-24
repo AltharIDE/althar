@@ -159,17 +159,6 @@ impl Saved {
         self.inner.values.borrow().keys().cloned().collect()
     }
 
-    /// Every key kept that begins with `prefix` (`althar.drafts.comments:`).
-    pub fn keys_from(&self, prefix: &str) -> Vec<String> {
-        self.inner
-            .values
-            .borrow()
-            .keys()
-            .filter(|key| key.starts_with(prefix))
-            .cloned()
-            .collect()
-    }
-
     /// Everything kept, as it stands.
     pub fn all(&self) -> BTreeMap<String, String> {
         self.inner.values.borrow().clone()
@@ -259,10 +248,6 @@ mod tests {
             Some(vec!["settled".into()])
         );
         saved.set("althar.drafts.comments:t1", "[]");
-        assert_eq!(
-            saved.keys_from("althar.drafts.comments:"),
-            ["althar.drafts.comments:t1"]
-        );
         saved.remove("althar.lanes");
         saved.remove("althar.lanes");
         assert_eq!(saved.get("althar.lanes"), None);

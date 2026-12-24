@@ -86,8 +86,8 @@ release on the person's own folders, updated into the native package by its own 
   whole only to an Electron release that has every migration the native one has, which a native release is refused without
   ([Before the first release](../native.md#before-the-first-release)).
 
-**If the native app doesn't start.** Nothing could bring the Electron one back once it is replaced: electron-updater deletes the
-AppImage before it puts the new one there, Windows' installer removes the old program files, and Squirrel keeps the old bundle only
+**If the native app doesn't start.** Nothing could bring the Electron one back once it is replaced: on Linux the old
+AppImage is gone once the new one has its place (in one step, `updates/appImage.ts`, where electron-updater removed it first), Windows' installer removes the old program files, and Squirrel keeps the old bundle only
 until the new one is in its place. So it is tried first, by what the last Electron version updates with
 (`apps/desktop/src/main/updates/trial.ts`, trial.test.ts):
 
@@ -102,6 +102,11 @@ until the new one is in its place. So it is tried first, by what the last Electr
   It is tried again when Althar is next opened, on Windows only with the next version. Too slow to say, it is tried again and
   nothing is reported.
 - **The box where no window can be drawn** names the last Electron version and the address it is downloaded from.
+
+From the native app on, an update can't leave a computer with no Althar: a new AppImage takes the old one's place in one step,
+brought beside it first where it comes from another disk, and a Mac's two bundles change names at once (`updates/install.rs`).
+Tried on Linux with the package itself: its disk full, its folder read-only, the network lost and Althar quit as it came down, and
+Althar ended as it was put in place, each opened again after. Windows' installer still removes the old files first.
 
 Native putting Electron back by itself was weighed and left out.
 

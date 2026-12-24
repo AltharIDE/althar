@@ -690,14 +690,6 @@ pub fn default_layout(family: Family) -> ButtonLayout {
     }
 }
 
-/// [`default_layout`] of every family, as the TypeScript's `DEFAULT_LAYOUTS` table.
-pub fn default_layouts() -> HashMap<Family, ButtonLayout> {
-    FAMILIES
-        .iter()
-        .map(|family| (*family, default_layout(*family)))
-        .collect()
-}
-
 // ---- reading what the desktop's settings say ------------------------------------------------------------------------
 
 fn gnome_button(name: &str) -> Option<WindowButton> {
@@ -1671,11 +1663,6 @@ mod tests {
         ] {
             assert_eq!(default_layout(family), right, "{family:?}");
         }
-        // The table has every family, and says what each one's default is.
-        let table = default_layouts();
-        assert_eq!(table.len(), FAMILIES.len());
-        assert_eq!(table[&Family::Tiling], right);
-        assert_eq!(table[&Family::Gnome], default_layout(Family::Gnome));
     }
 
     #[test]

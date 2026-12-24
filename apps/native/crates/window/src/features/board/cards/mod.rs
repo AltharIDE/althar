@@ -60,7 +60,6 @@ pub fn stopped_by() -> althar_words::types::AppSharedStepsStoppedBy {
 }
 
 /// What a task's kind makes.
-// kit: board/BoardCard once the kit is the model's to name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Change,
@@ -69,7 +68,6 @@ pub enum Kind {
 }
 
 /// A change's mark at a card's foot, in the colour of what it means.
-// kit: board/BoardCard once the kit is the model's to name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkTone {
     /// Ready and waiting on the person.
@@ -83,7 +81,6 @@ pub enum MarkTone {
 }
 
 /// One of a card's several changes, by its mark.
-// kit: board/BoardCard once the kit is the model's to name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChangeMark {
     /// The change's name, said to a screen reader and on hover.
@@ -94,7 +91,6 @@ pub struct ChangeMark {
 }
 
 /// Where a task stands with one step of its track.
-// kit: primitives/StepTrack once the kit is the model's to name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrackState {
     Done,
@@ -104,7 +100,6 @@ pub enum TrackState {
 }
 
 /// One step: its name and where the task stands with it.
-// kit: primitives/StepTrack once the kit is the model's to name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrackItem {
     pub label: String,
@@ -112,7 +107,6 @@ pub struct TrackItem {
 }
 
 /// The worker a card's task runs on, where it isn't the workspace; the view fills it from the workspace's workers.
-// kit: board/BoardCard once the kit is the model's to name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunsOn {
     pub name: String,
@@ -120,7 +114,6 @@ pub struct RunsOn {
 }
 
 /// Where a card's merge stands, where its strip is Merge.
-// kit: primitives/MergeFeel once the kit is the model's to name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeFeel {
     Ready,
@@ -176,7 +169,6 @@ pub enum Press {
 }
 
 /// A card's one fact's glyph.
-// kit: foundations/IconName once the kit is the model's to name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FactIcon {
     Branch,
@@ -200,7 +192,6 @@ impl From<Icon> for FactIcon {
 }
 
 /// One fact (`<Fact>`): its glyph, its tone, its words; `alert` says it to a screen reader as it comes (`role="alert"`).
-// kit: board/BoardCard once the kit is the model's to name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fact {
     pub icon: Option<FactIcon>,
@@ -350,7 +341,6 @@ pub enum Corner {
 }
 
 /// A task's card on the board, as the kit's `BoardCard` takes it: its props, and the slots as data.
-// kit: board/BoardCard once the kit is the model's to name.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Card {
     /// Where it stands: running, in cobalt; needing you, in violet; or still.

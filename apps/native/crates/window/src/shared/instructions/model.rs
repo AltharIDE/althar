@@ -4,7 +4,7 @@
 //! section loses nothing: the page holds the model, not the section. A save shows at once; where the runtime can't keep
 //! it, what they wrote comes back into the field, saying why, and what is kept is read again.
 //!
-//! The example PORTING.md walks through: a read beside the store (`Reads`), a press on it (`Presses`), the words a
+//! The example ARCHITECTURE.md walks through: a read beside the store (`Reads`), a press on it (`Presses`), the words a
 //! refusal is said in (`Failed::words`), and its tests on a fake workspace's calls.
 
 use std::rc::Rc;

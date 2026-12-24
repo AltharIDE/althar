@@ -25,7 +25,6 @@ const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
 
 /// One of an account's windows, as the peek's row says it.
-// kit: chrome/PlanWindow once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlanWindow {
     pub id: String,
@@ -43,7 +42,6 @@ pub struct PlanWindow {
 }
 
 /// One of an agent's accounts in the peek.
-// kit: chrome/PlanAccount once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlanAccount {
     pub id: String,
@@ -56,7 +54,6 @@ pub struct PlanAccount {
 }
 
 /// An agent's row in the peek.
-// kit: chrome/PlanAgent once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlanAgent {
     pub id: String,
@@ -76,7 +73,6 @@ pub struct PlanAgent {
 }
 
 /// A model's room, as the pickers say it.
-// kit: composer/ModelRoom once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Room {
     pub left: f64,

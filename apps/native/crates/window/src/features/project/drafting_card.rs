@@ -21,7 +21,6 @@ use crate::shared::items::model::{created_at_of, id_of, sequence_of};
 use althar_contract::CoordinatorSnapshot;
 
 /// What drafting is at, from what is written so far.
-// kit: coordinator/LaunchPhase once the kit is the model's to name
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchPhase {
     Writing,
