@@ -762,7 +762,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     scrolled is looked for: how far most of it went, and in what it is cut to; that is moved in the frame kept
     (`gpui::Moved`), and what doesn't fit is drawn. So no one that paints says what they changed. A blur or a surface in
     the scene, another size or almost all of the window changing draws all; a group that fades as one is drawn again whole;
-    a picture the atlas has put where another was is known by its upload. `GPUI_KEEP_FRAME` says `1` or `0` over the
+    a picture the atlas has put where another was is known by its upload. Frames are presented
+    from a thread of their own there, and what one took is freed before the next is submitted, as Mesa's software driver has
+    both wait for the drawing. `GPUI_KEEP_FRAME` says `1` or `0` over the
     adapter, and `GPUI_CHECK_KEPT_FRAME=<file>` has the headless renderer draw every frame both ways and write whether
     they are the same, to the pixel: `GPUI_CHECK_KEPT_FRAME=out.log althar-gallery capture …` does that over the stories.
 

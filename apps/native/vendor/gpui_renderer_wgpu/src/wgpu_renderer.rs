@@ -1,10 +1,12 @@
 use crate::backdrop::{Backdrops, Blurred};
 use crate::kept_frame::{self, KeptFrame};
+#[cfg(not(target_family = "wasm"))]
+use crate::presenter::Presenter;
 use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
 use gpui::{
-    AtlasTextureId, Bounds, Damage, DevicePixels, GpuSpecs, PaintedPath, PrimitiveBatch,
+    AtlasTextureId, Bounds, Damage, DevicePixels, GpuSpecs, Moved, PaintedPath, PrimitiveBatch,
     ScaledPixels, Scene, Size, get_gamma_correction_ratios, quad_depth, quad_depth_scale,
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
@@ -205,6 +207,18 @@ struct CachedTextureBindGroup {
     bind_group: wgpu::BindGroup,
 }
 
+/// A frame drawn in a target that holds the one before it.
+#[derive(Clone, Copy)]
+struct Over<'a> {
+    /// What it is drawn over, where it is kept, and what of it is moved first.
+    kept: &'a KeptFrame,
+    moved: Option<Moved>,
+    /// What is drawn of it, each emptied first; or all.
+    parts: Option<&'a [[u32; 4]]>,
+    /// Where it is copied to once it is drawn.
+    window: Option<&'a wgpu::Texture>,
+}
+
 struct WgpuRendererCore {
     resources: WgpuResources,
     atlas: Arc<WgpuAtlas>,
@@ -269,6 +283,9 @@ pub struct WgpuRenderer {
     observed_error_generation: u64,
     last_surface_error: Option<String>,
     needs_redraw: bool,
+    /// Gives frames to the window where the processor draws them.
+    #[cfg(not(target_family = "wasm"))]
+    presenter: Option<Presenter>,
 }
 
 impl WgpuRenderer {
@@ -476,10 +493,7 @@ impl WgpuRenderer {
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: clamped_width.max(1),
             height: clamped_height.max(1),
-            present_mode: config
-                .preferred_present_mode
-                .filter(|mode| surface_caps.present_modes.contains(mode))
-                .unwrap_or(wgpu::PresentMode::Fifo),
+            present_mode: kept_frame::present_mode(adapter, &surface_caps, config),
             desired_maximum_frame_latency: 2,
             alpha_mode,
             view_formats: vec![],
@@ -509,6 +523,8 @@ impl WgpuRenderer {
         let alpha_mode = surface_config.alpha_mode;
         let max_texture_size = context.device.limits().max_texture_dimension_2d;
         let core = WgpuRendererCore::new(context, atlas.clone(), surface_format, alpha_mode);
+        #[cfg(not(target_family = "wasm"))]
+        let keeps = core.keeps;
 
         Ok(Self {
             context: gpu_context,
@@ -525,6 +541,11 @@ impl WgpuRenderer {
             observed_error_generation: 0,
             last_surface_error: None,
             needs_redraw: false,
+            #[cfg(not(target_family = "wasm"))]
+            presenter: match keeps {
+                true => Presenter::new(Arc::clone(&context.queue)),
+                false => None,
+            },
         })
     }
 }
@@ -952,6 +973,7 @@ impl WgpuRenderer {
         if width == self.surface_config.width && height == self.surface_config.height {
             return;
         }
+        self.settle();
 
         let clamped_width = width.min(self.max_texture_size);
         let clamped_height = height.min(self.max_texture_size);
@@ -987,6 +1009,7 @@ impl WgpuRenderer {
         if new_alpha_mode == self.surface_config.alpha_mode {
             return;
         }
+        self.settle();
         self.surface_config.alpha_mode = new_alpha_mode;
         let format = self.surface_config.format;
 
@@ -1032,7 +1055,16 @@ impl WgpuRenderer {
         self.max_texture_size
     }
 
+    /// Waits until the window has the last frame, before its surface is touched.
+    fn settle(&mut self) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(presenter) = &mut self.presenter {
+            presenter.settle();
+        }
+    }
+
     pub fn draw(&mut self, scene: &Scene) -> bool {
+        self.settle();
         #[cfg(target_family = "wasm")]
         if self.device_lost() {
             if matches!(self.state, RendererState::Ready { .. }) {
@@ -1107,8 +1139,7 @@ impl WgpuRenderer {
             .create_view(&wgpu::TextureViewDescriptor::default());
         let copied_to = (frame.texture.usage()).contains(wgpu::TextureUsages::COPY_DST);
         let drawn = if core.keeps && copied_to {
-            core.draw_kept(scene, size, wgpu::Color::TRANSPARENT)
-                .map(|()| core.copy_kept(&frame.texture))
+            core.draw_kept(scene, size, wgpu::Color::TRANSPARENT, Some(&frame.texture))
         } else {
             core.render_frame(
                 scene,
@@ -1124,7 +1155,16 @@ impl WgpuRenderer {
             return false;
         }
 
-        core.resources.queue.present(frame);
+        #[cfg(not(target_family = "wasm"))]
+        let frame = match &mut self.presenter {
+            Some(presenter) => presenter.present(frame).err().map(|frame| *frame),
+            None => Some(frame),
+        };
+        #[cfg(target_family = "wasm")]
+        let frame = Some(frame);
+        if let Some(frame) = frame {
+            core.resources.queue.present(frame);
+        }
         #[cfg(not(target_family = "wasm"))]
         if core.atlas.take_dropped_textures() {
             core.atlas.schedule_reclaim_poll();
@@ -1439,13 +1479,21 @@ impl WgpuRendererCore {
             .ok_or_else(|| anyhow::anyhow!("Failed to create image from pixel data"))
     }
 
-    /// Draws `scene` in the frame kept: what it changes of the one before it alone.
+    /// Draws `scene` in the frame kept, what it changes of the one before it alone, and copies that to `window`: all of it
+    /// in one submission, as each costs a software renderer as much as a line of words.
     fn draw_kept(
         &mut self,
         scene: &Scene,
         size: Size<DevicePixels>,
         clear_color: wgpu::Color,
+        window: Option<&wgpu::Texture>,
     ) -> Result<()> {
+        // What the last frame took is let go of now, while nothing is drawn. Left to the submission, it is let go of with
+        // this frame's drawing begun, for which Mesa's software driver has it wait: all of it, on this thread.
+        #[cfg(not(target_family = "wasm"))]
+        if let Err(error) = self.resources.device.poll(wgpu::PollType::Poll) {
+            log::debug!("what the last frame took wasn't let go of: {error}");
+        }
         self.atlas.before_frame(&mut self.uploaded);
         // Taken while it is drawn in: one that couldn't be is let go, and the next is drawn whole.
         let kept = self.kept.take();
@@ -1468,37 +1516,45 @@ impl WgpuRendererCore {
             self.redrawn = damage.clone();
         }
         let view = kept.view.clone();
-        match damage {
-            Damage::Nothing => {}
-            Damage::All => self.render_frame(scene, &view, size, clear_color, None, None)?,
+        match &damage {
+            Damage::Nothing => {
+                if let Some(window) = window {
+                    let mut encoder = self.resources.device.create_command_encoder(
+                        &wgpu::CommandEncoderDescriptor {
+                            label: Some("kept_frame_encoder"),
+                        },
+                    );
+                    kept.copy_to(window, &mut encoder);
+                    (self.resources.queue).submit(std::iter::once(encoder.finish()));
+                }
+            }
+            Damage::All => {
+                let over = Over {
+                    kept: &kept,
+                    moved: None,
+                    parts: None,
+                    window,
+                };
+                self.render_frame(scene, &view, size, clear_color, Some(over), None)?;
+            }
             Damage::Parts { moved, parts } => {
                 if let Some(moved) = moved {
-                    kept.moves(&self.resources.device, &self.resources.queue, moved);
+                    kept.make_way(&self.resources.device, moved);
                 }
-                scene.part(&parts, &mut kept.part);
-                let over = Some((&parts[..], kept.emptying()));
-                self.render_frame(&kept.part, &view, size, clear_color, over, None)?;
+                let mut part = std::mem::take(&mut kept.part);
+                scene.part(parts, &mut part);
+                let over = Over {
+                    kept: &kept,
+                    moved: *moved,
+                    parts: Some(parts),
+                    window,
+                };
+                self.render_frame(&part, &view, size, clear_color, Some(over), None)?;
+                kept.part = part;
             }
         }
         self.kept = Some(kept);
         Ok(())
-    }
-
-    /// Copies the frame kept to the window's own.
-    fn copy_kept(&self, window: &wgpu::Texture) {
-        let Some(kept) = &self.kept else { return };
-        let mut encoder =
-            (self.resources.device).create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("kept_frame_encoder"),
-            });
-        encoder.copy_texture_to_texture(
-            kept.texture.as_image_copy(),
-            window.as_image_copy(),
-            window.size(),
-        );
-        self.resources
-            .queue
-            .submit(std::iter::once(encoder.finish()));
     }
 
     /// Draws `scene` in `target_view`: all of it, or, `over` what is there, what is in some parts of it, emptied first.
@@ -1508,7 +1564,7 @@ impl WgpuRendererCore {
         target_view: &wgpu::TextureView,
         size: Size<DevicePixels>,
         clear_color: wgpu::Color,
-        over: Option<(&[[u32; 4]], &wgpu::RenderPipeline)>,
+        over: Option<Over<'_>>,
         queries: Option<&mut (dyn FrameQueries + 'static)>,
     ) -> Result<()> {
         anyhow::ensure!(
@@ -1555,7 +1611,7 @@ impl WgpuRendererCore {
         frame_view: &wgpu::TextureView,
         size: Size<DevicePixels>,
         clear_color: wgpu::Color,
-        over: Option<(&[[u32; 4]], &wgpu::RenderPipeline)>,
+        over: Option<Over<'_>>,
         mut queries: Option<&mut (dyn FrameQueries + 'static)>,
     ) -> Result<()> {
         let mut instance_offset = 0;
@@ -1638,13 +1694,23 @@ impl WgpuRendererCore {
         let mut ends = scene.quads_before_backdrops().into_iter();
         let mut drawn_quads = 0;
         let mut blurred: Option<Blurred> = None;
-        let mut load = match over {
+        if let Some(Over {
+            kept,
+            moved: Some(moved),
+            ..
+        }) = over
+        {
+            kept.moves(moved, &mut encoder);
+        }
+        let parts = over.and_then(|over| over.parts);
+        let mut load = match parts {
             Some(_) => wgpu::LoadOp::Load,
             None => wgpu::LoadOp::Clear(clear_color),
         };
         let whole = [[0, 0, size.width.0 as u32, size.height.0 as u32]];
-        let parts = over.map_or(&whole[..], |(parts, _)| parts);
-        let mut empties = over.map(|(_, pipeline)| pipeline);
+        let mut empties =
+            (over.filter(|over| over.parts.is_some())).map(|over| over.kept.emptying());
+        let parts = parts.unwrap_or(&whole);
         loop {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main_pass"),
@@ -1845,6 +1911,14 @@ impl WgpuRendererCore {
             );
         }
 
+        if let Some(Over {
+            kept,
+            window: Some(window),
+            ..
+        }) = over
+        {
+            kept.copy_to(window, &mut encoder);
+        }
         self.resources()
             .queue
             .submit(std::iter::once(encoder.finish()));
@@ -2399,6 +2473,7 @@ impl WgpuRenderer {
     /// (e.g. Android `TerminateWindow`) but you intend to re-create the
     /// surface later without losing cached atlas textures.
     pub fn unconfigure_surface(&mut self) {
+        self.settle();
         self.state = match std::mem::replace(&mut self.state, RendererState::Released) {
             RendererState::Ready { core, surface } => {
                 drop(surface);
@@ -2437,6 +2512,7 @@ impl WgpuRenderer {
         } else {
             self.opaque_alpha_mode
         };
+        self.settle();
         let alpha_mode_changed = alpha_mode != self.surface_config.alpha_mode;
 
         self.surface_config.width = width;
@@ -2469,6 +2545,7 @@ impl WgpuRenderer {
     }
 
     pub fn destroy(&mut self) {
+        self.settle();
         // Release surface-bound GPU resources eagerly so the underlying native
         // window can be destroyed before the renderer itself is dropped.
         self.state = RendererState::Released;
@@ -2497,6 +2574,7 @@ impl WgpuRenderer {
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
     {
+        self.settle();
         let gpu_context = self.context.as_ref().expect("recover requires gpu_context");
 
         // Check if another window already recovered the context
@@ -2966,7 +3044,7 @@ impl WgpuHeadlessRenderer {
     /// just drawn whole: not a pixel may differ. What it drew again, as a share of the window.
     fn check_kept(&mut self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<f32> {
         self.core.keeps = true;
-        self.core.draw_kept(scene, size, wgpu::Color::BLACK)?;
+        self.core.draw_kept(scene, size, wgpu::Color::BLACK, None)?;
         let whole = self.read_image()?;
         let kept = self.core.kept.as_ref().context("no frame was kept")?;
         let drawn = self.core.read_texture(&kept.texture)?;
