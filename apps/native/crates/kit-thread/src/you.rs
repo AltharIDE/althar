@@ -7,7 +7,8 @@
 use std::rc::Rc;
 
 use althar_kit::{
-    css::{El, Module, el},
+    control,
+    css::{El, Module, State, el},
     dom::Rhythm,
     forced::{self, Kind},
     foundations::{
@@ -213,15 +214,19 @@ impl RenderOnce for You {
 }
 
 impl IntoEl for You {
-    fn into_el(self, _: &mut Window, cx: &mut App) -> El {
+    fn into_el(self, window: &mut Window, cx: &mut App) -> El {
         let t = words().kit.thread.you;
         let id = self.id.clone();
         let queued = self.delivery == Delivery::Queued;
         if let Some(focus) = &self.focus {
             althar_kit::text::selection::words_in(focus, cx);
         }
+        // Found by a search, it has the focus, and shows it where a key took the person there.
+        let ringed = (self.focus.as_ref())
+            .is_some_and(|focus| focus.is_focused(window) && control::focus_shows(window));
         let you = el(&STYLES, if queued { "you queued" } else { "you" })
             .tag("article")
+            .when(ringed, |you| you.state(State::FocusVisible, true))
             .attr("data-rhythm", Rhythm::You.name())
             .when(!queued, |you| you.attr("data-thread-prompt", ""))
             .on(div()
