@@ -86,6 +86,21 @@ const projectSettings = (section: string): Screen => ({
   },
 })
 
+/** What a button of a project's rules opens in place of them, put away by its way back, the last button of their name. */
+const inRules = (name: string, what: string, press: string): Screen => ({
+  name,
+  what,
+  on: 'seeded',
+  open: async (app) => {
+    await projectSettings('Rules').open(app)
+    await app.window.getByRole('button', { name: press, exact: true }).filter({ visible: true }).click()
+    await expect(app.window.getByRole('button', { name: press, exact: true }).filter({ visible: true })).toHaveCount(0)
+  },
+  close: async ({ window }) => {
+    await window.getByRole('button', { name: 'Rules', exact: true }).filter({ visible: true }).last().click()
+  },
+})
+
 /**
  * What a press opens over a screen: a menu, a popover or a dialog, pressed by the name `press` has where it shows, and put
  * away by Escape.
@@ -310,6 +325,9 @@ export const SCREENS: ReadonlyArray<Screen> = [
     close: escape(),
   },
   ...PROJECT_SECTIONS.map(projectSettings),
+  inRules('project-settings--rules-command', 'A command being given a rule', 'Add a command'),
+  inRules('project-settings--rules-full-access', 'The commands that run outside the sandbox', 'Show full access'),
+  inRules('project-settings--rules-sites', 'The sites reached without asking', 'Show sites without asking'),
   ...SETTINGS.map(settings),
   {
     name: 'news--althar',
