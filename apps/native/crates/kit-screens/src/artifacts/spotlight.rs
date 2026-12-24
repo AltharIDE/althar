@@ -139,7 +139,7 @@ pub(super) fn spotlight(
         .h_full()
         .cursor_text()
         .capture_key_down(on_key)
-        .child(LineInput::new(line))
+        .child(LineInput::new(line).spell_check(false))
         .aria(Aria {
             has_popup: Some(HasPopup::Listbox),
             ..Aria::default()

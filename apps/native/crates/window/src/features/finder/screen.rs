@@ -98,7 +98,8 @@ impl FinderOverlay {
                 Rc::new(EditorKept(PreferencesModel::new(preferences, &scope))),
                 &scope,
             ),
-            model: FinderModel::new(workspace.clone(), &saved, open, &scope),
+            // What is typed and found is its own view's to draw: what is behind it isn't drawn again for a letter.
+            model: FinderModel::new(workspace.clone(), &saved, open, &scope.clone().apart()),
             workspace,
             goes,
             host,

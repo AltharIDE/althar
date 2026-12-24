@@ -864,6 +864,8 @@ struct Stack {
     waiting: bool,
 }
 
+impl althar_kit::primitives::Presses for Stack {}
+
 impl Opener for Stack {
     fn opening(self, opening: Opening) -> (AnyElement, bool) {
         (StackButton(self, opening).into_any_element(), true)
@@ -1445,6 +1447,7 @@ fn toward_form(
     let field = {
         let state = state.clone();
         let mut field = Field::new((id.clone(), "toward-field"))
+            .spell_check(false)
             .placeholder(t.toward_field)
             .aria_label(t.toward_field)
             .default_value(typed.to_string())

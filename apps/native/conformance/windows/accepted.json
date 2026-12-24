@@ -32,7 +32,7 @@
     "case": "dialogs--connect-a-workspace/*",
     "component": "ConnectWorkspace",
     "rules": ["pixels"],
-    "saying": ["a spot at 7?0, 5?5, 9?×5?, *", "a spot at 5?5, 5?5, *"],
+    "saying": ["a spot at 7?0, 5?5, 9?×5?, *", "a spot at 5?5, 5?5, *", "a spot at 5?0, 510, *"],
     "reason": "The ring of the button the dialog focuses: Chromium rings what a script focuses unless a press gave the last focus, and a menu opened by a press takes the focus by script. Native shows the focus a key moved alone",
     "by": "native-p3-engine-paint"
   },

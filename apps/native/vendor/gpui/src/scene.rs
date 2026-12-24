@@ -1569,10 +1569,10 @@ impl Primitive {
                 Primitive::Shadow(shadow)
             }
             Primitive::Underline(underline) => {
-                // A wavy one's box is three strokes tall: the bar is its middle one.
+                // A wavy one's box is several strokes tall: the bar is its middle one.
                 let mut bar = underline.bounds;
                 if underline.wavy.as_bool() {
-                    bar.origin.y = bar.origin.y + underline.thickness;
+                    bar.origin.y.0 += (bar.size.height.0 - underline.thickness.0) / 2.;
                     bar.size.height = underline.thickness;
                 }
                 Primitive::Quad(Quad {
@@ -2486,7 +2486,8 @@ impl From<Quad> for Primitive {
 #[expect(missing_docs)]
 pub struct Underline {
     pub order: DrawOrder,
-    pub pad: u32, // align to 8 bytes
+    /// 1 where it is the mark of a wrong word, whose wave is Chromium's.
+    pub mark: u32,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
@@ -2998,7 +2999,7 @@ mod tests {
     fn underline(x: f32) -> Underline {
         Underline {
             order: 0,
-            pad: 0,
+            mark: 0,
             bounds: square(x),
             content_mask: ContentMask { bounds: square(x) },
             color: Hsla::default(),

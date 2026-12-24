@@ -9,6 +9,7 @@ conformance/
   web/        captures the React kit's stories in Chromium (Bun + Playwright)
   compare/    compares a web capture with a native one, and writes the report
   windows/    the two running apps, whole windows, on the same seeded home
+  steps/      the two running apps at every step of the end-to-end specs, what shows and what is read aloud
   budget/     C4's memory budget: each app's window side on the same seeded scenarios
   held.json   stories that never settle, and when each is read
   accepted.json   differences accepted, each with its reason; it may only shrink
@@ -477,6 +478,25 @@ bar, and a screen is read once two reads of it say the same.
 
 The native app draws an artifact on the engine its built-in browser runs on, which it fetches: the first run waits for it
 and keeps it in `out/windows/web`, or `ALTHAR_NATIVE_WEB` names a folder that has one.
+
+
+## Every step of the specs
+
+`windows/` looks at screens; `steps/` looks at whatever the end-to-end specs pass through. It runs them in each app and,
+before each press, key and picture a spec makes, keeps the window's picture and what a screen reader is given of it, line
+by line (`apps/desktop/e2e/driver/steps.ts`). Then it pairs the two apps' steps and puts them in order:
+
+```sh
+bun run steps --parts 2                              # both apps, every spec, then the comparison: some two hours
+bun run steps --specs 'home*,goals' --app native     # one app's again, held to what the other left
+bun run steps --look dark,880x600                    # every window in dark, at a size; kept apart from the rest
+bun run steps --no-run --top 100                     # the comparison alone
+```
+
+`out/steps/<look>/report.txt` lists the steps by how far their pictures are apart, first those where both apps read the
+same aloud, which are of one moment and should look the same, with the first of them in `top/`, Electron's left; then what one app reads aloud and the other doesn't, only in steps whose pictures are
+alike, since in the others one app was a moment ahead; then what both read in another order. It judges nothing: a project's
+colour, a meter and a clock differ by chance, and the two are never at the same instant. It says where to look first.
 
 ## The memory budget
 

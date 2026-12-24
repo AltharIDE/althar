@@ -904,7 +904,9 @@ impl RenderOnce for NameField {
                 line.update(cx, |line, cx| line.set_value(self.name, window, cx));
             }
         }
-        let mut field = Field::new(field_id).aria_label(self.label.to_string());
+        let mut field = Field::new(field_id)
+            .spell_check(false)
+            .aria_label(self.label.to_string());
         if let Some(on) = self.on_change {
             field = field.on_change(move |name, window, cx| on(name, window, cx));
         }

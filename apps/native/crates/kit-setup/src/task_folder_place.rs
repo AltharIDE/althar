@@ -200,6 +200,8 @@ struct Place {
     focus: Option<FocusHandle>,
 }
 
+impl althar_kit::primitives::Presses for Place {}
+
 impl Opener for Place {
     fn opening(mut self, opening: Opening) -> (AnyElement, bool) {
         self.focus = Some(opening.focus);
