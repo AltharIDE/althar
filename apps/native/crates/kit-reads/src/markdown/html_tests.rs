@@ -139,6 +139,70 @@ fn draws_a_table_of_html_cells_with_headings_and_pictures_sized_as_the_file_says
     assert_eq!(asked.drawn.borrow()[0].width.as_deref(), Some("48px"));
 }
 
+/// As Chromium reads it: its caption names it, each row holds the cells that start in it, a header is of its row beside a
+/// cell with something in it and else of its column, and a cell says how far it goes.
+#[test]
+fn reads_a_table_of_html_by_its_rows() {
+    let mut app = app();
+    let source = "<table><caption>Teams</caption>\
+        <tr><th></th><th>Lead</th><th>Runs</th></tr>\
+        <tr><th rowspan=\"2\">Checkout</th><td>One</td><td><h3>Two.</h3><p>Three</p></td></tr>\
+        <tr><td colspan=\"2\">Four</td></tr></table>";
+    let cx = drawn(&mut app, source, Some(file(&Asked::default())));
+    let tree = cx.update(|window, cx| window.read_accessibility_tree(cx));
+    let tree: std::collections::HashMap<_, _> = tree.expect("the tree").nodes.into_iter().collect();
+    let table = (tree.values())
+        .find(|node| node.role() == Role::Table)
+        .expect("the table");
+    assert_eq!(table.label(), Some("Teams"));
+    let rows: Vec<Vec<_>> = (table.children().iter().map(|id| &tree[id]))
+        .filter(|node| node.role() == Role::Row)
+        .map(|row| {
+            (row.children().iter().map(|id| &tree[id]))
+                .map(|cell| {
+                    let spans = (cell.row_span(), cell.column_span());
+                    (cell.role(), cell.label().unwrap_or_default(), spans)
+                })
+                .collect()
+        })
+        .collect();
+    let one = (None, None);
+    assert_eq!(
+        rows,
+        [
+            vec![
+                (Role::ColumnHeader, "", one),
+                (Role::ColumnHeader, "Lead", one),
+                (Role::ColumnHeader, "Runs", one),
+            ],
+            vec![
+                (Role::RowHeader, "Checkout", (Some(2), None)),
+                (Role::Cell, "One", one),
+                (Role::Cell, "Two. Three", one),
+            ],
+            vec![(Role::Cell, "Four", (None, Some(2)))],
+        ]
+    );
+    // Each row goes across the columns, and the cells stand where the grid has them.
+    let all = nodes(cx);
+    let of =
+        |role: Role| (all.iter().filter(move |one| one.node.role() == role)).map(|one| one.bounds);
+    let (header, last) = (
+        of(Role::RowHeader).next().unwrap(),
+        of(Role::Cell).next_back().unwrap(),
+    );
+    let rows: Vec<_> = of(Role::Row).collect();
+    assert!(
+        (rows.iter()).all(|row| row.left() == header.left() && row.right() == last.right()),
+        "{rows:?} {last:?}"
+    );
+    assert!(rows[1].top() >= rows[0].bottom() && rows[2].top() >= rows[1].bottom());
+    assert!(
+        (header.bottom() - rows[2].bottom()).abs() <= px(1.),
+        "{header:?} {rows:?}"
+    );
+}
+
 #[test]
 fn keeps_markdown_inside_an_inline_tag_and_its_words_in_what_is_said() {
     let mut app = app();

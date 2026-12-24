@@ -108,6 +108,13 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await page.mouse.move(10, 400)
     await page.still()
     await page.screenshot({ path: 'test-results/code-beside-board.png' })
+    // It is reached from the conversation, before the board it covers.
+    await page.getByRole('separator', { name: 'Width of the conversation' }).focus()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: 'The reference before' })).toBeFocused()
+    await edge.focus()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: 'Collapse Up next' })).toBeFocused()
     await page.keyboard.press('Escape')
     await showPanes(page, { conversation: true, board: false })
 
