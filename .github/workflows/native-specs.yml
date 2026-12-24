@@ -261,6 +261,20 @@ jobs:
         run: >-
           bash scripts/onADesktop.sh
           bunx playwright test e2e/realDesktop.spec.ts --trace off --reporter=list,github --output test-results/real-desktop
+      # And on Wayland, which most Linux desktops are: what is its own there, and what reaches the desktop another way than on
+      # X11; then on two screens of different fractional scales. The other specs drive the app within its own window.
+      - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        run: sudo apt-get install -y --no-install-recommends sway grim wl-clipboard python3
+      - name: On Wayland
+        if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        working-directory: apps/desktop
+        timeout-minutes: 12
+        run: |
+          if [ "$WEB" = true ]; then export ALTHAR_NATIVE_WEB="${GITHUB_WORKSPACE}/native-web"; fi
+          bash scripts/onWayland.sh bunx playwright test e2e/{wayland,inTray,dragOut,computerUse}.spec.ts \
+            --trace off --reporter=list,github --output test-results/wayland
+          bash scripts/onWayland.sh --fractional bunx playwright test e2e/{wayland,inTray}.spec.ts \
+            --trace off --reporter=list,github --output test-results/wayland-fractional
       # The pictures the specs take, passed or not: what stands for a look at the app on a system no one here has.
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6

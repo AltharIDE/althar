@@ -763,6 +763,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     alone: usvg read a file by the path an `<image>` named, whoever wrote it, and waited on a pipe for ever. A picture that
     says it is larger than 1 GB decoded, one in an SVG and a GIF's frame among them, can't be drawn: its buffer was made by
     its header's word, which ended the app. An SVG packed with gzip is unpacked only where what it makes can be held.
+178. **A window on Wayland has its own icon** (`gpui_platform_linux`). GPUI gave a window's icon to X11 alone. A desktop that
+    takes one on Wayland (xdg-toplevel-icon, as KDE's does) is given it, as Chromium gives its own: without it, an AppImage,
+    which no desktop entry stands for, shows none.
 179. **A box scrolls to what a box inside it shows past its own edges** (`taffy`). Patch 85's scroll range counted a
     box's children alone, so what overflowed a box inside one, visibly, couldn't be scrolled to: a column wider than
     its side. As CSS's scrollable overflow has it, that counts too; what a box clips still doesn't.

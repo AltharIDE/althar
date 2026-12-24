@@ -220,7 +220,7 @@ impl Shell {
             app_id: Some(althar_shell::desktop_id().into()),
             // Its frame, or none, as the desktop has it (chrome.rs).
             window_decorations: Some(decorations),
-            // Althar's icon for the window manager on X11, at the size its property takes (Electron's `windowIcon`).
+            // Althar's icon for the desktop, at the size X11's property takes (Electron's `windowIcon`).
             icon: window_icon(),
             focus: !quiet::on(),
             ..Default::default()
