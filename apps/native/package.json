@@ -7,6 +7,7 @@
   "type": "module",
   "scripts": {
     "windows": "bun conformance/windows/windows.ts",
+    "steps": "bun conformance/steps/steps.ts",
     "budget": "bun conformance/budget/budget.ts",
     "budget:frames": "bun conformance/budget/frames.ts",
     "check": "vp check",
