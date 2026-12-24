@@ -832,6 +832,8 @@ impl Element for ItemElement {
                 (viewport, now),
             )
         });
+        // Where it stands is where it sets off from.
+        window.stands_here();
         let notes = self.state.read(cx).notes.clone();
         window.note(&notes, {
             // Copied, it stands where it stood.

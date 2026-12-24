@@ -1520,7 +1520,7 @@ mod recording {
 
     fn shows(bounds: Bounds<Pixels>, window: &Window) -> bool {
         let clipped = bounds
-            .intersect(&window.content_mask().bounds)
+            .intersect(&window.shown_mask().bounds)
             .intersect(&Bounds::new(Default::default(), window.viewport_size()));
         clipped.size.width > px(0.) && clipped.size.height > px(0.)
     }
@@ -1839,7 +1839,7 @@ mod recording {
                             laid: bounds,
                             visible: false,
                             layer: LAYER.get().0,
-                            clip: window.content_mask().bounds,
+                            clip: window.shown_mask().bounds,
                             lines: 0..0,
                             opacity: 1.,
                             said: self.said.clone(),

@@ -90,6 +90,9 @@ pub struct Scene {
     pub(crate) drained: f32,
     /// The round corners each primitive inserted now is clipped to ([`crate::Window::with_rounded_mask`]).
     pub(crate) clip: Option<RoundedClip>,
+    /// What all that is inserted now shows in, where it is kept for what is past that too: a part that can be drawn from
+    /// this scene elsewhere ([`Self::replay_moved`]).
+    pub(crate) cut: Option<Bounds<ScaledPixels>>,
     /// The groups being painted that fade as one ([`Self::start_group`]), the outermost first.
     groups: Vec<Group>,
     /// Whether in some group one thing is over another, so the scene is put together again as it is finished.
@@ -339,6 +342,7 @@ impl Scene {
         self.ink = None;
         self.drained = 0.;
         self.clip = None;
+        self.cut = None;
         self.groups.clear();
         self.overlaps = false;
         self.regrouping = false;
@@ -398,6 +402,13 @@ impl Scene {
                 }
                 PaintOperation::Looped(looped) => {
                     (covered(&self.loops, looped, 0), looped.primitive.kind())
+                }
+                PaintOperation::Cut(primitive, to) => {
+                    let shown = primitive.clipped_bounds().intersect(to);
+                    if shown.is_empty() {
+                        continue;
+                    }
+                    (shown, primitive.kind())
                 }
                 _ => continue,
             };
@@ -534,6 +545,16 @@ impl Scene {
             PaintOperation::Looped(looped) => {
                 (covered(&self.loops, looped, 0), looped.primitive.kind())
             }
+            PaintOperation::Cut(primitive, to) => {
+                let covered = primitive.clipped_bounds();
+                let shown = covered.intersect(to);
+                if shown.is_empty() && !covered.is_empty() {
+                    // Out of sight where it is.
+                    self.paint_operations.push(operation);
+                    return false;
+                }
+                (shown, primitive.kind())
+            }
             _ => return false,
         };
         if bounds.is_empty() {
@@ -544,6 +565,11 @@ impl Scene {
                 match operation.clone() {
                     PaintOperation::Looped(looped) => self.push_looped(looped, order),
                     PaintOperation::Primitive(primitive) => self.push_primitive(primitive, order),
+                    PaintOperation::Cut(primitive, to) => {
+                        for shown in primitive.shown_in(to) {
+                            self.push_primitive(shown, order);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -570,6 +596,12 @@ impl Scene {
 
     /// `operation` as the groups being painted fade it, where they aren't drawn as one: in parts, each as opaque as it is.
     fn faded(&self, operation: &PaintOperation) -> Vec<PaintOperation> {
+        if let PaintOperation::Cut(primitive, to) = operation {
+            let shown = primitive.clone().shown_in(*to).into_iter();
+            return shown
+                .flat_map(|primitive| self.faded(&PaintOperation::Primitive(primitive)))
+                .collect();
+        }
         let Some((opacity, fades)) = self.fading() else {
             return vec![operation.clone()];
         };
@@ -812,6 +844,7 @@ impl Scene {
         for index in layer.primitives.into_iter().flatten() {
             let primitive = match &self.paint_operations[index] {
                 PaintOperation::Primitive(primitive) => primitive.clone(),
+                PaintOperation::Cut(primitive, to) => primitive.clone().within(*to),
                 // Drawn in parts, it isn't followed: it stands as it rests.
                 PaintOperation::Looped(looped) => {
                     let looped = looped.clone();
@@ -907,6 +940,10 @@ impl Scene {
     /// Inserts what the loop `within` moves. What fades it is where the loops that fade is in have it, and it is cut to
     /// every strip of that it comes to.
     fn insert_in_loop(&mut self, primitive: Primitive, within: usize) -> bool {
+        let primitive = match self.cut {
+            Some(to) => primitive.within(to),
+            None => primitive,
+        };
         let looped = Looped {
             primitive,
             within,
@@ -945,6 +982,11 @@ impl Scene {
         if let Some(clip) = &self.clip
             && clip.rounding.cuts(covered)
         {
+            if let Some(to) = self.cut.filter(|_| primitive.is_moved_by_the_scene()) {
+                // By what of it shows, once that is known.
+                primitive.round(clip.rounding);
+                return self.keep(PaintOperation::Cut(primitive, to));
+            }
             if primitive.is_plain()
                 && let Some(parts) = clip.rounding.beside_the_corners(covered)
             {
@@ -958,7 +1000,11 @@ impl Scene {
             }
             primitive.round(clip.rounding);
         }
-        self.keep(PaintOperation::Primitive(primitive))
+        self.keep(match (self.cut, &primitive) {
+            (None, _) => PaintOperation::Primitive(primitive),
+            (Some(to), one) if one.is_moved_by_the_scene() => PaintOperation::Cut(primitive, to),
+            (Some(to), _) => PaintOperation::Primitive(primitive.within(to)),
+        })
     }
 
     /// Where what covers `clipped_bounds` is drawn among the rest: `None` for what nothing shows of, and for what is in
@@ -1103,7 +1149,8 @@ impl Scene {
     pub(crate) fn swap_tile(&mut self, from: &AtlasTile, to: &AtlasTile) {
         let kept = self.paint_operations.iter_mut();
         let kept = kept.filter_map(|operation| match operation {
-            PaintOperation::Primitive(Primitive::PolychromeSprite(sprite)) => Some(sprite),
+            PaintOperation::Primitive(Primitive::PolychromeSprite(sprite))
+            | PaintOperation::Cut(Primitive::PolychromeSprite(sprite), _) => Some(sprite),
             _ => None,
         });
         for sprite in self.polychrome_sprites.iter_mut().chain(kept) {
@@ -1120,12 +1167,86 @@ impl Scene {
         let ink = self.ink.take();
         let drained = std::mem::take(&mut self.drained);
         let clip = self.clip.take();
+        let cut = self.cut.take();
         self.replay_operations(range, prev_scene);
         self.turn = turn;
         self.fades = fades;
         self.ink = ink;
         self.drained = drained;
         self.clip = clip;
+        self.cut = cut;
+    }
+
+    /// Whether what is painted now can be cut to `to` only as it is drawn, for [`Self::replay_moved`]: nothing around it says
+    /// how it looks by where it is.
+    pub(crate) fn takes_cut(&self, to: Bounds<ScaledPixels>) -> bool {
+        self.cut.is_none()
+            && self.takes_groups()
+            && self.fades.is_empty()
+            && self.ink.is_none()
+            && self.groups.is_empty()
+            && !(self.clip.iter()).any(|clip| clip.rounding.cuts(to))
+    }
+
+    /// Cuts what is inserted from now on to `to` as it is drawn, in place of the round corners around it, which cut none of
+    /// that; what they were, for [`Self::end_cut`].
+    pub(crate) fn start_cut(&mut self, to: Bounds<ScaledPixels>) -> Option<RoundedClip> {
+        self.cut = Some(to);
+        self.clip.take()
+    }
+
+    pub(crate) fn end_cut(&mut self, clip: Option<RoundedClip>) {
+        self.cut = None;
+        self.clip = clip;
+    }
+
+    /// Whether what is in `range` can be replayed elsewhere: all of it painted past its cut, and none of it where it is for
+    /// a reason of its own, as what is moved by the scene or by the system.
+    pub(crate) fn can_move(&self, range: Range<usize>) -> bool {
+        self.paint_operations[range].iter().all(|operation| {
+            let primitive = match operation {
+                PaintOperation::Cut(primitive, _) => primitive,
+                PaintOperation::StartLayer
+                | PaintOperation::EndLayer
+                | PaintOperation::Stack(_) => return true,
+                _ => return false,
+            };
+            match primitive {
+                Primitive::MonochromeSprite(sprite) => {
+                    self.animations.get(sprite.animation.index()).is_none()
+                }
+                Primitive::Shadow(_)
+                | Primitive::Quad(_)
+                | Primitive::Underline(_)
+                | Primitive::SubpixelSprite(_)
+                | Primitive::PolychromeSprite(_) => true,
+                Primitive::Backdrop(_)
+                | Primitive::Path(_)
+                | Primitive::Surface(_)
+                | Primitive::NativeView(_) => false,
+            }
+        })
+    }
+
+    /// Replays what is in `range`, which [can move](Self::can_move), `by` from where it was and cut to `cut`.
+    pub(crate) fn replay_moved(
+        &mut self,
+        range: Range<usize>,
+        prev_scene: &Scene,
+        by: Point<ScaledPixels>,
+        cut: Bounds<ScaledPixels>,
+    ) {
+        for operation in &prev_scene.paint_operations[range] {
+            match operation {
+                PaintOperation::Cut(primitive, _) => {
+                    self.keep(PaintOperation::Cut(primitive.clone().moved(by), cut));
+                }
+                PaintOperation::StartLayer => self.push_layer(),
+                PaintOperation::EndLayer => self.pop_layer(),
+                PaintOperation::Stack(mark) => self.mark_stack(*mark),
+                _ => debug_assert!(false, "it can't be moved"),
+            }
+        }
     }
 
     fn replay_operations(&mut self, range: Range<usize>, prev_scene: &Scene) {
@@ -1139,6 +1260,17 @@ impl Scene {
                         self.insert_animated_sprite(*sprite, *animation);
                     } else {
                         self.insert_primitive(primitive.clone());
+                    }
+                }
+                PaintOperation::Cut(primitive, to) => {
+                    if let Primitive::MonochromeSprite(sprite) = primitive
+                        && let Some(animation) = prev_scene.animations.get(sprite.animation.index())
+                    {
+                        self.cut = Some(*to);
+                        self.insert_animated_sprite(*sprite, *animation);
+                        self.cut = None;
+                    } else {
+                        self.keep(operation.clone());
                     }
                 }
                 PaintOperation::StartGroup(faded) => match self.regrouping {
@@ -1453,6 +1585,9 @@ impl PrimitiveKind {
 #[derive(Clone)]
 pub(crate) enum PaintOperation {
     Primitive(Primitive),
+    /// What a part that may be moved painted, past where it is cut to, and what that is ([`Scene::cut`]): cut as it is
+    /// drawn, so that more of it shows once it has moved.
+    Cut(Primitive, Bounds<ScaledPixels>),
     StartLayer,
     EndLayer,
     /// What a loop moves, as it rests.
@@ -1656,6 +1791,98 @@ impl Primitive {
             Primitive::NativeView(native_view) => &mut native_view.content_mask,
         };
         *mask = ContentMask { bounds };
+        self
+    }
+
+    /// Whether nothing but the scene knows where it is.
+    fn is_moved_by_the_scene(&self) -> bool {
+        !matches!(
+            self,
+            Primitive::Backdrop(_) | Primitive::Surface(_) | Primitive::NativeView(_)
+        )
+    }
+
+    /// What of it shows in `to`: whole, or beside the round corners that cut it, as [`Scene::insert_drawn`] has it.
+    fn shown_in(self, to: Bounds<ScaledPixels>) -> SmallVec<[Primitive; 1]> {
+        let mut shown = self.within(to);
+        let rounding = shown.rounding();
+        if rounding == Rounding::default() {
+            return SmallVec::from_buf([shown]);
+        }
+        let covered = shown.clipped_bounds();
+        if !rounding.cuts(covered) {
+            shown.round(Rounding::default());
+        } else if shown.is_plain()
+            && let Some(parts) = rounding.beside_the_corners(covered)
+        {
+            shown.round(Rounding::default());
+            let part = |bounds| {
+                let mut part = shown.clone();
+                part.mask_to(bounds);
+                part
+            };
+            return parts.into_iter().map(part).collect();
+        }
+        SmallVec::from_buf([shown])
+    }
+
+    fn rounding(&self) -> Rounding {
+        match self {
+            Primitive::Backdrop(it) => it.rounding,
+            Primitive::Shadow(it) => it.rounding,
+            Primitive::Quad(it) => it.rounding,
+            Primitive::Path(it) => it.paint.rounding,
+            Primitive::Underline(it) => it.rounding,
+            Primitive::MonochromeSprite(it) => it.rounding,
+            Primitive::SubpixelSprite(it) => it.rounding,
+            Primitive::PolychromeSprite(it) => it.rounding,
+            Primitive::Surface(it) => it.rounding,
+            Primitive::NativeView(_) => Rounding::default(),
+        }
+    }
+
+    /// Cut to `bounds` too.
+    fn within(self, bounds: Bounds<ScaledPixels>) -> Primitive {
+        let shown = self.content_mask().bounds.intersect(&bounds);
+        self.cut(shown)
+    }
+
+    /// The primitive `by` from where it is, with all that cuts it.
+    fn moved(mut self, by: Point<ScaledPixels>) -> Primitive {
+        let turned = |matrix: &mut TransformationMatrix| {
+            // It turns about where it was: it is taken back there, turned, and brought here.
+            let [[xx, xy], [yx, yy]] = matrix.rotation_scale;
+            matrix.translation[0] += by.x.0 - (xx * by.x.0 + xy * by.y.0);
+            matrix.translation[1] += by.y.0 - (yx * by.x.0 + yy * by.y.0);
+        };
+        let (bounds, mask, rounding) = match &mut self {
+            Primitive::Backdrop(it) => (&mut it.bounds, &mut it.content_mask, &mut it.rounding),
+            Primitive::Shadow(it) => {
+                it.shape_bounds.origin += by;
+                it.element_bounds.origin += by;
+                (&mut it.bounds, &mut it.content_mask, &mut it.rounding)
+            }
+            Primitive::Quad(it) => (&mut it.bounds, &mut it.content_mask, &mut it.rounding),
+            Primitive::Underline(it) => (&mut it.bounds, &mut it.content_mask, &mut it.rounding),
+            Primitive::MonochromeSprite(it) => {
+                turned(&mut it.transformation);
+                (&mut it.bounds, &mut it.content_mask, &mut it.rounding)
+            }
+            Primitive::SubpixelSprite(it) => {
+                turned(&mut it.transformation);
+                (&mut it.bounds, &mut it.content_mask, &mut it.rounding)
+            }
+            Primitive::PolychromeSprite(it) => {
+                (&mut it.bounds, &mut it.content_mask, &mut it.rounding)
+            }
+            Primitive::Path(_) | Primitive::Surface(_) | Primitive::NativeView(_) => return self,
+        };
+        bounds.origin += by;
+        mask.bounds.origin += by;
+        // None is the box of nothing, wherever that is.
+        if *rounding != Rounding::default() {
+            rounding.bounds.origin += by;
+        }
         self
     }
 
