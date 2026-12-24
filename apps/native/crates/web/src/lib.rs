@@ -106,6 +106,7 @@ pub mod process;
 pub mod protocol;
 pub mod rules;
 pub mod shots;
+mod sites;
 pub mod tunnels;
 pub mod viewer;
 pub mod web;

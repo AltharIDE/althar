@@ -65,7 +65,7 @@ use crate::pictures::Sent as SentPictures;
 use crate::task_folders::AppTaskFolders;
 use crate::updating::{Done, UpdateAsk};
 use crate::worker_copy::{AppWorkerCopies, asked};
-use crate::workers::AppWorkers;
+use crate::workers::{AppWorkers, apart};
 
 /// How long the runtime may take to grant a folder: it only keeps it, unless it is still starting.
 const GRANT_WAIT: Duration = Duration::from_secs(30);
@@ -919,13 +919,14 @@ impl Host for AppHost {
         ]
     }
 
-    fn show_storage(&self, place: StoragePlace) -> Result<(), String> {
+    fn show_storage(&self, place: StoragePlace) -> BoxedLocal<Result<(), String>> {
         let path = match place {
             StoragePlace::Profile => self.places.profile.clone(),
             StoragePlace::Logs => self.places.logs.clone(),
             StoragePlace::Worktrees => self.task_root.now(),
         };
-        open_folder(&path).map_err(|error| error.to_string())
+        // Off the window's thread, as the system may be long to say whether it opened.
+        apart(move || open_folder(&path).map_err(|error| error.to_string()))
     }
 
     fn feature(&self, feature: Feature) -> bool {

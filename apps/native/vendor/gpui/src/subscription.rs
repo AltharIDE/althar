@@ -249,7 +249,8 @@ impl<Callback> Subscriber<Callback> {
             SubscriberState::Pending => true,
             SubscriberState::Dropped => false,
             SubscriberState::Active => {
-                let keep = f(&mut self.callback);
+                // One that panics is as it was to the others, and is called again.
+                let keep = crate::carrying_on(|| f(&mut self.callback)).unwrap_or(true);
                 keep && self.state.get() != SubscriberState::Dropped
             }
         }

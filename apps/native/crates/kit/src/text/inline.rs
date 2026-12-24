@@ -2061,7 +2061,7 @@ impl Core {
         // Chromium draws no line under it, nor through it.
         (run.underline, run.strikethrough) = (None, None);
         let shaped = (window.text_system()).shape_line(ellipsis, root.size, &[run], None);
-        let wide = shaped.width;
+        let wide = self.snapped(shaped.width);
         let mut keep = line.frags.len();
         let mut after = None;
         for index in (0..line.frags.len()).rev() {
@@ -3568,6 +3568,13 @@ fn runs(core: &Core, line: &LineBox, whole: &gpui_kit::PaintedText) -> Vec<gpui_
             (!run.text.is_empty()).then_some(run)
         })
         .collect()
+}
+
+/// Out of every part being drawn, after a panic in one ([`crate::panicked`]).
+pub(crate) fn forget() {
+    ASKED.take();
+    SAID.take();
+    SHAPE.take();
 }
 
 #[cfg(test)]

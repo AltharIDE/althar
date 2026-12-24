@@ -573,3 +573,7 @@ mod tests {
         }
     }
 }
+/// Out of every part being drawn, after a panic in one ([`crate::panicked`]).
+pub(crate) fn forget() {
+    HOLDING.take();
+}
