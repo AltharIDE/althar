@@ -477,8 +477,8 @@ among them, and what a package falls back to where none was recorded: it says so
 where that one is more than 50 changes old, and `bun run order`, on Linux,
 brings it up to date.
 
-Memory is a gate; times are reported nightly, as the repository keeps
-durations out of tests.
+Memory is a gate, weekly until the native app ships; times are reported
+beside it, as the repository keeps durations out of tests.
 
 ### C5. Review
 
@@ -491,8 +491,11 @@ findings are fixed before the next wave starts.
 The oracle moves while the port runs: the React kit keeps changing on main.
 A pull request that touches a kit component runs C1 for that component's
 stories on both sides, so a change lands on both kits or is listed as owed;
-the whole of C1 runs nightly, sharded. C0's `--check` runs on every pull
-request, so a word, a token or a call can't change on one side only.
+the whole of C1 runs by hand (`bun run compare`): no workflow runs it yet. C0's
+`--check` runs on a pull request that touches `apps/native`, and on main after
+a merge that changes what the two share (`native-generated.yml`), so a word, a
+token or a call that changed on one side only is named within minutes, and no
+one at work on the Electron app is stopped by it.
 
 ### What done means
 
@@ -599,7 +602,7 @@ A native release then, on a tag or by hand as any release is:
 1. **Is refused before anyone is asked to approve it** unless the last Electron release has every migration of its store
    (`storeKnown.ts`; today it names nine that 0.12.1 lacks, so an Electron 0.13 comes first), the web engine's archives it pins
    are on CEF's CDN with the pinned length and SHA-256 (`webEngine.ts`: they are fetched on first use, and are in no package),
-   and `native.yml` and `native-package.yml` passed on the commit, beside `post-merge`
+   and `native.yml`, `native-package.yml` and `native-web.yml` passed on the commit, whole, beside `post-merge`
    ([what starts them](#what-starts-the-native-suites-before-a-tag)).
 2. **Is built in the jobs Electron's is built in**, in the same `release` environment, with the same secrets and variables and
    no other. A Mac's two builds are signed by the Developer ID in the job's keychain, notarized, stapled and held to Gatekeeper
@@ -615,15 +618,17 @@ A native release then, on a tag or by hand as any release is:
 
 #### What starts the native suites before a tag
 
-`release.yml` wants both on the very commit that is tagged, and no pull request pays for either:
+`release.yml` wants all three on the very commit that is tagged, and no pull request pays for any:
 
-- **`native-package.yml` runs every night on main**, three jobs of up to an hour or so: tag the commit the night passed on, and
-  its packages are tried already.
+- **`native-package.yml` runs every week on main**, three jobs of up to an hour or so, and so does `native-web.yml`, so that what
+  breaks them is heard of. For the commit to be tagged, both run by hand (`gh workflow run <workflow> --ref main`).
 - **`native.yml`'s specs run by hand** (`gh workflow run native.yml --ref main`, or the release branch for a patch): dozens of
   jobs over some hours, most of them on Macs, which every night until there is a release to make would spend for nothing. Once
-  `firstNative` names a version, they belong in the night too: add the same `schedule` there, and `schedule` beside
-  `workflow_dispatch` in the `if` of its jobs that want one.
-- **A patch on a release branch** has no night of its own: both are run by hand on the branch, once its fix has landed.
+  `firstNative` names a version, all of them belong in the night: a daily `schedule` in each, and `schedule` beside
+  `workflow_dispatch` in the `if` of `native.yml`'s jobs that want one.
+- **A run in part counts for nothing.** `native.yml` and `native-package.yml` can each run a few specs, an older build or the move
+  alone, and pass; `release.yml` asks for the job that only a whole run has (`The native suites, whole`, `The native packages, whole`).
+- **A patch on a release branch** has no schedule of its own: all three are run by hand on the branch, once its fix has landed.
 
 What only the owner can settle, none of it needing a new secret:
 

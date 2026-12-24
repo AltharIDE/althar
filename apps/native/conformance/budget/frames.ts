@@ -198,6 +198,10 @@ const saves = async (app: NativeDriver, home: string) => {
   say(`${saved ? 'ok  ' : 'FAIL'} a picture saved on this computer, offered as ${offered.join(', ') || 'nothing'}`)
 }
 
+/** The step of the first run its main buttons end at, on a computer with no repository: its first project; and how far it came. */
+const FIRST_PROJECT = 6
+let reached = 0
+
 /** What a caret costs while it blinks: a letter typed to the coordinator, then taken back. */
 const types = async (app: NativeDriver) => {
   const { elements } = (await app.ask('tree')) as {
@@ -281,14 +285,19 @@ try {
         await count(app, now, RUNNING)
         for (const label of ['Next', 'Set up Althar', 'Continue', 'Continue without one'])
           if (
-            await app.ask(`click label:${label}`).then(
+            await app.ask(`click label:${JSON.stringify(label)}`).then(
               () => true,
               () => false,
             )
           )
             break
         await app.ask('still 2000').catch(() => undefined)
+        reached = Number(/^Step (\d)/.exec(now)?.[1])
       }
+      // A press that found nothing ends the walk as its last step does: each step counted, or this has counted too few.
+      say(
+        `${reached === FIRST_PROJECT ? 'ok  ' : 'FAIL'} the first run counted as far as step ${reached}, of the ${FIRST_PROJECT} there are to its project`,
+      )
     })
   } finally {
     try {
@@ -305,6 +314,7 @@ try {
 const failed =
   !pictured ||
   !saved ||
+  reached !== FIRST_PROJECT ||
   rows.some((row) => row.shown < (row.allowed.moves ?? 0)) ||
   rows.some((row) => (['drawn', 'shown', 'cpu'] as const).some((what) => !(row[what] <= row.allowed[what])))
 process.exit(failed ? 1 : 0)
