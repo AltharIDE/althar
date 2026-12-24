@@ -37,7 +37,7 @@ export interface Proc {
 /**
  * What one process holds, in MiB, and beside it what the platform says of it, in MiB: on Linux, PSS's parts (`anon`,
  * `file`, `shmem`), its resident set (`rss`), what of that is its alone (`private`) and what is the software graphics
- * driver's files (`driver`).
+ * driver's files (`driver`); on macOS, the footprint by the system's own kinds (`footprintParts`).
  */
 export interface Held {
   readonly mb: number
@@ -273,6 +273,26 @@ export const footprintIn = (said: string): number | undefined => {
   return found === undefined ? undefined : Number(found) / (MIB * MIB)
 }
 
+/** What macOS' detail says of the pages of code and other files a process has in memory, clean, which its footprint leaves out. */
+export const UNCOUNTED = 'clean pages of files, not counted'
+
+/**
+ * What a footprint is made of, in MiB, by the kinds `footprint` lists under its head (`MALLOC_SMALL`, `IOSurface`,
+ * `__DATA`, …), and beside them the clean pages of files, a program's code among them, which count for nothing in it: a
+ * footprint that grew is its heap's, its surfaces' or its written data's, and never its code's. Nothing where no kind can be read.
+ */
+export const footprintParts = (said: string): Readonly<Record<string, number>> => {
+  const parts: Record<string, number> = {}
+  for (const line of said.split('\n')) {
+    // Dirty, clean and reclaimable bytes, how many regions, and the kind.
+    const [, dirty, clean, kind] = /^\s*(\d+) B\s+(\d+) B\s+\d+ B\s+\d+\s+(\S.*?)\s*$/.exec(line) ?? []
+    if (kind === undefined || kind === 'TOTAL') continue
+    if (Number(dirty) > 0) parts[kind] = (parts[kind] ?? 0) + Number(dirty) / (MIB * MIB)
+    if (/^(__|mapped file)/.test(kind)) parts[UNCOUNTED] = (parts[UNCOUNTED] ?? 0) + Number(clean) / (MIB * MIB)
+  }
+  return parts
+}
+
 /** A process's `phys_footprint`, what Activity Monitor's Memory column shows and macOS counts against it. */
 const macFootprint = (pid: number): Held | undefined => {
   const asks = ['footprint', '-f', 'bytes', '-p', String(pid)]
@@ -281,7 +301,12 @@ const macFootprint = (pid: number): Held | undefined => {
   // since one of root's windows isn't brought to the front, and Chromium draws nothing in a window that isn't seen.
   if (footprintIn(said.stdout) === undefined) said = spawnSync('sudo', ['-n', ...asks], { encoding: 'utf8' })
   const mb = footprintIn(said.stdout)
-  if (mb !== undefined) return { mb, detail: {} }
+  if (mb !== undefined) {
+    const detail = footprintParts(said.stdout)
+    // Listed another way by this macOS: shown as it is, so the log still says what the footprint is made of.
+    if (Object.keys(detail).length === 0) console.warn(`footprint's kinds can't be read:\n${said.stdout}`)
+    return { mb, detail }
+  }
   // Gone while it was asked; anything else is a measure not taken, never a zero.
   if (spawnSync('ps', ['-p', String(pid)]).status !== 0) return undefined
   throw new Error(`footprint said nothing of ${pid}: ${said.stdout}${said.stderr}`)

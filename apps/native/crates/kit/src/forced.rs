@@ -24,7 +24,7 @@
 //! and `focus_visible` are the pointer's and the keyboard's or the forced ones.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     hash::{DefaultHasher, Hash as _, Hasher as _},
     rc::Rc,
 };
@@ -152,6 +152,11 @@ pub trait Forcer {
         let _ = kept;
         Forced::NONE
     }
+
+    /// The same of a control its component draws, where that is asked ([`on_control`]).
+    fn on_control(&self, kept: u64) -> Forced {
+        self.on(kept)
+    }
 }
 
 /// Forces the same states on every part: for a test that draws a part as forced.
@@ -185,11 +190,44 @@ pub(crate) fn kept(id: &ElementId) -> u64 {
 }
 
 /// What is forced on the control `id` as the element it is drawn as, for what of its look its component works out.
-pub(crate) fn on_control(id: &ElementId) -> Forced {
+pub fn on_control(id: &ElementId) -> Forced {
     match any() {
-        true => on(kept(id)),
+        true => {
+            let (id, forcers) = (kept(id), FORCERS.with(|forcers| forcers.borrow().clone()));
+            (forcers.iter()).fold(Forced::NONE, |forced, forcer| {
+                forced.or(forcer.on_control(id))
+            })
+        }
         false => Forced::NONE,
     }
+}
+
+/// Forces an element's states on the control a component draws for it (`<IconButton className={s.close} />`): the
+/// first that asks, as what else is in it is no such element.
+struct Stood {
+    forced: Forced,
+    control: Cell<Option<u64>>,
+}
+
+impl Forcer for Stood {
+    fn take(&self, _: &Kind) -> Forced {
+        Forced::NONE
+    }
+
+    fn on_control(&self, kept: u64) -> Forced {
+        let control = self.control.get().unwrap_or(kept);
+        self.control.set(Some(control));
+        match control == kept {
+            true => self.forced,
+            false => Forced::NONE,
+        }
+    }
+}
+
+/// `component`, drawn as an element with `forced` on it.
+pub(crate) fn stood(forced: Forced, component: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
+    let control = Cell::new(None);
+    scope(Rc::new(Stood { forced, control }), component).into_any_element()
 }
 
 /// What is forced on the part being made, as what forces states around it picks it: nothing, outside the gallery.
@@ -308,7 +346,7 @@ impl Element for Scoped {
 mod tests {
     use std::{cell::Cell, rc::Rc};
 
-    use super::{Forced, Forcer, Kind, take, within};
+    use super::{Forced, Forcer, Kind, Stood, on, on_control, take, within};
 
     /// Hovers the first button it is asked about.
     struct FirstButton(Cell<bool>);
@@ -340,6 +378,25 @@ mod tests {
         assert_eq!(taken, [Forced::NONE, Forced::HOVER, Forced::NONE]);
         // Nothing is left forced after it.
         assert_eq!(take(Kind::new("button")), Forced::NONE);
+    }
+
+    /// The control a component draws for an element is in its states, however often it asks; what else is in it isn't.
+    #[test]
+    fn an_elements_states_are_the_control_drawn_for_it() {
+        let stood = Rc::new(Stood {
+            forced: Forced::HOVER,
+            control: Cell::new(None),
+        });
+        let asked = within(stood, || {
+            [
+                on(1),
+                on_control(&"close".into()),
+                on_control(&"tip".into()),
+                on_control(&"close".into()),
+            ]
+        });
+        let (none, hover) = (Forced::NONE, Forced::HOVER);
+        assert_eq!(asked, [none, hover, none, hover]);
     }
 
     /// What a portal holds is outside every forcer, and the forcers are there again after it.
