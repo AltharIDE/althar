@@ -47,6 +47,8 @@ pub(crate) const MAIN: Main = Main {
         unopened: MainAppUnopened {
             title: "Althar couldn’t open its window",
             body: "This computer’s graphics driver can’t draw Althar. Your projects are as you left them.",
+            earlier: crate::generated::en::main::app::unopened_earlier,
+            earlier_ones: crate::generated::en::main::app::unopened_earlier_ones,
             body_on_linux: "Althar draws with Vulkan, and this computer has no driver for it. On most systems the package is mesa-vulkan-drivers. Your projects are as you left them.",
         },
         windows: MainAppWindows {
@@ -605,6 +607,16 @@ pub(crate) mod app {
     /// `main.app.taskFolders.link`
     pub(crate) fn task_folders_link(path: &str) -> String {
         format!("{} is a link to another folder. Choose another.", path)
+    }
+
+    /// `main.app.unopened.earlier`
+    pub(crate) fn unopened_earlier(version: &str, address: &str) -> String {
+        format!("Althar {} may still open here: {}", version, address)
+    }
+
+    /// `main.app.unopened.earlierOnes`
+    pub(crate) fn unopened_earlier_ones(address: &str) -> String {
+        format!("An earlier version may still open here: {}", address)
     }
 
     /// `main.app.updates.currentDetail`

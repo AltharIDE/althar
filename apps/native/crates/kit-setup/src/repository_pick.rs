@@ -20,7 +20,7 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::{Icon, IconName, device::device, mod_key},
     observe::Observe as _,
-    primitives::{Button, ButtonSize, Path, Pressable, after_frame, spoken_path},
+    primitives::{Button, ButtonSize, LineInput, Path, Pressable, after_frame, spoken_path},
     theme::colour,
 };
 use althar_words::{types::RepositoryPickText, words};
@@ -29,7 +29,7 @@ use gpui_kit::{
     GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
     ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled, Subscription, Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     div, point,
     prelude::FluentBuilder as _,
     px,
@@ -337,7 +337,7 @@ impl RenderOnce for RepositoryPick {
                                 .child(find_words.clone())
                                 .into_any_element()
                         } else {
-                            Input::new(&find).into_any_element()
+                            LineInput::new(&find).into_any_element()
                         })),
                 ),
         );
@@ -909,11 +909,15 @@ mod plays {
             halyard.node.toggled(),
             Some(gpui_kit::accesskit::Toggled::True)
         );
-        let kestrel = harness::node(
-            cx,
-            Role::CheckBox,
-            "kestrel ~/Projects/kestrel main · 2 h ago",
-        );
+        // Named by its path as it is drawn, which says where a folder gave way: these faces leave it short of room.
+        let kestrel = harness::nodes(cx)
+            .into_iter()
+            .find(|node| {
+                let name = node.node.label().unwrap_or_default().replace("/ ", "/");
+                node.node.role() == Role::CheckBox
+                    && name == "kestrel ~/Projects/kestrel main · 2 h ago"
+            })
+            .expect("kestrel's box");
         let bounds = kestrel.bounds;
         let _ = point(px(0.), px(0.));
         harness::click(

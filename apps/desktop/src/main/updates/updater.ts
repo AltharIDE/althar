@@ -1,18 +1,21 @@
 import { words } from '@althar/words'
 import { app, autoUpdater as squirrel, BrowserWindow, dialog } from 'electron'
 import updater from 'electron-updater'
+import { join } from 'node:path'
 
 import { answer } from '../ipc/ipc'
+import { follow } from './channel'
 import { runsHere } from './runsHere'
+import { tried, triedZip, trying } from './trial'
 import { checkFor, SETTLE, type UpdateGlance, type Updates, updating } from './updates'
 
 /*
  * The updater wired to Electron (ADR-024): electron-updater reads the feed,
- * latest-mac.yml on the repository's latest GitHub Release, and downloads
+ * althar-mac.yml on the repository's latest GitHub Release, and downloads
  * the zip it names; Squirrel.Mac checks the new app is signed as this one
  * is, and puts it in place, to install when Althar restarts or quits. On
- * Windows the feed is latest.yml and the download the NSIS installer, which
- * runs silently as Althar quits; on Linux, latest-linux.yml and the
+ * Windows the feed is althar.yml and the download the NSIS installer, which
+ * runs silently as Althar quits; on Linux, althar-linux.yml and the
  * AppImage. There, the update is ready once it is down. Checks run a little
  * after launch, then every four hours, and from the app menu. Only a
  * packaged app updates.
@@ -41,14 +44,14 @@ export const startUpdates = (
   changed: (glance: UpdateGlance) => void,
   opened: Promise<void> = Promise.resolve(),
   timing: (stage: string, duration?: number) => void = () => {},
+  cantOpen: (version: string, why: string) => void = () => {},
 ): Updates => {
   const { autoUpdater } = updater
   autoUpdater.autoDownload = true
   // Squirrel puts a downloaded update in place at once, and it installs as Althar quits.
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.allowPrerelease = false
-  const { isUpdateSupported } = autoUpdater
-  autoUpdater.isUpdateSupported = async (info) => runsHere(info) && (await isUpdateSupported(info))
+  follow(autoUpdater)
   const feed = testFeed(process.env.ALTHAR_UPDATE_FEED)
   if (feed !== null) autoUpdater.setFeedURL({ provider: 'generic', url: feed })
 
@@ -69,14 +72,25 @@ export const startUpdates = (
     },
     changed,
   )
+  const trials = trying(autoUpdater, {
+    platform: process.platform,
+    tries: (file) => (process.platform === 'darwin' ? triedZip(file, join(process.execPath, '../../..')) : tried(file)),
+    // On a Mac electron-updater still serves the zip it was about to give Squirrel, which is asked for it now.
+    place: () => (process.platform === 'darwin' ? squirrel.checkForUpdates() : updates.staged()),
+    left: updates.left,
+    failed: cantOpen,
+  })
+  const { isUpdateSupported } = autoUpdater
+  autoUpdater.isUpdateSupported = async (info) => runsHere(info) && trials.wanted(info) && (await isUpdateSupported(info))
   autoUpdater.on('checking-for-update', updates.checking)
   autoUpdater.on('update-available', (info) => updates.available(info.version))
   autoUpdater.on('update-not-available', updates.none)
   autoUpdater.on('error', (error) => updates.failed(error.message))
   // On a Mac, electron-updater's own update-downloaded comes as the zip is down; Squirrel's, once it has checked the app and put it in place.
   // Elsewhere Squirrel has no part, and the download is the update: the installer or AppImage runs as Althar quits.
+  // A version that can be tried is tried before either (trial.ts).
   if (process.platform === 'darwin') squirrel.on('update-downloaded', updates.staged)
-  else autoUpdater.on('update-downloaded', updates.staged)
+  autoUpdater.on('update-downloaded', (event) => void trials.downloaded(event))
 
   void opened.then(() => {
     setTimeout(() => void updates.check(), FIRST_CHECK)
@@ -180,14 +194,19 @@ export const holdUpdates = () => {
      * A packaged app looks for updates, and tells `changed` as one is ready, once `opened` settles. electron-updater supports
      * the Mac's zip, Windows' NSIS installer and the Linux AppImage; deb/rpm use their package managers.
      */
-    start: (changed: (glance: UpdateGlance) => void, opened: Promise<void>, timing: (stage: string, duration?: number) => void) => {
+    start: (
+      changed: (glance: UpdateGlance) => void,
+      opened: Promise<void>,
+      timing: (stage: string, duration?: number) => void,
+      cantOpen: (version: string, why: string) => void,
+    ) => {
       if (
         app.isPackaged &&
         (process.platform === 'darwin' ||
           process.platform === 'win32' ||
           (process.platform === 'linux' && process.env.APPIMAGE !== undefined))
       )
-        updates = startUpdates(changed, opened, timing)
+        updates = startUpdates(changed, opened, timing, cantOpen)
     },
     /** Whether work runs: nothing restarts into an update while it does. */
     working: (now: boolean) => updates?.working(now),

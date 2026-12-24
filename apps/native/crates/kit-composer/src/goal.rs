@@ -17,7 +17,7 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -301,7 +301,8 @@ impl RenderOnce for Goal {
                                 .text(t.objective),
                         )
                         .child(
-                            El::new().tag("textarea").element(
+                            El::new().tag("textarea").styling(
+                                // Its edge is the textarea's own, so the kit's round it isn't drawn.
                                 Field::area((id.clone(), "field"))
                                     .rows(3)
                                     .max_length(longest)
@@ -310,8 +311,7 @@ impl RenderOnce for Goal {
                                     .on_change(move |value, _, cx| {
                                         write.update(cx, |typed, _| *typed = value.clone())
                                     })
-                                    .w_full()
-                                    .my(px(4.)),
+                                    .shadow(Vec::new()),
                             ),
                         )
                         .child(
@@ -448,5 +448,44 @@ mod tests {
         assert!(button("Edit", cx).is_none());
         click(button("Cancel", cx).unwrap(), cx);
         assert!(button("Edit", cx).is_some());
+    }
+
+    /// The objective being changed is a field as wide as the details, in the one edge its rule draws it.
+    #[test]
+    fn the_objective_being_changed_is_a_field_as_wide_as_the_details() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let mut props = goal(None);
+            props.expanded = true;
+            Goal::new("goal", props)
+                .on_edit(|_, _, _| {})
+                .into_any_element()
+        });
+        let whole = with_role(Role::Region, cx)[0].bounds;
+        let edit = (with_role(Role::Button, cx).into_iter())
+            .find(|node| node.node.label() == Some("Edit"))
+            .unwrap();
+        click(edit.bounds.center(), cx);
+        let field = with_role(Role::MultilineTextInput, cx)[0].bounds;
+        // The card's line and the details' padding each side.
+        assert_eq!(field.size.width, whole.size.width - gpui_kit::px(22.));
+    }
+
+    /// Nothing behind the task takes no room beside its goal, not the row's gap either.
+    #[test]
+    fn nothing_behind_the_task_takes_no_room_beside_its_goal() {
+        use gpui_kit::ParentElement as _;
+        let wide = |behind: bool| {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let nothing = crate::behind::Behind::new("behind", Default::default());
+                let row = div().flex().gap(gpui_kit::px(6.));
+                let row = row.child(Goal::new("goal", goal(None)));
+                let row = row.when(behind, |row| row.child(nothing));
+                div().flex().child(row).into_any_element()
+            });
+            with_role(Role::Region, cx)[0].bounds.size.width
+        };
+        assert_eq!(wide(true), wide(false));
     }
 }

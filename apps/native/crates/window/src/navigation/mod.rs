@@ -135,6 +135,24 @@ impl Navigator {
         });
     }
 
+    /// A project of `on`'s with no tab, closed or removed, keeps no screen, nor do its tasks, but for the one on show:
+    /// brought back, it opens anew.
+    pub fn keep_tabbed(
+        &mut self,
+        on: &str,
+        open: &[String],
+        project_of: impl Fn(&str) -> Option<String>,
+    ) {
+        self.kept.keep_only(|place| {
+            let project = match &place.at {
+                At::Project { project_id, .. } => Some(project_id.clone()),
+                At::Thread { thread_id } => project_of(thread_id),
+                _ => None,
+            };
+            place.workspace != on || project.is_none_or(|id| open.contains(&id))
+        });
+    }
+
     /// The project being made is made, or let go: its page goes, but while it is on show.
     pub fn close_new(&mut self, on: &str) {
         (self.kept).keep_only(|place| place.at != At::New || place.workspace != on);
@@ -216,6 +234,25 @@ mod tests {
             navigator.kept().has("ws_2/project:p1"),
             "another workspace's project of that id stays"
         );
+    }
+
+    #[test]
+    fn a_project_with_no_tab_keeps_no_screen_once_it_isnt_on_show() {
+        let mut navigator = Navigator::new();
+        let project_of = |thread: &str| (thread == "t1").then(|| "p1".to_owned());
+        navigator.go(Place::thread("t1"), 0, true);
+        navigator.go(Place::project("p1"), 0, true);
+        let kept = |navigator: &Navigator| -> Vec<String> {
+            let screens = navigator.kept().screens().iter();
+            screens.map(|screen| screen.key.clone()).collect()
+        };
+        // Removed while it is on show: its screen stays until the window is elsewhere.
+        navigator.keep_tabbed("here", &["p2".to_owned()], project_of);
+        assert_eq!(kept(&navigator), ["here/home", "here/project:p1"]);
+        navigator.go(Place::home(), 0, true);
+        navigator.go(Place::project("p2"), 0, true);
+        navigator.keep_tabbed("here", &["p2".to_owned()], project_of);
+        assert_eq!(kept(&navigator), ["here/home", "here/project:p2"]);
     }
 
     #[test]

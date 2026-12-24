@@ -3,6 +3,7 @@ import { Socket } from 'node:net'
 
 import { type Channels, channelsOver } from './channels'
 import type { Hearing, Parent, ParentClient } from './parent'
+import { pipeFetch } from './pipeFetch'
 
 /*
  * The native app, as the runtime's parent (docs/plans/native.md, "Processes"). It starts the runtime on the Node it ships
@@ -20,12 +21,11 @@ import type { Hearing, Parent, ParentClient } from './parent'
  * The pipe closing is the app gone, crashed or not, and the runtime shuts down as if asked: nothing of Althar's runs on
  * with no app to answer for it.
  *
- * Code hosts and trackers are called over Node's own fetch here, not Chromium's (electronParent.ts). The app starts
- * Node with `--use-system-ca`, so the certificates the system trusts, a company's own among them, are trusted here too,
- * and with the proxy the system is set to use, as Chromium's network found it, in the variables Node follows
- * (`--use-env-proxy`). What Chromium did beyond that isn't here: a proxy chosen by a script (PAC, WPAD), a SOCKS
- * proxy, a proxy's sign-in by the system's own account (NTLM, Kerberos), a client certificate, and Chromium's
- * revocation checks.
+ * Code hosts and trackers are called by the app for the runtime (pipeFetch.ts), as Chromium's network called them under
+ * Electron (electronParent.ts): by the system's proxies and its certificates. What else the runtime asks of the network
+ * goes over Node's own, as there. The app starts Node with `--use-system-ca`, so the certificates the system trusts, a
+ * company's own among them, are trusted there too, and with a proxy it found in the variables Node follows
+ * (`--use-env-proxy`). What Chromium did beyond that isn't here: a client certificate, and its revocation checks.
  */
 
 /**
@@ -110,6 +110,7 @@ const connectionSaid = (said: unknown) => {
  */
 export const pipeParent = (channels: Channels): Parent => {
   const { control } = channels
+  const calls = pipeFetch((message) => control.post(message))
   let hearing: Hearing | undefined
   const said: Array<unknown> = []
   const clients: Array<ParentClient> = []
@@ -117,6 +118,7 @@ export const pipeParent = (channels: Channels): Parent => {
   const hand = (client: ParentClient) => (hearing === undefined ? void clients.push(client) : hearing.client(client))
 
   control.listen((message) => {
+    if (calls.heard(message)) return
     const connection = connectionSaid(message)
     if (connection === undefined) return say(message)
     if (connection.type === 'close-window') return channels.shut(connection.c)
@@ -128,7 +130,10 @@ export const pipeParent = (channels: Channels): Parent => {
     }
     hand({ port, role: connection.role })
   })
-  control.closed(() => say({ type: 'shutdown' }))
+  control.closed(() => {
+    calls.closed()
+    say({ type: 'shutdown' })
+  })
 
   return {
     post: (message) => control.post(message),
@@ -137,6 +142,6 @@ export const pipeParent = (channels: Channels): Parent => {
       for (const message of said.splice(0)) given.said(message)
       for (const client of clients.splice(0)) given.client(client)
     },
-    fetch: (input, init) => fetch(input, init),
+    fetch: calls.fetch,
   }
 }

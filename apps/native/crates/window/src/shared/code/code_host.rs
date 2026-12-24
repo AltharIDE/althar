@@ -627,6 +627,13 @@ impl CodePanel {
         self.change.borrow().watch.as_ref()?.data()
     }
 
+    /// Whether what the task changed couldn't be read, with nothing read of it before.
+    pub fn change_failed(&self) -> bool {
+        let change = self.change.borrow();
+        (change.watch.as_ref())
+            .is_some_and(|watch| watch.data().is_none() && watch.failed().is_some())
+    }
+
     /// Where it was read from.
     pub fn where_from(&self, now: Timestamp) -> Option<CodeWhere> {
         where_of(self.place.data().as_deref(), &self.open.found, now)
