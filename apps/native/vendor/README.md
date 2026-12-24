@@ -721,11 +721,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    border or a shadow, and each row of each line, where they were laid out, whatever mask or opacity kept them from
    showing: what the welcome's scenes are traced in pencil from, as the web's are from their elements' boxes.
 
-161. **A fallback family named is drawn at its nearest weight** (`cosmic-text`, tested in `gpui_renderer_wgpu`). A family
-    of the words' list with no face at exactly their weight was passed over for the font the system finds for the
-    character: Inter's files at 500 and 600 drew no arrow among words at 550, and another font's stood there. Its nearest face is
-    taken, as a browser takes it.
-
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

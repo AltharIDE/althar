@@ -2093,6 +2093,27 @@ pub struct PaintedText {
     pub turns: u8,
 }
 
+impl Window {
+    /// Starts keeping the boxes and lines of text painted from here on, where they are laid out,
+    /// whether or not a mask or an opacity lets them show: each box with a fill, a border or a
+    /// shadow, and each row of each line. For what draws an outline of a part before it shows: it
+    /// starts this before the part is painted and ends it after ([`Self::end_trace`]).
+    pub fn start_trace(&mut self) {
+        self.traced = Some(Vec::new());
+    }
+
+    /// What has been painted since [`Self::start_trace`], in the order it was.
+    pub fn end_trace(&mut self) -> Vec<Traced> {
+        self.traced.take().unwrap_or_default()
+    }
+
+    pub(crate) fn trace(&mut self, bounds: Bounds<Pixels>, radius: Pixels, text: bool) {
+        if let Some(traced) = self.traced.as_mut() {
+            traced.push(Traced { bounds, radius, text });
+        }
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 impl Window {
     /// Starts keeping each line of text this window paints, or stops, for a test that reads
@@ -2122,25 +2143,6 @@ impl Window {
         let result = f(self);
         let probed = std::mem::replace(&mut self.opacity_probe, outer).flatten();
         (result, probed.unwrap_or(self.element_opacity))
-    }
-
-    /// Starts keeping the boxes and lines of text painted from here on, where they are laid out,
-    /// whether or not a mask or an opacity lets them show: each box with a fill, a border or a
-    /// shadow, and each row of each line. For what draws an outline of a part before it shows: it
-    /// starts this before the part is painted and ends it after ([`Self::end_trace`]).
-    pub fn start_trace(&mut self) {
-        self.traced = Some(Vec::new());
-    }
-
-    /// What has been painted since [`Self::start_trace`], in the order it was.
-    pub fn end_trace(&mut self) -> Vec<Traced> {
-        self.traced.take().unwrap_or_default()
-    }
-
-    pub(crate) fn trace(&mut self, bounds: Bounds<Pixels>, radius: Pixels, text: bool) {
-        if let Some(traced) = self.traced.as_mut() {
-            traced.push(Traced { bounds, radius, text });
-        }
     }
 
     /// Whether this window is keeping the lines it paints.
