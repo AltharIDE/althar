@@ -255,6 +255,34 @@ pub fn dom_of(page: &Page, element: &Element) -> Option<usize> {
     }
 }
 
+/// Whether an element, or anything it stands in, is wholly transparent (`opacity: 0`): as the CSS engine has it, and
+/// where what fades is no element of its (a dialog coming in), as it was painted, itself or the words in it.
+pub fn transparent(page: &Page, element: &Element) -> bool {
+    let first = dom_of(page, element);
+    let mut node = match element {
+        Element::Node(id) => Some(*id),
+        _ => None,
+    };
+    let mut at = first;
+    while let Some(index) = at {
+        let dom = &page.dom[index];
+        if computed(dom, "opacity") == Some("0") {
+            return true;
+        }
+        node = node.or(dom.node);
+        at = dom.parent;
+    }
+    match (node.and_then(|id| page.node(id)), first) {
+        (Some(node), _) => node.transparent,
+        (None, Some(index)) => {
+            let lines = page.lines.get(page.dom[index].lines.clone());
+            let lines = lines.unwrap_or_default();
+            !lines.is_empty() && lines.iter().all(|line| line.opacity == 0.)
+        }
+        (None, None) => false,
+    }
+}
+
 /// Where an element of the CSS engine's is in the page now.
 pub fn dom_index(page: &Page, at: &DomAt) -> Option<usize> {
     // Two may be kept by one name: which of them it is, its tag says, as its classes may change; and else its classes.
@@ -1228,6 +1256,25 @@ mod tests {
         assert_eq!(pressed(50., 30.), Some(super::element_at(&page, 2)));
         assert_eq!(pressed(15., 85.), Some(super::element_at(&page, 3)));
         assert_eq!(pressed(150., 30.), None);
+    }
+
+    /// What is in an element at `opacity: 0` doesn't show, however it is drawn itself; in one part faded, it does.
+    #[test]
+    fn what_a_transparent_element_holds_is_transparent() {
+        let mut page = Page::default();
+        let at = |opacity: &str, parent| {
+            let mut element = element("div", Bounds::default(), parent);
+            element.computed = vec![("opacity".into(), opacity.to_owned().into())];
+            element
+        };
+        page.dom = vec![
+            at("0", None),
+            at("1", Some(0)),
+            at("0.5", None),
+            at("1", Some(2)),
+        ];
+        let transparent = |index| super::transparent(&page, &super::element_at(&page, index));
+        assert_eq!([0, 1, 2, 3].map(transparent), [true, true, false, false]);
     }
 
     /// A scroller goes as far as its padding and what it holds are longer than it, as `scrollHeight` counts them.

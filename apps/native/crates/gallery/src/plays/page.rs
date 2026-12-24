@@ -41,6 +41,8 @@ pub struct Node {
     pub invalid: bool,
     pub busy: bool,
     pub modal: bool,
+    /// Painted at no opacity at all, its own times what it stands in.
+    pub transparent: bool,
     pub readonly: bool,
     pub current: Option<String>,
     pub haspopup: Option<String>,
@@ -615,6 +617,7 @@ fn node_of(aria: &Value, record: &observe::Node, parent: Option<u64>) -> Node {
         ],
         bounds: record.bounds,
         layer: record.layer,
+        transparent: record.opacity == 0.,
         lines: record.lines.clone(),
     }
 }

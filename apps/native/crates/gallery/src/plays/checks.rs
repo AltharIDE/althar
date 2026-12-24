@@ -660,9 +660,12 @@ pub(super) fn side_of(bounds: Bounds<Pixels>, side: &str) -> Run<f64> {
     Ok(f32::from(value) as f64)
 }
 
-/// Whether an element shows, as jest-dom's `toBeVisible` reads it: there, and not wholly transparent. Words are
-/// transparent where they were painted so; a part holding words, where all of them were.
+/// Whether an element shows, as jest-dom's `toBeVisible` reads it: there, and neither it nor anything it stands in
+/// wholly transparent. Words are transparent where they were painted so; a part holding words, where all of them were.
 fn visible(page: &Page, element: &Element) -> bool {
+    if targets::transparent(page, element) {
+        return false;
+    }
     match element {
         Element::Node(id) => {
             let Some(node) = page.node(*id) else {
