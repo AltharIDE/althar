@@ -1788,20 +1788,6 @@ fn escape(key: &mut EscapeKey, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Shuts the layer `id`'s overlay, as a part inside it asks.
-pub fn close_layer(id: u64, window: &mut Window, cx: &mut App) {
-    let close = cx.try_global::<Layers>().and_then(|layers| {
-        layers
-            .open
-            .iter()
-            .find(|open| open.id == id && open.alive.strong_count() > 0)
-            .and_then(|open| open.close.borrow().clone())
-    });
-    if let Some(close) = close {
-        close(window, cx);
-    }
-}
-
 /// Whether something is open over the page in `window`, which has the keys until Escape closes it (`overlaid`): not a
 /// tooltip or a preview, which only says more of what is under it.
 pub fn overlaid(window: &Window, cx: &App) -> bool {

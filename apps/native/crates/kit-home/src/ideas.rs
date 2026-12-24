@@ -838,7 +838,6 @@ mod tests {
     #[test]
     fn waits_while_a_field_is_in_use() {
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let cx = open(&mut app, |_, _| {
             let ideas =
                 Ideas::new("ideas", props(&POOL, Some(0), 1000, true)).on_take(|_, _, _| {});

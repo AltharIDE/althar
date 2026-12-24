@@ -1217,7 +1217,7 @@ mod tests {
     };
 
     use super::{Select, SelectOption, SelectVariant};
-    use crate::primitives::harness::{Count, after, app, click, keys, nodes, open};
+    use crate::harness::{Count, after, app, click, keys, nodes, open};
 
     fn options(count: usize) -> Vec<SelectOption> {
         (1..=count)

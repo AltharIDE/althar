@@ -379,7 +379,7 @@ mod tests {
         use gpui_kit::{IntoElement, Role};
 
         use super::FileChanges;
-        use crate::primitives::harness::{app, nodes, open};
+        use crate::harness::{app, nodes, open};
         let mut app = app();
         let cx = open(&mut app, |_, _| {
             FileChanges::new(
