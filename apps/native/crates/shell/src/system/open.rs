@@ -422,4 +422,93 @@ mod tests {
             );
         }
     }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "opens windows of Explorer on the screen"]
+    fn tries_each_way_to_select() {
+        use windows::Win32::System::Com::{
+            COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx,
+        };
+        use windows::core::HSTRING;
+        use windows_sys::Win32::UI::Shell::{ILCreateFromPathW, SHOpenFolderAndSelectItems};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let asks = |label: &str| {
+            let ask = "@((New-Object -ComObject Shell.Application).Windows() | ForEach-Object { 'window ' + $_.HWND + ' ' + $_.LocationURL + ' view ' + $_.Document.CurrentViewMode + ' items ' + $_.Document.Folder.Items().Count + ' focused ' + $_.Document.FocusedItem.Path + ' chosen ' + (@($_.Document.SelectedItems() | ForEach-Object { $_.Path }) -join ',') }) -join \"`n\"";
+            let asked = Command::new("powershell")
+                .args(["-NoProfile", "-Command", ask])
+                .output()
+                .unwrap();
+            println!(
+                "== {label}\n{}{}",
+                String::from_utf8_lossy(&asked.stdout),
+                String::from_utf8_lossy(&asked.stderr)
+            );
+        };
+        let wait = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+        let made = |name: &str| {
+            let folder = root.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join("a.txt"), "a").unwrap();
+            let file = folder.join("b.txt");
+            std::fs::write(&file, "b").unwrap();
+            file
+        };
+        let shell = |file: std::path::PathBuf, multi: bool, whole: bool, pumps: u64| {
+            std::thread::spawn(move || unsafe {
+                let com = CoInitializeEx(
+                    None,
+                    if multi {
+                        COINIT_MULTITHREADED
+                    } else {
+                        COINIT_APARTMENTTHREADED
+                    },
+                );
+                let folder = HSTRING::from(file.parent().unwrap());
+                let name = HSTRING::from(file.as_path());
+                let (within, item) = (
+                    ILCreateFromPathW(folder.as_ptr()),
+                    ILCreateFromPathW(name.as_ptr()),
+                );
+                let chosen = [item.cast_const()];
+                let began = std::time::Instant::now();
+                let said = if whole {
+                    SHOpenFolderAndSelectItems(item, 0, std::ptr::null(), 0)
+                } else {
+                    SHOpenFolderAndSelectItems(within, 1, chosen.as_ptr(), 0)
+                };
+                println!("com {com:?} said {said:#x} in {:?}", began.elapsed());
+                let until = std::time::Instant::now() + std::time::Duration::from_millis(pumps);
+                while std::time::Instant::now() < until {
+                    let mut message: MSG = std::mem::zeroed();
+                    while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                        DispatchMessageW(&message);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            })
+        };
+        shell(made("pumped"), false, false, 4000).join().unwrap();
+        asks("pumped 4 s");
+        shell(made("whole"), false, true, 4000).join().unwrap();
+        asks("whole item, pumped 4 s");
+        shell(made("multi"), true, false, 4000).join().unwrap();
+        asks("multithreaded");
+        let twice = made("twice");
+        shell(twice.clone(), false, false, 3000).join().unwrap();
+        shell(twice, false, false, 3000).join().unwrap();
+        asks("asked twice");
+        let file = made("explorer");
+        {
+            use std::os::windows::process::CommandExt as _;
+            let _ = Command::new("explorer")
+                .raw_arg(format!("/select,\"{}\"", file.display()))
+                .status();
+        }
+        wait(5000);
+        asks("explorer /select");
+    }
 }
