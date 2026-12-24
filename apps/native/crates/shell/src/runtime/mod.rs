@@ -32,7 +32,6 @@ mod host;
 mod launch;
 mod log;
 pub(crate) mod proxy;
-pub(crate) mod relay;
 mod restarts;
 mod stream;
 

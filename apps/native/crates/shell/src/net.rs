@@ -126,15 +126,6 @@ pub fn ways_for(url: &str) -> Vec<String> {
     proxy_for(url, found()).into_iter().collect()
 }
 
-/// The way on for a connection of the app's own making: the proxies the system says for where it goes, one spoken to over
-/// TLS trusted as the app's own HTTPS is.
-pub(crate) fn onward() -> althar_ways::Onward {
-    althar_ways::Onward {
-        upstream: std::sync::Arc::new(ways_for),
-        secures: Some(std::sync::Arc::new(over_tls)),
-    }
-}
-
 /// The proxy a request takes of those said: the first it can go through; none where the first of those is no proxy.
 fn taken(ways: &[String]) -> Option<Proxy> {
     ways.iter()
@@ -156,13 +147,7 @@ fn ring() -> Arc<rustls::crypto::CryptoProvider> {
 
 /// An agent for a request to `url`, waiting at most `timeout` for it whole; none for no limit.
 pub fn agent_for(url: &str, timeout: Option<Duration>) -> Agent {
-    let ways = ways_for(url);
-    // ureq takes one: of several, the app's relay tries each in turn.
-    let relay = || crate::runtime::relay::address().and_then(|at| Proxy::new(at).ok());
-    match ways.len() > 1 {
-        true => agent_by(relay().or_else(|| taken(&ways)), timeout),
-        false => agent_by(taken(&ways), timeout),
-    }
+    agent_by(taken(&ways_for(url)), timeout)
 }
 
 fn agent_by(proxy: Option<Proxy>, timeout: Option<Duration>) -> Agent {

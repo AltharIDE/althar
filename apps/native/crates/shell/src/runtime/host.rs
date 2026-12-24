@@ -22,10 +22,10 @@ use super::frames::{
 };
 use super::launch::{self, Pipe, Process, find_bundle, find_node, keep_to_itself, launching};
 use super::log::RuntimeLog;
+use super::proxy;
 use super::restarts::{AfterExit, Exited, Restarts};
 use super::stream::{self, Stream};
 use super::{Role, RuntimeEvent, RuntimeOptions};
-use super::{proxy, relay};
 use crate::resources;
 
 /// How long a runtime asked to stop has before it is killed: every session stopped and recorded takes a moment.
@@ -620,10 +620,7 @@ fn start(
     let inherited: Vec<(OsString, OsString)> = crate::system::graphics::given().collect();
     #[cfg(not(target_os = "linux"))]
     let inherited: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let system = match relay::address() {
-        Some(address) => Some(proxy::System::Relay(address.to_owned())),
-        None => proxy::system(&|name| std::env::var(name).ok()),
-    };
+    let system = proxy::system(&|name| std::env::var(name).ok());
     let (ours, mut process) = launch::start(
         &node,
         launching(options, &node, &bundle, &inherited, system),
