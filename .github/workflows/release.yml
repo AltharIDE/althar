@@ -540,12 +540,19 @@ jobs:
           merge-multiple: true
           path: release
       - uses: actions/setup-node@v5
-        if: ${{ needs.check.outputs.native == 'true' }}
         with:
           node-version-file: .node-version
+      # Every app from 0.13 on reads althar*.yml, and an older one latest*.yml (apps/desktop/src/main/updates/channel.ts).
+      - name: An Electron release's feeds, by both their names
+        if: ${{ needs.check.outputs.native != 'true' }}
+        run: node apps/desktop/scripts/feeds.ts release
       - name: Every system's files are there, and its feeds say so
         if: ${{ needs.check.outputs.native == 'true' }}
         run: node apps/native/scripts/package/releaseFiles.ts --all release
+      # 0.12 and older are told of the last Electron version alone, and go on from there.
+      - name: What a native release says to an older app
+        if: ${{ needs.check.outputs.native == 'true' }}
+        run: node apps/native/scripts/package/olderFeeds.ts release
       - name: The draft release
         run: |
           notes="apps/desktop/release-notes/$VERSION.md"
