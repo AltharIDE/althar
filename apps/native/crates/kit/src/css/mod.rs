@@ -15,6 +15,7 @@
 pub mod el;
 mod gradient;
 pub mod kept;
+mod lately;
 mod marker;
 pub mod resolve;
 pub mod select;
