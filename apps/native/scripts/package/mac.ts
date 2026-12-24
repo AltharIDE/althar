@@ -5,14 +5,14 @@ import { join, relative } from 'node:path'
 
 import { machOFiles } from '../../../desktop/scripts/archs.ts'
 
+import { OLDEST_MAC } from './needs.ts'
+
 /*
  * Althar.app: the program, the web helper in app bundles of its own among the frameworks, as Chromium wants the program that starts
  * CEF (crates/web-helper/macos/bundles.sh says why), and the resources. Signed deepest first, each program under the hardened
  * runtime with only what it needs, with Althar's Developer ID where there is one, or ad hoc.
  */
 
-/** Apple's oldest system Althar opens on: the Node it carries is built for no older. */
-const OLDEST = '13.5'
 const APP_ID = 'dev.althar.app'
 const HELPER = 'Althar Web Helper'
 /** The helper's own bundle, and one for each kind of subprocess Chromium starts by another name. */
@@ -41,7 +41,7 @@ const common = (name: string, id: string, version: string) => ({
   CFBundlePackageType: 'APPL',
   CFBundleVersion: version,
   CFBundleShortVersionString: version,
-  LSMinimumSystemVersion: OLDEST,
+  LSMinimumSystemVersion: OLDEST_MAC,
   NSSupportsAutomaticGraphicsSwitching: true,
 })
 
