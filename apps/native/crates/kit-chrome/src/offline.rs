@@ -245,6 +245,8 @@ pub(crate) mod harness {
 
     impl Render for Harness {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            // A draw that changes what it drew from is followed by another before `frame` returns: the last is the one read.
+            althar_kit::observe::begin_frame(window);
             let theme = *cx.theme();
             div()
                 .size_full()
@@ -282,12 +284,15 @@ pub(crate) mod harness {
         cx
     }
 
-    /// Draws the window's next frame, as the gallery does.
+    /// Draws the window's next frame, as the gallery does: once what its last asked for is done, and what that told of is
+    /// heard, so the frame drawn has it.
     pub(crate) fn frame(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
         cx.update(|window, cx| {
             althar_kit::observe::begin_frame(window);
             window.keep_painted_text(true);
-            window.simulate_next_frame(cx);
             window.refresh();
             window.draw(cx).clear(cx);
         });

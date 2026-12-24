@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, Schedule to SnapshotFolderId.
+//! The wire's types, SayPresencePayload to SmallChangeStepKey.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -13,6 +13,18 @@ use serde_json::{Map, Value};
 use super::*;
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
+
+/// What `SayPresence` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct SayPresencePayload {
+    #[serde(rename = "projectId", default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(rename = "threadId", default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
 
 tagged_union! {
     /// The contract's `Schedule`. Told apart by `every`.
@@ -2112,6 +2124,3 @@ literals! {
         Review = "review",
     }
 }
-
-/// The contract's `SnapshotFolderId`.
-pub type SnapshotFolderId = String;

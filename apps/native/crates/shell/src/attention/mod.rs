@@ -111,6 +111,7 @@ struct State {
 struct Shared {
     preferences: Arc<Preferences>,
     hooks: Arc<dyn AttentionHooks>,
+    log: MainLog,
     desktop: Box<dyn Desktop>,
     awake: KeepingAwake,
     state: Mutex<State>,
@@ -169,7 +170,7 @@ impl Attention {
                     }
                 })
             };
-            let told = hooks.clone();
+            let (told, says) = (hooks.clone(), log.clone());
             let awake = KeepingAwake::new(power, move |refused, why| {
                 if refused {
                     log.warn(
@@ -184,6 +185,7 @@ impl Attention {
             Shared {
                 preferences,
                 hooks,
+                log: says,
                 desktop: desktop(heard),
                 awake,
                 state: Mutex::new(State {
@@ -444,6 +446,10 @@ impl Attention {
         if let Some(became) = became {
             let changed = self.state().heard.heard(became);
             if changed.is_some() {
+                if let NoticeEvent::Failed(_, why) = &event {
+                    let why = [("why", why.clone().into())];
+                    (self.shared.log).warn("The system turned a notification away", &why);
+                }
                 self.shared.hooks.notifications(&self.notifications_state());
             }
         }
