@@ -37,6 +37,7 @@ pub mod dictation;
 pub mod edge;
 pub mod links;
 pub mod net;
+mod net_sign_in;
 mod net_tls;
 pub mod places;
 pub mod preferences;

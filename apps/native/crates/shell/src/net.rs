@@ -1,16 +1,20 @@
 //! The app's own HTTPS, as Chromium's network was Electron main's: what updates, crash reports, usage data and a
 //! report's delivery send and fetch. Through the proxy the person's system says for each address, as pages go
 //! (`system/proxies`), and trusting the system's own certificates, as Chromium
-//! did. Blocking: each caller is a thread of the shell's own, never one that answers the person.
+//! did; signed in to a proxy that asks as the system's own account ([`crate::net_sign_in`]). Blocking: each caller is a thread of the shell's own, never one that answers the person.
 
 use std::collections::HashMap;
 use std::io;
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
-use ureq::{Agent, Proxy};
+use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{Connector as _, NextTimeout, RustlsConnector};
+use ureq::{Agent, Proxy, ProxyProtocol};
+
+use crate::net_sign_in::ThroughProxy;
 
 #[cfg(not(target_os = "linux"))]
 use crate::runtime::proxy;
@@ -127,6 +131,8 @@ pub fn ways_for(url: &str) -> Vec<String> {
     proxy_for(url, found()).into_iter().collect()
 }
 
+/// How long a connection may take to be made.
+const CONNECTS: Duration = Duration::from_secs(15);
 /// How long a proxy has to answer before the next said is tried.
 const ANSWERS: Duration = Duration::from_secs(5);
 /// How long one that didn't answer is tried last, as Chromium had it.
@@ -210,14 +216,67 @@ fn agent_by(proxy: Option<Proxy>, timeout: Option<Duration>) -> Agent {
         .root_certs(roots())
         .unversioned_rustls_crypto_provider(ring())
         .build();
-    Agent::config_builder()
+    // A proxy with no name or password of its own may ask for the system's account, which ureq can't give.
+    let signs = proxy.as_ref().filter(|proxy| {
+        let tunnels = matches!(proxy.protocol(), ProxyProtocol::Http | ProxyProtocol::Https);
+        tunnels && proxy.username().is_none()
+    });
+    let through = signs.map(through);
+    let config = Agent::config_builder()
         .tls_config(tls)
-        .proxy(proxy)
+        .proxy(proxy.filter(|_| through.is_none()))
         .timeout_global(timeout)
-        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_connect(Some(CONNECTS))
         .user_agent(format!("Althar/{}", crate::VERSION))
-        .build()
-        .new_agent()
+        .build();
+    match through {
+        // The proxy finds where it goes: a name only it knows isn't looked up here.
+        Some(through) => Agent::with_parts(
+            config,
+            through.chain(RustlsConnector::default()),
+            LeftToTheProxy,
+        ),
+        None => config.new_agent(),
+    }
+}
+
+/// The way through `proxy`, signed in to as the system's account where it asks.
+fn through(proxy: &Proxy) -> ThroughProxy {
+    let (host, port) = (proxy.host().to_owned(), proxy.port());
+    let sealed = proxy.protocol() == ProxyProtocol::Https;
+    let name = host.clone();
+    ThroughProxy {
+        host,
+        connect: Box::new(move || {
+            let bare = name.trim_start_matches('[').trim_end_matches(']');
+            let mut why = io::Error::other("the proxy has no address");
+            for at in (bare, port).to_socket_addrs()? {
+                match TcpStream::connect_timeout(&at, CONNECTS) {
+                    Ok(there) if sealed => return over_tls(there, &name),
+                    Ok(there) => return Ok(there),
+                    Err(error) => why = error,
+                }
+            }
+            Err(why)
+        }),
+    }
+}
+
+/// Names looked up by the proxy a request goes through: ureq is given an address that stands for none.
+#[derive(Debug)]
+struct LeftToTheProxy;
+
+impl Resolver for LeftToTheProxy {
+    fn resolve(
+        &self,
+        _: &ureq::http::Uri,
+        _: &ureq::config::Config,
+        _: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let mut none = self.empty();
+        none.push(SocketAddr::from(([0, 0, 0, 0], 0)));
+        Ok(none)
+    }
 }
 
 /// Speaks TLS on a connection to a proxy, trusting what the system trusts: [`crate::net_tls::over_tls`].
