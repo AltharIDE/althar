@@ -105,6 +105,30 @@ until the new one is in its place. So it is tried first, by what the last Electr
 
 Native putting Electron back by itself was weighed and left out.
 
+**What the last Electron version must carry**, whichever one that is. All of it is in `apps/desktop` and the release workflow, and
+needs nothing of the native app, so it can go to main as one pull request; until it has, `storeKnown.ts` refuses a native release.
+
+| What | Files | Commits |
+| --- | --- | --- |
+| Leaves alone what this computer is too old for | `src/main/updates/runsHere.ts`, its line in `updater.ts`; `tests/main/updates/runsHere.test.ts` | 82f504a0f |
+| Reads `althar*.yml`, and its release carries it beside `latest*.yml` | `src/main/updates/channel.ts`, its line in `updater.ts`; `scripts/feeds.ts`; in `release.yml`, the draft's step that names both and Node set up for every release; `tests/scripts/releaseFeeds.test.ts`; `README.md`, `docs/decisions/packaging.md` | d05928092 |
+| Tries a version before it is put in place | `src/main/updates/trial.ts`, `updater.ts`, `left` in `updates.ts`, what `main.ts` gives `updates.start`; `cantOpen` in `src/main/diagnostics/crashReports.ts`; `tests/main/updates/trial.test.ts` | 103f9abd6, 948195f54 |
+| Every migration of the native app's store | `packages/persistence-sqlite/src/migrations`; main has them | none |
+
+**The move, tried whole**: `ALTHAR_PACKAGED_MOVE=1 bunx playwright test e2e/updatesToNative.spec.ts --trace off` in `apps/desktop`,
+with `ALTHAR_E2E_APP=native`, once both apps are packaged (`bun run package` in `apps/desktop`; `bun run package --unsigned` in
+`apps/native`) and `apps/desktop` is built again with the tests' hooks (`ALTHAR_TEST_HOOKS=1 bun run build`), as is the native app.
+On Linux it runs in a session with a keyring: `dbus-run-session -- sh -c 'printf pw | gnome-keyring-daemon --unlock
+--components=secrets && …'`. It makes a profile with a project, a chat, a sign-in whose token the keyring seals, and settings; the packaged Electron app then updates itself from a release served
+there, and all of it is looked for in the native one. Then the same with a native app that can't open. On Linux that is one with no
+driver for Vulkan; a Mac and Windows take a package built with `ALTHAR_TRIAL_FAILS=1`, its folder named by `ALTHAR_FAILING_PACKAGES`.
+A Mac wants both apps signed by one identity (`ALTHAR_MAC_IDENTITY`; one made on the runner will do), and Windows a computer of
+nobody's, as its installer has one place for the app. The debs are `move-over`'s, with Electron's packages from here:
+`CI=true ALTHAR_ELECTRON_PACKAGES=<apps/desktop/out/dist> bun run move-over` in `apps/native`.
+
+Run whole on Linux on 24 December, both ways and the debs, with 0.13.0 as built from here in the last Electron version's place. Not yet
+on a Mac or Windows.
+
 **Left behind, on purpose**: the native app clears nothing of Electron's in its first releases, so that a person can go back. In the
 window folder stay what Electron's window kept (`Local Storage`, `Preferences`), Chromium's caches and, for pages beside,
 `Partitions`: their cookies, storage and caches. After one short use of 0.12.1, on CI, 7 to 13 MB, most of it compiled code and
