@@ -41,7 +41,7 @@ export const Dark: Story = {
 }
 
 export const AllStates: Story = {
-  parameters: statesOn({ hover: 'button:last-child', focus: 'button:last-child', pressed: 'button:last-child' }),
+  parameters: statesOn({ hover: 'button:last-of-type', focus: 'button:last-of-type', pressed: 'button:last-of-type' }),
   render: () => (
     <States
       size="thread"

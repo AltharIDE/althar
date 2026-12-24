@@ -41,6 +41,13 @@ thread_local! {
     static ANIMATING: Cell<bool> = const { Cell::new(false) };
     /// How far up the page is moved under the window ([`raise`]).
     static RAISED: Cell<Pixels> = const { Cell::new(px(0.)) };
+    /// Whether the story's states are forced in the frame last drawn.
+    static FORCES: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the story's states are forced by now: on the web, what is on the page has changed as they come on.
+pub fn forces() -> bool {
+    FORCES.get()
 }
 
 /// Moves the page up under the window by `by`, for a play to press what is past the window's foot, as user-event
@@ -125,6 +132,7 @@ impl Render for StoryView {
         self.forced |= open >= PSEUDO_AFTER && (ended || open >= PSEUDO_AT_LAST);
         let held = !self.forced;
         self.drawing.pseudo.held.set(held);
+        FORCES.set(!held && !self.drawing.pseudo.rules.is_empty());
         if held && !self.drawing.pseudo.rules.is_empty() {
             window.request_animation_frame();
             HELD_ASKS.set(1);
