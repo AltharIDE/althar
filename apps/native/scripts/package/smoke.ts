@@ -221,9 +221,9 @@ const newer = () => {
     signApp(app, signer(), arch)
     const zip = join(home, `Althar-${NEWER}-${arch}-mac.zip`)
     execFileSync('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip])
-    return { file: zip, feed: 'latest-mac.yml' }
+    return { file: zip, feed: 'althar-mac.yml' }
   }
-  return windows ? { file: made('-setup.exe'), feed: 'latest.yml' } : { file: made('.AppImage'), feed: 'latest-linux.yml' }
+  return windows ? { file: made('-setup.exe'), feed: 'althar.yml' } : { file: made('.AppImage'), feed: 'althar-linux.yml' }
 }
 
 /** Serves the newer version as a release's feed does, on this computer. */

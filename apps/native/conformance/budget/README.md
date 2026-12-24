@@ -104,7 +104,8 @@ about 59 MB above its PSS, nearly all of it file pages PSS had given its runtime
 its own; alone moved by less than a tenth of a MB between samples where another program's work moved the native app's
 PSS by 22 MB. The share came out the same under alone, PSS and PSS of anon and shmem (47–48% at rest), so the verdict
 doesn't turn on the choice; the choice makes it hold up when what runs beside the app changes. macOS (`phys_footprint`) and Windows (the private working set) count memory their own way, named in
-`memory.ts`, to be filled in.
+`memory.ts`. macOS' table splits the footprint by the system's own kinds, the heap's (`MALLOC_…`), the surfaces' and the
+rest, those of a MiB or more, and beside them the clean pages of files, code among them, which a footprint never counts.
 
 On a computer with no graphics card, as Linux's runners are, the native app draws with Mesa's software Vulkan, whose
 files are its window's own to hold; a computer with a card maps none of them. So the verdict leaves them out, for both
