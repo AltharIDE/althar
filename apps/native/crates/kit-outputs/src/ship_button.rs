@@ -210,10 +210,7 @@ impl ShipRouteLine {
         el(&STYLES, "line")
             .tag("small")
             .attr("aria-label", label.clone())
-            .on(div()
-                .id(self.id)
-                .role(Role::GenericContainer)
-                .aria_label(label))
+            .on(div().id(self.id).aria_label(label))
             .observed()
             .children(ORDER.iter().enumerate().map(|(i, stop)| {
                 let skipped = !takes(&self.route, *stop, self.ready_already);

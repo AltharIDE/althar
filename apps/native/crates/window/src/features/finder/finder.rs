@@ -519,6 +519,9 @@ struct Core {
     drill_when_ready: bool,
     search: FinderQuery,
     catalog: Option<Watch<SearchDocuments>>,
+    /// The documents last read, which stand while those for the next words are: the new words are found among them at
+    /// once, and the list isn't empty between one letter and the next.
+    held: Option<Rc<SearchDocuments>>,
     legacy: Option<Watch<Vec<SearchDocument>>>,
     older: bool,
     drilled: Option<String>,
@@ -744,6 +747,7 @@ impl FinderModel {
                 ..Default::default()
             },
             catalog: None,
+            held: None,
             legacy: None,
             older: false,
             drilled: from.thread.clone(),
@@ -827,6 +831,7 @@ impl FinderModel {
             core.drilled = drilled;
             // What the entries are made of is another place's now, whatever was read.
             core.made_of.clear();
+            core.held = None;
             core.selection = Selection {
                 reset: String::new(),
                 key: None,
@@ -1191,10 +1196,17 @@ impl Inner {
         }
     }
 
-    /// What the catalog holds for the words, and whether it is still indexing; none before it is read.
+    /// Whether the catalog is still indexing, as it last said.
+    fn indexing(core: &Core) -> bool {
+        // An older workspace, read by its pages, says nothing of it.
+        (core.catalog.as_ref().and_then(Watch::data))
+            .is_some_and(|first| first.indexed == Some(true) && first.indexing == Some(true))
+    }
+
+    /// What the catalog holds for the words; none before it is read.
     fn catalog_of(&self, core: &Core) -> Option<Catalog> {
-        if let Some(first) = core.catalog.as_ref().and_then(Watch::data) {
-            return answered(&first);
+        if let Some(read) = &core.held {
+            return answered(read);
         }
         core.legacy
             .as_ref()
@@ -1224,8 +1236,8 @@ impl Inner {
         }
         // An older workspace answers none of its own: its pages are read, and told apart by what is asked.
         if !core.older
-            && let Some(first) = core.catalog.as_ref().and_then(Watch::data)
-            && answered(&first).is_none()
+            && (core.catalog.as_ref().and_then(Watch::data))
+                .is_some_and(|first| first.indexed != Some(true))
         {
             core.older = true;
             self.watch_catalog(&mut core, true);
@@ -1258,8 +1270,14 @@ impl Inner {
                 .as_deref()
                 .map(|thread| reads.watch(&keys::search_files(thread), true, told(&self.scope)));
         }
+        // What was read for the words before stands until what is for these is, or can't be.
+        let read = core.catalog.as_ref().and_then(Watch::data);
+        let reading = Self::reads_documents(&core.search)
+            && (core.catalog.as_ref()).is_some_and(|one| one.failed().is_none());
+        if read.is_some() || !reading {
+            core.held = read;
+        }
         // What the entries are made of, once it is another read.
-        let catalog = self.catalog_of(&core);
         let seen = vec![
             projects.as_ref().map_or(0, |one| Rc::as_ptr(one) as usize),
             from.current
@@ -1274,10 +1292,7 @@ impl Inner {
                 .as_ref()
                 .and_then(Watch::data)
                 .map_or(0, |one| Rc::as_ptr(&one) as usize),
-            core.catalog
-                .as_ref()
-                .and_then(Watch::data)
-                .map_or(0, |one| Rc::as_ptr(&one) as usize),
+            (core.held.as_ref()).map_or(0, |one| Rc::as_ptr(one) as usize),
             core.legacy
                 .as_ref()
                 .and_then(Watch::data)
@@ -1305,6 +1320,7 @@ impl Inner {
                     .collect(),
                 usage: from.usage.clone(),
             };
+            let catalog = self.catalog_of(&core);
             let documents = catalog
                 .as_ref()
                 .map_or(&[][..], |one| one.documents.as_slice());
@@ -1359,8 +1375,7 @@ impl Inner {
             }));
         }
         // The workspace says whether it is still indexing: read again each second while it is.
-        let indexing = catalog.as_ref().is_some_and(|one| one.indexing);
-        if !indexing {
+        if !Self::indexing(&core) {
             core.poll = None;
         } else if core.poll.is_none() {
             let weak = Rc::downgrade(self);
@@ -1527,19 +1542,16 @@ impl Inner {
     }
 
     /// The results shown: the last stay while the next are ranked, but not the empty box's.
-    fn ranked(&self, core: &Core) -> Vec<Hit> {
+    fn ranked<'a>(&self, core: &'a Core) -> &'a [Hit] {
         let ranking = pending(
             core.answer.as_ref(),
             &core.requested.key,
             core.given.version,
         );
         if ranking && query_of(core.answer.as_ref()).is_empty() {
-            return Vec::new();
+            return &[];
         }
-        core.answer
-            .as_ref()
-            .map(|answer| answer.results.clone())
-            .unwrap_or_default()
+        (core.answer.as_ref()).map_or(&[], |answer| answer.results.as_slice())
     }
 
     /// The selection starts over at the top as each new list of results shows, or when the top hit changes or ranking
@@ -2226,7 +2238,7 @@ impl Inner {
         } else if core.asking {
             if !query.is_empty() {
                 let rows: Vec<(Item, Row)> = self
-                    .askable(core, &ranked)
+                    .askable(core, ranked)
                     .iter()
                     .map(|project| self.ask_row(core, &query, project, false, enter()))
                     .collect();
@@ -2393,7 +2405,7 @@ impl Inner {
                 })
             });
             let mut words_rows: Vec<(Item, Row)> = self
-                .askable(core, &ranked)
+                .askable(core, ranked)
                 .iter()
                 .map(|project| {
                     self.ask_row(
@@ -2406,7 +2418,7 @@ impl Inner {
                 })
                 .collect();
             words_rows.extend(
-                self.askable(core, &ranked)
+                self.askable(core, ranked)
                     .iter()
                     .map(|project| self.ask_row(core, &query, project, true, enter())),
             );
@@ -2528,7 +2540,6 @@ impl Inner {
             .files
             .as_ref()
             .is_some_and(|one| one.failed().is_some());
-        let catalog = self.catalog_of(&core);
         let status = if catalog_failed || files_failed {
             Some(Status {
                 text: if catalog_failed {
@@ -2544,7 +2555,7 @@ impl Inner {
                 text: view.reading.to_owned(),
                 retry: false,
             })
-        } else if Self::reads_documents(&core.search) && catalog.is_some_and(|one| one.indexing) {
+        } else if Self::reads_documents(&core.search) && Self::indexing(&core) {
             Some(Status {
                 text: view.indexing.to_owned(),
                 retry: false,

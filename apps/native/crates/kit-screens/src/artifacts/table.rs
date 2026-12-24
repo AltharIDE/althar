@@ -259,10 +259,7 @@ pub(super) fn table(
                 SortKey::Comments if row.open_comments == 0. => one.child(
                     el(&STYLES, "zero")
                         .tag("span")
-                        .on(div()
-                            .id(own("none"))
-                            .role(Role::GenericContainer)
-                            .aria_label(t.none))
+                        .on(div().id(own("none")).aria_label(t.none))
                         .observed()
                         .text("—"),
                 ),

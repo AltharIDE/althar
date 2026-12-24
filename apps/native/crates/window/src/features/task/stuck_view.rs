@@ -32,7 +32,7 @@ pub struct StuckBy {
     pub known: Rc<Vec<AgentModels>>,
     /// The agents the person turned off, none of which is offered a sign-in.
     pub off: std::collections::BTreeSet<String>,
-    pub names: ModelNames,
+    pub names: Rc<ModelNames>,
     pub pins: Option<Vec<String>>,
     /// The worker its lead runs on, by its id and name.
     pub worker: Option<(String, String)>,
