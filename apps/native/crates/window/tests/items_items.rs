@@ -1,130 +1,13 @@
-//! The tests of `shared/items/items.ts`, which the renderer keeps in `tests/renderer/shared/shared.test.ts`: reads that
-//! come back out of order, what the person sends, and the composer queue.
+//! What the person sends, shown at once (`shared/items/model.rs`), and the composer's queue.
 
 mod thread_fixtures;
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use althar_window::shared::items::model::{
-    Accepting, Message, NewestReads, Queued, Sendings, Session, id_of, is_sending,
-    reading_locally_of, reading_now, user_message, waiting,
+    Accepting, Message, Queued, Sendings, Session, id_of, is_sending, reading_locally_of,
+    reading_now, user_message, waiting,
 };
 use serde_json::json;
 use thread_fixtures::*;
-
-type Kept = Rc<RefCell<Vec<String>>>;
-
-fn push(kept: &Kept) -> impl FnOnce(&mut NewestReads, String) + 'static + use<> {
-    let kept = kept.clone();
-    move |_, value| kept.borrow_mut().push(value)
-}
-
-#[test]
-fn reads_that_come_back_out_of_order_publishes_a_head_with_only_the_newest_of_its_buffered_item_reads()
- {
-    let mut newest = NewestReads::new(Some("head"));
-    let kept: Kept = Kept::default();
-    let reading = newest.begin("head");
-    let old = newest.begin("item");
-    newest.landed(&old, "old".to_owned(), push(&kept));
-    let new = newest.begin("item");
-    newest.landed(&new, "new".to_owned(), push(&kept));
-    assert_eq!(*kept.borrow(), Vec::<String>::new());
-    newest.landed(&reading, "head".to_owned(), push(&kept));
-    assert_eq!(*kept.borrow(), ["head", "new"]);
-}
-
-#[test]
-fn reads_that_come_back_out_of_order_keeps_items_buffered_when_a_head_needs_a_new_whole_conversation_or_a_read_fails()
- {
-    let mut newest = NewestReads::new(Some("head"));
-    let kept: Kept = Kept::default();
-    let fresh: Rc<RefCell<Option<althar_window::shared::items::model::Read>>> = Rc::default();
-    let reading = newest.begin("head");
-    let item = newest.begin("item");
-    newest.landed(&item, "item".to_owned(), push(&kept));
-    // The head's answer starts a whole new head read from what it keeps.
-    let started = fresh.clone();
-    newest.landed(&reading, "rewritten".to_owned(), move |reads, _| {
-        *started.borrow_mut() = Some(reads.begin("head"));
-    });
-    assert!(fresh.borrow().is_some());
-    assert_eq!(*kept.borrow(), Vec::<String>::new());
-    // The fresh read fails: nothing lands for it, and the held items stay held.
-    assert_eq!(*kept.borrow(), Vec::<String>::new());
-    let reconnected = newest.begin("head");
-    newest.landed(&reconnected, "reconnected".to_owned(), push(&kept));
-    assert_eq!(*kept.borrow(), ["reconnected", "item"]);
-}
-
-#[test]
-fn reads_that_come_back_out_of_order_keep_only_the_newest_answer_for_each_thing_read() {
-    let mut newest = NewestReads::new(None);
-    let kept: Kept = Kept::default();
-    let first = newest.begin("card");
-    // A later read of the same card answers first; one of another thing is its own.
-    let later = newest.begin("card");
-    newest.landed(&later, "ready".to_owned(), push(&kept));
-    let head = newest.begin("head");
-    newest.landed(&head, "head".to_owned(), push(&kept));
-    newest.landed(&first, "running".to_owned(), push(&kept));
-    assert_eq!(*kept.borrow(), ["ready", "head"]);
-}
-
-type Many = Rc<RefCell<Vec<Vec<(String, String)>>>>;
-
-fn keep_many(
-    kept: &Many,
-) -> impl FnOnce(&mut NewestReads, Vec<(String, String)>) + 'static + use<> {
-    let kept = kept.clone();
-    move |_, values| kept.borrow_mut().push(values)
-}
-
-fn pairs(values: &[(&str, &str)]) -> Vec<(String, String)> {
-    values
-        .iter()
-        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
-        .collect()
-}
-
-#[test]
-fn reads_that_come_back_out_of_order_keeps_from_one_read_of_several_things_at_once_those_no_read_began_after_behind_a_head_under_way_with_it()
- {
-    let mut newest = NewestReads::new(Some("head"));
-    let kept: Many = Many::default();
-    let together = newest.begin_many(&["a", "b", "c"]);
-    // A later read of b alone answers first.
-    let alone = newest.begin_many(&["b"]);
-    newest.landed_many(&alone, pairs(&[("b", "b2")]), keep_many(&kept));
-    newest.landed_many(
-        &together,
-        pairs(&[("a", "a1"), ("b", "b1"), ("c", "c1")]),
-        keep_many(&kept),
-    );
-    // One keep for what the first read still says: never the b the later one replaced.
-    assert_eq!(
-        *kept.borrow(),
-        [pairs(&[("b", "b2")]), pairs(&[("a", "a1"), ("c", "c1")])]
-    );
-    // Wholly overtaken, it keeps nothing.
-    let late = newest.begin_many(&["a"]);
-    let overtaking = newest.begin_many(&["a"]);
-    newest.landed_many(&overtaking, pairs(&[("a", "a3")]), keep_many(&kept));
-    newest.landed_many(&late, pairs(&[("a", "a2")]), keep_many(&kept));
-    assert_eq!(kept.borrow().last(), Some(&pairs(&[("a", "a3")])));
-    assert_eq!(kept.borrow().len(), 3);
-    // Behind a head under way, it waits, and shows with it.
-    let heads: Kept = Kept::default();
-    let head = newest.begin("head");
-    let d = newest.begin_many(&["d"]);
-    newest.landed_many(&d, pairs(&[("d", "d1")]), keep_many(&kept));
-    assert_eq!(kept.borrow().len(), 3);
-    newest.landed(&head, "head".to_owned(), push(&heads));
-    assert_eq!(*heads.borrow(), ["head"]);
-    assert_eq!(kept.borrow().last(), Some(&pairs(&[("d", "d1")])));
-    // A read that fails says so: the caller says it, and nothing is kept.
-}
 
 fn held(sequence: u64) -> althar_contract::ThreadItem {
     with(

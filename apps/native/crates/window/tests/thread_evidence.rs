@@ -1,10 +1,4 @@
-//! `tests/renderer/shared/thread/evidence.test.tsx`, ported where it checks what `pieceOf` gives.
-//!
-//! Not ported: the other twelve cases draw `TaskView` or read `outcomeOf`/`splitStory` (`shared/tasks/outcome`, the tasks
-//! porter's, and the task screen's): keeping the whole collection in Outputs, what a lead last checked, a change as it is
-//! now, #476 as built, what it is as its pull request does, under the lead's report, taking what the task built, ending
-//! the thread with the report, a step under way, work that changed nothing in git, the first six of 76 pictures, and a
-//! report on an earlier page.
+//! `tests/renderer/shared/thread/evidence.test.tsx` where it checks what `pieceOf` gives.
 
 use althar_contract::Evidence;
 use althar_window::shared::thread::evidence::{EvidenceKind, Form, piece_of};

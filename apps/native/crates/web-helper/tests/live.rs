@@ -1348,6 +1348,42 @@ fn web_for(name: &str, cache: &std::path::Path) -> Option<Web> {
     Some(web)
 }
 
+/// A page's place in the window is often larger than what it was opened at, on a dense screen above all, and is known
+/// while the engine still starts: the page is drawn at it, though the frames it was opened with are gone by then.
+#[test]
+fn a_page_outgrows_what_it_was_opened_at_before_the_engine_is_up() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("outgrown", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: serve(PAGE),
+                width: 300,
+                height: 200,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: None,
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    web.resize(page, 900, 700, 1.0);
+    web.resize(page, 900, 700, 2.0);
+    wait_for(
+        &events,
+        "frame at its place's size",
+        |event| matches!(event, PageEvent::Frame { width, height, .. } if (*width, *height) == (1800, 1400)),
+    );
+}
+
 /// A page that is only drawn, for a picture of it, is silent however loud it is: what the computer plays, to a sound server
 /// of the test's own, is a tone until the page is muted and nothing after.
 #[cfg(target_os = "linux")]

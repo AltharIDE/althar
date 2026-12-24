@@ -5,7 +5,6 @@
 
 pub mod agent_renames;
 pub mod boards;
-pub mod checked_watch;
 pub mod gone_at_once;
 pub mod held;
 pub mod in_turn;
@@ -15,7 +14,6 @@ pub mod open;
 pub mod setting;
 pub mod when_green;
 pub mod while_shown;
-pub mod workspace_connection;
 
 pub use held::Holds;
 pub use setting::Setting;

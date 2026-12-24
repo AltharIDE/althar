@@ -3,6 +3,7 @@
 //! how long a thought took; what a running turn is doing now.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 use althar_contract::{
     AllowedBy, AnsweredFrom, ArtifactItemContent, CanvasItemContent, FileMention, NoticeItem,
@@ -794,7 +795,6 @@ pub struct Doing {
 }
 
 /// A target as the row shows it: its first line, and an ellipsis when there are more.
-// kit: thread/Tool oneLine once althar_kit_thread is ported.
 pub fn one_line(target: &str) -> String {
     let mut lines = target.split('\n');
     let first = lines.next().unwrap_or("");
@@ -808,17 +808,19 @@ pub fn one_line(target: &str) -> String {
 /// How long the line of a thought may be, in characters.
 const LONG: usize = 90;
 
+fn pattern(source: &str) -> Regex {
+    Regex::new(source).expect("a pattern")
+}
+
 fn plain(text: &str) -> String {
-    let code = Regex::new(r"`([^`]*)`").unwrap().replace_all(text, "$1");
-    let links = Regex::new(r"\[([^\]]*)\]\([^)]*\)")
-        .unwrap()
-        .replace_all(&code, "$1");
-    let marks = Regex::new(r"[*_~#>]+").unwrap().replace_all(&links, "");
-    Regex::new(r"\s+")
-        .unwrap()
-        .replace_all(&marks, " ")
-        .trim()
-        .to_owned()
+    static CODE: LazyLock<Regex> = LazyLock::new(|| pattern(r"`([^`]*)`"));
+    static LINK: LazyLock<Regex> = LazyLock::new(|| pattern(r"\[([^\]]*)\]\([^)]*\)"));
+    static MARKS: LazyLock<Regex> = LazyLock::new(|| pattern(r"[*_~#>]+"));
+    static SPACE: LazyLock<Regex> = LazyLock::new(|| pattern(r"\s+"));
+    let code = CODE.replace_all(text, "$1");
+    let links = LINK.replace_all(&code, "$1");
+    let marks = MARKS.replace_all(&links, "");
+    SPACE.replace_all(&marks, " ").trim().to_owned()
 }
 
 fn short(line: &str) -> String {
@@ -832,8 +834,8 @@ fn short(line: &str) -> String {
         Some(space) if space as f64 > LONG as f64 / 2.0 => cut.chars().take(space).collect(),
         _ => cut,
     };
-    let end = Regex::new(r"[\s,;:–—-]+$").unwrap();
-    format!("{}…", end.replace(&kept, ""))
+    static END: LazyLock<Regex> = LazyLock::new(|| pattern(r"[\s,;:–—-]+$"));
+    format!("{}…", END.replace(&kept, ""))
 }
 
 /// The words of a line that is a heading and nothing else, bold as Codex's are or a markdown heading, a colon after it
@@ -847,12 +849,12 @@ fn heading_in(line: &str) -> Option<String> {
         let words = &whole[2..whole.len() - 2];
         return (!words.contains('*')).then(|| words.to_owned());
     }
-    let hashes = Regex::new(r"^#{1,6}\s").unwrap().find(whole)?;
+    static HASHES: LazyLock<Regex> = LazyLock::new(|| pattern(r"^#{1,6}\s"));
+    let hashes = HASHES.find(whole)?;
     Some(whole[hashes.end()..].to_owned())
 }
 
 /// The latest whole heading in a thought, as its model titled what it is on: none where it has none.
-// kit: thread/Reasoning headingOf once althar_kit_thread is ported.
 pub fn heading_of(text: &str) -> Option<String> {
     text.split('\n').rev().find_map(|line| {
         let words = heading_in(line)?;
@@ -899,8 +901,9 @@ const NOTE_LENGTH: usize = 280;
 /// on.
 pub fn answers(text: &str, answer: Option<bool>) -> bool {
     // A list, a heading, a table or code: what an answer has, and a word on the way between steps doesn't.
-    let block = Regex::new(r"(?m)^ {0,3}(?:[-*+] |\d{1,3}[.)] |#{1,6} |```|~~~|\|)").unwrap();
-    answer.unwrap_or_else(|| length(text.trim()) > NOTE_LENGTH || block.is_match(text))
+    static BLOCK: LazyLock<Regex> =
+        LazyLock::new(|| pattern(r"(?m)^ {0,3}(?:[-*+] |\d{1,3}[.)] |#{1,6} |```|~~~|\|)"));
+    answer.unwrap_or_else(|| length(text.trim()) > NOTE_LENGTH || BLOCK.is_match(text))
 }
 
 /// A turn's parts with each sub-agent's calls under it: a call made by a sub-agent of the same turn (`parent`) goes from

@@ -16,10 +16,10 @@ use super::clone_into::CloneInto;
 use super::entries::{entry_of, host_id, hosts_of, opening_of_host};
 use super::model::RepositoriesModel;
 use crate::features::connections::dialog_view::Opening;
-use crate::features::connections::ways::{service_id, service_named};
 use crate::features::new_project::side_view::{host_shown, row, walk_in_place};
 use crate::model::State;
 use crate::shared::window::pending_view::part_pending;
+use crate::shared::words::{service_id, service_named};
 
 /// Connects a host the work goes to, over the page.
 pub type OnConnect = Rc<dyn Fn(Opening, &mut Window, &mut App)>;

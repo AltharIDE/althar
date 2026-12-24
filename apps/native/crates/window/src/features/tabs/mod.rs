@@ -1,5 +1,4 @@
-//! The renderer's `features/tabs` (`apps/desktop/src/renderer/features/tabs`), as far as it is ported: [`presence`],
-//! how hard the computer works ([`load`]), and what stands at the bar's end ([`bar_end`]).
+//! The window's bar and its tabs: who is at work behind each ([`presence`]), how hard the computer works ([`load`]), and what stands at the bar's end ([`bar_end`]).
 
 #[cfg(feature = "views")]
 pub mod bar_end;

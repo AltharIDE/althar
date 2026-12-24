@@ -9,7 +9,6 @@ use crate::shared::items::handed::{Shot, ShotStatus, bytes_text, lines_of};
 use crate::shared::items::images::picture_url;
 
 /// What kind of evidence a piece is.
-// kit: foundations/EvidenceKind once althar_kit is a dependency of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EvidenceKind {
     Screenshot,
@@ -61,7 +60,6 @@ pub enum Form {
 }
 
 /// One piece, as the kit draws it.
-// kit: thread/EvidencePiece once ported.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EvidencePiece {
     pub id: String,
@@ -150,7 +148,6 @@ pub fn pieces_of(item_id: &str, evidence: &[Evidence]) -> Vec<EvidencePiece> {
 }
 
 /// A picture the lead showed, as the kit's Gallery draws it.
-// kit: thread/GalleryShot once ported.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GalleryShot {
     pub shot: EvidenceShot,
