@@ -1,6 +1,6 @@
 use crate::{
     AssetSource, DevicePixels, IsZero, RenderImage, Result, SharedString, Size,
-    swap_rgba_pa_to_bgra,
+    fitted_image::may_be_decoded, swap_rgba_pa_to_bgra,
 };
 use gpui_util::collections::FxHashMap;
 use image::Frame;
@@ -146,6 +146,40 @@ impl From<f32> for SvgSize {
     }
 }
 
+/// What an SVG's `<image>` may show: a picture written in the document itself, as a browser has it of an SVG drawn as a
+/// picture. Never one it names: usvg would read a file by its path, whoever wrote the SVG, and wait on a pipe for ever.
+fn pictures_within() -> usvg::ImageHrefResolver<'static> {
+    let within = usvg::ImageHrefResolver::default_data_resolver();
+    usvg::ImageHrefResolver {
+        resolve_data: Box::new(move |mime, data, options| {
+            may_be_unpacked(&data).ok()?;
+            let kind = within(mime, data, options)?;
+            let (bytes, format) = match &kind {
+                usvg::ImageKind::JPEG(bytes) => (bytes, image::ImageFormat::Jpeg),
+                usvg::ImageKind::PNG(bytes) => (bytes, image::ImageFormat::Png),
+                usvg::ImageKind::GIF(bytes) => (bytes, image::ImageFormat::Gif),
+                usvg::ImageKind::WEBP(bytes) => (bytes, image::ImageFormat::WebP),
+                usvg::ImageKind::SVG(_) => return Some(kind),
+            };
+            may_be_decoded(bytes, format).ok()?;
+            Some(kind)
+        }),
+        resolve_string: Box::new(|_, _| None),
+    }
+}
+
+/// The most of an SVG packed with gzip that is unpacked: gzip makes at most a thousandth of what it packs, and usvg unpacks
+/// it whole, however much that is.
+const MOST_PACKED: usize = 128 * 1024;
+
+/// Whether an SVG is one that can be held once unpacked, where it is packed.
+fn may_be_unpacked(bytes: &[u8]) -> Result<(), usvg::Error> {
+    if bytes.starts_with(&[0x1f, 0x8b]) && bytes.len() > MOST_PACKED {
+        return Err(usvg::Error::MalformedGZip);
+    }
+    Ok(())
+}
+
 impl SvgRenderer {
     /// Creates a new SVG renderer with the provided asset source.
     pub fn new(asset_source: Arc<dyn AssetSource>) -> Self {
@@ -236,6 +270,7 @@ impl SvgRenderer {
                 select_font: font_resolver,
                 select_fallback: fallback_selection,
             },
+            image_href_resolver: pictures_within(),
             ..Default::default()
         };
         Self {
@@ -271,6 +306,7 @@ impl SvgRenderer {
 
     /// Parses SVG data into a [`ParsedSvg`] that can be rasterized at any scale.
     pub fn parse_svg(&self, bytes: &[u8]) -> Result<ParsedSvg, usvg::Error> {
+        may_be_unpacked(bytes)?;
         usvg::Tree::from_data(bytes, &self.usvg_options).map(ParsedSvg)
     }
 
@@ -368,7 +404,7 @@ impl SvgRenderer {
     }
 
     fn render_pixmap(&self, bytes: &[u8], size: SvgSize) -> Result<Pixmap, usvg::Error> {
-        let tree = usvg::Tree::from_data(bytes, &self.usvg_options)?;
+        let tree = self.parse_svg(bytes)?.0;
         rasterize_tree(&tree, size)
     }
 }
@@ -742,6 +778,46 @@ mod tests {
             Some(255)
         );
         Ok(())
+    }
+
+    #[test]
+    fn an_svg_shows_the_pictures_written_in_it_and_reads_no_file_it_names() -> Result<()> {
+        let written = |bytes: &[u8]| -> String {
+            let bytes = bytes.iter().map(|byte| format!("%{byte:02x}"));
+            format!("data:image/png,{}", bytes.collect::<String>())
+        };
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
+        let file = std::env::temp_dir().join(format!("gpui-named-{}.png", std::process::id()));
+        std::fs::write(&file, &png)?;
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let drawn = |href: &str| -> Result<bool> {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image width="8" height="8" href="{href}"/></svg>"#
+            );
+            let image = renderer.render_single_frame(svg.as_bytes(), 1.)?;
+            let shown = (image.as_bytes(0)).is_some_and(|bytes| bytes.iter().any(|&one| one != 0));
+            Ok(shown)
+        };
+        let path = drawn(&file.to_string_lossy());
+        let uri = drawn(&format!("file://{}", file.display()));
+        std::fs::remove_file(&file)?;
+        assert!(!path?);
+        assert!(!uri?);
+        assert!(drawn(&written(&png))?);
+        // One written in it that says it is larger than can be held isn't drawn either.
+        assert!(!drawn(&written(&crate::fitted_image::vast_png()))?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_packed_svg_too_large_to_be_unpacked_is_refused() {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let mut packed = vec![0x1f, 0x8b, 0x08];
+        packed.resize(MOST_PACKED + 1, 0);
+        let refused = renderer.parse_svg(&packed);
+        assert!(matches!(refused, Err(usvg::Error::MalformedGZip)));
     }
 
     #[test]

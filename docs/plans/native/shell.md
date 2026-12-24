@@ -161,6 +161,36 @@ What a person loses or meets, first; each line has its row below.
 **Left out knowingly**: H.264 needs an engine built with it, which is a licence and a build to decide on. The native app reads
 none of the cookies the Electron app kept for pages.
 
+## What protects the person
+
+What an agent's words, a project's files, a page or another program can make Althar do, beside what the Electron app let them.
+Read on 24 December, both sides, on our own code; "mended" is what was weaker in the native app, or in neither, and its test. By
+reading and by tests on Linux: nothing here was run on a Mac or on Windows.
+
+| What | Electron | Native | Test |
+| --- | --- | --- | --- |
+| Links opened | web addresses; https alone from a workspace elsewhere | same, and none with a name and password in it. Mended: what a page's process sends out is judged again as it leaves | external.rs |
+| `althar://`, a second launch's arguments | a draft to look at, never sent; the first launch's socket the person's alone | same. Mended: the socket of a very long path was in everyone's temporary folder | links.rs, instance.rs |
+| Pictures from the network, by a path | none (the window's policy) | none: a window reads `althar-picture:` alone. Mended: an SVG read a file by the path its `<image>` named | svg_renderer.rs (patch 177) |
+| A picture that says it is vast | Chromium shows none | mended: it ended the app, in a thread and in its thumbnail | fitted_image.rs, pictures.rs |
+| Markdown, and HTML in it | an allow-list; one nested too deep failed in its own place | the same list. Mended: a line of some hundred `- ` or `>` ended the app each time its thread opened. Drawn 64 levels deep now; Windows' main thread has the 8 MB the others have | html_tests.rs, draw.rs |
+| Terminal output | never the clipboard | same. A link a program names (OSC 8) opens with ⌘ or Ctrl held, web addresses alone; Electron asked, then opened none. Mended: a wide character in one a cell wide hung the app | emulator.rs |
+| A page's process | Chromium's sandbox; none in an AppImage where the system keeps it from one | same: the deb's AppArmor profile, CEF's own starter on Windows, seatbelt on a Mac | live, `…_sandbox_as_packaged` |
+| A page's permissions, devices, pop-ups, downloads | none, but writing what is copied; nothing kept here | same. A canvas may reach this computer, as in Electron, never Althar's own ports | live.rs, gate.rs |
+| What the helper says to the app | in one process with it | lines read as data: no file read or program run at its word. Mended: a dragged picture must be one the helper wrote | frames.rs |
+| Pages' cookies | not encrypted (its fuse was off); the folder the person's alone | not encrypted on a Mac (Chromium's stand-in for the Keychain). Mended: on Linux the folder, and the window's own, could be looked in by other users | instance.rs |
+| Sockets and pipes | the runtime's API socket and tokens | same runtime. Its channel is an unnamed socket, on Windows a pipe with one end and no remote; nothing else open crosses to it | launch.rs |
+| Secrets in arguments, logs, reports | none; masked | same masks; a crash leaves a marker, no memory | mask.rs |
+| Updates | from GitHub over https, SHA-512; never older; a Mac's signature | same. Mended: a Mac's is checked again as it goes in, as Squirrel did | updater.rs, install.rs |
+| Secrets sealed | Keychain, DPAPI, keyring; refused with none | same | sealing.rs |
+| A Mac's entitlements | hardened; the app JIT and microphone | hardened; the app the microphone alone. The web helper loads any library, as CEF is fetched (its SHA-256 pinned) | mac.ts, by reading |
+| Windows' installer | the scheme's keys, for the person | same, and a trial before it takes the Electron app away | installer.nsh, by reading |
+| What the environment may change in a release | test hooks off | same: they aren't built in | |
+
+**Open, in both apps**: Windows' installer isn't signed yet, so nothing but https and the feed's SHA-512 says an update is ours.
+Electron's updater would ask for the publisher once `package.ts` names one; the native one doesn't know how to yet, and must before
+the first signed release.
+
 ## Counts
 
 | `src/main/` | ported | partly | not ported | not needed |
