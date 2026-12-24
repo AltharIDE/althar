@@ -129,6 +129,30 @@ pub fn own_folder(folder: &Path) -> io::Result<()> {
     std::fs::create_dir_all(folder)
 }
 
+/// Makes a folder and has it the person's alone to look in, as Chromium has the folder Electron kept the window's things
+/// and its pages' in: other users of the computer may look in a home, as many systems leave it. One that was there already
+/// is closed too; where that can't be done, it stays as it is.
+pub fn private_folder(folder: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+        if let Some(parent) = folder.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        match std::fs::DirBuilder::new().mode(0o700).create(folder) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            made => return made,
+        }
+        let there = std::fs::metadata(folder)?;
+        if there.is_dir() && there.permissions().mode() & 0o077 != 0 {
+            let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700));
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(folder)
+}
+
 /// A page's mapping, as either end holds it.
 pub struct Frames {
     map: MmapMut,
