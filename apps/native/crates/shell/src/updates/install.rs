@@ -391,14 +391,14 @@ trap '/bin/rm -rf "$room"' EXIT
 /// AppleScript that runs `/bin/sh -c` with its arguments as root, the system asking an administrator's name and password with
 /// the first of them; or, where the last two are given, with those.
 const ASKS: &str = r#"on run argv
-  set does to "/bin/sh -c"
+  set toRun to "/bin/sh -c"
   repeat with one in items 4 thru -1 of argv
-    set does to does & " " & quoted form of one
+    set toRun to toRun & " " & quoted form of one
   end repeat
   if item 2 of argv is "" then
-    do shell script does with prompt (item 1 of argv) with administrator privileges
+    do shell script toRun with prompt (item 1 of argv) with administrator privileges
   else
-    do shell script does user name (item 2 of argv) password (item 3 of argv) with administrator privileges
+    do shell script toRun user name (item 2 of argv) password (item 3 of argv) with administrator privileges
   end if
 end run"#;
 
