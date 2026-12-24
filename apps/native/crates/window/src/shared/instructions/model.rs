@@ -190,10 +190,11 @@ impl InstructionsModel {
                 },
                 send,
                 move |failed, _| {
-                    // What they wrote, back where they wrote it, and what is kept read again.
-                    back_writing.set(Writing {
-                        draft: Some(draft),
-                        failed: Some(failed.words()),
+                    // What they wrote, back where they wrote it, and what is kept read again. Written on since, it is
+                    // what they have now, which began from this.
+                    back_writing.update(|writing| {
+                        writing.draft.get_or_insert(draft);
+                        writing.failed = Some(failed.words());
                     });
                     back_reads.invalidate(&back_key, Again::Shown, Lane::Immediate);
                 },
