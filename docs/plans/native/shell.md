@@ -107,6 +107,9 @@ Native putting Electron back by itself was weighed and left out.
 
 **What the last Electron version must carry**, whichever one that is. All of it is in `apps/desktop` and the release workflow, and
 needs nothing of the native app, so it can go to main as one pull request; until it has, `storeKnown.ts` refuses a native release.
+It is asked of the last Electron release's own tag and files, so every Electron release from here on carries all of it, one whose
+draft is put together by hand too: `althar.yml`, `althar-mac.yml` and `althar-linux.yml` beside the three `latest*.yml`, each a copy
+of its own. One published without them leaves its people on Electron, told of nothing newer.
 
 | What | Files | Commits |
 | --- | --- | --- |
@@ -249,7 +252,7 @@ none of the cookies the Electron app kept for pages.
 | A link in a workspace's window opens only what the web reaches | yes | stricter: also refuses `localhost.` | app/src/elsewhere_host.rs:82-87; window/src/views/mod.rs:254 | external.rs a_link_from_a_workspace_elsewhere…; e2e workspaces | Linux, in the app |
 | A worker's preview opened from a link | yes | not audited in depth | app/src/elsewhere_host.rs:231; app/src/previews.rs | none checked | nowhere |
 | Terminal paste key (Ctrl+V win, Ctrl+Shift+V linux) (win/linux) | yes | native also takes Shift+Insert | kit-chrome/src/terminal_view.rs:197-237; terminal/src/pane.rs:353 | terminal_view.rs, terminal/tests/window.rs; e2e mustWork "pastes into a terminal…" | Linux, in the app |
-| Bring forward: this computer's or any; opened where none; restored from minimized; app activated | yes | Linux: GPUI's app activate is a no-op, the window's own is used (_NET_ACTIVE_WINDOW, xdg-activation). On Wayland the compositor may only mark it as wanting attention when there was no recent press | app/src/windows.rs:546-599 | e2e profileInUse, links, inTray | Linux, in the app |
+| Bring forward: this computer's or any; opened where none; restored from minimized; app activated | yes | Linux: GPUI's app activate is a no-op, the window's own is used (_NET_ACTIVE_WINDOW, xdg-activation). On Wayland the compositor may only mark it as wanting attention when there was no recent press | app/src/windows.rs:546-599 | e2e profileInUse, links, inTray | Linux, in the app; by a click's token on Wayland by hand, a second launch under sway |
 | openThread, with `asked` for a prompt shown in place; openDraft; showWorkspaces | yes |  | app/src/main.rs:894,1045,1082; app/src/windows.rs:271-281 | tabs_link_drafts.rs; e2e links, app, computerUse | Linux, in the app |
 
 ### windows/externalLink.ts
@@ -1077,7 +1080,7 @@ none of the cookies the Electron app kept for pages.
 | Another user's session takes the screen → stop (mac (native: all)) | yes | Also on Linux and Windows (Electron: mac only); polled | shell/computer/away.rs | ut:away.rs | its unit tests: Linux, macOS, Windows |
 | Computer sleeps → stop | yes | Windows registration comes with GPUI's own on_system_wake (vendor/gpui/src/app.rs:1258) | app/computer.rs:221 | none | nowhere |
 | Display added/removed/metrics changed → stop (linux X11) | yes |  | app/computer.rs:225 | screens.rs a_monitor_that_comes_is_counted_and_told_of (asked for by hand, on Xvfb) | Linux, on an X server |
-| Cmd/Ctrl+Shift+Esc from anywhere stops all | yes | Pure Wayland has none, warned in main.log | app/hotkey.rs:30; app/main.rs:1156 | ut:hotkey.rs | its unit tests: Linux, macOS, Windows |
+| Cmd/Ctrl+Shift+Esc from anywhere stops all | yes | On Wayland, where Electron has none (it asked a stand-in portal for nothing), the desktop's GlobalShortcuts portal is asked once an agent first uses the computer, as the desktop may ask the person; without that portal there is none, said in main.log | app/hotkey.rs; shell/computer/stop_key.rs | ut:hotkey.rs; ut:stop_key.rs (on a bus of its own) | its unit tests: Linux, macOS, Windows; the portal's by hand, in the app under sway with a stand-in portal |
 | Last window closed / quitting → stop, saying why | yes |  | app/windows.rs:795; app/main.rs:1187 | e2e inTray "Closing the last window into the tray stops computer use…" | Linux, in the app |
 
 ### computer/display.ts
