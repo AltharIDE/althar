@@ -179,10 +179,15 @@ fn left_open(cache: &Path) -> bool {
     const ERROR_SHARING_VIOLATION: i32 = 32;
     let folders = std::fs::read_dir(cache).into_iter().flatten().flatten();
     folders.into_iter().any(|profile| {
-        let cookies = profile.path().join("Network").join("Cookies");
-        // Shared with nobody, so refused while anyone has it.
-        let opened = File::options().read(true).share_mode(0).open(cookies);
-        opened.is_err_and(|why| why.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+        // Where Chromium keeps them, or did before its requests had a folder of their own.
+        ["Cookies", "Network/Cookies"].iter().any(|cookies| {
+            // Shared with nobody, so refused while anyone has it.
+            let opened = File::options()
+                .read(true)
+                .share_mode(0)
+                .open(profile.path().join(cookies));
+            opened.is_err_and(|why| why.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+        })
     })
 }
 
