@@ -6,8 +6,9 @@ use std::rc::Rc;
 
 use gpui_kit::{
     App, Bounds, Corners, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled, Window, canvas, div, fill, prelude::FluentBuilder as _, px, relative, size,
+    Pixels, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled, Window, canvas, div, fill, prelude::FluentBuilder as _, px, relative,
+    size,
 };
 use serde::Deserialize;
 
@@ -200,6 +201,15 @@ impl RenderOnce for FileChanges {
     }
 }
 
+/// How much of a pill `whole` wide from `left` is green: the gradient is sized to the pill as it is painted, on whole
+/// device pixels, and its hard stop takes each pixel by where its middle is.
+fn green_of(left: Pixels, whole: Pixels, added: f32, scale: f32) -> Pixels {
+    let near = (f32::from(left) * scale).round();
+    let far = (f32::from(left + whole) * scale).round();
+    let green = ((far - near) * added).round();
+    px((near + green) / scale) - left
+}
+
 /// `.bar`: 56 wide, the file's change against the largest, green for its additions and red for the rest.
 #[derive(IntoElement)]
 struct Bar {
@@ -232,7 +242,7 @@ impl RenderOnce for Bar {
                         }
                         let radius = bounds.size.height / 2.;
                         let pill = Bounds::new(bounds.origin, size(whole, bounds.size.height));
-                        let green = whole * added;
+                        let green = green_of(bounds.origin.x, whole, added, window.scale_factor());
                         window.paint_quad(fill(pill, danger).corner_radii(radius));
                         if green > px(0.) {
                             let end = match green < whole {
@@ -357,7 +367,9 @@ impl RenderOnce for DiffStat {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChangedFile, DiffStat, bar_of};
+    use gpui_kit::px;
+
+    use super::{ChangedFile, DiffStat, bar_of, green_of};
 
     /// A file's button says its window's own words where it gives them (`text.open`): its whole path, under a folder.
     #[cfg(feature = "test-support")]
@@ -383,6 +395,15 @@ mod tests {
         });
         assert!(nodes(cx).iter().any(|node| node.node.role() == Role::Button
             && node.node.label() == Some("Open src/refunds/create.ts")));
+    }
+
+    #[test]
+    fn a_bar_is_green_to_the_pixel_its_painted_pill_is_split_at() {
+        // Four fifths of a pill 6.83 wide, painted 7 wide: green over 6 of its pixels, not 5.
+        assert_eq!(green_of(px(638.), px(6.83), 0.8, 1.), px(6.));
+        assert_eq!(green_of(px(638.), px(6.83), 0.8, 2.), px(5.5));
+        assert_eq!(green_of(px(638.), px(20.), 0.5, 1.), px(10.));
+        assert_eq!(green_of(px(638.), px(20.), 0., 1.), px(0.));
     }
 
     #[test]
