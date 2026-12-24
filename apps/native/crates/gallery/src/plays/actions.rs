@@ -986,7 +986,11 @@ impl<H: Host> Driver<'_, H> {
             }
             "focus" | "focusIn" => self.focus(&element),
             "blur" | "focusOut" => self.blur(&element),
-            "transitionEnd" | "animationEnd" => {
+            "transitionEnd" => {
+                self.op(Op::TransitionEnd)?;
+                self.after_action()
+            }
+            "animationEnd" => {
                 let until = self.elapsed + PATIENCE;
                 while self.elapsed < until {
                     self.op(Op::Tick(self.window.next_frame()))?;
