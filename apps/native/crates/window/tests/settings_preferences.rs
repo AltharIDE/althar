@@ -48,7 +48,7 @@ fn a_change_made_in_one_window_shows_in_every_other() {
     let app = gpui_kit::TestAppContext::single();
     let window = || {
         let hosted: althar_window::host::Hosted = Rc::new(host.clone());
-        app.update(|cx| PreferenceStore::shared(&hosted, cx))
+        app.update(|cx| althar_window::views::preferences(&hosted, cx))
     };
     let (one, other) = (window(), window());
     let (told, count) = althar_window::model::Scope::counted(opened.scope.runtime().clone());

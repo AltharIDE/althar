@@ -17,12 +17,13 @@ pub mod style;
 pub mod window;
 
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
-use gpui_kit::App;
+use gpui_kit::{App, Global};
 
 use crate::host::Hosted;
 use crate::navigation::Place;
+use crate::shared::window::preferences::PreferenceStore;
 
 pub use crate::features::board::screen::BoardScreen;
 pub use crate::features::home::view::HomeScreen;
@@ -237,4 +238,20 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(went.get(), 1);
     }
+}
+
+/// The app's preferences as its open windows share them, for as long as any is.
+#[derive(Default)]
+struct SharedPreferences(Weak<PreferenceStore>);
+
+impl Global for SharedPreferences {}
+
+/// The preferences the windows open now share; made by the first, on its own `host`, each of which keeps the same ones.
+pub fn preferences(host: &Hosted, cx: &mut App) -> Rc<PreferenceStore> {
+    if let Some(open) = cx.default_global::<SharedPreferences>().0.upgrade() {
+        return open;
+    }
+    let store = PreferenceStore::new(host.clone());
+    cx.set_global(SharedPreferences(Rc::downgrade(&store)));
+    store
 }
