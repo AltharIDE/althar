@@ -139,9 +139,10 @@ const installLinux = (): Installed => {
   cpSync(made('.AppImage'), program)
   chmodSync(program, 0o755)
   const entry = spawnSync('dpkg-deb', ['--fsys-tarfile', made('.deb')], { maxBuffer: 1 << 30 })
-  if (entry.status === 0) {
+  // Only a system with no debs has nothing to read one with.
+  if (entry.error === undefined) {
     const desktop = spawnSync('tar', ['-xO', './usr/share/applications/althar.desktop'], { input: entry.stdout, encoding: 'utf8' }).stdout
-    check('the deb opens althar:// links', desktop.includes('x-scheme-handler/althar'), desktop)
+    check('the deb opens althar:// links', entry.status === 0 && desktop.includes('x-scheme-handler/althar'), `${entry.stderr}${desktop}`)
   }
   return { program, resources: join(dist, 'linux-unpacked', 'resources'), remove: async () => {} }
 }
