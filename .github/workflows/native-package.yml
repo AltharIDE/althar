@@ -273,38 +273,6 @@ jobs:
           codesign --force --sign "$name" --timestamp --options runtime signed
           codesign -dvv signed
           rm signed
-          set +e; cd "$RUNNER_TEMP"; mkdir lay; cd lay
-          fw() { cat <<P
-          <?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.github.Squirrel</string><key>CFBundleName</key><string>Squirrel</string><key>CFBundlePackageType</key><string>FMWK</string><key>CFBundleVersion</key><string>1</string><key>CFBundleShortVersionString</key><string>1</string><key>CFBundleInfoDictionaryVersion</key><string>6.0</string>$1</dict></plist>
-          P
-          }
-          script() { printf '#!/bin/sh\nexec /usr/bin/open "$2"\n' > "$1"; chmod 755 "$1"; }
-          for one in A B C D; do
-            app="$PWD/$one/Test$one.app"; f="$app/Contents/Frameworks/Squirrel.framework"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$f"
-            cat > main.c <<C
-          #include <stdio.h>
-          int main(){FILE*f=fopen("$PWD/opened$one","w");fputs("yes",f);fclose(f);return 0;}
-          C
-            clang -arch arm64 -arch x86_64 -o "$app/Contents/MacOS/Test$one" main.c
-            sed "s/com.github.Squirrel/dev.test.$one/;s/FMWK/APPL/;s/>Squirrel</>Test$one</" <(fw "<key>CFBundleExecutable</key><string>Test$one</string>") > "$app/Contents/Info.plist"
-            case $one in
-              A) mkdir -p "$f/Versions/A/Resources"; ln -s A "$f/Versions/Current"; ln -s Versions/Current/Resources "$f/Resources"; fw '' > "$f/Resources/Info.plist"; script "$f/Resources/ShipIt";;
-              B) mkdir -p "$f/Versions/A/Resources"; ln -s A "$f/Versions/Current"; ln -s Versions/Current/Resources "$f/Resources"; ln -s Versions/Current/Squirrel "$f/Squirrel"; fw '<key>CFBundleExecutable</key><string>Squirrel</string>' > "$f/Resources/Info.plist"; script "$f/Resources/ShipIt"; echo 'int none;' > d.c; clang -arch arm64 -arch x86_64 -dynamiclib -o "$f/Versions/A/Squirrel" d.c;;
-              C) mkdir -p "$f/Resources"; fw '' > "$f/Resources/Info.plist"; script "$f/Resources/ShipIt";;
-              D) mkdir -p "$f/Versions/A/Resources"; ln -s A "$f/Versions/Current"; ln -s Versions/Current/Resources "$f/Resources"; ln -s Versions/Current/ShipIt "$f/ShipIt"; fw '<key>CFBundleExecutable</key><string>ShipIt</string>' > "$f/Resources/Info.plist"; script "$f/Versions/A/ShipIt"; ln -s ../ShipIt "$f/Versions/A/Resources/ShipIt";;
-            esac
-            codesign --force --sign "$name" --options runtime --timestamp "$f"; echo "== $one framework signed: $?"
-            codesign --force --sign "$name" --options runtime --timestamp "$app"; echo "== $one app signed: $?"
-            codesign --verify --deep --strict --verbose=2 "$app"; echo "== $one verified: $?"
-            ditto -c -k --sequesterRsrc --keepParent "$app" $one.zip; mkdir out$one; ditto -x -k $one.zip out$one; app="$PWD/out$one/Test$one.app"
-            codesign --verify --deep --strict "$app"; echo "== $one verified unzipped: $?"
-            python3 -c "
-          import os,sys
-          p=sys.argv[1]+'/Contents/Frameworks/Squirrel.framework/Resources/ShipIt'
-          pid=os.posix_spawn(p,[p,'___launch___',sys.argv[1]],os.environ); print('== $one ran:',os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]))" "$app"
-            sleep 4; ls opened$one && echo "== $one OPENED THE APP"
-          done
-          exit 1
           echo "ALTHAR_MAC_IDENTITY=$name" >> "$GITHUB_ENV"
           echo 'ALTHAR_MAC_NO_TEAM=1' >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@v2
