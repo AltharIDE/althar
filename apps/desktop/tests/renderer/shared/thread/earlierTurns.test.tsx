@@ -49,6 +49,40 @@ it('loads once near the top, anchors the visible item and stops at the beginning
   expect(box.scrollTop).toBe(350)
   vi.unstubAllGlobals()
 })
+it('leaves the view where the thread went down to its end, as an answer’s first words filled more than the window at once', () => {
+  let resized!: () => void
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resized = callback
+      }
+      observe() {}
+      disconnect() {}
+    },
+  )
+  render(
+    <div style={{ overflowY: 'auto' }} data-testid="scroll">
+      <EarlierTurns earlier={false} load={async () => {}} loading={false} version={1} />
+      <article data-item="one">Turn</article>
+    </div>,
+  )
+  const box = screen.getByTestId('scroll')
+  Object.defineProperty(box, 'clientHeight', { value: 615 })
+  let tall = 1742
+  Object.defineProperty(box, 'scrollHeight', { get: () => tall })
+  vi.spyOn(screen.getByText('Turn'), 'getBoundingClientRect').mockImplementation(
+    () => ({ top: -box.scrollTop, bottom: tall - box.scrollTop }) as DOMRect,
+  )
+  // Heard before what follows the end has gone down to it, and again as more words come, before its scroll is.
+  act(() => resized())
+  box.scrollTop = 1127
+  tall = 2910
+  act(() => resized())
+  expect(box.scrollTop).toBe(1127)
+  vi.unstubAllGlobals()
+})
+
 it('offers retry after failure', async () => {
   const load = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined)
   render(

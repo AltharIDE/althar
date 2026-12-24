@@ -528,7 +528,7 @@ impl ProjectSettingsScreen {
             return vec![part_pending("notes-reading", reading).into_any_element()];
         };
         let kept = &words().app.settings.notes.kept;
-        let now = althar_kit::clock::now();
+        let now = althar_words::clock::now();
         let (editing, dropping) = (self.model.clone(), self.model.clone());
         let notes = notes
             .iter()

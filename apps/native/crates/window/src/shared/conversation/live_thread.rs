@@ -230,7 +230,7 @@ impl LiveThread {
                             sequence: event.sequence as f64,
                         }),
                         None,
-                        &althar_kit::clock::now().to_string(),
+                        &althar_words::clock::now().to_string(),
                     );
                     scope.streamed();
                 }

@@ -22,7 +22,7 @@ pub fn task_folders(
 ) -> Option<TaskFolders> {
     let wait = model.wait()?;
     let read = model.folders();
-    let now = althar_kit::clock::now();
+    let now = althar_words::clock::now();
     let (mut goes_now, mut held) = (Vec::new(), Vec::new());
     for folder in read.iter().flat_map(|read| &read.folders) {
         let row = FinishedFolder {
