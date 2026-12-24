@@ -593,6 +593,14 @@ impl WrappedLine {
     }
 }
 
+/// Where a line struck through words has its top, from their baseline, in device pixels: Chromium
+/// puts its middle at two thirds of the font's ascent, rounded, under the top of the words, and
+/// rounds where that has it start (`TextDecorationInfo::SetLineThroughLineData`).
+fn strikethrough_from_baseline(ascent: Pixels, thickness: Pixels) -> Pixels {
+    let ascent = ascent.0.round();
+    px((2. * ascent / 3. - thickness.0 / 2. + 0.5).floor() - ascent)
+}
+
 fn paint_line(
     origin: Point<Pixels>,
     layout: &LineLayout,
@@ -790,7 +798,11 @@ fn paint_line(
                                 point(
                                     glyph_origin.x,
                                     glyph_origin.y
-                                        + (((layout.ascent * 0.5) + baseline_offset.y) * 0.5),
+                                        + baseline_offset.y
+                                        + strikethrough_from_baseline(
+                                            layout.ascent * scale_factor,
+                                            run_strikethrough.thickness * scale_factor,
+                                        ) / scale_factor,
                                 ),
                                 StrikethroughStyle {
                                     color: Some(run_strikethrough.color.unwrap_or(style_run.color)),
@@ -1643,6 +1655,24 @@ mod tests {
                 assert_underline_primitives_eq(&window.next_frame.scene.underlines, &original);
             }
         });
+    }
+
+    /// As Chromium has it over Inter, whose ascent is 0.96875 em: the size in device pixels, and how far under the
+    /// top of the words the line starts.
+    #[test]
+    fn a_line_is_struck_where_chromium_strikes_it() {
+        for (size, under) in [
+            (11., 7.),
+            (12., 7.),
+            (12.5, 7.),
+            (20., 12.),
+            (24., 14.),
+            (40., 24.),
+        ] {
+            let ascent = px(0.96875 * size);
+            let from = strikethrough_from_baseline(ascent, px(size / 10.));
+            assert_eq!(ascent.0.round() + from.0, under, "{size}");
+        }
     }
 
     #[test]

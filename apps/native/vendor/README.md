@@ -694,6 +694,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     of the words' list with no face at exactly their weight was passed over for the font the system finds for the
     character: Inter's files at 500 and 600 drew no arrow among words at 550, and another font's stood there. Its nearest face is
     taken, as a browser takes it.
+162. **Words are struck through where Chromium strikes them** (`gpui`). The line stood a pixel low. Its middle is two thirds
+    of the font's ascent under the top of the words, its top rounded to a device pixel, and it is as many whole pixels
+    thick as its thickness has.
 
 ### What the patches don't do yet
 
