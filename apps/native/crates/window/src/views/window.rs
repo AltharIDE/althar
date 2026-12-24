@@ -38,7 +38,7 @@ use gpui_kit::{
 use althar_kit::foundations::loops;
 use althar_kit_screens::Launch;
 use althar_kit_screens::not_open::{
-    ApiVersionMismatch, DataNotMoved, OpenFailed, ProfileInUse, StoppedAt,
+    ApiVersionMismatch, Broke, DataNotMoved, OpenFailed, ProfileInUse, StoppedAt,
 };
 
 mod bar;
@@ -98,6 +98,8 @@ pub enum Ask {
     ShowBackup(String),
     /// Go back from a workspace elsewhere that didn't open, to the window it took the place of.
     GoBack(String),
+    /// Draw it again, from Home, after a screen of it couldn't be drawn, twice.
+    DrawAgain(String),
 }
 
 /// A saved workspace elsewhere, by the id the app keeps it by: what its window shows while it opens.
@@ -297,6 +299,8 @@ pub struct WindowView {
     focus: Resting,
     shows: Shows,
     goes: Goes,
+    /// What it showed couldn't be drawn, and again as it was made anew.
+    broke: bool,
     asks: Option<Asks>,
     /// The saved workspaces elsewhere, which a place on one shows as it opens.
     elsewhere: Option<Elsewhere>,
@@ -403,6 +407,7 @@ impl WindowView {
             focus: Resting::default(),
             shows: Shows::Screen,
             goes,
+            broke: false,
             asks: None,
             elsewhere: None,
             tools_here: None,
@@ -1672,6 +1677,12 @@ impl WindowView {
         }
     }
 
+    /// Shows that what it showed couldn't be drawn, in the place of all it shows.
+    pub fn break_down(&mut self, cx: &mut Context<WindowView>) {
+        self.broke = true;
+        cx.notify();
+    }
+
     /// What shows in the window's place while its workspace isn't open, and why where it can't (the kit's pages:
     /// `OpenFailed`, `ProfileInUse`, `ApiVersionMismatch`, `DataNotMoved`), and whether the page has the window's bar of its own;
     /// none once it is.
@@ -1688,6 +1699,12 @@ impl WindowView {
             ($page:expr) => {
                 $page.bar(bar).window(on_bar)
             };
+        }
+        if self.broke {
+            let page = dressed!(Broke::new("broke"))
+                .on_home(self.asked(Ask::DrawAgain(id)))
+                .into_any_element();
+            return Some((page, true));
         }
         let standing = self.workspaces.standing(workspace);
         // A workspace elsewhere shows itself as it opens, or why it didn't (`WorkspaceOpening`).

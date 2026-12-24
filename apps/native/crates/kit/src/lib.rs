@@ -30,6 +30,7 @@ pub mod foundations;
 pub mod links;
 pub mod motion;
 pub mod observe;
+pub mod panicked;
 pub mod primitives;
 pub mod qrcodegen;
 pub mod seal;

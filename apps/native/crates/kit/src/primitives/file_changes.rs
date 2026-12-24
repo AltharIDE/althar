@@ -19,7 +19,7 @@ use crate::{
     forced::{self, Kind},
     observe::Observe as _,
     primitives::{Path, pressable::Pressable},
-    text::Typed as _,
+    text::{Typed as _, inline::Inline},
     theme::colour,
 };
 
@@ -311,14 +311,15 @@ impl RenderOnce for Delta {
                 delta.child(
                     div()
                         .text_color(ink(add, theme.ok_ink))
-                        .child(format!("+{add}")),
+                        // Two texts, as React makes of `+{add}`, each as wide as its own advance rounded up.
+                        .child(Inline::new().text("+").text(add.to_string())),
                 )
             })
             .when_some(self.del, |delta, del| {
                 delta.child(
                     div()
                         .text_color(ink(del, theme.danger))
-                        .child(format!("−{del}")),
+                        .child(Inline::new().text("−").text(del.to_string())),
                 )
             })
     }

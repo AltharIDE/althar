@@ -47,6 +47,12 @@ pub fn provided<T: 'static>() -> Option<Rc<T>> {
 }
 
 /// All that is given to the part being made, the innermost last.
+/// Out of all that gives, after a panic in it ([`crate::panicked`]).
+pub(crate) fn forget() {
+    PROVIDED.take();
+    READ.take();
+}
+
 pub(crate) fn all() -> Vec<Rc<dyn Any>> {
     PROVIDED.with(|provided| provided.borrow().clone())
 }
