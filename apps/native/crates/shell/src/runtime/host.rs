@@ -21,7 +21,7 @@ use super::fetching::Fetching;
 use super::frames::{
     decode, encode, kind_in, read_channel, read_frame, write_channel, write_frame,
 };
-use super::launch::{self, Pipe, Process, find_bundle, find_node, keep_to_itself, launching};
+use super::launch::{self, Pipe, Process, find_bundle, find_node, launching, leaves_no_core};
 use super::log::RuntimeLog;
 use super::proxy;
 use super::restarts::{AfterExit, Exited, Restarts};
@@ -162,7 +162,7 @@ impl Runtime {
             }),
             changed: Condvar::new(),
         });
-        keep_to_itself();
+        leaves_no_core();
         let (commands, heard) = mpsc::channel();
         let supervisor = {
             let shared = shared.clone();
