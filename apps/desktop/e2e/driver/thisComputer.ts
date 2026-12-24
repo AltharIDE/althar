@@ -1,4 +1,7 @@
 import { execFileSync } from 'node:child_process'
+import { closeSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 /*
  * What is changed of the computer itself while an app runs on it, as its person would in its settings. For a computer that is
@@ -71,4 +74,117 @@ export const throughProxy = (home: string, port: number | null): void => {
       set(`org.gnome.system.proxy.${scheme}`, 'port', String(port))
     }
   set('org.gnome.system.proxy', 'mode', port === null ? 'none' : 'manual')
+}
+
+const powershell = (script: string) =>
+  execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; ${script}`], {
+    encoding: 'utf8',
+  })
+
+/** Puts the computer's apps in dark or light, as its settings do; a Linux desktop says it another way, by its portal. */
+export const inTheDark = (dark: boolean): void => {
+  if (process.platform === 'darwin')
+    return void execFileSync('osascript', [
+      '-e',
+      `tell application "System Events" to tell appearance preferences to set dark mode to ${dark}`,
+    ])
+  // Windows' Settings writes it, then tells every window.
+  powershell(`
+    Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' AppsUseLightTheme ${dark ? 0 : 1} -Type DWord -Force
+    $tells = Add-Type -PassThru -Name Tells -Namespace Althar -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr w, string l, uint how, uint wait, out IntPtr said);'
+    $said = [IntPtr]::Zero
+    [void]$tells::SendMessageTimeout([IntPtr]0xffff, 0x1A, [IntPtr]::Zero, 'ImmersiveColorSet', 2, 2000, [ref]$said)`)
+}
+
+export type Size = readonly [width: number, height: number]
+
+/** One every runner's display offers. */
+export const SMALL_SCREEN: Size = [1024, 768]
+
+const swift = (script: string) => execFileSync('swift', ['-'], { input: `import CoreGraphics\n${script}`, encoding: 'utf8' })
+
+/** The size the screen is at now, on a Mac and on Windows. */
+export const screenIs = (): Size => {
+  const said =
+    process.platform === 'darwin'
+      ? swift('let now = CGDisplayCopyDisplayMode(CGMainDisplayID())!\nprint(now.width, now.height)')
+      : powershell(
+          "Add-Type -AssemblyName System.Windows.Forms; $now = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; '{0} {1}' -f $now.Width, $now.Height",
+        )
+  const [width = 0, height = 0] = said.trim().split(' ').map(Number)
+  return [width, height]
+}
+
+/** Puts the screen at a size it offers, as the computer's settings do. */
+export const setScreen = ([width, height]: Size): void => {
+  if (process.platform !== 'darwin') return void powershell(`Set-DisplayResolution -Width ${width} -Height ${height} -Force`)
+  swift(`
+    let display = CGMainDisplayID()
+    let modes = CGDisplayCopyAllDisplayModes(display, nil) as! [CGDisplayMode]
+    let wanted = modes.first { $0.width == ${width} && $0.height == ${height} && $0.pixelWidth == $0.width }!
+    var change: CGDisplayConfigRef?
+    CGBeginDisplayConfiguration(&change)
+    CGConfigureDisplayWithDisplayMode(change, display, wanted, nil)
+    CGCompleteDisplayConfiguration(change, .forSession)`)
+}
+
+export interface SmallDisk {
+  readonly at: string
+  /** Leaves no room on it. */
+  readonly fill: () => void
+  /** Gives back the room `fill` took. */
+  readonly empty: () => void
+  readonly close: () => void
+}
+
+/** A disk of the test's own, of so many megabytes, for filling. */
+export const smallDisk = (megabytes: number): SmallDisk => {
+  const beside = realpathSync(mkdtempSync(join(tmpdir(), 'althar-disk-')))
+  const image = join(beside, process.platform === 'win32' ? 'disk.vhdx' : 'disk.dmg')
+  const at = join(beside, 'disk')
+  const diskpart = (...lines: ReadonlyArray<string>) => {
+    const script = join(beside, 'disk.txt')
+    writeFileSync(script, lines.join('\r\n'))
+    execFileSync('diskpart', ['/s', script])
+  }
+  mkdirSync(at)
+  if (process.platform === 'win32')
+    diskpart(
+      `create vdisk file="${image}" maximum=${megabytes} type=expandable`,
+      'attach vdisk',
+      'create partition primary',
+      'format fs=ntfs quick',
+      `assign mount="${at}"`,
+    )
+  else if (process.platform === 'darwin') {
+    execFileSync('hdiutil', ['create', '-size', `${megabytes}m`, '-fs', 'APFS', '-volname', 'Kestrel', image])
+    execFileSync('hdiutil', ['attach', image, '-mountpoint', at, '-nobrowse'])
+  } else asRoot('mount', '-t', 'tmpfs', '-o', `size=${megabytes}m,mode=1777`, 'tmpfs', at)
+  const filler = join(at, 'filler')
+  return {
+    at,
+    fill: () => {
+      const file = openSync(filler, 'a')
+      try {
+        // In ever smaller pieces, so nothing is left over.
+        for (let piece = 1 << 24; piece >= 512; piece /= 2) {
+          const bytes = Buffer.alloc(piece, 1)
+          try {
+            for (;;) writeSync(file, bytes)
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOSPC') throw error
+          }
+        }
+      } finally {
+        closeSync(file)
+      }
+    },
+    empty: () => rmSync(filler, { force: true }),
+    close: () => {
+      if (process.platform === 'win32') diskpart(`select vdisk file="${image}"`, 'detach vdisk')
+      else if (process.platform === 'darwin') execFileSync('hdiutil', ['detach', at, '-force'])
+      else asRoot('umount', '--lazy', at)
+      rmSync(beside, { recursive: true, force: true })
+    },
+  }
 }
