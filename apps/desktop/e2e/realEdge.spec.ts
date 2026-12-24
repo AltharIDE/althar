@@ -22,7 +22,12 @@ test.skip(
   'takes the screen of Windows or a Mac, where no one is at it',
 )
 
-const madeHome = () => realpathSync.native(mkdtempSync(join(tmpdir(), 'althar-e2e-')))
+const madeHome = () => {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'althar-e2e-')))
+  // Windows' picker opens on the person's Desktop, and puts a box over itself where they have none.
+  for (const folder of ['Desktop', 'Documents']) mkdirSync(join(home, folder))
+  return home
+}
 
 /** Another app in front: whoever is told of a task is in one, and Althar's mark is in a Mac's menu bar only then. */
 const toAnotherApp = async (app: App, home: string) => {
