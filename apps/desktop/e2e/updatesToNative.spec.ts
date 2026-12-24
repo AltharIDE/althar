@@ -136,8 +136,9 @@ test('a native app that can’t open here is left out: the Electron one stays, w
       await expect.poll(async () => (await app.update())?.ready, { timeout: budget.large }).toBe(NEWER)
       await app.page.evaluate('window.althar.update.restart()').catch(() => undefined)
       await app.gone()
+      // Its trial goes by the app's name too, so only once it has given up on it is what runs the Electron app.
+      await wordOfInstaller(FAILING ?? NATIVES)
       await endOpened(home)
-      wordOfInstaller(FAILING ?? NATIVES)
     }
     const app = await openElectron(home, release.url, undrawn)
     await expect.poll(left, { timeout: budget.large }).toBe(true)

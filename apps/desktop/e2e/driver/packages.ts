@@ -72,10 +72,10 @@ const systemProxy = (port: number | undefined) => {
  * The word Windows' installer left that its version can't open here, under the version this release gives it: the installer names
  * its own, which in a real release is the one the feed says.
  */
-export const wordOfInstaller = (folder: string) => {
+export const wordOfInstaller = async (folder: string) => {
   const own = /^version: (.*)$/m.exec(readFileSync(join(folder, feedName), 'utf8'))?.[1] ?? ''
   const word = (version: string) => join(process.env.LOCALAPPDATA ?? '', 'althar-updater', `cant-open-${version}`)
-  if (!existsSync(word(own))) throw new Error(`The installer left no word at ${word(own)}`)
+  await expect.poll(() => existsSync(word(own)), { timeout: budget.large, message: `The installer's word at ${word(own)}` }).toBe(true)
   renameSync(word(own), word(NEWER))
 }
 
