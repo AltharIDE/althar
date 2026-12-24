@@ -102,6 +102,15 @@ pub enum Ask {
     DrawAgain(String),
 }
 
+/// Where a version of Althar is downloaded from; the newest, where none is named (the renderer's `links.ts`).
+fn release_of(version: Option<&str>) -> String {
+    let releases = "https://github.com/AltharIDE/althar/releases";
+    match version {
+        Some(version) => format!("{releases}/tag/v{version}"),
+        None => format!("{releases}/latest"),
+    }
+}
+
 /// A saved workspace elsewhere, by the id the app keeps it by: what its window shows while it opens.
 pub type Elsewhere = Rc<dyn Fn(&str) -> Option<althar_client::elsewhere::model::RemoteWorkspace>>;
 
@@ -1819,6 +1828,15 @@ impl WindowView {
                             cx,
                         );
                     })
+                    .into_any_element();
+                return Some((page, true));
+            }
+            Some(Standing::Stopped(Stop::Newer { version })) => {
+                let release = release_of(version.as_deref());
+                let page = DataNotMoved::new("data-not-moved", StoppedAt::Newer, None, "")
+                    .version(version.map(SharedString::from));
+                let page = dressed!(page)
+                    .on_get(move |_, cx| super::host(cx).open_page(&release))
                     .into_any_element();
                 return Some((page, true));
             }
