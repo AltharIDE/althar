@@ -276,10 +276,11 @@ chooses to; it is written with no GPUI in it so it can be.
   and the pointer all go by the zoomed page (`e2e/zoom.spec.ts`). Less motion
   is read where Chromium reads it: a Mac's Reduce motion, Windows' Animation
   effects, a Linux desktop's animations through its Settings portal
-  (`e2e/lessMotion.spec.ts`). **A known difference:** Windows' contrast themes.
-  Chromium puts a page in the theme's own colours by itself (forced colours);
-  Althar asks for nothing there and has no style for it, and the native app
-  keeps its own colours. The others are in [what is left](native/left.md).
+  (`e2e/lessMotion.spec.ts`). Windows'
+  contrast themes: Chromium puts a page in the theme's colours by itself (forced
+  colours); the native app gives each of the kit's tokens the system's colour its
+  role stands for (`crates/kit/src/theme/contrast.rs`), so what is chosen or
+  floats still shows, which forced colours lose (`e2e/contrast.spec.ts`). The others are in [what is left](native/left.md).
 - **Two known differences in a conversation.** After Stop, Electron slides the
   person's last message down into its place while the replies around it jump
   there; natively all of it is in its place at once. It is an accident of the
