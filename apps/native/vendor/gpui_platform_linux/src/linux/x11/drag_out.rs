@@ -32,7 +32,6 @@ pub(crate) struct DragOut {
 /// The window under the pointer that takes drags.
 struct Over {
     window: xproto::Window,
-    version: u32,
     /// Whether it would take it, as it last said.
     takes: bool,
     /// It was told where the pointer is and hasn't answered: where the pointer went since waits.
@@ -116,7 +115,6 @@ impl X11Client {
                 speaks.say(window, state.atoms.XdndEnter, says);
                 Over {
                     window,
-                    version,
                     takes: false,
                     asked: false,
                     moved: None,
