@@ -299,6 +299,8 @@ export interface CrashReports {
   readonly gone: (process: CrashProcess, details: { readonly reason: string; readonly exitCode: number }) => void
   /** The runtime stopped too often to start again, and Althar quit. */
   readonly keepsStopping: (restarts: number, exitCode: number | null) => void
+  /** A newer version was tried before it was put in place, and couldn't open here (updates/trial.ts). */
+  readonly cantOpen: (version: string, why: string) => void
   /** A native crash a minidump says happened, in a process, at a time. */
   readonly native: (crash: { readonly process: CrashProcess; readonly at: Date }) => void
   /** Lets what is on its way finish, briefly, as Althar quits. */
@@ -440,6 +442,7 @@ export const crashReports = (options: CrashReportsOptions): CrashReports => {
         'runtime',
         'gone',
       ),
+    cantOpen: (version, why) => send(said("Update can't open", `Althar ${version} can't open here: ${why}`), 'main', 'handled'),
     native: ({ process, at }) =>
       send(said('Native crash', `The ${process} process crashed; its minidump stays on this computer.`), process, 'native', at),
     stop: async () => {

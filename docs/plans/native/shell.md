@@ -67,8 +67,8 @@ release on the person's own folders, updated into the native package by its own 
 
 | What | On | How it stands | Held by |
 | --- | --- | --- | --- |
-| A system too old for the native app | a Mac before 13.5, Linux before glibc 2.34 (Ubuntu 20.04, Debian 11, RHEL 8) | The feed says what a version needs, and 0.13 and later leave it alone, saying nothing is newer. 0.12.1 and older read a Mac's and not Linux', and are told only of the last Electron version | runsHere.test.ts, nativeRelease.test.ts, releaseFeeds.test.ts; packaging refuses a program that needs a newer glibc |
-| No driver to draw with | Linux without Vulkan, where Electron drew by itself | The system says why in a box of its own and Althar quits; before 23 December it ran on unseen | tried by hand on Linux; the boxes of a Mac and Windows nowhere |
+| A system too old for the native app | a Mac before 13.5, Linux before glibc 2.34 (Ubuntu 20.04, Debian 11, RHEL 8) | The feed says what a version needs, and the last Electron version leaves it alone, saying nothing is newer. Any older one is told only of that version | runsHere.test.ts, nativeRelease.test.ts, releaseFeeds.test.ts; packaging refuses a program that needs a newer glibc |
+| No driver to draw with | Linux without Vulkan, where Electron drew by itself | The trial fails, and the Electron app stays. Installed by hand, the system says why in a box of its own, with where the last Electron version is, and Althar quits | trial.test.ts; the trial and the box by hand on Linux; the boxes of a Mac and Windows nowhere |
 | Permissions: microphone, notifications, folders | a Mac | Kept by an app that meets the old one's signing requirement, which is asked of the package | `move-over`, in a signed release alone; that nothing is asked again, a person |
 | The login item | a Mac, Windows | One, of the app that is there | `scripts/moves/login.ts`; `move-over` (Windows) |
 | althar:// links | all | Open the app that is there | `move-over` (Windows); the package's smoke |
@@ -86,22 +86,24 @@ release on the person's own folders, updated into the native package by its own 
   whole only to an Electron release that has every migration the native one has, which a native release is refused without
   ([Before the first release](../native.md#before-the-first-release)).
 
-**If the native app doesn't start**, nothing brings the Electron one back, and nothing says where it is. By then the old app is gone:
-electron-updater deletes the AppImage before it puts the new one there, Windows' installer removes the old program files, and Squirrel
-keeps the old bundle only until the new one is in its place. The one thing said is the box where no window can be drawn, which names no
-older version. Not built; what it would take, for the owner to choose from:
+**If the native app doesn't start.** Nothing could bring the Electron one back once it is replaced: electron-updater deletes the
+AppImage before it puts the new one there, Windows' installer removes the old program files, and Squirrel keeps the old bundle only
+until the new one is in its place. So it is tried first, by what the last Electron version updates with
+(`apps/desktop/src/main/updates/trial.ts`, trial.test.ts):
 
-- **Tried before it is put in place** (Linux and a Mac). Electron 0.13 runs what it downloaded once with a flag, by which the native app
-  loads its libraries, draws one frame unseen, touches no profile and ends; where that fails, 0.13 stays and says so. The AppImage runs
-  from where it was downloaded; a Mac's zip is unpacked first, and Squirrel is given it only after. It is the only one of the three that
-  helps where the native app can't run at all, and it has to be in 0.13. Windows' package is an installer, which can't be run to try it:
-  the installer would have to unpack and try the app before it removes the old one, and open the old one again.
-- **Put back by the native app itself** (a Mac, Windows, the AppImage), where it starts and gets no window: a mark kept from each start
-  until the first window is drawn, and the offer after the second start that finds one, or in the box above. The last Electron version is
-  named, with its digests, by the `latest*.yml` every native release carries, and the native updater already downloads, checks and puts in
-  place; it needs to be let take an older version. 0.13 then has to leave the version that failed alone, by a mark it reads, or it
-  updates to it again within four hours. A deb or an rpm is sent to the download.
-- **Said**: the box names the last Electron version and opens its download. In the native app alone.
+- **The native app run with `--althar-trial`** opens a window's surface on this computer's graphics, which nobody sees, and ends
+  (`crates/app/src/trial.rs`). It reads and writes nothing of the person's, starts no runtime and is no second Althar. It ends with 0
+  where the window opened, and with 75 where it was still at it after two minutes, which says nothing of whether it can. Anything
+  else, a crash too, means it can't. It doesn't try the runtime, nor draw a frame.
+- **An AppImage** is run where it came down. **A Mac's zip** is unpacked beside it and run once its signature meets the running
+  app's requirement; Squirrel is asked for it only after. **Windows' installer** unpacks and tries the app before it removes the old
+  one (`scripts/package/installer.nsh`), and opens the old one again where it was asked to open the new.
+- **Where it can't open**, the person stays on Electron, which says nothing is newer, and a crash report goes where they share them.
+  It is tried again when Althar is next opened, on Windows only with the next version. Too slow to say, it is tried again and
+  nothing is reported.
+- **The box where no window can be drawn** names the last Electron version and the address it is downloaded from.
+
+Native putting Electron back by itself was weighed and left out.
 
 **Left behind, on purpose**: the native app clears nothing of Electron's in its first releases, so that a person can go back. In the
 window folder stay what Electron's window kept (`Local Storage`, `Preferences`), Chromium's caches and, for pages beside,
