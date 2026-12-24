@@ -34,13 +34,6 @@ Found on 24 December by reading Electron's main process, its preload and the run
   would be a process of its own that loads GTK. [the person's to decide]
 - A link with a name in it (`https://me@host`) isn't opened, on purpose; Electron opened it. [the person's to decide]
 
-## The web's own, the same in both
-
-Faults native has because it does what the web does, left so in both until the web's is mended.
-
-- With two windows open, a setting of this computer's (light or dark, a notification) changed in one holds in both, but the other's
-  Settings, open, still show the old choice, and pressing that one there does nothing. [settings]
-
 ## Once the branches rest
 
 Files of over 2,000 lines, to split by what each part does, as the composer's, the tabs', what a project runs and the pages beside
