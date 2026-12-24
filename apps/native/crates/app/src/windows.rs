@@ -295,8 +295,8 @@ impl Shell {
         .detach();
     }
 
-    /// What every window needs of the app, set as each opens.
-    fn set_up_windows(self: &Rc<Shell>, cx: &mut App) {
+    /// What every window needs of the app, set as each opens, and as Althar starts at login with none.
+    pub fn set_up_windows(self: &Rc<Shell>, cx: &mut App) {
         dictation::set_up(&Places::here().profile, cx);
         let (opens, asks) = (self.clone(), self.clone());
         computer::set_up(

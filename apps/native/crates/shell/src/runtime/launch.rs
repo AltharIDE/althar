@@ -110,15 +110,25 @@ fn same_name(name: &OsStr, other: &str, windows: bool) -> bool {
     }
 }
 
-/// What the runtime gives back to what it starts, of what the person's environment had and the runtime's own Node
-/// doesn't read (apps/desktop's pipeParent.ts, `GIVEN_BACK`): a company's certificates, which agents' Node reads.
-const GIVEN_BACK: [&str; 1] = ["NODE_EXTRA_CA_CERTS"];
+/// Whether the runtime gives one of Node's back to what it starts, a terminal or a project's command, as the person had
+/// it (apps/desktop's pipeParent.ts, `givenBack`): a company's certificates, a registry's token (`NODE_AUTH_TOKEN`), where
+/// modules are (`NODE_PATH`). Not those that steered the runtime under Electron neither (`NODE_OPTIONS`), that name a
+/// parent of Node's own, or that its own Node reads again on each call and would trust any server by.
+fn given_back(name: &OsStr, windows: bool) -> bool {
+    const KEPT: [&str; 4] = [
+        "NODE_OPTIONS",
+        "NODE_CHANNEL_FD",
+        "NODE_UNIQUE_ID",
+        "NODE_TLS_REJECT_UNAUTHORIZED",
+    ];
+    nodes_own(name, windows) && !KEPT.iter().any(|kept| same_name(name, kept, windows))
+}
 
 /// glibc's malloc keeps what is freed in the middle of its heap, under a page still in use: the runtime's launch
 /// without a compile cache leaves the 40 MB V8 compiled its bundles in there for the rest of its life, and what it
 /// reads and sends later more (docs/research/native-gates.md, "The runtime on Node"). From 32 KiB up, an allocation is
 /// then a mapping of its own, given back as it is freed. Added to the person's own tunables unless they set this one,
-/// and named for the runtime to give back to what it starts as they had it (pipeParent.ts, `GIVEN_BACK`), so git,
+/// and named for the runtime to give back to what it starts as they had it (pipeParent.ts, `givenBack`), so git,
 /// agents and terminals run with the person's own.
 const MALLOC_TUNABLE: &str = "glibc.malloc.mmap_threshold";
 const MALLOC_FROM: &str = "32768";
@@ -238,8 +248,10 @@ fn launching_on(
     for (name, value) in &proxy.give_back {
         give_back.insert((*name).to_owned(), value.clone().into());
     }
-    for name in GIVEN_BACK {
-        if let Some(value) = theirs(name) {
+    for (name, value) in inherited {
+        if given_back(name, windows)
+            && let (Some(name), Some(value)) = (name.to_str(), value.to_str())
+        {
             give_back.insert(name.to_owned(), value.into());
         }
     }
@@ -417,15 +429,20 @@ pub fn start(node: &Path, launching: Launching) -> io::Result<(Pipe, Process)> {
     }
 }
 
-/// Keeps other processes of the person's out of the app's: on Linux, none may attach to it to read its memory or take
-/// its descriptors (the pipe to the runtime among them), as `PR_SET_DUMPABLE` off refuses even to processes of the same
-/// user; it writes no core file either. Set once, before the runtime starts. Exec gives the runtime its own setting
-/// back, and the runtime is reached by its children only as their parent, which Yama's default (`ptrace_scope` 1)
-/// keeps them from attaching to.
-pub fn keep_to_itself() {
+/// Has the app write no core file, which would hold what it knows of the person's sign-ins, as Chromium's processes write
+/// none. It isn't hidden from the person's other processes (`PR_SET_DUMPABLE`): xdg-desktop-portal reads who asks it
+/// from `/proc/<pid>/root`, and refuses the file picker, and all else it gives, to one it can't read.
+pub fn leaves_no_core() {
     #[cfg(target_os = "linux")]
-    unsafe {
-        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+    {
+        // SAFETY: a limit of this process's own, read by the call alone.
+        unsafe {
+            let mut now = std::mem::zeroed::<libc::rlimit>();
+            if libc::getrlimit(libc::RLIMIT_CORE, &mut now) == 0 {
+                now.rlim_cur = 0;
+                libc::setrlimit(libc::RLIMIT_CORE, &now);
+            }
+        }
     }
 }
 
@@ -577,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn leaves_nodes_own_options_out_and_gives_back_a_companys_certificates() {
+    fn leaves_nodes_own_options_out_and_gives_back_the_persons_that_steer_only_what_it_starts() {
         let launched = launched(
             &[
                 ("NODE_OPTIONS", "--require=/tmp/x.js"),
@@ -588,7 +605,7 @@ mod tests {
                 ("NODE_PATH", "/tmp"),
                 ("NODE_V8_COVERAGE", "/tmp/c"),
                 ("NODE_DEBUG", "net"),
-                ("NODE_USE_ENV_PROXY", "1"),
+                ("NODE_AUTH_TOKEN", "npm_1"),
                 ("ALTHAR_PARENT", "electron"),
                 ("ALTHAR_GIVE_BACK", r#"{"NODE_OPTIONS":"--inspect"}"#),
             ],
@@ -603,7 +620,13 @@ mod tests {
         assert_eq!(said(&launched, "ALTHAR_PARENT").as_deref(), Some("pipe"));
         let (given, expected) = given_back(
             &launched,
-            serde_json::json!({ "NODE_EXTRA_CA_CERTS": "/etc/company.pem" }),
+            serde_json::json!({
+                "NODE_EXTRA_CA_CERTS": "/etc/company.pem",
+                "NODE_PATH": "/tmp",
+                "NODE_V8_COVERAGE": "/tmp/c",
+                "NODE_DEBUG": "net",
+                "NODE_AUTH_TOKEN": "npm_1",
+            }),
         );
         assert_eq!(given, expected);
     }

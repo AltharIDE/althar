@@ -326,7 +326,43 @@ impl Installer {
 
     fn once(&self, told: &mut dyn FnMut(State)) -> Result<PathBuf, Why> {
         let archive = self.fetch(told)?;
-        self.unpack(&archive, told)
+        let unpacked = self.unpack(&archive, told);
+        if unpacked.is_err() {
+            // Half of it is of no use, and may be what fills the disk.
+            let _ = fs::remove_dir_all(self.unpacking());
+        }
+        unpacked
+    }
+
+    /// Removes what earlier versions of Althar unpacked, hundreds of megabytes each, once this one's is there.
+    pub fn sweep(&self) {
+        let Some(own) = self.installed() else { return };
+        let own = own
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        for one in fs::read_dir(self.data.join("web"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = one.file_name().to_string_lossy().into_owned();
+            if name.starts_with("cef-") && !name.starts_with(&own) {
+                let _ = match one.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    true => fs::remove_dir_all(one.path()),
+                    false => fs::remove_file(one.path()),
+                };
+            }
+        }
+    }
+
+    fn unpacking(&self) -> PathBuf {
+        self.dir().with_file_name(format!(
+            "cef-{}-{}.unpacking",
+            short_version(),
+            self.pin.platform
+        ))
     }
 
     /// Holds the folder against another Althar until what it gives is dropped, or this process ends. While another has
@@ -457,11 +493,7 @@ impl Installer {
         let total = self.pin.size;
         told(State::Unpacking { done: 0, total });
         let dir = self.dir();
-        let unpacking = dir.with_file_name(format!(
-            "cef-{}-{}.unpacking",
-            short_version(),
-            self.pin.platform
-        ));
+        let unpacking = self.unpacking();
         let _ = fs::remove_dir_all(&unpacking);
         fs::create_dir_all(&unpacking).map_err(disk)?;
         let file = File::open(archive).map_err(disk)?;
