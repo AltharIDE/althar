@@ -95,6 +95,15 @@ jobs:
           { echo '```'; bun run budget --compare ${{ matrix.scenario }}; } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
       - if: ${{ !cancelled() }}
         run: echo '```' >> "$GITHUB_STEP_SUMMARY"
+      # How long each app takes to open and to take a press (budget/launch.ts), held to nothing.
+      - name: Launch
+        if: ${{ !cancelled() && matrix.scenario == 'ten-tasks' }}
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          eval "$ROOT bun run budget:launch --window $WINDOW --node '$(node -p process.execPath)'" | tee "$RUNNER_TEMP/launch.txt" || failed=1
+          { echo '```'; cat "$RUNNER_TEMP/launch.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "${failed:-0}"
       # What its window draws and what that costs while nothing is asked of it (budget/frames.ts), a budget of its own.
       # Five minutes or so. It says what it asks of the app as it asks it, in the log and not the summary, so where one stops
       # answering the last line says at what; and what of the app still runs then is said after it.
@@ -123,6 +132,7 @@ jobs:
           name: native-budget-${{ matrix.scenario }}-${{ matrix.os }}
           path: |
             apps/native/conformance/out/budget/frames*
+            apps/native/conformance/out/budget/launch*
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.json
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.png
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.log
