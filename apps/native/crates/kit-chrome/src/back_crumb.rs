@@ -506,7 +506,7 @@ impl RenderOnce for BackButton {
                         .child(Picture::new(BACK_ARROW)),
                 ),
             )
-            .text(self.to)
+            .child(el(&STYLES, "to").tag("span").text(self.to))
             .finish(|host| host.observe().into_any_element())
     }
 }

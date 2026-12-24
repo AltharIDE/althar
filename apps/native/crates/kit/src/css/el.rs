@@ -928,7 +928,7 @@ fn pseudo_span(css: &Css, own: Type, pieces: &mut Vec<Piece>) {
 
 /// Words alone in a block as `white-space: normal` or `nowrap` sets them: each run of white space one space, and none
 /// at either end.
-fn collapsed(text: &SharedString) -> SharedString {
+pub(crate) fn collapsed(text: &SharedString) -> SharedString {
     let words: Vec<&str> = text
         .split([' ', '\t', '\n', '\r', '\u{c}'])
         .filter(|word| !word.is_empty())

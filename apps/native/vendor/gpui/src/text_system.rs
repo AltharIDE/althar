@@ -1,6 +1,7 @@
 mod bidi;
 mod font_fallbacks;
 mod font_features;
+mod letter_spacing;
 mod line;
 mod line_layout;
 mod line_wrapper;
@@ -8,6 +9,7 @@ mod line_wrapper;
 pub use bidi::{Bidi, has_right_to_left, reading_levels, starts_at_right};
 pub use font_fallbacks::*;
 pub use font_features::*;
+pub use letter_spacing::{letter_start, letters_join};
 pub use line::*;
 pub use line_layout::*;
 pub use line_wrapper::*;

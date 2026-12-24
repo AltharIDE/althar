@@ -689,18 +689,49 @@ pub fn ascii_line_break(earlier: Option<char>, before: char, after: char) -> Opt
     Some(ASCII_LINE_BREAKS[before as usize - 0x21] >> (after as usize - 0x21) & 1 == 1)
 }
 
+/// Finds where the words end in the scripts that put no space between them, in order.
+type FindWords = fn(&str) -> Vec<usize>;
+
+static FIND_WORDS: std::sync::OnceLock<FindWords> = std::sync::OnceLock::new();
+
+/// Has `find` say where words end in Thai, Lao, Khmer and Burmese, which put no space between
+/// them, so that their lines break there. Without it they break at spaces alone. The first to
+/// ask is the one kept.
+pub fn find_words_with(find: FindWords) {
+    let _ = FIND_WORDS.set(find);
+}
+
+/// The byte offsets in `text` at which UAX #14 allows a line to break, in order, by the rules
+/// Chromium's ICU has: those of Unicode 17, `line-break: normal`, so that Japanese breaks before
+/// a small kana and a long vowel's mark, and between words where [`find_words_with`] finds them.
+/// The text's start and its end are among them.
+pub fn unicode_line_breaks(text: &str) -> Vec<usize> {
+    let mut options = icu_segmenter::options::LineBreakOptions::default();
+    options.strictness = Some(icu_segmenter::options::LineBreakStrictness::Normal);
+    let mut breaks: Vec<usize> =
+        icu_segmenter::LineSegmenter::new_17_for_non_complex_scripts(options)
+            .segment_str(text)
+            .collect();
+    let words = FIND_WORDS.get().map_or_else(Vec::new, |find| find(text));
+    if !words.is_empty() {
+        breaks.extend(words);
+        breaks.sort_unstable();
+        breaks.dedup();
+    }
+    breaks
+}
+
 /// The byte offsets in `text` at which a line may break, as Chromium's line breaker has them:
 /// after a run of spaces, whatever follows it (UAX #14 keeps a full stop, a comma, a slash or
 /// a closing bracket with the word before the space; Chromium asks nothing of what follows
 /// one); between two ASCII characters by its own table ([`ascii_line_break`]); and anywhere
 /// else where UAX #14 allows. The end of the text is among them.
 pub fn line_break_opportunities(text: &str) -> Vec<usize> {
-    let uax = icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
-        .segment_str(text);
+    let uax = unicode_line_breaks(text);
     if !text.bytes().any(|byte| (b' '..=b'~').contains(&byte)) {
-        return uax.collect();
+        return uax;
     }
-    let uax: std::collections::HashSet<usize> = uax.collect();
+    let uax: std::collections::HashSet<usize> = uax.into_iter().collect();
     let mut breaks = Vec::new();
     if uax.contains(&0) {
         breaks.push(0);
@@ -975,6 +1006,28 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// What Chromium broke, a word a line: Japanese before a small kana and a long vowel's mark,
+    /// Chinese around its quotes, and Hebrew after its hyphen.
+    #[test]
+    fn lines_break_by_the_rules_chromium_has() {
+        for line in [
+            "コ|ー|ド|を|キ|ャ|ッ|シ|ュ|す|る",
+            "收|藏|“先|前”|的",
+            "חד-|פעמי|",
+        ] {
+            let text = line.replace('|', "");
+            let breaks = line_break_opportunities(&text);
+            let mut broken = String::new();
+            for (at, character) in text.char_indices() {
+                if at > 0 && breaks.contains(&at) {
+                    broken.push('|');
+                }
+                broken.push(character);
+            }
+            assert_eq!(broken, line.trim_end_matches('|'));
+        }
     }
 
     #[test]
