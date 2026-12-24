@@ -407,7 +407,7 @@ impl RenderOnce for OpensLine {
         .build(window, cx);
         let button = el(&SET, self.classes)
             .when(!self.tone.is_empty(), |button| {
-                button.class(&SET, self.tone)
+                button.maybe_class(&SET, self.tone)
             })
             .tag("button")
             .attr("type", "button")
@@ -638,7 +638,7 @@ pub fn review_line(id: &ElementId, review: &ChangeReview) -> El {
         ),
     };
     el(&SET, "line review")
-        .class(&SET, tone)
+        .maybe_class(&SET, tone)
         .tag("p")
         .child(mark)
         .child(
@@ -927,7 +927,8 @@ impl RenderOnce for ChangeFiles {
                     } else {
                         folder.path.clone()
                     };
-                    el(&SET, "group")
+                    El::new()
+                        .maybe_class(&SET, "group")
                         .child(el(&SET, "heading").tag("p").text(heading))
                         .child(files_in(
                             (

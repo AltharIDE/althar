@@ -220,7 +220,8 @@ impl IntoEl for Reasoning {
                 .fold(body, |body, child| body.element(child)),
         };
         let (controlled, on) = (self.open, self.on_open_change);
-        el(&STYLES, "reasoning")
+        El::new()
+            .maybe_class(&STYLES, "reasoning")
             .attr("data-rhythm", Rhythm::Fold.name())
             .attr("data-state", if opened { "open" } else { "closed" })
             .when(live, |reasoning| reasoning.attr("data-live", "true"))

@@ -78,12 +78,12 @@ fn step_class(state: TrackStep) -> &'static str {
 
 fn status_class(status: TaskStatus) -> &'static str {
     match status {
-        TaskStatus::Running => "steps running",
-        TaskStatus::Yours => "steps you",
-        TaskStatus::Done => "steps done",
-        TaskStatus::Paused => "steps paused",
-        TaskStatus::Queued => "steps queued",
-        TaskStatus::Stopped => "steps stopped",
+        TaskStatus::Running => "running",
+        TaskStatus::Yours => "you",
+        TaskStatus::Done => "done",
+        TaskStatus::Paused => "paused",
+        TaskStatus::Queued => "queued",
+        TaskStatus::Stopped => "stopped",
     }
 }
 
@@ -110,7 +110,8 @@ impl RenderOnce for WorkPeek {
             (false, _) => Some(peek_section(
                 &id,
                 text.steps.into(),
-                [el(&STYLES, status_class(status))
+                [el(&STYLES, "steps")
+                    .maybe_class(&STYLES, status_class(status))
                     .tag("ol")
                     .on(div().id((id.clone(), "steps")).role(Role::List))
                     .observed()
