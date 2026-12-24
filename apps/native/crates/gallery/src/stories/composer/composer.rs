@@ -133,15 +133,18 @@ fn take_off<T: Clone + 'static>(
     )
 }
 
+/// How long a frame is.
+const FRAME_NS: u64 = 1_000_000_000 / 60;
+
 /// Starts the recording's timers: a second each second, a tick of the bars every 140 ms. What a timer sets is styled
 /// at the page's next frame on the web (the conformance suite's README, "When"): each is given at the first frame
 /// (every 1/60 s) at or after it is due, so what it sets going starts where the web's does.
 fn start(host: &Entity<Host>, window: &mut Window, cx: &mut App) {
-    const FRAME_NS: u64 = 1_000_000_000 / 60;
     let kept = host.downgrade();
     let task = window.spawn(cx, async move |cx| {
         let mut ms = 0u32;
-        let mut slept = Duration::ZERO;
+        let begun = cx.update(|_, cx| althar_kit::motion::now(cx));
+        let Ok(begun) = begun else { return };
         loop {
             ms += 20;
             let due = Duration::from_millis(u64::from(ms));
@@ -149,10 +152,13 @@ fn start(host: &Entity<Host>, window: &mut Window, cx: &mut App) {
                 true => Duration::from_nanos((due.as_nanos() as u64).div_ceil(FRAME_NS) * FRAME_NS),
                 false => due,
             };
+            // From when it began, as an interval keeps its beat: a wait that ends late makes the next one shorter.
+            let Ok(now) = cx.update(|_, cx| althar_kit::motion::now(cx)) else {
+                return;
+            };
             cx.background_executor()
-                .timer(due.saturating_sub(slept))
+                .timer(due.saturating_sub(now.saturating_duration_since(begun)))
                 .await;
-            slept = slept.max(due);
             // Nothing it sets changes at the rest, and a story of ten composers draws them all again for each one's.
             if !ms.is_multiple_of(1000) && !ms.is_multiple_of(140) {
                 continue;
@@ -232,7 +238,7 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         }
     }
     let now = host.read(cx);
-    let heard = (streaming && now.seconds.is_some()).then(|| {
+    let heard = streaming.then(|| {
         let words = transcript.len().min(3 + pace * (now.tick as usize / 4));
         SharedString::from(transcript[..words].join(" "))
     });
@@ -639,8 +645,9 @@ struct Dictated {
     timers: Option<Task<()>>,
 }
 
-/// Runs `SendWhileDictating`'s clock: while recording, a second each second and a tick of the bars every 140 ms;
-/// once stopped, what was said is written down 600 ms on (or fails to be), unless it holds.
+/// Runs what `SendWhileDictating`'s phase does, as its effects do: while recording, a second each second and a tick of the
+/// bars every 140 ms; once stopped, what was said is written down 600 ms on (or fails to be), unless it holds. Another
+/// phase's stops as this one's starts. What a timer sets shows at the first frame at or after it is due ([`start`]).
 fn run_dictated(
     kept: &Entity<Dictated>,
     hold: bool,
@@ -648,48 +655,50 @@ fn run_dictated(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let recording = kept.read(cx).phase == Phase::Recording;
     let weak = kept.downgrade();
+    let begun = althar_kit::motion::now(cx);
     let task = window.spawn(cx, async move |cx| {
         let mut ms = 0u32;
-        let mut writing_since: Option<u32> = None;
         loop {
+            ms = match recording {
+                // The next of either.
+                true => ((ms / 140 + 1) * 140).min((ms / 1000 + 1) * 1000),
+                false if hold => return,
+                false => 600,
+            };
+            let due =
+                Duration::from_nanos((u64::from(ms) * 1_000_000).div_ceil(FRAME_NS) * FRAME_NS);
+            let Ok(now) = cx.update(|_, cx| althar_kit::motion::now(cx)) else {
+                return;
+            };
             cx.background_executor()
-                .timer(Duration::from_millis(20))
+                .timer(due.saturating_sub(now.saturating_duration_since(begun)))
                 .await;
-            ms += 20;
             let Some(kept) = weak.upgrade() else { return };
             let going = cx.update(|window, cx| {
-                kept.update(cx, |kept, _| match kept.phase {
-                    Phase::Recording => {
-                        if ms.is_multiple_of(1000) {
-                            kept.seconds += 1;
-                        }
-                        if ms.is_multiple_of(140) {
-                            kept.tick += 1;
-                        }
+                kept.update(cx, |kept, _| {
+                    if recording {
+                        kept.seconds += u32::from(ms.is_multiple_of(1000));
+                        kept.tick += u32::from(ms.is_multiple_of(140));
+                        return;
                     }
-                    Phase::Writing if !hold => {
-                        let since = *writing_since.get_or_insert(ms);
-                        if ms - since >= 600 {
-                            if fails {
-                                kept.failed = true;
-                            } else {
-                                let before = kept.value.trim_end().to_string();
-                                kept.value = if before.is_empty() {
-                                    SAID.to_string()
-                                } else {
-                                    format!("{before} {SAID}")
-                                }
-                                .into();
-                            }
-                            kept.phase = Phase::Idle;
+                    if fails {
+                        kept.failed = true;
+                    } else {
+                        let before = kept.value.trim_end().to_string();
+                        kept.value = if before.is_empty() {
+                            SAID.to_string()
+                        } else {
+                            format!("{before} {SAID}")
                         }
+                        .into();
                     }
-                    _ => {}
+                    kept.phase = Phase::Idle;
                 });
                 window.refresh();
             });
-            if going.is_err() {
+            if going.is_err() || !recording {
                 return;
             }
         }
@@ -761,10 +770,12 @@ fn send_while_dictating(props: &Props, window: &mut Window, cx: &mut App) -> Any
                 kept.phase = Phase::Recording;
                 kept.seconds = 0;
             });
+            run_dictated(&start, hold, fails, window, cx);
             window.refresh();
         })),
         on_stop_dictation: Some(Rc::new(move |window: &mut Window, cx: &mut App| {
             stop.update(cx, |kept, _| kept.phase = Phase::Writing);
+            run_dictated(&stop, hold, fails, window, cx);
             window.refresh();
         })),
         ..ComposerHandlers::default()
