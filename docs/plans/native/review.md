@@ -78,7 +78,7 @@ Most were found by reading. The run's secret given to a page was also seen on th
 | Selecting words with the pointer held past a conversation that had gone out of sight, squeezed by the window or a panel, looked for a place in it to scroll. | Althar ended. | It scrolls nothing. |
 | An answer that didn't go through made its card afresh, without the words sent with it: what to do instead of what was denied, and what a stuck step's lead was told. | What they wrote gone. Electron does the same: not changed. | The card has them again to send, and takes focus only where nothing has it. |
 | Home's composer, and a project's for an aside, took back words that didn't go only where nothing had been written since. | The message gone, once another was begun. Home's is the same in Electron: not changed. | Both are there, the one that came back after. |
-| Instructions whose save was refused went back over what had been written since. | The later words gone. | The later ones stay, with why the save failed. |
+| Instructions whose save was refused went back over what had been written since. | The later words gone. Electron does the same: not changed. | The later ones stay, with why the save failed. |
 | A project's run dragged in the list kept its place, not which it was. | One added or dropped meanwhile, another run moved, and was kept so. Electron does the same: not changed. | It goes back, and nothing moves. |
 
 Left:
