@@ -4,9 +4,9 @@ import type { App } from './app'
 import { PROCESS } from './native'
 
 /*
- * The system's own file manager beside the app's window, Finder or Explorer, and the pointer of the screen itself, which both
- * hear as a person's: what is dragged from one to the other goes through the system alone. Only where no one is at the screen
- * (`ALTHAR_E2E_FOREGROUND`, a runner's): it takes the pointer.
+ * What of the system stands beside the app or over it, on a Mac and Windows: its file manager, Finder or Explorer, its own boxes
+ * that ask for a file or an answer, and the pointer and keys of the screen itself, which all hear as a person's. Every other spec
+ * has something answer in their place. Only where no one is at the screen (`ALTHAR_E2E_FOREGROUND`, a runner's): it takes both.
  */
 
 type Point = readonly [x: number, y: number]
@@ -73,6 +73,38 @@ elif ask['does'] == 'drag':
         time.sleep(0.3)
     time.sleep(0.5)
     post(2, x, y)
+elif ask['does'] == 'box':
+    # A sheet over one of the app's windows, or a box of its own: what it says, or nothing.
+    print(json.dumps(script('AppleScript', '''
+      on run {itsProcess}
+        tell application "System Events" to tell (first process whose unix id is (itsProcess as integer))
+          set saying to {}
+          repeat with one in windows
+            if (count of sheets of one) > 0 then set end of saying to "sheet"
+            if subrole of one is in {"AXDialog", "AXSystemDialog"} then set end of saying to "dialog"
+          end repeat
+        end tell
+        set text item delimiters of AppleScript to " "
+        return saying as text
+      end run''', str(ask['pid']))))
+elif ask['does'] == 'escape':
+    script('AppleScript', 'tell application "System Events" to key code 53')
+    print('null')
+elif ask['does'] == 'choose':
+    # As a person who knows where it is: Go to Folder, its path, and Open.
+    script('AppleScript', '''
+      on run {itsPath}
+        tell application "System Events"
+          keystroke "g" using {command down, shift down}
+          delay 1.5
+          keystroke itsPath
+          delay 1.5
+          key code 36
+          delay 2
+          key code 36
+        end tell
+      end run''', ask['path'])
+    print('null')
 elif ask['does'] == 'picture':
     subprocess.run(['screencapture', '-x', ask['to']], check=True)
     print('null')
@@ -93,8 +125,39 @@ $user = Add-Type -PassThru -Name Screen -Namespace Althar -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr more);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect at);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, System.Text.StringBuilder title, int room);
 '@ | Where-Object Name -eq Screen
 [void]$user::SetProcessDPIAware()
+# The system's box over the app, a file's or a question's, both dialogs of its own.
+function Get-Box {
+  $one = [IntPtr]::Zero
+  do {
+    $one = $user::FindWindowEx([IntPtr]::Zero, $one, '#32770', $null)
+    $process = [uint32]0
+    [void]$user::GetWindowThreadProcessId($one, [ref]$process)
+    if ($one -ne [IntPtr]::Zero -and $process -eq $ask.pid -and $user::IsWindowVisible($one)) { return $one }
+  } while ($one -ne [IntPtr]::Zero)
+  return $null
+}
+function Send-Keys($keys) {
+  Add-Type -AssemblyName System.Windows.Forms
+  $box = Get-Box
+  if (-not $box) { throw 'No box of the system is open' }
+  if ($user::GetForegroundWindow() -ne $box) {
+    # Come to by its title, as a person comes to one behind.
+    $at = New-Object Althar.Screen+Rect
+    [void]$user::GetWindowRect($box, [ref]$at)
+    [void]$user::SetCursorPos($at.Left + 60, $at.Top + 12)
+    $user::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); $user::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 300
+  }
+  [System.Windows.Forms.SendKeys]::SendWait($keys)
+}
 switch ($ask.does) {
   'window' {
     $window = (Get-Process -Id $ask.pid).MainWindowHandle
@@ -156,6 +219,19 @@ switch ($ask.does) {
     $user::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
     'true'
   }
+  'box' {
+    $box = Get-Box
+    if (-not $box) { '""'; break }
+    $title = New-Object System.Text.StringBuilder 256
+    [void]$user::GetWindowText($box, $title, 256)
+    ConvertTo-Json -Compress ('dialog ' + $title.ToString())
+  }
+  'escape' { Send-Keys '{ESC}'; 'null' }
+  'choose' {
+    Start-Sleep -Milliseconds 700
+    Send-Keys ($ask.path + '{ENTER}')
+    'null'
+  }
   'picture' {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $all = [System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -206,6 +282,20 @@ export const dragOnScreen = (points: ReadonlyArray<Point>): void => {
 /** A picture of the whole screen: what a failure here is read by. */
 export const pictureScreen = (to: string): void => {
   ask({ does: 'picture', to })
+}
+
+/** What the system's own box over the app is, a file picker's or a question's: empty where none is open. */
+export const systemBox = (app: App): string => ask<string>({ does: 'box', pid: pidOf(app) })
+
+/** Calls the system's box off, with Escape. */
+export const callOffBox = (app: App): void => {
+  ask({ does: 'escape', pid: pidOf(app) })
+}
+
+/** Chooses what is at `path` in the system's file picker, by its keys. */
+export const chooseInBox = (app: App, path: string): void => {
+  // What SendKeys reads as keys of its own is typed in braces.
+  ask({ does: 'choose', path: windows ? path.replace(/[+^%~(){}[\]]/g, '{$&}') : path, pid: pidOf(app) })
 }
 
 const pidOf = (app: App) => {

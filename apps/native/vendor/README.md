@@ -727,7 +727,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 166. **A path under a turn is clipped where it shows** (`gpui`). A quarter turn at paint time (patch 16) turns no
     path, but turned back the clip round what it does turn, and a path was cut by that: the countdown ring in a task's
     launch card, by the card's footer stood on its end. A path is cut by the clip as the window has it.
-167. **A link dragged out is kept by its words, on Windows as a shortcut** (`gpui`, `gpui_platform_windows`,
+170. **A link dragged out is kept by its words, on Windows as a shortcut** (`gpui`, `gpui_platform_windows`,
     `gpui_platform_macos`). Explorer makes a file of a dragged link only where the drag offers one, named and with its
     contents, as Chromium's do: let go on the desktop or in a folder, one of ours made nothing. An address with a line's end
     in it is offered none. Finder kept one by its address, and names it now by the words it was shown with.
