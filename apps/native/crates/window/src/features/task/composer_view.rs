@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use althar_client::limits;
 use althar_client::reads::{Watch, keys};
 use althar_contract::{
     AgentModels, AgentStatus, AppSettings, AppSettingsSendMidTurn, TaskKind, TaskPhase, ThreadItem,
@@ -77,9 +78,6 @@ type OpenTeam = Rc<dyn Fn(&mut App)>;
 
 /// Opens an address something of the task answers at.
 type OpenAnswer = Rc<dyn Fn(&str, &mut App)>;
-
-/// How long a goal may be, as the runtime keeps it (the contract's `GOAL_LENGTH`).
-const GOAL_LENGTH: f64 = 4000.0;
 
 /// What opens on the composer's edge, by name; a merging pill opens by its own (`Pill::opens_by`).
 const GOAL: &str = "goal";
@@ -927,7 +925,7 @@ impl ComposerPane {
                         _ => SetBy::Unknown,
                     }),
                 },
-                objective_limit: GOAL_LENGTH,
+                objective_limit: limits::GOAL as f64,
                 expanded: self.pinned.edge().as_deref() == Some(GOAL),
             },
         )

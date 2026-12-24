@@ -3,50 +3,22 @@
 //! counts only for a page named by an owner id that is a task's or a project's, and a call that is one of the ones the
 //! tools make, every field of it checked. What can't be read is answered in words, never thrown.
 //!
-//! Ports `apps/desktop/src/main/browser/bridge.ts` and the call types of `packages/runtime/src/kit/bridges/pageBridge.ts`
-//! (`PageCall`, `PageTarget`, `WAIT`, `LONGEST_SCRIPT`, `LONGEST_TEXT`, `PAGE_OPS`). What `bridgeOf` does beyond
-//! reading, which is Electron's and the runtime's process wiring (who the sender is, the calls under way and their
-//! `AbortController`s, driving `Pages`), is not here: this module gives the reads it makes ([`call_of`],
-//! [`read_request`], [`parse_message`]) and the words it answers with ([`could_not`]). Lengths are counted in UTF-16
-//! code units, as JavaScript counts them. A number the wire can't carry in JSON (`NaN`, infinities) can't arrive here,
-//! so no check for one is needed; it would have been refused in any case.
-//!
-//! The few words of `drive.ts`'s `words` and the viewports of `devices.ts` that the reads need are copied below as
-//! private items, as those modules are ported on their own.
+//! The calls are `packages/runtime/src/kit/bridges/pageBridge.ts`'s, read as `apps/desktop/src/main/browser/bridge.ts`
+//! reads them. Lengths are counted in UTF-16 code units, as JavaScript counts them.
 
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::cookies::{Owner, owner_of};
+use crate::devices::{VIEWPORTS, Viewport};
+use crate::drive::words::{NO_PAGE, NOT_AN_ADDRESS};
 
 const MALFORMED: &str = "That isn’t a request Althar’s pages take.";
 const SAY_WHICH: &str = "Say which element: a ref from page_snapshot, or a CSS selector.";
-/// An address that isn't a web address, typed in to open (`words.notAnAddress` of `drive.ts`).
-const NOT_AN_ADDRESS: &str =
-    "That isn’t a web address. Give one such as http://localhost:5173/ or example.com.";
-/// A page that isn't one of the owner's (`words.noPage` of `drive.ts`).
-const NO_PAGE: &str = "That isn’t a page Althar can open.";
 
-/// The words for a page that couldn't do what was asked (`words.couldNot` of `drive.ts`).
-pub fn could_not(why: &str) -> String {
-    format!("The page couldn’t do that: {why}")
-}
-
-/// The words for an owner that is no task's or project's.
-pub fn no_page() -> &'static str {
-    NO_PAGE
-}
-
-/// A viewport a page is drawn at (`isViewport` of `devices.ts`).
-fn viewport_of(value: &Value) -> Option<PageViewport> {
-    match value.as_str()? {
-        "fit" => Some(PageViewport::Fit),
-        "desktop" => Some(PageViewport::Desktop),
-        "laptop" => Some(PageViewport::Laptop),
-        "tablet" => Some(PageViewport::Tablet),
-        "phone" => Some(PageViewport::Phone),
-        _ => None,
-    }
+fn viewport_of(value: &Value) -> Option<Viewport> {
+    let named = value.as_str()?;
+    VIEWPORTS.into_iter().find(|one| one.as_str() == named)
 }
 
 const SELECTOR: usize = 4_000;
@@ -95,16 +67,6 @@ pub enum PageMoveWord {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum PageViewport {
-    Fit,
-    Desktop,
-    Laptop,
-    Tablet,
-    Phone,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
 pub enum LogKind {
     All,
     Console,
@@ -143,7 +105,7 @@ pub enum PageCall {
         r#move: PageMoveWord,
     },
     Viewport {
-        viewport: PageViewport,
+        viewport: Viewport,
     },
     Snapshot {
         target: Option<PageTarget>,
@@ -498,44 +460,4 @@ pub fn read_request(owner: &Value, call: &Value) -> Result<(Owner, PageCall), St
     };
     let checked = call_of(call).map_err(str::to_string)?;
     Ok((named, checked))
-}
-
-/// What a message that came to main is, once it is known to be from the runtime process (`handle` of `bridge.ts`).
-#[derive(Debug, Clone, PartialEq)]
-pub enum Incoming<'a> {
-    /// Not a page call or a cancel: left alone (`handle` answers `false`).
-    NotForPages,
-    /// A page message that names no request to answer: ignored (`handle` answers `true`).
-    NoRequest,
-    /// The runtime giving up on a call: what hasn't begun isn't done.
-    Cancel { request_id: &'a str },
-    /// A page call to read and drive, and answer under its request id.
-    Call {
-        request_id: &'a str,
-        owner: &'a Value,
-        call: &'a Value,
-    },
-}
-
-/// Reads a message from the runtime: its type and the request it is about.
-pub fn parse_message(message: &Value) -> Incoming<'_> {
-    if !message.is_object() {
-        return Incoming::NotForPages;
-    }
-    let kind = field(message, "type").as_str();
-    if kind != Some("page") && kind != Some("page-cancel") {
-        return Incoming::NotForPages;
-    }
-    let request_id = match field(message, "requestId").as_str() {
-        Some(id) if !id.is_empty() && id.encode_utf16().count() <= 100 => id,
-        _ => return Incoming::NoRequest,
-    };
-    if kind == Some("page-cancel") {
-        return Incoming::Cancel { request_id };
-    }
-    Incoming::Call {
-        request_id,
-        owner: field(message, "owner"),
-        call: field(message, "call"),
-    }
 }

@@ -471,7 +471,7 @@ mod tests {
         use gpui_kit::{IntoElement, ParentElement, Styled, div, px};
 
         use super::StepTrack;
-        use crate::primitives::harness::{app, frame, open};
+        use crate::harness::{app, frame, open};
 
         const STEPS: [&str; 5] = ["Triage", "Implement", "Review", "Verify", "Draft PR"];
         let read = |labels: bool, width: f32| {

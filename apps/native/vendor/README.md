@@ -3,8 +3,9 @@
 GPUI, and the crates our patches to it reach, as crates.io published them, with our patches applied. The workspace
 takes them in place of the published crates through `[patch.crates-io]` (`../Cargo.toml`); they aren't members of it,
 so `cargo fmt --all` and the workspace's clippy and tests don't descend into them, and Vite+'s format and lint skip
-this folder (the root `vite.config.ts`). Each patch is offered upstream; when one lands, the pin moves and the patch
-goes ([the plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](../../../docs/research/native-gates.md)).
+this folder (the root `vite.config.ts`). Which patches could be offered upstream, by number, is in [the
+architecture](../ARCHITECTURE.md#the-vendored-patches); when one lands, the pin moves and the patch goes ([the
+plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](../../../docs/research/native-gates.md)).
 
 | Crate | Version | Upstream | Licence |
 |---|---|---|---|

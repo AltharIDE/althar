@@ -332,7 +332,7 @@ impl ChromeButton {
     }
 }
 
-/// What the bar group's tests draw in, as the kit's own (`althar_kit::primitives::harness`, which is the kit's
+/// What the bar group's tests draw in, as the kit's own (`althar_kit::harness`, which is the kit's
 /// alone): a window of GPUI's test app with the kit's fonts and theme, showing what a test makes 16px in from its
 /// top-left corner, and what a frame of it drew as the gallery reads it.
 #[cfg(test)]

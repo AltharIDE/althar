@@ -184,6 +184,7 @@ export default defineConfig({
       'apps/native/crates/words/tests/golden.json',
       'apps/native/crates/tokens/tests/chromium.json',
       'apps/native/crates/contract/tests/fixtures/*.json',
+      'apps/native/crates/client/tests/refusals.json',
       'apps/native/crates/gallery/data/**',
       'apps/native/crates/window/src/features/news/data.json',
       'apps/native/crates/kit/tests/motion/golden.json',

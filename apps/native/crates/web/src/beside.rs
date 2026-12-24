@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::addresses::{FrameKind, Refusal, SignInService, refusal_of, sign_in_of, typed_address};
+use crate::addresses::{
+    FrameKind, Refusal, SignInService, outside_of, refusal_of, sign_in_of, typed_address,
+};
 use crate::agent::Answer;
 use crate::bridge::{PageCall, read_request};
 use crate::cookies::{
@@ -192,6 +194,9 @@ pub type Outside = Arc<dyn Fn(&str) + Send + Sync>;
 /// How many pages whose conversations aren't on show are kept awake; past them, those hidden longest sleep
 /// (pages.ts's `KEPT_HIDDEN`).
 pub const KEPT_HIDDEN: usize = 3;
+
+/// How long CEF has to let go of a page's files once it is closed.
+const LETS_GO: Duration = Duration::from_secs(2);
 
 /// What a window is told as a page opens or goes for an owner.
 pub type Told = Arc<dyn Fn(&str, Option<PageId>) + Send + Sync>;
@@ -471,12 +476,23 @@ impl Beside {
             }
             // What its pages kept goes with it, once CEF has let go of the files.
             if let Some(folder) = self.folder_of(owner) {
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_secs(2));
-                    let _ = std::fs::remove_dir_all(folder);
-                });
+                self.throws_away(owner, folder);
             }
         }
+    }
+
+    /// Throws away what an owner's pages kept, once CEF has let go of the files, unless one is opened again meanwhile.
+    fn throws_away(&self, owner: &str, folder: String) {
+        let (beside, owner) = (self.clone(), owner.to_owned());
+        let opened = locked(&self.opens).get(&owner).copied();
+        std::thread::spawn(move || {
+            std::thread::sleep(LETS_GO);
+            // Held as it goes, so a page opened then opens on what is left of it: nothing.
+            let opens = locked(&beside.opens);
+            if opens.get(&owner).copied() == opened {
+                let _ = std::fs::remove_dir_all(folder);
+            }
+        });
     }
 
     /// Carries out a call the runtime sent for `owner`: the answer's value (`{ text, picture? }`) or why not.
@@ -999,7 +1015,7 @@ impl Beside {
         if download {
             self.changed(owner);
         }
-        address.filter(|address| refusal_of(address, FrameKind::Top).is_none())
+        address.and_then(|address| outside_of(&address))
     }
 
     /// How many times an owner's page was closed, one that was still to open among them.
@@ -1022,7 +1038,7 @@ impl Beside {
                     beside.web.close(held.page);
                     // And what an earlier launch's pages kept, unless it was opened again meanwhile.
                     let folder = beside.folder_of(&owner);
-                    std::thread::sleep(Duration::from_secs(2));
+                    std::thread::sleep(LETS_GO);
                     // Held as it goes, so a page opened then opens on what is left of it: nothing.
                     let opens = locked(&beside.opens);
                     if let Some(folder) = folder.filter(|_| opens.get(&owner).copied() == opened) {
@@ -1037,15 +1053,7 @@ impl Beside {
             && let Some(folder) = self.folder_of(owner)
         {
             // Asleep, or stopped with the helper: what it kept goes all the same, unless it is opened again meanwhile.
-            let (beside, owner) = (self.clone(), owner.to_owned());
-            let opened = locked(&self.opens).get(&owner).copied();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(2));
-                let opens = locked(&beside.opens);
-                if opens.get(&owner).copied() == opened {
-                    let _ = std::fs::remove_dir_all(folder);
-                }
-            });
+            self.throws_away(owner, folder);
         }
         if let Some(tunnels) = self.tunnels.get() {
             tunnels.release(owner);
@@ -1528,6 +1536,25 @@ mod tests {
         assert_eq!(opens(&one), Ok(false));
         // No helper is there to open it, so trying says why.
         assert!(opens(&two).is_err());
+        let _ = std::fs::remove_dir_all(cache);
+    }
+
+    /// A settled task's pages keep nothing; one opened again before its files go keeps them.
+    #[test]
+    fn throws_away_what_a_settled_task_kept_unless_its_page_is_opened_again() {
+        let cache = std::env::temp_dir().join(format!("althar-settles-{}", std::process::id()));
+        let beside = Beside::new(Web::new("x".into(), cache.clone(), "t"), String::new());
+        beside.set_keep(Arc::new(|| CookieKeep::Task));
+        let [one, two] = ["a", "b"].map(|id| format!("task_{}", id.repeat(32)));
+        let folders = [&one, &two].map(|owner| cache.join(owner.replace('_', "-")));
+        for folder in &folders {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        beside.settle(&[one, two.clone()]);
+        // No helper is there to open it, but it was asked for.
+        assert!(beside.person_open(&two, "http://localhost:9/").is_err());
+        std::thread::sleep(LETS_GO + Duration::from_millis(500));
+        assert!(!folders[0].exists() && folders[1].exists());
         let _ = std::fs::remove_dir_all(cache);
     }
 
