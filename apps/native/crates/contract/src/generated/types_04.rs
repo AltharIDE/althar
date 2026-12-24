@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, GoalControlPause to LeaveMergeLinePayload.
+//! The wire's types, GoalControlEdit to LeaveAfterMergePayload.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -13,6 +13,16 @@ use serde_json::{Map, Value};
 use super::*;
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
+
+/// Part of `GoalControl`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct GoalControlEdit {
+    pub action: Lit<{ lit::EDIT }>,
+    pub objective: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
 
 /// Part of `GoalControl`, as the wire has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -2219,22 +2229,6 @@ pub struct LeaveAfterMergePayload {
     pub task_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `LeaveMergeLine` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LeaveMergeLinePayload {
-    #[serde(rename = "commandId")]
-    pub command_id: CommandId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub errand: Option<String>,
-    pub press: String,
-    #[serde(rename = "taskId")]
-    pub task_id: String,
-    pub url: String,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,

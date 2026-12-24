@@ -23,21 +23,18 @@ import {
  */
 
 const spawned = vi.hoisted(() => [] as string[])
-/** What the line of the monitor's shell says that runs no program: the shell's own words, `gdbus`'s command, and `/dev/null`. */
-const SHELL = vi.hoisted(() => ['exec', 'read', 'kill', 'monitor', 'dev', 'null'])
 vi.mock('node:child_process', () => ({
   execFile: (command: string, _args: unknown, _options: unknown, done: (error: Error | null, out: string) => void) => {
     spawned.push(command)
     queueMicrotask(() => done(new Error('not here'), ''))
     return new EventEmitter()
   },
-  spawn: (command: string, args: readonly string[]) => {
-    // A shell that becomes the program it is given (`startMonitor`) runs that one, and every word of its own line is held to
-    // the same rule: what it names beside it is the shell's own.
-    const [, line = '', becomes = ''] = args
-    if (command === '/bin/sh')
-      spawned.push(...(line.match(/(?<![\w-])[a-z][\w-]*/g) ?? []).filter((word) => !SHELL.includes(word)), becomes)
-    else spawned.push(command)
+  spawn: (command: string, args: ReadonlyArray<string>) => {
+    // The portal's monitor is started by a shell that becomes it (colorScheme.ts, `startMonitor`): what it becomes is what runs,
+    // and nothing else is in its words, a probe or not.
+    const [, script = '', becomes = ''] = command === '/bin/sh' ? args : []
+    const only = script === 'exec 3<&0; { read -r _ <&3; kill $$; } >/dev/null 2>&1 & exec "$0" monitor "$@" </dev/null 3<&-'
+    spawned.push(only ? becomes : command)
     const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), kill: () => true, unref: () => undefined })
     queueMicrotask(() => child.emit('close', 1))
     return child

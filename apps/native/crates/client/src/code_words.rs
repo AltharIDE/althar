@@ -152,6 +152,7 @@ pub fn code_words(code: &ErrorCode) -> Option<String> {
         ErrorCode::TurnInProgress(_) => at(said.turn_in_progress),
         ErrorCode::CoordinatorUnavailable(code) => Some(said.coordinator_unavailable(&code.name)),
         ErrorCode::DatabaseInUse(_) => at(said.database_in_use),
+        ErrorCode::DiskFull(_) => at(said.disk_full),
         ErrorCode::SnapshotRequired(code) => {
             pick!(workspace.snapshot_required, &code.why, ErrorCodeSnapshotRequiredWhy {
                 Unconfirmed => unconfirmed, Moved => moved, Elsewhere => elsewhere,
