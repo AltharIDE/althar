@@ -1783,7 +1783,6 @@ mod tests {
         .expect("the props");
         let ordered = Rc::new(RefCell::new(Vec::<Vec<SharedString>>::new()));
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let cx = open(&mut app, {
             let ordered = ordered.clone();
             move |_, _| {
@@ -1836,10 +1835,6 @@ mod drawn {
     use super::*;
     use crate::harness::{Count, app, click, frame, keys, named, nodes, open, painted, press};
 
-    fn window(app: &mut TestAppContext) {
-        app.update(gpui_kit::base::init);
-    }
-
     fn settle(cx: &mut VisualTestContext) {
         for _ in 0..3 {
             frame(cx);
@@ -1878,7 +1873,6 @@ mod drawn {
         repositories: &'static [&'static str],
         added: &Added,
     ) -> &'a mut VisualTestContext {
-        window(app);
         let added = added.clone();
         let cx = open(app, move |_, _| {
             let added = added.clone();
@@ -1955,7 +1949,6 @@ mod drawn {
         busy: bool,
         saves: &Saves,
     ) -> &'a mut VisualTestContext {
-        window(app);
         let saves = saves.clone();
         let cx = open(app, move |_, _| {
             let saves = saves.clone();
@@ -2042,7 +2035,6 @@ mod drawn {
         count: usize,
         heard: &Heard,
     ) -> &'a mut VisualTestContext {
-        window(app);
         let heard = heard.clone();
         let cx = open(app, move |_, _| {
             let (ordered, edited, closed) = (

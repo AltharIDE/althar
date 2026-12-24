@@ -9,7 +9,6 @@ use super::board_download::{
     BOARD_SCALES, BoardFormat, board_file_name, board_formats, draws_at, sized,
 };
 use super::boards::CanvasBoards;
-use super::download_files::BOARD_PRINT;
 
 /// The window a page is drawn in, in CSS pixels.
 pub const PAGE_WIDTH: u32 = 1440;
@@ -39,11 +38,6 @@ pub fn print_to_pdf_params(zero_margins: bool) -> Value {
         params["marginRight"] = json!(0);
     }
     params
-}
-
-/// `Emulation.setDeviceMetricsOverride`, as `viewport` sends it.
-pub fn viewport_params(width: u32, height: u32, scale: u32) -> Value {
-    json!({ "width": width, "height": height, "deviceScaleFactor": scale, "mobile": false })
 }
 
 /// `Emulation.setScrollbarsHidden`, sent after it.
@@ -149,6 +143,3 @@ pub fn print_address(print: &str, index: Option<usize>) -> String {
         None => print.to_string(),
     }
 }
-
-/// The path of the print document, under a version's address.
-pub const PRINT_PATH: &str = BOARD_PRINT;

@@ -79,10 +79,8 @@ mod tests {
     use gpui_kit::{EntityInputHandler as _, ParentElement as _, Styled as _, div};
 
     use super::*;
-    use crate::primitives::{
-        Field,
-        harness::{app, frame, keys, open},
-    };
+    use crate::harness::{app, frame, keys, open};
+    use crate::primitives::Field;
 
     /// A line starts at the side its first letter reads from, as `unicode-bidi: plaintext` has an `<input>`'s, and shows
     /// from its start again once it is left.

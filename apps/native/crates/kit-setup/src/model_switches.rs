@@ -204,7 +204,6 @@ mod tests {
         ]);
         let short = named(&["Kimi K3", "Grok 5", "GPT-6"]);
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let both = std::rc::Rc::new(std::cell::Cell::new(true));
         let draw = {
             let both = both.clone();

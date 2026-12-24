@@ -1,26 +1,13 @@
 //! Ports `apps/desktop/tests/main/browser/bridge.test.ts`: how the runtime's tools reach the page beside a
 //! conversation (ADR-100): the page an owner id names is a task's or a project's, every field of a call is checked,
 //! and what can't be read is answered in words.
-//!
-//! Skipped, because they test Electron's and the process wiring, not logic that is pure:
-//! - `answers_the_runtime_process_to_the_process_that_asked`, `ends_a_call_the_runtime_gave_up_on_and_answers_it_no_more`,
-//!   `drives_a_request_once_where_the_same_one_comes_twice_while_it_is_under_way` and
-//!   `ignores_every_other_sender_nothing_is_driven_and_nothing_is_answered`: they need `bridgeOf` with a driven `Pages`,
-//!   `AbortController`s and the `isRuntime` sender check. Only the reading of the message is ported (below).
-//! - `has_no_channel_by_which_a_window_or_a_page_drives_a_page`: it needs `electron`'s `ipcMain` and `ipc.ts`.
-//! - `is_a_tasks_or_a_projects_named_by_the_runtime_from_the_session_and_no_other` and
-//!   `gives_the_test_hook_the_same_path_with_no_sender_to_check`: they drive a page through `Pages`; what they say of
-//!   the owner and the call read is covered by the ported `reads_*` and `is_refused_in_words_*` tests.
-//! - `says_what_went_wrong_where_driving_the_page_throws_never_throwing_itself`: only its words are ported.
-//! - In `refuses_what_is_not_a_call_an_operation_it_does_not_have_and_fields_of_the_wrong_kind` and
-//!   `keeps_the_choices_to_a_hundred_strings_and_a_wait_to_the_seconds_it_may_last`, the `NaN` and infinite numbers:
-//!   JSON can't carry them to Rust, so they can't arrive.
 
 use althar_web::bridge::{
-    Button, Incoming, LogKind, PAGE_OPS, PageCall, PageMoveWord, PageTarget, PageViewport,
-    ScrollTo, call_of, could_not, parse_message, read_request,
+    Button, LogKind, PAGE_OPS, PageCall, PageMoveWord, PageTarget, ScrollTo, call_of, read_request,
 };
 use althar_web::cookies::OwnerKind;
+use althar_web::devices::Viewport;
+use althar_web::drive::words::could_not;
 use serde_json::{Value, json};
 
 const BAD: &str = "That isn’t a request Althar’s pages take.";
@@ -46,46 +33,6 @@ fn rf(name: &str) -> Option<PageTarget> {
 
 fn sel(name: &str) -> Option<PageTarget> {
     Some(PageTarget::Selector(name.to_string()))
-}
-
-#[test]
-fn leaves_alone_a_message_that_is_not_a_page_call() {
-    for message in [
-        json!(null),
-        json!("page"),
-        json!(7),
-        json!({"type": "screenshot"}),
-        json!({"type": "pages"}),
-        json!({}),
-    ] {
-        assert_eq!(parse_message(&message), Incoming::NotForPages, "{message}");
-    }
-}
-
-#[test]
-fn has_no_one_to_answer_where_a_call_names_no_request() {
-    let long = "x".repeat(101);
-    for request_id in [json!(null), json!(""), json!(7), json!(long)] {
-        let message = json!({"type": "page", "requestId": request_id, "owner": task(), "call": {"op": "state"}});
-        assert_eq!(parse_message(&message), Incoming::NoRequest, "{request_id}");
-    }
-    let message = json!({"type": "page", "owner": task(), "call": {"op": "state"}});
-    assert_eq!(parse_message(&message), Incoming::NoRequest);
-    let whole =
-        json!({"type": "page", "requestId": "r1", "owner": task(), "call": {"op": "state"}});
-    assert_eq!(
-        parse_message(&whole),
-        Incoming::Call {
-            request_id: "r1",
-            owner: &whole["owner"],
-            call: &whole["call"]
-        }
-    );
-    let cancel = json!({"type": "page-cancel", "requestId": "r1"});
-    assert_eq!(
-        parse_message(&cancel),
-        Incoming::Cancel { request_id: "r1" }
-    );
 }
 
 #[test]
@@ -147,7 +94,7 @@ fn calls() -> Vec<(Value, PageCall)> {
         (
             json!({"op": "viewport", "viewport": "phone"}),
             PageCall::Viewport {
-                viewport: PageViewport::Phone,
+                viewport: Viewport::Phone,
             },
         ),
         (
