@@ -10,7 +10,7 @@ use serde_json::json;
 use super::{
     PlanAgent, PlanGauge, PlanGaugeProps, level_of, plan::UsageTone, steps_used, usage_tone,
 };
-use crate::offline::harness;
+use crate::harness;
 
 fn agent(value: serde_json::Value) -> PlanAgent {
     serde_json::from_value(value).expect("an agent")

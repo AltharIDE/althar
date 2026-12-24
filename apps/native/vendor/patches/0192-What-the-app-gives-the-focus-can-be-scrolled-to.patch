@@ -9,10 +9,10 @@ A browser scrolls what a page focuses itself into view; only what Tab reached wa
  1 file changed, 32 insertions(+)
 
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index d4527ee..a457730 100644
+index 302199e..b15eff1 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -3711,6 +3711,14 @@ impl Window {
+@@ -3754,6 +3754,14 @@ impl Window {
              .or_else(|| gone?.iter().copied().find(here))
      }
  
@@ -27,8 +27,8 @@ index d4527ee..a457730 100644
      /// Scrolls what is around the element of a focus handle until it shows.
      fn reveal(&mut self, id: FocusId, cx: &mut App) {
          let Some((mut bounds, areas)) = self.rendered_frame.tab_stops.place_of(id) else {
-@@ -13154,6 +13162,30 @@ mod tests {
-         assert_eq!(scroll.offset().y, px(0.));
+@@ -13302,6 +13310,30 @@ mod tests {
+         assert!(!press(nothing, cx), "a browser takes it away there");
      }
  
 +    #[gpui::test]

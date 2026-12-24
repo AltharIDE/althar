@@ -618,7 +618,7 @@ impl Element for Layered {
         window: &mut Window,
         cx: &mut App,
     ) {
-        althar_kit::observe::in_layer(|| self.0.prepaint(window, cx));
+        althar_kit::observe::Layer::over().within(|| self.0.prepaint(window, cx));
     }
 
     fn paint(
@@ -642,7 +642,7 @@ mod tests {
     use gpui_kit::Role;
 
     use super::*;
-    use crate::offline::harness;
+    use crate::harness;
 
     /// What the field is named with no words of the consumer's.
     const SEARCH: &str = "Find a task";

@@ -481,7 +481,7 @@ impl Lightbox {
         let saved = save_picture::saving(child("save"), window, cx);
         let count = images.len();
         if count == 0 {
-            return WithOverlay::new(div().size(px(0.)), None, tokens::Z_DIALOG);
+            return WithOverlay::new(id.clone(), div().size(px(0.)), None, tokens::Z_DIALOG);
         }
         let at = index.unwrap_or_else(|| kept.read(cx).at.unwrap_or(default_index));
         let shown = at.min(count - 1);
@@ -906,6 +906,7 @@ impl Lightbox {
             )
             .occlude();
         WithOverlay::new(
+            id.clone(),
             // the page has nothing of it: it is all over the page, as the web's is in a portal
             div().size(px(0.)),
             Some(InLayer::new(layer, overlay).into_any_element()),
