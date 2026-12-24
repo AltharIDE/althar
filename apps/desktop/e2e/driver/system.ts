@@ -60,20 +60,20 @@ public static class Althar {
 const windows = (script: string) => powershell(`${NATIVE}\n${script}`).trim()
 
 /** Puts the clock so many hours on, or back; what the network says of the time is let alone meanwhile. */
-export const clockMoves = (hours: number): void => {
-  if (process.platform === 'win32') return void powershell(`Set-Date -Date (Get-Date).AddHours(${hours})`)
+export const clockMoves = (hours: number): string => {
+  if (process.platform === 'win32') return powershell(`Set-Date -Date (Get-Date).AddHours(${hours})`)
   const at = new Date(Date.now() + hours * 3_600_000)
   if (!MAC) {
     asRoot('timedatectl', 'set-ntp', 'false')
-    return void asRoot('date', '-s', `@${Math.round(at.getTime() / 1000)}`)
+    return asRoot('date', '-s', `@${Math.round(at.getTime() / 1000)}`)
   }
-  asRoot('systemsetup', '-setusingnetworktime', 'off')
+  const said = asRoot('systemsetup', '-setusingnetworktime', 'off')
   const two = (part: number) => String(part).padStart(2, '0')
-  asRoot(
+  return `${said} ${asRoot(
     'date',
     '-u',
     `${two(at.getUTCMonth() + 1)}${two(at.getUTCDate())}${two(at.getUTCHours())}${two(at.getUTCMinutes())}${at.getUTCFullYear()}.${two(at.getUTCSeconds())}`,
-  )
+  )}`
 }
 
 /**
@@ -227,3 +227,10 @@ export const processOf = (app: App): number => {
       : execFileSync('pgrep', ['-n', '-x', 'althar-native'], { encoding: 'utf8' }),
   )
 }
+
+/** What a program that doesn't answer is doing, kept where a runner reads it once the job has failed (native-specs.yml). */
+export const keepsWhatItDoes = (process: number): string =>
+  powershell(`
+    $kept = "$env:RUNNER_TEMP\\crashed"; New-Item -Force -ItemType Directory $kept | Out-Null
+    rundll32 "$env:SystemRoot\\System32\\comsvcs.dll", MiniDump ${process} "$kept\\stuck.dmp" full
+    Start-Sleep 20; Get-ChildItem $kept | Out-String`)
