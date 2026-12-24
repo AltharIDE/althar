@@ -1231,10 +1231,10 @@ mod tests {
         let cx = open(&mut one, move |_, _| {
             SetupSection::new("code", "Code")
                 .status(SetupStatus::Done)
-                .child(
-                    SetupFixed::new(Icon::new(IconName::Folder).size(16.))
-                        .child("Where it came from"),
-                )
+                .child(SetupFixed::new(
+                    Icon::new(IconName::Folder).size(16.),
+                    "Where it came from",
+                ))
                 .child(
                     SetupZone::new()
                         .empty(true)
