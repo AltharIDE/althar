@@ -660,6 +660,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 147. **On macOS a mark for the direction takes no room** (`gpui_platform_apple`). CoreText gives one its font lacks (U+200F,
     U+200E, U+061C, and those that embed, override and isolate) the room of a space, so a paragraph of Hebrew that begins
     with one stood 3.6 px in from its edge. That room is taken back from what follows, and the mark takes no letter spacing.
+    The spaces that end a line read from its right hang before 0, though the line's width counts them: it starts at 0 with them.
 148. **What the elements of a hidden view keep is held** (`gpui`). An element's state goes with the first frame it isn't in,
     so a screen left for another lost what was picked, unfolded and scrolled in it. `Kept::holding` keeps the states of a
     view's elements in a `HeldStates` while the view isn't drawn, and gives them back as it is, for as long as somebody has
@@ -727,13 +728,33 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 166. **A path under a turn is clipped where it shows** (`gpui`). A quarter turn at paint time (patch 16) turns no
     path, but turned back the clip round what it does turn, and a path was cut by that: the countdown ring in a task's
     launch card, by the card's footer stood on its end. A path is cut by the clip as the window has it.
-167. **What is live is said to be, and what can be pressed is out of reach behind a dialog** (`gpui`). A status and an alert
-   are live by their role, as ARIA has it, where AccessKit reads out only what a node says is live. Behind a modal
-   dialog what is live still speaks (patch 109), and what holds it was kept with it: a Copy button, for the region in it
-   that says it copied, could still be reached and pressed. What is live in what can be pressed is read alone.
-   What had the focus in the dialog gone, the focus is said to be on the dialog, not on the window.
-168. **What has the focus in a window nothing was pressed in shows it** (`gpui`). What takes the focus by itself as a window
-   opens, as the button a question starts on, matches `:focus-visible` in a page until a pointer is pressed in it.
+167. **An app goes on after a panic in its own code** (`gpui`, and the three platforms' main-thread tasks). A panic
+    unwound through the platform's loop and ended the process. An app that says so (`App::carry_on_after_panics`) goes on:
+    what an update hands out is put back as the panic passes, and it ends the window's update, the effect, the listener, the
+    task or the platform's call it was in. A window that was being drawn is given up, and closes once the app was told. A
+    panic while another unwinds, a stack overflow and an abort end the process still.
+169. **What hangs under a line is drawn as the line goes off the top** (`gpui`). Whether a glyph is in sight was asked of
+    its font's box laid from the top of the line, not round the glyph's baseline, so the feet of a line's letters went a
+    few pixels before they left the window.
+170. **A link dragged out is kept by its words, on Windows as a shortcut** (`gpui`, `gpui_platform_windows`,
+    `gpui_platform_macos`). Explorer makes a file of a dragged link only where the drag offers one, named and with its
+    contents, as Chromium's do: let go on the desktop or in a folder, one of ours made nothing. An address with a line's end
+    in it is offered none. Finder kept one by its address, and names it now by the words it was shown with.
+171. **A press by assistive technology is the one its part takes** (`gpui`). A screen reader's press on a part that takes
+    the focus was Enter whatever it was, since patch 109. A radio, a checkbox and a switch take Space and no Enter, so
+    nothing happened, and a field sent what it held. The first three are pressed by Space, and a field is given the focus
+    alone, as Chromium does.
+173. **A picture copied on Wayland is offered as one** (`gpui_platform_linux`). Whatever was copied was offered to other
+    programs as words alone, so a picture, which has none, pasted as nothing.
+174. **A screen on Wayland is as large as it is under a fractional scale** (`gpui_platform_linux`). A display's bounds were
+    its pixels over its whole-number scale, which 1.25 is rounded up from: they are asked of the compositor (xdg-output).
+175. **What is live is said to be, and what can be pressed is out of reach behind a dialog** (`gpui`). A status and an alert
+    are live by their role, as ARIA has it, where AccessKit reads out only what a node says is live. Behind a modal
+    dialog what is live still speaks (patch 109), and what holds it was kept with it: a Copy button, for the region in it
+    that says it copied, could still be reached and pressed. What is live in what can be pressed is read alone.
+    What had the focus in the dialog gone, the focus is said to be on the dialog, not on the window.
+176. **What has the focus in a window nothing was pressed in shows it** (`gpui`). What takes the focus by itself as a window
+    opens, as the button a question starts on, matches `:focus-visible` in a page until a pointer is pressed in it.
 
 ### What the patches don't do yet
 

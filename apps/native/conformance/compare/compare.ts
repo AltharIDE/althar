@@ -12,8 +12,8 @@
  * and why; --full prints every difference of every failing case instead. It also writes out/compare.json, each case's
  * result and the rules it failed, which `bun run ledger` reads.
  *
- * It exits non-zero when a case fails that accepted.json doesn't accept. A case only one side has is listed, not
- * failed: the native side covers the kit a story at a time.
+ * It exits non-zero when a case fails that accepted.json doesn't accept, and when the web has a story the native gallery
+ * hasn't, unless elsewhere.json says which of the app's windows it is compared in instead (`bun run windows`), and why.
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -33,6 +33,7 @@ import {
 import { compareMotion, named, rounding, sameColour } from './motion'
 import { difference, sideBySide, spots } from './pixels'
 import { decodePng, encodePng, type Picture } from './png'
+import { SCREENS } from '../windows/screens'
 import { ariaRole, impliedStates, meaningful, props as propNames } from './roles'
 
 const conformance = resolve(import.meta.dir, '..')
@@ -94,6 +95,8 @@ interface Acceptance {
   readonly rules?: readonly Rule[]
   /** Only the differences that say one of these, globs over a difference's words: any other of those rules still fails. */
   readonly saying?: readonly string[]
+  /** Why it can name neither what differs (`saying`) nor where (`area`), and so accepts the whole of its rules. */
+  readonly whole?: string
   /** Where `threshold` holds, in CSS pixels of the frame; without one, it holds for all the pixels judged. */
   readonly area?: Box
   /** The share of the area's pixels (or all those judged) that may differ, in place of 0.5%. */
@@ -124,6 +127,12 @@ const acceptances: Acceptance[] = (() => {
     for (const rule of entry.rules ?? []) if (!isRule(rule)) fail(`${where}: there is no rule ${String(rule)}`)
     if (entry.saying !== undefined && (!Array.isArray(entry.saying) || !entry.saying.every(text) || !entry.rules?.length))
       fail(`${where}: saying lists what the differences of its rules say`)
+    // One that names a rule and no more would hide a fault of ours in the same story.
+    const all = (words: string) => /^[*?\s]*$/.test(words)
+    if (entry.saying?.some(all)) fail(`${where}: saying "*" is no more than its rules say`)
+    if (entry.whole !== undefined && !text(entry.whole)) fail(`${where}: whole says why it accepts the whole of its rules`)
+    if (!entry.saying?.length && !entry.area && entry.whole === undefined)
+      fail(`${where} (${entry.case}): what differs (saying), or where (area), or why it can say neither (whole)`)
     if (entry.threshold !== undefined && !(entry.threshold >= 0 && entry.threshold <= 1))
       fail(`${where}: a threshold is a share, from 0 to 1`)
     if (entry.area && !(entry.area.width > 0 && entry.area.height > 0)) fail(`${where}: an area has a width and a height`)
@@ -132,6 +141,31 @@ const acceptances: Acceptance[] = (() => {
   })
 })()
 const used = new Set<Acceptance>()
+
+/* ---- elsewhere.json ---------------------------------------------------------------------------------------------- */
+
+/** Stories the native gallery doesn't draw, and the window of the app that is compared in their place. */
+interface Elsewhere {
+  /** A story, or a glob over stories. */
+  readonly story: string
+  /** The app's window that shows it, by its name in `bun run windows --list`. */
+  readonly window: string
+  /** Why it is no story of the native gallery's, and what the window doesn't show of it. */
+  readonly reason: string
+  readonly by: string
+}
+
+const elsewhere = (() => {
+  const file = join(conformance, 'elsewhere.json')
+  const read = JSON.parse(readFileSync(file, 'utf8')) as Elsewhere[]
+  return read.map((entry, at) => {
+    for (const key of ['story', 'window', 'reason', 'by'] as const)
+      if (typeof entry[key] !== 'string' || entry[key].trim() === '') fail(`elsewhere.json, entry ${at}: it says no ${key}`)
+    if (!SCREENS.some((screen) => screen.name === entry.window))
+      fail(`elsewhere.json, entry ${at}: there is no window ${entry.window} (bun run windows --list)`)
+    return { ...entry, matches: glob(entry.story) }
+  })
+})()
 
 /* ---- Reading a side --------------------------------------------------------------------------------------------- */
 
@@ -617,13 +651,18 @@ if (keys.length === 0) fail(`there are no cases in ${relative(process.cwd(), opt
 rmSync(join(options.out, 'compare'), { recursive: true, force: true })
 const outcomes: Outcome[] = []
 const onlyWeb: string[] = []
+/** Those of them no window is compared for: nothing holds them to the web's. */
+const missing: string[] = []
 const onlyNative: string[] = []
 for (const key of keys) {
   const webFolder = webCases.get(key)
   const nativeFolder = nativeCases.get(key)
   if (!webFolder) onlyNative.push(key)
-  else if (!nativeFolder) onlyWeb.push(key)
-  else outcomes.push(compareCase(key, webFolder, nativeFolder))
+  else if (!nativeFolder) {
+    onlyWeb.push(key)
+    const story = key.split('/')[0] ?? key
+    if (!elsewhere.some((entry) => entry.matches.test(story))) missing.push(key)
+  } else outcomes.push(compareCase(key, webFolder, nativeFolder))
 }
 
 const count = (result: Result) => outcomes.filter((one) => one.result === result).length
@@ -640,7 +679,8 @@ const tally =
 const report = [
   '# Conformance',
   '',
-  `${tally}. ${onlyWeb.length} only on the web, ${onlyNative.length} only on native.`,
+  `${tally}. ${onlyWeb.length} skipped, which native has no story for (${onlyWeb.length - missing.length} compared as a window, ` +
+    `${missing.length} on no list), ${onlyNative.length} only on native.`,
   '',
   '| Case | Result | What failed |',
   '|---|---|---|',
@@ -648,7 +688,9 @@ const report = [
     const name = one.side ? `[${one.key}](${relative(options.out, one.side)})` : one.key
     return `| ${name} | ${one.result} | ${one.failures.map(said).join('<br>')} |`
   }),
-  ...(onlyWeb.length > 0 ? ['', `## Only on the web (${onlyWeb.length})`, '', ...onlyWeb.map((key) => `- ${key}`)] : []),
+  ...(onlyWeb.length > 0
+    ? ['', `## Only on the web (${onlyWeb.length})`, '', ...onlyWeb.map((key) => `- ${key}${missing.includes(key) ? ': on no list' : ''}`)]
+    : []),
   ...(onlyNative.length > 0 ? ['', `## Only on native (${onlyNative.length})`, '', ...onlyNative.map((key) => `- ${key}`)] : []),
   ...(unused.length > 0
     ? [
@@ -713,9 +755,11 @@ const lines = options.full
 process.stdout.write(
   `${[
     `compare: ${tally}`,
-    `  ${onlyWeb.length} only on the web, ${onlyNative.length} only on native; ${unused.length} accepted differences unused`,
+    `  ${onlyWeb.length} skipped, which native has no story for: ${onlyWeb.length - missing.length} compared as a window (elsewhere.json), ` +
+      `${missing.length} on no list; ${onlyNative.length} only on native; ${unused.length} accepted differences unused`,
     ...lines,
+    ...missing.map((key) => `  ✗ ${key} skipped: the native gallery has no such story, and elsewhere.json names no window for it`),
     `  report: ${relative(process.cwd(), join(options.out, 'report.md'))}${options.full ? '' : ' (--full prints every difference)'}`,
   ].join('\n')}\n`,
 )
-process.exit(failing.length > 0 ? 1 : 0)
+process.exit(failing.length > 0 || missing.length > 0 ? 1 : 0)

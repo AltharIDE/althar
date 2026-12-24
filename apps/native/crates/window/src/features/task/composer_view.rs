@@ -102,6 +102,8 @@ pub struct ComposerPane {
     pub(super) aside: Option<AsideParts>,
     /// It is of a task shown inside another screen.
     pub(super) within: bool,
+    /// It is of the person's own chat on no project: nothing of a board, a change or a run is its.
+    pub(super) own: bool,
     model: Rc<TaskModel>,
     saved: Saved,
     voice: Option<Voice>,
@@ -167,6 +169,7 @@ impl ComposerPane {
             ComposerPane {
                 aside: None,
                 within: false,
+                own: false,
                 _hears: composing.hear(model.draft(), &written),
                 helping: HelpMeFix::new(model.draft(), &composing.drafts, &written),
                 voice: voice_of(&saved, model.draft(), &scope, cx),
@@ -517,7 +520,8 @@ impl ComposerPane {
             .as_ref()
             .is_some_and(|session| session.turn_running);
         let way = Ways::of(head);
-        let shelves = task.phase != Some(TaskPhase::Settled)
+        let shelves = !self.own
+            && task.phase != Some(TaskPhase::Settled)
             && (task.scratch == Some(true)
                 || (task.kind == Some(TaskKind::Plain) && task.changes.is_empty()));
         // A goal typed whole goes the way the composer's words do: heard on this pane once the command has run.
@@ -579,7 +583,7 @@ impl ComposerPane {
             }),
             way.keep
                 .then(|| press_of("keep", text.keep.does, "pin", does(TaskModel::keep), None)),
-            (task.to_change == Some(true)).then(|| {
+            (task.to_change == Some(true) && !self.own).then(|| {
                 press_of(
                     "change",
                     text.change.does,
@@ -607,7 +611,7 @@ impl ComposerPane {
                     )
                 }
             }),
-            (task.worktree.is_some() && task.review.is_none()).then(|| {
+            (task.worktree.is_some() && task.review.is_none() && !self.own).then(|| {
                 run_command_of(
                     &task.runnables,
                     Rc::new(move |id: Option<&str>| runs.run_project(id)),

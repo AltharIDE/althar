@@ -7,15 +7,9 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 ## The conversation
 
-- Shift with a click extends nothing after a plain click, nor do the arrows with Shift. [talk]
-- Copying a selection made across messages never drawn leaves those out (to check). [talk]
 - A panel the coordinator's conversation opens over the board is read, and reached by Tab, after the board it covers;
   in Electron, after the conversation. [talk]
 - A table written as HTML, as a README's is, is read as its cells alone, without its rows. [talk]
-
-## The composer
-
-- A chat on no project offers commands that need a board: Scratch, Board, Make it a change, Run (to check). [talk]
 
 ## Home, the board, the edge and the finder
 
@@ -34,16 +28,21 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 Found on 24 December by reading Electron's main process, its preload and the runtime's parent against the shell.
 
-- A failure in the app's own code on the window's thread closes Althar without a word, and its crash report rarely gets out first. [shell]
-- "Clear cookies and storage" leaves what a frame from another site stored, and what any did where the list of sites couldn't be written. [window-computers]
-- With the network gone in the middle of a large send to a paired workspace, the window says it is connected for minutes. [window-computers]
-- About's Show says nothing where the system couldn't open the folder. [window-computers]
+- A press in the same frame as the pointer comes, as a tap is, goes to what the last frame drew: a button shown on hover misses it, where Chromium's takes it. [window-computers]
 - Dictation hears the microphone as it is: no noise suppression, echo cancellation or levelling. [talk]
 - On Linux without PulseAudio's or PipeWire's library, dictation can't record, where Chromium went on to ALSA. [platforms]
 - On Linux with no desktop portal there is no file picker, which is said, where Electron drew its own. [platforms]
 - On Linux, sign-ins kept by an Althar started with `--password-store=kwallet` aren't found. [platforms]
 - On a Mac, an account that isn't an administrator's gets no updates, where Electron's asked for a password. [platforms]
 - On a Mac, Edit has no Speech or Substitutions. [platforms]
-- A picture over 64 MB doesn't open in the viewer (to check). [window-task]
 - A public page beside a conversation that reads from this computer is refused without a word (to check in both). [platforms]
 - A link with a name in it (`https://me@host`) isn't opened, on purpose; Electron opened it. [the person's to decide]
+
+## The web's own, the same in both
+
+Faults native has because it does what the web does, left so in both until the web's is mended.
+
+- Under a step whose agent stopped twice, a task says "Thinking" above "Stuck". Seen in `waiting--failed-step` of the whole
+  windows (`bun run windows --screens 'waiting--failed-step'`).
+- In the welcome's picture of a task's graph, "You asked" is cut to "You as…": `StepGraph.tsx` measures its markers by
+  `getBoundingClientRect` while the picture is drawn smaller. Seen in `screens-welcome--makers`.

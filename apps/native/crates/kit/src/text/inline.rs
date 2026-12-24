@@ -2070,7 +2070,7 @@ impl Core {
         // Chromium draws no line under it, nor through it.
         (run.underline, run.strikethrough) = (None, None);
         let shaped = (window.text_system()).shape_line(ellipsis, root.size, &[run], None);
-        let wide = shaped.width;
+        let wide = self.snapped(shaped.width);
         let mut keep = line.frags.len();
         let mut after = None;
         for index in (0..line.frags.len()).rev() {
@@ -3626,6 +3626,13 @@ fn runs(core: &Core, line: &LineBox, whole: &gpui_kit::PaintedText) -> Vec<gpui_
         .collect()
 }
 
+/// Out of every part being drawn, after a panic in one ([`crate::panicked`]).
+pub(crate) fn forget() {
+    ASKED.take();
+    SAID.take();
+    SHAPE.take();
+}
+
 #[cfg(test)]
 mod tests {
     //! The fixtures in `tests/inline/fixtures.json`, set here and held to what Chromium made of the same HTML in the
@@ -4053,6 +4060,26 @@ mod tests {
                 }
             }
             if !wrong.is_empty() {
+                // Which letter has room it shouldn't, on a system whose shaper isn't at hand: a mark for the direction
+                // took a space's on macOS.
+                for stretch in core.stretches.iter().filter(|_| core.bidi.is_some()) {
+                    let words = &core.text[stretch.range.clone()];
+                    let letters = words.char_indices().map(|(at, letter)| {
+                        let next = at + letter.len_utf8();
+                        let room = (stretch.line.spans_of(at..next).iter())
+                            .map(|span| f32::from(span.end - span.start))
+                            .sum::<f32>();
+                        format!("{letter:?} {room:.2}")
+                    });
+                    let letters = letters.collect::<Vec<_>>().join(", ");
+                    wrong.push(format!(
+                        "as shaped, {:.2} wide: {letters}; its glyphs begin at {:?}",
+                        f32::from(stretch.line.width),
+                        (stretch.line.runs.iter().flat_map(|run| run.glyphs.iter()))
+                            .map(|glyph| (glyph.index, f32::from(glyph.position.x)))
+                            .collect::<Vec<_>>()
+                    ));
+                }
                 failed.push(format!("{name}:\n  {}", wrong.join("\n  ")));
             }
         }

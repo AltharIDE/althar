@@ -3,6 +3,12 @@
     "case": "thread-lightbox--cut-caption/*@*",
     "component": "Lightbox",
     "rules": ["texts"],
+    "saying": [
+      "\"for the whole move and snapping at its end. Then the same move *",
+      "\"the card has landed, at the same speed, *",
+      "native paints \"for the whole move and snapping at its end. Then the same move *",
+      "native paints \"once the card has landed, at the same speed, *"
+    ],
     "reason": "The caption's second line is 560.02 px in its 560 px box: Chromium keeps it on the line (its layout units round the overflow away), GPUI's line breaking wraps its last word",
     "by": "native-kit-reads"
   },
@@ -10,50 +16,9 @@
     "case": "setup-edgemini--round-the-notch/*@*",
     "component": "EdgeMini",
     "rules": ["play"],
+    "saying": ["native's play stopped at step 0: *aria-hidden*: found nothing"],
     "reason": "The play looks for [aria-hidden] by CSS (querySelector), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws",
     "by": "native-kit-setup-places"
-  },
-  {
-    "case": "setup-phones-pairphone--waiting/*@*",
-    "component": "PairPhone",
-    "rules": ["play"],
-    "reason": "The play's second step looks for the text of CODE, a value the story works out, which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
-    "by": "native-kit-setup-places"
-  },
-  {
-    "case": "screens-whatsnew-yourworkers--playing/*@*",
-    "component": "YourWorkers",
-    "rules": ["boxes", "texts", "pixels"],
-    "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
-    "by": "native-window-edges"
-  },
-  {
-    "case": "screens-whatsnew-yourworkers--dark/*@*",
-    "component": "YourWorkers",
-    "rules": ["boxes", "texts", "pixels"],
-    "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
-    "by": "native-window-edges"
-  },
-  {
-    "case": "screens-whatsnew--dark/*@*",
-    "component": "WhatsNew",
-    "rules": ["boxes", "texts", "pixels"],
-    "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
-    "by": "native-window-edges"
-  },
-  {
-    "case": "screens-whatsnew--from-two-before/*@*",
-    "component": "WhatsNew",
-    "rules": ["boxes", "texts", "pixels"],
-    "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
-    "by": "native-window-edges"
-  },
-  {
-    "case": "screens-whatsnew--narrow/*@*",
-    "component": "WhatsNew",
-    "rules": ["boxes", "texts", "pixels"],
-    "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
-    "by": "native-window-edges"
   },
   {
     "case": "screens-whatsnew*",
@@ -61,6 +26,133 @@
     "rules": ["motion"],
     "saying": ["at * ms*part \"state\"*", "at * ms*part \"log#2\"*", "at * ms*part \"fade#2\"*"],
     "reason": "Chromium lays a picture's words out for the zoom they were last laid out at, not the one they are drawn at, so the box of two short ones is up to 0.34 px wider or narrower than their letters from one zoom to another, and takes in the tail of a g (fade#2, Running) a pixel under the line; native's is their letters' and the line's. Where they are and how they come and go is the web's",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-gallery--recording/*@*",
+    "component": "Gallery",
+    "rules": ["motion"],
+    "saying": [
+      "at 16 ms, img \"opening.gif\" *: opacity *",
+      "at 33 ms, img \"opening.gif\" *: opacity *",
+      "at 50 ms, img \"opening.gif\" *: opacity *",
+      "at 75 ms, img \"opening.gif\" *: opacity *",
+      "at 0 ms, native draws img \"opening.gif\" [1], which the web doesn't"
+    ],
+    "reason": "The web's recording is fetched and decoded before it fades in, a frame after native's, which is there. How it fades is the web's",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-threadnavigator--*/*@*",
+    "component": "TaskFace",
+    "rules": ["motion"],
+    "saying": [
+      "motion.json is missing on native",
+      "at * ms, part \"tick*\" is drawn on the web and not on native",
+      "at * ms, native draws part \"tick*\", which the web doesn't",
+      "at * ms, part \"tick*\": opacity *"
+    ],
+    "reason": "The web's navigator reads which message is in view as the thread is still on its way to its end, or once it is there, whichever comes first from one capture to the next, so its ticks fade from the first message's or don't; native reads it once the thread is laid out at its end",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-thread--hands-back/*@*",
+    "component": "Thread",
+    "rules": ["motion"],
+    "saying": ["at * ms, part \"tick*\"*", "motion.json is missing on native"],
+    "reason": "The web's navigator reads which message is in view as the thread is still on its way to its end, or once it is there, whichever comes first from one capture to the next, so its ticks fade from the first message's or don't; native reads it once the thread is laid out at its end",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-relayed--*/*@2",
+    "component": "Relayed",
+    "rules": ["texts"],
+    "saying": ["\"*keys 1–9 and ←/→ switch too. (2)*\" at * isn't on native"],
+    "reason": "ours: The line after the last that fits stands a pixel into its box, under a mask that is clear there: the web counts it as drawn at 1.05 px and native doesn't. Neither shows any of it",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "screens-home--all-states/*@*",
+    "component": "Home",
+    "rules": ["boxes"],
+    "saying": ["region \"Why is my Mac slow\" *: left 46.28 → 42.89, *", "article \"*\" *: left 46.28 → 42.89, *"],
+    "reason": "The story's cells are drawn at `zoom: 0.66`, which leaves a scrollbar's room as wide as it was: the thread's column is 5 px less at each side in the web's. Nothing in the app is zoomed so",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "screens-home--all-states/*@1",
+    "component": "Home",
+    "rules": ["pixels"],
+    "saying": ["a spot at 620, 325, *", "a spot at 490, 135, *"],
+    "reason": "The story's cells are drawn at `zoom: 0.66`: a dot of 5 px is 3 of the screen's across in Chromium and 4 natively, and a project's mark stands a part of a pixel off. Nothing in the app is zoomed so",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "screens-home--busy/dark@1",
+    "component": "Home",
+    "rules": ["pixels"],
+    "saying": ["0.5?% of the pixels judged differ *"],
+    "reason": "ours: the play presses Decide, which is scrolled to first: Chromium goes on to the next whole pixel and the gallery's play stops at the one before, so the column stands a pixel lower natively",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-thread--hands-back/dark@1",
+    "component": "Thread",
+    "rules": ["pixels"],
+    "saying": ["a spot at 130, 680, *", "a spot at 485, 680, *", "a spot at 115, 680, *", "a spot at 470, 680, *"],
+    "reason": "ours: a picture whose box starts at 682.59 is drawn from there natively and from half a pixel over it by Chromium, so its smallest letters are smoothed otherwise; in light it is under what may differ",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-threadnavigator--with-screenshots-in-narrow-pane/*@1",
+    "component": "TaskFace",
+    "rules": ["pixels"],
+    "saying": ["a spot at 45, 815, *"],
+    "reason": "ours: The play scrolls the pictures to the middle, which falls a quarter of a pixel from half of one: the thread stands a pixel lower on the web, and a line cut by the composer shows a row less",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-selectedwords--scrolled-under-the-bar*/*@*",
+    "component": "TaskFace",
+    "rules": ["motion"],
+    "saying": [
+      "at * ms, part \"edge\" is drawn on the web and not on native",
+      "at * ms, native draws part \"sheet\", which the web doesn't",
+      "at * ms, part \"sheet\"*"
+    ],
+    "reason": "ours: A browser says a scroll the frame after it, so the sheet comes back a frame later on the web; and the shadow under the bar eases in there from the scroll to the thread's end, which the gallery does before its first frame (task_face.rs tests that it eases)",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-task-thread--live-turn/*@*",
+    "component": "TaskThread",
+    "rules": ["motion"],
+    "saying": ["at 2500 ms, part \"sheen*", "at 3000 ms, part \"sheen*"],
+    "reason": "ours: Its work starts on a timer of 2.2 s, which is 132 frames to the nanosecond: native shows it in that frame and the web in the next, and the light over its words is that frame further on",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-markdown--diagram-source/*@*",
+    "component": "Markdown",
+    "rules": ["motion"],
+    "saying": ["at 0 ms, native draws part \"copy\", which the web doesn't"],
+    "reason": "The web's diagram is drawn by a module still being fetched as the clock starts, so its corner isn't there in the first frame; native's is, at an opacity of 0",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-graph--all-states/*@*",
+    "component": "Graph",
+    "rules": ["motion"],
+    "saying": ["at * ms, button \"Undo\" * is drawn on the web and not on native"],
+    "reason": "ours: Undo's time left goes from 10s to 9s as the window ends, and the button is narrower by it, on both. The web lists a box laid out anew as a move where anything of it eased",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-permission--allow-always-by-prefix/*@*",
+    "component": "Permission",
+    "rules": ["motion"],
+    "saying": ["at * ms, part \"card\"*"],
+    "reason": "ours: The play presses Allow as the list it picked from has gone: on the web in the frame its exit ends, natively in the one after, as the list is drawn shut in that one. The card's motion is held to the web by the stories that answer without a list",
     "by": "native-window-rooms"
   },
   {
@@ -87,6 +179,7 @@
     "case": "chrome-attachpullrequest--start-from-head/*@*",
     "component": "AttachPullRequest",
     "rules": ["motion"],
+    "saying": ["at * ms, part \"card\": dx *", "at * ms, part \"card\": dy *"],
     "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
     "by": "native-engine"
   },
@@ -94,6 +187,7 @@
     "case": "chrome-attachpullrequest--start-refused/*@*",
     "component": "AttachPullRequest",
     "rules": ["motion"],
+    "saying": ["at * ms, part \"card\": dx *", "at * ms, part \"card\": dy *"],
     "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
     "by": "native-engine"
   },
@@ -101,6 +195,7 @@
     "case": "chrome-attachpullrequest--nothing-own/*@*",
     "component": "AttachPullRequest",
     "rules": ["motion"],
+    "saying": ["at * ms, part \"card\": dx *", "at * ms, part \"card\": dy *"],
     "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
     "by": "native-engine"
   },
@@ -108,6 +203,7 @@
     "case": "chrome-projectswitcher--renaming-it/*@*",
     "component": "ProjectSwitcher",
     "rules": ["motion"],
+    "saying": ["at * ms, part \"card\": dx *", "at * ms, part \"card\": dy *"],
     "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
     "by": "native-engine"
   },
@@ -115,6 +211,7 @@
     "case": "setup-computers--add-a-worker-by-hand/*@*",
     "component": "Computers",
     "rules": ["motion"],
+    "saying": ["at * ms, part \"card\": dx *", "at * ms, part \"card\": dy *"],
     "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
     "by": "native-engine"
   },
@@ -122,6 +219,7 @@
     "case": "setup-computers--add-a-worker-by-hand-to-a-linux-workspace/*@*",
     "component": "Computers",
     "rules": ["motion"],
+    "saying": ["at * ms, part \"card\": dx *", "at * ms, part \"card\": dy *"],
     "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
     "by": "native-engine"
   },
@@ -129,6 +227,7 @@
     "case": "setup-computers-add-a-worker--sandbox-needs-administrator/*@*",
     "component": "Computers",
     "rules": ["motion"],
+    "saying": ["at * ms, part \"card\": dx *", "at * ms, part \"card\": dy *"],
     "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
     "by": "native-engine"
   },
@@ -136,6 +235,7 @@
     "case": "setup-computers-add-a-worker--sandbox-needs-root/*@*",
     "component": "Computers",
     "rules": ["motion"],
+    "saying": ["at * ms, part \"card\": dx *", "at * ms, part \"card\": dy *"],
     "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
     "by": "native-engine"
   },
@@ -143,6 +243,7 @@
     "case": "setup-computers-add-a-worker--sandbox-needs-root-dark/*@*",
     "component": "Computers",
     "rules": ["motion"],
+    "saying": ["at * ms, part \"card\": dx *", "at * ms, part \"card\": dy *"],
     "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
     "by": "native-engine"
   },
@@ -150,20 +251,23 @@
     "case": "setup-computers-add-a-worker--trust-its-key/*@*",
     "component": "Computers",
     "rules": ["motion"],
+    "saying": ["at * ms, part \"card\": dx *", "at * ms, part \"card\": dy *"],
     "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
     "by": "native-engine"
   },
   {
-    "case": "setup-computers-add-a-worker--cant-reach-its-workspace-dark/*@*",
+    "case": "setup-computers-add-a-worker--cant-reach-its-workspace*/*@*",
     "component": "Computers",
     "rules": ["motion"],
+    "saying": ["at * ms, part \"card\": dx *", "at * ms, part \"card\": dy *"],
     "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
     "by": "native-engine"
   },
   {
-    "case": "board-nextline--from-the-menu/*@1",
+    "case": "board-nextline--from-the-menu/*@*",
     "component": "NextLine",
     "rules": ["motion"],
+    "saying": ["at * ms, part \"menu\": dy *", "at * ms, button \"Move Review *\" *: opacity *"],
     "reason": "The menu fades out beside a row that slides away. The web's placer (Floating UI) follows the row from an IntersectionObserver, so the menu's place is off the row's by up to 8 px, now ahead and now behind, where native's stands by it in every frame; and Radix gives focus back to the grip a frame later than native, once the browser has said the fade ended and the menu is taken out",
     "by": "native-window-home"
   },
@@ -171,6 +275,11 @@
     "case": "setup-runnables--list/*@*",
     "component": "Runnables",
     "rules": ["motion"],
+    "saying": [
+      "at * ms, part \"card\": dx *",
+      "at * ms, part \"card\": dy *",
+      "at * ms, native draws part \"card\", which the web doesn't"
+    ],
     "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
     "by": "native-window-rooms"
   },
@@ -178,6 +287,16 @@
     "case": "thread-docpanel--with-diagrams/*@2",
     "component": "DocPanel",
     "rules": ["boxes", "pixels"],
+    "saying": [
+      "img \"Diagram\" *",
+      "heading \"Who talks to whom\" *",
+      "button \"Source\" *",
+      "button \"Open bigger\" *",
+      "button \"Copy\" *",
+      "\"Person\": top *",
+      "\"Coordinator\": top *",
+      "0.6*% of the pixels judged differ *"
+    ],
     "reason": "On a screen of two pixels to one, Mermaid measures its labels by text metrics rounded to half pixels and lays the diagram out 1 to 4 px shorter; native draws the one layout made at one to one on every screen",
     "by": "native-p3-talk, agreed by the lead"
   },
@@ -185,6 +304,21 @@
     "case": "thread-markdown--diagram-dark/*@2",
     "component": "Markdown",
     "rules": ["boxes", "pixels"],
+    "saying": [
+      "root: bottom *",
+      "img \"Diagram\" *",
+      "button \"Source\" *",
+      "button \"Open bigger\" *",
+      "button \"Copy\" *",
+      "\"yes\": top *",
+      "\"Review\": top *",
+      "\"Pull request\": top *",
+      "\"The lead loops on its checks until they pass, and only then asks for a review.\": top *",
+      "a spot at 100, 870, *",
+      "a spot at 370, 870, *",
+      "a spot at 445, 780, *",
+      "a spot at 445, 705, *"
+    ],
     "reason": "On a screen of two pixels to one, Mermaid measures its labels by text metrics rounded to half pixels and lays the diagram out 1 to 4 px shorter; native draws the one layout made at one to one on every screen",
     "by": "native-p3-talk, agreed by the lead"
   },
@@ -192,6 +326,18 @@
     "case": "thread-markdown--flowchart/*@2",
     "component": "Markdown",
     "rules": ["boxes", "pixels"],
+    "saying": [
+      "root: bottom *",
+      "img \"Diagram\" *",
+      "\"yes\": top *",
+      "\"Review\": top *",
+      "\"Pull request\": top *",
+      "\"The lead loops on its checks until they pass, and only then asks for a review.\": top *",
+      "a spot at 100, 870, *",
+      "a spot at 370, 870, *",
+      "a spot at 445, 780, *",
+      "a spot at 445, 705, *"
+    ],
     "reason": "On a screen of two pixels to one, Mermaid measures its labels by text metrics rounded to half pixels and lays the diagram out 1 to 4 px shorter; native draws the one layout made at one to one on every screen",
     "by": "native-p3-talk, agreed by the lead"
   },
@@ -199,6 +345,7 @@
     "case": "thread-markdown--wide-diagram/*@2",
     "component": "Markdown",
     "rules": ["pixels"],
+    "saying": ["0.5*% of the pixels judged differ *", "0.6*% of the pixels judged differ *"],
     "reason": "On a screen of two pixels to one, Mermaid measures its labels by text metrics rounded to half pixels and lays the diagram out 1 to 4 px shorter; native draws the one layout made at one to one on every screen",
     "by": "native-p3-talk, agreed by the lead"
   },
@@ -206,7 +353,12 @@
     "case": "thread-canvas--a-page/*@*",
     "component": "CanvasPanel",
     "threshold": 1,
-    "area": { "x": 301, "y": 48, "width": 599, "height": 852 },
+    "area": {
+      "x": 301,
+      "y": 48,
+      "width": 599,
+      "height": 852
+    },
     "reason": "The page in the panel is Chromium's own on both sides (an `<iframe>` in the story, the web engine's view in the app): the gallery has no web engine and leaves its place empty. All round it is compared. The real page is proved by apps/desktop/e2e/canvases.spec.ts",
     "by": "native-window-rooms"
   },
@@ -214,7 +366,12 @@
     "case": "thread-taskface--with-a-canvas/*@*",
     "component": "TaskFace",
     "threshold": 1,
-    "area": { "x": 241, "y": 48, "width": 659, "height": 852 },
+    "area": {
+      "x": 241,
+      "y": 48,
+      "width": 659,
+      "height": 852
+    },
     "reason": "The page in the panel is Chromium's own on both sides (an `<iframe>` in the story, the web engine's view in the app): the gallery has no web engine and leaves its place empty. All round it is compared. The real page is proved by apps/desktop/e2e/canvases.spec.ts",
     "by": "native-window-rooms"
   },
@@ -222,21 +379,20 @@
     "case": "thread-taskface--with-the-browser/*@*",
     "component": "TaskFace",
     "threshold": 1,
-    "area": { "x": 241, "y": 82, "width": 659, "height": 818 },
+    "area": {
+      "x": 241,
+      "y": 82,
+      "width": 659,
+      "height": 818
+    },
     "reason": "The page in the panel is Chromium's own on both sides (an `<iframe>` in the story, the web engine's view in the app): the gallery has no web engine and leaves its place empty. All round it is compared. The real page is proved by apps/desktop/e2e/browser.spec.ts",
-    "by": "native-window-rooms"
-  },
-  {
-    "case": "screens-automations--pausing-all/*@*",
-    "component": "Automations",
-    "rules": ["motion"],
-    "reason": "Every press of its play is at 0 ms: the web's one frame at 0 is drawn between two of them, with every card paused and no dot on it, and native's before the first, with the dots; from 16 ms on both draw the same",
     "by": "native-window-rooms"
   },
   {
     "case": "composer-running--on-a-branch/*@*",
     "component": "Running",
     "rules": ["tree", "pixels"],
+    "saying": ["button \"Running 2 processes\" *: states collapsed → collapsed, focused", "a spot at 10, 265, *"],
     "reason": "Both give focus back to the pill as the panel shuts. The web plays from the story's first frame, so the pill's 200 ms entrance outlasts the panel's exit and Storybook's afterEach, which waits for it, puts focus down after it was given back; the gallery plays once the entrance is over, so the exit is the last and focus stays, as it does in the app",
     "by": "native-window-rooms"
   },
@@ -244,7 +400,12 @@
     "case": "screens-workspacewelcome--opened/*@*",
     "component": "WorkspaceWelcome",
     "threshold": 1,
-    "area": { "x": 0, "y": 580, "width": 900, "height": 320 },
+    "area": {
+      "x": 0,
+      "y": 580,
+      "width": 900,
+      "height": 320
+    },
     "reason": "The web's own captures of it differ from run to run (three in a row on a quiet machine gave three pictures, and one of them its play stopped before its second press): the light at the foot sways by script and is read wherever it has got to. All above it is compared, and the light at rest by arrival",
     "by": "native-window-rooms"
   },
@@ -252,6 +413,7 @@
     "case": "screens-workspacewelcome--opened/*@*",
     "component": "WorkspaceWelcome",
     "rules": ["motion"],
+    "saying": ["at * ms, native draws part \"doorArrow\", which the web doesn't", "at * ms, part \"doorArrow\": *"],
     "reason": "The web's own captures of it differ from run to run (three in a row on a quiet machine gave three pictures, and one of them its play stopped before its second press)",
     "by": "native-window-rooms"
   },
@@ -259,6 +421,7 @@
     "case": "primitives-select--searchable/*@*",
     "component": "Select",
     "rules": ["tree", "pixels"],
+    "saying": ["button \"Claude Code model\" *: states collapsed → collapsed, focused", "a spot at 10, 10, *"],
     "reason": "The play picks and opens it again as it leaves: Chromium's popover then loses the focus with nothing to give it back to, where the native one gives it back to its trigger, as a person needs it",
     "by": "native-p3-engine-paint"
   },
@@ -283,6 +446,134 @@
     "component": "Chips",
     "threshold": 0.0065,
     "reason": "Every pixel that differs is of a letter under 4 px tall, in an SVG picture of an app drawn as a thumbnail: resvg smooths such letters otherwise than Skia; its boxes and colours agree",
-    "by": "native-p3-window-home"
+    "by": "native-p3-window-home",
+    "whole": "The letters are in every picture, none of them over the limit in a spot of its own: only all of them together say it"
+  },
+  {
+    "case": "composer-mergingpill--many-in-a-short-window/*@*",
+    "component": "MergingPill",
+    "rules": ["motion"],
+    "saying": ["at 0 ms, *part \"tick*"],
+    "reason": "The thread's navigator comes in once the page has measured its thread, which the web's captures have at 0 ms in some runs and only a frame on in others; everything from 16 ms on is compared",
+    "by": "native-window-home"
+  },
+  {
+    "case": "composer-mergingpill--many-with-a-tall-composer/*@*",
+    "component": "MergingPill",
+    "rules": ["motion"],
+    "saying": ["at 0 ms, *part \"tick*"],
+    "reason": "The thread's navigator comes in once the page has measured its thread, which the web's captures have at 0 ms in some runs and only a frame on in others; everything from 16 ms on is compared",
+    "by": "native-window-home"
+  },
+  {
+    "case": "composer-mergingpill--all-in-a-conversation/*@*",
+    "component": "MergingPill",
+    "rules": ["motion"],
+    "saying": ["at 0 ms, *part \"tick*"],
+    "reason": "The thread's navigator comes in once the page has measured its thread, which the web's captures have at 0 ms in some runs and only a frame on in others; everything from 16 ms on is compared",
+    "by": "native-window-home"
+  },
+  {
+    "case": "composer-composer--adding-files/*@*",
+    "component": "Composer",
+    "rules": ["motion"],
+    "saying": ["*part \"file#3\": height *"],
+    "reason": "A file taken off as it comes in fades 0.1 px taller: Chromium scales its copy across by its width in whole px and down by its height, and native scales both alike",
+    "by": "native-window-home"
+  },
+  {
+    "case": "composer-composer--long-dictation/*@*",
+    "component": "Composer",
+    "threshold": 1,
+    "area": {
+      "x": 540,
+      "y": 290,
+      "width": 56,
+      "height": 28
+    },
+    "reason": "The dictation's bars and nothing else: their script draws them for as long as it hears, and a still is read ten seconds in, wherever they have got to",
+    "by": "native-window-home"
+  },
+  {
+    "case": "composer-composer--long-dictation/*@*",
+    "component": "Composer",
+    "rules": ["motion"],
+    "saying": ["*part \"wave i*"],
+    "reason": "The dictation's bars and nothing else: the web's clock has them there up to 60 ms sooner while its play looks at the page every 50 ms",
+    "by": "native-window-home"
+  },
+  {
+    "case": "screens-windows--task-with-a-canvas/*@*",
+    "component": "Windows",
+    "threshold": 1,
+    "area": {
+      "x": 241,
+      "y": 94,
+      "width": 659,
+      "height": 806
+    },
+    "reason": "The page in the panel is Chromium's own on both sides (an `<iframe>` in the story, the web engine's view in the app): the gallery has no web engine and leaves its place empty. All round it is compared. The real page is proved by apps/desktop/e2e/canvases.spec.ts",
+    "by": "native-window-home"
+  },
+  {
+    "case": "screens-windows--task-with-the-browser/*@*",
+    "component": "Windows",
+    "threshold": 1,
+    "area": {
+      "x": 241,
+      "y": 128,
+      "width": 659,
+      "height": 772
+    },
+    "reason": "The page in the panel is Chromium's own on both sides (an `<iframe>` in the story, the web engine's view in the app): the gallery has no web engine and leaves its place empty. All round it is compared. The real page is proved by apps/desktop/e2e/browser.spec.ts",
+    "by": "native-window-home"
+  },
+  {
+    "case": "thread-taskface--latest-clears-the-edge/*@*",
+    "component": "TaskFace",
+    "rules": ["boxes"],
+    "saying": ["region \"Task 432\"*"],
+    "reason": "The thread's own region: on the web its column, as tall as all it holds, drawn or not; natively the list that draws a thread in part, as big as the view it scrolls in. Every block in it, the pill and the composer are where the web's are",
+    "by": "native-window-home"
+  },
+  {
+    "case": "screens-projecthome--busy/*@*",
+    "component": "ProjectHome",
+    "rules": ["motion"],
+    "saying": ["motion.json is missing on native*"],
+    "reason": "The plan's countdown, a second at a time: its card is seen a frame sooner on the web's page, so its first second ends just within the samples there and a frame after them natively, as in the card's own story (coordinator-tasklaunch--a-review) on both sides. The bar and the words are the web's at rest",
+    "by": "native-window-home"
+  },
+  {
+    "case": "outputs-linecomments--empty/*@*",
+    "component": "LineComments",
+    "rules": ["motion"],
+    "saying": ["at * ms, part \"sign span*\": color *", "at * ms, part \"line span*\": color *", "native has no sample at 1500 ms"],
+    "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later",
+    "by": "native-engine-paint"
+  },
+  {
+    "case": "outputs-linecomments--by-key/*@*",
+    "component": "LineComments",
+    "rules": ["motion"],
+    "saying": ["at * ms, part \"sign span*\": color *", "at * ms, part \"line span*\": color *"],
+    "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later",
+    "by": "native-engine-paint"
+  },
+  {
+    "case": "outputs-linecomments--gathering/*@*",
+    "component": "LineComments",
+    "rules": ["motion"],
+    "saying": ["at * ms, part \"sign span*\": color *", "at * ms, part \"line span*\": color *"],
+    "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later",
+    "by": "native-engine-paint"
+  },
+  {
+    "case": "screens-welcome--makers/*@*",
+    "component": "Welcome",
+    "rules": ["texts", "pixels"],
+    "saying": ["\"You as…\" at *", "native paints \"You asked\" at *", "a spot at 275, 400, *"],
+    "reason": "The tour draws its scenes scaled down, and the web's step graph measures its markers as they are drawn (getBoundingClientRect), so a marker is given less room than its words take and says \"You as…\". Native measures the layout, and says \"You asked\"",
+    "by": "native-engine-paint"
   }
 ]

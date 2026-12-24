@@ -216,6 +216,10 @@ export const moveOf = async (app: App, what: 'queued' | { readonly said: string 
 /** A panic in the native app that nothing catches, on a thread of its own, as a bug in it would be one. */
 export const panicNative = async (app: App, message: string): Promise<void> => void (await nativeOf(app)(`panic ${message}`))
 
+/** Breaks the native app's window as a bug in it would: `press`, `task`, or `draw <times>`, a task's conversation that many times (hooks.rs). */
+export const breakNative = async (app: App, what: 'press' | 'task' | `draw ${number}`): Promise<void> =>
+  void (await nativeOf(app)(`break ${what}`))
+
 /**
  * The native app's side of stillWatch.ts: the coordinator's thread, heard by the app itself. Its thread draws only what
  * is near the view, so a card far above it is scrolled to before it is read; while it is listened to, nothing is

@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Thu, 24 Dec 2026 07:34:43 +0000
+Date: Thu, 24 Dec 2026 09:17:10 +0000
 Subject: [PATCH] What is live is said to be, and what can be pressed is out of
  reach behind a dialog
 
@@ -29,10 +29,10 @@ index be9d45b..9a6adbe 100644
                              let shown = window.paint_scale().map_bounds(bounds);
                              pushed_a11y_node = window.a11y.push(node_id, node, shown);
 diff --git a/gpui/src/window/a11y.rs b/gpui/src/window/a11y.rs
-index a77b385..82684ef 100644
+index d2f1830..270f75f 100644
 --- a/gpui/src/window/a11y.rs
 +++ b/gpui/src/window/a11y.rs
-@@ -930,7 +930,10 @@ impl A11yNodeBuilder {
+@@ -948,7 +948,10 @@ impl A11yNodeBuilder {
              let before = children.iter().position(|child| *child == within);
              let mut at = 0..;
              let left = (children.into_iter())
@@ -44,7 +44,7 @@ index a77b385..82684ef 100644
                  .collect::<Vec<_>>();
              if let Some(node) = all.get_mut(&around) {
                  node.set_children(left);
-@@ -1077,9 +1080,13 @@ impl A11yNodeBuilder {
+@@ -1095,9 +1098,13 @@ impl A11yNodeBuilder {
          if !self.modals.is_empty() {
              self.seen_ids = nodes.iter().map(|(id, _)| *id).collect();
          }
@@ -60,7 +60,7 @@ index a77b385..82684ef 100644
              _ => focus,
          };
          let update = TreeUpdate {
-@@ -1195,29 +1202,42 @@ fn is_a_field(role: accesskit::Role) -> bool {
+@@ -1213,29 +1220,42 @@ fn is_a_field(role: accesskit::Role) -> bool {
      )
  }
  
@@ -111,7 +111,7 @@ index a77b385..82684ef 100644
      use crate::FocusId;
      use accesskit::{NodeId, Role};
      use std::sync::{Arc, atomic::AtomicBool};
-@@ -1482,4 +1502,45 @@ mod tests {
+@@ -1500,4 +1520,45 @@ mod tests {
          let update = a11y.end_frame(Default::default());
          assert_eq!(update.focus, a);
      }
