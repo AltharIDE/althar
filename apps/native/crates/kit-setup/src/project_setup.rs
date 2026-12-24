@@ -31,8 +31,8 @@ use althar_kit::{
     foundations::{BrandMark, Icon, IconName, brands::Brand, device::device},
     observe::{Observe as _, ObservePart as _},
     primitives::{
-        Button, ButtonSize, ButtonVariant, LinkButton, Menu, MenuItem, Pressable, Problem,
-        ProblemSize, Segmented, SegmentedOption, Spinner, SpinnerSize,
+        Button, ButtonSize, ButtonVariant, LineInput, LinkButton, Menu, MenuItem, Pressable,
+        Problem, ProblemSize, Segmented, SegmentedOption, Spinner, SpinnerSize,
     },
     theme::colour,
 };
@@ -41,7 +41,7 @@ use gpui_kit::{
     AnyElement, App, ElementId, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Subscription, Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
 };
@@ -755,7 +755,7 @@ impl RenderOnce for SetupRepositories {
                                 .attr("type", "search")
                                 .on(field_host)
                                 .observed()
-                                .element(Input::new(&find)),
+                                .element(LineInput::new(&find)),
                         ),
                 )
                 .when(connected.len() > 1, |bar| {

@@ -20,8 +20,8 @@ use althar_kit::{
     },
     observe::{Observe as _, say_focus},
     primitives::{
-        Button, ButtonSize, ButtonVariant, Heading, HeadingLevel, InkSwatches, LinkButton, Problem,
-        ProblemSize, Provide, VisuallyHidden, overlaid,
+        Button, ButtonSize, ButtonVariant, Heading, HeadingLevel, InkSwatches, LineInput,
+        LinkButton, Problem, ProblemSize, Provide, VisuallyHidden, overlaid,
     },
     theme::colour,
 };
@@ -34,7 +34,7 @@ use gpui_kit::{
     AnyElement, App, ElementId, ExternalPaths, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
     px,
@@ -604,7 +604,7 @@ fn name_field(
             .observe()
             .into_any_element()
         })
-        .element(div().w_full().min_w(px(0.)).child(Input::new(line)))
+        .element(div().w_full().min_w(px(0.)).child(LineInput::new(line)))
 }
 
 /// A host's mark, a folder for a host Althar has none for, and a dashed tile without one.
