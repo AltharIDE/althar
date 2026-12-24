@@ -5,14 +5,15 @@ import { join } from 'node:path'
 import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { asAnApp, isInFront, pressMark, pressNotice, pressOnScreen } from './driver/besideApp'
+import { asAnApp, film, isInFront, pressMark, pressNotice, pressOnScreen } from './driver/besideApp'
 import { type App, appKind, expect, launch } from './driver/driver'
-import { openFolder } from './driver/fileManager'
-import { openFirstProject, startTask } from './driver/flows'
+import { callOffBox, onScreen, openFolder, systemBox } from './driver/fileManager'
+import { openFirstProject, startTask, toFirstProject } from './driver/flows'
 
 /*
  * What Althar shows outside its windows, on the system itself: a notification of a finished task, pressed where Windows or a Mac
- * shows it, and its mark in the tray or the menu bar. Every other spec catches the one and has no tray for the other. A real Linux
+ * shows it, and its mark in the tray or the menu bar. Every other spec catches the one and has no tray for the other. And its
+ * launch as the screen shows it, up to a press by the screen's own pointer. A real Linux
  * desktop's are realDesktop.spec.ts's.
  */
 
@@ -61,6 +62,27 @@ test('Althar’s mark is in the system’s tray, and a press on it opens its she
     await expect.poll(() => app.sheetMade()).toBe(true)
     await pressMark(app, 'test-results/real-edge-mark-again.png')
     await expect.poll(() => app.sheetMade()).toBe(false)
+  } finally {
+    await app.close()
+  }
+})
+
+test('Althar launches on the screen, and its first button takes the screen’s own pointer', async () => {
+  const filmed = film('test-results/real-launch', 30)
+  const app = await launch(madeHome())
+  const { window } = app
+  try {
+    await filmed
+    await toFirstProject(window)
+    const choose = window.getByRole('button', { name: /Choose a folder/ })
+    await window.still()
+    const at = await choose.boundingBox()
+    if (at === null) throw new Error('The button is nowhere')
+    await pressOnScreen(onScreen(app, [at.x + at.width / 2, at.y + at.height / 2]))
+    await expect.poll(() => systemBox(app)).not.toBe('')
+    callOffBox(app)
+    await expect.poll(() => systemBox(app)).toBe('')
+    await expect(choose).toBeVisible()
   } finally {
     await app.close()
   }
