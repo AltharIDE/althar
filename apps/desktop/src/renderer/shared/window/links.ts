@@ -20,6 +20,9 @@ export const COMMUNITY = 'https://discord.gg/QA2g8MwKda'
 export const REPOSITORY = 'https://github.com/AltharIDE/althar'
 export const ISSUES = `${REPOSITORY}/issues`
 
+/** Where a version of Althar is downloaded from; the newest, where none is named. */
+export const releaseOf = (version: string | null) => `${REPOSITORY}/releases/${version === null ? 'latest' : `tag/v${version}`}`
+
 /** Where Althar posts what it ships. */
 export const X = 'https://x.com/GetAlthar'
 export const LINKEDIN = 'https://www.linkedin.com/company/althar-ai/'

@@ -56,6 +56,8 @@ pub enum Stop {
         backup: Option<String>,
         reason: String,
     },
+    /// A newer Althar moved its store on, which this one can't read: the version that opened it last, where one said.
+    Newer { version: Option<String> },
     /// Its runtime kept stopping, and isn't started again: with its exit code, where it gave one.
     GaveUp { code: Option<i32> },
 }
