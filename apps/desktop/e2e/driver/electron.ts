@@ -687,7 +687,10 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
       }),
     power: (phase) => electronApp.evaluate(({ powerMonitor }, phase) => void powerMonitor.emit(phase), phase),
     close: async () => {
-      if (running()) await electronApp.close()
+      if (running()) return electronApp.close()
+      // Ended outright by a signal, the app leaves the helper that hears the desktop's settings (`gdbus monitor`), which has
+      // its pipes too. Playwright waits for them to close as its worker does, until it gives up and fails the run.
+      if (child.signalCode !== null) for (const pipe of child.stdio) pipe?.destroy()
     },
   }
   ELECTRON.set(made, { electronApp, page, locate: loc })
