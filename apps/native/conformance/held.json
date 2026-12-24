@@ -43,5 +43,15 @@
     "story": "composer-composer--dictating-word-by-word",
     "at": 3000,
     "why": "Its waveform is drawn from script for as long as it hears"
+  },
+  {
+    "story": "composer-composer--choosing-the-microphone-while-dictating",
+    "at": 3000,
+    "why": "Its waveform is drawn from script for as long as it hears"
+  },
+  {
+    "story": "composer-dictationpill--width-holds",
+    "at": 2000,
+    "why": "Its words come in from script, over and over"
   }
 ]
