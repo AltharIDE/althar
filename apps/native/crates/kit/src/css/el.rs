@@ -745,6 +745,8 @@ pub enum Piece {
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Run {
     pub align: Option<TextAlign>,
+    /// `text-align: left`, said of what reads from the right too.
+    pub left: bool,
     pub indent: f32,
     pub white_space: Option<WhiteSpace>,
     pub word_break: Option<WordBreak>,
@@ -793,7 +795,7 @@ fn inline_run(pieces: Vec<Piece>, run: Run, place: Option<(ElementId, Stand)>) -
     }
     let mut inline = Inline::new();
     if let Some(align) = run.align {
-        inline = inline.text_align(align);
+        inline = inline.text_align(align).at_left(run.left);
     }
     if run.indent != 0. {
         inline = inline.text_indent(px(run.indent));
@@ -939,6 +941,11 @@ fn mix_colour(from: Hsla, to: Hsla, progress: f32) -> Hsla {
 
 impl Interpolate for Shadows {
     fn interpolate(&self, target: &Shadows, progress: f32) -> Shadows {
+        // Where it starts and where it goes as they are, not through the mix's rounding: one sent back before it had gone
+        // anywhere is where it was.
+        if progress == 0. || progress == 1. {
+            return if progress == 0. { self } else { target }.clone();
+        }
         let nothing = |like: &BoxShadow| BoxShadow {
             color: gpui_kit::transparent_black(),
             offset: point(px(0.), px(0.)),
@@ -1061,7 +1068,7 @@ impl Interpolate for Offset {
     }
 }
 
-/// `to`, eased from where it was by `policy`; `ran` where that is running, or has just ended.
+/// `to`, eased from where it was by `policy`; `ran` where that is running, or has ended.
 fn ease<T: Interpolate + Clone + PartialEq + 'static>(
     ran: &mut bool,
     id: ElementId,
@@ -1070,8 +1077,14 @@ fn ease<T: Interpolate + Clone + PartialEq + 'static>(
     window: &mut Window,
     cx: &mut App,
 ) -> T {
-    let eased = transition_with_status(id, to, policy, window, cx);
-    *ran |= seen() && matches!(eased.status, MotionStatus::Running | MotionStatus::Finished);
+    let eased = transition_with_status(id, to.clone(), policy, window, cx);
+    // One sent back before it had gone anywhere never ran, as a browser that styles once between frames starts none.
+    *ran |= seen()
+        && match eased.status {
+            MotionStatus::Running => eased.value != to,
+            MotionStatus::Finished => true,
+            _ => false,
+        };
     eased.value
 }
 
@@ -1312,6 +1325,7 @@ impl Look {
             ran: self.ran,
             sized: false,
             plays: false,
+            slides: false,
         }
     }
 
@@ -1659,6 +1673,10 @@ impl Type {
             }),
             run: Run {
                 align: css.text_align.or(self.run.align),
+                left: match css.text_align {
+                    Some(_) => css.text_left,
+                    None => self.run.left,
+                },
                 indent: css
                     .text_indent
                     .and_then(|indent| indent.px(font))
@@ -5137,6 +5155,23 @@ mod tests {
         assert_eq!(drawn(half.interpolate(&rest, 0.)), drawn(half));
     }
 
+    /// A shadow's change is at its ends exactly there, so one sent straight back starts nothing.
+    #[test]
+    fn a_shadow_starts_and_ends_as_it_is_written() {
+        let shadow = |alpha| {
+            Shadows(vec![BoxShadow {
+                color: gpui_kit::hsla(0.63, 0.41, 0.13, alpha),
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(3.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+        };
+        let (from, to) = (shadow(0.07), shadow(0.11));
+        assert!(from.interpolate(&to, 0.) == from);
+        assert!(from.interpolate(&to, 1.) == to);
+    }
+
     #[test]
     fn samples_keyframes_property_by_property() {
         let base = Look {
@@ -7829,6 +7864,39 @@ mod tests {
         let before = bounds_of(cx, Role::Heading);
         let first = bounds_of(cx, Role::Image);
         assert_eq!(f32::from(first.origin.y - before.bottom()), 12.);
+    }
+
+    /// Words that read from the right start at the right, but where what is around them says `text-align: left`: a
+    /// project's name in Home's list.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_reads_from_the_right_keeps_to_the_left_where_it_is_said() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let line = |align: Option<&'static str>| {
+                let row = El::new().style("width", "300px");
+                let row = match align {
+                    Some(align) => row.style("text-align", align),
+                    None => row,
+                };
+                row.child(El::new().text("מוצר"))
+            };
+            El::new()
+                .child(line(None))
+                .child(line(Some("start")))
+                .child(line(Some("left")))
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let lines = cx.update(|window, _| crate::observe::painted_text(window));
+        let at: Vec<f32> = lines
+            .iter()
+            .map(|line| line.bounds.origin.x.into())
+            .collect();
+        assert_eq!(at.len(), 3);
+        assert_eq!(at[0], at[1]);
+        assert!(at[0] - at[2] > 200., "{at:?}");
     }
 
     /// `<b>` is a step bolder than the words around it, as a browser has it, wherever its module says no weight.

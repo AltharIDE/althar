@@ -6,7 +6,7 @@ import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { expect, launch, type Loc } from './driver/driver'
-import { openFirstProject, startTask, toConversation } from './driver/flows'
+import { openFirstProject, say, startTask, toConversation } from './driver/flows'
 
 /*
  * What the task built and the evidence its lead hands as it finishes, in a
@@ -80,6 +80,30 @@ test('shows what the task built and what the lead showed of it: atop its outputs
     await expect.poll(async () => (await top(story)) - (await top(card))).toBeGreaterThan(0)
     await page.still()
     await page.screenshot({ path: 'test-results/evidence-outputs-narrow.png' })
+  } finally {
+    await app.close()
+  }
+})
+
+test('the latest handoff shows all of the task’s pictures as they stand, those an earlier one showed too', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const projects = join(home, 'Projects')
+  mkdirSync(projects)
+  const app = await launch(home)
+  const page = app.window
+  try {
+    await openFirstProject(app, repository(projects))
+    // Its lead shows a picture as it finishes, and none as it settles what its review found.
+    await say(page, 'Add a retry to checkout. [coordinator:plan] [lead:finish] [lead:edit] [lead:evidence] [review:findings]')
+    await page.getByRole('button', { name: 'Start now' }).click()
+    await expect(page.getByText('Ready', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /Open task/ }).click()
+    await toConversation(page)
+    const settled = page.getByRole('article').filter({ hasText: 'the README heading names it' }).last()
+    await expect(settled.getByRole('button', { name: /View The retry button after a failed checkout full size/ })).toBeVisible()
+    await settled.scrollIntoViewIfNeeded()
+    await page.still()
+    await page.screenshot({ path: 'test-results/evidence-latest.png' })
   } finally {
     await app.close()
   }

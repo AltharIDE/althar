@@ -177,16 +177,31 @@ where
             _ => Err(ApiError::connection_closed()),
         }
     };
+    let over_ssh = matches!(
+        handshake,
+        Handshake::Bridged { .. } | Handshake::Signed { .. }
+    );
     let Some(deadline) = deadline else {
         return shaking.await;
     };
     shaking
         .or(async {
             async_io::Timer::after(deadline).await;
+            if over_ssh {
+                // Neither is paired by a code: what didn't come is the host, which OpenSSH or WSL may say more of.
+                return Err(silent_host());
+            }
             Err(ApiError::authentication_failed()
                 .with_detail("the workspace didn't answer in time"))
         })
         .await
+}
+
+fn silent_host() -> Box<ApiError> {
+    ApiError::new(
+        "HostUnavailable",
+        "The SSH host did not become ready. Check its service and SSH connection.",
+    )
 }
 
 /// Reads a bridge's first frame: who the workspace took the connection for, or why the bridge refused it, as the
@@ -198,10 +213,7 @@ async fn bridged<R: AsyncRead + Unpin>(
     let body = match read_frame(reader, AUTH_FRAME_LIMIT).await {
         Ok(Some(body)) => body,
         _ => {
-            return Err(ApiError::new(
-                "HostUnavailable",
-                "The SSH host did not become ready. Check its service and SSH connection.",
-            ));
+            return Err(silent_host());
         }
     };
     let value: Value = wire::decode_json(&body).map_err(|_| ApiError::authentication_failed())?;
