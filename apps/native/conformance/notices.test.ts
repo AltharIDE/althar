@@ -1,7 +1,8 @@
 import { deepEqual, equal, match, ok } from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { licencesOf, written, wrongs } from '../scripts/package/notices.ts'
+import { licencesOf, written } from '../../desktop/scripts/notices.ts'
+import { wrongs } from '../scripts/package/notices.ts'
 
 test('of the licences a package offers, one that may ship is gone by, and all it joins', () => {
   deepEqual(licencesOf('Apache-2.0 OR MIT'), ['MIT'])
