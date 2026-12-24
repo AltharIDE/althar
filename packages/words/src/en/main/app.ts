@@ -82,6 +82,13 @@ const folders = {
   unopenedDetail: 'Install your desktop’s xdg-desktop-portal, with its file chooser, then try again.',
 }
 
+/** The native app's page in a screen's place, once drawing it failed twice in a row. */
+const window = {
+  brokeTitle: 'This screen stopped working',
+  broke: 'Althar opened it again, and it failed again. Your work goes on, and what you typed is kept.',
+  home: 'Go to Home',
+}
+
 /** Settings' row for where new tasks' folders go: its picker, and why a folder is refused. */
 const taskFolders = {
   /** The row's name for the person's home folder. */
@@ -110,7 +117,6 @@ const savePicture = {
   failed: 'Couldn’t save it there.',
 }
 
-/** Downloading a canvas, or one board of it. */
 /** The system's picker where a page takes only some kinds of file: what each is called, then the choice of any. */
 const kindsOfFile = {
   pictures: 'Pictures',
@@ -121,6 +127,7 @@ const kindsOfFile = {
   every: 'All files',
 }
 
+/** Downloading a canvas, or one board of it. */
 const canvases = {
   /** What a canvas without a name is saved as. */
   untitled: 'Untitled',
@@ -404,6 +411,7 @@ export const app = {
   windows,
   folders,
   taskFolders,
+  window,
   savePicture,
   canvases,
   kindsOfFile,

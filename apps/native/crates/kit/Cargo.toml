@@ -9,6 +9,7 @@ license.workspace = true
 # Althar's kit on gpui-base: the theme from althar-tokens, the fonts the web kit loads, and the components, area by
 # area as packages/ui's (docs/plans/native.md, "The kit").
 [dependencies]
+unicode-segmentation = "=1.14.0"
 althar-tokens = { path = "../tokens" }
 althar-words = { path = "../words" }
 gpui-kit.workspace = true

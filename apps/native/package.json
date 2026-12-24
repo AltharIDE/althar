@@ -10,6 +10,7 @@
     "steps": "bun conformance/steps/steps.ts",
     "budget": "bun conformance/budget/budget.ts",
     "budget:frames": "bun conformance/budget/frames.ts",
+    "budget:launch": "bun conformance/budget/launch.ts",
     "check": "vp check",
     "fix": "vp check --fix",
     "tokens": "bun scripts/tokens.ts",

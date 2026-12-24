@@ -24,7 +24,7 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
 };
@@ -131,6 +131,7 @@ pub struct ClauseProps {
 enum Piece {
     Words(SharedString),
     Inline(AnyElement),
+    Span(Box<El>),
 }
 
 /// One sentence of the rules, with its word in the margin.
@@ -208,6 +209,12 @@ impl Clause {
         self
     }
 
+    /// A part of the sentence's words with things among them, broken into lines with the rest.
+    pub fn span(mut self, span: El) -> Clause {
+        self.pieces.push(Piece::Span(Box::new(span)));
+        self
+    }
+
     /// The sentence as an element, to stand among its neighbours.
     pub fn into_el(self) -> El {
         let ClauseProps {
@@ -254,6 +261,7 @@ impl Clause {
             text = match piece {
                 Piece::Words(words) => text.text(words),
                 Piece::Inline(part) => text.inline(part),
+                Piece::Span(span) => text.child(*span),
             };
         }
         clause = clause.child(text);
@@ -498,6 +506,7 @@ pub struct ChoiceWord {
     props: ChoiceWordProps,
     on_change: Option<Chosen>,
     note_drawn: Option<AnyElement>,
+    focus: Option<FocusHandle>,
 }
 
 impl ChoiceWord {
@@ -507,7 +516,14 @@ impl ChoiceWord {
             props,
             on_change: None,
             note_drawn: None,
+            focus: None,
         }
+    }
+
+    /// The word is focused through the consumer's handle, as `wordRef` lets the web focus it.
+    pub fn track_focus(mut self, focus: &FocusHandle) -> ChoiceWord {
+        self.focus = Some(focus.clone());
+        self
     }
 
     /// A note that names commands, each drawn in the code's type; its words are what `note` says.
@@ -550,6 +566,9 @@ impl RenderOnce for ChoiceWord {
         }
         if let Some(open) = props.open {
             menu = menu.open(open);
+        }
+        if let Some(focus) = &self.focus {
+            menu = menu.track_focus(focus);
         }
         let on_change = self.on_change;
         let options = props.options.clone();
@@ -597,6 +616,7 @@ pub struct CommandToken {
     id: ElementId,
     props: CommandTokenProps,
     on_remove: Option<Press>,
+    focus: Option<FocusHandle>,
 }
 
 impl CommandToken {
@@ -608,6 +628,7 @@ impl CommandToken {
                 matches: None,
             },
             on_remove: None,
+            focus: None,
         }
     }
 
@@ -622,6 +643,12 @@ impl CommandToken {
         } else {
             CommandMatch::Prefix
         });
+        self
+    }
+
+    /// The × is focused through the consumer's handle.
+    pub fn track_focus(mut self, focus: &FocusHandle) -> CommandToken {
+        self.focus = Some(focus.clone());
         self
     }
 
@@ -664,14 +691,26 @@ impl RenderOnce for CommandToken {
         } else {
             code.into_any_element()
         };
+        let focus = self.focus;
         let remove = self.on_remove.map(|remove| {
             // Its class twice: here for its place, and to show with the command; on the button for its own `:hover`.
             el(&STYLES, "remove").attr("data-remove", "").styling(
-                IconButton::new((id.clone(), "remove"), IconName::Close, t.remove(&command))
+                {
+                    let button = IconButton::new(
+                        (id.clone(), "remove"),
+                        IconName::Close,
+                        t.remove(&command),
+                    )
                     .dressed(|button| button.class(&STYLES, "remove"))
                     .size(IconButtonSize::Small)
-                    .tipped((id.clone(), "remove-tip"), window, cx)
-                    .on_click(move |event, window, cx| remove(event, window, cx)),
+                    .tipped((id.clone(), "remove-tip"), window, cx);
+                    // After the tooltip's own, which it replaces.
+                    match &focus {
+                        Some(focus) => button.track_focus(focus),
+                        None => button,
+                    }
+                }
+                .on_click(move |event, window, cx| remove(event, window, cx)),
             )
         });
         el(&STYLES, "token")
@@ -693,6 +732,7 @@ pub struct AddCommand {
     id: ElementId,
     label: SharedString,
     on_click: Option<Press>,
+    focus: Option<FocusHandle>,
 }
 
 impl AddCommand {
@@ -701,7 +741,14 @@ impl AddCommand {
             id: id.into(),
             label: label.into(),
             on_click: None,
+            focus: None,
         }
+    }
+
+    /// Focused through the consumer's handle.
+    pub fn track_focus(mut self, focus: &FocusHandle) -> AddCommand {
+        self.focus = Some(focus.clone());
+        self
     }
 
     pub fn on_click(
@@ -718,6 +765,10 @@ impl RenderOnce for AddCommand {
         let mut button = IconButton::new(self.id.clone(), IconName::Plus, self.label)
             .size(IconButtonSize::Small)
             .tipped((self.id, "tip"), window, cx);
+        // After the tooltip's own, which it replaces.
+        if let Some(focus) = &self.focus {
+            button = button.track_focus(focus);
+        }
         if let Some(on) = self.on_click {
             button = button.on_click(move |event, window, cx| on(event, window, cx));
         }
@@ -759,6 +810,7 @@ pub struct NewCommand {
     props: NewCommandProps,
     described: Option<SharedString>,
     on_change: Option<Typed>,
+    focus: Option<Rc<Cell<bool>>>,
 }
 
 impl NewCommand {
@@ -768,12 +820,19 @@ impl NewCommand {
             props,
             described: None,
             on_change: None,
+            focus: None,
         }
     }
 
     /// The words `aria-describedby` points at.
     pub fn described_by(mut self, words: impl Into<SharedString>) -> NewCommand {
         self.described = Some(words.into());
+        self
+    }
+
+    /// Focus goes into it as it is next drawn after `asked` is set ([`Field::focus_when`]).
+    pub fn focus_when(mut self, asked: Rc<Cell<bool>>) -> NewCommand {
+        self.focus = Some(asked);
         self
     }
 
@@ -801,6 +860,9 @@ impl RenderOnce for NewCommand {
         }
         if let Some(on) = self.on_change {
             field = field.on_change(move |value, window, cx| on(value, window, cx));
+        }
+        if let Some(asked) = self.focus {
+            field = field.focus_when(asked);
         }
         el(&STYLES, "newCommand")
             .tag("input")
@@ -863,6 +925,7 @@ pub struct NewCommandHint {
     id: ElementId,
     props: NewCommandHintProps,
     on_match_change: Option<Matched>,
+    held: Option<Vec<althar_words::Part<String>>>,
 }
 
 impl NewCommandHint {
@@ -871,7 +934,14 @@ impl NewCommandHint {
             id: id.into(),
             props,
             on_match_change: None,
+            held: None,
         }
+    }
+
+    /// What it holds for, said by the consumer in place of the kit's words for how it matches.
+    pub fn held(mut self, parts: Vec<althar_words::Part<String>>) -> NewCommandHint {
+        self.held = Some(parts);
+        self
     }
 
     /// A match was chosen. Without it, there is no choice.
@@ -935,7 +1005,15 @@ impl RenderOnce for NewCommandHint {
         if let Some(note_id) = &props.note_id {
             holds = holds.attr("id", note_id.clone());
         }
-        holds = if typed.is_empty() {
+        let said = |holds: El, parts: Vec<althar_words::Part<String>>| {
+            parts.into_iter().fold(holds, |holds, part| match part {
+                althar_words::Part::Words(words) => holds.text(words.into_owned()),
+                althar_words::Part::Item(code) => holds.child(El::new().tag("code").text(code)),
+            })
+        };
+        holds = if let Some(held) = self.held {
+            said(holds, held)
+        } else if typed.is_empty() {
             holds.text(match matches {
                 CommandMatch::Prefix => t.empty.prefix,
                 CommandMatch::Exact => t.empty.exact,
@@ -943,12 +1021,7 @@ impl RenderOnce for NewCommandHint {
         } else if is_exact(matches) {
             holds.text(t.holds_line)
         } else {
-            t.holds(format!("{typed} …"))
-                .into_iter()
-                .fold(holds, |holds, part| match part {
-                    althar_words::Part::Words(words) => holds.text(words.into_owned()),
-                    althar_words::Part::Item(code) => holds.child(El::new().tag("code").text(code)),
-                })
+            said(holds, t.holds(format!("{typed} …")))
         };
         let error_id = props
             .error_id

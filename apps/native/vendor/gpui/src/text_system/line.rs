@@ -871,9 +871,13 @@ fn paint_line(
                     );
                 }
 
+                // As far over its baseline as under it, whatever its font says of either: what hangs under a line is
+                // in sight still as the line goes off the top.
                 let max_glyph_bounds = Bounds {
-                    origin: glyph_origin,
-                    size: max_glyph_size,
+                    origin: glyph_origin
+                        + baseline_offset
+                        + point(px(0.), glyph.position.y - max_glyph_size.height),
+                    size: size(max_glyph_size.width, max_glyph_size.height * 2.),
                 };
 
                 // The mask is kept where things are drawn, so the glyph is tested where it's drawn.

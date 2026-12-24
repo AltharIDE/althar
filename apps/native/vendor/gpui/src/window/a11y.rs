@@ -105,7 +105,7 @@ use crate::*;
 pub(crate) mod debug;
 
 use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
-use accesskit::{Action, NodeId, TreeUpdate};
+use accesskit::{Action, NodeId, Role, TreeUpdate};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
@@ -151,6 +151,8 @@ pub(crate) struct A11y {
     was_sent: bool,
     pub(crate) nodes: A11yNodeBuilder,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
+    /// What each of those is, which says how it is pressed.
+    pub(crate) focus_roles: FxHashMap<NodeId, Role>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     /// The last frame's, for what is drawn from it.
@@ -188,6 +190,7 @@ impl A11y {
             was_sent: false,
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
+            focus_roles: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
             last_action_listeners: FxHashMap::default(),
@@ -262,8 +265,8 @@ impl A11y {
                 Logged::Leaf(id) => self.nodes.replay_leaf(id),
                 Logged::Part(id, view) => self.nodes.replay_part(id, view),
                 Logged::Pop => self.nodes.replay_pop(),
-                Logged::Focusable(id, focus) => {
-                    self.set_focusable(id, focus);
+                Logged::Focusable(id, focus, role) => {
+                    self.set_focusable_as(id, focus, role);
                     if focused == Some(focus) && self.nodes.has_node(id) {
                         self.nodes.set_focus(id);
                     }
@@ -318,8 +321,16 @@ impl A11y {
     }
 
     pub(crate) fn set_focusable(&mut self, node_id: NodeId, focus_id: FocusId) {
+        let role = self.nodes.role_at(node_id).unwrap_or(Role::Unknown);
+        self.set_focusable_as(node_id, focus_id, role);
+    }
+
+    fn set_focusable_as(&mut self, node_id: NodeId, focus_id: FocusId, role: Role) {
         self.focus_ids.insert(node_id, focus_id);
-        self.nodes.log.push(Logged::Focusable(node_id, focus_id));
+        self.focus_roles.insert(node_id, role);
+        self.nodes
+            .log
+            .push(Logged::Focusable(node_id, focus_id, role));
     }
 
     /// Report `node_id` as the currently-focused node, if it is present in the
@@ -371,6 +382,7 @@ impl A11y {
     /// Clear per-frame state and push the root node to start a new frame.
     pub(crate) fn begin_frame(&mut self) {
         self.focus_ids.clear();
+        self.focus_roles.clear();
         self.node_bounds.clear();
         self.last_action_listeners.clear();
         std::mem::swap(&mut self.action_listeners, &mut self.last_action_listeners);
@@ -519,7 +531,7 @@ enum Logged {
     /// One with no id of its own, and the view that drew it where it is in a node of another.
     Part(NodeId, Option<EntityId>),
     Pop,
-    Focusable(NodeId, FocusId),
+    Focusable(NodeId, FocusId, Role),
     Focus(NodeId),
     ActiveDescendant(NodeId),
 }
@@ -631,6 +643,12 @@ impl A11yNodeBuilder {
         self.nodes_stack.push(node);
         self.texts.push((None, 0));
         true
+    }
+
+    /// What the node `id` is, while it is open.
+    fn role_at(&self, id: NodeId) -> Option<Role> {
+        let at = self.ids_stack.iter().rposition(|open| *open == id)?;
+        self.nodes_stack.get(at).map(|node| node.role())
     }
 
     /// Add a leaf node as a child of the current top-of-stack node, without

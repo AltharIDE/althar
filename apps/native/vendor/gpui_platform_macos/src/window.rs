@@ -4243,6 +4243,11 @@ fn dragged_words(payload: &ExternalDragPayload) -> Option<Retained<NSPasteboardI
     };
     if let Some(link) = payload.link() {
         words.setString_forType(&NSString::from_str(&link), url);
+        // What Finder names it by, which AppKit has no name of its own for.
+        if let Some(name) = payload.link_words() {
+            let named = NSString::from_str("public.url-name");
+            words.setString_forType(&NSString::from_str(&name), &named);
+        }
     }
     if let Some(copied) = item.html() {
         let copied = format!("<meta charset='utf-8'>{copied}");
@@ -4661,6 +4666,7 @@ mod tests {
                 pasteboard.stringForType(&kind).map(|text| text.to_string())
             };
             assert_eq!(read("public.url").as_deref(), Some(link));
+            assert_eq!(read("public.url-name").as_deref(), Some("Refunds"));
             assert_eq!(read("public.utf8-plain-text").as_deref(), Some(link));
             assert!(read("public.html").unwrap().contains(">Refunds</a>"));
             let plain = gpui::ClipboardItem::new_string("two words".into());

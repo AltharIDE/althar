@@ -1,8 +1,6 @@
-import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
 
@@ -12,6 +10,7 @@ import { test } from '@playwright/test'
 import { repository } from '../tests/repository'
 import { appKind, expect, launch } from './driver/driver'
 import { openFirstProject, say } from './driver/flows'
+import { seedHistory, TURNS } from './driver/longHistory'
 
 /*
  * A conversation in use for as long as it is given, in either app: messages sent and queued while long answers stream, read
@@ -22,48 +21,6 @@ import { openFirstProject, say } from './driver/flows'
  */
 
 const MINUTES = Number(process.env.LONG_USE_MINUTES ?? 0)
-const TURNS = 200
-const hex = () => randomUUID().replaceAll('-', '')
-const seed = (home: string) => {
-  const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'))
-  const said = store.prepare('SELECT author_actor_id AS author, disposition, state FROM user_inputs LIMIT 1').get()!
-  const { id, project_id } = store
-    .prepare(`SELECT id, project_id FROM threads WHERE id = (SELECT thread_id FROM user_inputs LIMIT 1)`)
-    .get()!
-  const [thread, project] = [String(id), String(project_id)]
-  let next = Number(store.prepare('SELECT coalesce(max(sequence), 0) AS n FROM thread_items WHERE thread_id = ?').get(thread)?.n)
-  let asked = Number(store.prepare('SELECT coalesce(max(sequence), 0) AS n FROM user_inputs WHERE thread_id = ?').get(thread)?.n)
-  const at = new Date().toISOString()
-  for (let i = 1; i <= TURNS; i++) {
-    const input = `input_${hex()}`
-    store
-      .prepare(
-        'INSERT INTO user_inputs (id, project_id, thread_id, sequence, command_id, disposition, body, author_actor_id, state, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      )
-      .run(
-        input,
-        project,
-        thread,
-        ++asked,
-        `cmd_${hex()}`,
-        String(said.disposition),
-        `Question ${i}`,
-        String(said.author),
-        String(said.state),
-        at,
-      )
-    const item = store.prepare(
-      'INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, user_input_id, content, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    )
-    item.run(`item_${hex()}`, project, thread, ++next, 'user_message', input, JSON.stringify({ text: `Question ${i}` }), at)
-    const text = [
-      `History turn ${i}`,
-      ...Array.from({ length: i % 4 }, (_, line) => `A kept line ${line + 1} of a long conversation.`),
-    ].join('\n\n')
-    item.run(`item_${hex()}`, project, thread, ++next, 'agent_message', null, JSON.stringify({ text }), at)
-  }
-  store.close()
-}
 
 test('a long conversation, used', async () => {
   test.skip(MINUTES === 0, 'Takes the minutes it is given: LONG_USE_MINUTES=10')
@@ -78,7 +35,7 @@ test('a long conversation, used', async () => {
   await say(app.window, 'Hello [answers-after:0s]')
   await expect(app.window.getByRole('region', { name: 'Conversation' }).getByText(/Looked into it/)).toBeVisible()
   await app.close()
-  seed(home)
+  seedHistory(home)
   app = await launch(home)
   let page = app.window
   const talk = page.getByRole('region', { name: 'Conversation' })

@@ -1998,6 +1998,12 @@ impl Element for Layered {
     }
 }
 
+/// Out of every part being drawn, after a panic in one ([`crate::panicked`]).
+pub(crate) fn forget() {
+    BOUNDARIES.take();
+    CURRENT.take();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

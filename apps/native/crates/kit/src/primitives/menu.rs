@@ -107,6 +107,7 @@ pub struct Menu {
     children: Vec<AnyElement>,
     on_open_change: Option<OnOpenChange>,
     return_focus: Option<Asks>,
+    focused: Option<FocusHandle>,
     style: StyleRefinement,
 }
 
@@ -127,6 +128,7 @@ impl Menu {
             children: Vec::new(),
             on_open_change: None,
             return_focus: None,
+            focused: None,
             style: StyleRefinement::default(),
         }
     }
@@ -179,6 +181,12 @@ impl Menu {
 
     pub fn on_open_change(mut self, on: impl Fn(bool, &mut Window, &mut App) + 'static) -> Menu {
         self.on_open_change = Some(Rc::new(on));
+        self
+    }
+
+    /// The trigger is focused through the consumer's handle, as a `ref` lets the web focus it.
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Menu {
+        self.focused = Some(focus.clone());
         self
     }
 
@@ -384,8 +392,9 @@ impl RenderOnce for Menu {
             window.use_keyed_state((id.clone(), "menu"), cx, |_, _| MenuKept::default());
         let changer = Changer::new(&kept, props.open, self.on_open_change.clone());
         let shown = changer.shown(cx);
-        let trigger_focus =
-            focus_handle(&(id.clone(), "trigger").into(), window, cx).tab_stop(true);
+        let trigger_focus = (self.focused)
+            .unwrap_or_else(|| focus_handle(&(id.clone(), "trigger").into(), window, cx))
+            .tab_stop(true);
         let content = focus_handle(&(id.clone(), "content").into(), window, cx);
         if shown {
             super::overlay::opens(&trigger_focus, &content);

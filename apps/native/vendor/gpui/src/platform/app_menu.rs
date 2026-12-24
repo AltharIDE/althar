@@ -347,19 +347,22 @@ pub(crate) fn init_app_menus(platform: &dyn Platform, cx: &App) {
     platform.on_validate_app_menu_command(Box::new({
         let cx = cx.to_async();
         move |action| {
-            cx.app
-                .upgrade()
-                .map(|app| app.borrow_mut().update(|cx| cx.is_action_available(action)))
-                .unwrap_or(false)
+            let app = cx.app.upgrade();
+            app.and_then(|app| {
+                crate::carrying_on(|| app.borrow_mut().update(|cx| cx.is_action_available(action)))
+            })
+            .unwrap_or(false)
         }
     }));
 
     platform.on_app_menu_action(Box::new({
         let cx = cx.to_async();
         move |action| {
-            if let Some(app) = cx.app.upgrade() {
-                app.borrow_mut().update(|cx| cx.dispatch_action(action));
-            }
+            crate::carrying_on(|| {
+                if let Some(app) = cx.app.upgrade() {
+                    app.borrow_mut().update(|cx| cx.dispatch_action(action));
+                }
+            });
         }
     }));
 }

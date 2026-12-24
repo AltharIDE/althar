@@ -89,7 +89,7 @@ pub struct Rounds {
     /// The names of its pictures an earlier round showed already, by round: a later report's retakes are shown small.
     retakes: Rc<HashMap<String, HashSet<String>>>,
     /// The thread's last round, turn or wait.
-    last: Option<String>,
+    last: Option<Rc<str>>,
     /// What the person said that the failed last round took and holds for them.
     on_failed: Rc<HashSet<String>>,
     /// A task its lead started, by its thread and title, as the board stands; none before the board is read.
@@ -97,6 +97,29 @@ pub struct Rounds {
     /// The latest handoff's report, by its id, and every picture as it stands now, which its round shows in place of its
     /// own; the rounds before keep theirs.
     gallery: Option<Rc<(String, Vec<GalleryShot>)>>,
+}
+
+/// A block of a task's rounds, to be told from another it may be drawn as, all else that they are drawn from being the same.
+pub struct DrawnBlock {
+    block: Rc<RoundBlock>,
+    last: Option<Rc<str>>,
+    on_failed: Rc<HashSet<String>>,
+    retakes: Rc<HashMap<String, HashSet<String>>>,
+    settled_steps: Rc<HashSet<String>>,
+    shipped: Rc<HashSet<String>>,
+    over: bool,
+}
+
+impl PartialEq for DrawnBlock {
+    fn eq(&self, other: &DrawnBlock) -> bool {
+        (Rc::ptr_eq(&self.block, &other.block) || self.block == other.block)
+            && self.last == other.last
+            && self.on_failed == other.on_failed
+            && self.retakes == other.retakes
+            && self.settled_steps == other.settled_steps
+            && self.shipped == other.shipped
+            && self.over == other.over
+    }
 }
 
 /// Draws a task the lead started, by its thread and title.
@@ -199,7 +222,7 @@ impl Rounds {
             }
         }
         Rounds {
-            last: last_at.map(|at| blocks[at].id().to_owned()),
+            last: last_at.map(|at| blocks[at].id().into()),
             blocks: blocks.into_iter().map(Rc::new).collect(),
             draws,
             settled_steps: Rc::new(settled_steps),
@@ -267,19 +290,17 @@ impl Rounds {
         }
     }
 
-    /// Whether the block `at` is drawn as `other`'s `there` was, all else that they are drawn from being the same.
-    pub fn draws_as(&self, at: usize, other: &Rounds, there: usize) -> bool {
-        let same = match (self.blocks.get(at), other.blocks.get(there)) {
-            (Some(one), Some(other)) => Rc::ptr_eq(one, other) || one == other,
-            (None, None) => true,
-            _ => false,
-        };
-        same && self.last == other.last
-            && self.on_failed == other.on_failed
-            && self.retakes == other.retakes
-            && self.settled_steps == other.settled_steps
-            && self.shipped == other.shipped
-            && self.over == other.over
+    /// The block at `at` and what it is drawn from of what is read once through them all, without the others.
+    pub fn block(&self, at: usize) -> Option<DrawnBlock> {
+        Some(DrawnBlock {
+            block: self.blocks.get(at)?.clone(),
+            last: self.last.clone(),
+            on_failed: self.on_failed.clone(),
+            retakes: self.retakes.clone(),
+            settled_steps: self.settled_steps.clone(),
+            shipped: self.shipped.clone(),
+            over: self.over,
+        })
     }
 
     /// How the block at `at` ends, which the next is spaced against.

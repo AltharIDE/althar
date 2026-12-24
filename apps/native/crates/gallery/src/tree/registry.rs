@@ -33,6 +33,7 @@ pub struct Registry {
     components: HashMap<(&'static str, &'static str), Build>,
     locals: HashMap<(&'static str, &'static str), Build>,
     classes: HashMap<&'static str, Class>,
+    within: HashMap<&'static str, &'static str>,
     stories: HashMap<&'static str, Build>,
     inline: HashSet<(&'static str, &'static str)>,
     over: HashSet<(&'static str, &'static str)>,
@@ -61,6 +62,11 @@ impl Registry {
     /// drawn from its first render, as the export followed it.
     pub fn local(&mut self, file: &'static str, name: &'static str, build: Build) {
         self.locals.insert((file, name), build);
+    }
+
+    /// What a class says of each element directly in it (`.face > div { height: 100% !important }`): over the element's own.
+    pub fn within(&mut self, class: &'static str, css: &'static str) {
+        self.within.insert(class, css);
     }
 
     /// A CSS module's class, by its file and name, as `className` names it in the export:
@@ -108,6 +114,10 @@ impl Registry {
 
     pub fn class_of(&self, class: &str) -> Option<Class> {
         self.classes.get(class).copied()
+    }
+
+    pub fn within_of(&self, class: &str) -> Option<&'static str> {
+        self.within.get(class).copied()
     }
 
     pub fn story_of(&self, id: &str) -> Option<Build> {
