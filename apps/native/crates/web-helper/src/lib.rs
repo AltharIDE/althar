@@ -135,8 +135,8 @@ fn linux_platform() -> &'static str {
 }
 
 /// How long a helper waits for the one before it, which has three seconds to keep its cookies (`pages::ENDS`) and is ended
-/// by the app a second after.
-const OWNED_WITHIN: Duration = Duration::from_secs(8);
+/// by the app a second after, or, its app gone, ends itself ([`OUTLIVES`]): longer than either, or two would have the folder.
+const OWNED_WITHIN: Duration = OUTLIVES.saturating_add(Duration::from_secs(2));
 
 /// Makes `cache` this process's alone, once the helper that has it is gone: one started as the last ends, for a page opened
 /// just then or by the app starting again. Chromium opens a cache in one process at a time, and a second on it would hand
@@ -316,7 +316,7 @@ pub fn run(sandbox: *mut c_void) -> i32 {
 
 /// How long a helper whose window went may take to end: its pages' cookies' three seconds (`pages::ENDS`), and as long again for
 /// CEF to stop. One that hangs is kept for whoever looks into it by `ALTHAR_WEB_STAYS`.
-const OUTLIVES: std::time::Duration = std::time::Duration::from_secs(10);
+const OUTLIVES: Duration = Duration::from_secs(10);
 
 /// Ends this process with nothing run on the way out, where a thread that hangs may hold what that needs.
 fn ends_at_once() -> ! {

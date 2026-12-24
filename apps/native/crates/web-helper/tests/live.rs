@@ -4398,6 +4398,128 @@ fn an_owner_s_page_keeps_its_cookies_in_its_own_profile_across_helpers() {
     next.stop();
 }
 
+/// Ends a helper as a crash or the task manager does, nothing of it run on the way out.
+fn killed(id: u32) {
+    let mut ends = if cfg!(windows) {
+        let mut ends = std::process::Command::new("taskkill");
+        ends.args(["/F", "/PID", &id.to_string()]);
+        ends
+    } else {
+        let mut ends = std::process::Command::new("kill");
+        ends.args(["-9", &id.to_string()]);
+        ends
+    };
+    let done = ends.output().unwrap();
+    assert!(done.status.success(), "{done:?}");
+}
+
+/// A person's sign-ins outlive a helper ended hard, whatever it was writing just then: each round opens the page again at
+/// once, finds what it was signed in with, has the profile write more, and ends the helper a different moment into it.
+/// `ALTHAR_WEB_ROUNDS` asks for more than the few of every run.
+#[test]
+fn a_sign_in_outlives_a_helper_killed_as_it_writes() {
+    let cache = tempfile::tempdir().unwrap();
+    let asked = std::env::var("ALTHAR_WEB_ROUNDS").ok();
+    let rounds: u64 = asked.and_then(|rounds| rounds.parse().ok()).unwrap_or(4);
+    let url = serve("<html><body>signed in</body></html>");
+    let mut lost = vec![];
+    for round in 0..=rounds {
+        let Some(web) = web_for(&format!("killed-{round}"), cache.path()) else {
+            eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+            return;
+        };
+        let open = |profile: &str| {
+            let (tell, events) = mpsc::channel();
+            let page = web
+                .open(
+                    Opening {
+                        url: url.clone(),
+                        width: 200,
+                        height: 100,
+                        scale: 1.0,
+                        purpose: Purpose::Beside,
+                        profile: Some(profile.into()),
+                        listening: vec![],
+                        allowed: vec![],
+                    },
+                    move |event| {
+                        let _ = tell.send(event);
+                    },
+                )
+                .unwrap();
+            wait_for(
+                &events,
+                "the load",
+                |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+            );
+            (page, events)
+        };
+        let (page, events) = open("task-signed-in");
+        let devtools = web.devtools(page).unwrap();
+        let run = |script: &str| {
+            let asked = json!({ "expression": script, "returnByValue": true });
+            devtools.call("Runtime.evaluate", asked, WAIT).unwrap()["result"]["value"].clone()
+        };
+        // What Chromium counted against its own files, which it says nowhere else: a profile it couldn't read, a cookie.
+        let counted = |when: &str| {
+            for name in [
+                "Profile.ProfileError",
+                "Cookie.LoadProblem",
+                "Cookie.CommitProblem",
+                "FileReplaceResult",
+            ] {
+                let asked = json!({ "query": name });
+                let answer = devtools.call("Browser.getHistograms", asked, WAIT).unwrap();
+                for one in answer["histograms"].as_array().into_iter().flatten() {
+                    let buckets = one["buckets"].as_array().into_iter().flatten();
+                    let counts: Vec<String> = buckets
+                        .map(|bucket| format!("{} x{}", bucket["low"], bucket["count"]))
+                        .collect();
+                    eprintln!(
+                        "round {round}, {when}: {} {}",
+                        one["name"],
+                        counts.join(", ")
+                    );
+                }
+            }
+        };
+        counted("signed in");
+        if round == 0 {
+            run("document.cookie = 'signed=in; max-age=86400'");
+            web.close(page);
+            wait_for(&events, "the close", |event| {
+                matches!(event, PageEvent::Said(FromHelper::Closed { .. }))
+            });
+            web.stop_now();
+            continue;
+        }
+        let cookies = run("document.cookie")
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if !cookies.split("; ").any(|one| one == "signed=in") {
+            lost.push((round, cookies));
+        }
+        // Another owner's page for the first time, whose profile is made as this one is written.
+        let _other = open(&format!("task-other-{round}"));
+        counted("another");
+        run(&format!(
+            "for (let i = 0; i < 40; i++) document.cookie = `more${{i}}={round}-${{'x'.repeat(200)}}; max-age=3600`; \
+             localStorage.setItem('round', '{round}')"
+        ));
+        web.close(page);
+        std::thread::sleep(Duration::from_millis(round * 37 % 400));
+        if let Some(id) = web.helper_id() {
+            killed(id);
+        }
+    }
+    assert!(
+        lost.is_empty(),
+        "signed out in {} of {rounds}: {lost:?}",
+        lost.len()
+    );
+}
+
 #[test]
 fn a_page_s_cookies_go_as_it_closes_where_the_person_keeps_them_only_until_then() {
     use althar_web::beside::Beside;

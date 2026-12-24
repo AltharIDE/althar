@@ -18,6 +18,10 @@ on:
         description: How many times each runner runs them.
         type: string
         default: '100'
+      test:
+        description: A test that goes its rounds itself (ALTHAR_WEB_ROUNDS), instead of those the helper hung in.
+        type: string
+        default: ''
   push:
     branches:
       - claude/native-ci
@@ -342,11 +346,17 @@ jobs:
         env:
           ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
           ROUNDS: ${{ inputs.rounds }}
+          TEST: ${{ inputs.test }}
         run: |
           packaged="${RUNNER_TEMP//\\//}/packaged"
           bun scripts/package/windowsHelper.ts "$packaged"
           export ALTHAR_WEB_HELPER="$packaged/althar-web-helper.exe"
           mkdir -p hunt
+          if [ -n "$TEST" ]; then
+            ALTHAR_WEB_ROUNDS="$ROUNDS" timeout 3000 cargo test --locked --release -p althar-web-helper --test live -- \
+              --nocapture --exact "$TEST" 2>&1 | tee hunt/round.log
+            exit
+          fi
           for round in $(seq "$ROUNDS"); do
             # To a file, not a pipe: a helper that stays would hold the pipe open.
             timeout 120 cargo test --locked --release -p althar-web-helper --test live -- --nocapture --test-threads=2 --exact \
