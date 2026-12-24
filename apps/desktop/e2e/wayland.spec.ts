@@ -228,6 +228,11 @@ test('a page beside a conversation copies and pastes with other programs, and is
     // It was never the clipboard's.
     seat('key', 'ctrl+a', ',', 'key', 'ctrl+v')
     await expect.poll(() => inside.run<string>('words.value')).toBe('from another program')
+    // An input method composes in the page too, and what is chosen goes in its place.
+    seat('key', 'end', ',', 'compose', 'nihao', 5)
+    await expect.poll(() => inside.run<string>('words.value')).toBe('from another programnihao')
+    seat('commit', '你好')
+    await expect.poll(() => inside.run<string>('words.value')).toBe('from another program你好')
     // A password is no one's to paste.
     await inside.run(`words.insertAdjacentHTML('afterend', '<input id=secret type=password value=hunter2>'); secret.focus()`)
     seat('key', 'ctrl+a', ',', 'wait', 300)
