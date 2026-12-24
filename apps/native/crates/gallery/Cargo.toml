@@ -40,7 +40,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [features]
-# Every area: what CI and the suite build. A port builds `--no-default-features --features <area>` (crates/kit/PORTING.md).
+# Every area: what CI and the suite build. One area builds with `--no-default-features --features <area>` (crates/kit/PORTING.md).
 default = ["all"]
 all = ["reads", "files", "thread", "composer", "coordinator", "board", "dock", "home", "outputs", "browser", "chrome", "setup", "screens"]
 reads = ["dep:althar-kit-reads"]
@@ -54,7 +54,6 @@ home = ["dep:althar-kit-home"]
 outputs = ["dep:althar-kit-outputs", "reads"]
 browser = ["dep:althar-kit-browser"]
 chrome = ["dep:althar-kit-chrome", "dep:althar-terminal"]
-# The chrome area's modules still being written, each group behind its switch (crates/kit/PORTING.md, "Rules").
 setup = ["dep:althar-kit-setup", "reads"]
 screens = [
   "dep:althar-kit-screens",
@@ -71,18 +70,3 @@ screens = [
   "chrome",
   "setup",
 ]
-# A porting group's modules while they are first written, its stories with them (crates/kit/PORTING.md, "Rules").
-wip-board-card = ["board", "althar-kit-board/wip-board-card"]
-wip-board = ["board", "althar-kit-board/wip-board"]
-wip-next = ["board", "althar-kit-board/wip-next"]
-wip-cards = ["board", "althar-kit-board/wip-cards"]
-wip-rows = ["board", "althar-kit-board/wip-rows"]
-wip-need = ["home", "althar-kit-home/wip-need"]
-wip-lists = ["home", "althar-kit-home/wip-lists"]
-wip-browser = ["browser", "althar-kit-browser/wip-browser"]
-wip-setup-a = ["setup", "althar-kit-setup/wip-setup-a"]
-wip-setup-b = ["setup", "althar-kit-setup/wip-setup-b"]
-wip-setup-m = ["setup", "althar-kit-setup/wip-setup-m"]
-# A setup module still being written, behind its porter's own switch (crates/kit/PORTING.md, "Rules").
-wip-a = ["setup", "althar-kit-setup/wip-a"]
-wip-b = ["setup", "althar-kit-setup/wip-b"]
