@@ -112,8 +112,96 @@
     "case": "project--artifact/*",
     "component": "ArtifactRoom",
     "rules": ["tree"],
-    "saying": ["native has a *"],
+    "saying": [
+      "native has a button \"Pages: *",
+      "native has a radiogroup \"Boards\" *",
+      "native has a radio \"Every board\" *",
+      "native has a radio \"One board at a time\" *",
+      "native has a button \"Zoom: *",
+      "native has a toolbar \"Tools\" *",
+      "native has a button \"Point at a part\" *",
+      "native has a button \"Move around\" *",
+      "native has a button \"Use the boards\" *"
+    ],
     "reason": "An artifact's page is a view of its own over Electron's window, so what is in it (its pages, its boards, its zoom) isn't in the window's tree; native draws and reads it in the window",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--about/*+w1280",
+    "component": "AboutPage",
+    "area": {
+      "x": 990,
+      "y": 385,
+      "width": 100,
+      "height": 85
+    },
+    "reason": "What Althar keeps on this disk is read from it, and each app's run writes its own",
+    "threshold": 1,
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--about/*+w880",
+    "component": "AboutPage",
+    "area": {
+      "x": 720,
+      "y": 385,
+      "width": 100,
+      "height": 85
+    },
+    "reason": "What Althar keeps on this disk is read from it, and each app's run writes its own",
+    "threshold": 1,
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "menus--machine/*+w1280",
+    "component": "MachineMenu",
+    "threshold": 1,
+    "area": {
+      "x": 815,
+      "y": 95,
+      "width": 305,
+      "height": 30
+    },
+    "reason": "The line of the last minutes is as long as the app has run",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "menus--machine/*+w880",
+    "component": "MachineMenu",
+    "threshold": 1,
+    "area": {
+      "x": 415,
+      "y": 95,
+      "width": 305,
+      "height": 30
+    },
+    "reason": "The line of the last minutes is as long as the app has run",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--this-mac/*+w1280",
+    "component": "TaskFolders",
+    "threshold": 1,
+    "area": {
+      "x": 365,
+      "y": 722,
+      "width": 265,
+      "height": 24
+    },
+    "reason": "The room left on this disk is read from it, and each app's run writes its own",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "settings--this-mac/*+w1280",
+    "component": "DiskBar",
+    "threshold": 1,
+    "area": {
+      "x": 365,
+      "y": 805,
+      "width": 905,
+      "height": 20
+    },
+    "reason": "The room left on this disk is read from it, and each app's run writes its own",
     "by": "native-p3-engine-paint"
   }
 ]

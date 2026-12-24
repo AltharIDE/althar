@@ -26,6 +26,8 @@ pub const INTERVAL: Duration = Duration::from_millis(50);
 /// How long Storybook waits after a story's play (or its first render) before it looks whether animations still
 /// run, and then, with none running, calls `afterEach` and says the story is rendered (`waitForAnimations`).
 pub const COMPLETING: Duration = Duration::from_millis(100);
+/// How long after an overlay is drawn shut what began with its exit has ended too: four frames.
+const WITH_IT: Duration = Duration::from_millis(67);
 /// How long after the play it waits for them at most, one that goes on for ever by a component's own hand among them
 /// (the light's drift).
 const COMPLETED: Duration = Duration::from_millis(5000);
@@ -180,9 +182,12 @@ impl<'a, H: Host> Driver<'a, H> {
             // given after, and stays. So where focus moved as the last animation finished, it isn't put down.
             // What it goes to may start more of its own (a button's tooltip), which nothing waits for either.
             let mut held = self.page()?.focus;
-            // Whether something else still moves as an overlay is drawn shut: it is waited for, and focus put down after
-            // it, wherever the overlay gave it back.
-            let mut outlasts = false;
+            // When an overlay was drawn shut while something else still moved, which is waited for, and whether the overlay
+            // has given focus back since. What began with its exit ends with it on the web, its focus given back after
+            // both; here it may be a frame or two behind, and what focus came to starts more of its own. What goes on for
+            // longer than that is what Storybook waits for, and focus is put down after it, wherever it went.
+            let mut shut_at = None;
+            let mut given = false;
             let given_back = loop {
                 // Drawn once for where everything is now, and again for what still asks to go on from there: what has
                 // just ended is done with at its last frame, and what follows shows at the next.
@@ -199,10 +204,12 @@ impl<'a, H: Host> Driver<'a, H> {
                     self.frame()?;
                     break true;
                 }
-                outlasts |= shut > 0;
+                if shut > 0 {
+                    shut_at = Some(self.elapsed);
+                }
                 let now = self.page()?.focus;
-                if outlasts && now != held {
-                    held = now;
+                if shut_at.is_some() && now != held {
+                    (held, given) = (now, now.is_some());
                 }
                 if now.is_some() && now != held {
                     // The last one only where nothing it waited for goes on: a menu gives focus back as it goes, while
@@ -220,7 +227,7 @@ impl<'a, H: Host> Driver<'a, H> {
                 let next = self.elapsed + self.window.next_frame();
                 let read = self.read_at.is_some_and(|at| next > at);
                 if animations == 0 || self.elapsed >= until || read {
-                    break false;
+                    break given && shut_at.is_some_and(|at| self.elapsed <= at + WITH_IT);
                 }
                 self.op(Op::Tick(self.window.next_frame()))?;
             };
