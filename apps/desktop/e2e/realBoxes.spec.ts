@@ -51,6 +51,7 @@ test('the system’s picker opens for a folder and for files, does nothing when 
 
     gone = await opens(app, () => folder.click(), 'folder-again')
     chooseInBox(app, checkout)
+    pictureScreen('test-results/real-box-folder-chosen.png')
     await gone()
     const found = page.getByRole('list', { name: 'Repositories for the project' }).getByRole('checkbox', { checked: true })
     await expect(found.first()).toBeVisible()
@@ -65,6 +66,7 @@ test('the system’s picker opens for a folder and for files, does nothing when 
     await expect(added).toHaveCount(0)
     gone = await opens(app, () => files.click(), 'files-again')
     chooseInBox(app, log)
+    pictureScreen('test-results/real-box-files-chosen.png')
     await gone()
     await expect(added.getByText('refunds.log', { exact: true })).toBeVisible()
   } finally {

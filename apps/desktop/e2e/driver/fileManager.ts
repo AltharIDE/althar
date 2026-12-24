@@ -244,11 +244,26 @@ switch ($ask.does) {
   }
   'escape' { Send-Keys '{ESC}'; 'null' }
   'choose' {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
     Start-Sleep -Milliseconds 700
-    Send-Keys ($ask.path + '{ENTER}')
-    Start-Sleep -Milliseconds 1500
-    # A folder's picker went into it, and takes it by its button, Select Folder.
-    if (Get-Box) { Send-Keys '%s' }
+    $all = [System.Windows.Automation.TreeScope]::Descendants
+    $id = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
+    $kind = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
+    $is = { param($what, $value) New-Object System.Windows.Automation.PropertyCondition($what, $value) }
+    $box = [System.Windows.Automation.AutomationElement]::FromHandle((Get-Box))
+    # Its own field, by the numbers Windows gives them: a folder's and a file's.
+    $field = $null
+    foreach ($one in $box.FindAll($all, (& $is $kind ([System.Windows.Automation.ControlType]::Edit)))) {
+      if ($one.Current.AutomationId -in '1152', '1148') { $field = $one }
+    }
+    if (-not $field) { throw 'The picker has no field for a path' }
+    $field.SetFocus()
+    Send-Keys ('^a' + $ask.path)
+    Start-Sleep -Milliseconds 700
+    # Select Folder, or Open, pressed by the pointer.
+    $takes = $box.FindFirst($all, (& $is $id '1')).Current.BoundingRectangle
+    [void]$user::SetCursorPos($takes.X + $takes.Width / 2, $takes.Y + $takes.Height / 2)
+    $user::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); $user::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
     'null'
   }
   'picture' {
