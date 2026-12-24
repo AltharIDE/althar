@@ -165,7 +165,7 @@ describe('the read a window opens on', () => {
           [gone]: 'Folder gone',
         })
         // Git answers nothing yet: read again and again, no card asks it of its folder but those the watcher looks at,
-        // four at a time.
+        // three at a time.
         const looked = Effect.sync(() => new Set(git.asked))
         yield* until(looked, (now) => now.size > 0, 'the watcher to look')
         for (let read = 0; read < 5; read += 1) {
@@ -173,7 +173,7 @@ describe('the read a window opens on', () => {
           const { items } = yield* (yield* Queries).coordinator(projectId)
           assert.isTrue(items.some((item) => item.kind === 'task'))
         }
-        assert.isAtMost((yield* looked).size, 4, 'the read asks git nothing')
+        assert.isAtMost((yield* looked).size, 3, 'the read asks git nothing')
         // Git answers: what was committed meanwhile is said on the feed, and read.
         git.release()
         yield* until(
@@ -265,11 +265,17 @@ describe('the read a window opens on', () => {
         // The record goes on growing, as while agents work, and each is looked at all the same.
         const all = new Set(held.map(([, path]) => path))
         const by = Date.now() + 10_000
-        for (let i = 0; new Set(git.asked).size < all.size; i += 1) {
-          assert.isBelow(Date.now(), by, `looked at ${new Set(git.asked).size} of ${all.size} in ten seconds`)
-          yield* retitle(`Moved again ${i}`)
-          yield* Effect.sleep(50)
-        }
+        let moved = 0
+        yield* until(
+          Effect.gen(function* () {
+            const looked = new Set(git.asked).size
+            assert.isBelow(Date.now(), by, `looked at ${looked} of ${all.size} in ten seconds`)
+            if (looked < all.size) yield* retitle(`Moved again ${moved++}`)
+            return looked
+          }),
+          (looked) => looked >= all.size,
+          'every card to be looked at',
+        )
       }).pipe(Effect.ensuring(Effect.sync(git.release)), Effect.provide(althar(folder)), Effect.scoped)
     }).pipe(Effect.ensuring(Effect.sync(() => removeTreeSync(folder))))
   })
