@@ -75,6 +75,13 @@ test('draws a document beside the thread with its pictures, links and changes, a
     // A task its lead started, by its name and how it stands on the board, which opens it.
     const lead = JSON.stringify({ title: 'Try the retry', description: 'Try it. [lead:wait]', lead: { model: 'large' } })
     await say(page, `[lead:call start_task ${lead}]`)
+    // It counts down first, a second at a time, where it was started and among the parts of the task over it.
+    const counting = page.getByRole('button', { name: /Try the retry.*Starts in \d+s/ }).last()
+    await expect(counting).toBeVisible()
+    const left = async () => Number(/Starts in (\d+)s/.exec((await counting.textContent()) ?? '')?.[1] ?? Number.NaN)
+    const from = await left()
+    await expect.poll(async () => from - (await left()), { intervals: [100] }).toBeGreaterThan(0)
+    expect(from - (await left())).toBeLessThan(4)
     const started = page.getByRole('button', { name: /Working.*Try the retry/ }).last()
     await expect(started).toBeVisible()
     await page.still()

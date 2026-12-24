@@ -306,7 +306,7 @@ export const virtualClock = (plan: MotionPlan) => {
     rate: number
     last: number | null
   }
-  const tracks = new WeakMap<Animation, Track>()
+  const tracks = new Map<Animation, Track>()
   const onDocument = () => document.getAnimations().filter((animation) => animation.timeline === document.timeline)
   const finite = (animation: Animation) => animation.effect?.getComputedTiming().endTime !== Infinity
   const running = () => onDocument().filter((animation) => animation.playState === 'running')
@@ -336,7 +336,10 @@ export const virtualClock = (plan: MotionPlan) => {
     return found
   }
   const seek = () => {
-    for (const animation of onDocument()) {
+    // Those of what has left the page too, which the document lists no more: they run on to their end, which Storybook
+    // waits for once a play is done.
+    const left = [...tracks.keys()].filter((animation) => animation.playState === 'running')
+    for (const animation of new Set([...onDocument(), ...left])) {
       const effect = animation.effect as KeyframeEffect | null
       if (effect?.target && effect.pseudoElement) {
         const id = `${idOf(effect.target)}${effect.pseudoElement}`
