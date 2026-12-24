@@ -252,7 +252,7 @@ jobs:
       - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
         run: >-
           sudo apt-get install -y --no-install-recommends openbox dunst xfce4-panel pulseaudio pulseaudio-utils
-          libglib2.0-bin at-spi2-core python3-gi gir1.2-atspi-2.0 xdg-desktop-portal xdg-desktop-portal-gtk
+          libglib2.0-bin at-spi2-core python3-gi gir1.2-atspi-2.0 python3-dbusmock xdg-desktop-portal xdg-desktop-portal-gtk
       - name: On a real desktop
         if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
         working-directory: apps/desktop
