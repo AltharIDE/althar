@@ -116,9 +116,18 @@ const install = async (version: Version, cut?: () => Promise<void>) => {
   }
   return { code: await ended, took: Date.now() - from }
 }
+/** What an installer that put nothing in place said of why. */
+const why = () => {
+  const log = join(process.env.LOCALAPPDATA ?? '', 'althar-updater', 'not-installed.log')
+  const said = existsSync(log) ? readFileSync(log, 'utf8').trim() : 'it said nothing'
+  rmSync(log, { force: true })
+  return said
+}
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 
-check('installed where nothing was', (await install(first)).code === 0 && thereIn(place) === first, nameOf(thereIn(place)))
+const clean = await install(first)
+check('installed where nothing was', clean.code === 0 && thereIn(place) === first, `${nameOf(thereIn(place))}; ${why()}`)
+if (failed > 0) process.exit(1)
 const whole = await install(second)
 check('and the next put over it', whole.code === 0 && thereIn(place) === second, nameOf(thereIn(place)))
 check('with nothing left beside it', !existsSync(`${place}.old`) && !existsSync(`${place}.new`))
@@ -151,7 +160,11 @@ check(`ended at ${2 * ROUNDS} moments, it left one of the two, whole`, failed ==
 process.stdout.write(`${[...seen].map(([how, times]) => `${how} ${times} times`).join(', ')}.\n`)
 
 const settled = async (version: Version, after: string) =>
-  check(`${after}, the next goes in`, (await install(version)).code === 0 && thereIn(place) === version, nameOf(thereIn(place)))
+  check(
+    `${after}, the next goes in`,
+    (await install(version)).code === 0 && thereIn(place) === version,
+    `${nameOf(thereIn(place))}; ${why()}`,
+  )
 await settled(first, 'cut short')
 
 // Room for part of the package, for the package and part of what is in it, and for all but the last of that.
