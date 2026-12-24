@@ -15,6 +15,7 @@
 //!   and the afterimage of what closed.
 //! - [`pace`]: text an agent is still writing, shown at an even pace; [`typed_title`]: a title an agent renames,
 //!   backspaced and typed in; [`beat`]: a drawing's loop of moments, played while it's on screen.
+//! - [`once_ended`]: what is done once a transition has ended, as the web hears its `transitionend`.
 //! - [`named`]: where a page names what it is of, for words carried there from elsewhere.
 //! - [`page_turn`]: one page of a dialog becoming another.
 //! - [`reorder`]: dragging an item of a list to another place in it.
@@ -38,6 +39,9 @@ pub mod reorder;
 pub mod size_motion;
 pub mod typed_title;
 
+mod ended;
+
+pub use ended::{end_all, once_ended};
 pub use moved::{Moved, Transform, moved};
 
 use std::time::{Duration, Instant};

@@ -79,6 +79,8 @@ pub struct Driver<'a, H: Host> {
     viewport: Bounds<Pixels>,
     /// How long the play has run, on the clock it steps.
     pub(super) elapsed: Duration,
+    /// Whether the play has done anything yet, or waited.
+    pub(super) begun: bool,
     /// When a story that never settles is read: its play is done by then, whatever still draws itself.
     read_at: Option<Duration>,
     pub(super) modifiers: Modifiers,
@@ -117,6 +119,7 @@ impl<'a, H: Host> Driver<'a, H> {
             root,
             viewport,
             elapsed: Duration::ZERO,
+            begun: false,
             read_at: None,
             modifiers: Modifiers::default(),
             held: Vec::new(),
@@ -505,6 +508,7 @@ impl<'a, H: Host> Driver<'a, H> {
         if matches!(op, Op::Frame) {
             self.page = None;
         }
+        self.begun |= !matches!(op, Op::Frame | Op::Park);
         if let Op::Tick(by) = op {
             self.elapsed += by;
         }
