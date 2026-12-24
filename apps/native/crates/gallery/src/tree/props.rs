@@ -33,10 +33,14 @@ fn find<'v>(value: &'v Value, module: &str) -> Option<&'v Value> {
     match value {
         Value::Element(element) => match &element.kind {
             ElementKind::Component(of) if &**of == module => Some(&element.props),
-            _ => element
-                .props
-                .get("children")
-                .and_then(|children| find(children, module)),
+            // Among what it holds first, then in whatever else it is given (`end={<TaskHeader … />}`).
+            _ => (element.props.get("children"))
+                .and_then(|children| find(children, module))
+                .or_else(|| {
+                    (element.props.entries().unwrap_or_default().iter())
+                        .filter(|(key, _)| &**key != "children")
+                        .find_map(|(_, value)| find(value, module))
+                }),
         },
         Value::Array(items) => items.iter().find_map(|item| find(item, module)),
         _ => None,

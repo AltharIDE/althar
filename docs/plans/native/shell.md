@@ -1430,7 +1430,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| The red line under a wrong word, in the composer and every field without `spellCheck={false}`, from when it is first focused; no menu, as Electron has none. A path, a link and code are words too, as in Electron | yes | On Linux with the Hunspell dictionaries installed, in the system's languages; without one for any of them there is no line, where Electron downloaded its own. Nothing is downloaded and nothing shipped | shell/spelling; app/spelling.rs; kit/spelling.rs; patches 175, 176 | ut:spelling/mod.rs, hunspell.rs; kit spelling.rs a_field_is_checked_once_it_is_focused; gpui's a_spelling_marks_wave_is_where_chromium_puts_it | the line, beside Chromium's; the Mac's and Windows' checkers compiled for them, nowhere run |
+| The red line under a wrong word, in the composer and every field without `spellCheck={false}`, from when it is first focused; no menu, as Electron has none. A path, a link and code are words too, as in Electron | yes | On Linux with the Hunspell dictionaries installed, in the system's languages; without one for any of them there is no line, where Electron downloaded its own. Nothing is downloaded and nothing shipped | shell/spelling; app/spelling.rs; kit/spelling.rs; patches 176, 180 | ut:spelling/mod.rs, hunspell.rs; kit spelling.rs a_field_is_checked_once_it_is_focused; gpui's a_spelling_marks_wave_is_where_chromium_puts_it | the line, beside Chromium's; the Mac's and Windows' checkers compiled for them, nowhere run |
 
 ## updates
 
