@@ -270,6 +270,17 @@ export const NothingToOpen: Story = {
   },
 }
 
+/** Drawn smaller, as in the welcome’s picture, its markers have the room their words take. */
+export const DrawnSmaller: Story = {
+  args: { rounds: [{ ...ASKED, after: '17h later' }] },
+  decorators: [(Story) => <div style={{ transform: 'scale(0.6)', transformOrigin: '0 0' }}>{Story()}</div>],
+  play: async ({ canvasElement }) => {
+    const by = await within(canvasElement).findByText('You asked')
+    await expect(by.scrollWidth).toBeLessThanOrEqual(by.clientWidth)
+    await expect(within(canvasElement).getByText('17h later')).toBeVisible()
+  },
+}
+
 /** A card opens its report beside it, and Escape closes it again, giving focus back to the card. */
 export const OpensAReport: Story = {
   play: async ({ canvasElement }) => {
