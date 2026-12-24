@@ -199,12 +199,6 @@ jobs:
         run: |
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
           Get-DisplayResolution
-      # What has Windows lose its graphics device (graphicsReset.spec.ts).
-      - if: runner.os == 'Windows' && contains(inputs.specs, 'graphicsReset')
-        continue-on-error: true
-        timeout-minutes: 10
-        shell: pwsh
-        run: Add-WindowsCapability -Online -Name Tools.Graphics.DirectX~~~~0.0.1.0
       - uses: actions/download-artifact@v6
         with:
           name: native-specs-${{ inputs.os }}
