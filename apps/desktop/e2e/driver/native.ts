@@ -439,10 +439,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       // All of it beside the shots, for who looks into the failure.
       mkdirSync('test-results', { recursive: true })
       writeFileSync(join('test-results', `native-tree-${child.pid}.json`), JSON.stringify(now, null, 1))
-      // And the end of what its runtime wrote down, which says why something wasn't done.
-      const runtime = join(home, 'profile', 'logs', 'runtime.log')
-      if (existsSync(runtime))
-        writeFileSync(join('test-results', `native-runtime-${child.pid}.log`), readFileSync(runtime, 'utf8').slice(-100_000))
+      // And the end of what its runtime and the app itself wrote down, which say why something wasn't done.
+      for (const name of ['runtime', 'main']) {
+        const wrote = join(home, 'profile', 'logs', `${name}.log`)
+        if (existsSync(wrote))
+          writeFileSync(join('test-results', `native-${name}-${child.pid}.log`), readFileSync(wrote, 'utf8').slice(-100_000))
+      }
       const parts = now.elements.filter((each) => each.visible && each.label !== null).map((each) => `${each.role} “${each.label}”`)
       const lines = now.texts.filter((each) => each.visible).map((each) => `“${each.text}”`)
       return `the window${now.active === false ? ', which is not the active one,' : ''} shows ${parts.join(', ') || 'no named part'}, and reads ${lines.slice(0, 20).join(', ') || 'nothing'}`
