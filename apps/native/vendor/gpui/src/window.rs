@@ -1801,7 +1801,7 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
     pub(crate) last_input_modality: InputModality,
-    /// Whether a key was pressed since the last press of a pointer.
+    /// Whether a key was pressed since the last press of a pointer, or nothing was pressed yet.
     pub(crate) keyed_since_press: bool,
     /// Whether the person moves by Tab: lists draw the rows of their overdraw for it to reach ([`Window::focus_next`]).
     tabbing: bool,
@@ -3270,7 +3270,8 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
-            keyed_since_press: false,
+            // Nothing was pressed yet: what takes the focus by itself as it opens shows it, as in a page just opened.
+            keyed_since_press: true,
             tabbing: false,
             measured_rows: false,
             tabs_waiting: SmallVec::new(),
@@ -5072,7 +5073,8 @@ impl Window {
         self.asked_focus(crate::kept::Asked::Keyboard)
     }
 
-    /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since the last press.
+    /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since the last press,
+    /// or nothing was pressed in the window yet.
     /// Unlike [`Window::last_input_was_keyboard`], moving the mouse keeps it.
     pub fn focus_is_visible(&self) -> bool {
         self.asked_focus(crate::kept::Asked::Visible)

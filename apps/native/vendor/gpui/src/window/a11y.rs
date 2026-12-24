@@ -1080,9 +1080,13 @@ impl A11yNodeBuilder {
         if !self.modals.is_empty() {
             self.seen_ids = nodes.iter().map(|(id, _)| *id).collect();
         }
-        // Left behind what the dialog covers, focus is on the dialog.
+        // Left behind what the dialog covers, or gone with what had it in the dialog, focus is on the dialog.
         let focus = match self.modals.last() {
-            Some(modal) if !nodes.iter().any(|(id, _)| *id == focus) => *modal,
+            Some(modal)
+                if focus == ROOT_NODE_ID || !nodes.iter().any(|(id, _)| *id == focus) =>
+            {
+                *modal
+            }
             _ => focus,
         };
         let update = TreeUpdate {
@@ -1529,6 +1533,8 @@ mod tests {
         assert_eq!(held(ROOT_NODE_ID), Some(vec![article, dialog]));
         assert_eq!(held(article), Some(vec![copied]));
         assert_eq!((held(words), held(copy)), (None, None));
+        // Nothing in it has the focus: it is on the dialog, not on the window.
+        assert_eq!(update.focus, dialog);
     }
 
     #[test]

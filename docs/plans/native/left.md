@@ -11,6 +11,7 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 - Copying a selection made across messages never drawn leaves those out (to check). [talk]
 - A panel the coordinator's conversation opens over the board is read, and reached by Tab, after the board it covers;
   in Electron, after the conversation. [talk]
+- A table written as HTML, as a README's is, is read as its cells alone, without its rows. [talk]
 
 ## The composer
 

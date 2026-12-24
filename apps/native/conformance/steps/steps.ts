@@ -112,6 +112,9 @@ const CHANCE = [
  */
 const SAME_MOMENT = 400
 
+/** In how many tests a difference read aloud is met before it is how an app reads, not what it was a moment ahead with. */
+const EVERYWHERE = 3
+
 const specsOf = (app: string) => (existsSync(join(out, app)) ? readdirSync(join(out, app)) : [])
 
 const compare = (spec: string): ReadonlyArray<Apart> => {
@@ -171,11 +174,24 @@ const share = async () => {
 
 const report = (steps: ReadonlyArray<Apart>, specs: number) => {
   const pixels = (step: Apart) => step.spots.reduce((sum, spot) => sum + spot.pixels, 0)
-  const ranked = steps.filter((step) => step.spots.length > 0).toSorted((a, b) => pixels(b) - pixels(a))
+  // What both read aloud alike is the same moment, whose pictures should be the same; read otherwise, one app was mostly a
+  // moment ahead. What is read otherwise in tests all over is no moment's.
+  const otherwise = new Map(steps.map((step) => [step, movedApart(step.said).rest.map(([electron, native]) => `${electron}\n${native}`)]))
+  const met = new Map<string, Set<string>>()
+  for (const [step, keys] of otherwise) for (const key of keys) met.set(key, (met.get(key) ?? new Set()).add(step.spec))
+  const aside = (step: Apart) => (otherwise.get(step) ?? []).filter((key) => (met.get(key)?.size ?? 0) < EVERYWHERE).length > 0
+  const ranked = steps
+    .filter((step) => step.spots.length > 0)
+    .toSorted((a, b) => Number(aside(a)) - Number(aside(b)) || pixels(b) - pixels(a))
+  const same = ranked.filter((step) => !aside(step)).length
   const top = ranked.slice(0, Number(values.top))
   rmSync(join(out, 'top'), { recursive: true, force: true })
   mkdirSync(join(out, 'top'), { recursive: true })
-  const lines = [`${steps.length} steps of ${specs} tests; ${ranked.length} have a spot apart.`, '', 'PICTURES, the furthest apart first']
+  const lines = [
+    `${steps.length} steps of ${specs} tests; ${ranked.length} have a spot apart.`,
+    '',
+    `PICTURES, the furthest apart first: the ${same} where both read the same aloud, then the rest`,
+  ]
   for (const [at, step] of top.entries()) {
     const name = `${String(at + 1).padStart(2, '0')}.png`
     const picture = (app: 'electron' | 'native') => decodePng(readFileSync(join(out, app, step.spec, `${step[app]}.png`)))
@@ -186,7 +202,7 @@ const report = (steps: ReadonlyArray<Apart>, specs: number) => {
   const alike = steps.filter((step) => pixels(step) <= SAME_MOMENT)
   const read = alike.map((step) => ({ step, ...movedApart(step.said) }))
   /** How often each is met, those of the most tests first. */
-  const met = (of: (one: (typeof read)[number]) => ReadonlyArray<string>) => {
+  const often = (of: (one: (typeof read)[number]) => ReadonlyArray<string>) => {
     const all = new Map<string, { count: number; readonly first: string; readonly specs: Set<string> }>()
     for (const one of read)
       for (const key of of(one)) {
@@ -200,9 +216,9 @@ const report = (steps: ReadonlyArray<Apart>, specs: number) => {
       .map(([key, held]) => `  ${key}\n    in ${held.specs.size} tests, ${held.count} steps; first ${held.first}`)
   }
   const or = (line: string) => (line === '' ? '(nothing)' : line)
-  const said = met(({ rest }) => rest.map(([electron, native]) => `Electron: ${or(electron)}\n  native:   ${or(native)}`))
+  const said = often(({ rest }) => rest.map(([electron, native]) => `Electron: ${or(electron)}\n  native:   ${or(native)}`))
   lines.push('', `READ ALOUD otherwise, in the ${alike.length} steps that look alike; what most tests meet first`, ...said)
-  lines.push('', 'READ ALOUD in another place', ...met(({ moved }) => moved))
+  lines.push('', 'READ ALOUD in another place', ...often(({ moved }) => moved))
   writeFileSync(join(out, 'report.txt'), `${lines.join('\n')}\n`)
   process.stdout.write(`${lines[0]} ${said.length} differences read aloud. ${join(out, 'report.txt')}\n`)
 }

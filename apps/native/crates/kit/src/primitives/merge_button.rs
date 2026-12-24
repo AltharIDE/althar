@@ -26,7 +26,7 @@ use crate::{
     motion::{self, Transform, moved},
     observe::{self, Observe as _, ObservePart as _},
     primitives::{
-        Align, Button, ButtonSize, ButtonVariant, Menu, MenuItem, NextStep, Opener, SplitButton,
+        Align, Button, ButtonSize, ButtonVariant, Menu, MenuItem, NextStep, Presses, SplitButton,
         VisuallyHidden, handlers::Then, ring,
     },
     theme::{colour, wash},
@@ -491,7 +491,7 @@ struct MenuOf {
 }
 
 impl MenuOf {
-    fn around(self, trigger: impl Opener) -> AnyElement {
+    fn around(self, trigger: impl Presses) -> AnyElement {
         let words = &althar_words::words().kit.primitives.merge_button;
         let bypass = self.bypass;
         Menu::new((self.id, "menu"), trigger, words.more)

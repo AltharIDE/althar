@@ -1,18 +1,8 @@
 //! The focus of a part that goes step by step: a step that replaces what had the focus gives it to the part, which says
 //! where it is, as the web's effects do (`if (document.activeElement === document.body) ref.current.focus()`).
-//!
-//! The web asks, as the step changes, whether focus is on nothing. Here what was pressed and taken away holds focus
-//! until the frame without it is drawn, so a step that finds focus held waits for that frame to say it is lost, and for
-//! no longer.
 
-use gpui_kit::{App, ElementId, FocusHandle, Subscription, Window};
-
-/// The step as last drawn, and whether one drawn this frame still waits to hear that focus went with what it replaced.
-struct Walk<S> {
-    step: Option<S>,
-    moved: bool,
-    lost: Option<Subscription>,
-}
+use althar_kit::dom::takes_lost_focus;
+use gpui_kit::{App, ElementId, FocusHandle, Window};
 
 /// What came of the step drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,35 +25,21 @@ pub(crate) fn follows_steps<S: PartialEq + 'static>(
     window: &mut Window,
     cx: &mut App,
 ) -> Stepped {
-    let walk = window.use_keyed_state(id, cx, |_, _| Walk::<S> {
-        step: None,
-        moved: false,
-        lost: None,
-    });
-    let stepped = match &walk.read(cx).step {
-        Some(was) if *was == step => return Stepped::Stayed,
+    let id = id.into();
+    let drawn = window.use_keyed_state(id.clone(), cx, |_, _| None::<S>);
+    let stepped = match drawn.read(cx) {
+        Some(was) if *was == step => Stepped::Stayed,
         Some(_) => Stepped::Replaced,
         None => Stepped::Opened,
     };
-    let now = !window.focus_stands() || (takes && stepped == Stepped::Opened);
-    let part = to.clone();
-    walk.update(cx, |walk, cx| {
-        walk.step = Some(step);
-        walk.moved = !now;
-        if walk.lost.is_none() {
-            walk.lost = Some(cx.on_focus_lost(window, move |walk, window, cx| {
-                if std::mem::take(&mut walk.moved) {
-                    part.focus(window, cx);
-                }
-            }));
-        }
-    });
-    if now {
-        to.focus(window, cx);
-    } else {
-        window.defer(cx, move |_, cx| {
-            walk.update(cx, |walk, _| walk.moved = false);
-        });
+    if stepped != Stepped::Stayed {
+        drawn.update(cx, |drawn, _| *drawn = Some(step));
     }
+    let opens = takes && stepped == Stepped::Opened;
+    if opens {
+        to.focus(window, cx);
+    }
+    let moved = stepped != Stepped::Stayed && !opens;
+    takes_lost_focus((id, "lost"), moved, to, window, cx);
     stepped
 }

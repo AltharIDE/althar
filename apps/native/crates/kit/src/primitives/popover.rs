@@ -25,7 +25,7 @@ use crate::{
     observe::Observe,
     primitives::overlay::{
         Align, Anchored, Change, Changer, EscapeKey, Kept, MakeOpener, OnEscapeKeyDown,
-        OnInteractOutside, OnOpenChange, Opener, Opening, Outside, Placement, Placing, Trigger,
+        OnInteractOutside, OnOpenChange, Opening, Outside, Placement, Placing, Presses, Trigger,
         WithOverlay, after_frame, close_layer, current_layer, focus_first_opened, follow,
         give_focus_back, loop_tab, opener,
     },
@@ -111,7 +111,7 @@ pub struct Popover {
 impl Popover {
     pub fn new(
         id: impl Into<ElementId>,
-        trigger: impl Opener,
+        trigger: impl Presses,
         label: impl Into<SharedString>,
     ) -> Popover {
         Popover {

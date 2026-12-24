@@ -481,8 +481,8 @@ bun run steps --look dark,880x600                    # every window in dark, at 
 bun run steps --no-run --top 100                     # the comparison alone
 ```
 
-`out/steps/<look>/report.txt` lists the steps by how far the largest spot of their pictures is apart, with the first of
-them in `top/`, Electron's left; then what one app reads aloud and the other doesn't, only in steps whose pictures are
+`out/steps/<look>/report.txt` lists the steps by how far their pictures are apart, first those where both apps read the
+same aloud, which are of one moment and should look the same, with the first of them in `top/`, Electron's left; then what one app reads aloud and the other doesn't, only in steps whose pictures are
 alike, since in the others one app was a moment ahead; then what both read in another order. It judges nothing: a project's
 colour, a meter and a clock differ by chance, and the two are never at the same instant. It says where to look first.
 
