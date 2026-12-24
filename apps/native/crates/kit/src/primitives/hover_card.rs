@@ -653,7 +653,7 @@ impl RenderOnce for HoverCard {
             .into_any_element()
         });
 
-        WithOverlay::new(trigger, card, tokens::Z_TIP)
+        WithOverlay::new(id.clone(), trigger, card, tokens::Z_TIP)
     }
 }
 
