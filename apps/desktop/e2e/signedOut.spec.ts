@@ -99,3 +99,29 @@ test('a step whose lead is signed out asks at once, with Sign in again first', a
     await app.close()
   }
 })
+
+test('an agent the person turned off is offered no sign-in, where its turn failed for one', async () => {
+  const { app, page } = await opened()
+  try {
+    const conversation = page.getByRole('region', { name: 'Conversation' })
+    await say(page, 'Why is checkout slow? [signed-out]')
+    await conversation.getByRole('button', { name: 'Sign in again' }).click()
+    const uses = page.getByRole('switch', { name: /^Use / }).first()
+    await expect(uses).toBeChecked()
+    await uses.click()
+    await expect(uses).not.toBeChecked()
+
+    await page
+      .getByRole('navigation', { name: 'Projects' })
+      .getByRole('button', { name: /kestrel/ })
+      .first()
+      .click()
+    await expect(conversation.getByText(/is signed out\./)).toBeVisible()
+    await expect(conversation.getByRole('button', { name: 'Try again' })).toBeVisible()
+    await expect(conversation.getByRole('button', { name: /^Sign in/ })).toHaveCount(0)
+    await page.still()
+    await shootTurn(page, conversation, 'turned-off')
+  } finally {
+    await app.close()
+  }
+})

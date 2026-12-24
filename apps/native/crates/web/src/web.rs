@@ -122,6 +122,8 @@ struct Inner {
     cef: Mutex<Option<PathBuf>>,
     installing: Mutex<Option<Vec<Told>>>,
     process: Mutex<Option<Arc<Process>>>,
+    /// Held while a helper is started, so pages opened at once have one between them.
+    starting: Mutex<()>,
     life: Mutex<Lifetime>,
     pages: Mutex<HashMap<PageId, Page>>,
     next: AtomicU32,
@@ -141,6 +143,8 @@ struct Inner {
     gate: OnceLock<Result<u16, String>>,
     /// Who hears how each helper exited, or why one didn't start.
     exits: OnceLock<Exits>,
+    /// The folder of its pages' frames, held from its first page on.
+    held: OnceLock<Option<std::fs::File>>,
 }
 
 /// Has a page's `prefers-color-scheme` say what Althar is. Over DevTools, as CEF's own colour scheme of a profile never
@@ -181,6 +185,7 @@ impl Web {
                 pages: Mutex::new(HashMap::new()),
                 next: AtomicU32::new(1),
                 opened: Mutex::default(),
+                starting: Mutex::default(),
                 started: AtomicU64::new(0),
                 ready: AtomicBool::new(false),
                 dark: AtomicBool::new(false),
@@ -189,6 +194,7 @@ impl Web {
                 onward: OnceLock::new(),
                 gate: OnceLock::new(),
                 exits: OnceLock::new(),
+                held: OnceLock::new(),
             }),
         }
     }
@@ -363,6 +369,16 @@ impl Web {
             (opening.width as f32 * opening.scale).ceil() as u32,
             (opening.height as f32 * opening.scale).ceil() as u32,
         );
+        self.inner.held.get_or_init(|| {
+            let folder = frames::folder(&self.inner.run);
+            let held = frames::hold(&folder);
+            if let Err(why) = &held {
+                eprintln!("althar-web: the folder of its pages' frames isn't held: {why}");
+            }
+            // What earlier runs left goes on a thread of its own: no page waits for it.
+            thread::spawn(move || frames::sweep(&folder));
+            held.ok()
+        });
         let path = self.frames_path(page, 0);
         let made = Frames::create(&path, capacity.max(4))
             .map_err(|why| OpenError::NoFrames(why.to_string()))?;
@@ -382,10 +398,11 @@ impl Web {
                 held: Vec::new(),
             },
         );
-        let act = locked(&self.inner.life).opened();
-        let process = match (act, self.process()) {
-            (_, Some(process)) => process,
-            (_, None) => match self.start() {
+        locked(&self.inner.life).opened();
+        let starting = locked(&self.inner.starting);
+        let process = match self.process() {
+            Some(process) => process,
+            None => match self.start() {
                 Ok(process) => process,
                 Err(why) => {
                     locked(&self.inner.pages).remove(&page);
@@ -394,6 +411,7 @@ impl Web {
                 }
             },
         };
+        drop(starting);
         let fresh = profile
             .as_ref()
             .is_some_and(|one| locked(&self.inner.opened).insert(one.clone()));
