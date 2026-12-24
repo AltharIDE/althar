@@ -1,0 +1,169 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 22:02:13 +0000
+Subject: [PATCH] A list knows how tall what it doesn't show is
+
+One the list doesn't show is as tall as it was last measured, for its scrollbar too, and `remeasure_items` measures only
+what comes near the view: `ListState::measure_again` has the items it names laid out at the next layout wherever they are.
+At another width, one not laid out yet stands as tall as it was at the last, not as tall as the items are on average.
+---
+ gpui/src/elements/list.rs | 97 ++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 96 insertions(+), 1 deletion(-)
+
+diff --git a/gpui/src/elements/list.rs b/gpui/src/elements/list.rs
+index eed97db..a8a8db6 100644
+--- a/gpui/src/elements/list.rs
++++ b/gpui/src/elements/list.rs
+@@ -72,6 +72,8 @@ struct StateInner {
+     /// What each item in view or in the overdraw keeps, by its index: an item in the overdraw isn't laid out, and
+     /// what its elements keep stays the window's for as long as it is there.
+     used_states: BTreeMap<usize, UsedStates>,
++    /// The items measured at the next layout wherever they are ([`ListState::measure_again`]).
++    again: Vec<usize>,
+     last_layout_bounds: Option<Bounds<Pixels>>,
+     last_padding: Option<Edges<Pixels>>,
+     items: SumTree<ListItem>,
+@@ -337,6 +339,7 @@ impl ListState {
+     pub fn new(item_count: usize, alignment: ListAlignment, overdraw: Pixels) -> Self {
+         Self(Rc::new(RefCell::new(StateInner {
+             used_states: BTreeMap::new(),
++            again: Vec::new(),
+             last_layout_bounds: None,
+             last_padding: None,
+             items: Self::unmeasured_items(item_count, None),
+@@ -416,6 +419,7 @@ impl ListState {
+         state.scrollbar_drag_start_height = None;
+         state.items = Self::unmeasured_items(count, size_hint);
+         state.used_states.clear();
++        state.again.clear();
+     }
+ 
+     /// Remeasure all items while preserving proportional scroll position.
+@@ -488,6 +492,13 @@ impl ListState {
+         state.measuring_behavior.reset();
+     }
+ 
++    /// Has these items measured at the next layout, however far from the view they are: one out of view is as tall as it was
++    /// last measured, for the scrollbar too, and one that changed there since says so by this. What is in view stays where
++    /// it is.
++    pub fn measure_again(&self, items: impl IntoIterator<Item = usize>) {
++        self.0.borrow_mut().again.extend(items);
++    }
++
+     /// The number of items in this list.
+     pub fn item_count(&self) -> usize {
+         self.0.borrow().items.summary().count
+@@ -538,6 +549,7 @@ impl ListState {
+             }
+         });
+         state.items = replace_item_range(&state.items, old_range.clone(), replacements);
++        state.again.clear();
+         state.used_states = std::mem::take(&mut state.used_states)
+             .into_iter()
+             .filter(|(index, _)| !old_range.contains(index))
+@@ -1384,6 +1396,26 @@ impl StateInner {
+         let measured_range = cursor.start().0..(cursor.start().0 + measured_items.len());
+         self.items = replace_item_range(&old_items, measured_range, measured_items);
+ 
++        let mut again = std::mem::take(&mut self.again);
++        again.sort_unstable();
++        again.dedup();
++        for index in again {
++            // Laid out now already, or gone.
++            if item_layouts.iter().any(|item| item.index == index)
++                || index >= self.items.summary().count
++            {
++                continue;
++            }
++            let size =
++                render_item(index, window, cx).layout_as_root(available_item_space, window, cx);
++            let ready = self.is_item_ready(index, cx);
++            let (_, _, item) = (self.items).find::<Count, _>((), &Count(index), Bias::Right);
++            let Some(measured) = item.map(|item| item.with_measurement(size, ready)) else {
++                continue;
++            };
++            self.items = replace_item_range(&self.items, index..index + 1, [measured]);
++        }
++
+         // If follow_tail mode is on but the user scrolled away
+         // (is_following is false), check whether the current scroll
+         // position has returned to the bottom.
+@@ -1764,7 +1796,8 @@ impl Element for List {
+             {
+                 let new_items = SumTree::from_iter(
+                     state.items.iter().map(|item| ListItem::Unmeasured {
+-                        size_hint: None,
++                        // As tall as it was, until it is laid out at the new width: nearer than the items' average.
++                        size_hint: item.size_hint(),
+                         focus_handle: item.focus_handle(),
+                     }),
+                     (),
+@@ -2633,6 +2666,68 @@ mod test {
+         assert_eq!(state.max_offset_for_scrollbar().y, px(300.));
+     }
+ 
++    /// An item that changes far above the view is measured there once it is said to have, and what is in view stays.
++    #[gpui::test]
++    fn an_item_out_of_view_is_measured_again_where_it_is(cx: &mut TestAppContext) {
++        let cx = cx.add_empty_window();
++        let first = Rc::new(Cell::new(150.));
++        let state = ListState::new(20, crate::ListAlignment::Top, px(10.));
++        struct TestView {
++            state: ListState,
++            first: Rc<Cell<f32>>,
++        }
++        impl Render for TestView {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let first = self.first.get();
++                list(self.state.clone(), move |ix, _, _| {
++                    let height = if ix == 0 { first } else { 50. };
++                    div().h(px(height)).w_full().into_any()
++                })
++                .size_full()
++            }
++        }
++        let view = cx.update(|_, cx| {
++            cx.new(|_| TestView {
++                state: state.clone(),
++                first: first.clone(),
++            })
++        });
++        let draw = |cx: &mut crate::VisualTestContext| {
++            cx.draw(point(px(0.), px(0.)), size(px(100.), px(200.)), |_, _| {
++                view.clone().into_any_element()
++            });
++        };
++        draw(cx);
++        state.scroll_to(gpui::ListOffset {
++            item_ix: 16,
++            offset_in_item: px(0.),
++        });
++        state.measure_again(0..20);
++        draw(cx);
++        assert_eq!(state.max_offset_for_scrollbar().y, px(900.));
++
++        first.set(60.);
++        draw(cx);
++        assert_eq!(state.max_offset_for_scrollbar().y, px(900.), "not said yet");
++        state.measure_again([0]);
++        draw(cx);
++        assert_eq!(state.max_offset_for_scrollbar().y, px(810.));
++        assert_eq!(state.logical_scroll_top().item_ix, 16);
++        // At another width it stands as tall as it was, not as tall as the items are on average.
++        first.set(400.);
++        state.measure_again([0]);
++        draw(cx);
++        cx.draw(point(px(0.), px(0.)), size(px(120.), px(200.)), |_, _| {
++            view.clone().into_any_element()
++        });
++        assert_eq!(state.max_offset_for_scrollbar().y, px(1150.));
++        // Gone since it was said to have changed, it is no other's to be measured.
++        state.measure_again([19]);
++        state.splice(18..20, 0);
++        draw(cx);
++        assert_eq!(state.item_count(), 18);
++    }
++
+     #[gpui::test]
+     fn test_remeasure(cx: &mut TestAppContext) {
+         let cx = cx.add_empty_window();

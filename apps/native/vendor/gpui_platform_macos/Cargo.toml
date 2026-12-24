@@ -55,6 +55,12 @@ path = "tests/question.rs"
 harness = false
 required-features = ["test-support"]
 
+[[test]]
+name = "panel"
+path = "tests/panel.rs"
+harness = false
+required-features = ["test-support"]
+
 [dependencies.gpui]
 version = "=0.3.0"
 default-features = false

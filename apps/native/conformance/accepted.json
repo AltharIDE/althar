@@ -64,14 +64,6 @@
     "by": "native-window-rooms"
   },
   {
-    "case": "screens-whatsnew-yourworkers--one-worker/light@1",
-    "component": "YourWorkers",
-    "rules": ["pixels"],
-    "saying": ["a spot at 600, 130, 245×15, *"],
-    "reason": "Chromium paints what an animation moves inside a picture (the rings going out from the workers, held here at their start) as a layer of its own, and what lies over it as another, and sets both on whole pixels at 1×: the terminal's top edge, half a pixel in, is a whole one. With the animations off, and at 2×, it is as native's",
-    "by": "native-window-rooms"
-  },
-  {
     "case": "screens-whatsnew--from-the-release-before/*@*",
     "component": "WhatsNew",
     "rules": ["motion"],
@@ -269,6 +261,22 @@
     "rules": ["tree", "pixels"],
     "reason": "The play picks and opens it again as it leaves: Chromium's popover then loses the focus with nothing to give it back to, where the native one gives it back to its trigger, as a person needs it",
     "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "composer-modelbrowser--switching-off/*@*",
+    "component": "ModelBrowser",
+    "rules": ["motion"],
+    "saying": ["*part \"model\" is drawn on the web and not on native*", "*button \"Don’t use Gemini 3 Pro\"*"],
+    "reason": "Switched off, a model's row moves, and React puts its node in anew, so Chromium shows the pressed button at once where native, which keeps the row, ends the fade the pointer began. Someone whose pointer rested on it sees neither",
+    "by": "native-p3-shell"
+  },
+  {
+    "case": "files-fileviewer--slides/*@*",
+    "component": "FileViewer",
+    "rules": ["pixels"],
+    "saying": ["a spot at 455, 235*"],
+    "reason": "The fixture paints its slide on a canvas of whole pixels, 381 tall, which the page stretches to 381.94, so its words are softer there than native's, drawn at the size they show",
+    "by": "native-p3-shell"
   },
   {
     "case": "board-chips--pictures/*@1",

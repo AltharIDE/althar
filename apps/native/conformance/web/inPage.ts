@@ -289,16 +289,37 @@ export const settle = async ({ rounds, scriptWait }: { rounds: number; scriptWai
     looping = await asking()
   }
   step()
-  // The compositor draws a held one as it last ran it, where the page's own value for it is what it was before it ran:
-  // each is moved partway and back, so where it is held is said to it again.
-  for (const away of [true, false]) {
-    for (const animation of paused) {
-      const { delay = 0, duration } = animation.effect?.getComputedTiming() ?? {}
-      animation.currentTime = away ? Math.max(0, delay) + Number(duration) / 3 : 0
+  // Held as styles: a paused animation is painted by the compositor, now and then from before its pause.
+  const rules: string[] = []
+  for (const animation of paused) {
+    const effect = animation.effect
+    if (animation.playState !== 'paused' || !(effect instanceof KeyframeEffect) || effect.target === null) continue
+    const { target, pseudoElement } = effect
+    if (pseudoElement === null) {
+      try {
+        animation.commitStyles()
+        animation.cancel()
+      } catch {
+        // Of an element that isn't drawn.
+      }
+      continue
     }
-    if (paused.size > 0) await frame()
-    await frame()
+    // A pseudo-element has no style of its own to write to: a rule has all its animations' properties.
+    const now = getComputedStyle(target, pseudoElement)
+    const moved = target
+      .getAnimations({ subtree: true })
+      .map((one) => one.effect)
+      .filter((one): one is KeyframeEffect => one instanceof KeyframeEffect && one.target === target && one.pseudoElement === pseudoElement)
+      .flatMap((one) => one.getKeyframes().flatMap((keyframe) => Object.keys(keyframe)))
+      .filter((name) => !['offset', 'computedOffset', 'easing', 'composite'].includes(name))
+      .map((name) => name.replaceAll(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`))
+    const held = [...new Set(moved)].map((name) => `${name}: ${now.getPropertyValue(name)} !important;`)
+    target.setAttribute(`data-held-${rules.length}`, '')
+    rules.push(`[data-held-${rules.length}]${pseudoElement} { animation: none !important; ${held.join(' ')} }`)
   }
+  if (rules.length > 0) document.head.append(Object.assign(document.createElement('style'), { textContent: rules.join('\n') }))
+  await frame()
+  await frame()
   return { settled: still && !looping && running().length === 0, infinite: paused.size, looping }
 }
 
