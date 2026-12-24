@@ -735,6 +735,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 169. **What hangs under a line is drawn as the line goes off the top** (`gpui`). Whether a glyph is in sight was asked of
     its font's box laid from the top of the line, not round the glyph's baseline, so the feet of a line's letters went a
     few pixels before they left the window.
+170. **A link dragged out is kept by its words, on Windows as a shortcut** (`gpui`, `gpui_platform_windows`,
+    `gpui_platform_macos`). Explorer makes a file of a dragged link only where the drag offers one, named and with its
+    contents, as Chromium's do: let go on the desktop or in a folder, one of ours made nothing. An address with a line's end
+    in it is offered none. Finder kept one by its address, and names it now by the words it was shown with.
 
 ### What the patches don't do yet
 
