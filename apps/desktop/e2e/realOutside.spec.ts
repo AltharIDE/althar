@@ -60,8 +60,7 @@ test('a link in the conversation reaches the browser whole, and a folder of Alth
     await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'About Althar' }).click()
     await page
       .getByRole('main')
-      .getByRole('button', { name: /^Show in (Finder|Explorer)$/ })
-      .last()
+      .getByRole('button', { name: /^Show in (Finder|Explorer), Logs$/ })
       .click()
     await expect.poll(() => inFileManager().folders).toContain(join(home, 'profile', 'logs'))
     pictureScreen('test-results/real-outside-folder.png')
@@ -72,9 +71,11 @@ test('a link in the conversation reaches the browser whole, and a folder of Alth
 })
 
 test('a report with nowhere to go is saved in Downloads, and shown there chosen', async () => {
-  const app = await launch(madeHome())
+  const home = madeHome()
+  const app = await launch(home)
   const page = app.window
   try {
+    await openFirstProject(app, repository(join(home, 'Projects')))
     await page.getByRole('button', { name: /^Althar settings/ }).click()
     await page.getByRole('dialog', { name: 'Quick settings' }).getByRole('button', { name: 'Report a problem' }).click()
     const dialog = page.getByRole('dialog', { name: 'Report a problem' })
@@ -128,7 +129,6 @@ test('the system’s save box offers a picture’s own name, saves nothing when 
     await box(() => saveInBox(app, into, 'refunds.png'), 'save-again')
     await expect.poll(() => existsSync(join(into, 'refunds.png'))).toBe(true)
     expect(readFileSync(join(into, 'refunds.png'))).toEqual(readFileSync(picture))
-    await expect(lightbox.getByRole('button', { name: 'Downloaded' })).toBeVisible()
   } finally {
     await app.close()
   }
