@@ -13,6 +13,8 @@ use std::thread;
 
 use althar_client::dictation::{Frame, RATE, Records, Refused};
 
+use super::Hushed;
+
 /// About 64 ms: often enough for the bars to follow a voice.
 pub const FRAME: usize = 1024;
 
@@ -49,6 +51,8 @@ struct Inner {
     open: Open,
     heard: Mutex<Heard>,
     source: Mutex<Option<Source>>,
+    /// What Althar plays, silent for as long as it goes on.
+    hushed: Mutex<Option<Hushed>>,
     on_frame: Box<dyn Fn(Frame) + Send + Sync>,
 }
 
@@ -63,6 +67,7 @@ impl Recording {
     pub(super) fn start(
         open: Open,
         chosen: Option<&str>,
+        hushed: Hushed,
         on_frame: impl Fn(Frame) + Send + Sync + 'static,
     ) -> Result<Recording, Refused> {
         let inner = Arc::new(Inner {
@@ -78,6 +83,7 @@ impl Recording {
                 ended: false,
             }),
             source: Mutex::new(None),
+            hushed: Mutex::new(Some(hushed)),
             on_frame: Box::new(on_frame),
         });
         inner.hear(chosen)?;
@@ -121,6 +127,9 @@ impl Inner {
         locked(&self.heard).ended = true;
         let source = locked(&self.source).take();
         drop(source);
+        // Once nothing is heard any more.
+        let hushed = locked(&self.hushed).take();
+        drop(hushed);
     }
 
     /// Opens the microphone chosen, or the default where none is chosen or it is gone, and hears it from now on.
@@ -325,6 +334,7 @@ impl Resampler {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -393,7 +403,7 @@ mod tests {
     fn keeps_what_it_hears_and_says_how_loud_each_moment_is() {
         let opened = opened();
         let (tell, frames) = mpsc::channel();
-        let recording = Recording::start(by_hand, None, move |frame| {
+        let recording = Recording::start(by_hand, None, Box::new(()), move |frame| {
             let _ = tell.send(frame);
         })
         .map(Box::new)
@@ -416,10 +426,67 @@ mod tests {
         assert!(frames.try_recv().is_err(), "nothing once stopped");
     }
 
+    /// What Althar plays, by how many hold it silent.
+    fn plays() -> (Arc<AtomicUsize>, impl Fn() -> Hushed) {
+        struct Holds(Arc<AtomicUsize>);
+        impl Drop for Holds {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let holding = Arc::new(AtomicUsize::new(0));
+        let held = holding.clone();
+        let hush = move || {
+            held.fetch_add(1, Ordering::SeqCst);
+            Box::new(Holds(held.clone())) as Hushed
+        };
+        (holding, hush)
+    }
+
+    #[test]
+    fn what_althar_plays_is_silent_while_it_goes_on_and_sounds_however_it_ends() {
+        let opened = opened();
+        let (holding, hush) = plays();
+        let holds = || holding.load(Ordering::SeqCst);
+        let start = || {
+            let recording = Recording::start(by_hand, Some("one"), hush(), |_| {})
+                .map(Box::new)
+                .unwrap();
+            assert_eq!(holds(), 1, "silent while it goes on");
+            (recording, opened.recv().unwrap().1)
+        };
+        // Stopped.
+        let (recording, _) = start();
+        recording.stop();
+        assert_eq!(holds(), 0, "stopped");
+        // Called off, or let go with the window it was in, though the microphone still holds its end of it.
+        let (recording, hearing) = start();
+        drop(recording);
+        assert_eq!(holds(), 0, "called off");
+        drop(hearing);
+        // Going on from another microphone, or failing to, it stays silent.
+        let (recording, _) = start();
+        recording.0.switch(Some("two"));
+        recording.0.switch(Some("refused"));
+        assert_eq!(holds(), 1, "another microphone");
+        drop(recording);
+        assert_eq!(holds(), 0);
+        // Refused as it starts.
+        assert!(Recording::start(by_hand, Some("refused"), hush(), |_| {}).is_err());
+        assert_eq!(holds(), 0, "refused");
+        // Gone with what it was in as that panicked.
+        let (recording, _) = start();
+        let broken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _recording = recording;
+            panic!("broken as it goes on");
+        }));
+        assert!(broken.is_err() && holds() == 0, "broken");
+    }
+
     #[test]
     fn goes_on_from_another_microphone_and_keeps_what_was_heard() {
         let opened = opened();
-        let recording = Recording::start(by_hand, Some("one"), |_| {})
+        let recording = Recording::start(by_hand, Some("one"), Box::new(()), |_| {})
             .map(Box::new)
             .unwrap();
         let (_, mut one) = opened.recv().unwrap();
@@ -440,13 +507,13 @@ mod tests {
     #[test]
     fn hears_the_default_where_the_one_chosen_is_gone_and_refuses_as_the_system_does() {
         let opened = opened();
-        let recording = Recording::start(by_hand, Some("gone"), |_| {})
+        let recording = Recording::start(by_hand, Some("gone"), Box::new(()), |_| {})
             .map(Box::new)
             .unwrap();
         assert_eq!(opened.recv().unwrap().0, None);
         drop(recording);
         assert_eq!(
-            Recording::start(by_hand, Some("refused"), |_| {}).err(),
+            Recording::start(by_hand, Some("refused"), Box::new(()), |_| {}).err(),
             Some(Refused::Denied)
         );
     }
@@ -465,7 +532,7 @@ mod tests {
     fn hands_over_to_the_default_where_the_one_heard_is_pulled_out() {
         let (tell, opened) = mpsc::channel();
         *locked(&TAKEN_OVER) = Some(tell);
-        let recording = Recording::start(anywhere, Some("one"), |_| {})
+        let recording = Recording::start(anywhere, Some("one"), Box::new(()), |_| {})
             .map(Box::new)
             .unwrap();
         let (_, mut one) = opened.recv().unwrap();

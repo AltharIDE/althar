@@ -46,7 +46,16 @@ pub struct DictationOptions {
     pub fake_model: bool,
     /// The end-to-end tests' microphone, a tone: the system is never asked about it.
     pub fake_microphone: bool,
+    /// Has what Althar plays itself make no sound, until what it gives is dropped: asked as each recording starts, and
+    /// let go as it ends. The microphone would hear it, and the model write its words down: measured, a loudspeaker alone gave
+    /// 516 words in four minutes, while Chromium's
+    /// processing gained next to nothing against a fan or for a quiet voice (docs/plans/native.md).
+    pub hush: Hush,
 }
+
+/// Holds what Althar plays silent while it lives.
+pub type Hushed = Box<dyn std::any::Any + Send + Sync>;
+pub type Hush = Arc<dyn Fn() -> Hushed + Send + Sync>;
 
 /// Dictation, for every window: clones are the same. What waits on the speech process or the system does so on a thread
 /// of its own.
@@ -54,6 +63,7 @@ pub struct DictationOptions {
 pub struct Dictation {
     speech: Speech,
     fake_microphone: bool,
+    hush: Hush,
     listening: Arc<Mutex<Vec<Sender<Going>>>>,
 }
 
@@ -99,6 +109,7 @@ impl Dictation {
                 locked(&telling).retain(|to| to.try_send(going.clone()).is_ok());
             }),
             fake_microphone: options.fake_microphone,
+            hush: options.hush,
             listening,
         }
     }
@@ -198,8 +209,10 @@ impl Dictates for Dictation {
         } else {
             microphone::open
         };
+        let hush = self.hush.clone();
         let start = move || {
-            Recording::start(open, chosen.as_deref(), move |frame| {
+            // Before the microphone opens, so it hears none of it.
+            Recording::start(open, chosen.as_deref(), hush(), move |frame| {
                 let _ = frames.try_send(frame);
             })
             .map(|recording| Box::new(recording) as Box<dyn Records>)
@@ -227,6 +240,38 @@ mod tests {
 
     use super::*;
 
+    /// Closed as the microphone was still opening, a window lets go of the recording it never got.
+    #[test]
+    fn what_althar_plays_sounds_again_where_who_asked_is_gone_before_it_starts() {
+        use std::sync::mpsc;
+        struct Says(mpsc::Sender<&'static str>);
+        impl Drop for Says {
+            fn drop(&mut self) {
+                let _ = self.0.send("sounds");
+            }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let (say, said) = mpsc::channel();
+        let say = Mutex::new(say);
+        let dictation = Dictation::new(DictationOptions {
+            node: "no-node".into(),
+            script: "speech.js".into(),
+            models: folder.path().to_owned(),
+            fake_model: false,
+            fake_microphone: true,
+            hush: Arc::new(move || {
+                let say = locked(&say).clone();
+                let _ = say.send("silent");
+                Box::new(Mutex::new(Says(say)))
+            }),
+        });
+        let (frames, _heard) = async_channel::unbounded();
+        drop(dictation.record(None, frames));
+        let wait = std::time::Duration::from_secs(10);
+        assert_eq!(said.recv_timeout(wait), Ok("silent"));
+        assert_eq!(said.recv_timeout(wait), Ok("sounds"));
+    }
+
     #[test]
     fn a_window_hears_the_tests_microphone_through_the_port() {
         let folder = tempfile::tempdir().unwrap();
@@ -236,6 +281,7 @@ mod tests {
             models: folder.path().to_owned(),
             fake_model: false,
             fake_microphone: true,
+            hush: Arc::new(|| Box::new(())),
         }));
         block_on(async {
             let standing = dictation.standing().await;

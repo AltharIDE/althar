@@ -23,7 +23,8 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 Found on 24 December by reading Electron's main process, its preload and the runtime's parent against the shell.
 
 - A press in the same frame as the pointer comes, as a tap is, goes to what the last frame drew: a button shown on hover misses it, where Chromium's takes it. [window-computers]
-- Dictation hears the microphone as it is: no noise suppression, echo cancellation or levelling. [talk]
+- Dictation writes down what another app says through the speakers; Althar's own pages are silent meanwhile, where Electron's
+  play on ([native.md](../native.md) has it measured). [the person's to decide]
 - On Linux without PulseAudio's or PipeWire's library, dictation can't record, where Chromium went on to ALSA. [platforms]
 - On Linux with no desktop portal there is no file picker, which is said, where Electron drew its own. [platforms]
 - On Linux, sign-ins kept by an Althar started with `--password-store=kwallet` aren't found. [platforms]

@@ -1450,6 +1450,36 @@ fn a_page_muted_is_not_heard() {
     let (to, sounds) = since(from);
     assert!(to > from, "nothing is being recorded");
     assert!(!sounds, "it is heard though it is muted");
+    // Every page silent for a while: one that plays, and one that starts to meanwhile, are heard again after; the one
+    // muted isn't.
+    let other = loud(false);
+    let hears = |from: usize, sounds: bool, when: &str| {
+        let by = Instant::now() + WAIT;
+        while since(from).1 != sounds {
+            assert!(Instant::now() < by, "{when}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    hears(since(0).0, true, "another page isn't heard");
+    let hushed = web.hush();
+    std::thread::sleep(Duration::from_secs(1));
+    let meanwhile = loud(false);
+    std::thread::sleep(Duration::from_secs(1));
+    let (from, _) = since(0);
+    std::thread::sleep(Duration::from_secs(1));
+    let (to, sounds) = since(from);
+    assert!(
+        to > from && !sounds,
+        "a page is heard though all are silent"
+    );
+    web.close(other);
+    drop(hushed);
+    hears(to, true, "the page opened meanwhile isn't heard after");
+    web.close(meanwhile);
+    std::thread::sleep(Duration::from_secs(1));
+    let (from, _) = since(0);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!since(from).1, "the page muted itself is heard after");
     // As a shot is: muted as it opens.
     let shot = loud(true);
     std::thread::sleep(Duration::from_secs(1));
