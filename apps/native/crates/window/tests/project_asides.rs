@@ -6,10 +6,10 @@ mod board_fixtures;
 
 use std::sync::Arc;
 
-use althar_contract::SearchDocument;
+use althar_contract::{SearchDocument, ThreadItem};
 use althar_window::features::board::lanes::Task;
 use althar_window::features::project::asides::{
-    Aside, AsideOpen, COORDINATOR, Keep, aside_words, asides_of, glimpse_of, left_scratch,
+    Aside, AsideOpen, COORDINATOR, Keep, aside_words, asides_of, glimpse_of, left_scratch, note_of,
     passages_of, with_open_aside,
 };
 use althar_window::shared::tasks::aside_title;
@@ -303,4 +303,25 @@ fn an_open_aside_is_on_its_own_thread_alone() {
     };
     assert!(new(Some("thr_1")).is_on("thr_1"));
     assert!(!new(None).is_on("thr_1"));
+}
+
+/// Beside its move to the board, when it was first asked: one brought in from another agent has no start of its own, and
+/// says when its first message was sent.
+#[test]
+fn an_aside_says_when_it_was_first_asked_by_its_first_message_or_its_start() {
+    let said = |text: &str| -> Vec<ThreadItem> {
+        vec![decoded(json!({
+            "id": "m1", "kind": "user_message", "sequence": 1, "agentId": null,
+            "createdAt": "2026-11-11T11:00:00.000Z",
+            "content": { "text": text, "links": [], "pictures": [], "files": [] },
+        }))]
+    };
+    let at = "2026-11-11T12:00:00Z".parse::<Timestamp>().unwrap();
+    let asked = Some("Asked 1h ago".to_owned());
+    assert_eq!(note_of(None, None, &said("Why is it flaky?"), at), asked);
+    let started = Some("2026-11-11T11:00:00.000Z");
+    assert_eq!(note_of(Some("Why?"), started, &[], at), asked);
+    assert_eq!(note_of(None, None, &[], at), None);
+    let quotes = note_of(None, None, &said("> It backs off.\n\nWhy?"), at);
+    assert!(quotes.is_some() && quotes != asked);
 }

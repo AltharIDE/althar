@@ -33,7 +33,7 @@ use althar_kit::{
     aria::{Aria, AriaExt as _},
     control::{focus_as_drawn, focus_handle},
     css::{El, Module, el},
-    dom::floats::telling_floats,
+    dom::{floats::telling_floats, refocus},
     forced::{self, Forced, Kind},
     foundations::{
         Icon, IconName,
@@ -579,6 +579,7 @@ impl RenderOnce for Composer {
                     },
                     caret: colour(theme.t_1),
                     selection: colour(theme.selection),
+                    diagnostics: althar_kit::spelling::marks(),
                     ..InputEditorStyle::default()
                 });
                 if shown != placeholder {
@@ -719,8 +720,9 @@ impl RenderOnce for Composer {
             );
         }
         let caret = {
+            let focused = state.read(cx).focus_handle(cx).is_focused(window);
+            althar_kit::spelling::follow(&state, true, focused, window, cx);
             let input = state.read(cx);
-            let focused = input.focus_handle(cx).is_focused(window);
             (focused && input.selected_range().is_empty()).then(|| input.cursor())
         };
         let put: commanding::Put = {
@@ -754,6 +756,7 @@ impl RenderOnce for Composer {
                     muted_foreground: colour(if recording_now { theme.t_2 } else { theme.t_3 }),
                     caret: colour(theme.t_1),
                     selection: colour(theme.selection),
+                    diagnostics: althar_kit::spelling::marks(),
                     ..InputEditorStyle::default()
                 });
             });
@@ -1169,7 +1172,9 @@ impl RenderOnce for Composer {
             .when_some(following, El::element)
             .when_some(command_words, |field, words| field.child(words))
             .when_some(picked_words, |field, words| field.child(words))
-            .child(textarea);
+            .child(textarea)
+            // As tall as its words from the frame they are typed in, as the web's script holds it.
+            .finish(|field| field.sized_part("field").into_any_element());
 
         // The send button, the stop, or the key that takes a suggestion or focuses the composer.
         let action: Option<AnyElement> = if finishing {
@@ -1280,6 +1285,14 @@ impl RenderOnce for Composer {
         });
         // The microphone's focus, which its tray takes as it opens to ask something.
         let mic_focus = focus_handle(&(id.clone(), "mic").into(), window, cx);
+        // It takes it back as the tray closes with the focus in it.
+        refocus(
+            (id.clone(), "refocus-mic"),
+            self.tray.is_some(),
+            &mic_focus,
+            window,
+            cx,
+        );
         let mic: Option<AnyElement> =
             p.dictation
                 .as_ref()

@@ -22,11 +22,14 @@ pub mod code;
 pub mod control;
 pub mod css;
 pub mod dom;
+pub mod editing;
 pub mod engine;
 pub mod files;
 pub mod fonts;
 pub mod forced;
 pub mod foundations;
+#[cfg(any(test, feature = "test-support"))]
+pub mod harness;
 pub mod links;
 pub mod motion;
 pub mod observe;
@@ -35,6 +38,7 @@ pub mod primitives;
 pub mod qrcodegen;
 pub mod seal;
 pub mod slot;
+pub mod spelling;
 pub mod text;
 pub mod theme;
 

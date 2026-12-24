@@ -18,11 +18,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { launch, openFirstProject, shown, startTask, worktreeOf } from '../../../desktop/e2e/support'
+import { launch, openFirstProject, planTask, shown, startTask, worktreeOf } from '../../../desktop/e2e/support'
 import { startupProfile } from '../../../desktop/e2e/startupProfile'
 import { author, repository } from '../../../desktop/tests/repository'
 import { conversation, markdown } from './conversation'
-import { HISTORY_TASK, README_TASK, type Scenario, SPIKE_TASK, TEN_TASKS } from './scenarios'
+import { HISTORY_TASK, README_TASK, type Scenario, SPIKE_TASK, TALKED_TASKS, TEN_TASKS } from './scenarios'
 
 /** Raised when how a profile is seeded changes, so a kept one is seeded again. */
 export const SEED_VERSION = 2
@@ -65,9 +65,13 @@ const until = async (what: string, ready: () => boolean, within = 180_000) => {
   }
 }
 
-/** Reads the store at `home`, read-only, and closes it. */
+/**
+ * Reads the store at `home`, read-only, and closes it. A Mac's own SQLite opens none read-only that the app closed, whose
+ * shared memory went with it, and it is there to be made: that one is opened as the app opens it, and only read.
+ */
 const reading = <T>(home: string, read: (store: DatabaseSync) => T): T => {
-  const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
+  const path = join(home, 'profile', 'althar.sqlite')
+  const store = new DatabaseSync(path, { readOnly: process.platform !== 'darwin' || existsSync(`${path}-shm`) })
   try {
     return read(store)
   } finally {
@@ -189,6 +193,23 @@ const threadOf = (home: string, title: string) => {
 /** The kinds of the spike's tool rows, as ACP names them. */
 const toolKind = (text: string) => (text.startsWith('Read') ? 'read' : text.startsWith('Edit') ? 'edit' : 'execute')
 
+/** The spike's conversation, or another as long from `from`, as turns to write. */
+const spoken = (from?: number): ReadonlyArray<Turn> =>
+  conversation(from).map((one, i): Turn => {
+    if (one.kind === 'user') return { kind: 'user_message', content: { text: one.text } }
+    if (one.kind === 'tool') return { kind: 'tool_call', content: { title: one.text, kind: toolKind(one.text), status: 'completed' } }
+    return { kind: 'agent_message', content: { text: one.kind === 'code' ? `\`\`\`ts\n${one.text}\n\`\`\`` : markdown(one.text, i) } }
+  })
+
+/** Writes a row like one the app wrote, but for what `change` says of it. */
+const copied = (store: DatabaseSync, table: string, like: Readonly<Record<string, unknown>>, change: Readonly<Record<string, unknown>>) => {
+  const row = { ...like, ...change }
+  const names = Object.keys(row)
+  store
+    .prepare(`INSERT INTO ${table} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`)
+    .run(...(Object.values(row) as Array<string | number | null>))
+}
+
 /** earlierTurns.spec.ts's exchanges: 200 of them, 400 turns, its replies of a few lengths, so pages differ in height. */
 const HISTORY = 200
 const reply = (i: number) =>
@@ -199,17 +220,8 @@ const SEEDS: Record<Scenario['seed'], (home: string) => Promise<Readonly<Record<
   // The spike's (gpui-spike/seed/zzSpikeSeed.spec.ts): one task, then its 279 items after the task's own.
   thread: async (home) => {
     await withTasks(home, [SPIKE_TASK])
-    const said = conversation()
-    write(
-      home,
-      threadOf(home, SPIKE_TASK),
-      said.map((one, i): Turn => {
-        if (one.kind === 'user') return { kind: 'user_message', content: { text: one.text } }
-        if (one.kind === 'tool') return { kind: 'tool_call', content: { title: one.text, kind: toolKind(one.text), status: 'completed' } }
-        return { kind: 'agent_message', content: { text: one.kind === 'code' ? `\`\`\`ts\n${one.text}\n\`\`\`` : markdown(one.text, i) } }
-      }),
-    )
-    return { [SPIKE_TASK]: said[0]?.text ?? '' }
+    write(home, threadOf(home, SPIKE_TASK), spoken())
+    return { [SPIKE_TASK]: String(spoken()[0]?.content.text) }
   },
   // earlierTurns.spec.ts's: 200 exchanges more in every coordinator's thread and the task's.
   history: async (home) => {
@@ -279,6 +291,86 @@ const SEEDS: Record<Scenario['seed'], (home: string) => Promise<Readonly<Record<
       commit(worktree, README_TASK)
     })
     return {}
+  },
+  // Tasks finished and talked with, the first's change one of 40 files, and one plan held, all through the app; then plans like
+  // it, and the other projects' tasks and the chats, as rows of the store.
+  full: async (home) => {
+    const repo = repository(home)
+    const lines = (from: number, by: string) => Array.from({ length: 160 }, (_, n) => `export const ${by}${n} = ${from * 1000 + n}`)
+    mkdirSync(join(repo, 'src'))
+    for (let n = 1; n <= 40; n++) writeFileSync(join(repo, 'src', `part${n}.ts`), `${lines(n, 'price').join('\n')}\n`)
+    commit(repo, 'Parts')
+    await withTasks(home, TALKED_TASKS, repo, () => {
+      const worktree = worktreeOf(home, 'keep-the-checkout-honest', 'kestrel')
+      if (worktree === '') throw new Error(`No worktree for ${TALKED_TASKS[0]}`)
+      for (let n = 1; n <= 40; n++) {
+        const now = lines(n, 'price').map((line, at) => (at % 8 < 2 ? `${line} + ${n}` : line))
+        writeFileSync(join(worktree, 'src', `part${n}.ts`), `${now.join('\n')}\n`)
+      }
+      commit(worktree, 'Prices')
+    })
+    const plan = 'Plan the next change, part 1'
+    const { electronApp, page } = await launch(home)
+    try {
+      await page
+        .getByRole('navigation', { name: 'Projects' })
+        .getByRole('button', { name: /^kestrel/ })
+        .click()
+      await planTask(page, plan, '[lead:wait]')
+      await page.getByRole('button', { name: 'Hold', exact: true }).last().click()
+      await shown(page, 'Held', { exact: true }).first().waitFor()
+    } finally {
+      await electronApp.close()
+    }
+    TALKED_TASKS.forEach((title, i) => write(home, threadOf(home, title), spoken(i === 0 ? undefined : 192 + i)))
+    const coordinator = reading(home, (store) =>
+      store
+        .prepare("SELECT t.id FROM threads t JOIN projects p ON p.id = t.project_id WHERE t.kind = 'coordinator' AND p.name = 'kestrel'")
+        .get(),
+    )
+    write(home, String(coordinator?.id), spoken(400))
+    const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'))
+    try {
+      const one = (sql: string, ...of: ReadonlyArray<string>) => {
+        const row = store.prepare(sql).get(...of)
+        if (row === undefined) throw new Error(`Nothing for ${sql}`)
+        return row
+      }
+      const held = one('SELECT * FROM tasks WHERE title = ?', plan)
+      const its = (table: string) => one(`SELECT * FROM ${table} WHERE task_id = ?`, String(held.id))
+      const [thread, needs, proposed] = [its('threads'), its('task_repository_requirements'), its('task_plans')]
+      const computer = one("SELECT id FROM projects WHERE kind = 'computer'")
+      const project = one("SELECT * FROM projects WHERE name = 'kestrel'")
+      const lead = one('SELECT * FROM threads WHERE id = ?', String(coordinator?.id))
+      const settled = one('SELECT * FROM tasks WHERE title = ?', TALKED_TASKS[2] ?? '')
+      const at = new Date().toISOString()
+      const about = ['checkout', 'refund', 'invoice', 'basket', 'delivery', 'receipt', 'coupon', 'address', 'payment', 'search']
+      store.exec('PRAGMA foreign_keys = ON; BEGIN')
+      for (let n = 2; n <= 60; n++) {
+        const id = `task_${hex()}`
+        copied(store, 'tasks', held, { id, title: `Plan the next change, part ${n}`, slug: `next-${n}` })
+        copied(store, 'threads', thread, { id: `thr_${hex()}`, task_id: id })
+        copied(store, 'task_repository_requirements', needs, { id: `req_${hex()}`, task_id: id })
+        copied(store, 'task_plans', proposed, { id: `plan_${hex()}`, task_id: id })
+      }
+      const quiet = (projectId: string, title: string, slug: string, chat: boolean) => {
+        const id = `task_${hex()}`
+        const state = chat ? { state: 'open', settled_at: null, shelf: 'scratch' } : { state: 'done', settled_at: at }
+        copied(store, 'tasks', settled, { id, project_id: projectId, title, slug, ...state })
+        copied(store, 'threads', thread, { id: `thr_${hex()}`, project_id: projectId, task_id: id })
+      }
+      for (let p = 1; p <= 24; p++) {
+        const projectId = `proj_${hex()}`
+        copied(store, 'projects', project, { id: projectId, name: `Shop ${p}`, slug: `shop-${p}` })
+        copied(store, 'threads', lead, { id: `thr_${hex()}`, project_id: projectId })
+        for (let n = 0; n < 60; n++) quiet(projectId, `Mend the ${about[n % 10]} of shop ${p}, part ${n + 1}`, `mend-${n}`, false)
+      }
+      for (let n = 0; n < 500; n++) quiet(String(computer.id), `Why does the ${about[n % 10]} say ${n}?`, `why-${n}`, true)
+      store.exec('COMMIT')
+    } finally {
+      store.close()
+    }
+    return Object.fromEntries(TALKED_TASKS.map((title, i) => [title, String(spoken(i === 0 ? undefined : 192 + i)[0]?.content.text)]))
   },
   // Ten tasks, each finished.
   tasks: async (home) => {

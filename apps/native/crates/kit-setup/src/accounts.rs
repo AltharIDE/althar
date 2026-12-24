@@ -3,7 +3,9 @@
 use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
+    control::focus_handle,
     css::{El, Module, el},
+    dom::refocus,
     foundations::{Icon, IconName},
     primitives::{
         Align, Button, ButtonSize, ButtonVariant, Field, FieldError, Form, HeadingLevel,
@@ -239,6 +241,9 @@ impl RenderOnce for Accounts {
         let id = self.id;
         let count = self.accounts.len();
         let signing = self.sign_in.is_some();
+        // A sign-in that closes, and took focus with it, gives it back to the way to add one.
+        let add = focus_handle(&(id.clone(), "add").into(), window, cx);
+        refocus((id.clone(), "refocus"), signing, &add, window, cx);
         let signing_account = self
             .sign_in
             .as_ref()
@@ -283,6 +288,7 @@ impl RenderOnce for Accounts {
                     .size(ButtonSize::Small)
                     .icon(IconName::Plus)
                     .disabled(signing)
+                    .track_focus(&add)
                     .on_click(move |_, window, cx| on_add(window, cx)),
             );
         }
@@ -734,7 +740,8 @@ mod tests {
     use gpui_kit::{IntoElement, Role, VisualTestContext};
     use serde_json::json;
 
-    use super::{AccountEntry, AccountState, Accounts, Removed};
+    use super::{AccountEntry, AccountState, Accounts, AccountsSignIn, Removed};
+    use crate::account_sign_in::AccountSignIn;
     use crate::harness::{app, click, frame, keys, nodes, open};
 
     /// `ACCOUNTS`, as the stories' fixture has them.
@@ -836,6 +843,50 @@ mod tests {
         );
         click(sign_out.bounds.center(), cx);
         assert_eq!(*heard.borrow(), ["acc_usual"]);
+    }
+
+    /// Its sign-in closed with the focus in it, the way to add one has it again: Enter adds another.
+    #[test]
+    fn a_sign_in_that_closes_gives_the_focus_back_to_the_way_to_add_one() {
+        let signing = Rc::new(std::cell::Cell::new(false));
+        let mut app = app();
+        app.update(gpui_kit::base::init);
+        let at = signing.clone();
+        let cx = open(&mut app, move |_, _| {
+            let (adds, cancels) = (at.clone(), at.clone());
+            let list = Accounts::new("accounts", "Codex", accounts()).on_add(move |window, _| {
+                adds.set(true);
+                window.refresh();
+            });
+            match at.get() {
+                true => list.sign_in(AccountsSignIn {
+                    account: None,
+                    at: None,
+                    node: AccountSignIn::new(
+                        "sign-in",
+                        serde_json::from_value(json!({
+                            "agent": "Codex", "position": 6, "step": { "kind": "choose" }, "ways": {},
+                        }))
+                        .expect("the sheet's props"),
+                    )
+                    .on_cancel(move |window, _| {
+                        cancels.set(false);
+                        window.refresh();
+                    })
+                    .into_any_element(),
+                }),
+                false => list,
+            }
+            .into_any_element()
+        });
+        let add = named(cx, Role::Button, "Add an account").bounds.center();
+        click(add, cx);
+        assert!(signing.get());
+        for (key, open) in [("escape", false), ("enter", true), ("escape", false)] {
+            frame(cx);
+            keys(key, cx);
+            assert_eq!(signing.get(), open, "{key}");
+        }
     }
 
     // "leaves any other account to be removed, as before".

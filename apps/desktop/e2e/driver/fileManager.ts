@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
 
 import type { App } from './app'
 import { PROCESS } from './native'
@@ -105,6 +106,41 @@ elif ask['does'] == 'choose':
         end tell
       end run''', ask['path'])
     print('null')
+elif ask['does'] == 'save':
+    # Its folder by Go to Folder, the name it offers kept, and Save.
+    script('AppleScript', '''
+      on run {itsPath}
+        tell application "System Events"
+          keystroke "g" using {command down, shift down}
+          delay 1.5
+          keystroke itsPath
+          delay 1.5
+          key code 36
+          delay 2
+          key code 36
+        end tell
+      end run''', ask['folder'])
+    print('null')
+elif ask['does'] == 'shown':
+    # A window with no folder of its own, as Recents, has no path: it says why instead.
+    said = script('AppleScript', '''
+      set saying to {}
+      tell application "Finder"
+        repeat with its from 1 to (count of Finder windows)
+          try
+            set end of saying to "folder " & POSIX path of ((target of Finder window its) as alias)
+          on error why
+            set end of saying to "folder " & (name of Finder window its) & ": " & why
+          end try
+        end repeat
+        repeat with one in (selection as alias list)
+          set end of saying to "chosen " & POSIX path of one
+        end repeat
+      end tell
+      set text item delimiters of AppleScript to linefeed
+      return saying as text''').splitlines()
+    named = lambda kind: [one[len(kind) + 1:].rstrip('/') for one in said if one.startswith(kind + ' ')]
+    print(json.dumps({'folders': named('folder'), 'chosen': named('chosen')}))
 elif ask['does'] == 'picture':
     subprocess.run(['screencapture', '-x', ask['to']], check=True)
     print('null')
@@ -244,8 +280,15 @@ switch ($ask.does) {
     ConvertTo-Json -Compress ('dialog ' + $title.ToString())
   }
   'escape' { Send-Keys '{ESC}'; 'null' }
+  'shown' {
+    $all = @((New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.Document -and $_.Document.Folder })
+    ConvertTo-Json -Compress @{
+      folders = @($all | ForEach-Object { $_.Document.Folder.Self.Path })
+      chosen = @($all | ForEach-Object { $_.Document.SelectedItems() } | ForEach-Object { $_.Path })
+    }
+  }
   'choose' {
-    # Typed where the picker puts the caret as it opens, its field for a name, and taken by its first button: Select Folder, or Open.
+    # Typed where the picker puts the caret as it opens, its field for a name, and taken by its first button: Select Folder, Open, or Save.
     Start-Sleep -Milliseconds 1500
     Send-Keys $ask.path
     Start-Sleep -Milliseconds 1000
@@ -323,6 +366,16 @@ export const chooseInBox = (app: App, path: string): void => {
   // What SendKeys reads as keys of its own is typed in braces.
   ask({ does: 'choose', path: windows ? path.replace(/[+^%~(){}[\]]/g, '{$&}') : path, pid: pidOf(app) })
 }
+
+/** Saves as `name`, the name the box offers, into `folder`, in the system's own save box. */
+export const saveInBox = (app: App, folder: string, name: string): void => {
+  if (windows) chooseInBox(app, join(folder, name))
+  else ask({ does: 'save', folder, pid: pidOf(app) })
+}
+
+/** What the file manager shows: its open windows' folders, and the files chosen in them. */
+export const inFileManager = (): { readonly folders: ReadonlyArray<string>; readonly chosen: ReadonlyArray<string> } =>
+  ask({ does: 'shown' })
 
 const pidOf = (app: App) => {
   const pid = PROCESS.get(app)

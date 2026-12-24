@@ -2,15 +2,13 @@
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::{null, null_mut};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use althar_client::dictation::{Microphone, Permission, RATE, Refused};
 use libloading::Library;
 
-use super::Stopping;
+use super::{alsa, reading};
 use crate::dictation::recording::{FRAME, Hearing, Source};
 
 /// Linux has no such setting.
@@ -58,8 +56,8 @@ type SimpleNew = unsafe extern "C" fn(
 type SimpleRead = unsafe extern "C" fn(*mut c_void, *mut c_void, usize, *mut c_int) -> c_int;
 type SimpleFree = unsafe extern "C" fn(*mut c_void);
 
-fn library(name: &str) -> Result<Library, Refused> {
-    // SAFETY: PulseAudio's own library, which does nothing as it is loaded but set itself up.
+pub(super) fn library(name: &str) -> Result<Library, Refused> {
+    // SAFETY: a sound system's own library, which does nothing as it is loaded but set itself up.
     unsafe { Library::new(name) }.map_err(|why| Refused::Broken(why.to_string()))
 }
 
@@ -67,7 +65,7 @@ fn library(name: &str) -> Result<Library, Refused> {
 ///
 /// # Safety
 /// `T` is the function's type, and the library outlives every call of it.
-unsafe fn function<T: Copy>(library: &Library, name: &str) -> Result<T, Refused> {
+pub(super) unsafe fn function<T: Copy>(library: &Library, name: &str) -> Result<T, Refused> {
     // SAFETY: the caller's.
     unsafe { library.get::<T>(name.as_bytes()) }
         .map(|function| *function)
@@ -167,28 +165,19 @@ fn stream(source: Option<&str>) -> Result<Stream, Refused> {
     }
 }
 
-pub fn open(chosen: Option<&str>, mut hearing: Hearing) -> Result<Source, Refused> {
-    let mut stream = stream(chosen)?;
-    let stopped = Arc::new(AtomicBool::new(false));
-    let stopping = stopped.clone();
-    thread::Builder::new()
-        .name("althar-microphone".into())
-        .spawn(move || {
-            let mut samples = [0f32; FRAME];
-            while !stopped.load(Ordering::Relaxed) {
-                if !stream.read(&mut samples) {
-                    hearing.lost();
-                    return;
-                }
-                hearing.heard(&samples, RATE);
-            }
-        })
-        .map_err(|why| Refused::Broken(why.to_string()))?;
-    Ok(Box::new(Stopping(stopping)))
+pub fn open(chosen: Option<&str>, hearing: Hearing) -> Result<Source, Refused> {
+    match stream(chosen) {
+        Ok(mut stream) => reading(move |samples| stream.read(samples), hearing),
+        // No library, or no server.
+        Err(Refused::Broken(why)) => match alsa::open(chosen, hearing) {
+            Err(Refused::Broken(alsa)) => Err(Refused::Broken(format!("{why}; ALSA: {alsa}"))),
+            opened => opened,
+        },
+        Err(why) => Err(why),
+    }
 }
 
 const READY: c_int = 4;
-const FAILED: c_int = 5;
 const RUNNING: c_int = 0;
 /// Only where it runs already.
 const NO_AUTOSPAWN: c_int = 1;
@@ -227,14 +216,15 @@ unsafe extern "C" fn on_source(_: Pointer, info: *const SourceInfo, end: c_int, 
     }
 }
 
-/// The microphones there are; none where there is no server to ask.
+/// The microphones there are: ALSA's where there is no server to ask.
 pub fn microphones() -> Vec<Microphone> {
-    list().unwrap_or_default()
+    list().unwrap_or_else(|_| alsa::microphones())
 }
 
 fn list() -> Result<Vec<Microphone>, Refused> {
     let library = library("libpulse.so.0")?;
     let mut found: Vec<Microphone> = Vec::new();
+    let mut answered = false;
     let by = Instant::now() + LIST_WITHIN;
     // SAFETY: the functions' types are the headers', everything made is let go before the library is, and `found` outlives
     // the loop that fills it.
@@ -258,7 +248,7 @@ fn list() -> Result<Vec<Microphone>, Refused> {
 
         let main = loop_new();
         if main.is_null() {
-            return Ok(found);
+            return Err(Refused::Missing);
         }
         let context = context_new(loop_api(main), c"Althar".as_ptr());
         if !context.is_null() {
@@ -274,7 +264,8 @@ fn list() -> Result<Vec<Microphone>, Refused> {
             while going && state(context) < READY {
                 going = turn();
             }
-            if going && state(context) < FAILED {
+            answered = going && state(context) == READY;
+            if answered {
                 let asking = ask(context, on_source, (&raw mut found).cast());
                 if !asking.is_null() {
                     while asked(asking) == RUNNING && state(context) == READY && turn() {}
@@ -286,7 +277,11 @@ fn list() -> Result<Vec<Microphone>, Refused> {
         }
         loop_free(main);
     }
-    Ok(found)
+    if answered {
+        Ok(found)
+    } else {
+        Err(Refused::Missing)
+    }
 }
 
 #[cfg(test)]
@@ -314,7 +309,7 @@ mod tests {
         assert!(found.iter().all(|one| !one.id.ends_with(".monitor")));
         for chosen in [Some(&*source), None, Some("no-such-microphone")] {
             let (tell, frames) = mpsc::channel();
-            let recording = Recording::start(open, chosen, move |frame| {
+            let recording = Recording::start(open, chosen, Box::new(()), move |frame| {
                 let _ = tell.send(frame);
             })
             .map(Box::new)

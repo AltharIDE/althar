@@ -17,13 +17,6 @@ pub enum CookieKeep {
     Site,
 }
 
-pub const COOKIE_KEEPS: [CookieKeep; 4] = [
-    CookieKeep::Page,
-    CookieKeep::Quit,
-    CookieKeep::Task,
-    CookieKeep::Site,
-];
-
 impl CookieKeep {
     /// The word it is saved as in the person's preferences.
     pub fn as_str(self) -> &'static str {
@@ -34,13 +27,6 @@ impl CookieKeep {
             CookieKeep::Site => "site",
         }
     }
-}
-
-/// Whether a value is one of the four words.
-pub fn is_cookie_keep(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|word| COOKIE_KEEPS.iter().any(|keep| keep.as_str() == word))
 }
 
 /// The moments a session's data can go: its page closed beside the conversation, Althar quitting, Althar starting

@@ -14,6 +14,7 @@ use unicode_bidi::{Direction, get_base_direction};
 pub struct LineInput {
     line: Entity<InputState>,
     centred: bool,
+    unchecked: bool,
 }
 
 impl LineInput {
@@ -21,6 +22,7 @@ impl LineInput {
         LineInput {
             line: state.clone(),
             centred: false,
+            unchecked: false,
         }
     }
 
@@ -29,11 +31,21 @@ impl LineInput {
         self.centred = centred;
         self
     }
+
+    /// Whether its spelling is checked (`spellCheck`), as a browser checks it unless it is told not to.
+    pub fn spell_check(mut self, checked: bool) -> LineInput {
+        self.unchecked = !checked;
+        self
+    }
 }
 
 impl RenderOnce for LineInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let LineInput { line, centred } = self;
+        let LineInput {
+            line,
+            centred,
+            unchecked,
+        } = self;
         let focus = line.read(cx).focus_handle(cx);
         let align = match get_base_direction(line.read(cx).value().as_ref()) {
             _ if centred => TextAlign::Center,
@@ -42,6 +54,7 @@ impl RenderOnce for LineInput {
         };
         line.update(cx, |line, cx| line.set_text_align(align, cx));
         let has = focus.is_focused(window);
+        crate::spelling::follow(&line, !unchecked, has, window, cx);
         let had = window.use_keyed_state(
             ElementId::from(("line-focus", line.entity_id())),
             cx,
@@ -66,10 +79,8 @@ mod tests {
     use gpui_kit::{EntityInputHandler as _, ParentElement as _, Styled as _, div};
 
     use super::*;
-    use crate::primitives::{
-        Field,
-        harness::{app, frame, keys, open},
-    };
+    use crate::harness::{app, frame, keys, open};
+    use crate::primitives::Field;
 
     /// A line starts at the side its first letter reads from, as `unicode-bidi: plaintext` has an `<input>`'s, and shows
     /// from its start again once it is left.

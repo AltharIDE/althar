@@ -14,10 +14,13 @@ use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader, Rgba, Rgb
 
 /// The largest file read at all.
 pub const INPUT_LIMIT: u64 = 50 * 1024 * 1024;
-/// Bytes in one image, as sent (`MESSAGE_IMAGES.bytes`).
-const BYTES: usize = 5 * 1024 * 1024;
+/// Bytes in one image, as sent.
+const BYTES: usize = althar_client::limits::IMAGE_BYTES as usize;
 /// Pixels on an image's long side that are sent as they are (`MESSAGE_IMAGES.edge`).
 const EDGE: u32 = 2000;
+/// The most a picture may take decoded, in bytes, as GPUI has it (its `fitted_image.rs`): its header says how large it is
+/// before a byte of it is read, and the room for one that claims more than there is would end the app.
+const DECODED: u64 = 1 << 30;
 /// How well a JPEG drawn smaller keeps it, as the window's canvas was told (0.88).
 const QUALITY: u8 = 88;
 
@@ -237,6 +240,9 @@ fn smaller(bytes: &[u8], kind: Kind, edge: u32) -> Option<(Vec<u8>, Kind, (u32, 
     let mut decoder = ImageReader::with_format(Cursor::new(bytes), kind.format())
         .into_decoder()
         .ok()?;
+    if decoder.total_bytes() > DECODED {
+        return None;
+    }
     // A photograph taken sideways is drawn upright, as the window draws it: what turns it isn't kept.
     let turned = decoder.orientation().ok()?;
     let mut drawn = DynamicImage::from_decoder(decoder).ok()?;
@@ -361,6 +367,20 @@ mod tests {
     fn what_isnt_one_of_the_four_kinds_is_refused_whatever_its_name() {
         assert_eq!(read(b"<svg/>".to_vec()), Err(Refused::Unsupported));
         assert_eq!(read(Vec::new()), Err(Refused::Unsupported));
+    }
+
+    #[test]
+    fn one_that_says_it_is_larger_than_can_be_held_goes_as_it_is_and_is_drawn_by_nobody_here() {
+        // The header of a PNG of 400,000 pixels a side, its checksum with it, and no pixels: 640 GB decoded.
+        let mut vast = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        vast.extend(400_000u32.to_be_bytes());
+        vast.extend(400_000u32.to_be_bytes());
+        vast.extend([8, 6, 0, 0, 0]);
+        vast.extend(0x659b9263u32.to_be_bytes());
+        vast.extend(b"\0\0\0\0IDAT\x35\xaf\x06\x1e\0\0\0\0IEND\xaeB`\x82");
+        assert_eq!(size_of(&vast, Kind::Png), Some((400_000, 400_000)));
+        assert_eq!(smaller(&vast, Kind::Png, EDGE), None);
+        assert_eq!(read(vast.clone()).expect("read").sent(), vast);
     }
 
     #[test]

@@ -749,6 +749,7 @@ impl RenderOnce for AddWorkerDialog {
         let field = (chosen == WorkerWay::Ssh && setup.is_none() && !blocked).then(|| {
             let on_address = on_address.clone();
             let line = Field::new(sub(&id, "address-field"))
+                .spell_check(false)
                 .default_value(address.clone())
                 .placeholder(t.address_placeholder)
                 .focus_when(focus)
@@ -779,6 +780,7 @@ impl RenderOnce for AddWorkerDialog {
                 adding.child(
                     el(&STYLES, "stopped")
                         .tag("span")
+                        .live(sub(&id, "stopped"))
                         .element(
                             Problem::new(sub(&id, "unavailable"), unavailable.title)
                                 .size(ProblemSize::Small),
@@ -988,7 +990,7 @@ fn worker_code(
         None => way.child(waiting("making", t.making)),
         Some(command) => way
             .element(SetupCommand::new(sub(id, "command"), command))
-            .child(waiting("waiting", t.waiting))
+            .child(waiting("waiting", t.waiting).live(sub(id, "says-waiting")))
             .when_some(code.and_then(|code| code.waited.clone()), |way, waited| {
                 way.element(WorkerReachStrip::new(sub(id, "waited"), waited))
             }),
@@ -1010,13 +1012,6 @@ mod tests {
         harness::{Count, app, click, frame, keys, named, nodes, of_role, open, painted, press},
     };
 
-    /// The test app, with GPUI's inputs set up.
-    fn app_with_input() -> gpui_kit::TestAppContext {
-        let app = app();
-        app.update(gpui_kit::base::init);
-        app
-    }
-
     fn running() -> WorkerSetupView {
         WorkerSetupView {
             name: "build-box".into(),
@@ -1026,7 +1021,7 @@ mod tests {
 
     #[test]
     fn asks_for_the_address_in_a_field_named_for_it() {
-        let mut app = app_with_input();
+        let mut app = app();
         let cx = open(&mut app, |_, _| {
             AddWorkerDialog::new("add", "This Mac", |_, _| {}).into_any_element()
         });
@@ -1278,7 +1273,7 @@ mod tests {
     #[test]
     fn takes_an_ssh_address_as_for_a_workspace_and_adds_it_on_enter() {
         let heard = Heard::default();
-        let mut app = app_with_input();
+        let mut app = app();
         let cx = dialog(&mut app, With::default(), &heard);
         assert!(named(cx, Role::Dialog, "Add a worker to This Mac").is_some());
         let add = named(cx, Role::Button, "Add worker").expect("Add worker");
@@ -1294,7 +1289,7 @@ mod tests {
 
     #[test]
     fn offers_the_relay_at_its_foot_over_ssh_not_with_a_code() {
-        let mut app = app_with_input();
+        let mut app = app();
         let relay = Some("The relay’s line");
         let over = With {
             relay,
@@ -1302,7 +1297,7 @@ mod tests {
         };
         let cx = dialog(&mut app, over, &Heard::default());
         reads(cx, "The relay’s line");
-        let mut app = app_with_input();
+        let mut app = crate::harness::app();
         let code = With {
             way: WorkerWay::Code,
             relay,
@@ -1314,7 +1309,7 @@ mod tests {
 
     #[test]
     fn says_what_is_wrong_with_the_address_at_its_field() {
-        let mut app = app_with_input();
+        let mut app = app();
         let with = With {
             address_error: Some("That isn’t an SSH address."),
             ..With::default()
@@ -1329,7 +1324,7 @@ mod tests {
     #[test]
     fn shows_its_steps_what_each_did_the_release_coming_and_stop_while_it_goes() {
         let heard = Heard::default();
-        let mut app = app_with_input();
+        let mut app = app();
         let setup = WorkerSetupView {
             at: 2,
             facts: Some("Linux · arm64 · 62 GB free".into()),
@@ -1350,7 +1345,7 @@ mod tests {
 
     #[test]
     fn downloads_on_the_machine() {
-        let mut app = app_with_input();
+        let mut app = app();
         let setup = WorkerSetupView {
             at: 2,
             progress: Some(WorkerProgress {
@@ -1367,7 +1362,7 @@ mod tests {
     #[test]
     fn asks_to_trust_the_machines_key_the_first_time_with_where_to_read_it_there() {
         let heard = Heard::default();
-        let mut app = app_with_input();
+        let mut app = app();
         let setup = WorkerSetupView {
             phase: WorkerPhase::Trust,
             host_key: Some(WorkerHostKey {
@@ -1395,7 +1390,7 @@ mod tests {
     #[test]
     fn says_where_it_stopped_and_what_to_do_with_try_again_where_it_can_help() {
         let heard = Heard::default();
-        let mut app = app_with_input();
+        let mut app = app();
         let problem = WorkerProblem {
             title: "Couldn’t sign in to build-box over SSH.".into(),
             body: Some("Check that this works:".into()),
@@ -1411,7 +1406,7 @@ mod tests {
 
     #[test]
     fn offers_no_try_again_where_nothing_can_be_installed_yet() {
-        let mut app = app_with_input();
+        let mut app = app();
         let problem = WorkerProblem {
             title: "There’s no Althar release to install yet.".into(),
             retry: false,
@@ -1432,7 +1427,7 @@ mod tests {
 
     #[test]
     fn once_started_and_checked_waits_for_it_to_connect_its_last_step() {
-        let mut app = app_with_input();
+        let mut app = app();
         let setup = WorkerSetupView {
             version: Some("0.11.0".into()),
             checked: Some("Its sandbox starts, and Codex started.".into()),
@@ -1451,7 +1446,7 @@ mod tests {
 
     #[test]
     fn says_it_is_finding_out_whether_it_reaches_its_workspace() {
-        let mut app = app_with_input();
+        let mut app = app();
         let setup = WorkerSetupView {
             connect: Some(WorkerConnect {
                 reaching: true,
@@ -1469,7 +1464,7 @@ mod tests {
     #[test]
     fn fails_its_last_step_where_it_cant_reach_its_workspace() {
         let heard = Heard::default();
-        let mut app = app_with_input();
+        let mut app = app();
         let setup = WorkerSetupView {
             checked: Some("Its sandbox starts.".into()),
             connect: Some(WorkerConnect {
@@ -1496,7 +1491,7 @@ mod tests {
 
     #[test]
     fn keeps_its_last_step_to_come_where_its_check_stopped_it() {
-        let mut app = app_with_input();
+        let mut app = app();
         let setup = WorkerSetupView {
             problem: Some(WorkerProblem {
                 title: "Its agents’ sandbox can’t start on box.".into(),
@@ -1512,7 +1507,7 @@ mod tests {
     #[test]
     fn stops_at_its_check_where_it_found_what_stops_a_task() {
         let heard = Heard::default();
-        let mut app = app_with_input();
+        let mut app = app();
         let setup = WorkerSetupView {
             can_allow: true,
             problem: Some(WorkerProblem {
@@ -1545,14 +1540,14 @@ mod tests {
 
     #[test]
     fn gives_a_codes_line_and_says_while_it_is_made() {
-        let mut app = app_with_input();
+        let mut app = app();
         let with = With {
             workspace: Some("studio"),
             ..coded(WorkerCodeView::default())
         };
         let cx = dialog(&mut app, with, &Heard::default());
         reads(cx, "Making a code…");
-        let mut app = app_with_input();
+        let mut app = crate::harness::app();
         let code = WorkerCodeView {
             command: Some(JOIN.into()),
             ..WorkerCodeView::default()
@@ -1567,7 +1562,7 @@ mod tests {
 
     #[test]
     fn says_the_ways_a_machine_reaches_its_workspace_once_nothing_used_the_code_in_a_while() {
-        let mut app = app_with_input();
+        let mut app = app();
         let code = WorkerCodeView {
             command: Some(JOIN.into()),
             failed: None,
@@ -1588,7 +1583,7 @@ mod tests {
 
     #[test]
     fn without_ssh_here_offers_only_the_code() {
-        let mut app = app_with_input();
+        let mut app = app();
         let with = With {
             no_ssh: true,
             code: Some(WorkerCodeView {

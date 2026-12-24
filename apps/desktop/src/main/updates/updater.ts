@@ -4,7 +4,7 @@ import updater from 'electron-updater'
 import { join } from 'node:path'
 
 import { answer } from '../ipc/ipc'
-import { follow } from './channel'
+import { follow, orPatches } from './channel'
 import { runsHere } from './runsHere'
 import { putsInOneStep } from './appImage'
 import { tried, triedZip, type TrialPort, trying } from './trial'
@@ -57,13 +57,22 @@ export const startUpdates = (
   const feed = testFeed(process.env.ALTHAR_UPDATE_FEED)
   if (feed !== null) autoUpdater.setFeedURL({ provider: 'generic', url: feed })
 
+  /** Whether what the feed named last can't be on this computer. */
+  let left = false
   const updates = updating(
     {
       check: async () => {
         timing('updater-start')
         const began = performance.now()
         try {
-          return await checkFor(autoUpdater)
+          return await orPatches(
+            autoUpdater,
+            () => {
+              left = false
+              return checkFor(autoUpdater)
+            },
+            () => left,
+          )
         } finally {
           timing('updater-done', Math.round(performance.now() - began))
         }
@@ -86,7 +95,11 @@ export const startUpdates = (
     failed: trial.failed,
   })
   const { isUpdateSupported } = autoUpdater
-  autoUpdater.isUpdateSupported = async (info) => runsHere(info) && trials.wanted(info) && (await isUpdateSupported(info))
+  autoUpdater.isUpdateSupported = async (info) => {
+    const fits = runsHere(info) && trials.wanted(info) && (await isUpdateSupported(info))
+    left = !fits
+    return fits
+  }
   autoUpdater.on('checking-for-update', updates.checking)
   autoUpdater.on('update-available', (info) => updates.available(info.version))
   autoUpdater.on('update-not-available', updates.none)

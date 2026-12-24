@@ -196,12 +196,12 @@ mod tests {
     };
 
     use super::*;
+    use crate::harness::app;
     use crate::{
         css::El,
         foundations::IconName,
         primitives::{
             IconButton, Tooltip,
-            harness::app,
             provide::{Provide, provided},
         },
         theme::Appearance,
@@ -508,6 +508,41 @@ mod tests {
         draw(cx);
         assert_eq!(text(cx), "");
         nothing_is_stale(cx);
+    }
+
+    /// The pointer held down on something else, as a card dragged beside them, draws none of the words; on them, it does.
+    #[test]
+    fn a_pointer_held_down_on_something_else_draws_no_words() {
+        let mut app = app();
+        let selection = app.new(|_| Selection::new());
+        let selected = selection.clone();
+        let drawn = Rc::new(Cell::new(0));
+        let times = drawn.clone();
+        let (_, cx) = beside(&mut app, move |_, _| {
+            times.set(times.get() + 1);
+            let line = |words: &'static str| El::new().style("height", "20px").text(words);
+            let lines = El::new().id("page").child(line("one")).child(line("two"));
+            El::new().element(selection::selectable(&selected, lines))
+        });
+        let mut dragged = |from: f32| {
+            let at = |x: f32| point(px(x), px(from));
+            cx.simulate_mouse_down(at(1.), MouseButton::Left, Modifiers::none());
+            draw(cx);
+            let dragging = selection.read_with(cx, |it, _| it.is_dragging());
+            drawn.set(0);
+            for x in [10., 20., 30.] {
+                cx.simulate_mouse_move(at(x), MouseButton::Left, Modifiers::none());
+                draw(cx);
+            }
+            let moved = drawn.get();
+            cx.simulate_mouse_up(at(30.), MouseButton::Left, Modifiers::none());
+            draw(cx);
+            nothing_is_stale(cx);
+            (dragging, moved)
+        };
+        assert_eq!(dragged(200.), (false, 0), "pressed far under them");
+        let (dragging, moved) = dragged(10.);
+        assert!(dragging && moved > 0, "pressed on them: {dragging} {moved}");
     }
 
     /// Rows of a conversation, each a part, one of them drawn alone by what it reads.

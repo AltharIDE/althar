@@ -37,6 +37,14 @@ pub enum Does {
     /// Takes out what is selected, on a Mac.
     Delete,
     SelectAll,
+    /// The system's panel of what it puts for what is typed, on a Mac, and each kind of it on or off.
+    ShowSubstitutions,
+    SmartQuotes,
+    SmartDashes,
+    TextReplacement,
+    /// Reads aloud what is selected, on a Mac.
+    StartSpeaking,
+    StopSpeaking,
     ResetZoom,
     ZoomIn,
     ZoomOut,
@@ -61,6 +69,10 @@ pub enum Item {
         does: Does,
         /// Its shortcut, as Electron writes one (`CommandOrControl+Shift+H`).
         accelerator: Option<&'static str>,
+    },
+    Submenu {
+        label: String,
+        items: Vec<Item>,
     },
 }
 
@@ -133,6 +145,12 @@ pub fn role(does: Does, platform: &str) -> Item {
         Does::PasteAndMatchStyle => ("Paste and Match Style", Some("Command+Alt+Shift+V")),
         Does::Delete => ("Delete", None),
         Does::SelectAll => ("Select All", Some("CommandOrControl+A")),
+        Does::ShowSubstitutions => ("Show Substitutions", None),
+        Does::SmartQuotes => ("Smart Quotes", None),
+        Does::SmartDashes => ("Smart Dashes", None),
+        Does::TextReplacement => ("Text Replacement", None),
+        Does::StartSpeaking => ("Start Speaking", None),
+        Does::StopSpeaking => ("Stop Speaking", None),
         Does::ResetZoom => ("Actual Size", Some("CommandOrControl+0")),
         Does::ZoomIn => ("Zoom In", Some("CommandOrControl+Plus")),
         Does::ZoomOut => ("Zoom Out", Some("CommandOrControl+-")),
@@ -185,8 +203,7 @@ fn mac_menu(asked: MenuFor) -> Vec<Menu> {
     } else {
         roles(&[Does::Close])
     };
-    // Electron's editMenu, viewMenu and windowMenu roles on a Mac (speech and substitutions aside, which act on
-    // AppKit's own text views and on Chromium's, and Althar's fields are neither).
+    // Electron's editMenu, viewMenu and windowMenu roles on a Mac.
     let mut edit = roles(&[Does::Undo, Does::Redo]);
     edit.push(Item::Separator);
     edit.extend(roles(&[
@@ -197,6 +214,24 @@ fn mac_menu(asked: MenuFor) -> Vec<Menu> {
         Does::Delete,
         Does::SelectAll,
     ]));
+    let mut substitutions = roles(&[Does::ShowSubstitutions]);
+    substitutions.push(Item::Separator);
+    substitutions.extend(roles(&[
+        Does::SmartQuotes,
+        Does::SmartDashes,
+        Does::TextReplacement,
+    ]));
+    edit.extend([
+        Item::Separator,
+        Item::Submenu {
+            label: "Substitutions".to_owned(),
+            items: substitutions,
+        },
+        Item::Submenu {
+            label: "Speech".to_owned(),
+            items: roles(&[Does::StartSpeaking, Does::StopSpeaking]),
+        },
+    ]);
     // The system's own menus go by the system's names, as Electron's roles do, whatever language Althar is in.
     vec![
         Menu {
@@ -360,6 +395,7 @@ mod tests {
                 Item::Command { label, .. } => label.clone(),
                 Item::Separator => "-".into(),
                 Item::Services => "Services".into(),
+                Item::Submenu { label, .. } => label.clone(),
             })
             .collect()
     }
@@ -409,7 +445,10 @@ mod tests {
                 "Paste",
                 "Paste and Match Style",
                 "Delete",
-                "Select All"
+                "Select All",
+                "-",
+                "Substitutions",
+                "Speech"
             ]
         );
         assert_eq!(

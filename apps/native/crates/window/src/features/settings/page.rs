@@ -709,7 +709,8 @@ impl SettingsScreen {
             })
         });
         let focuses = || Rc::new(state.focuses.clone());
-        if let Some(card) = card {
+        if let Some(mut card) = card {
+            card.focus = Some(state.focuses.of(&"account".into(), cx));
             side = side.element(Provide::new(focuses(), card));
         }
         side = side.element(Provide::new(focuses(), cards));
@@ -780,7 +781,7 @@ impl SettingsScreen {
                 let section = self.account.get_or_init(|| {
                     AccountSection::new(state.workspace.clone(), state.host.clone(), &self.scope)
                 });
-                section.draw(own)
+                section.draw(own, || state.at_top())
             }
             "agents" => {
                 let own = self.own.clone();

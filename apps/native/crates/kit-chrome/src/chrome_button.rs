@@ -204,6 +204,8 @@ impl Styled for ChromeButton {
 
 /// Inside a tooltip, the button takes the tooltip's focus handle and is described by its words while it shows; the
 /// mark, where there is one, describes it in their place, as the button's own `aria-describedby` wins over Radix's.
+impl althar_kit::primitives::Presses for ChromeButton {}
+
 impl Opener for ChromeButton {
     fn opening(mut self, opening: Opening) -> (AnyElement, bool) {
         // Opened by a menu and then by its own tooltip, as Radix composes two triggers on one button: what the first
@@ -330,7 +332,7 @@ impl ChromeButton {
     }
 }
 
-/// What the bar group's tests draw in, as the kit's own (`althar_kit::primitives::harness`, which is the kit's
+/// What the bar group's tests draw in, as the kit's own (`althar_kit::harness`, which is the kit's
 /// alone): a window of GPUI's test app with the kit's fonts and theme, showing what a test makes 16px in from its
 /// top-left corner, and what a frame of it drew as the gallery reads it.
 #[cfg(test)]

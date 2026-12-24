@@ -86,7 +86,7 @@ mod tests {
     };
 
     use super::stick_to_bottom;
-    use crate::primitives::harness::{app, click, frame, inside, open};
+    use crate::harness::{app, click, frame, inside, open};
 
     /// The way down is pressed long after it was drawn, out of any draw.
     #[test]

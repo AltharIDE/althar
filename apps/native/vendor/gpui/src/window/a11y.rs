@@ -948,7 +948,10 @@ impl A11yNodeBuilder {
             let before = children.iter().position(|child| *child == within);
             let mut at = 0..;
             let left = (children.into_iter())
-                .filter(|child| at.next() >= before || keeps_what_is_live(*child, &mut all))
+                .flat_map(|child| match at.next() >= before {
+                    true => vec![child],
+                    false => what_is_live(child, &mut all),
+                })
                 .collect::<Vec<_>>();
             if let Some(node) = all.get_mut(&around) {
                 node.set_children(left);
@@ -1095,9 +1098,13 @@ impl A11yNodeBuilder {
         if !self.modals.is_empty() {
             self.seen_ids = nodes.iter().map(|(id, _)| *id).collect();
         }
-        // Left behind what the dialog covers, focus is on the dialog.
+        // Left behind what the dialog covers, or gone with what had it in the dialog, focus is on the dialog.
         let focus = match self.modals.last() {
-            Some(modal) if !nodes.iter().any(|(id, _)| *id == focus) => *modal,
+            Some(modal)
+                if focus == ROOT_NODE_ID || !nodes.iter().any(|(id, _)| *id == focus) =>
+            {
+                *modal
+            }
             _ => focus,
         };
         let update = TreeUpdate {
@@ -1213,29 +1220,42 @@ fn is_a_field(role: accesskit::Role) -> bool {
     )
 }
 
-/// Leaves only what is live in `id`, and what holds it: whether anything is.
-fn keeps_what_is_live(id: NodeId, all: &mut FxHashMap<NodeId, accesskit::Node>) -> bool {
+/// What a role says of how what changes in it is read out, as ARIA has it: a status politely, an alert at once.
+pub(crate) fn live_by_role(role: accesskit::Role) -> Option<accesskit::Live> {
+    match role {
+        accesskit::Role::Status => Some(accesskit::Live::Polite),
+        accesskit::Role::Alert => Some(accesskit::Live::Assertive),
+        _ => None,
+    }
+}
+
+/// What of `id` is live, in what holds it: none of it where nothing is. What can be pressed isn't kept for what is live in
+/// it, which is then read alone.
+fn what_is_live(id: NodeId, all: &mut FxHashMap<NodeId, accesskit::Node>) -> Vec<NodeId> {
     let Some(node) = all.get(&id) else {
-        return false;
+        return Vec::new();
     };
     if node.live().is_some_and(|live| live != accesskit::Live::Off) {
-        return true;
+        return vec![id];
     }
+    let pressed = node.supports_action(accesskit::Action::Click);
     let left: Vec<NodeId> = (node.children().to_vec().into_iter())
-        .filter(|child| keeps_what_is_live(*child, all))
+        .flat_map(|child| what_is_live(child, all))
         .collect();
-    let any = !left.is_empty();
+    if left.is_empty() || pressed {
+        return left;
+    }
     if let Some(node) = all.get_mut(&id) {
         node.set_children(left);
     }
-    any
+    vec![id]
 }
 
 #[cfg(test)]
 mod tests {
     // Import specific items rather than glob-importing `super`, which would pull
     // in gpui's own `test` attribute macro and shadow the standard one.
-    use super::{A11y, A11yNodeBuilder, ROOT_NODE_ID};
+    use super::{A11y, A11yNodeBuilder, ROOT_NODE_ID, live_by_role};
     use crate::FocusId;
     use accesskit::{NodeId, Role};
     use std::sync::{Arc, atomic::AtomicBool};
@@ -1499,5 +1519,46 @@ mod tests {
 
         let update = a11y.end_frame(Default::default());
         assert_eq!(update.focus, a);
+    }
+
+    /// Behind a modal dialog what is live still speaks, in what holds it, but for what can be pressed: that is out of
+    /// reach, and what is live in it is read alone.
+    #[test]
+    fn behind_a_modal_what_is_live_is_kept_without_the_button_it_is_in() {
+        let [article, words, copy, copied, dialog] = [1, 2, 3, 4, 5].map(NodeId);
+        let mut builder = new_builder();
+        builder.push(article, accesskit::Node::new(Role::Article));
+        builder.push(words, accesskit::Node::new(Role::Label));
+        builder.pop();
+        let mut button = accesskit::Node::new(Role::Button);
+        button.add_action(accesskit::Action::Click);
+        builder.push(copy, button);
+        let mut region = accesskit::Node::new(Role::Label);
+        region.set_live(accesskit::Live::Polite);
+        builder.push(copied, region);
+        builder.pop();
+        builder.pop();
+        builder.pop();
+        builder.push(dialog, accesskit::Node::new(Role::Dialog));
+        builder.set_modal();
+        builder.pop();
+        let update = builder.finalize();
+        let held = |of: NodeId| {
+            (update.nodes.iter())
+                .find(|(id, _)| *id == of)
+                .map(|(_, node)| node.children().to_vec())
+        };
+        assert_eq!(held(ROOT_NODE_ID), Some(vec![article, dialog]));
+        assert_eq!(held(article), Some(vec![copied]));
+        assert_eq!((held(words), held(copy)), (None, None));
+        // Nothing in it has the focus: it is on the dialog, not on the window.
+        assert_eq!(update.focus, dialog);
+    }
+
+    #[test]
+    fn a_status_is_read_out_politely_and_an_alert_at_once() {
+        assert_eq!(live_by_role(Role::Status), Some(accesskit::Live::Polite));
+        assert_eq!(live_by_role(Role::Alert), Some(accesskit::Live::Assertive));
+        assert_eq!(live_by_role(Role::Group), None);
     }
 }

@@ -1,0 +1,115 @@
+From 1198885f8dbf4484ec33124c987c544b8221d8d9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 12:56:00 +0000
+Subject: [PATCH] A window whose GPU doesn't come back is drawn by software
+
+---
+ gpui_renderer_wgpu/src/wgpu_context.rs  |  5 +++
+ gpui_renderer_wgpu/src/wgpu_renderer.rs | 43 +++++++++++++++++++++----
+ 2 files changed, 42 insertions(+), 6 deletions(-)
+
+diff --git a/gpui_renderer_wgpu/src/wgpu_context.rs b/gpui_renderer_wgpu/src/wgpu_context.rs
+index a8642f8..ebed422 100644
+--- a/gpui_renderer_wgpu/src/wgpu_context.rs
++++ b/gpui_renderer_wgpu/src/wgpu_context.rs
+@@ -139,6 +139,11 @@ impl WgpuContext {
+         Self::new_with_options(instance, surface, config, compositor_gpu, false)
+     }
+ 
++    /// Whether software draws, there being no GPU, or none taken.
++    pub fn is_software(&self) -> bool {
++        self.adapter.get_info().device_type == wgpu::DeviceType::Cpu
++    }
++
+     #[cfg(not(target_family = "wasm"))]
+     pub fn new_rejecting_software(
+         instance: wgpu::Instance,
+diff --git a/gpui_renderer_wgpu/src/wgpu_renderer.rs b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index ae5d8f4..e6b79cd 100644
+--- a/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -186,6 +186,22 @@ enum InstanceData {
+     },
+ }
+ 
++/// How long a window's GPU has been looked for since it was lost.
++#[derive(Default)]
++struct Recovery {
++    was_software: bool,
++    tried: u32,
++}
++
++impl Recovery {
++    /// How often a GPU is looked for, a third of a second apart, before software is taken for it.
++    const TRIES: u32 = 10;
++
++    fn takes_software(&self) -> bool {
++        self.was_software || self.tried >= Self::TRIES
++    }
++}
++
+ /// GPU resources that must be dropped together during device recovery.
+ struct WgpuResources {
+     device: Arc<wgpu::Device>,
+@@ -256,6 +272,8 @@ pub struct WgpuRenderer {
+     max_texture_size: u32,
+     is_bgr: bool,
+     failed_frame_count: u32,
++    /// Whether the device lost was software's, and how often a GPU has been looked for since.
++    recovery: Recovery,
+     device_errors: Arc<DeviceErrorState>,
+     observed_error_generation: u64,
+     last_surface_error: Option<String>,
+@@ -511,6 +529,7 @@ impl WgpuRenderer {
+             max_texture_size,
+             is_bgr: false,
+             failed_frame_count: 0,
++            recovery: Recovery::default(),
+             device_errors: Arc::clone(context.errors()),
+             observed_error_generation: 0,
+             last_surface_error: None,
+@@ -2394,6 +2413,12 @@ impl WgpuRenderer {
+         let surface = if needs_new_context {
+             log::warn!("GPU device lost, recreating context...");
+ 
++            if let Some(lost) = gpu_context.borrow().as_ref() {
++                self.recovery.was_software = lost.is_software();
++            }
++            let takes_software = self.recovery.takes_software();
++            self.recovery.tried += 1;
++
+             // Drop old resources to release Arc<Device>/Arc<Queue> and GPU resources
+             self.state = RendererState::Released;
+             *gpu_context.borrow_mut() = None;
+@@ -2402,16 +2427,22 @@ impl WgpuRenderer {
+             // recreate the context without software renderers. If this fails
+             // the caller should request another frame and retry — the real GPU
+             // may need more time to come back (e.g. after suspend/resume).
++            // One that doesn't come back (unplugged, its driver gone) isn't
++            // waited for longer: software draws the window from then on.
+             std::thread::sleep(std::time::Duration::from_millis(350));
+ 
+             let instance = WgpuContext::instance(Some(Box::new(window.clone())));
+             let surface = create_surface(&instance, window_handle.as_raw())?;
+-            let new_context = WgpuContext::new_rejecting_software(
+-                instance,
+-                &surface,
+-                &config,
+-                self.compositor_gpu,
+-            )?;
++            let new_context = if takes_software {
++                WgpuContext::new(instance, &surface, &config, self.compositor_gpu)?
++            } else {
++                WgpuContext::new_rejecting_software(
++                    instance,
++                    &surface,
++                    &config,
++                    self.compositor_gpu,
++                )?
++            };
+             *gpu_context.borrow_mut() = Some(new_context);
+             surface
+         } else {
+-- 
+2.43.0
+

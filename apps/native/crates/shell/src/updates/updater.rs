@@ -298,6 +298,11 @@ impl Updater {
         }
     }
 
+    /// Whether the update goes in only by an administrator's password.
+    pub fn asks(&self) -> bool {
+        self.installs.asks()
+    }
+
     /// Puts the update downloaded in place, as Althar quits, and opens it where the person asked to restart into it;
     /// why not, where it couldn't.
     pub fn install_on_quit(&self) -> Result<(), String> {

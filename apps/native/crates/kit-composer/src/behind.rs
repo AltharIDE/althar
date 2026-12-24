@@ -650,8 +650,7 @@ impl RenderOnce for Behind {
         let said = heard_now.map(|h| h.text).unwrap_or_default();
         let live = El::new()
             .tag("span")
-            .attr("aria-live", "polite")
-            .element(althar_kit::aria::says((id, "heard"), said.clone()))
+            .live((id, "heard"))
             .map(|live| match said.is_empty() {
                 true => live,
                 false => live.element(VisuallyHidden::new(said)),
