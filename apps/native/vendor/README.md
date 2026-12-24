@@ -705,6 +705,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 162. **Words are struck through where Chromium strikes them** (`gpui`). The line stood a pixel low. Its middle is two thirds
     of the font's ascent under the top of the words, its top rounded to a device pixel, and it is as many whole pixels
     thick as its thickness has.
+163. **No line is drawn under a "…" or through it** (`gpui`). The "…" of a line cut short took the underline and the
+    strike-through of the words before it, where Chromium draws neither.
 
 ### What the patches don't do yet
 

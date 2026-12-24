@@ -783,16 +783,25 @@ fn truncate_runs(
         let run_end = run_start + run.len;
         let mut prefix_len = removed.start.saturating_sub(run_start).min(run.len);
         let mut suffix_len = run_end.saturating_sub(removed.end).min(run.len);
+        let mut affix_len = 0;
         if (run_start..run_end).contains(&affix_index) {
-            if truncate_from == TruncateFrom::Start {
+            if run.underline.is_some() || run.strikethrough.is_some() {
+                affix_len = affix.len();
+            } else if truncate_from == TruncateFrom::Start {
                 suffix_len += affix.len();
             } else {
                 prefix_len += affix.len();
             }
         }
-        for len in [prefix_len, suffix_len] {
+        // No line is drawn under the affix or through it, as Chromium draws none of a "…".
+        for (len, is_affix) in [(prefix_len, false), (affix_len, true), (suffix_len, false)] {
             if len > 0 {
-                result_runs.push(TextRun { len, ..run.clone() });
+                let mut result_run = TextRun { len, ..run.clone() };
+                if is_affix {
+                    result_run.underline = None;
+                    result_run.strikethrough = None;
+                }
+                result_runs.push(result_run);
             }
         }
         run_start = run_end;
@@ -1732,8 +1741,25 @@ mod tests {
             ),
             vec![TextRun {
                 len: 7,
-                ..single_run
+                ..single_run.clone()
             }],
+        );
+
+        // Struck through or underlined, the words are, and not the "…".
+        let struck = TextRun {
+            strikethrough: Some(crate::StrikethroughStyle::default()),
+            underline: Some(crate::UnderlineStyle::default()),
+            ..single_run.clone()
+        };
+        assert_eq!(
+            truncate_runs(std::slice::from_ref(&struck), 4..12, "…", TruncateFrom::End),
+            vec![
+                TextRun { len: 4, ..struck },
+                TextRun {
+                    len: 3,
+                    ..single_run
+                }
+            ],
         );
     }
 
