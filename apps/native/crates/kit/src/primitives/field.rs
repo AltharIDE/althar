@@ -477,7 +477,7 @@ impl RenderOnce for Field {
             });
         let description = self.description.clone();
         let large = self.props.size == FieldSize::Large && !self.area;
-        let disabled = self.props.disabled;
+        let disabled = self.props.disabled || crate::control::fieldset_disabled(cx);
         let invalid = self.props.invalid;
         let rows = self.props.rows.unwrap_or(5);
         let font = if large { LARGE } else { SIZE };
