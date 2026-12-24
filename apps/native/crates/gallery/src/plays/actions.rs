@@ -793,6 +793,23 @@ impl<H: Host> Driver<'_, H> {
         top: Option<&Measure>,
         left: Option<&Measure>,
     ) -> Run<()> {
+        let before = self.named();
+        self.scroll_to(target, top, left)?;
+        self.frame()?;
+        if self.named() != before {
+            // What a scroll brings or takes away does so in the frame after it, when a browser says that it scrolled; what
+            // the play does then, it does from there.
+            self.frame_after(self.window.next_frame())?;
+        }
+        Ok(())
+    }
+
+    fn scroll_to(
+        &mut self,
+        target: &Target,
+        top: Option<&Measure>,
+        left: Option<&Measure>,
+    ) -> Run<()> {
         let element = self.one(target)?;
         // Chromium keeps what is set at a whole pixel, and a script reads it back so.
         let top = (top.map(|top| self.measure(top)).transpose()?).map(f64::round);
@@ -863,9 +880,11 @@ impl<H: Host> Driver<'_, H> {
                 let room = page.dom[at].bounds.bottom() - from.y;
                 from.y += (room - bounds.size.height) / 2.;
             }
+            // To a whole pixel, half of one up, as Chromium's goes.
+            let whole = |to: Pixels| (to + px(0.5)).floor();
             let to = point(
-                (far.x + bounds.left() - from.x).clamp(px(0.), most.x),
-                (far.y + bounds.top() - from.y).clamp(px(0.), most.y),
+                whole(far.x + bounds.left() - from.x).clamp(px(0.), most.x),
+                whole(far.y + bounds.top() - from.y).clamp(px(0.), most.y),
             );
             if to != far {
                 self.op(Op::ScrollTo(Held::Dom(at), to))?;

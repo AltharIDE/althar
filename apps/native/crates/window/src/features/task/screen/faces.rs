@@ -66,13 +66,8 @@ impl TaskScreen {
         let rounds = self.made(head, items, now, cx);
         let rounds_drawn = rounds.draws.clone();
         let rows_drawn = rounds.clone();
-        let rows = RowsOf::new(
-            head,
-            items,
-            self.heard,
-            self.conversation().pending(),
-            self.tick(head, now),
-        );
+        let rows = RowsOf::new(head, items, self.heard, self.conversation().pending());
+        let tick = self.tick(head, now);
         let revealed = self.revealed.borrow().clone();
         let count = rounds.blocks.len();
         let moves = messages_of(rounds.blocks.iter().filter_map(|block| match &**block {
@@ -184,6 +179,7 @@ impl TaskScreen {
                     of: rows.clone(),
                     block: rows_drawn.block(at - 1)?,
                     revealed: revealed.clone(),
+                    times: rows_drawn.times(at - 1, tick),
                 }))
             })
             .ending(ending)

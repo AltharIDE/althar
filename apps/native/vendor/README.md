@@ -772,6 +772,15 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     its side. As CSS's scrollable overflow has it, that counts too; what a box clips still doesn't.
 180. **An input marks its wrong words as Chromium does** (`gpui-base`). With patch 176's mark, where they had an editor's
     diagnostic.
+181. **What is kept goes where it is scrolled to** (`gpui`, `gpui-base`). A kept part (patch 107) that moved was drawn
+    again in every frame of a scroll, a tall row whole. One that says it travels (`Kept::travels`) is put there from the
+    last frame: what it painted, its hitboxes and its tab stops, by whole device pixels, cut where its scroller now cuts it
+    (`PaintOperation::Cut`); it is painted up to 600 px past that, to have what comes into sight. The closures of its
+    elements hold where they were drawn, so it is drawn where it is before anything but the wheel is heard
+    (`Window::settle`), and once it has rested for 80 ms. It isn't put but drawn there with a button down, with something
+    over the window, by part of a pixel, with a blur, a path or an animation in it, read whole, or where an
+    element says its look or what it tells goes by where it stands (`Window::stands_here`). What is in sight is asked of
+    `Window::shown_mask`.
 182. **What is live is said to be, and what can be pressed is out of reach behind a dialog** (`gpui`). A status and an alert
     are live by their role, as ARIA has it, where AccessKit reads out only what a node says is live. Behind a modal
     dialog what is live still speaks (patch 109), and what holds it was kept with it: a Copy button, for the region in it
@@ -796,7 +805,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 186. **What a transform moves is scrolled to where it is shown** (`taffy`, `gpui`). Patch 179 counted a box where it is laid
     out. A conversation's wide picture begins at the middle of its column and is moved back by half of itself, so the
     conversation scrolled sideways and kept the room of a scrollbar at its foot, where its last line was cut. A style says
-    how far its transform moves it at rest (`Style::moved`), and what holds it scrolls by that.
+    how far its transform moves it at rest (`Style::moved`), and what holds it scrolls by that. The room it takes in the
+    flow of what scrolls it itself stays, with the space after it, as Chromium keeps it.
 189. **A window whose GPU doesn't come back is drawn by software** (`gpui_renderer_wgpu`). Once a device was lost, only another
     GPU was taken for it, looked for each frame for as long as it took: a computer whose GPU is gone (an external one
     unplugged, a driver that stays down), or that never had one, showed its last frame for good. Software is taken after ten
@@ -808,6 +818,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     dropped as the process ends, and may ask for work or a timer as it goes. The thread pool raises an exception at that
     (0xC000000D), by which an app that quit as it was asked to had crashed: Windows reported it, and Althar's next launch
     said so.
+192. **What the app gives the focus can be scrolled to** (`gpui`). A browser scrolls to what a page focuses itself, and only
+    what Tab reached was (`Window::reveal_focus`).
 193. **A list scrolls by whole pixels** (`gpui`). Its rows were painted at the fraction of a pixel its scroll stood at, where
     every other box is offset by whole ones and Chromium keeps any scroll to the display's pixels: each row's words and
     lines were snapped on their own from there, and half of them stood a pixel off. The rows are painted from the scroll
