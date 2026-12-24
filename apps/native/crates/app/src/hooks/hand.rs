@@ -174,7 +174,7 @@ pub(super) fn click(
     Ok(json!({}))
 }
 
-fn pointer(
+pub(super) fn pointer(
     does: &str,
     position: gpui_kit::Point<gpui_kit::Pixels>,
     button: Option<&str>,

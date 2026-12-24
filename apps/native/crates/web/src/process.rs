@@ -66,6 +66,9 @@ impl Launch {
         if self.headless {
             command.env("ALTHAR_WEB_PLATFORM", "headless");
         }
+        if cfg!(target_os = "linux") && !reads_names(|name| std::env::var(name).ok()) {
+            command.env("LC_ALL", "C.UTF-8");
+        }
         let search = if cfg!(target_os = "linux") {
             Some("LD_LIBRARY_PATH")
         } else if cfg!(windows) {
@@ -84,6 +87,16 @@ impl Launch {
         }
         command
     }
+}
+
+/// Whether the session's locale has every file's name, by `variable`, which gives each of the environment's: without one,
+/// Chromium ends where a page is given a file whose name isn't in ASCII.
+fn reads_names(variable: impl Fn(&str) -> Option<String>) -> bool {
+    let locale = (["LC_ALL", "LC_CTYPE", "LANG"].into_iter())
+        .find_map(|name| variable(name).filter(|locale| !locale.is_empty()))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    locale.contains("utf-8") || locale.contains("utf8")
 }
 
 /// Lets Windows' app containers read and run the helper and CEF: Chromium's sandbox puts the process that does a page's
@@ -274,6 +287,19 @@ impl Drop for Process {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_locale_with_every_name_is_known_by_the_first_that_says_one() {
+        let of = |set: &[(&str, &str)]| {
+            reads_names(|name| {
+                (set.iter().find(|(one, _)| *one == name)).map(|(_, value)| (*value).to_owned())
+            })
+        };
+        assert!(of(&[("LANG", "hu_HU.UTF-8")]));
+        assert!(of(&[("LC_ALL", ""), ("LC_CTYPE", "C.utf8"), ("LANG", "C")]));
+        assert!(!of(&[("LC_ALL", "C"), ("LANG", "hu_HU.UTF-8")]));
+        assert!(!of(&[]));
+    }
 
     #[test]
     fn the_helper_finds_cef_where_it_was_unpacked() {

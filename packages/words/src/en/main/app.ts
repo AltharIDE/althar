@@ -58,6 +58,10 @@ const unopened = {
   earlierOnes: (address: string) => `An earlier version may still open here: ${address}`,
   bodyOnLinux:
     'Althar draws with Vulkan, and this computer has no driver for it. On most systems the package is mesa-vulkan-drivers. Your projects are as you left them.',
+  /** In the terminal it was started from: no screen is there to open on, as over ssh. */
+  noDisplay: 'Althar opens in a window, and there is no display here to open it on. Start it from your desktop.',
+  /** The same, where one is named and doesn’t answer; `named` is as the environment says it, DISPLAY=:0. */
+  displaySilent: (named: string) => `Althar can’t reach the display it was given (${named}). Start it from your desktop.`,
 }
 
 /** What a window on another computer's workspace is told where it asks for something of this computer's. */
