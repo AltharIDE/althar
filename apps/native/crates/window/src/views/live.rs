@@ -93,6 +93,28 @@ pub fn hears<V: 'static>(runtime: Runtime, cx: &mut Context<V>) -> (Scope, Task<
     (scope, hearing)
 }
 
+/// `scope`, for the ticks of the view's own clock: the view is notified as ever, and `ticked` tells it first that it is only
+/// for the time. The task it gives runs while the view holds it.
+pub fn clocked<V: 'static>(
+    scope: &Scope,
+    cx: &mut Context<V>,
+    ticked: fn(&mut V),
+) -> (Scope, Task<()>) {
+    let (telling, told) = once_drawn();
+    let hearing = cx.spawn(async move |this, cx| {
+        while told.next().await {
+            let told = this.update(cx, |this, cx| {
+                ticked(this);
+                cx.notify();
+            });
+            if told.is_err() {
+                break;
+            }
+        }
+    });
+    (scope.told_to(telling), hearing)
+}
+
 /// What streams on the thread a view shows, an agent's words and a command's output: a view that reads it as it draws is
 /// drawn again as it moves, and those that only observe the view, its composer, the board beside it, are not.
 pub struct Streams {
@@ -148,7 +170,7 @@ impl Streams {
 }
 
 /// What tells of a change, and what is told: once for however many came before it is next asked.
-fn once_drawn() -> (impl Fn() + 'static, Told) {
+pub(crate) fn once_drawn() -> (impl Fn() + 'static, Told) {
     let (telling, told) = async_channel::unbounded::<()>();
     (
         move || {
@@ -158,11 +180,11 @@ fn once_drawn() -> (impl Fn() + 'static, Told) {
     )
 }
 
-struct Told(async_channel::Receiver<()>);
+pub(crate) struct Told(async_channel::Receiver<()>);
 
 impl Told {
     /// Once something changed; false as nothing is left to tell it.
-    async fn next(&self) -> bool {
+    pub(crate) async fn next(&self) -> bool {
         let heard = self.0.recv().await.is_ok();
         while self.0.try_recv().is_ok() {}
         heard

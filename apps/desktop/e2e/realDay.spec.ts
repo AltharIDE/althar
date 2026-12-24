@@ -472,6 +472,16 @@ test('a working day on a real repository', async () => {
           () => press(line),
           () => page.getByRole('textbox', { name: /^Comment on/ }),
         )
+        await step('a key held in it', async () => {
+          hand('keydown', 'w')
+          await sleep(2000)
+          hand('keyup', 'w')
+        })
+        await step('the pointer moved fast over it', async () => {
+          const [x = '', y = ''] = await onDisplay(900, 200)
+          const around = Array.from({ length: 200 }, (_, i) => ['mousemove', x, String(Number(y) + (i % 40) * 12), 'sleep', '0.005'])
+          hand(...around.flat())
+        })
         await step('write it', async () => {
           type('Say why here, in one line.')
           key('Return')

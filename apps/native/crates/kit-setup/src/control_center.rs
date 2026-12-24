@@ -86,7 +86,7 @@ pub(crate) fn opening(id: &ElementId, window: &mut Window, cx: &mut App) -> Rc<O
 /// the focus while the frame that leaves it out is made.
 pub(crate) fn focus_where_lost(focus: &gpui_kit::FocusHandle, window: &mut Window, cx: &mut App) {
     if window.focused(cx).is_none() {
-        focus.focus(window, cx);
+        althar_kit::dom::focus_in_view(focus, window, cx);
         return;
     }
     let focus = focus.clone();
@@ -95,7 +95,7 @@ pub(crate) fn focus_where_lost(focus: &gpui_kit::FocusHandle, window: &mut Windo
             .focused(cx)
             .is_none_or(|focused| !focused.is_rendered(window))
         {
-            focus.focus(window, cx);
+            althar_kit::dom::focus_in_view(&focus, window, cx);
         }
     });
 }

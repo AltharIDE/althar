@@ -14,6 +14,19 @@ use gpui_kit::{App, ElementId, FocusHandle, Subscription, Window};
 /// How long what was pressed to open a part may take to go, as a menu fades with the focus in it.
 const LEAVING: Duration = Duration::from_millis(400);
 
+/// Gives `to` the focus and scrolls it into view, as a browser's `focus()` does: what this frame draws first, once it is
+/// drawn.
+pub fn focus_in_view(to: &FocusHandle, window: &mut Window, cx: &mut App) {
+    to.focus(window, cx);
+    let to = to.clone();
+    let shows = move |window: &mut Window, cx: &mut App| {
+        if to.is_focused(window) {
+            window.reveal_focus(cx);
+        }
+    };
+    window.on_next_frame(shows);
+}
+
 /// Whether what was drawn this frame still waits to hear that focus went with what it replaced.
 #[derive(Default)]
 struct Waiting {
@@ -44,7 +57,7 @@ pub fn takes_lost_focus(
                 let now = cx.background_executor().now();
                 let leaving = waiting.leaving.take().is_some_and(|until| now < until);
                 if std::mem::take(&mut waiting.moved) || leaving {
-                    part.focus(window, cx);
+                    focus_in_view(&part, window, cx);
                 }
             }));
         });
@@ -57,7 +70,7 @@ pub fn takes_lost_focus(
         return;
     }
     if !window.focus_stands() {
-        return to.focus(window, cx);
+        return focus_in_view(to, window, cx);
     }
     waiting.update(cx, |waiting, _| waiting.moved = true);
     let part = to.clone();
@@ -65,7 +78,7 @@ pub fn takes_lost_focus(
         // Not heard where this frame is the first to listen: what it drew says whether the focus still stands.
         let moved = waiting.update(cx, |waiting, _| std::mem::take(&mut waiting.moved));
         if moved && !window.focus_stands() {
-            part.focus(window, cx);
+            focus_in_view(&part, window, cx);
         }
     });
 }

@@ -505,6 +505,7 @@ jobs:
         smallChangeTeam startup stopped suspended switching tables taskFolderPlace taskMerge tools trello unplanned unread
         usage waiting waitingForPerson webReach welcome workspaceSetup workspaceTerminal workspaceTools workspaceWork
         workspaces
+        thisComputer
         readAhead threadPlace zoom readAloud copiedWords conversationDay documentBeside threadStreams
         ' }}
       # Windows takes longest, and a spec that fails there waits four minutes, twice.

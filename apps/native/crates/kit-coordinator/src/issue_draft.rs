@@ -596,7 +596,8 @@ impl IssueDraft {
                     .busy(self.props.saving)
                     .on_click(move |_, window, cx| press_save(window, cx)),
             );
-        let form = el(&STYLES, "form")
+        let form = El::new()
+            .maybe_class(&STYLES, "form")
             .tag("form")
             .on(div()
                 .id(named(&id, "form"))

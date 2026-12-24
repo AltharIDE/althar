@@ -33,6 +33,9 @@ fn about_header(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     if let Some(heard) = props.handler("onNotes") {
         header = header.on_notes(move |_, _| heard.call(()));
     }
+    if let Some(heard) = props.handler("onLicences") {
+        header = header.on_licences(move |_, _| heard.call(()));
+    }
     if let Some(heard) = props.handler("onReport") {
         header = header.on_report(move |_, _| heard.call(()));
     }
