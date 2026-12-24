@@ -56,6 +56,8 @@ const LEAD: f32 = 30.;
 const LEAD_AFTER_YOU: f32 = 6.;
 /// How many blocks each way of the view's top are looked at for having changed: more than show and [`OVERSCAN`] holds.
 const NEAR: usize = 40;
+/// How many of them are measured again in a frame where they say what they said, and only what is around them moved.
+const AROUND: usize = 2;
 /// Threads whose heights are kept, at most.
 const MEMORIES: usize = 40;
 
@@ -212,14 +214,26 @@ impl Blocks {
         // What opens the thread goes with those near: it says it reads what came before while that comes in under it. And it
         // is measured from the start, as it is like no other block: one never laid out stands as tall as they are on average.
         let near = top.saturating_sub(NEAR)..count.min(top + NEAR);
-        let changed =
-            (0..near.start.min(1))
-                .chain(near)
-                .filter(|&at| match measured.get(&blocks[at].key) {
-                    Some(was) => *was != of(at),
-                    None => at == 0,
-                });
-        list.measure_again(changed.collect::<Vec<_>>());
+        let (mut changed, mut around) = (Vec::new(), Vec::new());
+        for at in (0..near.start.min(1)).chain(near) {
+            match (measured.get(&blocks[at].key), of(at)) {
+                (Some(was), now) if *was == now => {}
+                (Some(was), now) if says_the_same(was, &now) => {
+                    // One in view is laid out anyway.
+                    if list.bounds_for_item(at).is_none() {
+                        around.push(at);
+                    }
+                }
+                (Some(_), _) => changed.push(at),
+                (None, _) if at == 0 => changed.push(at),
+                (None, _) => {}
+            }
+        }
+        // Any model moves what is around every block, and hardly ever how tall one is: laid out all at once, dozens far out
+        // of sight held the frame up, and stayed in memory with it. Those next to the view first.
+        around.sort_by_key(|at| at.abs_diff(top));
+        changed.extend(around.into_iter().take(AROUND));
+        list.measure_again(changed);
     }
 
     pub fn len(&self) -> usize {
@@ -437,6 +451,8 @@ type DrawnFrom = Rc<dyn Fn(usize) -> Option<DrawnOf>>;
 pub struct DrawnOf {
     of: Rc<dyn Any>,
     same: fn(&dyn Any, &dyn Any) -> bool,
+    /// Whether it says itself what it said, whatever is around it.
+    says: fn(&dyn Any, &dyn Any) -> bool,
     every_frame: bool,
 }
 
@@ -448,7 +464,19 @@ impl DrawnOf {
                 let (one, other) = (one.downcast_ref::<T>(), other.downcast_ref::<T>());
                 one.is_some() && one == other
             },
+            says: |_, _| false,
             every_frame: false,
+        }
+    }
+
+    /// Of what a block says itself and what is around it, told apart by [`SaysItself`].
+    pub fn around<T: SaysItself + 'static>(of: T) -> DrawnOf {
+        DrawnOf {
+            says: |one, other| {
+                let (one, other) = (one.downcast_ref::<T>(), other.downcast_ref::<T>());
+                matches!((one, other), (Some(one), Some(other)) if one.says_the_same(other))
+            },
+            ..DrawnOf::new(of)
         }
     }
 
@@ -468,8 +496,23 @@ impl PartialEq for DrawnOf {
     }
 }
 
+/// What a block is drawn from, part of which it says itself.
+pub trait SaysItself: PartialEq {
+    /// Whether it says itself what `other` did: how tall it is then changes only by what is around it, which is seldom.
+    fn says_the_same(&self, other: &Self) -> bool;
+}
+
 /// All a block's row is drawn from: what its consumer draws it from, where it stands, and how wide its column is.
 type Of = (Option<DrawnOf>, Set, bool);
+
+/// Whether a block that isn't drawn from what it was says itself, and stands, as it did.
+fn says_the_same((one, stood, was): &Of, (other, stands, is): &Of) -> bool {
+    let says = match (one, other) {
+        (Some(one), Some(other)) => (one.says)(&*one.of, &*other.of),
+        _ => false,
+    };
+    says && stood == stands && was == is
+}
 
 /// A long thread, drawn in part: the scroller, and in it each block near the view in the thread's column.
 #[derive(IntoElement)]
@@ -791,7 +834,7 @@ mod tests {
         Role, Styled as _, Window, div, point, px, size,
     };
 
-    use super::{Block, Blocks, DrawnOf, Ending, NameAt, VirtualBlocks};
+    use super::{AROUND, Block, Blocks, DrawnOf, Ending, NameAt, SaysItself, VirtualBlocks};
     use crate::{
         flow_test::{app, frame, keys, nodes, open, opus},
         part::{Held, IntoEl as _},
@@ -1234,6 +1277,21 @@ mod tests {
         list: Rc<RefCell<Vec<(String, f32)>>>,
         /// One drawn in every frame.
         every: Rc<Cell<Option<usize>>>,
+        /// What is around them all, where something is; and how many of them were made.
+        around: Rc<Cell<Option<u32>>>,
+        made: Rc<Cell<usize>>,
+    }
+
+    #[derive(PartialEq)]
+    struct Within {
+        tall: f32,
+        around: u32,
+    }
+
+    impl SaysItself for Within {
+        fn says_the_same(&self, other: &Within) -> bool {
+            self.tall == other.tall
+        }
     }
 
     impl Column {
@@ -1271,11 +1329,17 @@ mod tests {
             open(app, move |_, _| {
                 let (list, tall) = (column.list.clone(), column.list.clone());
                 let every = column.every.get();
+                let (around, made) = (column.around.get(), column.made.clone());
                 let blocks = VirtualBlocks::new(&column.thread, move |at, _, _| {
+                    made.set(made.get() + 1);
                     vec![Held::any(div().w_full().h(px(list.borrow()[at].1)))]
                 })
                 .drawn_from(move |at| {
-                    let of = DrawnOf::new(tall.borrow()[at].1);
+                    let tall = tall.borrow()[at].1;
+                    let of = match around {
+                        Some(around) => DrawnOf::around(Within { tall, around }),
+                        None => DrawnOf::new(tall),
+                    };
                     Some(if every == Some(at) {
                         of.every_frame()
                     } else {
@@ -1339,6 +1403,44 @@ mod tests {
         frame(cx);
         frame(cx);
         assert_eq!((most(&column), column.top("b6", cx)), (400., was));
+    }
+
+    /// What is around every block moves with any model: those out of sight are looked at a few at a time, not all in a
+    /// frame, and one that says something else itself is measured at once.
+    #[test]
+    fn what_is_around_them_all_moves_and_few_out_of_sight_are_measured_in_a_frame() {
+        let mut app = app();
+        let column = Column::new(0, 30);
+        column.around.set(Some(0));
+        let cx = column.show(&mut app);
+        let most = |column: &Column| f32::from(column.thread.0.list.max_offset_for_scrollbar().y);
+        // Every one was in view once.
+        for _ in 0..30 {
+            column.thread.scroll_by(-100.);
+            frame(cx);
+        }
+        for _ in 0..30 {
+            column.thread.scroll_by(100.);
+            frame(cx);
+        }
+        frame(cx);
+        assert_eq!(most(&column), 2200.);
+        column.made.set(0);
+        frame(cx);
+        let still = column.made.get();
+        column.around.set(Some(1));
+        frame(cx);
+        // Eight of 100 px in view, or nine with a part of one at each end.
+        assert!(
+            column.made.get() <= still + 9 + AROUND,
+            "{} made",
+            column.made.get()
+        );
+        assert_eq!(most(&column), 2200.);
+        column.around.set(Some(2));
+        column.grow("b2", 184.);
+        frame(cx);
+        assert_eq!(most(&column), 2284.);
     }
 
     /// A thread opens at its bottom, past where its first block is laid out: the scrollbar knows it all the same.

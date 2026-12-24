@@ -118,7 +118,7 @@ test('told to end by a signal, it asks as Quit does, and a second one ends it', 
 
 test('it ends with its session, which ends its runtime with it', async () => {
   test.skip(process.platform === 'win32', 'Windows ends a session by its own word, not a signal')
-  test.skip(appKind() === 'electron', 'the native app’s own runtime')
+  test.skip(appKind() === 'electron', 'its driver can’t name Electron’s runtime; tests/main/quit/quit.test.ts has it')
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const app = await launch(home, ASKS)
   try {
