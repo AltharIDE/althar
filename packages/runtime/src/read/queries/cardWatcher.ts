@@ -4,6 +4,7 @@ import { SqlClient } from 'effect/sql'
 import { ChangeCause, Database, Ledger } from '@althar/persistence-sqlite'
 
 import { Background } from '../../kit/background/background'
+import { afterOpen } from '../../kit/background/startup'
 import { type BoardRow, cardsAsOf, putCardsAsOf, putProjection } from './boardProjections'
 import { callsIn } from './calls'
 import { type Cards, onHome } from './cards'
@@ -18,7 +19,7 @@ const CARDS_GATHER = Duration.millis(50)
  * written: each starts git, so few. On a loop of their own, so no card that moved waits for one, and those of a task at work,
  * waiting on the person or on a screen first: all are as they stand within seconds of Althar opening, though its agents work.
  */
-const LOOKS_AT_ONCE = 4
+const LOOKS_AT_ONCE = 3
 /** How often it is written how far the cards are worked out: behind, it costs only cards worked out again as Althar opens. */
 const AS_OF_APART = Duration.seconds(5)
 
@@ -311,6 +312,8 @@ export const watchCards = (
         // Asked for from the start, though which presses most is known only once where each task stands is read.
         yield* loop.claim(projections.asks)
         yield* Deferred.await(primed)
+        // The first screen draws first: git beside it slows it, and it shows the cards as they were last written.
+        yield* afterOpen(Effect.void)
         yield* Effect.forever(Effect.andThen(loop.take(projections.asks), loop.round(lookAtNext)))
       }),
     )
