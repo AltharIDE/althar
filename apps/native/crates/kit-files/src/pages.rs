@@ -5,11 +5,11 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use althar_kit::{
     css::{El, Module, el},
-    foundations::{IconName, picture::Picture},
+    foundations::picture::Picture,
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, Role,
+    App, ElementId, Entity, InteractiveElement as _, IntoElement, Role,
     StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div,
 };
 
@@ -437,14 +437,6 @@ impl PagesView {
         }
     }
 }
-
-#[allow(dead_code)]
-fn _icon() -> IconName {
-    IconName::Search
-}
-
-#[allow(dead_code)]
-fn _any(_: AnyElement) {}
 
 #[cfg(test)]
 mod tests {

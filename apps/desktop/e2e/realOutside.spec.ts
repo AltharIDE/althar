@@ -62,8 +62,10 @@ test('a link in the conversation reaches the browser whole, and a folder of Alth
       .getByRole('main')
       .getByRole('button', { name: /^Show in (Finder|Explorer), Logs$/ })
       .click()
-    await expect.poll(() => inFileManager().folders).toContain(join(home, 'profile', 'logs'))
-    pictureScreen('test-results/real-outside-folder.png')
+    await expect
+      .poll(() => inFileManager().folders)
+      .toContain(join(home, 'profile', 'logs'))
+      .finally(() => pictureScreen('test-results/real-outside-folder.png'))
   } finally {
     await app.close()
     server.close()
@@ -81,10 +83,13 @@ test('a report with nowhere to go is saved in Downloads, and shown there chosen'
     const dialog = page.getByRole('dialog', { name: 'Report a problem' })
     await dialog.getByRole('textbox', { name: 'What happened?' }).fill('The project opened, then nothing moved')
     await dialog.getByRole('button', { name: /^Send/ }).click()
-    const saved = () => inFileManager().chosen.filter((one) => one.endsWith('.zip'))
-    await expect.poll(() => saved().length).toBe(1)
-    pictureScreen('test-results/real-outside-report.png')
-    const [at = ''] = saved()
+    let shown = inFileManager()
+    // All it shows, for a failure to say.
+    await expect
+      .poll(() => (shown = inFileManager()))
+      .toMatchObject({ chosen: [expect.stringMatching(/\.zip$/)] })
+      .finally(() => pictureScreen('test-results/real-outside-report.png'))
+    const [at = ''] = shown.chosen
     expect(basename(dirname(at))).toBe('Downloads')
     expect(readFileSync(at).subarray(0, 2).toString()).toBe('PK')
   } finally {

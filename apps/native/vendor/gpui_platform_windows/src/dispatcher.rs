@@ -52,6 +52,10 @@ impl WindowsDispatcher {
     }
 
     fn dispatch_on_threadpool(&self, priority: TP_CALLBACK_PRIORITY, runnable: RunnableVariant) {
+        if process_is_ending() {
+            std::mem::forget(runnable);
+            return;
+        }
         let environ = TP_CALLBACK_ENVIRON_V3 {
             Version: 3,
             CallbackPriority: priority,
@@ -71,6 +75,10 @@ impl WindowsDispatcher {
     }
 
     fn dispatch_on_threadpool_after(&self, runnable: RunnableVariant, duration: Duration) {
+        if process_is_ending() {
+            std::mem::forget(runnable);
+            return;
+        }
         let context = runnable.into_raw().as_ptr() as *mut c_void;
 
         unsafe {
@@ -172,6 +180,18 @@ impl PlatformDispatcher for WindowsDispatcher {
     }
 }
 
+/// Whether the process is ending, its other threads gone: a value a thread kept for itself is dropped then, and may ask for
+/// work or a timer as it goes. The thread pool raises an exception at that, by which a process that ended well has crashed,
+/// and would run neither: they are left where they are, as what it never ran is.
+fn process_is_ending() -> bool {
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn RtlDllShutdownInProgress() -> u8;
+    }
+    // SAFETY: always safe to call
+    unsafe { RtlDllShutdownInProgress() != 0 }
+}
+
 unsafe extern "system" fn run_work_callback(
     _instance: PTP_CALLBACK_INSTANCE,
     context: *mut c_void,
@@ -188,4 +208,48 @@ unsafe extern "system" fn run_timer_callback(
     let runnable = unsafe { RunnableVariant::from_raw(NonNull::new_unchecked(context as *mut ())) };
     WindowsDispatcher::execute_runnable(runnable);
     unsafe { CloseThreadpoolTimer(timer) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{BackgroundExecutor, PriorityQueueReceiver};
+    use std::sync::Arc;
+
+    const ENDS: &str = "GPUI_TEST_ENDS_ASKING";
+
+    /// Asks for work and for a timer as it is dropped.
+    struct AsksAsItGoes(BackgroundExecutor);
+
+    impl Drop for AsksAsItGoes {
+        fn drop(&mut self) {
+            assert!(process_is_ending());
+            // A timer for it, and then what waits for that, handed to the pool as work.
+            self.0.timer(Duration::from_secs(1)).detach();
+        }
+    }
+
+    thread_local! {
+        static KEPT: std::cell::RefCell<Option<AsksAsItGoes>> = const { std::cell::RefCell::new(None) };
+    }
+
+    #[test]
+    fn work_and_a_timer_asked_for_as_the_process_ends_dont_crash_it() {
+        if std::env::var_os(ENDS).is_none() {
+            let ended = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--nocapture"])
+                .arg("dispatcher::tests::work_and_a_timer_asked_for_as_the_process_ends_dont_crash_it")
+                .env(ENDS, "1")
+                .status()
+                .unwrap();
+            assert_eq!(ended.code(), Some(7), "{ended}");
+            return;
+        }
+        assert!(!process_is_ending());
+        let (sender, _receiver) = PriorityQueueReceiver::new();
+        let dispatcher = WindowsDispatcher::new(sender, HWND::default(), 0);
+        let executor = BackgroundExecutor::new(Arc::new(dispatcher));
+        KEPT.with(|kept| *kept.borrow_mut() = Some(AsksAsItGoes(executor)));
+        std::process::exit(7);
+    }
 }

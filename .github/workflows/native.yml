@@ -375,8 +375,8 @@ jobs:
       # and the clipboard's HTML.
       - if: ${{ !cancelled() }}
         run: >-
-          python ../../.github/scripts/ran.py direct_write clipboard dragged_in prompt --
-          python vendor/tests/run.py gpui_platform_windows -- --test-threads=1 direct_write clipboard dragged_in prompt
+          python ../../.github/scripts/ran.py direct_write clipboard dragged_in prompt dispatcher --
+          python vendor/tests/run.py gpui_platform_windows -- --test-threads=1 direct_write clipboard dragged_in prompt dispatcher
 
   # The app itself on a Mac, by the same tests: started on Althar's real runtime, drawn, and asked to end as the Dock and
   # a logout ask it, by AppKit's own call for it (osascript's), which waits while Althar asks the person.
@@ -488,7 +488,7 @@ jobs:
         smoke window quit language newProject panes fullScreen
         inTray app update savePicture browser viewer computers handed links homesManage
         files images drafts terminal terminalBar finderFile dictation screenshots commandLine report crashReports broken phones
-        restarts profileInUse appearance evidence evidencePictures mustWork movesFromElectron macMenus christmasIcons
+        restarts profileInUse appearance evidence evidencePictures mustWork movesFromElectron macMenus macEdit christmasIcons
         composerPicks offered queuedEdit sendMidTurn sentPictures drafting earlierTurns firstWord firstWordMotion markdown
         threadNavigator stillThread stillThreadSeen foundInConversation boards boardPlace upNext lanes
         dividerCards settingsSections runningSettings rules floating keyboardReaches scrollKeys escapeBack

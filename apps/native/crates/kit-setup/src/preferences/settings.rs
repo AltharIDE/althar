@@ -763,7 +763,6 @@ mod tests {
         let chosen = Rc::new(RefCell::new(Vec::new()));
         let played = Rc::new(RefCell::new(0));
         let mut app = app();
-        app.update(gpui_kit::base::init);
         let (heard, plays) = (chosen.clone(), played.clone());
         let cx = open(&mut app, move |_, _| {
             let (heard, plays) = (heard.clone(), plays.clone());
