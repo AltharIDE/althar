@@ -7,6 +7,7 @@ import { test } from '@playwright/test'
 import { repository } from '../tests/repository'
 import { asAnApp, film, isInFront, pressMark, pressNotice, pressOnScreen } from './driver/besideApp'
 import { type App, appKind, expect, launch } from './driver/driver'
+import { launchElectron } from './driver/electron'
 import { callOffBox, onScreen, openFolder, systemBox } from './driver/fileManager'
 import { openFirstProject, startTask, toFirstProject } from './driver/flows'
 
@@ -72,9 +73,20 @@ test('Althar’s mark is in the system’s tray, and a press on it opens its she
   }
 })
 
+test('Electron’s Althar launches on the screen, filmed for the native one to be seen beside', async () => {
+  const filmed = film('test-results/real-launch-electron', 30)
+  const app = await launchElectron(madeHome(), {}, {})
+  try {
+    await filmed
+    await app.window.still()
+  } finally {
+    await app.close()
+  }
+})
+
 test('Althar launches on the screen, and its first button takes the screen’s own pointer', async () => {
   const filmed = film('test-results/real-launch', 30)
-  const app = await launch(madeHome())
+  const app = await launch(madeHome(), { ALTHAR_LAUNCH: 'play' })
   const { window } = app
   try {
     await filmed
