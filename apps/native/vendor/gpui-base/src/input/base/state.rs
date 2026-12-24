@@ -44,7 +44,7 @@ use crate::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
 use crate::input::blink_cursor::CURSOR_WIDTH;
 use crate::input::movement::MoveDirection;
 use crate::input::rope_ext::{
-    next_grapheme_boundary, next_word_end, previous_grapheme_boundary, previous_word_start,
+    next_grapheme_boundary, next_word_stop, previous_grapheme_boundary, previous_word_stop,
 };
 use crate::input::{
     EditorLineNumberRenderer, InputEdit, InputExtras as _, Position, RopeExt as _,
@@ -2129,7 +2129,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             return 0;
         }
 
-        let target = previous_word_start(&self.text, offset);
+        let target = previous_word_stop(&self.text, offset);
         self.token_boundary(target, Bias::Left)
     }
 
@@ -2140,7 +2140,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             return self.text.len();
         }
 
-        let target = next_word_end(&self.text, offset);
+        let target = next_word_stop(&self.text, offset);
         self.token_boundary(target, Bias::Right)
     }
 

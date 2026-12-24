@@ -2189,7 +2189,8 @@ impl Core {
             if let Some(wrap) = wrap {
                 let room = wrap - indent;
                 let clamped = index + 1 == shown && shown < ends.len();
-                if clamped || self.ellipsis && line.width > room + slack {
+                // One more, as a flex item's share is cut to a LayoutUnit here, and rounded to one in Chromium.
+                if clamped || self.ellipsis && line.width > room + slack * 2.1 {
                     self.truncate(&mut line, room, window);
                 }
             }
@@ -4089,6 +4090,39 @@ mod tests {
         assert!(failed.is_empty(), "\n{}", failed.join("\n"));
     }
 
+    /// A line isn't cut for the hair a flex item's share left it short: a 64th of a pixel and a half, which Chromium has as
+    /// one.
+    #[test]
+    fn a_line_a_hair_over_its_room_is_whole() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        let mut draw = |width: Option<f32>| {
+            let words = Inline::new().text("Ready for the person.");
+            let inline = words.white_space(WhiteSpace::Nowrap).ellipsis(true);
+            let layout = inline.layout();
+            let mut inline = Some(inline);
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(px(900.), px(900.)).map(AvailableSpace::Definite),
+                |_, cx| {
+                    let block = div().root_type(cx.theme());
+                    let block = match width {
+                        Some(width) => block.w(px(width)),
+                        None => block,
+                    };
+                    block.child(inline.take().unwrap())
+                },
+            );
+            let core = layout.0.borrow();
+            let line = &core.as_ref().unwrap().drawn().unwrap().lines[0];
+            (f32::from(line.width), line.ellipsis.is_some())
+        };
+        let (whole, _) = draw(None);
+        assert!(!draw(Some(whole - 1.4 / 64.)).1);
+        assert!(draw(Some(whole - 3.1 / 64.)).1);
+    }
+
     /// A line that starts at its right and is cut short ends in its "…" at the left of what is kept, against the
     /// block's right; and what is selected of a line with words of both directions is each part of it where it stands.
     #[test]
@@ -4133,7 +4167,10 @@ mod tests {
         // All of it in the block, its first word against the right.
         let start = core.start_of(line);
         assert!(start + *at >= px(-0.1), "{start} {at}");
-        assert!((start + right - px(100.)).abs() < px(0.1), "{start} {right}");
+        assert!(
+            (start + right - px(100.)).abs() < px(0.1),
+            "{start} {right}"
+        );
 
         let mixed = draw(Inline::new().text("ab \u{202e}cdef\u{202c} gh"), 300.);
         let text = mixed.text();

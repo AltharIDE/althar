@@ -701,6 +701,12 @@ pub fn find_words_with(find: FindWords) {
     let _ = FIND_WORDS.set(find);
 }
 
+/// Where the words of Thai, Lao, Khmer and Burmese end in `text`, in order, as [`find_words_with`]
+/// finds them: but where a run of one of the four does, which what stands there says.
+pub fn words_without_spaces(text: &str) -> Vec<usize> {
+    FIND_WORDS.get().map_or_else(Vec::new, |find| find(text))
+}
+
 /// The byte offsets in `text` at which UAX #14 allows a line to break, in order, by the rules
 /// Chromium's ICU has: those of Unicode 17, `line-break: normal`, so that Japanese breaks before
 /// a small kana and a long vowel's mark, and between words where [`find_words_with`] finds them.
@@ -712,7 +718,7 @@ pub fn unicode_line_breaks(text: &str) -> Vec<usize> {
         icu_segmenter::LineSegmenter::new_17_for_non_complex_scripts(options)
             .segment_str(text)
             .collect();
-    let words = FIND_WORDS.get().map_or_else(Vec::new, |find| find(text));
+    let words = words_without_spaces(text);
     if !words.is_empty() {
         breaks.extend(words);
         breaks.sort_unstable();
