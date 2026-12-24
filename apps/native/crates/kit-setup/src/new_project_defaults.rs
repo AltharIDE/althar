@@ -4,9 +4,8 @@
 //! own value is another, the row says so under its line (`differs`).
 //!
 //! It has no CSS module of its own: it is rows ([`SettingRow`], [`SettingSwitch`]) and a [`Select`] and a
-//! [`LinkButton`] in them. `setup/Accounts/strategy` is not ported natively: its one table, the account strategies' keys
-//! and words (`kit.setup.accountStrategies`), is read here as [`ACCOUNT_STRATEGIES`], the only part of it this needs.
-//! The web's `text` prop (words overridden by a caller) is not carried: no story or screen here gives one.
+//! [`LinkButton`] in them. The account strategies' keys and words (`kit.setup.accountStrategies`) are
+//! [`ACCOUNT_STRATEGIES`].
 
 use std::{collections::HashMap, rc::Rc};
 

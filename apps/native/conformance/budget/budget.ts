@@ -39,6 +39,7 @@ import { cpus, release, tmpdir, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
+import { heldBy } from '../../scripts/order/holds'
 import { chooseDisplay, displayEnv, onPath, startXvfb, type Xvfb } from '../../../desktop/scripts/display'
 import { type Driver, isCannotTake } from './driver'
 import { foreign, MEASURE, sample, type Sample } from './memory'
@@ -341,6 +342,7 @@ const run = async (scenario: Scenario) => {
     notes.push(
       `Up to ${sharing} processes outside the app ran its executable while it was sampled: PSS shares its file pages with them, so the file part reads low.`,
     )
+  const order = app === 'native' && command[0] !== undefined ? heldBy(command[0]) : undefined
   const result: Result = {
     scenario: scenario.name,
     what: scenario.what,
@@ -372,6 +374,7 @@ const run = async (scenario: Scenario) => {
     ...(first === undefined ? {} : { first }),
     startedAt,
     driven,
+    ...(order === undefined ? {} : { order }),
     notes,
   }
   say(table(result))

@@ -822,6 +822,8 @@ impl RenderOnce for VirtualBlocks {
                 of,
                 move |window, cx| make(at, window, cx),
             )
+            // As it scrolls it is put where it comes to be, not drawn again there in every frame.
+            .travels(true)
             .into_any_element()
         })
         .size_full();
@@ -855,12 +857,14 @@ mod tests {
         css::{El, kept},
         dom::{Rhythm, virtual_thread::VirtualThread as _},
         foundations::vocabulary::ToolKind,
-        primitives::ModelInfo,
+        observe::Observe as _,
+        primitives::{Button, HoverCard, ModelInfo},
         text::Selection,
     };
     use gpui_kit::{
-        App, AppContext as _, Bounds, IntoElement as _, ListOffset, Modifiers, ParentElement as _,
-        Role, Styled as _, Window, div, point, px, size,
+        App, AppContext as _, Bounds, InteractiveElement as _, IntoElement as _, ListOffset,
+        Modifiers, MouseButton, ParentElement as _, Role, SharedString,
+        StatefulInteractiveElement as _, Styled as _, Window, div, point, px, size,
     };
 
     use super::{AROUND, Block, Blocks, DrawnOf, Ending, NameAt, SaysItself, VirtualBlocks};
@@ -1261,6 +1265,237 @@ mod tests {
         settled(cx);
         cx.simulate_mouse_move(point(px(200.), px(300.)), None, Modifiers::none());
         settled(cx);
+    }
+
+    /// A long thread whose blocks are kept, scrolled as the app scrolls it: each frame keeps what is the same, and puts what
+    /// only moved where it comes to be.
+    struct Scrolled<'a> {
+        thread: Blocks,
+        asks: gpui_kit::Entity<()>,
+        /// The blocks whose button was pressed, in turn.
+        pressed: Rc<RefCell<Vec<usize>>>,
+        selection: gpui_kit::Entity<Selection>,
+        cx: &'a mut gpui_kit::VisualTestContext,
+    }
+
+    impl Scrolled<'_> {
+        /// `card`: the block, if any, whose button has its card open.
+        fn over(app: &mut gpui_kit::TestAppContext, card: Option<usize>) -> Scrolled<'_> {
+            // What goes from one look to another starts from the one it has, stale or not.
+            app.update(|cx| cx.set_reduce_motion(true));
+            let (thread, _) = long_thread(60);
+            let (asks, selection) = app.update(|cx| (cx.new(|_| ()), cx.new(|_| Selection::new())));
+            let pressed = Rc::new(RefCell::new(Vec::new()));
+            let (shown, asked, over) = (thread.clone(), asks.clone(), selection.clone());
+            let presses = pressed.clone();
+            let cx = open(app, move |_, cx| {
+                asked.read(cx);
+                let presses = presses.clone();
+                let block = move |at: usize, window: &mut Window, cx: &mut App| {
+                    let presses = presses.clone();
+                    let mut held = draw_block(at, window, cx);
+                    held.push(Held::Any(
+                        div()
+                            .id(("press", at))
+                            .w(px(700.))
+                            .h(px(60.))
+                            .role(Role::Button)
+                            .aria_label(format!("press {at}"))
+                            .on_click(move |_, _, _| presses.borrow_mut().push(at))
+                            .observe()
+                            .into_any_element(),
+                    ));
+                    held.push(Held::Any(
+                        HoverCard::new(
+                            SharedString::from(format!("card-{at}")),
+                            Button::new(SharedString::from(format!("of-{at}")), format!("of {at}")),
+                            div().child(format!("more of {at}")),
+                            format!("more of {at}"),
+                        )
+                        .default_open(card == Some(at))
+                        .into_any_element(),
+                    ));
+                    held
+                };
+                let list = VirtualBlocks::new(&shown, block)
+                    .ending(ending)
+                    .drawn_from(|at| Some(DrawnOf::new(at)));
+                let face = TaskFace::new("face")
+                    .blocks(&shown, list)
+                    .selecting(Selecting::new(&over));
+                div().w(px(900.)).h(px(800.)).child(face).into_any_element()
+            });
+            let mut scrolled = Scrolled {
+                thread,
+                asks,
+                pressed,
+                selection,
+                cx,
+            };
+            scrolled.by(-900.);
+            scrolled.rests();
+            scrolled
+        }
+
+        /// Draws the next frame, as the app would.
+        fn frame(&mut self) {
+            self.asks.update(self.cx, |_, cx| cx.notify());
+            self.cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+
+        fn by(&mut self, distance: f32) {
+            self.thread.scroll_by(distance);
+            self.frame();
+        }
+
+        fn rests(&mut self) {
+            for _ in 0..8 {
+                self.cx.executor().advance_clock(Duration::from_millis(100));
+                self.cx.run_until_parked();
+                self.frame();
+            }
+        }
+
+        fn nothing_stale(&mut self, at: &str) {
+            let stale = self.cx.update(|window, cx| window.stale_in_frame(cx));
+            assert_eq!(stale, None, "{at}");
+        }
+
+        /// The button drawn under `at`, by a frame drawn whole.
+        fn under(&mut self, at: gpui_kit::Point<gpui_kit::Pixels>) -> Option<usize> {
+            frame(self.cx);
+            let found = nodes(self.cx).into_iter().find(|node| {
+                node.node.role() == Role::Button
+                    && node.node.label().is_some_and(|it| it.starts_with("press "))
+                    && node.bounds.contains(&at)
+            })?;
+            found.node.label()?.strip_prefix("press ")?.parse().ok()
+        }
+    }
+
+    #[test]
+    fn a_press_in_a_thread_that_scrolls_is_on_what_shows_there() {
+        let mut app = app();
+        let mut thread = Scrolled::over(&mut app, None);
+        let at = point(px(450.), px(400.));
+        let mut hits = 0;
+        for step in 0..40 {
+            thread.by(if step < 25 { -52. } else { 44. });
+            thread.by(-8.);
+            thread.cx.simulate_click(at, Modifiers::none());
+            let pressed = thread.pressed.borrow_mut().pop();
+            assert_eq!(pressed, thread.under(at), "step {step}");
+            hits += usize::from(pressed.is_some());
+        }
+        assert!(hits > 5, "{hits} on a button");
+    }
+
+    #[test]
+    fn a_thread_that_scrolls_shows_what_it_would_drawn_whole() {
+        let mut app = app();
+        let mut thread = Scrolled::over(&mut app, None);
+        let drawn = |cx: &mut gpui_kit::VisualTestContext| cx.update(|w, _| w.kept_counts().0);
+        thread.by(-20.);
+        let before = drawn(thread.cx);
+        for _ in 0..10 {
+            thread.by(-20.);
+        }
+        let each = (drawn(thread.cx) - before) as f32 / 10.;
+        assert!(each < 3., "{each} parts drawn anew a frame");
+        for step in 0..30 {
+            thread.by(if step < 20 { -60. } else { 48. });
+            thread.by(-4.);
+            thread.nothing_stale(&format!("step {step}"));
+        }
+    }
+
+    #[test]
+    fn words_selected_go_with_a_thread_that_scrolls() {
+        let mut app = app();
+        let mut thread = Scrolled::over(&mut app, None);
+        let (from, to) = (point(px(120.), px(250.)), point(px(500.), px(520.)));
+        thread.by(-40.);
+        thread.by(-40.);
+        thread
+            .cx
+            .simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        thread.frame();
+        thread
+            .cx
+            .simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        thread.frame();
+        thread
+            .cx
+            .simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        thread.frame();
+        let selected = |thread: &mut Scrolled<'_>| {
+            let selection = thread.selection.clone();
+            (thread.cx).update(|_, cx| (selection.read(cx).bounds(), selection.read(cx).is_empty()))
+        };
+        let (was, empty) = selected(&mut thread);
+        assert!(!empty, "words are selected");
+        for step in 1..6 {
+            thread.by(-16.);
+            let (now, _) = selected(&mut thread);
+            let moved = now.zip(was).map(|(now, was)| now.top() - was.top());
+            assert_eq!(
+                moved,
+                Some(px(16. * step as f32)),
+                "where they are is known"
+            );
+            thread.nothing_stale(&format!("step {step}"));
+        }
+    }
+
+    #[test]
+    fn a_card_open_in_a_thread_that_scrolls_goes_with_what_it_is_of() {
+        let mut app = app();
+        let mut thread = Scrolled::over(&mut app, Some(55));
+        let shown = |cx: &mut gpui_kit::VisualTestContext| {
+            frame(cx);
+            let all = nodes(cx);
+            let of = |role: Role, named: &str| {
+                let mut found = all.iter().filter(|node| node.node.role() == role);
+                let found = found.find(|node| node.node.label() == Some(named))?;
+                Some(found.bounds.top())
+            };
+            of(Role::Tooltip, "more of 55").zip(of(Role::Button, "of 55"))
+        };
+        let (card, button) = shown(thread.cx).expect("it is open");
+        for step in 0..12 {
+            thread.by(-12.);
+            thread.nothing_stale(&format!("step {step}"));
+        }
+        let (card_now, button_now) = shown(thread.cx).expect("it is open still");
+        assert_eq!(button_now - button, px(144.));
+        assert_eq!(card_now - card, px(144.), "it stands by what it is of");
+    }
+
+    #[test]
+    fn what_has_the_focus_keeps_it_as_the_thread_scrolls() {
+        let mut app = app();
+        let mut thread = Scrolled::over(&mut app, None);
+        frame(thread.cx);
+        let shows = |node: &althar_kit::observe::Node| {
+            node.node.label().is_some_and(|it| it.starts_with("of "))
+                && node.bounds.top() > px(300.)
+        };
+        let button = nodes(thread.cx).into_iter().find(shows).expect("one shows");
+        let at = button.bounds.center();
+        thread.cx.simulate_click(at, Modifiers::none());
+        thread.rests();
+        let focused = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, cx| window.focused(cx).map(|focus| focus.is_focused(window)))
+        };
+        assert_eq!(focused(thread.cx), Some(true));
+        for step in 0..12 {
+            thread.by(-24.);
+            assert_eq!(focused(thread.cx), Some(true), "step {step}");
+            thread.nothing_stale(&format!("step {step}"));
+        }
     }
 
     #[test]

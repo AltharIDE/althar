@@ -2,7 +2,7 @@
 
 > How a component of the web kit (`packages/ui`) becomes a component of the native kit, and how it is shown to match.
 > Read [the plan](../../../../docs/plans/native.md) ("The kit", C1) and [the suite's README](../../conformance/README.md)
-> first. Every porting agent follows this; change it here, not in a brief.
+> first.
 
 ## Where things go
 
@@ -171,8 +171,8 @@ is the same code as its hovered one; the module's doc says more.
 
    ```bash
    cd apps/native
-   CARGO_TARGET_DIR=/home/user/native-target cargo build --release -p althar-gallery --no-default-features --features <area>
-   /home/user/native-target/release/althar-gallery capture --stories '<area>-<component>--*' --themes light,dark --scales 1
+   cargo build --release -p althar-gallery --no-default-features --features <area>
+   target/release/althar-gallery capture --stories '<area>-<component>--*' --themes light,dark --scales 1
    bun run compare --cases '<area>-<component>--*'
    ```
 
@@ -191,16 +191,4 @@ is the same code as its hovered one; the module's doc says more.
 
 Say so in the component's doc and in the ledger, with what the web does; never approximate silently. What GPUI lacks
 and how each is met is the plan's table; a gap not in it is a patch to `apps/native/vendor` (its README says how), small,
-said in your report, with a story that shows it.
-
-## Rules
-
-- Build with `CARGO_TARGET_DIR=/home/user/native-target`, your area's feature alone; never `cargo clean`. Builds share
-  one target and wait on each other: build when you need to, not in a loop.
-- Other agents work in this tree at the same time. Edit only your crate and your folder of the gallery's stories; a
-  change to `althar-kit` or the gallery's own code is small, made where nobody else is, and said in your report.
-- A crate several porters share (`althar-kit`) always builds. A module you're still writing goes behind your own
-  switch in its `Cargo.toml` (`#[cfg(feature = "wip-overlays")] mod select;`, built with
-  `--features althar-kit/wip-overlays`), and the switch comes off once it compiles and passes clippy.
-- `cargo fmt` and `cargo clippy --release -p <your crates> --all-targets -- -D warnings` before you hand back.
-- Never commit: the lead commits once it has checked your work.
+said where it is, with a story that shows it.
