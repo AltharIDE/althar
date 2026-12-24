@@ -346,6 +346,9 @@ pub struct Style {
     /// Whether its own width is worked out as if it held nothing (`container-type: inline-size`): what holds it says
     /// how wide it is, or its own style does.
     pub contain_inline_size: bool,
+    /// How far a transform of its own moves it, once it rests, from where it is laid out: by a share of its size, and by a
+    /// length. What holds it scrolls as far as it is shown; the move itself is made by who draws it.
+    pub moved: Option<(Point<f32>, Point<Pixels>)>,
     /// Whether both x and y axis should be scrollable at the same time.
     pub allow_concurrent_scroll: bool,
     /// Whether scrolling should be restricted to the input gesture's axis.
@@ -1090,6 +1093,7 @@ impl Default for Style {
                 y: Overflow::Visible,
             },
             contain_inline_size: false,
+            moved: None,
             allow_concurrent_scroll: false,
             restrict_scroll_to_axis: false,
             scrollbar_width: AbsoluteLength::default(),
@@ -1169,8 +1173,27 @@ pub struct UnderlineStyle {
     /// How far below the baseline its top is, where its text is set by CSS
     /// (`text-underline-offset`, with the gap Chromium leaves under the baseline): a whole
     /// number of the device's pixels, worked out by who sets it. `None` puts it where the
-    /// font's descent does.
+    /// font's descent does. A wavy one with it is [`UnderlineStyle::spelling_mark`]'s.
     pub offset: Option<Pixels>,
+}
+
+impl UnderlineStyle {
+    /// The line Chromium marks a wrong word with, the same under text of any size: a wave
+    /// of six pixels, begun at its top, close under the baseline.
+    pub fn spelling_mark(color: Hsla) -> Self {
+        Self {
+            thickness: px(1.),
+            color: Some(color),
+            wavy: true,
+            line: BorderStyle::default(),
+            offset: Some(px(0.)),
+        }
+    }
+
+    /// Whether it is a [`UnderlineStyle::spelling_mark`].
+    pub(crate) fn is_spelling_mark(&self) -> bool {
+        self.wavy && self.offset.is_some()
+    }
 }
 
 /// The properties that can be applied to a strikethrough.

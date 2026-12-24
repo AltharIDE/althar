@@ -626,8 +626,8 @@ A native release then, on a tag or by hand as any release is:
   jobs over some hours, most of them on Macs, which every night until there is a release to make would spend for nothing. Once
   `firstNative` names a version, all of them belong in the night: a daily `schedule` in each, and `schedule` beside
   `workflow_dispatch` in the `if` of `native.yml`'s jobs that want one.
-- **A run in part counts for nothing.** `native.yml` and `native-package.yml` can each run a few specs, an older build or the move
-  alone, and pass; `release.yml` asks for the job that only a whole run has (`The native suites, whole`, `The native packages, whole`).
+- **A run in part counts for nothing.** Each can be run for a few specs, an older build, the move or a hang alone, and pass; `release.yml`
+  asks for the job that only a whole run has (`The native suites, whole`, `The native packages, whole`, `The web content, whole`).
 - **A patch on a release branch** has no schedule of its own: all three are run by hand on the branch, once its fix has landed.
 
 What only the owner can settle, none of it needing a new secret:
@@ -673,7 +673,7 @@ Found while porting, and a change to the product apart from the port: each is pr
   three through its voice processing unit (`kAudioUnitSubType_VoiceProcessingIO`), which `cpal` doesn't open; on Windows a stream
   said to be for communications (`AudioCategory_Communications`) gets what the driver has, often nothing on a desktop computer;
   Linux has only what PipeWire is set up with. The same everywhere is WebRTC's own module (`webrtc-audio-processing`, C++, built
-  with each app), given what the speakers play too, for the echo.
+  with each app, or `sonora`, in Rust), given what the speakers play too, for the echo.
   **Measured on 24 December:** only the echo matters. 666 English words read by 31 people (LibriSpeech), mixed with a made-up
   fan and with other voices as a loudspeaker in a room gives them back, through Althar's model (Parakeet v3, int8). Words
   wrong, of a hundred, by what the microphone gives, by Chromium's `getUserMedia` as Electron's recorder asks for it (headless
@@ -691,8 +691,11 @@ Found while porting, and a change to the product apart from the port: each is pr
   either canceller; of a fan alone, none on any path. A few words' difference is chance: each was run once. `sonora` is
   BSD-3-Clause, adds 0.64 MB and takes about 1% of a core; its noise suppression and gain made it hear worse beside a
   loudspeaker. A canceller takes out only what it is told is played. Natively that is the pages of the web helper alone (the
-  browser, audio and video outputs), which can be muted while the person dictates, at no weight; another app's sound would
-  need the system's own output recorded. Whether Electron's cancels another app's sound isn't checked.
+  browser, audio and video outputs), so these make no sound while the person dictates (`Web::hush`), at no weight, and
+  sound again as it ends, however it does. Another app's sound is still heard: taking it out would need the system's own
+  output recorded, and a canceller. Whether Electron's takes another app's sound out isn't checked.
+- **A wrong word's corrections in a right-click menu**, which neither app has: the line alone is drawn. gpui-base's inputs
+  have the hooks (`SpellChecker::guesses` and `learn`, `CorrectSpelling`, `LearnSpelling`, `context_menu_misspelling`).
 - **Thai, Lao, Khmer and Burmese break only at spaces, natively.** They put no space between words, and Chromium finds
   where one ends in ICU's data; the native app has none, so a long run of Thai goes to the next line whole, and between
   letters where it is wider than a line. `icu_segmenter` could find them: its models for the four are 0.3 MB in the
@@ -780,6 +783,14 @@ real card's driver keeps off the window's figure. The budget stays as it is.
 What a person
 can still meet that Electron does and the native app doesn't is
 [listed](native/left.md), line by line, each taken out as it is closed.
+
+A day played fast (24 December, Linux: eight hours, some 200 turns over
+twenty tasks, with screens, pages and a second window opened and closed)
+leaves native at 341 MB at rest and Electron at 541, each growing by 5 to 6 MB
+an hour; `bun run budget:day` plays it, and
+[its guide](../../apps/native/conformance/budget/README.md#a-day) has the
+rest. With a page open native holds 667 and Electron 541, but of what they
+write themselves, 274 and 315.
 
 An hour of web pages opened, scrolled and closed (23 December, Linux) is flat
 in both apps. With a page open, native holds about 335 MB and its helper

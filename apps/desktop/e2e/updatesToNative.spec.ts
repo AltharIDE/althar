@@ -72,6 +72,8 @@ const usedHome = async () => {
     ALTHAR_NATIVE_KEYRING: '1',
     ...(process.platform === 'linux' ? { XDG_CURRENT_DESKTOP: 'GNOME' } : {}),
     ...(process.platform === 'darwin' && process.env.HOME !== undefined ? { HOME: process.env.HOME } : {}),
+    // And Windows' installer, which the app starts, the folder it leaves word in: the person's own local one (`wordOfInstaller`).
+    ...(process.platform === 'win32' && process.env.USERPROFILE !== undefined ? { USERPROFILE: process.env.USERPROFILE } : {}),
   }
   const first = await launchElectron(home, env, { scheme: 'system' })
   try {

@@ -63,7 +63,7 @@ test('adds an account and keeps work on the requested agent without quota notice
     await expect(page.getByText('Ready', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: /^Open task/ }).click()
     await expect(page.getByRole('heading', { name: 'Add a retry to the checkout call', level: 1 })).toBeVisible()
-    await expect(page.getByText(/ran out of usage while working on the task/)).toHaveCount(0)
+    await expect(page.getByText(/out of usage/)).toHaveCount(0)
     await expect(page.getByText(/Checkout retries once when the payment call fails/).first()).toBeVisible()
     await page.screenshot({ path: 'test-results/accounts-moved.png', animations: 'disabled' })
   } finally {

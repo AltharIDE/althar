@@ -7,6 +7,7 @@ const root = join(import.meta.dir, '../../..')
 
 /** The specs native.yml's list leaves out, each with where it runs instead. */
 const ELSEWHERE: Readonly<Record<string, string>> = {
+  longDay: 'by hand, for the hours it is given',
   longUse: 'by hand, for the minutes it is given',
   pairing: 'native-specs.yml, on a keyring of its own',
   real: 'by hand, with a real agent',
@@ -16,7 +17,7 @@ const ELSEWHERE: Readonly<Record<string, string>> = {
   realTimings: 'by hand, with a real agent',
   realTools: 'by hand, with a real agent',
   updatesToNative: 'native-package.yml, with both apps packaged',
-  wayland: 'by hand, on a Wayland session of its own',
+  wayland: 'native-specs.yml, on a Wayland session of its own',
   workerLab: 'by hand, with a Linux machine over SSH',
 }
 

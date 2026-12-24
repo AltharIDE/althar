@@ -5,6 +5,8 @@ use std::cell::{Cell, RefCell};
 
 use crate::model::{Scope, Task};
 
+const MINUTE: u64 = 60_000;
+
 /// How often a screen is told to draw again.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Pace {
@@ -21,7 +23,7 @@ impl Pace {
     fn every(self) -> Option<u64> {
         match self {
             Pace::Never => None,
-            Pace::Minutes => Some(60_000),
+            Pace::Minutes => Some(MINUTE),
             Pace::Seconds => Some(1_000),
         }
     }
@@ -51,9 +53,17 @@ impl Ticks {
         let ticking = pace.every().map(|every| {
             let scope = self.scope.clone();
             self.scope.spawn(async move {
+                // Each second it is told alone, as what else is on show moved nothing: a second told to all of it drew the
+                // board and its cards again beside a coordinator at work. Each minute is told to all, as ever.
+                let alone = scope.clone().apart();
+                let mut passed = 0;
                 loop {
                     scope.sleep(every).await;
-                    scope.changed();
+                    passed += every;
+                    match passed % MINUTE {
+                        0 => scope.changed(),
+                        _ => alone.changed(),
+                    }
                 }
             })
         });
@@ -67,5 +77,36 @@ impl Ticks {
             (true, false) => Pace::Minutes,
             (true, true) => Pace::Seconds,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_store::testing::TestRuntime;
+
+    use super::*;
+    use crate::model::moved;
+
+    #[test]
+    fn each_second_is_its_screens_alone_and_each_minute_every_ones() {
+        let time = TestRuntime::new();
+        let (scope, told) = Scope::counted(time.runtime());
+        let ticks = Ticks::new(&scope);
+        ticks.at(Pace::Seconds);
+        time.run();
+        let before = moved();
+        for _ in 0..59 {
+            time.adjust(1_000);
+        }
+        assert_eq!((told.get(), moved() - before), (59, 0));
+        time.adjust(1_000);
+        assert_eq!((told.get(), moved() - before), (60, 1));
+        ticks.at(Pace::Minutes);
+        time.run();
+        time.adjust(60_000);
+        assert_eq!((told.get(), moved() - before), (61, 2));
+        ticks.at(Pace::Never);
+        time.adjust(600_000);
+        assert_eq!(told.get(), 61, "hidden, it isn't told");
     }
 }

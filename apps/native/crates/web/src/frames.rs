@@ -32,7 +32,9 @@ const AT_SLOTS: usize = 64;
 
 /// The bytes a frame of `width` by `height` pixels takes.
 pub fn bytes_for(width: u32, height: u32) -> usize {
-    width as usize * height as usize * 4
+    (width as usize)
+        .saturating_mul(height as usize)
+        .saturating_mul(4)
 }
 
 /// Where the window makes a page's mapping, under a folder of the helper's run.
@@ -122,6 +124,49 @@ pub fn own_folder(folder: &Path) -> io::Result<()> {
         }
         if there.permissions().mode() & 0o077 != 0 {
             std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(folder)
+}
+
+/// Where the helper that runs as `process` writes the picture dragged out of a page.
+pub fn dragged_folder(process: u32) -> PathBuf {
+    std::env::temp_dir().join(format!("{DRAGGED}{process}"))
+}
+
+const DRAGGED: &str = "althar-dragged-";
+
+/// Whether a file the helper says is dragged is one it wrote for that: another of the person's, which a page's process
+/// taken over could name, goes nowhere.
+pub fn is_dragged(file: &Path) -> bool {
+    let Ok(within) = file.strip_prefix(std::env::temp_dir()) else {
+        return false;
+    };
+    let mut parts = within.components();
+    let folder = parts.next();
+    folder.is_some_and(|folder| folder.as_os_str().to_string_lossy().starts_with(DRAGGED))
+        && parts.all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
+/// Makes a folder and has it the person's alone to look in, as Chromium has the folder Electron kept the window's things
+/// and its pages' in: other users of the computer may look in a home, as many systems leave it. One that was there already
+/// is closed too; where that can't be done, it stays as it is.
+pub fn private_folder(folder: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+        if let Some(parent) = folder.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        match std::fs::DirBuilder::new().mode(0o700).create(folder) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            made => return made,
+        }
+        let there = std::fs::metadata(folder)?;
+        if there.is_dir() && there.permissions().mode() & 0o077 != 0 {
+            let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700));
         }
         Ok(())
     }
@@ -358,6 +403,19 @@ mod tests {
 
     fn temp(name: &str) -> PathBuf {
         folder(&format!("test-{}", std::process::id())).join(name)
+    }
+
+    #[test]
+    fn only_what_the_helper_wrote_is_dragged_out() {
+        let own = dragged_folder(12).join("3").join("chart.png");
+        assert!(is_dragged(&own));
+        for other in [
+            "/home/sam/.ssh/id_ed25519".into(),
+            std::env::temp_dir().join("chart.png"),
+            dragged_folder(12).join("../../home/sam/.ssh/id_ed25519"),
+        ] {
+            assert!(!is_dragged(&other), "{}", other.display());
+        }
     }
 
     #[test]

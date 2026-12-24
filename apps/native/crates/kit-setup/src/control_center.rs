@@ -20,8 +20,8 @@ use althar_kit::{
     foundations::{BrandChip, Icon, IconName, brands::Brand},
     observe::ObservePart as _,
     primitives::{
-        Align, EscapeKey, Heading, HeadingLevel, IconButton, IconButtonSize, InitialFocus, Opener,
-        Popover, Pressable, Provide, VisuallyHidden, provided,
+        Align, EscapeKey, Heading, HeadingLevel, IconButton, IconButtonSize, InitialFocus, Popover,
+        Pressable, Presses, Provide, VisuallyHidden, provided,
     },
 };
 use althar_tokens as tokens;
@@ -152,7 +152,7 @@ fn folded(id: ElementId, value: f32, window: &mut Window, cx: &mut App) -> f32 {
 }
 
 impl ControlCenter {
-    pub fn new(id: impl Into<ElementId>, trigger: impl Opener) -> ControlCenter {
+    pub fn new(id: impl Into<ElementId>, trigger: impl Presses) -> ControlCenter {
         let id = id.into();
         ControlCenter {
             popover: Popover::new(id.clone(), trigger, words().kit.setup.control_center.label)

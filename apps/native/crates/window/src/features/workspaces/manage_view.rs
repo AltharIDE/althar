@@ -102,7 +102,7 @@ impl RenderOnce for NameField {
             .when(!value.is_empty(), |field| field.aria_value(value))
             .flex_1()
             .min_w(px(0.))
-            .child(LineInput::new(&line))
+            .child(LineInput::new(&line).spell_check(false))
             .observe()
     }
 }

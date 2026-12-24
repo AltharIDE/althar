@@ -318,6 +318,8 @@ struct Keys {
     opening: Option<Opening>,
 }
 
+impl althar_kit::primitives::Presses for Keys {}
+
 impl Opener for Keys {
     fn opening(mut self, opening: Opening) -> (AnyElement, bool) {
         self.opening = Some(opening);

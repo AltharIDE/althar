@@ -4,12 +4,15 @@
 //! another, so they are decoded in order, off the window's thread, each as the one before it is shown, and again from the
 //! bytes where the last round ends. What isn't in sight isn't decoded, and keeps only the frame it stands at.
 
-use crate::{App, BackgroundExecutor, DevicePixels, EntityId, Size, Task, Window, WindowId, size};
+use crate::{
+    App, BackgroundExecutor, DevicePixels, EntityId, Size, Task, Window, WindowId,
+    fitted_image::MOST, size,
+};
 use anyhow::{Context as _, Result};
 use futures::{FutureExt as _, channel::oneshot, future::Shared};
 use gpui_scheduler::Instant;
 use image::{
-    AnimationDecoder, Frame, Frames, ImageDecoder as _, ImageResult, Rgba,
+    AnimationDecoder, Frame, Frames, ImageDecoder as _, ImageResult, Limits, Rgba,
     codecs::{
         gif::GifDecoder,
         png::{ApngDecoder, PngDecoder},
@@ -304,9 +307,14 @@ fn open(bytes: &Bytes, format: AnimatedFormat) -> Result<Option<(Walk, Option<u3
         (Walk(decoder.into_frames()), rounds)
     }
     let source = Cursor::new(bytes.clone());
+    // A frame says its own size, which no decoder but this holds to the picture's.
+    let mut limits = Limits::no_limits();
+    limits.max_alloc = Some(MOST);
     Ok(match format {
         AnimatedFormat::Gif => {
-            let (frames, _) = of(GifDecoder::new(source)?);
+            let mut decoder = GifDecoder::new(source)?;
+            decoder.set_limits(limits)?;
+            let (frames, _) = of(decoder);
             Some((frames, gif_rounds(bytes)))
         }
         AnimatedFormat::WebP => {
@@ -318,7 +326,7 @@ fn open(bytes: &Bytes, format: AnimatedFormat) -> Result<Option<(Walk, Option<u3
             Some(of(decoder))
         }
         AnimatedFormat::Png => {
-            let decoder = PngDecoder::new(source)?;
+            let decoder = PngDecoder::with_limits(source, limits)?;
             // One of 16 bits a channel can't be read a frame at a time.
             if !decoder.is_apng()? || decoder.color_type().bytes_per_pixel() > 4 {
                 return Ok(None);

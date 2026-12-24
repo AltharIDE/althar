@@ -755,6 +755,35 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 175. **A keyboard with no keymap ends no app on Wayland** (`gpui_platform_linux`). A compositor may give a keyboard with no
     keymap, as one a program makes until it presses something, and its modifiers and keys unwrapped one. They are passed
     by, and a keymap that can't be read leaves the one before.
+176. **A wrong word is marked as Chromium marks it** (`gpui`, `gpui_renderer_wgpu`, `gpui_renderer_d3d11`,
+    `gpui_platform_apple`). GPUI's wave is nine pixels long and hangs from the font's descent.
+    `UnderlineStyle::spelling_mark` is Chromium's: six pixels long, begun at its top, and as far under the baseline as
+    Chromium puts it at each scale, the same under text of any size.
+177. **What a picture may do is what it is in a browser** (`gpui`). An SVG drawn as a picture shows the pictures written in it
+    alone: usvg read a file by the path an `<image>` named, whoever wrote it, and waited on a pipe for ever. A picture that
+    says it is larger than 1 GB decoded, one in an SVG and a GIF's frame among them, can't be drawn: its buffer was made by
+    its header's word, which ended the app. An SVG packed with gzip is unpacked only where what it makes can be held.
+178. **A window on Wayland has its own icon** (`gpui_platform_linux`). GPUI gave a window's icon to X11 alone. A desktop that
+    takes one on Wayland (xdg-toplevel-icon, as KDE's does) is given it, as Chromium gives its own: without it, an AppImage,
+    which no desktop entry stands for, shows none.
+179. **A box scrolls to what a box inside it shows past its own edges** (`taffy`). Patch 85's scroll range counted a
+    box's children alone, so what overflowed a box inside one, visibly, couldn't be scrolled to: a column wider than
+    its side. As CSS's scrollable overflow has it, that counts too; what a box clips still doesn't.
+180. **An input marks its wrong words as Chromium does** (`gpui-base`). With patch 176's mark, where they had an editor's
+    diagnostic.
+182. **What is live is said to be, and what can be pressed is out of reach behind a dialog** (`gpui`). A status and an alert
+    are live by their role, as ARIA has it, where AccessKit reads out only what a node says is live. Behind a modal
+    dialog what is live still speaks (patch 109), and what holds it was kept with it: a Copy button, for the region in it
+    that says it copied, could still be reached and pressed. What is live in what can be pressed is read alone.
+    What had the focus in the dialog gone, the focus is said to be on the dialog, not on the window.
+183. **What has the focus in a window nothing was pressed in shows it** (`gpui`). What takes the focus by itself as a window
+    opens, as the button a question starts on, matches `:focus-visible` in a page until a pointer is pressed in it.
+185. **An old software Vulkan comes after OpenGL** (`gpui_renderer_wgpu`). Mesa's Vulkan on the processor before 25, as
+    Ubuntu 22.04 and Debian 12 have it, opens a window and shows nothing in it, while the same Mesa's OpenGL draws it whole.
+186. **What a transform moves is scrolled to where it is shown** (`taffy`, `gpui`). Patch 179 counted a box where it is laid
+    out. A conversation's wide picture begins at the middle of its column and is moved back by half of itself, so the
+    conversation scrolled sideways and kept the room of a scrollbar at its foot, where its last line was cut. A style says
+    how far its transform moves it at rest (`Style::moved`), and what holds it scrolls by that.
 
 ### What the patches don't do yet
 
@@ -782,9 +811,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
   in its turned box. Lines that go left to right (`vertical-lr`) have no turn of their own.
 - The test platform rasterises no glyphs, so `painted_glyph_bounds` is empty there and no test reads it yet: the
   turn of a glyph's sprite is checked by eye, on a real renderer.
-179. **A box scrolls to what a box inside it shows past its own edges** (`taffy`). Patch 85's scroll range counted a
-    box's children alone, so what overflowed a box inside one, visibly, couldn't be scrolled to: a column wider than
-    its side. As CSS's scrollable overflow has it, that counts too; what a box clips still doesn't.
 
 ## What is pruned
 

@@ -1872,6 +1872,21 @@ mod key_tests {
         assert_eq!(scroll.offset().y, end);
     }
 
+    /// A line far down a long diff is there in the frame it is scrolled to, and its number picks it.
+    #[test]
+    fn a_line_scrolled_to_is_there_to_pick() {
+        let mut app = app();
+        let (cx, picks, scroll) = lines(&mut app, 1000);
+        for at in [500, 20, 999] {
+            scroll.set_offset(gpui_kit::point(px(0.), px(-(at as f32 * LINE) - 4.)));
+            cx.update(|window, _| window.refresh_whole());
+            frame(cx);
+            click(inside(8., 30.), cx);
+            let (picked, _) = *picks.borrow().last().expect("a line was picked");
+            assert!(picked.abs_diff(at) <= 2, "{picked} at {at}");
+        }
+    }
+
     /// A change of thousands of lines draws those about what shows, where they stand, however it was scrolled there; what
     /// is out of view is let go of again.
     #[test]

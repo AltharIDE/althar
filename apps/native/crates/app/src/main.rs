@@ -60,6 +60,7 @@ mod screens;
 mod setups;
 mod signals;
 mod slow_frames;
+mod spelling;
 mod stills;
 mod task_folders;
 mod tools_here;
@@ -164,6 +165,12 @@ fn main() {
         }
     };
     language(&places);
+    // After a launch with no display has handed what it was asked to an Althar that is open on one.
+    #[cfg(target_os = "linux")]
+    if let Some(why) = unopened::no_display() {
+        eprintln!("{why}");
+        std::process::exit(1);
+    }
     // How the desktop dresses a window, read while the rest starts.
     let chrome = Rc::new(chrome::Chrome::start(&places.profile));
     let preferences = read_app_preferences(&places.profile);
@@ -454,6 +461,7 @@ fn main() {
             cx,
         ));
         cx.set_global(chrome.double_click());
+        spelling::set_up(prefers(), cx);
         let shell = Rc::new(Shell {
             chrome,
             here: Here::new(runtime, workspaces.clone(), services.launch().clone()),

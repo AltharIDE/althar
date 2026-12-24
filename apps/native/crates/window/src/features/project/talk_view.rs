@@ -43,8 +43,8 @@ use gpui_kit::{
 use jiff::Timestamp;
 
 use super::asides::{
-    Aside, AsideOpen, COORDINATOR, Keep, asides_of, asides_text, glimpse_of, opens_in_place,
-    passages_of, with_open_aside,
+    Aside, AsideOpen, COORDINATOR, Keep, asides_of, asides_text, glimpse_of, note_of,
+    opens_in_place, passages_of, with_open_aside,
 };
 use super::asides_model::{AsideMoves, AsideWays, AsidesModel, Seen, Unsaid};
 use super::card_view::{CardAct, Cards, card, drafting};
@@ -712,7 +712,7 @@ impl TalkScreen {
                 AsideParts {
                     moves: Rc::new({
                         let asides = asides.clone();
-                        move |head| moves_of(&asides, head)
+                        move |head, items| moves_of(&asides, head, items)
                     }),
                     failed: Rc::new(move || move_failed(asides.moves())),
                 },
@@ -1678,24 +1678,20 @@ fn ways(project_id: &str, workspace: &str, goes: &Goes, cx: &App) -> AsideWays {
 
 /// An open aside's move to the board, over its composer, once the board has it: when it was asked, or that it quotes the
 /// coordinator.
-fn moves_of(asides: &AsidesModel, head: &ThreadSnapshot) -> Option<AnyElement> {
+fn moves_of(
+    asides: &AsidesModel,
+    head: &ThreadSnapshot,
+    items: &[ThreadItem],
+) -> Option<AnyElement> {
     let task = &head.task;
     if task.scratch != Some(true) || task.phase == Some(TaskPhase::Settled) || !asides.movable() {
         return None;
     }
-    // What the person first asked, as its request or, started with +, its first message.
-    let first = head.items.iter().find_map(|item| match item {
-        ThreadItem::UserMessageItem(said) => Some(said),
-        _ => None,
-    });
-    let asked = (task.request.as_deref()).or(first.map(|said| said.content.text.as_str()));
-    let at = (first.map(|said| said.created_at.as_str())).or(task.started_at.as_deref());
     let (moves, id) = (asides.clone(), task.id.clone());
     let mut shown = KitMoves::new("aside-moves", move |_, _| moves.make_task(&id));
-    if asked.is_some_and(|asked| asked.starts_with("> ")) {
-        shown = shown.note(asides_text().quoting);
-    } else if let Some(at) = at {
-        shown = shown.note(asides_text().asked(&ago(at, Timestamp::now())));
+    let (request, started) = (task.request.as_deref(), task.started_at.as_deref());
+    if let Some(note) = note_of(request, started, items, Timestamp::now()) {
+        shown = shown.note(note);
     }
     Some(shown.into_any_element())
 }

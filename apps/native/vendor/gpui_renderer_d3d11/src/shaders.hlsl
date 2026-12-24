@@ -1155,7 +1155,7 @@ float4 path_tile_fragment(PathTileFragmentInput input): SV_Target {
 
 struct Underline {
     uint order;
-    uint pad;
+    uint mark;
     Bounds bounds;
     Bounds content_mask;
     Hsla color;
@@ -1191,6 +1191,9 @@ UnderlineFragmentInput underline_vertex(uint vertex_id: SV_VertexID, uint instan
 float4 underline_fragment(UnderlineFragmentInput input): SV_Target {
     const float WAVE_FREQUENCY = 2.0;
     const float WAVE_HEIGHT_RATIO = 0.8;
+    // A wrong word's mark, as Chromium's.
+    const float MARK_LENGTH = 6.0;
+    const float MARK_HEIGHT_RATIO = 1.35;
 
     if ((input.underline_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return input.color;
@@ -1205,11 +1208,17 @@ float4 underline_fragment(UnderlineFragmentInput input): SV_Target {
     float2 origin = underline.bounds.origin;
 
     float2 st = ((input.position.xy - origin) / underline.bounds.size.y) - float2(0., 0.5);
-    float frequency = (M_PI_F * WAVE_FREQUENCY * underline.thickness) / underline.bounds.size.y;
-    float amplitude = (underline.thickness * WAVE_HEIGHT_RATIO) / underline.bounds.size.y;
+    bool marks = underline.mark != 0u;
+    float frequency = marks
+        ? (2. * M_PI_F * underline.bounds.size.y) / (MARK_LENGTH * underline.thickness)
+        : (M_PI_F * WAVE_FREQUENCY * underline.thickness) / underline.bounds.size.y;
+    float height_ratio = marks ? MARK_HEIGHT_RATIO : WAVE_HEIGHT_RATIO;
+    float amplitude = (underline.thickness * height_ratio) / underline.bounds.size.y;
+    // A mark starts at the top of its wave.
+    float turned = st.x * frequency - (marks ? M_PI_F / 2. : 0.);
 
-    float sine = sin(st.x * frequency) * amplitude;
-    float dSine = cos(st.x * frequency) * amplitude * frequency;
+    float sine = sin(turned) * amplitude;
+    float dSine = cos(turned) * amplitude * frequency;
     float distance = (st.y - sine) / sqrt(1. + dSine * dSine);
     float distance_in_pixels = distance * underline.bounds.size.y;
     float distance_from_top_border = distance_in_pixels - half_thickness;
