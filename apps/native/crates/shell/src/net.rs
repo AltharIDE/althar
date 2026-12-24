@@ -3,10 +3,11 @@
 //! (`system/proxies`), and trusting the system's own certificates, as Chromium
 //! did. Blocking: each caller is a thread of the shell's own, never one that answers the person.
 
+use std::collections::HashMap;
 use std::io;
 use std::net::TcpStream;
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
 use ureq::{Agent, Proxy};
@@ -126,16 +127,68 @@ pub fn ways_for(url: &str) -> Vec<String> {
     proxy_for(url, found()).into_iter().collect()
 }
 
-/// The proxy a request takes of those said: the first it can go through; none where the first of those is no proxy.
-fn taken(ways: &[String]) -> Option<Proxy> {
-    ways.iter()
-        .find_map(|way| {
-            if way == crate::system::proxies::DIRECT {
-                return Some(None);
-            }
-            Proxy::new(way).ok().map(Some)
+/// How long a proxy has to answer before the next said is tried.
+const ANSWERS: Duration = Duration::from_secs(5);
+/// How long one that didn't answer is tried last, as Chromium had it.
+const LAST_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// The proxies that didn't answer, and when.
+#[derive(Default)]
+struct Silent(Mutex<HashMap<String, Instant>>);
+
+impl Silent {
+    /// The ways said, those silent lately after the others.
+    fn last<'a>(&self, ways: &'a [String], now: Instant) -> Vec<&'a String> {
+        let mut silent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        silent.retain(|_, at| now.saturating_duration_since(*at) < LAST_FOR);
+        let (after, first): (Vec<_>, Vec<_>) =
+            ways.iter().partition(|way| silent.contains_key(*way));
+        first.into_iter().chain(after).collect()
+    }
+
+    fn was(&self, way: &str, now: Instant) {
+        let mut silent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        silent.insert(way.to_owned(), now);
+    }
+}
+
+/// Whether a proxy can be connected to.
+fn answers(way: &str) -> bool {
+    let port = |scheme: &str| match scheme {
+        "https" => 443,
+        "http" => 80,
+        _ => 1080,
+    };
+    let Some(at) = url::Url::parse(way)
+        .ok()
+        .and_then(|way| way.socket_addrs(|| Some(port(way.scheme()))).ok())
+    else {
+        return false;
+    };
+    at.iter()
+        .any(|at| TcpStream::connect_timeout(at, ANSWERS).is_ok())
+}
+
+/// The proxy a request takes of those said: the first that answers, or none where that is no proxy; where none does, the
+/// first it can go through, whose refusal is then said.
+fn taken(ways: &[String], silent: &Silent, answers: impl Fn(&str) -> bool) -> Option<Proxy> {
+    let now = Instant::now();
+    let usable: Vec<(&String, Option<Proxy>)> = (silent.last(ways, now).into_iter())
+        .filter_map(|way| match way == crate::system::proxies::DIRECT {
+            true => Some((way, None)),
+            false => Proxy::new(way).ok().map(|proxy| (way, Some(proxy))),
         })
-        .flatten()
+        .collect();
+    // One alone isn't asked first: the request finds out.
+    if usable.len() > 1 {
+        for (way, proxy) in &usable {
+            if proxy.is_none() || answers(way) {
+                return proxy.clone();
+            }
+            silent.was(way, now);
+        }
+    }
+    usable.into_iter().next().and_then(|(_, proxy)| proxy)
 }
 
 /// rustls on ring, which has no post-quantum key exchange (aws-lc has, at the cost of a C build): the classical ones,
@@ -147,7 +200,9 @@ fn ring() -> Arc<rustls::crypto::CryptoProvider> {
 
 /// An agent for a request to `url`, waiting at most `timeout` for it whole; none for no limit.
 pub fn agent_for(url: &str, timeout: Option<Duration>) -> Agent {
-    agent_by(taken(&ways_for(url)), timeout)
+    static SILENT: OnceLock<Silent> = OnceLock::new();
+    let silent = SILENT.get_or_init(Silent::default);
+    agent_by(taken(&ways_for(url), silent, answers), timeout)
 }
 
 fn agent_by(proxy: Option<Proxy>, timeout: Option<Duration>) -> Agent {
@@ -197,7 +252,8 @@ mod tests {
     fn takes_the_first_way_it_can_go_and_none_to_this_computer() {
         let taken = |ways: &[&str]| {
             let ways: Vec<String> = ways.iter().map(|way| (*way).to_owned()).collect();
-            taken(&ways).map(|proxy| format!("{} {}", proxy.host(), proxy.port()))
+            taken(&ways, &Silent::default(), |_| true)
+                .map(|proxy| format!("{} {}", proxy.host(), proxy.port()))
         };
         assert_eq!(
             taken(&["http://proxy:3128", "direct://"]).as_deref(),
@@ -213,6 +269,35 @@ mod tests {
         ] {
             assert!(ways_for(here).is_empty(), "{here}");
         }
+    }
+
+    #[test]
+    fn goes_on_to_the_next_where_one_doesnt_answer_and_tries_that_last_for_a_while() {
+        let ways = ["http://gone:1", "http://there:2", "direct://"].map(str::to_owned);
+        let silent = Silent::default();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let take = |ways: &[String], up: &str| {
+            taken(ways, &silent, |way| {
+                asked.borrow_mut().push(way.to_owned());
+                way.contains(up)
+            })
+            .map(|proxy| proxy.host().to_owned())
+        };
+        assert_eq!(take(&ways, "there").as_deref(), Some("there"));
+        assert_eq!(take(&ways, "there").as_deref(), Some("there"));
+        // The one gone isn't waited for again.
+        assert_eq!(
+            asked.take(),
+            ["http://gone:1", "http://there:2", "http://there:2"]
+        );
+        // None answers: as the system says, none is needed.
+        assert_eq!(take(&ways, "nothing"), None);
+        // Nor is there a way without one: the first is taken, whose refusal is said.
+        assert_eq!(take(&ways[..2], "nothing").as_deref(), Some("gone"));
+        // One alone is asked by the request itself.
+        asked.take();
+        assert_eq!(take(&ways[..1], "nothing").as_deref(), Some("gone"));
+        assert!(asked.take().is_empty());
     }
 
     #[test]
