@@ -626,8 +626,8 @@ A native release then, on a tag or by hand as any release is:
   jobs over some hours, most of them on Macs, which every night until there is a release to make would spend for nothing. Once
   `firstNative` names a version, all of them belong in the night: a daily `schedule` in each, and `schedule` beside
   `workflow_dispatch` in the `if` of `native.yml`'s jobs that want one.
-- **A run in part counts for nothing.** `native.yml` and `native-package.yml` can each run a few specs, an older build or the move
-  alone, and pass; `release.yml` asks for the job that only a whole run has (`The native suites, whole`, `The native packages, whole`).
+- **A run in part counts for nothing.** Each can be run for a few specs, an older build, the move or a hang alone, and pass; `release.yml`
+  asks for the job that only a whole run has (`The native suites, whole`, `The native packages, whole`, `The web content, whole`).
 - **A patch on a release branch** has no schedule of its own: all three are run by hand on the branch, once its fix has landed.
 
 What only the owner can settle, none of it needing a new secret:
