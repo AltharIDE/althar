@@ -1,8 +1,8 @@
 //! Cmd/Ctrl+Shift+Esc, from anywhere on the computer: what stops an agent using the computer, as Electron's main
 //! registers it once the app is ready (apps/desktop/src/main/computer/main.ts, `globalShortcut`). Through
-//! `global-hotkey`: an X11 grab on Linux (so not on a Wayland session without XWayland, where it is said in main.log
-//! and nothing is bound, as Electron's own shortcut fails there too), a Carbon hot key on a Mac and `RegisterHotKey` on
-//! Windows (both unverified, no runner).
+//! `global-hotkey`: an X11 grab on Linux, a Carbon hot key on a Mac and `RegisterHotKey` on Windows (both unverified, no
+//! runner). On Wayland a grab hears nothing from anywhere, and Electron has none: the desktop's portal is asked for one
+//! as an agent first uses the computer (`ask_the_desktop`).
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -47,6 +47,36 @@ pub fn hold(pressed: async_channel::Sender<()>, refused: impl FnOnce(String)) ->
         }
     }));
     Some(Held { _manager: manager })
+}
+
+/// Asks a Wayland desktop for the shortcut, once, as an agent first uses the computer: the desktop may put a question of
+/// its own to the person, which no one should meet as Althar opens.
+#[cfg(target_os = "linux")]
+pub fn ask_the_desktop(log: &althar_shell::diagnostics::logs::MainLog) {
+    use althar_shell::computer::stop_key;
+    use althar_words::words;
+
+    static ASKED: std::sync::Once = std::sync::Once::new();
+    if !stop_key::is_the_desktops() {
+        return;
+    }
+    let log = log.clone();
+    ASKED.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("althar-stop-key".into())
+            .spawn(move || {
+                let said = &words().main.processes.computer;
+                let why = stop_key::hold(said.stop_key, || {
+                    if crate::computer::stop(said.stopped_by_you) {
+                        log.info("Computer use stopped with the desktop's shortcut", &[]);
+                    }
+                });
+                log.warn(
+                    &format!("The desktop holds no shortcut to stop computer use: {why}"),
+                    &[],
+                );
+            });
+    });
 }
 
 #[cfg(test)]

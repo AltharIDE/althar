@@ -375,6 +375,22 @@ const captureHeld = async (tab: Tab, wanted: Wanted, folder: string): Promise<Ou
   const motion = await captureMotion(tab, wanted, folder, null, undefined)
   // One whose play is still going there would be read halfway through it.
   if (!(await page.evaluate(motionPlayed))) throw new Error('its play is not done where it is held')
+  // The preview's afterEach puts focus down once a story has finished, which one a script moves for ever never does.
+  await page.evaluate(() => {
+    const finished = (window as any).__STORYBOOK_PREVIEW__?.currentRender?.phase === 'finished'
+    if (!finished && document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  })
+  // Storybook colours its page once a story has finished, which one a script moves for ever never does.
+  await page.evaluate(() => {
+    if (document.getElementById('addon-backgrounds')) return
+    const preview = (window as any).__STORYBOOK_PREVIEW__
+    const story = preview?.currentRender?.story
+    const { options: grounds, disable } = story?.parameters?.backgrounds ?? {}
+    const named =
+      story?.storyGlobals?.backgrounds?.value ?? preview?.storyStoreValue?.projectAnnotations?.initialGlobals?.backgrounds?.value
+    const ground = grounds?.[named]?.value
+    if (typeof ground === 'string' && disable !== true) document.body.style.background = ground
+  })
   await read(tab, wanted, folder, { settled: true })
   return { kind: 'captured', settled: true, looping: false, ...(options.motion ? { motion } : {}) }
 }

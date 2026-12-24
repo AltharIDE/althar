@@ -146,9 +146,35 @@ impl<T: ReceiveData> DataOffer<T> {
     }
 }
 
+/// The picture in what was copied.
+fn picture(contents: &ClipboardItem) -> Option<&Image> {
+    contents.entries.iter().find_map(|entry| match entry {
+        ClipboardEntry::Image(image) => Some(image),
+        _ => None,
+    })
+}
+
+/// The forms what was copied is offered in: its words, and its picture as it is.
+pub(crate) fn offered_as(contents: &ClipboardItem) -> Vec<&'static str> {
+    let mut offered = Vec::new();
+    if contents.text().is_some_and(|text| !text.is_empty()) || picture(contents).is_none() {
+        offered.extend(TEXT_MIME_TYPES);
+    }
+    if contents.html().is_some() {
+        offered.push(HTML_MIME_TYPE);
+    }
+    offered.extend(picture(contents).map(|image| image.format.mime_type()));
+    offered
+}
+
 /// What was copied, as `mime_type`.
 fn said_as(contents: Option<&ClipboardItem>, mime_type: &str) -> Option<Vec<u8>> {
     let contents = contents?;
+    if let Some(image) = picture(contents)
+        && image.format.mime_type() == mime_type
+    {
+        return Some(image.bytes.clone());
+    }
     let said = match mime_type {
         HTML_MIME_TYPE => with_its_encoding(contents.html()?),
         _ => contents.text()?,
@@ -272,5 +298,27 @@ impl Clipboard {
                 },
             )
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_is_offered_as_one_and_not_as_words() {
+        let image = Image::from_bytes(ImageFormat::Png, vec![137, 80, 78, 71]);
+        let copied = ClipboardItem::new_image(&image);
+        assert_eq!(offered_as(&copied), ["image/png"]);
+        assert_eq!(
+            said_as(Some(&copied), "image/png"),
+            Some(vec![137, 80, 78, 71])
+        );
+        assert_eq!(said_as(Some(&copied), "image/jpeg"), None);
+
+        let words = ClipboardItem::new_string_with_html("a".into(), "<b>a</b>".into());
+        assert_eq!(offered_as(&words)[..3], TEXT_MIME_TYPES);
+        assert_eq!(offered_as(&words)[3], HTML_MIME_TYPE);
+        assert_eq!(said_as(Some(&words), "text/plain"), Some(b"a".to_vec()));
     }
 }

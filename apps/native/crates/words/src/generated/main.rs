@@ -258,6 +258,8 @@ impl MainAppSavePicture {
     }
 }
 
+/// Downloading a canvas, or one board of it.
+///
 /// `main.app.canvases`
 #[derive(Clone, Copy)]
 pub struct MainAppCanvases {
@@ -926,6 +928,8 @@ pub struct MainProcessesComputer {
     pub session_changed: &'static str,
     pub layout_changed: &'static str,
     pub stopped_by_you: &'static str,
+    /// What Ctrl+Shift+Esc does, in the desktop's settings of shortcuts.
+    pub stop_key: &'static str,
     pub(crate) opening: fn(&str) -> String,
     pub(crate) opened: fn(&str) -> String,
     pub(crate) observed: fn(&str) -> String,
