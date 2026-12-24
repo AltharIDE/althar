@@ -34,5 +34,11 @@ Found on 24 December by reading Electron's main process, its preload and the run
 - On Linux with no desktop portal there is no file picker, which is said with what to install, where Electron drew GTK's. Of
   the Debian computers that say what they have (popcon, December 2026), 92 have a portal for every 100 with an X server. GTK's
   would be a process of its own that loads GTK. [the person's to decide]
-- A choice pressed in a select opened after typing gives focus back to its field with no ring, where Chromium's shows it: focus moved by a script shows as what had it did. [engine]
 - A link with a name in it (`https://me@host`) isn't opened, on purpose; Electron opened it. [the person's to decide]
+
+## The web's own, the same in both
+
+Faults native has because it does what the web does, left so in both until the web's is mended.
+
+- With two windows open, a setting of this computer's (light or dark, a notification) changed in one holds in both, but the other's
+  Settings, open, still show the old choice, and pressing that one there does nothing. [settings]

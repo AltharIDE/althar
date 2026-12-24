@@ -81,6 +81,8 @@ pub struct BoardModel {
     loading: Rc<Cell<bool>>,
     shown: bool,
     made: RefCell<Option<Made>>,
+    /// The board the actions were last told the tasks of.
+    followed: Option<Option<Rc<BoardSnapshot>>>,
 }
 
 impl BoardModel {
@@ -106,6 +108,7 @@ impl BoardModel {
             loading: Rc::default(),
             shown: false,
             made: RefCell::new(None),
+            followed: None,
         }
     }
 
@@ -144,15 +147,26 @@ impl BoardModel {
         }
     }
 
-    /// Follows the store as it moves: the tasks the actions act on.
-    pub fn refresh(&mut self) {
+    /// Follows the store as it moves: the tasks the actions act on. Whether what it holds of this board is another than it
+    /// last followed: a task of another project's moves nothing here.
+    pub fn refresh(&mut self) -> bool {
         let board = self.board();
+        let same = match (&self.followed, &board) {
+            (Some(Some(was)), Some(now)) => Rc::ptr_eq(was, now),
+            (Some(None), None) => true,
+            _ => false,
+        };
+        if same {
+            return false;
+        }
+        self.followed = Some(board.clone());
         self.actions.set_tasks(
             board
                 .iter()
                 .flat_map(|board| board.tasks.iter().cloned().map(Arc::new))
                 .collect(),
         );
+        true
     }
 
     fn stored(&self) -> Arc<Board> {
