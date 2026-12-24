@@ -314,8 +314,7 @@ impl RenderOnce for EdgeScene {
                 ]);
                 frame.into_any_element()
             })
-            // The wallpaper, drawn at the frame's own size, and where the frame is now: the stage is drawn to it
-            // on the next frame.
+            // The wallpaper, drawn at the frame's own size, and where the frame is now: the stage is drawn to it.
             .element(
                 canvas(
                     move |bounds, window, cx| {
@@ -324,7 +323,7 @@ impl RenderOnce for EdgeScene {
                         if before.is_none_or(|before| {
                             (before / width - now / width).abs() > f32::EPSILON
                         }) {
-                            window.refresh();
+                            althar_kit::css::measured_anew(before, now, window);
                         }
                         let mut picture = div()
                             .w(bounds.size.width)

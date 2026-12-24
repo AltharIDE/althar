@@ -52,6 +52,8 @@ pub struct Shows<'a> {
     pub address: &'a str,
     /// What didn't answer, where its page didn't load.
     pub failed: Option<&'a str>,
+    /// Its address is the tunnel's a run on a worker opens through, which says nothing of whose it is.
+    pub tunnelled: bool,
 }
 
 impl Shows<'_> {
@@ -95,7 +97,9 @@ impl PageAgain {
     /// at its port, read from its address or, where it didn't load, from what didn't answer.
     pub fn run(&self, shows: Shows<'_>, runs: &ConversationRuns<'_>) -> Option<PageRun> {
         // Its address there is one of Althar's own: gone from it, the page is no longer that run's.
-        let there = shows.address.is_empty() || shows.address.starts_with("althar-preview:");
+        let there = shows.tunnelled
+            || shows.address.is_empty()
+            || shows.address.starts_with("althar-preview:");
         let worker = self.worker.borrow().clone().filter(|_| there);
         if let (Some(opened), Some(project_id)) = (worker, runs.project_id) {
             return Some(PageRun {
@@ -104,6 +108,19 @@ impl PageAgain {
             });
         }
         run_at(shows.address, runs).or_else(|| run_at(&format!("http://{}/", shows.at()?), runs))
+    }
+
+    /// How the bar says the page of a run on a worker: where it answers there, and the page's path (`onWorker`).
+    pub fn at_worker(&self, shows: Shows<'_>) -> Option<String> {
+        let worker = self.worker.borrow();
+        let at = (worker.as_ref().filter(|_| shows.tunnelled)?.shown).clone()?;
+        let path = Url::parse(shows.address).map_or(String::new(), |url| {
+            url[url::Position::BeforePath..].to_owned()
+        });
+        Some(match path.as_str() {
+            "/" => at,
+            path => format!("{at}{path}"),
+        })
     }
 
     pub fn line(&self, shows: Shows<'_>, runs: &ConversationRuns<'_>) -> Option<RunLine> {
@@ -222,10 +239,12 @@ mod tests {
         let loaded = Shows {
             address: AT,
             failed: None,
+            tunnelled: false,
         };
         let failed = Shows {
             address: "",
             failed: Some("localhost:5173"),
+            tunnelled: false,
         };
         assert_eq!(page.line(loaded, &runs(&up)), None);
         // Something else may answer at its port since: said stopped only where nothing does.
@@ -242,6 +261,7 @@ mod tests {
         let elsewhere = Shows {
             address: "",
             failed: Some("localhost:9999"),
+            tunnelled: false,
         };
         assert_eq!(page.line(elsewhere, &runs(&down)), None);
     }
@@ -258,15 +278,37 @@ mod tests {
         let shows = Shows {
             address: "althar-preview://proc_1.proj_1/",
             failed: None,
+            tunnelled: false,
         };
         assert!(matches!(
             page.line(shows, &runs(&[])),
             Some(RunLine::Stopped { at: Some(at), .. }) if at == "hermes-box:5173"
         ));
+        // Loaded, its address is its tunnel's: it is that run's still, and the bar says where it answers there.
+        let loaded = |address| Shows {
+            address,
+            failed: None,
+            tunnelled: true,
+        };
+        let at = loaded("http://127.0.0.1:40123/refunds?page=2#last");
+        assert!(matches!(
+            page.line(at, &runs(&[])),
+            Some(RunLine::Stopped { .. })
+        ));
+        assert_eq!(
+            page.at_worker(at).as_deref(),
+            Some("hermes-box:5173/refunds?page=2#last")
+        );
+        assert_eq!(
+            page.at_worker(loaded("http://127.0.0.1:40123/")).as_deref(),
+            Some("hermes-box:5173")
+        );
+        assert_eq!(page.at_worker(shows), None);
         // The page goes elsewhere: it is no longer that run's.
         let elsewhere = Shows {
             address: "https://example.com/",
             failed: None,
+            tunnelled: false,
         };
         assert_eq!(page.line(elsewhere, &runs(&[])), None);
         page.opened(None);
@@ -280,6 +322,7 @@ mod tests {
         let shows = Shows {
             address: AT,
             failed: Some("localhost:5173"),
+            tunnelled: false,
         };
         let run = page
             .run(shows, &runs(std::slice::from_ref(&old)))
@@ -308,6 +351,7 @@ mod tests {
         let shows = Shows {
             address: "",
             failed: Some("localhost:5173"),
+            tunnelled: false,
         };
         let known = std::slice::from_ref(&old);
         let run = page.run(shows, &runs(known)).expect("its run");
