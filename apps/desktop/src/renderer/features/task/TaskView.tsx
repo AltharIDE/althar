@@ -511,6 +511,8 @@ function LiveRounds({
   const rounds = useMemo(() => {
     const { session } = snapshot
     const held = snapshot.task.reconnects ?? null
+    // Its step waits on the person with no agent on it, as one whose agent stopped twice does: nobody reads what was asked.
+    const alone = session === null && (snapshot.task.phase === 'waiting' || snapshot.task.phase === 'stopped')
     const thread = [
       ...openingOf(snapshot),
       // The thread in rounds: each ask, its lead's acknowledgement, its work in one line, and its result, which ends it (ADR-042).
@@ -521,7 +523,7 @@ function LiveRounds({
           turnStarted: session?.turnStartedAt ?? null,
           // What no agent is on its way to read isn't being read, unless the person just sent it again.
           reading:
-            (pending || !snapshot.items.some((item) => item.kind === 'user_message' && item.input?.unsent === true)) &&
+            (pending || !(alone || snapshot.items.some((item) => item.kind === 'user_message' && item.input?.unsent === true))) &&
             readingNow(session, pending, snapshot.task.queued !== null || snapshot.task.waits !== null, snapshot.accepting),
           resending: pending,
           readingLocally: readingLocallyOf(session, snapshot.accepting, snapshot.task.queued !== null || snapshot.task.waits !== null),
