@@ -6,9 +6,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { expect, launch } from './driver/driver'
+import { appKind, expect, launch } from './driver/driver'
 import { openFirstProject, pastTheTour, workingLead } from './driver/flows'
-import { tellToEnd } from './driver/signal'
+import { endSession, tellToEnd } from './driver/signal'
 
 /** Quit asks, as it does for a person: the other specs' apps quit without asking (support.ts). */
 const ASKS = { ALTHAR_QUIT_WITHOUT_ASKING: '0' }
@@ -110,6 +110,20 @@ test('told to end by a signal, it asks as Quit does, and a second one ends it', 
     await expect(window.getByText('Running', { exact: true }).first()).toBeVisible()
 
     await tellToEnd(app)
+    await app.ended()
+  } finally {
+    await app.close().catch(() => undefined)
+  }
+})
+
+test('it ends with its session, which ends its runtime with it', async () => {
+  test.skip(process.platform === 'win32', 'Windows ends a session by its own word, not a signal')
+  test.skip(appKind() === 'electron', 'the native app’s own runtime')
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home, ASKS)
+  try {
+    await openFirstProject(app, repository(home))
+    await endSession(app)
     await app.ended()
   } finally {
     await app.close().catch(() => undefined)

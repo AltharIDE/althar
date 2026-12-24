@@ -1,0 +1,720 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 05:21:08 +0000
+Subject: [PATCH] An app goes on after a panic in its own code
+
+A panic on the app's thread unwound through the platform's loop and ended the process, the runtime it started and
+every window with it. An app that says so (`App::carry_on_after_panics`) goes on: the panic ends the window's
+update, the effect, the listener, the task or the platform's call it was in, and what an update hands out (the
+window, the entity, the count of updates under way) is put back as it passes. A window that was being drawn is given
+up, half drawn as it is, and closes once the app was told, for it to open another in its place. An app that doesn't
+say so ends with its panic, as before.
+---
+ gpui/src/app.rs                           |  76 ++++--
+ gpui/src/gpui.rs                          |   2 +
+ gpui/src/panics.rs                        | 307 ++++++++++++++++++++++
+ gpui/src/platform/app_menu.rs             |  17 +-
+ gpui/src/subscription.rs                  |   3 +-
+ gpui/src/window.rs                        |  20 +-
+ gpui_platform_apple/src/dispatcher.rs     |   2 +-
+ gpui_platform_linux/src/linux/platform.rs |   2 +-
+ gpui_platform_windows/src/dispatcher.rs   |   2 +-
+ 9 files changed, 394 insertions(+), 37 deletions(-)
+ create mode 100644 gpui/src/panics.rs
+
+diff --git a/gpui/src/app.rs b/gpui/src/app.rs
+index 92555e5..85dc38f 100644
+--- a/gpui/src/app.rs
++++ b/gpui/src/app.rs
+@@ -48,6 +48,7 @@ pub use visual_test_context::*;
+ #[cfg(any(feature = "inspector", debug_assertions))]
+ use crate::InspectorElementRegistry;
+ use crate::asset_cache::CachedLoad;
++use crate::panics::{UnderWay, carrying_on, catching, let_go, on_with};
+ use crate::subscription::SingleSubscriberSet;
+ use crate::{
+     Action, ActionBuildError, ActionRegistry, ActivationPolicy, ActivityGuard, Any, AnyView,
+@@ -65,6 +66,7 @@ use crate::{
+     colors::{Colors, GlobalColors},
+     hash, init_app_menus,
+ };
++use std::panic::resume_unwind;
+ 
+ mod async_context;
+ #[cfg(feature = "bench-support")]
+@@ -378,9 +380,11 @@ impl Application {
+     {
+         let this = Rc::downgrade(&self.0);
+         self.0.borrow_mut().platform.on_reopen(Box::new(move || {
+-            if let Some(app) = this.upgrade() {
+-                callback(&mut app.borrow_mut());
+-            }
++            carrying_on(|| {
++                if let Some(app) = this.upgrade() {
++                    callback(&mut app.borrow_mut());
++                }
++            });
+         }));
+         self
+     }
+@@ -966,6 +970,7 @@ enum PlatformOwnedDragState {
+ /// You need a reference to an `App` to access the state of a [Entity].
+ pub struct App {
+     pub(crate) this: Weak<AppCell>,
++    pub(crate) on_panicked: Option<crate::panics::OnPanicked>,
+     pub(crate) platform: Rc<dyn Platform>,
+     text_system: Arc<TextSystem>,
+ 
+@@ -1068,7 +1073,7 @@ pub struct App {
+     /// Whether the app was created by [`Application::new_inaccessible`]. No
+     /// accesskit APIs will be called when this flag is set.
+     pub(crate) accessibility_force_disabled: bool,
+-    pending_updates: usize,
++    pending_updates: Rc<Cell<usize>>,
+     /// What the parts kept from frame to frame are in that GPUI doesn't know of (`kept.rs`).
+     pub(crate) surroundings: Option<Rc<dyn crate::kept::Surroundings>>,
+     quit_mode: QuitMode,
+@@ -1116,12 +1121,13 @@ impl App {
+             borrow_origin: Cell::new(None),
+             app: RefCell::new(App {
+                 this: this.clone(),
++                on_panicked: None,
+                 platform: platform.clone(),
+                 text_system,
+                 text_rendering_mode: Rc::new(Cell::new(TextRenderingMode::default())),
+                 mode: GpuiMode::Production,
+                 actions: Rc::new(ActionRegistry::default()),
+-                pending_updates: 0,
++                pending_updates: Rc::default(),
+                 surroundings: None,
+                 active_drag: None,
+                 platform_owned_drag: None,
+@@ -1589,24 +1595,26 @@ impl App {
+     #[inline(always)]
+     pub(crate) fn update<R>(&mut self, update: impl FnOnce(&mut Self) -> R) -> R {
+         self.start_update();
++        let mut under_way = UnderWay(Some(self.pending_updates.clone()));
+         let result = update(self);
++        under_way.0 = None;
+         self.finish_update();
+         result
+     }
+ 
+     pub(crate) fn start_update(&mut self) {
+-        if self.pending_updates == 0 {
++        if self.pending_updates.get() == 0 {
+             crate::touched::begin();
+         }
+-        self.pending_updates += 1;
++        self.pending_updates.update(|count| count + 1);
+     }
+ 
+     #[inline(never)]
+     pub(crate) fn finish_update(&mut self) {
+-        if self.pending_updates == 1 {
++        if self.pending_updates.get() == 1 {
+             self.flush_effects();
+         }
+-        self.pending_updates -= 1;
++        self.pending_updates.update(|count| count - 1);
+     }
+ 
+     /// Arrange a callback to be invoked when the given entity calls `notify` on its respective context.
+@@ -2287,9 +2295,11 @@ impl App {
+         let this = self.this.clone();
+         self.platform
+             .on_system_notification_response(Box::new(move |response| {
+-                if let Some(app) = this.upgrade() {
+-                    callback(response, &mut app.borrow_mut());
+-                }
++                carrying_on(|| {
++                    if let Some(app) = this.upgrade() {
++                        callback(response, &mut app.borrow_mut());
++                    }
++                });
+             }));
+     }
+ 
+@@ -2477,36 +2487,36 @@ impl App {
+             self.release_dropped_entities();
+             self.release_dropped_focus_handles();
+             if let Some(effect) = self.pending_effects.pop_front() {
+-                match effect {
++                self.caught(|cx| match effect {
+                     Effect::Notify { emitter } => {
+-                        self.apply_notify_effect(emitter);
++                        cx.apply_notify_effect(emitter);
+                     }
+ 
+                     Effect::Emit {
+                         emitter,
+                         event_type,
+                         event,
+-                    } => self.apply_emit_effect(emitter, event_type, &*event),
++                    } => cx.apply_emit_effect(emitter, event_type, &*event),
+ 
+                     Effect::RefreshWindows => {
+-                        self.apply_refresh_effect();
++                        cx.apply_refresh_effect();
+                     }
+ 
+                     Effect::NotifyGlobalObservers { global_type } => {
+-                        self.apply_notify_global_observers_effect(global_type);
++                        cx.apply_notify_global_observers_effect(global_type);
+                     }
+ 
+                     Effect::Defer { callback } => {
+-                        self.apply_defer_effect(callback);
++                        cx.apply_defer_effect(callback);
+                     }
+                     Effect::EntityCreated {
+                         entity,
+                         tid,
+                         window,
+                     } => {
+-                        self.apply_entity_created_effect(entity, tid, window);
++                        cx.apply_entity_created_effect(entity, tid, window);
+                     }
+-                }
++                });
+             } else {
+                 #[cfg(any(test, feature = "test-support"))]
+                 if matches!(self.mode, GpuiMode::Test { .. }) {
+@@ -2519,8 +2529,10 @@ impl App {
+                         })
+                         .collect::<Vec<_>>()
+                     {
+-                        self.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+-                            .unwrap();
++                        let drawn =
++                            self.update_window(window, |_, window, cx| window.draw(cx).clear(cx));
++                        // One that panicked as it was drawn is given up.
++                        assert!(drawn.is_ok() || self.on_panicked.is_some());
+                     }
+                 }
+ 
+@@ -3625,7 +3637,11 @@ impl App {
+         update: &mut dyn FnMut(Option<(AnyView, &mut Window, &mut App)>),
+     ) {
+         self.update(|cx| {
+-            let Some(mut window) = cx.windows.get_mut(window_id).and_then(Option::take) else {
++            let there = cx.windows.get_mut(window_id);
++            let Some(mut window) = there
++                .filter(|window| !window.as_ref().is_some_and(|window| window.given_up))
++                .and_then(Option::take)
++            else {
+                 update(None);
+                 return;
+             };
+@@ -3637,12 +3653,13 @@ impl App {
+                 display_id: window.display_id(),
+                 pending_image_drops: Vec::new(),
+             });
+-            update(Some((root_view, &mut window, cx)));
++            let updated = catching(|| update(Some((root_view, &mut window, cx))));
+             if let Some(entry) = cx.window_update_stack.pop() {
+                 for image in entry.pending_image_drops {
+                     window.drop_image(image).log_err();
+                 }
+             }
++            let panicked = updated.is_err().then(|| window.panicked());
+             fn trail(window_id: WindowId, window: Box<Window>, cx: &mut App) -> Option<()> {
+                 if window.removed {
+                     cx.end_platform_drag(window_id);
+@@ -3683,6 +3700,13 @@ impl App {
+             if trail(window_id, window, cx).is_none() {
+                 update(None);
+             }
++            if let Err(thrown) = updated {
++                if !panicked.is_some_and(|panicked| cx.goes_on_past(panicked)) {
++                    resume_unwind(thrown);
++                }
++                let_go(thrown);
++                update(None);
++            }
+         });
+     }
+ 
+@@ -3695,8 +3719,10 @@ impl App {
+     ) {
+         self.update(|cx| {
+             let mut lease = cx.entities.lease_erased(handle, entity_type);
+-            update(lease.entity.as_deref_mut().unwrap(), cx);
++            // Given back though it panicked: what it was half way through is as an error in a page leaves it.
++            let updated = catching(|| update(lease.entity.as_deref_mut().unwrap(), cx));
+             cx.entities.end_lease_erased(handle.entity_id, lease);
++            on_with(updated);
+         });
+     }
+ 
+diff --git a/gpui/src/gpui.rs b/gpui/src/gpui.rs
+index 1360d77..b4c2c15 100644
+--- a/gpui/src/gpui.rs
++++ b/gpui/src/gpui.rs
+@@ -47,6 +47,7 @@ mod kept;
+ mod key_dispatch;
+ mod keymap;
+ mod looped;
++mod panics;
+ mod path_builder;
+ mod path_winding;
+ mod platform;
+@@ -140,6 +141,7 @@ pub use kept::{HeldStates, Kept, Notes, Surroundings, kept};
+ pub use keymap::*;
+ pub(crate) use looped::PaintedLoop;
+ pub use looped::{LoopMotion, LoopPose};
++pub use panics::{Panicked, carrying_on};
+ pub use path_builder::*;
+ pub(crate) use path_winding::*;
+ pub use platform::*;
+diff --git a/gpui/src/panics.rs b/gpui/src/panics.rs
+new file mode 100644
+index 0000000..c520a18
+--- /dev/null
++++ b/gpui/src/panics.rs
+@@ -0,0 +1,307 @@
++//! An app that goes on after code of its own panicked ([`App::carry_on_after_panics`]), as a page does after an error in a
++//! handler of it: the panic ends what it was in, and nothing else.
++//!
++//! Without it a panic on the app's thread unwinds through the platform's loop and the process ends. GPUI can't just be
++//! entered again, as an update hands out what it works on: the window, the entity, an emitter's listeners. Each is put
++//! back as the panic passes it, and it is caught where all is in its place: at a window's update
++//! ([`crate::AppContext::update_window`]), which then has no answer; at each effect; at a listener; at a task; and where the
++//! platform calls the app.
++//!
++//! A window that was being drawn is half drawn, and can't be drawn again: it is given up ([`Panicked::drawing`]). Nothing
++//! updates it from then on, and it closes once the app was told, which opens another in its place.
++
++use std::{
++    any::Any,
++    cell::Cell,
++    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
++    rc::Rc,
++};
++
++use crate::{AnyWindowHandle, App, Effect, WindowBounds, WindowId};
++
++thread_local! {
++    /// Whether the app on this thread goes on.
++    static GOES_ON: Cell<bool> = const { Cell::new(false) };
++}
++
++/// What was thrown.
++pub(crate) type Thrown = Box<dyn Any + Send>;
++
++/// What a panic that was caught ended.
++#[derive(Clone, Copy, Debug)]
++pub struct Panicked {
++    /// The window it was in.
++    pub window: AnyWindowHandle,
++    /// Where that stands.
++    pub bounds: WindowBounds,
++    /// Whether it was being drawn: it is given up, and closes after this.
++    pub drawing: bool,
++}
++
++pub(crate) type OnPanicked = Rc<dyn Fn(Panicked, &mut App)>;
++
++/// Runs `f`, a task or what the platform calls the app by, on the app's thread: nothing where it panicked and the app goes
++/// on. The panic hook has said it.
++pub fn carrying_on<R>(f: impl FnOnce() -> R) -> Option<R> {
++    if !GOES_ON.get() {
++        return Some(f());
++    }
++    catching(f).map_err(let_go).ok()
++}
++
++/// Runs `f`, whose panic is for the caller to go on with ([`on_with`]) once what it handed out is back.
++pub(crate) fn catching<R>(f: impl FnOnce() -> R) -> Result<R, Thrown> {
++    catch_unwind(AssertUnwindSafe(f))
++}
++
++pub(crate) fn on_with<R>(made: Result<R, Thrown>) -> R {
++    made.unwrap_or_else(|thrown| resume_unwind(thrown))
++}
++
++/// What was thrown is let go of; one that panics as it goes ends no more than it did.
++pub(crate) fn let_go(thrown: Thrown) {
++    if let Err(again) = catching(|| drop(thrown)) {
++        std::mem::forget(again);
++    }
++}
++
++/// An update under way, which a panic that passes it ends.
++pub(crate) struct UnderWay(pub(crate) Option<Rc<Cell<usize>>>);
++
++impl Drop for UnderWay {
++    fn drop(&mut self) {
++        if let Some(updates) = self.0.take() {
++            updates.update(|count| count.saturating_sub(1));
++        }
++    }
++}
++
++impl App {
++    /// Has the app go on after a panic in what it runs on its own thread, and tells `told` of each that was in a window, once
++    /// the update it was in is over. The panic hook hears of every one as it happens. A build whose panics abort ends all
++    /// the same, and so does an app that panics as it unwinds.
++    pub fn carry_on_after_panics(&mut self, told: impl Fn(Panicked, &mut App) + 'static) {
++        GOES_ON.set(true);
++        self.on_panicked = Some(Rc::new(told));
++    }
++
++    /// Runs `f` in the app: nothing where it panicked and the app goes on.
++    pub(crate) fn caught<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> Option<R> {
++        carrying_on(|| f(self))
++    }
++
++    /// Whether the app goes on after a panic in a window: it hears of it then, once the update it was in is over, and the
++    /// window closes after where it was being drawn.
++    pub(crate) fn goes_on_past(&mut self, panicked: Panicked) -> bool {
++        let Some(told) = self.on_panicked.clone().filter(|_| GOES_ON.get()) else {
++            return false;
++        };
++        let id = panicked.window.window_id();
++        if let Some(window) = self.windows.get_mut(id).and_then(Option::as_mut) {
++            window.given_up = panicked.drawing;
++            window.refresh_whole();
++        }
++        let callback = Box::new(move |cx: &mut App| {
++            cx.caught(|cx| told(panicked, cx));
++            if panicked.drawing {
++                cx.close_given_up(id);
++            }
++        });
++        self.push_effect(Effect::Defer { callback });
++        true
++    }
++
++    fn close_given_up(&mut self, id: WindowId) {
++        let there = self.windows.get_mut(id).and_then(Option::as_mut);
++        if let Some(window) = there.filter(|window| window.given_up) {
++            window.given_up = false;
++            window.removed = true;
++            let handle = window.handle;
++            let _ = self.update_window_id(handle.window_id(), |_, _, _| {});
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{GOES_ON, Panicked};
++    use crate::{
++        AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
++        ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div,
++        point, px, size,
++    };
++    use std::{
++        cell::{Cell, RefCell},
++        rc::Rc,
++    };
++
++    /// The app goes on for as long as the test runs, and says nothing of its panics.
++    struct GoesOn;
++    impl Drop for GoesOn {
++        fn drop(&mut self) {
++            GOES_ON.set(false);
++        }
++    }
++
++    fn goes_on(cx: &mut TestAppContext) -> (GoesOn, Rc<RefCell<Vec<Panicked>>>) {
++        let told = Rc::new(RefCell::new(Vec::new()));
++        let heard = told.clone();
++        cx.update(|cx| {
++            cx.carry_on_after_panics(move |panicked, _| heard.borrow_mut().push(panicked))
++        });
++        (GoesOn, told)
++    }
++
++    #[derive(Default)]
++    struct Model {
++        count: usize,
++        breaks: bool,
++    }
++    impl EventEmitter<()> for Model {}
++
++    /// A window that breaks as its model says, as it is drawn or pressed.
++    struct View {
++        model: Entity<Model>,
++        breaks_pressed: bool,
++        drawn: Rc<Cell<usize>>,
++    }
++    impl Render for View {
++        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++            self.drawn.set(self.drawn.get() + 1);
++            let model = self.model.read(cx);
++            if model.breaks {
++                panic!("it can't be drawn");
++            }
++            let breaks = self.breaks_pressed;
++            div()
++                .size_full()
++                .on_mouse_down(
++                    crate::MouseButton::Left,
++                    cx.listener(move |view, _, _, cx| {
++                        view.model.update(cx, |model, cx| {
++                            model.count += 1;
++                            cx.notify();
++                            if breaks {
++                                panic!("the press can't be answered");
++                            }
++                        });
++                    }),
++                )
++                .child("words")
++        }
++    }
++
++    fn window(
++        cx: &mut TestAppContext,
++        model: &Entity<Model>,
++        breaks_pressed: bool,
++    ) -> (Rc<Cell<usize>>, VisualTestContext) {
++        let (drawn, model) = (Rc::new(Cell::new(0)), model.clone());
++        let count = drawn.clone();
++        let handle = cx.add_window(|_, cx| {
++            cx.observe(&model, |_, _, cx| cx.notify()).detach();
++            View {
++                model,
++                breaks_pressed,
++                drawn: count,
++            }
++        });
++        let mut cx = VisualTestContext::from_window(handle.into(), cx);
++        cx.simulate_resize(size(px(100.), px(100.)));
++        cx.run_until_parked();
++        (drawn, cx)
++    }
++
++    #[gpui::test]
++    fn a_press_that_panics_leaves_its_window_as_it_was_to_the_next(cx: &mut TestAppContext) {
++        let (_on, told) = goes_on(cx);
++        let model = cx.new(|_| Model::default());
++        let (drawn, mut cx) = window(cx, &model, true);
++        for press in 1..4 {
++            let before = drawn.get();
++            cx.simulate_mouse_down(
++                point(px(5.), px(5.)),
++                crate::MouseButton::Left,
++                Default::default(),
++            );
++            // What it did before it broke is done, and shows.
++            assert_eq!(cx.update(|_, cx| model.read(cx).count), press);
++            assert!(drawn.get() > before);
++        }
++        let told = told.borrow();
++        assert_eq!(told.len(), 3);
++        assert!(told.iter().all(|one| !one.drawing));
++        assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
++    }
++
++    #[gpui::test]
++    fn a_window_that_panics_as_it_is_drawn_closes_and_the_others_go_on(cx: &mut TestAppContext) {
++        let (_on, told) = goes_on(cx);
++        let (broken, whole) = (cx.new(|_| Model::default()), cx.new(|_| Model::default()));
++        let (_, mut other) = window(cx, &whole, false);
++        let (_, first) = window(cx, &broken, false);
++        assert_eq!(cx.update(|cx| cx.windows().len()), 2);
++        cx.update(|cx| {
++            broken.update(cx, |model, cx| {
++                model.breaks = true;
++                cx.notify();
++            })
++        });
++        cx.run_until_parked();
++        drop(first);
++        assert_eq!(told.borrow().len(), 1);
++        assert!(told.borrow()[0].drawing);
++        assert_eq!(cx.update(|cx| cx.windows().len()), 1);
++        // What it was drawn from is there still, and the other window hears a press.
++        assert!(cx.update(|cx| broken.read(cx).breaks));
++        other.simulate_mouse_down(
++            point(px(5.), px(5.)),
++            crate::MouseButton::Left,
++            Default::default(),
++        );
++        assert_eq!(cx.update(|cx| whole.read(cx).count), 1);
++    }
++
++    #[gpui::test]
++    fn a_listener_that_panics_is_called_again_and_those_after_it_hear_too(cx: &mut TestAppContext) {
++        let (_on, _) = goes_on(cx);
++        let model = cx.new(|_| Model::default());
++        let heard: Rc<RefCell<Vec<&str>>> = Rc::default();
++        let (breaks, after, deferred) = (heard.clone(), heard.clone(), heard.clone());
++        let _subscriptions = cx.update(|cx| {
++            [
++                cx.subscribe(&model, move |model, _: &(), cx| {
++                    breaks.borrow_mut().push("breaks");
++                    model.update(cx, |model, cx| {
++                        cx.notify();
++                        let none: Option<usize> = (model.count > 100).then_some(1);
++                        model.count = none.unwrap();
++                    });
++                }),
++                cx.subscribe(&model, move |_, _: &(), _| after.borrow_mut().push("after")),
++            ]
++        });
++        for _ in 0..2 {
++            let deferred = deferred.clone();
++            cx.update(|cx| {
++                model.update(cx, |_, cx| cx.emit(()));
++                cx.defer(|_| panic!("it can't be done later either"));
++                cx.defer(move |_| deferred.borrow_mut().push("deferred"));
++            });
++        }
++        let once = ["breaks", "after", "deferred"];
++        assert_eq!(*heard.borrow(), [once, once].concat());
++    }
++
++    #[gpui::test]
++    #[should_panic(expected = "the press can't be answered")]
++    fn an_app_that_doesnt_say_so_ends_with_its_panic(cx: &mut TestAppContext) {
++        let model = cx.new(|_| Model::default());
++        let (_, mut cx) = window(cx, &model, true);
++        cx.simulate_mouse_down(
++            point(px(5.), px(5.)),
++            crate::MouseButton::Left,
++            Default::default(),
++        );
++    }
++}
+diff --git a/gpui/src/platform/app_menu.rs b/gpui/src/platform/app_menu.rs
+index e03fa79..dd2ced4 100644
+--- a/gpui/src/platform/app_menu.rs
++++ b/gpui/src/platform/app_menu.rs
+@@ -347,19 +347,22 @@ pub(crate) fn init_app_menus(platform: &dyn Platform, cx: &App) {
+     platform.on_validate_app_menu_command(Box::new({
+         let cx = cx.to_async();
+         move |action| {
+-            cx.app
+-                .upgrade()
+-                .map(|app| app.borrow_mut().update(|cx| cx.is_action_available(action)))
+-                .unwrap_or(false)
++            let app = cx.app.upgrade();
++            app.and_then(|app| {
++                crate::carrying_on(|| app.borrow_mut().update(|cx| cx.is_action_available(action)))
++            })
++            .unwrap_or(false)
+         }
+     }));
+ 
+     platform.on_app_menu_action(Box::new({
+         let cx = cx.to_async();
+         move |action| {
+-            if let Some(app) = cx.app.upgrade() {
+-                app.borrow_mut().update(|cx| cx.dispatch_action(action));
+-            }
++            crate::carrying_on(|| {
++                if let Some(app) = cx.app.upgrade() {
++                    app.borrow_mut().update(|cx| cx.dispatch_action(action));
++                }
++            });
+         }
+     }));
+ }
+diff --git a/gpui/src/subscription.rs b/gpui/src/subscription.rs
+index 07dae28..61a13eb 100644
+--- a/gpui/src/subscription.rs
++++ b/gpui/src/subscription.rs
+@@ -249,7 +249,8 @@ impl<Callback> Subscriber<Callback> {
+             SubscriberState::Pending => true,
+             SubscriberState::Dropped => false,
+             SubscriberState::Active => {
+-                let keep = f(&mut self.callback);
++                // One that panics is as it was to the others, and is called again.
++                let keep = crate::carrying_on(|| f(&mut self.callback)).unwrap_or(true);
+                 keep && self.state.get() != SubscriberState::Dropped
+             }
+         }
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 89a677e..152e9e7 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1681,6 +1681,10 @@ pub struct Window {
+     pub(crate) handle: AnyWindowHandle,
+     pub(crate) invalidator: WindowInvalidator,
+     pub(crate) removed: bool,
++    /// It panicked as it was drawn: nothing updates it, and it closes ([`crate::Panicked`]).
++    pub(crate) given_up: bool,
++    /// A frame of it is being drawn.
++    drawing: bool,
+     pub(crate) platform_window: Box<dyn PlatformWindow>,
+     pub(crate) display_id: Option<DisplayId>,
+     pub(crate) display_observers: SingleSubscriberSet<AnyObserver>,
+@@ -3187,6 +3191,8 @@ impl Window {
+             handle,
+             invalidator,
+             removed: false,
++            given_up: false,
++            drawing: false,
+             platform_window,
+             display_id,
+             display_observers: SingleSubscriberSet::new(),
+@@ -3851,6 +3857,15 @@ impl Window {
+         self.platform_window.window_bounds()
+     }
+ 
++    /// What an update of it that panicked ended.
++    pub(crate) fn panicked(&self) -> crate::Panicked {
++        crate::Panicked {
++            window: self.handle,
++            bounds: self.window_bounds(),
++            drawing: self.drawing,
++        }
++    }
++
+     pub(crate) fn display_id(&self) -> Option<DisplayId> {
+         self.display_id
+     }
+@@ -5127,7 +5142,10 @@ impl Window {
+ 
+     #[profiling::function]
+     fn draw_frame(&mut self, cx: &mut App) -> ArenaClearNeeded {
+-        crate::touched::while_drawing(|| self.draw_frame_now(cx))
++        self.drawing = true;
++        let drawn = crate::touched::while_drawing(|| self.draw_frame_now(cx));
++        self.drawing = false;
++        drawn
+     }
+ 
+     fn draw_frame_now(&mut self, cx: &mut App) -> ArenaClearNeeded {
+diff --git a/gpui_platform_apple/src/dispatcher.rs b/gpui_platform_apple/src/dispatcher.rs
+index 8acecc6..acddceb 100644
+--- a/gpui_platform_apple/src/dispatcher.rs
++++ b/gpui_platform_apple/src/dispatcher.rs
+@@ -196,6 +196,6 @@ extern "C" fn trampoline(context: *mut c_void) {
+     let location = runnable.metadata().location;
+     let spawned = runnable.metadata().spawned;
+     gpui::profiler::update_running_task(spawned, location);
+-    runnable.run();
++    gpui::carrying_on(|| runnable.run());
+     gpui::profiler::save_task_timing();
+ }
+diff --git a/gpui_platform_linux/src/linux/platform.rs b/gpui_platform_linux/src/linux/platform.rs
+index bbc9186..91c8733 100644
+--- a/gpui_platform_linux/src/linux/platform.rs
++++ b/gpui_platform_linux/src/linux/platform.rs
+@@ -197,7 +197,7 @@ impl LinuxCommon {
+                             let location = runnable.metadata().location;
+                             let spawned = runnable.metadata().spawned;
+                             gpui::profiler::update_running_task(spawned, location);
+-                            runnable.run();
++                            gpui::carrying_on(|| runnable.run());
+                             gpui::profiler::save_task_timing();
+ 
+                             let after_runnable = common.borrow().after_runnable.clone();
+diff --git a/gpui_platform_windows/src/dispatcher.rs b/gpui_platform_windows/src/dispatcher.rs
+index 55f18b5..5bbe358 100644
+--- a/gpui_platform_windows/src/dispatcher.rs
++++ b/gpui_platform_windows/src/dispatcher.rs
+@@ -93,7 +93,7 @@ impl WindowsDispatcher {
+         let location = runnable.metadata().location;
+         let spawned = runnable.metadata().spawned;
+         gpui::profiler::update_running_task(spawned, location);
+-        runnable.run();
++        gpui::carrying_on(|| runnable.run());
+         gpui::profiler::save_task_timing();
+     }
+ }

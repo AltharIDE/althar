@@ -130,10 +130,12 @@ export const signDmg = (dmg: string, identity: string) => {
 /** Signs the app as `identity` ('-' for ad hoc), from the keychain named in CSC_KEYCHAIN where one is, and checks the whole of it. */
 export const signApp = (app: string, identity: string, arch: string) => {
   const adHoc = identity === '-'
+  // A certificate a runner made for itself has no team to match either (ALTHAR_MAC_NO_TEAM=1, native-package.yml's move).
+  const noTeam = adHoc || process.env.ALTHAR_MAC_NO_TEAM === '1'
   const scratch = mkdtempSync(join(tmpdir(), 'althar-sign-'))
   const keychain = process.env.CSC_KEYCHAIN
   const sign = (path: string) => {
-    const given = entitlementsFor(relative(app, path), adHoc, arch)
+    const given = entitlementsFor(relative(app, path), noTeam, arch)
     const file = join(scratch, 'entitlements.plist')
     writeFileSync(file, plist(Object.fromEntries(given.map((name) => [name, true]))))
     execFileSync(
