@@ -150,9 +150,9 @@ struct Kept {
     touched: Touched,
     /// The stops pointed at, or that the keys are on, by their place.
     pointed: Vec<usize>,
-    /// Its own scroll, and the stop last brought into its view.
+    /// Its own scroll, and the stop last brought into its view, with how tall that was.
     scroll: ScrollHandle,
-    kept_in_view: Option<SharedString>,
+    kept_in_view: (Option<SharedString>, f32),
     epoch: u64,
 }
 
@@ -454,20 +454,20 @@ impl IntoEl for ThreadNavigator {
             .active
             .as_ref()
             .and_then(|active| self.stops.iter().position(|stop| &stop.id == active));
-        // The one being read stays in the navigator's own view, as it changes.
+        // The one being read stays in the navigator's own view, as either changes: a window made shorter.
         let scroll = kept.read(cx).scroll.clone();
         let (tall, view) = (
             count as f32 * navigation::STOP,
             f32::from(scroll.bounds().size.height),
         );
-        if kept.read(cx).kept_in_view != self.active && view > 0. {
+        let standing = (self.active.clone(), view);
+        if kept.read(cx).kept_in_view != standing && view > 0. {
             let top = active_at.unwrap_or_default() as f32 * navigation::STOP;
             let at = -f32::from(scroll.offset().y);
             if let Some(to) = navigation::keep_in_view(top, navigation::STOP, at, view) {
                 scroll.set_offset(point(px(0.), px(-to)));
             }
-            let active = self.active.clone();
-            kept.update(cx, |kept, _| kept.kept_in_view = active);
+            kept.update(cx, |kept, _| kept.kept_in_view = standing);
         }
         let reach = self
             .reach
@@ -756,6 +756,31 @@ mod window_tests {
         *active.borrow_mut() = Some(stops.borrow()[0].id.to_string());
         frame(cx);
         assert!(current("Go to message 1: First question", cx));
+    }
+
+    /// The message being read has its stop in view in a window made shorter, too.
+    #[test]
+    fn the_stop_being_read_stays_in_view_as_the_window_gets_shorter() {
+        let mut app = app();
+        let stops: Stops = Rc::new(RefCell::new(long(60)));
+        let active = Rc::new(RefCell::new(Some(stops.borrow()[25].id.to_string())));
+        let cx = navigator(&mut app, &stops, &active, &Rc::default(), &Count::default());
+        let mut stands = |height: f32| {
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(height)));
+            frame(cx);
+            frame(cx);
+            let nav =
+                named(Role::Navigation, "Conversation navigation", cx).expect("the navigator");
+            let stop = named(Role::Button, "Go to message 26: Question 26", cx).expect("its stop");
+            let (nav, stop) = (nav.bounds, stop.bounds);
+            assert!(
+                stop.top() >= nav.top() && stop.bottom() <= nav.bottom(),
+                "{stop:?} in {nav:?}, a window {height} tall"
+            );
+            nav.size.height
+        };
+        let tall = stands(800.);
+        assert!(stands(300.) < tall);
     }
 
     #[test]

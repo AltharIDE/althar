@@ -229,7 +229,10 @@ impl Dictates for Dictation {
 
     fn listen(&self) -> Receiver<Going> {
         let (tell, told) = async_channel::unbounded();
-        locked(&self.listening).push(tell);
+        let mut listening = locked(&self.listening);
+        // Those of composers gone since: a download, which would find them out, may never come.
+        listening.retain(|one| !one.is_closed());
+        listening.push(tell);
         told
     }
 }

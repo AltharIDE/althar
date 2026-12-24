@@ -345,7 +345,7 @@ impl<P: Passwords> Keyring for PortalKeyring<P> {
     }
 }
 
-/// The Keychain's password for the app. Unverified: no Mac runner.
+/// The Keychain's password for the app: pairing.spec.ts tries it on a Mac.
 #[cfg(target_os = "macos")]
 pub struct Keychain {
     service: String,
@@ -416,7 +416,7 @@ pub fn system_keyring(_window: &std::path::Path) -> Box<dyn Keyring> {
 pub use local_state::system_keyring;
 
 /// Windows: the key Electron keeps in `Local State`, sealed by DPAPI, and AES-256-GCM, as Chromium's
-/// `os_crypt_win.cc`. Unverified: no Windows runner, and not compiled here.
+/// `os_crypt_win.cc`: pairing.spec.ts tries it on Windows.
 #[cfg(windows)]
 mod local_state {
     use std::path::{Path, PathBuf};

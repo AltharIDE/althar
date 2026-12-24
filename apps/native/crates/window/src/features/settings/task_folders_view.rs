@@ -6,7 +6,6 @@ use std::rc::Rc;
 use althar_kit_setup::task_folders::{
     Disk, FinishedFolder, HeldFolder, TaskFolders, TaskFoldersProps,
 };
-use jiff::Timestamp;
 
 use super::choices::alike;
 use super::task_folders::TaskFoldersModel;
@@ -23,7 +22,7 @@ pub fn task_folders(
 ) -> Option<TaskFolders> {
     let wait = model.wait()?;
     let read = model.folders();
-    let now = Timestamp::now();
+    let now = althar_words::clock::now();
     let (mut goes_now, mut held) = (Vec::new(), Vec::new());
     for folder in read.iter().flat_map(|read| &read.folders) {
         let row = FinishedFolder {
