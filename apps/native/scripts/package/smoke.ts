@@ -22,6 +22,7 @@ import { macBuild } from '../../../desktop/scripts/archs.ts'
 import { agentProgramsIn } from '../../../desktop/scripts/binaries.ts'
 import { OPENS, signApp, signer } from './mac.ts'
 import { productName, version } from './stage.ts'
+import { endSession } from './session.ts'
 
 /*
  * The packaged native app, tried as a person gets it, on the system it was packaged for (`bun run package`, then `bun run smoke`):
@@ -187,26 +188,6 @@ const start = (program: string, profile: string, feed?: string, args: ReadonlyAr
 
 type Started = ReturnType<typeof start>
 
-/** Asks the window of a process that hears Windows end the session to close, as a program that wants the app gone does. */
-const closeSession = (pid: number) => `
-$user = Add-Type -PassThru -Name User -Namespace Althar -MemberDefinition @'
-[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, IntPtr title);
-[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
-[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
-'@
-$window = [IntPtr]::Zero
-while ($true) {
-  $window = $user::FindWindowEx([IntPtr]::Zero, $window, 'AltharSession', [IntPtr]::Zero)
-  if ($window -eq [IntPtr]::Zero) { Write-Error 'No window of Althar hears the session end'; exit 1 }
-  $process = 0
-  [void]$user::GetWindowThreadProcessId($window, [ref]$process)
-  if ($process -eq ${pid}) { break }
-}
-# WM_CLOSE
-if (-not $user::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) { exit 1 }
-exit 0
-`
-
 /** Quits it as the system asks an app to: the window that hears it on Windows, a signal elsewhere. Whether it said it quit. */
 const quit = async ({ child, main }: Started) => {
   // The AppImage's own process runs the app as its child: the signal is the app's, by the pid its log names.
@@ -214,9 +195,7 @@ const quit = async ({ child, main }: Started) => {
   // Closing its window would leave it in the tray: Windows, an installer or a task manager asks this one, which nobody
   // sees (crates/app/src/signals.rs).
   if (windows) {
-    const script = Buffer.from(closeSession(Number(pid ?? child.pid)), 'utf16le').toString('base64')
-    const asked = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', script], { stdio: 'inherit' })
-    if (asked.status !== 0) return false
+    if (!endSession(Number(pid ?? child.pid))) return false
   } else process.kill(Number(pid ?? child.pid), 'SIGTERM')
   return until(() => read(main).includes('message="Althar quit"') && (child.exitCode !== null || child.signalCode !== null), 60)
 }
@@ -373,14 +352,17 @@ check('Althar opens, its first screen drawn from its runtime', opened)
   // On Linux it unpacks itself, saying so for each file, in a folder of its own: another start of the same one shares the open
   // Althar's, and takes it away as it ends.
   const apart = mkdtempSync(join(home, 'trial-'))
+  // An AppImage passes it on after `--no-sandbox` on a computer such as a runner (crates/app/src/trial.rs).
+  const untouched = join(apart, 'profile')
   const { status, signal, stderr, error } = spawnSync(installed.program, ['--althar-trial'], {
-    env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', TMPDIR: apart },
+    env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: '1', TMPDIR: apart, ALTHAR_PROFILE: untouched },
     encoding: 'utf8',
     stdio: ['ignore', 'ignore', 'pipe'],
     timeout: 150_000,
     maxBuffer: 1 << 30,
   })
   check('tried, it says it opens here', status === 0, `${status ?? signal} ${error?.message ?? ''} ${stderr.trim().split('\n').at(-1)}`)
+  check('and is no Althar of anybody’s: it starts no profile', !existsSync(untouched))
 }
 if (!windows && !mac) {
   // Unpacked, every start of it shares its files: one that only comes to the open Althar leaves them there.

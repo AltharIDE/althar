@@ -67,6 +67,20 @@ export const cardReads = (kit: QueriesKit) => {
       }),
     )
 
+  /**
+   * A task as its board shows it, for a read a screen opens on: at once, with no word from git. As its card was last written
+   * where nothing recorded since moved it, and looked at again after (`projections`), which the feed says where that came
+   * out otherwise. One that moved since is worked out whole where this run has already worked it out, as for a press just
+   * made; else, as Althar has just opened, from the record alone until it is looked at.
+   */
+  const atOnce = (row: BoardRow) =>
+    Effect.gen(function* () {
+      yield* readAt
+      const moved = (movedAt.get(row.id)?.cursor ?? 0) > feed.shownTo
+      if (!moved) return yield* getProjected(row)
+      return shownCards.has(row.id) ? yield* onBoard(row) : yield* getProjected({ ...row, view: null })
+    })
+
   /** A task as the board shows it: its card, and, ready, what it changed and what of it merges here. None where it has no card. */
   const onBoard = (row: BoardRow) => Effect.map(cardSeen(row), (shown) => shown.read)
 
@@ -380,13 +394,29 @@ export const cardReads = (kit: QueriesKit) => {
       return { open: new Set(rows.map((row) => row.id)), tasks: tasks.flat() }
     })
 
+  /** A task's item in the coordinator's thread, with its card: none where it has no card. */
+  const taskItem = (row: ItemRow, content: TaskCard | undefined): ThreadItem | undefined =>
+    content === undefined
+      ? undefined
+      : { id: row.id, sequence: row.sequence, agentId: null, createdAt: row.createdAt, kind: 'task', content }
+
   /** A task's card, as its item in the coordinator's thread shows it. */
-  const cardOf = (row: ItemRow) =>
-    Effect.map(keptCard(text(parse(row.content), 'taskId')), (content): ThreadItem | undefined =>
-      content === undefined
-        ? undefined
-        : { id: row.id, sequence: row.sequence, agentId: null, createdAt: row.createdAt, kind: 'task', content },
-    )
+  const cardOf = (row: ItemRow) => Effect.map(keptCard(text(parse(row.content), 'taskId')), (card) => taskItem(row, card))
+
+  /** The same, for a read a screen opens on: as its board has it at once, with no word from git (`atOnce`). */
+  const cardOfAtOnce = (row: ItemRow) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [task] = yield* sql<BoardRow>`
+        SELECT k.id, k.state, k.created_at, k.settled_at, k.kept_at, v.view FROM tasks k
+        LEFT JOIN board_card_views v ON v.task_id = k.id
+        WHERE k.id = ${text(parse(row.content), 'taskId')}`
+      const [shown] = task === undefined ? [] : yield* atOnce(task)
+      if (shown === undefined) return undefined
+      // What its board shows beside its card is no part of the item.
+      const { state: _, createdAt: _c, settledAt: _s, changed: _ch, here: _h, nothingBuilt: _n, ...card } = shown
+      return taskItem(row, card)
+    })
 
   /**
    * When the clock alone moves a task's card next, as kept: a rule it read turns then (kit/git/standsOn.ts). Null where
@@ -409,10 +439,12 @@ export const cardReads = (kit: QueriesKit) => {
       ),
     keptCard,
     cardOf,
+    cardOfAtOnce,
     cardOnBoard,
     cardSeen,
     onBoard,
     getProjected,
+    atOnce,
     homeTasks,
     turnsAt,
   }

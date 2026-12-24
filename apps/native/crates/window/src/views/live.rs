@@ -2,6 +2,7 @@
 //! screen observes; and the scope a view's models run on, whose changes notify it (`scope`).
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use althar_store::store::ListenerId;
 use althar_store::sync::Runtime;
@@ -102,6 +103,22 @@ pub struct Streams {
 impl Streams {
     /// `scope`, with what streams on it told to the streams this gives.
     pub fn of(scope: Scope, cx: &mut App) -> (Scope, Entity<Streams>) {
+        let (telling, streams) = Streams::told(loops::words_wait, cx);
+        (scope.streaming_to(telling), streams)
+    }
+
+    /// As `scope`, for what one part of its view alone draws, as what is read for a file beside a conversation: told to the
+    /// streams this gives, which that part reads as it draws, so no other part of the view is drawn again. A press tells
+    /// them for itself, at once.
+    pub fn part_of(scope: &Scope, cx: &mut App) -> (Scope, Entity<Streams>) {
+        let (telling, streams) = Streams::told(|| None, cx);
+        (scope.told_to(telling), streams)
+    }
+
+    fn told(
+        wait: fn() -> Option<Duration>,
+        cx: &mut App,
+    ) -> (impl Fn() + 'static, Entity<Streams>) {
         let (telling, told) = once_drawn();
         let streams = cx.new(|cx| Streams {
             moves: 0,
@@ -115,13 +132,13 @@ impl Streams {
                         break;
                     }
                     // What comes meanwhile is told with the next.
-                    if let Some(wait) = loops::words_wait() {
+                    if let Some(wait) = wait() {
                         cx.background_executor().timer(wait).await;
                     }
                 }
             }),
         });
-        (scope.streaming_to(telling), streams)
+        (telling, streams)
     }
 
     /// How many times it moved, for what is made of what streams.

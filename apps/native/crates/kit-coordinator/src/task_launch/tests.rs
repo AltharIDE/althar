@@ -11,7 +11,10 @@ use gpui_kit::{
 
 use super::*;
 
-struct Harness;
+/// The card, `down` the window.
+struct Harness {
+    down: f32,
+}
 
 impl Render for Harness {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -25,7 +28,7 @@ impl Render for Harness {
         }))
         .expect("props that read");
         div().size_full().p(px(16.)).root_type(&theme).child(
-            div().w(px(660.)).child(
+            div().mt(px(self.down)).w(px(660.)).child(
                 TaskLaunch::new("launch", props, |_, _, _| div().into_any_element())
                     .on_toward_change(|_, _, _| {}),
             ),
@@ -87,7 +90,7 @@ fn a_press_on_the_branch_opens_its_list_alone() {
         Theme::set(Appearance::Light, cx);
     });
     let (_, cx) = app.add_window_view(|window, cx| {
-        let view = cx.new(|_| Harness);
+        let view = cx.new(|_| Harness { down: 0. });
         gpui_kit::base::Root::new(view, window, cx)
     });
     settle(cx);
@@ -113,7 +116,7 @@ fn a_press_on_the_end_row_opens_how_the_work_ends() {
         Theme::set(Appearance::Light, cx);
     });
     let (_, cx) = app.add_window_view(|window, cx| {
-        let view = cx.new(|_| Harness);
+        let view = cx.new(|_| Harness { down: 0. });
         gpui_kit::base::Root::new(view, window, cx)
     });
     settle(cx);
@@ -136,4 +139,35 @@ fn a_press_on_the_end_row_opens_how_the_work_ends() {
     );
     settle(cx);
     assert!(has(Role::Menu, "When the work is done", cx));
+}
+
+/// That it starts on its own is said once the card is seen, nine tenths of it, not from below the window's edge.
+#[test]
+fn that_it_starts_on_its_own_is_said_once_it_is_seen() {
+    let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+    app.update(|cx| {
+        gpui_kit::base::init(cx);
+        althar_kit::fonts::load(cx);
+        Theme::set(Appearance::Light, cx);
+    });
+    let mut held = None;
+    let (_, cx) = app.add_window_view(|window, cx| {
+        let view = cx.new(|_| Harness { down: 2000. });
+        held = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    cx.simulate_accessibility_activation();
+    let view = held.expect("the card's view");
+    let said = |cx: &mut VisualTestContext| {
+        settle(cx);
+        cx.update(|window, _| window.debug_a11y_tree_json())
+            .unwrap_or_default()
+            .contains(" seconds")
+    };
+    assert!(!said(cx), "it is under the window's edge");
+    view.update(cx, |view, cx| {
+        view.down = 0.;
+        cx.notify();
+    });
+    assert!(said(cx), "it is seen");
 }

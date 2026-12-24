@@ -10,7 +10,6 @@ use althar_kit::{
     dom::{
         floats::{floats_host, hosting},
         stick::{SLACK, stick_to_bottom},
-        virtual_thread::VirtualThread as _,
     },
 };
 use gpui_kit::{
@@ -149,7 +148,7 @@ fn place_of(blocks: &Blocks, stops: &[ThreadStop], cx: &App) -> Place {
 
 /// The navigator of a thread drawn in part: a stop for each message of the person's, which takes them to it.
 fn navigator_of(id: impl Into<ElementId>, blocks: &Blocks, cx: &App) -> ThreadNavigator {
-    let stops = navigation::index(blocks.stops(cx));
+    let stops = blocks.thread_stops(cx);
     // As last laid out: until it is again, its list has no place for what it hasn't drawn, nor for its end.
     let (active, overflow) = (blocks.place()).unwrap_or_else(|| place_of(blocks, &stops, cx));
     let blocks = blocks.clone();
@@ -167,9 +166,9 @@ fn placed(blocks: &Blocks) -> impl IntoElement {
     let blocks = blocks.clone();
     canvas(
         move |_, window, cx| {
-            let stops = navigation::index(blocks.stops(cx));
+            let stops = blocks.thread_stops(cx);
             if blocks.set_place(place_of(&blocks, &stops, cx)) {
-                window.on_next_frame(|window, _| window.refresh());
+                window.request_animation_frame();
             }
         },
         |_, (), _, _| {},
@@ -244,7 +243,7 @@ impl IntoEl for TaskFace {
             (None, None) => None,
         };
         if let Some(navigator) = navigator {
-            area = area.child(navigator.into_el(window, cx));
+            area = area.element(navigator.kept(window, cx));
         }
         if !at_bottom {
             let jump = JumpToLatest::new((id.clone(), "jump"), move |window, cx| match &blocks {
