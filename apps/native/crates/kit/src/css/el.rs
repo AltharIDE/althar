@@ -1727,7 +1727,9 @@ impl Type {
                 // Neither inherits: they are the block's own, which [`Build::emit`] says.
                 ellipsis: false,
                 clamp: None,
-                selects: css.extra.selects.or(self.run.selects),
+                // Of no matter where no words are to be selected: what is under it isn't another for it.
+                selects: (crate::text::selection::within())
+                    .and(css.extra.selects.or(self.run.selects)),
             },
         }
     }
