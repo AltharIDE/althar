@@ -14,17 +14,15 @@ a frame took is freed before the next is submitted; and it has whoever presents 
 does. GPUI_KEEP_FRAME=0 or 1 says whether to, and GPUI_CHECK_KEPT_FRAME holds every frame of the
 headless renderer to the same drawn whole.
 ---
- gpui/src/damage.rs                            | 1086 +++++++++++++++++
- gpui/src/gpui.rs                              |    2 +
- gpui/src/scene.rs                             |   17 +-
- .../src/linux/wayland/window.rs               |    6 +
- gpui_platform_linux/src/linux/x11/window.rs   |    8 +
- gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs  |    3 +
- gpui_renderer_wgpu/src/kept_frame.rs          |  209 ++++
- gpui_renderer_wgpu/src/presenter.rs           |   63 +
- gpui_renderer_wgpu/src/wgpu_atlas.rs          |   14 +-
- gpui_renderer_wgpu/src/wgpu_renderer.rs       |  587 +++++++--
- 10 files changed, 1874 insertions(+), 121 deletions(-)
+ gpui/src/damage.rs                           | 1086 ++++++++++++++++++
+ gpui/src/gpui.rs                             |    2 +
+ gpui/src/scene.rs                            |   17 +-
+ gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs |    3 +
+ gpui_renderer_wgpu/src/kept_frame.rs         |  238 ++++
+ gpui_renderer_wgpu/src/presenter.rs          |   63 +
+ gpui_renderer_wgpu/src/wgpu_atlas.rs         |   14 +-
+ gpui_renderer_wgpu/src/wgpu_renderer.rs      |  589 ++++++++--
+ 8 files changed, 1890 insertions(+), 122 deletions(-)
  create mode 100644 gpui/src/damage.rs
  create mode 100644 gpui_renderer_wgpu/src/kept_frame.rs
  create mode 100644 gpui_renderer_wgpu/src/presenter.rs
@@ -1190,49 +1188,6 @@ index 761f02b..333a243 100644
      pub fn append_to(
          &self,
          paints: &mut Vec<PathPaint>,
-diff --git a/gpui_platform_linux/src/linux/wayland/window.rs b/gpui_platform_linux/src/linux/wayland/window.rs
-index b291ca4..de4476e 100644
---- a/gpui_platform_linux/src/linux/wayland/window.rs
-+++ b/gpui_platform_linux/src/linux/wayland/window.rs
-@@ -1140,6 +1140,12 @@ impl WaylandWindowStatePtr {
-                     state.tiling = configure.tiling;
-                     let visibility_changed = state.visibility != configure.visibility;
-                     state.visibility = configure.visibility;
-+                    if visibility_changed
-+                        && !configure.visibility.is_visible()
-+                        && let Some(renderer) = state.renderer.as_mut()
-+                    {
-+                        renderer.let_go_of_frame();
-+                    }
-                     // Limit interactive resizes to once per vblank
-                     let throttled = configure.resizing && state.resize_throttle;
-                     if throttled {
-diff --git a/gpui_platform_linux/src/linux/x11/window.rs b/gpui_platform_linux/src/linux/x11/window.rs
-index 2165e60..8bff22f 100644
---- a/gpui_platform_linux/src/linux/x11/window.rs
-+++ b/gpui_platform_linux/src/linux/x11/window.rs
-@@ -1141,6 +1141,7 @@ impl X11WindowStatePtr {
-         state.fullscreen = false;
-         state.maximized_vertical = false;
-         state.maximized_horizontal = false;
-+        let was_hidden = state.hidden;
-         state.hidden = false;
- 
-         for atom in atoms {
-@@ -1157,6 +1158,13 @@ impl X11WindowStatePtr {
-             }
-         }
- 
-+        if state.hidden
-+            && !was_hidden
-+            && let Some(renderer) = state.renderer.as_mut()
-+        {
-+            renderer.let_go_of_frame();
-+        }
-+
-         // The urgency hint has no withdrawal signal of its own; ICCCM leaves that to
-         // the client, and focus is the conventional means for the user to zero it.
-         if state.active && !was_active {
 diff --git a/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs b/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
 index 475c629..5b27431 100644
 --- a/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
@@ -1249,10 +1204,10 @@ index 475c629..5b27431 100644
  mod wgpu_renderer;
 diff --git a/gpui_renderer_wgpu/src/kept_frame.rs b/gpui_renderer_wgpu/src/kept_frame.rs
 new file mode 100644
-index 0000000..505f73a
+index 0000000..16601dd
 --- /dev/null
 +++ b/gpui_renderer_wgpu/src/kept_frame.rs
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,238 @@
 +//! The last frame, kept: the next is drawn over it, but for what it shows as it was ([`gpui::Squares`]), and copied to the
 +//! window. A software renderer pays for each pixel, so a word that comes costs it that word, and not the window. A
 +//! graphics card pays little for them, and the copy and the texture are its own cost: it draws every frame whole.
@@ -1454,13 +1409,42 @@ index 0000000..505f73a
 +pub(crate) fn present_mode(
 +    adapter: &wgpu::Adapter,
 +    surface: &wgpu::SurfaceCapabilities,
-+    config: &crate::WgpuSurfaceConfig,
++    asked: Option<wgpu::PresentMode>,
 +) -> wgpu::PresentMode {
 +    let drawn_by_the_processor = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
-+    (config.preferred_present_mode)
-+        .or(drawn_by_the_processor.then_some(wgpu::PresentMode::Mailbox))
-+        .filter(|mode| surface.present_modes.contains(mode))
++    mode(drawn_by_the_processor, &surface.present_modes, asked)
++}
++
++fn mode(
++    drawn_by_the_processor: bool,
++    has: &[wgpu::PresentMode],
++    asked: Option<wgpu::PresentMode>,
++) -> wgpu::PresentMode {
++    // Neither waits. At once, a window takes three pictures of its size; `Mailbox` takes one or two more.
++    let without_waiting = [wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox];
++    (asked.into_iter())
++        .chain((without_waiting.into_iter()).filter(|_| drawn_by_the_processor))
++        .find(|mode| has.contains(mode))
 +        .unwrap_or(wgpu::PresentMode::Fifo)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::mode;
++    use wgpu::PresentMode::{Fifo, Immediate, Mailbox};
++
++    /// The processor's frames wait for no beat, by the way that takes the least memory; a card's go as the window asks.
++    #[test]
++    fn a_frame_the_processor_draws_waits_for_no_beat() {
++        let x11 = [Fifo, Mailbox, Immediate];
++        let wayland = [Fifo, Mailbox];
++        assert_eq!(mode(true, &x11, None), Immediate);
++        assert_eq!(mode(true, &wayland, None), Mailbox);
++        assert_eq!(mode(true, &[Fifo], None), Fifo);
++        assert_eq!(mode(false, &x11, None), Fifo);
++        assert_eq!(mode(false, &x11, Some(Mailbox)), Mailbox);
++        assert_eq!(mode(false, &[Fifo], Some(Mailbox)), Fifo);
++    }
 +}
 diff --git a/gpui_renderer_wgpu/src/presenter.rs b/gpui_renderer_wgpu/src/presenter.rs
 new file mode 100644
@@ -1578,7 +1562,7 @@ index 29fe202..78fc581 100644
      }
  
 diff --git a/gpui_renderer_wgpu/src/wgpu_renderer.rs b/gpui_renderer_wgpu/src/wgpu_renderer.rs
-index ae5d8f4..aec3dab 100644
+index ae5d8f4..fcdea77 100644
 --- a/gpui_renderer_wgpu/src/wgpu_renderer.rs
 +++ b/gpui_renderer_wgpu/src/wgpu_renderer.rs
 @@ -1,12 +1,15 @@
@@ -1634,7 +1618,16 @@ index ae5d8f4..aec3dab 100644
      /// What frames are drawn in.
      target_format: wgpu::TextureFormat,
      max_texture_size: u32,
-@@ -260,6 +283,9 @@ pub struct WgpuRenderer {
+@@ -250,6 +273,8 @@ pub struct WgpuRenderer {
+     compositor_gpu: Option<CompositorGpuHint>,
+     state: RendererState,
+     surface_config: wgpu::SurfaceConfiguration,
++    /// How the window asked for its frames to go to the screen, whatever draws them, for the device after this one.
++    asked_present_mode: Option<wgpu::PresentMode>,
+     atlas: Arc<WgpuAtlas>,
+     transparent_alpha_mode: wgpu::CompositeAlphaMode,
+     opaque_alpha_mode: wgpu::CompositeAlphaMode,
+@@ -260,6 +285,9 @@ pub struct WgpuRenderer {
      observed_error_generation: u64,
      last_surface_error: Option<String>,
      needs_redraw: bool,
@@ -1644,7 +1637,7 @@ index ae5d8f4..aec3dab 100644
  }
  
  impl WgpuRenderer {
-@@ -461,15 +487,13 @@ impl WgpuRenderer {
+@@ -461,15 +489,17 @@ impl WgpuRenderer {
          let surface_config = wgpu::SurfaceConfiguration {
              // Copied from, where the platform lets it be, for what fades as one.
              usage: wgpu::TextureUsages::RENDER_ATTACHMENT
@@ -1659,11 +1652,15 @@ index ae5d8f4..aec3dab 100644
 -                .preferred_present_mode
 -                .filter(|mode| surface_caps.present_modes.contains(mode))
 -                .unwrap_or(wgpu::PresentMode::Fifo),
-+            present_mode: kept_frame::present_mode(adapter, &surface_caps, config),
++            present_mode: kept_frame::present_mode(
++                adapter,
++                &surface_caps,
++                config.preferred_present_mode,
++            ),
              desired_maximum_frame_latency: 2,
              alpha_mode,
              view_formats: vec![],
-@@ -499,6 +523,8 @@ impl WgpuRenderer {
+@@ -499,12 +529,15 @@ impl WgpuRenderer {
          let alpha_mode = surface_config.alpha_mode;
          let max_texture_size = context.device.limits().max_texture_dimension_2d;
          let core = WgpuRendererCore::new(context, atlas.clone(), surface_format, alpha_mode);
@@ -1672,7 +1669,14 @@ index ae5d8f4..aec3dab 100644
  
          Ok(Self {
              context: gpu_context,
-@@ -515,6 +541,11 @@ impl WgpuRenderer {
+             compositor_gpu,
+             state: RendererState::Ready { surface, core },
+             surface_config,
++            asked_present_mode: config.preferred_present_mode,
+             atlas,
+             transparent_alpha_mode,
+             opaque_alpha_mode,
+@@ -515,6 +548,11 @@ impl WgpuRenderer {
              observed_error_generation: 0,
              last_surface_error: None,
              needs_redraw: false,
@@ -1684,7 +1688,7 @@ index ae5d8f4..aec3dab 100644
          })
      }
  }
-@@ -942,6 +973,7 @@ impl WgpuRenderer {
+@@ -942,6 +980,7 @@ impl WgpuRenderer {
          if width == self.surface_config.width && height == self.surface_config.height {
              return;
          }
@@ -1692,7 +1696,7 @@ index ae5d8f4..aec3dab 100644
  
          let clamped_width = width.min(self.max_texture_size);
          let clamped_height = height.min(self.max_texture_size);
-@@ -964,6 +996,7 @@ impl WgpuRenderer {
+@@ -964,6 +1003,7 @@ impl WgpuRenderer {
          self.is_bgr = is_bgr;
          if let Some(core) = self.core_mut() {
              core.is_bgr = is_bgr;
@@ -1700,7 +1704,7 @@ index ae5d8f4..aec3dab 100644
          }
      }
  
-@@ -976,6 +1009,7 @@ impl WgpuRenderer {
+@@ -976,6 +1016,7 @@ impl WgpuRenderer {
          if new_alpha_mode == self.surface_config.alpha_mode {
              return;
          }
@@ -1708,7 +1712,7 @@ index ae5d8f4..aec3dab 100644
          self.surface_config.alpha_mode = new_alpha_mode;
          let format = self.surface_config.format;
  
-@@ -1021,7 +1055,24 @@ impl WgpuRenderer {
+@@ -1021,7 +1062,16 @@ impl WgpuRenderer {
          self.max_texture_size
      }
  
@@ -1720,20 +1724,12 @@ index ae5d8f4..aec3dab 100644
 +        }
 +    }
 +
-+    /// Lets go of the frame kept, for a window no one sees: the next is drawn whole, and kept again.
-+    pub fn let_go_of_frame(&mut self) {
-+        self.settle();
-+        if let Some(core) = self.core_mut() {
-+            core.kept = None;
-+        }
-+    }
-+
      pub fn draw(&mut self, scene: &Scene) -> bool {
 +        self.settle();
          #[cfg(target_family = "wasm")]
          if self.device_lost() {
              if matches!(self.state, RendererState::Ready { .. }) {
-@@ -1094,14 +1145,34 @@ impl WgpuRenderer {
+@@ -1094,14 +1144,34 @@ impl WgpuRenderer {
          let frame_view = frame
              .texture
              .create_view(&wgpu::TextureViewDescriptor::default());
@@ -1772,7 +1768,7 @@ index ae5d8f4..aec3dab 100644
          #[cfg(not(target_family = "wasm"))]
          if core.atlas.take_dropped_textures() {
              core.atlas.schedule_reclaim_poll();
-@@ -1139,7 +1210,7 @@ impl WgpuRenderer {
+@@ -1139,7 +1209,7 @@ impl WgpuRenderer {
              width: DevicePixels(texture.width() as i32),
              height: DevicePixels(texture.height() as i32),
          };
@@ -1781,7 +1777,7 @@ index ae5d8f4..aec3dab 100644
          core.read_texture(&texture)
      }
  }
-@@ -1270,6 +1341,11 @@ impl WgpuRendererCore {
+@@ -1270,6 +1340,11 @@ impl WgpuRendererCore {
              adapter_info: context.adapter.get_info(),
              depth_texture: None,
              backdrops: None,
@@ -1793,7 +1789,7 @@ index ae5d8f4..aec3dab 100644
              target_format,
              max_texture_size,
          }
-@@ -1285,6 +1361,7 @@ impl WgpuRendererCore {
+@@ -1285,6 +1360,7 @@ impl WgpuRendererCore {
          alpha_mode: wgpu::CompositeAlphaMode,
      ) {
          self.target_format = surface_format;
@@ -1801,7 +1797,7 @@ index ae5d8f4..aec3dab 100644
          self.resources.pipelines = Self::create_pipelines(
              &self.resources.device,
              &self.resources.bind_group_layouts,
-@@ -1410,12 +1487,92 @@ impl WgpuRendererCore {
+@@ -1410,12 +1486,92 @@ impl WgpuRendererCore {
              .ok_or_else(|| anyhow::anyhow!("Failed to create image from pixel data"))
      }
  
@@ -1894,7 +1890,7 @@ index ae5d8f4..aec3dab 100644
          queries: Option<&mut (dyn FrameQueries + 'static)>,
      ) -> Result<()> {
          anyhow::ensure!(
-@@ -1429,7 +1586,10 @@ impl WgpuRendererCore {
+@@ -1429,7 +1585,10 @@ impl WgpuRendererCore {
              self.max_texture_size
          );
  
@@ -1906,7 +1902,7 @@ index ae5d8f4..aec3dab 100644
  
          let gamma_params = GammaParams {
              gamma_ratios: self.rendering_params.gamma_ratios,
-@@ -1446,7 +1606,7 @@ impl WgpuRendererCore {
+@@ -1446,7 +1605,7 @@ impl WgpuRendererCore {
              bytemuck::bytes_of(&gamma_params),
          );
  
@@ -1915,7 +1911,7 @@ index ae5d8f4..aec3dab 100644
              .inspect_err(|_| {
                  // Queue writes are staged before encoding; flush them even if the frame fails.
                  self.resources.queue.submit(std::iter::empty());
-@@ -1459,6 +1619,7 @@ impl WgpuRendererCore {
+@@ -1459,6 +1618,7 @@ impl WgpuRendererCore {
          frame_view: &wgpu::TextureView,
          size: Size<DevicePixels>,
          clear_color: wgpu::Color,
@@ -1923,7 +1919,7 @@ index ae5d8f4..aec3dab 100644
          mut queries: Option<&mut (dyn FrameQueries + 'static)>,
      ) -> Result<()> {
          let mut instance_offset = 0;
-@@ -1541,7 +1702,23 @@ impl WgpuRendererCore {
+@@ -1541,7 +1701,23 @@ impl WgpuRendererCore {
          let mut ends = scene.quads_before_backdrops().into_iter();
          let mut drawn_quads = 0;
          let mut blurred: Option<Blurred> = None;
@@ -1948,7 +1944,7 @@ index ae5d8f4..aec3dab 100644
          loop {
              let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                  label: Some("main_pass"),
-@@ -1573,116 +1750,140 @@ impl WgpuRendererCore {
+@@ -1573,116 +1749,140 @@ impl WgpuRendererCore {
              if let Some((backdrops, blurred)) = backdrops.as_ref().zip(blurred.take()) {
                  backdrops.draw(&self.resources().device, &blurred, &mut pass);
              }
@@ -2025,6 +2021,40 @@ index ae5d8f4..aec3dab 100644
 -                        self.draw_instances(
 -                            &instance_bindings.quads,
 -                            &self.resources().pipelines.quads,
+-                            instance_range(range),
+-                            &mut pass,
+-                        )
+-                    }
+-                    PrimitiveBatch::Shadows(range) => self.draw_instances(
+-                        &instance_bindings.shadows,
+-                        &self.resources().pipelines.shadows,
+-                        instance_range(range),
+-                        &mut pass,
+-                    ),
+-                    PrimitiveBatch::Paths(range) => {
+-                        let tiles_start = path_tile_cursor;
+-                        path_tile_cursor += scene.paths[range]
+-                            .iter()
+-                            .map(PaintedPath::tile_count)
+-                            .sum::<usize>();
+-                        self.draw_instances(
+-                            &instance_bindings.path_tiles.tiles,
+-                            &self.resources().pipelines.path_tiles,
+-                            instance_range(tiles_start..path_tile_cursor),
+-                            &mut pass,
+-                        )
+-                    }
+-                    PrimitiveBatch::Underlines(range) => self.draw_instances(
+-                        &instance_bindings.underlines,
+-                        &self.resources().pipelines.underlines,
+-                        instance_range(range),
+-                        &mut pass,
+-                    ),
+-                    PrimitiveBatch::MonochromeSprites { texture_id, range } => {
+-                        self.draw_sprites(
+-                            &instance_bindings.monochrome_sprites,
+-                            texture_id,
+-                            &self.resources().pipelines.mono_sprites,
 +                for batch in &stretch {
 +                    // Quad shaders assign each quad its own depth.
 +                    // In every other batch type, the depth is fixed to the position of the quad cursor.
@@ -2061,38 +2091,18 @@ index ae5d8f4..aec3dab 100644
 +                            &self.resources().pipelines.shadows,
                              instance_range(range),
                              &mut pass,
--                        )
+-                        )?;
 -                    }
--                    PrimitiveBatch::Shadows(range) => self.draw_instances(
--                        &instance_bindings.shadows,
--                        &self.resources().pipelines.shadows,
--                        instance_range(range),
--                        &mut pass,
--                    ),
--                    PrimitiveBatch::Paths(range) => {
--                        let tiles_start = path_tile_cursor;
--                        path_tile_cursor += scene.paths[range]
--                            .iter()
--                            .map(PaintedPath::tile_count)
--                            .sum::<usize>();
--                        self.draw_instances(
--                            &instance_bindings.path_tiles.tiles,
--                            &self.resources().pipelines.path_tiles,
--                            instance_range(tiles_start..path_tile_cursor),
--                            &mut pass,
--                        )
--                    }
--                    PrimitiveBatch::Underlines(range) => self.draw_instances(
--                        &instance_bindings.underlines,
--                        &self.resources().pipelines.underlines,
--                        instance_range(range),
--                        &mut pass,
--                    ),
--                    PrimitiveBatch::MonochromeSprites { texture_id, range } => {
+-                    PrimitiveBatch::SubpixelSprites { texture_id, range } => {
+-                        let resources = self.resources();
 -                        self.draw_sprites(
--                            &instance_bindings.monochrome_sprites,
+-                            &instance_bindings.subpixel_sprites,
 -                            texture_id,
--                            &self.resources().pipelines.mono_sprites,
+-                            resources
+-                                .pipelines
+-                                .subpixel_sprites
+-                                .as_ref()
+-                                .unwrap_or(&resources.pipelines.mono_sprites),
 +                        ),
 +                        PrimitiveBatch::Paths(range) => {
 +                            let tiles_start = path_tile_cursor;
@@ -2152,20 +2162,6 @@ index ae5d8f4..aec3dab 100644
 +                        // Native views are only composited by the Metal renderer.
 +                        PrimitiveBatch::NativeViews(_) => {}
                      }
--                    PrimitiveBatch::SubpixelSprites { texture_id, range } => {
--                        let resources = self.resources();
--                        self.draw_sprites(
--                            &instance_bindings.subpixel_sprites,
--                            texture_id,
--                            resources
--                                .pipelines
--                                .subpixel_sprites
--                                .as_ref()
--                                .unwrap_or(&resources.pipelines.mono_sprites),
--                            instance_range(range),
--                            &mut pass,
--                        )?;
--                    }
 -                    PrimitiveBatch::PolychromeSprites { texture_id, range } => {
 -                        self.draw_sprites(
 -                            &instance_bindings.polychrome_sprites,
@@ -2186,7 +2182,7 @@ index ae5d8f4..aec3dab 100644
              if let Some(queries) = queries.as_deref_mut() {
                  queries.pass_ending(&mut pass);
              }
-@@ -1718,6 +1919,14 @@ impl WgpuRendererCore {
+@@ -1718,6 +1918,14 @@ impl WgpuRendererCore {
              );
          }
  
@@ -2201,7 +2197,7 @@ index ae5d8f4..aec3dab 100644
          self.resources()
              .queue
              .submit(std::iter::once(encoder.finish()));
-@@ -2272,6 +2481,7 @@ impl WgpuRenderer {
+@@ -2272,6 +2480,7 @@ impl WgpuRenderer {
      /// (e.g. Android `TerminateWindow`) but you intend to re-create the
      /// surface later without losing cached atlas textures.
      pub fn unconfigure_surface(&mut self) {
@@ -2209,7 +2205,7 @@ index ae5d8f4..aec3dab 100644
          self.state = match std::mem::replace(&mut self.state, RendererState::Released) {
              RendererState::Ready { core, surface } => {
                  drop(surface);
-@@ -2310,6 +2520,7 @@ impl WgpuRenderer {
+@@ -2310,6 +2519,7 @@ impl WgpuRenderer {
          } else {
              self.opaque_alpha_mode
          };
@@ -2217,6 +2213,14 @@ index ae5d8f4..aec3dab 100644
          let alpha_mode_changed = alpha_mode != self.surface_config.alpha_mode;
  
          self.surface_config.width = width;
+@@ -2317,6 +2527,7 @@ impl WgpuRenderer {
+         self.surface_config.alpha_mode = alpha_mode;
+         if let Some(mode) = config.preferred_present_mode {
+             self.surface_config.present_mode = mode;
++            self.asked_present_mode = Some(mode);
+         }
+ 
+         let mut core = match std::mem::replace(&mut self.state, RendererState::Released) {
 @@ -2342,6 +2553,7 @@ impl WgpuRenderer {
      }
  
@@ -2233,6 +2237,15 @@ index ae5d8f4..aec3dab 100644
          let gpu_context = self.context.as_ref().expect("recover requires gpu_context");
  
          // Check if another window already recovered the context
+@@ -2388,7 +2601,7 @@ impl WgpuRenderer {
+                 height: gpui::DevicePixels(self.surface_config.height as i32),
+             },
+             transparent: self.surface_config.alpha_mode != wgpu::CompositeAlphaMode::Opaque,
+-            preferred_present_mode: Some(self.surface_config.present_mode),
++            preferred_present_mode: self.asked_present_mode,
+         };
+ 
+         let surface = if needs_new_context {
 @@ -2812,7 +3025,7 @@ impl WgpuHeadlessRenderer {
          };
          let result = self

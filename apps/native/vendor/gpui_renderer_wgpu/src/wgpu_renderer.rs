@@ -289,6 +289,8 @@ pub struct WgpuRenderer {
     compositor_gpu: Option<CompositorGpuHint>,
     state: RendererState,
     surface_config: wgpu::SurfaceConfiguration,
+    /// How the window asked for its frames to go to the screen, whatever draws them, for the device after this one.
+    asked_present_mode: Option<wgpu::PresentMode>,
     atlas: Arc<WgpuAtlas>,
     transparent_alpha_mode: wgpu::CompositeAlphaMode,
     opaque_alpha_mode: wgpu::CompositeAlphaMode,
@@ -511,7 +513,11 @@ impl WgpuRenderer {
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: clamped_width.max(1),
             height: clamped_height.max(1),
-            present_mode: kept_frame::present_mode(adapter, &surface_caps, config),
+            present_mode: kept_frame::present_mode(
+                adapter,
+                &surface_caps,
+                config.preferred_present_mode,
+            ),
             desired_maximum_frame_latency: 2,
             alpha_mode,
             view_formats: vec![],
@@ -549,6 +555,7 @@ impl WgpuRenderer {
             compositor_gpu,
             state: RendererState::Ready { surface, core },
             surface_config,
+            asked_present_mode: config.preferred_present_mode,
             atlas,
             transparent_alpha_mode,
             opaque_alpha_mode,
@@ -1079,14 +1086,6 @@ impl WgpuRenderer {
         #[cfg(not(target_family = "wasm"))]
         if let Some(presenter) = &mut self.presenter {
             presenter.settle();
-        }
-    }
-
-    /// Lets go of the frame kept, for a window no one sees: the next is drawn whole, and kept again.
-    pub fn let_go_of_frame(&mut self) {
-        self.settle();
-        if let Some(core) = self.core_mut() {
-            core.kept = None;
         }
     }
 
@@ -2547,6 +2546,7 @@ impl WgpuRenderer {
         self.surface_config.alpha_mode = alpha_mode;
         if let Some(mode) = config.preferred_present_mode {
             self.surface_config.present_mode = mode;
+            self.asked_present_mode = Some(mode);
         }
 
         let mut core = match std::mem::replace(&mut self.state, RendererState::Released) {
@@ -2620,7 +2620,7 @@ impl WgpuRenderer {
                 height: gpui::DevicePixels(self.surface_config.height as i32),
             },
             transparent: self.surface_config.alpha_mode != wgpu::CompositeAlphaMode::Opaque,
-            preferred_present_mode: Some(self.surface_config.present_mode),
+            preferred_present_mode: self.asked_present_mode,
         };
 
         let surface = if needs_new_context {
