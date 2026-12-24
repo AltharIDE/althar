@@ -1140,7 +1140,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| PostHog/reports/updates go through the system's proxy (mac, win, linux KDE/PAC) | yes | The first proxy said that can be used is taken, where Chromium went on to the next if it failed. A Linux desktop's script is run by the engine, so by none until it is downloaded | shell/net.rs; shell/system/proxies | ut:net.rs, proxies | its unit tests: Linux, macOS, Windows |
+| PostHog/reports/updates go through the system's proxy (mac, win, linux KDE/PAC) | yes | Of several proxies said the first that answers is taken, and one that didn't is tried last for five minutes, as Chromium had it. One that asks is signed in to as the system's account (Negotiate; NTLM on Windows). A Linux desktop's script is run by the engine, so by none until it is downloaded | shell/net.rs; shell/net_sign_in; shell/system/proxies | ut:net.rs, net_sign_in, proxies | its unit tests: Linux, macOS, Windows |
 
 ## logs
 

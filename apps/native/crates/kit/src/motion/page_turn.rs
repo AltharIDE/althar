@@ -34,6 +34,11 @@ impl PageTurn {
         (!MOVE.done(elapsed)).then_some(PageTurn { elapsed })
     }
 
+    /// How long after the press it is.
+    pub fn elapsed(&self) -> Duration {
+        self.elapsed
+    }
+
     /// Between where the box was and where it goes.
     pub fn moves(&self, from: f32, to: f32) -> f32 {
         mix(from, to, MOVE.progress(self.elapsed))
