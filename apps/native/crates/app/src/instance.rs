@@ -16,7 +16,9 @@ use std::io::{self, BufRead, BufReader, Read as _, Seek as _, Write};
 use std::net::{Ipv4Addr, TcpListener as Listener, TcpStream as Stream};
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(unix, test))]
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// How long either waits for the other's words, and a second launch for a first that is only starting to listen.
