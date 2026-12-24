@@ -78,7 +78,7 @@ use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::parts::part;
-use crate::views::settling::once_at_rest;
+use crate::views::settling::in_a_moment;
 use crate::views::{Goes, Going};
 
 static STYLES: Module = Module::new("renderer/features/settings/setting/Settings.module.css");
@@ -1012,7 +1012,7 @@ impl Render for SettingsScreen {
         let open = self.browsing.is_open();
         let as_of = open.then(moved);
         if self.behind.as_ref().map(|(at, _)| *at) != as_of {
-            self.behind = as_of.map(|at| (at, once_at_rest(window, cx)));
+            self.behind = as_of.map(|at| (at, in_a_moment(window, cx)));
         }
         let page = part("page", cx, |this, _, cx| this.page(cx)).stays(open);
         let models = part("models", cx, |this, _, _| {
