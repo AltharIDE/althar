@@ -29,9 +29,8 @@ use super::card::{
     tool_name, way_words,
 };
 use super::walk::{Connect, Shown};
-use super::ways::{
-    StepKind, Way, WayKind, host_of, owner_of, places_at, places_of, service_brand, service_name,
-};
+use super::ways::{StepKind, Way, WayKind, host_of, owner_of, places_at, places_of};
+use crate::shared::words::{service_brand, service_name};
 use crate::views::brands::service_mark;
 
 static STYLES: Module = Module::new("renderer/features/connections/Connections.module.css");

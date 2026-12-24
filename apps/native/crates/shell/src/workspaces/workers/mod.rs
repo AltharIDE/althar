@@ -16,9 +16,7 @@
 //!   SSH address.
 //! - [`system`]: the computer and the log, as ports a test fakes, and the computer as the setup module has it.
 //!
-//! Not ported: `workerMain.ts` is Electron's own (its IPC channels and dialogs), and the shell's window calls this
-//! directly. A copy of a worker's files here (`workerSnapshot.ts`) is `workspaces::worker_snapshot`. Of that test file, the three about the release
-//! (`workspaces::release`) and the one that runs a program to its deadline (`workspaces::run`) are tested there.
+//! A copy of a worker's files here is `workspaces::worker_snapshot`.
 //!
 //! Not as in the TS: a call that waited on a promise blocks, and the shell calls it on a thread of its own, never the
 //! window's; the work of a setup runs on a thread of its own, called off by a `Cancel` where the TS has an
@@ -35,4 +33,4 @@ pub mod system;
 
 pub use add::Workers;
 pub use over::Fail;
-pub use system::{Child, Interactive, Level, Program, SetupBacked, WorkerLog, WorkerSystem};
+pub use system::{Child, Interactive, Level, SetupBacked, WorkerLog, WorkerSystem};

@@ -1,4 +1,4 @@
-//! `tests/renderer/shared/thread/virtual.test.ts`, ported. Blocks are read as data, so the one case that builds a cyclic
+//! `tests/renderer/shared/thread/virtual.test.ts`. Blocks are read as data, so the one case that builds a cyclic
 //! object (a JS reference loop) has no counterpart: a `serde_json::Value` can't loop, and the depth bound it checks is
 //! covered by the nested case.
 

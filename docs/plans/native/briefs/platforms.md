@@ -10,7 +10,7 @@ You own what the native app does with the computer it runs on, on macOS, Windows
 `docs/plans/native.md` has the shell's inventory; the parts of the web app's main process are in `apps/desktop/src/main`.
 The native workflow runs on a push to `claude/native-ci` (`.github/workflows/native.yml`): when a batch is ready to be checked on every platform, push your head there too (`git push origin HEAD:claude/native-ci`; it fast-forwards from the shared branch). It is yours alone.
 
-**What this is.** Althar's desktop app is being rewritten from Electron to Rust on GPUI, under `apps/native`, with complete parity: the look, the motion, the words, the keys, the accessibility tree. Read, by ranges and only what you need: `docs/plans/native.md` (the plan), `apps/native/crates/kit/PORTING.md` (kit) or `apps/native/crates/window/PORTING.md` (window), `apps/native/conformance/README.md` (how a story is compared). `AGENTS.md` at the root applies.
+**What this is.** Althar's desktop app is being rewritten from Electron to Rust on GPUI, under `apps/native`, with complete parity: the look, the motion, the words, the keys, the accessibility tree. Read, by ranges and only what you need: `docs/plans/native.md` (the plan), `apps/native/crates/kit/PORTING.md` (kit) or `apps/native/ARCHITECTURE.md` (window), `apps/native/conformance/README.md` (how a story is compared). `AGENTS.md` at the root applies.
 
 **Start.**
 1. `git fetch origin claude/busy-bardeen-0ie3jc && git checkout -B claude/native-p3-platforms FETCH_HEAD`. That is the shared branch, at 6c559a5af or later: everything so far is merged in it. Older `claude/native-*` branches are finished; don't use them.

@@ -1,6 +1,6 @@
 //! A change its lead built nothing for, and a review whose lead finished with nothing drafted to post.
 
-use althar_window::shared::calls::{ask_of, is_finished, is_settleable, takes_done};
+use althar_window::shared::calls::{ask_of, is_settleable, takes_done};
 use althar_window::shared::tasks::waiting::{
     ReadyTask, Reviewing, kind_words, ready_text, ready_word_of,
 };
@@ -78,7 +78,6 @@ fn a_review_whose_lead_finished_with_nothing_drafted_settles_as_done_and_one_wit
         waiting: Some(false),
         drafted: Some(false),
     };
-    assert!(is_finished("review", "ready", Some(none)));
     assert!(takes_done("review", Some(none), None));
     // One whose draft the person discarded, or one whose draft waits.
     assert!(!takes_done(
@@ -98,5 +97,4 @@ fn a_review_whose_lead_finished_with_nothing_drafted_settles_as_done_and_one_wit
         }),
         None
     ));
-    assert!(!is_finished("review", "working", Some(none)));
 }

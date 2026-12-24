@@ -112,7 +112,6 @@ pub fn waits_of(home: Option<&HomeCards>, merging: &HashSet<String>) -> HomeWait
 }
 
 /// The first few that wait, and how much is in progress, for the edge's pictures.
-// kit: home/EdgeGlance once the kit is the model's to name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EdgeGlance {
     pub waiting: usize,

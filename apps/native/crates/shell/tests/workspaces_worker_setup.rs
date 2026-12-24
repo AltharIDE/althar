@@ -1,11 +1,6 @@
 //! Adding a worker over SSH, as `apps/desktop/tests/main/workspaces/workerSetup.test.ts` tests it, with a fake computer in
 //! the place of OpenSSH and the network: what is asked of the machine by the operation `ssh.sh` is given, what goes to the
 //! log, and what is told to the window.
-//!
-//! Not ported here, as they test what is not this module's: the four about the release (`installs a worker from its own
-//! release…`, `says no release can add a worker…`, `takes the newest host release with the worker's bootstrap…`, `takes a
-//! worker release's base…`) are `workspaces::release`'s, tested in `workspaces_release.rs`, and `says a program it ran was
-//! stopped at its deadline…` is `workspaces::run`'s own test.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,11 +16,12 @@ use althar_client::elsewhere::model::{
 use althar_contract::transport::ssh::SshTarget;
 use althar_shell::workspaces::release::{HostRelease, ReleaseFile, ReleaseProblem, WorkerRelease};
 use althar_shell::workspaces::run::{Cancel, Ran, RunOptions};
+use althar_shell::workspaces::setup::Program;
 use althar_shell::workspaces::setup::steps::Event;
 use althar_shell::workspaces::workers::events::reach_of;
 use althar_shell::workspaces::workers::lines::{for_the_log, terminal_line, transfer_time};
 use althar_shell::workspaces::workers::{
-    Child, Interactive, Level, Program, WorkerLog, WorkerSystem, Workers,
+    Child, Interactive, Level, WorkerLog, WorkerSystem, Workers,
 };
 use serde_json::{Map, Value, json};
 

@@ -44,6 +44,8 @@ const computer = {
   sessionChanged: 'The graphical session changed.',
   layoutChanged: 'The screen layout changed.',
   stoppedByYou: 'Computer access stopped by you.',
+  /** What Ctrl+Shift+Esc does, in the desktop's settings of shortcuts. */
+  stopKey: 'Stop computer use',
   opening: (app: string) => `Opening ${app}…`,
   opened: (app: string) => `Opened ${app}.`,
   observed: (app: string) => `Observed ${app}.`,

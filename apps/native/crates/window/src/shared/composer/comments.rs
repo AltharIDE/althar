@@ -3,8 +3,7 @@
 //! size, and its crop. The window keeps their facts with the draft (`althar.drafts.comments:<key>`, as the renderer
 //! wrote them) and the crop bytes where [`Crops`] says. Only an explicit send brings any of this to the runtime.
 //!
-//! Not ported: reading a crop the main process drew from its data address (`cropOf`, `bytesOf`: a PNG decoded on a
-//! canvas) is the shell's; [`Comments::save_page_comment`] is given the crop read.
+//! [`Comments::save_page_comment`] is given the crop of the page read.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -154,14 +153,6 @@ pub fn canvas_comments_of(comments: &[GatheredComment]) -> Vec<SentCanvasComment
             }),
             _ => None,
         })
-        .collect()
-}
-
-/// The comments on pages among a draft's: what a page draws pins for.
-pub fn page_comments_of(comments: &[GatheredComment]) -> Vec<&GatheredComment> {
-    comments
-        .iter()
-        .filter(|comment| matches!(comment.on, CommentOn::Page(_)))
         .collect()
 }
 
@@ -888,7 +879,6 @@ impl Comments {
 // --- What the composer shows --------------------------------------------------------------------------------------
 
 /// A fact a comment's card lists.
-// kit: composer/CommentFact once ported.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FactKind {
     Plain,
@@ -913,7 +903,6 @@ pub struct CommentCrop {
 }
 
 /// A comment as its chip and card show it in the composer: its number is its place.
-// kit: composer/ComposerComment once ported.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComposerComment {
     pub id: String,

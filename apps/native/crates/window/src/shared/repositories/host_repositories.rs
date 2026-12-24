@@ -5,8 +5,7 @@
 //!
 //! The renderer's hook reads each host's list (`keys::host_repositories`) and reach (`keys::host_reach`) and the folders main
 //! found; [`host_repositories`] is what it makes of them once read, and a screen watches those reads and calls it as they
-//! move. Not ported: `checkoutOf`, which grants a found folder through the host port and reads it through the API (the
-//! screen that clones does that).
+//! move.
 
 use althar_contract::{
     ConnectionList, ConnectionSummary, ConnectionSummaryState, HeardProductOption, HostReach,
@@ -18,48 +17,10 @@ use jiff::Timestamp;
 use super::projects_here::{CloneFrom, ProjectHere, clone_from_here, connections_of, serves_here};
 use super::remotes::{hostname_of, remote_of};
 use crate::shared::words::{Brand, ago, device};
+use crate::shared::words::{service_brand, service_name, service_of_product};
 
 /// The code hosts Althar works with, in the order they're offered.
 pub const HOST_SERVICES: [Service; 3] = [Service::Github, Service::Gitlab, Service::Bitbucket];
-
-/// A service's name and mark (`features/connections/ways.ts`' `serviceName`, `serviceBrand`).
-// features/connections/ways.ts once ported.
-fn service_name(service: Service) -> &'static str {
-    match service {
-        Service::Github => "GitHub",
-        Service::Gitlab => "GitLab",
-        Service::Bitbucket => "Bitbucket",
-        Service::Linear => "Linear",
-        Service::Jira => "Jira",
-        Service::Trello => "Trello",
-        Service::Clickup => "ClickUp",
-    }
-}
-
-fn service_brand(service: Service) -> Brand {
-    match service {
-        Service::Github => Brand::GitHub,
-        Service::Gitlab => Brand::GitLab,
-        Service::Bitbucket => Brand::Bitbucket,
-        Service::Linear => Brand::Linear,
-        Service::Jira => Brand::Jira,
-        Service::Trello => Brand::Trello,
-        Service::Clickup => Brand::ClickUp,
-    }
-}
-
-/// The service a product is an edition of: Bitbucket for Bitbucket Cloud and Data Center alike.
-pub fn service_of_product(product: Product) -> Service {
-    match product {
-        Product::Github => Service::Github,
-        Product::Gitlab => Service::Gitlab,
-        Product::BitbucketCloud | Product::BitbucketDc => Service::Bitbucket,
-        Product::Linear => Service::Linear,
-        Product::JiraCloud | Product::JiraDc => Service::Jira,
-        Product::Trello => Service::Trello,
-        Product::Clickup => Service::Clickup,
-    }
-}
 
 /// What a host calls a repository.
 pub fn thing_of(service: Service) -> &'static str {
@@ -113,7 +74,6 @@ pub struct Here {
 }
 
 /// A repository main found where people keep code (the host port's `findRepositories`).
-// host: the host port's found repository, once it carries it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
     pub id: String,
@@ -138,7 +98,6 @@ pub fn ready_hosts(list: Option<&ConnectionList>) -> Vec<&ConnectionSummary> {
 }
 
 /// A host the setup offers.
-// kit: setup/SetupHost once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetupHost {
     pub id: String,
@@ -152,7 +111,6 @@ pub struct SetupHost {
 }
 
 /// A repository on a connected host, to clone, or to add where it is on this computer already.
-// kit: setup/HostedRepository once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostedRepository {
     pub id: String,
@@ -178,7 +136,6 @@ pub struct HostedRepository {
 }
 
 /// A host that lists fewer repositories than its account has.
-// kit: setup/SetupLimited once the kit is a dependency without GPUI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetupLimited {
     pub host: String,
