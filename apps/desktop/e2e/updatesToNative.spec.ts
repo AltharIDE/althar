@@ -21,6 +21,7 @@ import {
   openElectron,
   serveRelease,
   throughNative,
+  wordOfInstaller,
 } from './driver/packages'
 import { isThere, movingEnv, fillElectron } from './moved'
 
@@ -108,6 +109,7 @@ test('the Electron app finds the native one, tries it, and restarts into it with
     await app.gone()
     await expect.poll(() => inPlace(home), { timeout: budget.medium }).toBe('native')
     release.reached.length = 0
+    release.throughSystem()
     const native = await throughNative(home, release.url, from, env)
     // It opened the token: without one nothing is asked of GitHub.
     await expect.poll(() => release.reached, { timeout: budget.medium }).toContain('github.test:443')
@@ -134,6 +136,8 @@ test('a native app that can’t open here is left out: the Electron one stays, w
       await expect.poll(async () => (await app.update())?.ready, { timeout: budget.large }).toBe(NEWER)
       await app.page.evaluate('window.althar.update.restart()').catch(() => undefined)
       await app.gone()
+      // Its trial goes by the app's name too, so only once it has given up on it is what runs the Electron app.
+      await wordOfInstaller(FAILING ?? NATIVES)
       await endOpened(home)
     }
     const app = await openElectron(home, release.url, undrawn)

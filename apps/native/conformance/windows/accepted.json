@@ -203,5 +203,13 @@
     },
     "reason": "The room left on this disk is read from it, and each app's run writes its own",
     "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "waiting--question/*",
+    "component": "Question",
+    "rules": ["boxes"],
+    "saying": ["radio \"*\"*"],
+    "reason": "An answer's radio is a pixel no one sees, placed absolutely in an answer that places nothing, so on the web it stays where the page had it as the thread scrolls away from it; native keeps it with its answer, where a screen reader looks for it",
+    "by": "native-p3-engine-paint"
   }
 ]
