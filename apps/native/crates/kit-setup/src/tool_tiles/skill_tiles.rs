@@ -17,13 +17,12 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, KeyDownEvent, ParentElement as _, RenderOnce,
-    SharedString, Window,
+    AnyElement, App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, Window,
 };
 
 use super::{
     STYLES,
-    server_sheet::SheetGone,
+    sheet::SheetGone,
     tool_parts::{
         AddTile, TileGrid, TileLine, TileTone, TilesFailed, TilesLoading, ToolGroup, ToolPlace,
         ToolTile, ToolsEmpty, project_name, reach_of,
@@ -47,17 +46,6 @@ type Sheet = Rc<dyn Fn(&SkillTileModel, Do) -> AnyElement>;
 type OnRoles = Rc<dyn Fn(&SkillTileModel, Vec<ToolRoleId>, &mut Window, &mut App)>;
 type OnSync = Rc<dyn Fn(bool, bool, &mut Window, &mut App)>;
 type OnOpenChange = Rc<dyn Fn(Option<&SharedString>, &mut Window, &mut App)>;
-
-/// Escape steps back out of an opened one, unless something inside it heard it first.
-pub(super) fn escape_back(on_back: Do) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
-    move |event, window, cx| {
-        if event.keystroke.key != "escape" || window.default_prevented() {
-            return;
-        }
-        window.prevent_default();
-        on_back(window, cx);
-    }
-}
 
 fn is_failed(skill: &SkillTileModel) -> bool {
     skill.failed.is_some()

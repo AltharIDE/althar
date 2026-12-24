@@ -360,6 +360,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     child.stdout?.pipe(output, { end: false })
     child.stderr?.pipe(output, { end: false })
     child.once('close', () => output.end())
+    output.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOSPC') throw error
+      // A spec filled the disk it is on (smallDisk): what the app says is let go, and still read, so the app never waits on it.
+      child.stdout?.resume()
+      child.stderr?.resume()
+    })
     await new Promise<void>((done, fail) => {
       child.once('spawn', done)
       child.once('error', (error) => fail(new Error(`The native app didn’t start (${program(options.build)}): ${error.message}`)))

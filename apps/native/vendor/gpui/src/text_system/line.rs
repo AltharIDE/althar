@@ -66,7 +66,8 @@ impl ShapedLine {
             .is_sorted();
         ShapedLineCursor {
             line: self,
-            unordered_remainder: (!byte_ordered || self.layout.bidi.is_some()).then(|| self.clone()),
+            unordered_remainder: (!byte_ordered || self.layout.bidi.is_some())
+                .then(|| self.clone()),
             byte_index: 0,
             run_index: 0,
             glyph_index: 0,
@@ -1195,7 +1196,13 @@ fn keep_painted_rows(
             .copied()
             .unwrap_or((layout.len, layout.width))
     };
-    let baseline = baseline_in_line(line_height, layout.ascent, layout.descent);
+    // Where the line is drawn: by its font's height in whole device pixels.
+    let scale_factor = window.scale_factor();
+    let baseline = baseline_in_line(
+        line_height * scale_factor,
+        layout.ascent * scale_factor,
+        layout.descent * scale_factor,
+    ) / scale_factor;
     for (row, &start) in rows.iter().enumerate() {
         let end = rows.get(row + 1).copied().unwrap_or(glyphs.len());
         let (mut start_byte, start_x) = at(start);
@@ -1241,7 +1248,6 @@ fn keep_painted_rows(
         // Its edges in its row as a browser gives a range's box: where its first glyph starts
         // rounded down to a LayoutUnit and where its last ends rounded up, so words that are
         // the whole row are as wide as layout has them (`ShapeResult::SnappedWidth`).
-        let scale_factor = window.scale_factor();
         let from = px(
             crate::util::to_layout_unit(f32::from(first_x - row_x) * scale_factor) / scale_factor,
         );

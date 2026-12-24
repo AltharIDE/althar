@@ -250,7 +250,7 @@ impl WorkerReaches {
                 if let Some(one) = asked.get_mut(&id) {
                     *one = ReachAsked {
                         found: Some(found),
-                        at: Some(Timestamp::now()),
+                        at: Some(althar_words::clock::now()),
                         checking: false,
                     };
                 }

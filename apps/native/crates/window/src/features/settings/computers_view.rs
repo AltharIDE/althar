@@ -39,7 +39,6 @@ use althar_words::words;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
 };
-use jiff::Timestamp;
 
 use super::add_worker::{AddWorker, Outside};
 use super::choices::{Choices, alike};
@@ -249,7 +248,7 @@ impl ComputersSection {
             check.as_ref(),
         );
         if !read.connected {
-            let now = Timestamp::now();
+            let now = althar_words::clock::now();
             let mut facts = away_facts_of(read);
             // Not connected: never, or since when, and why where it was asked.
             if let Some(asked) = self.reaches.of(&read.worker_id) {
