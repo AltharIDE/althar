@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use althar_kit::{
-    css::el,
+    css::{El, el},
     foundations::{Brand, BrandMark, Icon, IconName},
     primitives::{
         Button, ButtonSize, ButtonVariant, HeadingLevel, Path, Problem, ProblemSize, Tooltip,
