@@ -51,4 +51,6 @@ pub mod spelling;
 pub mod system;
 pub mod updates;
 pub mod windows;
+#[cfg(target_os = "macos")]
+pub mod words;
 pub mod workspaces;

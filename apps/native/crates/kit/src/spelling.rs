@@ -8,7 +8,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, BorrowAppContext as _, ElementId, Entity, Global, Hsla, Subscription, Window,
+    App, AppContext as _, BorrowAppContext as _, ElementId, Entity, Global, Hsla, Subscription,
+    Window,
     base::input::{DiagnosticColors, InputBaseState, InputModeKind, SpellChecker},
     rgb,
 };
@@ -45,6 +46,7 @@ pub fn marks() -> DiagnosticColors {
 #[derive(Default)]
 struct Checked {
     checks: bool,
+    typing: Option<Entity<crate::editing::Typing>>,
     _more: Option<Subscription>,
 }
 
@@ -61,6 +63,12 @@ pub fn follow<M: InputModeKind>(
         cx,
         |_, _| Checked::default(),
     );
+    let typing = kept.update(cx, |kept, cx| {
+        (kept.typing)
+            .get_or_insert_with(|| cx.new(|_| crate::editing::Typing::default()))
+            .clone()
+    });
+    crate::editing::follow(state, focused, &typing, window, cx);
     let was = kept.read(cx).checks;
     let now = checks && (was || focused);
     if was == now {

@@ -163,13 +163,23 @@ impl ParentElement for HoverCardProvider {
 
 impl RenderOnce for HoverCardProvider {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let skipping =
-            window.use_keyed_state((self.id, "skipping"), cx, |_, _| Skipping::default());
+        let delay = self.delay;
+        let made = move |cx: &mut App| {
+            let skipping = cx.new(|_| Skipping::default());
+            Rc::new(Delays { delay, skipping })
+        };
+        let held = window.use_keyed_state((self.id, "delays"), cx, |_, cx| made(cx));
+        // The same from frame to frame: another would have every kept part with a card in it drawn again.
+        let mut delays = held.read(cx).clone();
+        if delays.delay != delay {
+            delays = Rc::new(Delays {
+                delay,
+                skipping: delays.skipping.clone(),
+            });
+            held.update(cx, |held, _| *held = delays.clone());
+        }
         Provide::new(
-            Rc::new(Delays {
-                delay: self.delay,
-                skipping,
-            }),
+            delays,
             // No element of its own, as the web's has none: one child stands where it would without it.
             match self.children.len() {
                 1 => self.children.remove(0),
@@ -1073,6 +1083,53 @@ mod tests {
     use gpui_kit::{Bounds, point, px, size};
 
     use super::within_hull;
+
+    /// What a kept part with a card in it reads of the provider is no reason to draw it again.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_provider_gives_the_same_delays_in_every_frame_until_they_are_others() {
+        use std::{cell::RefCell, rc::Rc, time::Duration};
+
+        use gpui_kit::{IntoElement as _, ParentElement as _, RenderOnce, div};
+
+        use super::{Delays, HoverCardProvider, provided};
+        use crate::harness::{app, frame, open};
+
+        type Given = Rc<RefCell<Vec<Rc<Delays>>>>;
+
+        #[derive(gpui_kit::IntoElement)]
+        struct Reads(Given);
+
+        impl RenderOnce for Reads {
+            fn render(
+                self,
+                _: &mut gpui_kit::Window,
+                _: &mut gpui_kit::App,
+            ) -> impl gpui_kit::IntoElement {
+                (self.0.borrow_mut()).push(provided::<Delays>().expect("a provider"));
+                div()
+            }
+        }
+
+        let (given, delay) = (Given::default(), Rc::new(RefCell::new(100)));
+        let mut app = app();
+        let (said, waits) = (given.clone(), delay.clone());
+        let cx = open(&mut app, move |_, _| {
+            HoverCardProvider::new("cards")
+                .delay(Duration::from_millis(*waits.borrow()))
+                .child(Reads(said.clone()))
+                .into_any_element()
+        });
+        frame(cx);
+        frame(cx);
+        let first = given.borrow()[0].clone();
+        assert!(given.borrow().iter().all(|one| Rc::ptr_eq(one, &first)));
+        *delay.borrow_mut() = 200;
+        frame(cx);
+        let last = given.borrow().last().cloned().expect("drawn");
+        assert_eq!(last.delay, Duration::from_millis(200));
+        assert_eq!(last.skipping, first.skipping);
+    }
 
     /// A card gone while it showed isn't told to shut when another opens: its owner's handler belongs to nothing.
     #[cfg(feature = "test-support")]
