@@ -285,6 +285,18 @@ jobs:
             --trace off --reporter=list,github --output test-results/wayland
           bash scripts/onWayland.sh --fractional bunx playwright test e2e/{wayland,inTray}.spec.ts \
             --trace off --reporter=list,github --output test-results/wayland-fractional
+      # What the desktop itself answers there, as on X above.
+      - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        run: sudo apt-get install -y --no-install-recommends mako-notifier
+      - name: On a real desktop, on Wayland
+        if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        working-directory: apps/desktop
+        timeout-minutes: 12
+        env:
+          ALTHAR_E2E_DESKTOP: wayland
+        run: >-
+          bash scripts/onADesktop.sh
+          bunx playwright test e2e/realDesktop.spec.ts --trace off --reporter=list,github --output test-results/real-desktop-wayland
       - name: What the app was doing as it crashed
         if: ${{ failure() && runner.os == 'Windows' }}
         timeout-minutes: 10
