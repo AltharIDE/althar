@@ -234,8 +234,8 @@ impl Services {
     pub fn start(options: ServicesOptions) -> Arc<Services> {
         let log = MainLog::open(&options.logs);
         log.started(&options.version, options.packaged);
-        crashes::watch_panics(log.clone());
         let crash_dumps = options.window.join("Crashpad");
+        crashes::watch_panics(log.clone(), &crash_dumps);
         crashes::watch_native_crashes(&crash_dumps);
         let profile = options.profile.clone();
         let preferences = Preferences::read(move || profile());

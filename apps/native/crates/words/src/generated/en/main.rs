@@ -82,6 +82,11 @@ pub(crate) const MAIN: Main = Main {
             repository: "That folder is in a git repository. Choose one outside it.",
             holds_files: crate::generated::en::main::app::task_folders_holds_files,
         },
+        window: MainAppWindow {
+            broke_title: "This screen stopped working",
+            broke: "Althar opened it again, and it failed again. Your work goes on, and what you typed is kept.",
+            home: "Go to Home",
+        },
         save_picture: MainAppSavePicture {
             name: "Picture",
             kind: crate::generated::en::main::app::save_picture_kind,

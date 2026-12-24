@@ -19,7 +19,7 @@ mod marker;
 pub mod resolve;
 pub mod select;
 pub mod sheet;
-mod sticky;
+pub(crate) mod sticky;
 pub mod titled;
 pub mod tree;
 mod turned;
