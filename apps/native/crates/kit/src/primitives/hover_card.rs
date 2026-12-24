@@ -940,13 +940,8 @@ mod plays {
     };
 
     use super::Tooltip;
-    use crate::{
-        foundations::IconName,
-        primitives::{
-            IconButton,
-            harness::{after, app, inside, keys, nodes, open},
-        },
-    };
+    use crate::harness::{after, app, inside, keys, nodes, open};
+    use crate::{foundations::IconName, primitives::IconButton};
 
     fn tips(cx: &mut VisualTestContext) -> Vec<String> {
         nodes(cx)
@@ -1042,7 +1037,7 @@ mod plays {
         after(Duration::from_millis(400), cx);
         assert!(tips(cx).is_empty());
         // Pressed, it takes the focus and shows no tip for it.
-        crate::primitives::harness::click(inside(10., 10.), cx);
+        crate::harness::click(inside(10., 10.), cx);
         after(Duration::from_millis(50), cx);
         assert!(tips(cx).is_empty());
     }
@@ -1098,7 +1093,7 @@ mod tests {
         use gpui_kit::{IntoElement as _, ParentElement as _, RenderOnce, div};
 
         use super::{Delays, HoverCardProvider, provided};
-        use crate::primitives::harness::{app, frame, open};
+        use crate::harness::{app, frame, open};
 
         type Given = Rc<RefCell<Vec<Rc<Delays>>>>;
 
@@ -1145,7 +1140,7 @@ mod tests {
         use gpui_kit::{AppContext as _, IntoElement as _, div};
 
         use super::{Changer, Kept, Showing};
-        use crate::primitives::harness::{Count, app, frame, open};
+        use crate::harness::{Count, app, frame, open};
 
         let mut app = app();
         let cx = open(&mut app, |_, _| div().into_any_element());

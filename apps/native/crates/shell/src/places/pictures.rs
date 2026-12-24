@@ -14,8 +14,8 @@ use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader, Rgba, Rgb
 
 /// The largest file read at all.
 pub const INPUT_LIMIT: u64 = 50 * 1024 * 1024;
-/// Bytes in one image, as sent (`MESSAGE_IMAGES.bytes`).
-const BYTES: usize = 5 * 1024 * 1024;
+/// Bytes in one image, as sent.
+const BYTES: usize = althar_client::limits::IMAGE_BYTES as usize;
 /// Pixels on an image's long side that are sent as they are (`MESSAGE_IMAGES.edge`).
 const EDGE: u32 = 2000;
 /// The most a picture may take decoded, in bytes, as GPUI has it (its `fitted_image.rs`): its header says how large it is

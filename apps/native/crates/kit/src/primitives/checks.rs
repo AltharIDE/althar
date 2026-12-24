@@ -70,14 +70,6 @@ pub fn skipped_last(checks: &[ChangeCheck]) -> Vec<ChangeCheck> {
     rest.into_iter().chain(skipped).collect()
 }
 
-/// How many passed, for a heading: 3 of 4.
-pub fn passed_of(checks: &[ChangeCheck]) -> usize {
-    checks
-        .iter()
-        .filter(|check| check.state == CheckState::Passed)
-        .count()
-}
-
 impl RenderOnce for Checks {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme().tokens;

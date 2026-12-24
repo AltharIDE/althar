@@ -102,9 +102,9 @@ mod tests {
     use gpui_kit::{IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 
     use super::*;
-    use crate::primitives::{
-        Field,
+    use crate::{
         harness::{app, frame, keys, open},
+        primitives::Field,
     };
 
     /// Finds nothing wrong, and keeps what it was asked.

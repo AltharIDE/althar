@@ -28,6 +28,8 @@ pub mod files;
 pub mod fonts;
 pub mod forced;
 pub mod foundations;
+#[cfg(any(test, feature = "test-support"))]
+pub mod harness;
 pub mod links;
 pub mod motion;
 pub mod observe;

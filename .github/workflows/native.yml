@@ -375,8 +375,8 @@ jobs:
       # and the clipboard's HTML.
       - if: ${{ !cancelled() }}
         run: >-
-          python ../../.github/scripts/ran.py direct_write clipboard dragged_in prompt --
-          python vendor/tests/run.py gpui_platform_windows -- --test-threads=1 direct_write clipboard dragged_in prompt
+          python ../../.github/scripts/ran.py direct_write clipboard dragged_in prompt dispatcher --
+          python vendor/tests/run.py gpui_platform_windows -- --test-threads=1 direct_write clipboard dragged_in prompt dispatcher
 
   # The app itself on a Mac, by the same tests: started on Althar's real runtime, drawn, and asked to end as the Dock and
   # a logout ask it, by AppKit's own call for it (osascript's), which waits while Althar asks the person.
