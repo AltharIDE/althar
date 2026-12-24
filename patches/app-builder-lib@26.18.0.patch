@@ -1,0 +1,16 @@
+diff --git a/out/targets/appimage/appImageUtil.js b/out/targets/appimage/appImageUtil.js
+index 401e5f8..f6a202e 100644
+--- a/out/targets/appimage/appImageUtil.js
++++ b/out/targets/appimage/appImageUtil.js
+@@ -279,6 +279,11 @@ if [ -z "$APPIMAGE" ] ; then
+   # not running from within an AppImage; hence using the AppRun for Exec=
+ fi
+ 
++# Althar: what the package asks of the computer before the app is started, where it asks anything
++if [ -r "$APPDIR/resources/before.sh" ] ; then
++  . "$APPDIR/resources/before.sh"
++fi
++
+ ${eulaEnabled
+         ? `if [ -z "$APPIMAGE_SILENT_INSTALL" ] ; then
+   EULA_MARK_DIR="\${XDG_CONFIG_HOME:-$HOME/.config}/${config.ProductFilename}"

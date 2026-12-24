@@ -153,6 +153,23 @@ once nobody goes back, clear the folders the native app doesn't read.
 package has, so the first signed one has to be tried; and with it whether the Mac asks for the microphone, the screen and
 notifications again.
 
+## A first start on Linux
+
+Tried on 24 December in containers of Ubuntu 22.04, Debian 12, RHEL 9 (AlmaLinux), Fedora 43, Arch and openSUSE with no more than
+the libraries Althar links: it opens on each with no sound, keyring, portal, desktop fonts or compositor, as root, with no
+locale, and from a home folder with spaces and accents. Where it can't, it says why:
+
+| Missing | What happens |
+| --- | --- |
+| glibc 2.34, or a library Althar links | The AppImage says which, and where the last Electron version is (`scripts/package/beforeAppImage.ts`); a deb and an rpm aren't installed |
+| A graphics driver | A box of zenity's, KDialog's or xmessage's, else a notification, and the terminal: `mesa-vulkan-drivers` (`crates/app/src/unopened.rs`) |
+| A display, or one that answers | The terminal; it ends with 1 |
+| A home folder it may write in | A window of its own: "Althar stopped" |
+| Newer software Vulkan than Mesa 24's | OpenGL draws it (vendor patch 185): that Vulkan shows a black window |
+
+`bun run older-linux`, in the package's workflow, opens the AppImage on RHEL 9's and Ubuntu 22.04's, reads what is on the display, and
+has Debian 11 refuse it in words.
+
 ## What is left, by its effect
 
 What a person loses or meets, first; each line has its row below.
