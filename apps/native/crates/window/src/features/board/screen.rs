@@ -43,7 +43,7 @@ use crate::navigation::Place;
 use crate::shared::ticks::Ticks;
 use crate::shared::window::pending_view::part_pending;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
-use crate::shared::words::workspace_name;
+use crate::shared::words::name_of;
 use crate::state::Saved;
 use crate::views::live::{Live, clocked, scope};
 use crate::views::parts::part;
@@ -592,7 +592,7 @@ impl BoardScreen {
                     can_see_places: self.preferences.now().show_load,
                     agents_off: &self.models.agents_off(),
                     worker: &worker,
-                    place: &workspace_name(self.workspace != althar_client::HERE, None).title,
+                    place: &name_of(self.live.read(cx).workspace()).title,
                     canvases: self
                         .canvases
                         .data()

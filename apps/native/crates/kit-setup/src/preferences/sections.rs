@@ -43,6 +43,8 @@ pub struct OpenFilesIn {
     editors: Vec<EditorOption>,
     value: Option<SharedString>,
     looking: bool,
+    /// None found, the line under it, and the note, where the files opened are another computer's.
+    away: Option<[SharedString; 3]>,
     heading_level: HeadingLevel,
     on_change: Option<Pick>,
     on_look_again: Option<Do>,
@@ -59,6 +61,7 @@ impl OpenFilesIn {
             editors,
             value,
             looking: false,
+            away: None,
             heading_level: HeadingLevel::H2,
             on_change: None,
             on_look_again: None,
@@ -67,6 +70,12 @@ impl OpenFilesIn {
 
     pub fn looking(mut self, looking: bool) -> OpenFilesIn {
         self.looking = looking;
+        self
+    }
+
+    /// The words where the files opened are another computer's: with none found, the line under that, and the note.
+    pub fn away(mut self, words: Option<[SharedString; 3]>) -> OpenFilesIn {
+        self.away = words;
         self
     }
 
@@ -94,11 +103,13 @@ impl RenderOnce for OpenFilesIn {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let t = words().kit.setup.open_files_in(device().files);
         let id = self.id;
+        let [none, none_line, note] =
+            (self.away).unwrap_or_else(|| [t.none.into(), t.none_line.into(), t.note.into()]);
         let group = SettingGroup::new(id.clone(), t.title.clone())
-            .note(t.note)
+            .note(note)
             .heading_level(self.heading_level);
         if self.editors.is_empty() {
-            let mut none = EmptyState::new((id.clone(), "none"), t.none, t.none_line)
+            let mut none = EmptyState::new((id.clone(), "none"), none, none_line)
                 .icon(IconName::File)
                 .heading_level(self.heading_level.below());
             if let Some(look) = self.on_look_again {
@@ -576,5 +587,39 @@ impl RenderOnce for BrowserPreferences {
                 })
                 .glyph(Icon::new(IconName::Remove).size(15.)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::IntoElement as _;
+
+    use super::OpenFilesIn;
+    use crate::harness::{app, open, painted};
+
+    /// `EditorSection.tsx`' `editorText`: on another computer's workspace, whose files open here over SSH.
+    #[test]
+    fn says_whose_files_open_where_they_are_another_computers() {
+        let shown = |away: bool| {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let words = ["No editor opens runner-1’s", "Install one", "Over SSH"];
+                OpenFilesIn::new("editor", Vec::new(), None)
+                    .away(away.then(|| words.map(Into::into)))
+                    .into_any_element()
+            });
+            painted(cx)
+        };
+        let said = shown(true);
+        assert!(said.contains("No editor opens runner-1’s"), "{said}");
+        assert!(
+            said.contains("Install one") && said.contains("Over SSH"),
+            "{said}"
+        );
+        let here = shown(false);
+        assert!(
+            here.contains("No editor found") && !here.contains("SSH"),
+            "{here}"
+        );
     }
 }
