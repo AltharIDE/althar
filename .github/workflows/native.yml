@@ -211,9 +211,10 @@ jobs:
       # Its words split as a shell splits them, and nothing in them run by one.
       - env:
           TESTS: ${{ inputs.tests }}
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
         run: |
           read -ra asked <<< "$TESTS"
-          cargo test --locked --release "${asked[@]}" -- --nocapture
+          "$PYTHON" ../../.github/scripts/ran.py -- cargo test --locked --release "${asked[@]}" -- --nocapture
 
   # The terminal's and the kit's screens by area, each a crate of its own: drawn the same on every system, so on Linux alone,
   # and beside the suites above rather than after them, which take their hour.
@@ -485,7 +486,7 @@ jobs:
         smallChangeTeam startup stopped suspended switching tables taskFolderPlace taskMerge tools trello unplanned unread
         usage waiting waitingForPerson webReach welcome workspaceSetup workspaceTerminal workspaceTools workspaceWork
         workspaces
-        readAhead threadPlace zoom readAloud copiedWords conversationDay documentBeside threadStreams realBoxes
+        readAhead threadPlace zoom readAloud copiedWords conversationDay documentBeside threadStreams
         ' }}
       # Windows takes longest, and a spec that fails there waits four minutes, twice.
       parts: ${{ inputs.specs && '[1]' || matrix.os == 'windows-2025' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' }}
@@ -528,7 +529,7 @@ jobs:
     name: The native suites, whole
     needs: [verify, windows-checked, gpui, kit-areas, vendored, window, windows-app, mac-app, moves, specs, wsl]
     if: >-
-      ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' && !inputs.specs && !inputs.built &&
+      ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' && !inputs.specs && !inputs.tests && !inputs.built &&
       contains(inputs.systems, 'ubuntu-24.04') && contains(inputs.systems, 'macos-15') && contains(inputs.systems, 'windows-2025') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
