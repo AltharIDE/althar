@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test'
+import { deepEqual } from 'node:assert/strict'
+import { test } from 'node:test'
 
 import { lettersIn, type Traced } from './inside'
 
@@ -20,6 +21,6 @@ test('a letter is timed to the frame it is in, not to the next of what moves alr
   const swaps = [5, 21, 38, 54, 71].map((ms): Traced => ({ name: 'Swap', ph: 'X', ts: ms * 1000, args: {} }))
   // The second has the first's number again; the third was drawn in no frame.
   const heard = [...swaps, ...key(0, 71), ...key(120, 167), ...key(240, undefined)]
-  expect(lettersIn(heard, 0)).toEqual([71, 47])
-  expect(lettersIn(heard, 100_000)).toEqual([47])
+  deepEqual(lettersIn(heard, 0), [71, 47])
+  deepEqual(lettersIn(heard, 100_000), [47])
 })
