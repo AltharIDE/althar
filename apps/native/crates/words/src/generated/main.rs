@@ -110,6 +110,11 @@ pub struct MainAppUpdates {
     pub(crate) ready: fn(&str) -> String,
     pub ready_detail: &'static str,
     pub ready_working: &'static str,
+    /// On a Mac whose account isn't an administrator's: it goes in only by a password, which is asked for only at a restart.
+    pub ready_asks: &'static str,
+    pub ready_asks_working: &'static str,
+    /// Said by the system beside the password it asks for.
+    pub password: &'static str,
     pub restart: &'static str,
     pub later: &'static str,
     pub ok: &'static str,
@@ -136,11 +141,22 @@ impl MainAppUpdates {
 pub struct MainAppRuntime {
     pub stopped_title: &'static str,
     pub(crate) stopped: fn(f64) -> String,
+    pub(crate) no_room: fn(&str) -> String,
+    pub(crate) no_writing: fn(&str) -> String,
     pub start_local_first: &'static str,
 }
 impl MainAppRuntime {
     pub fn stopped(&self, code: f64) -> String {
         crate::js::Whole::whole((self.stopped)(code))
+    }
+
+    /// In place of `stopped` where what stops it is the folder its data is in.
+    pub fn no_room(&self, folder: &str) -> String {
+        crate::js::Whole::whole((self.no_room)(folder))
+    }
+
+    pub fn no_writing(&self, folder: &str) -> String {
+        crate::js::Whole::whole((self.no_writing)(folder))
     }
 }
 

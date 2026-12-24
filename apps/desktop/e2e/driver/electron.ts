@@ -448,8 +448,13 @@ export const ELECTRON = new WeakMap<App, { electronApp: ElectronApplication; pag
 
 /** Electron's app on `home`, launched as the specs launch it (support.ts, `launch`). */
 export const launchElectron = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
-  const { link, scale, ...rest } = options
-  const switches = [...(link === undefined ? [] : [link]), ...(scale === undefined ? [] : [`--force-device-scale-factor=${scale}`])]
+  // A page's camera is asked for by a switch of Chromium's (page.ts).
+  const { link, scale, switches: asked = [], ...rest } = options as LaunchOptions & { readonly switches?: ReadonlyArray<string> }
+  const switches = [
+    ...asked,
+    ...(link === undefined ? [] : [link]),
+    ...(scale === undefined ? [] : [`--force-device-scale-factor=${scale}`]),
+  ]
   const launched = await launch(home, env, { ...rest, switches })
   const { electronApp, child } = launched
   /** The page that draws its window: another once the window was closed and opened again. */
@@ -682,7 +687,10 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
       }),
     power: (phase) => electronApp.evaluate(({ powerMonitor }, phase) => void powerMonitor.emit(phase), phase),
     close: async () => {
-      if (running()) await electronApp.close()
+      if (running()) return electronApp.close()
+      // Ended outright by a signal, the app leaves the helper that hears the desktop's settings (`gdbus monitor`), which has
+      // its pipes too. Playwright waits for them to close as its worker does, until it gives up and fails the run.
+      if (child.signalCode !== null) for (const pipe of child.stdio) pipe?.destroy()
     },
   }
   ELECTRON.set(made, { electronApp, page, locate: loc })
