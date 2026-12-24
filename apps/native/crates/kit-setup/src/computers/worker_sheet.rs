@@ -13,7 +13,11 @@ use althar_kit::{
         Problem, ProblemSize, Spinner, SpinnerSize, WorkerState,
     },
 };
-use althar_words::{types::ComputersText, words};
+use althar_words::{
+    args::{Machine, WorkerAtOnce},
+    types::ComputersText,
+    words,
+};
 use gpui_kit::{
     App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, Window,
     prelude::FluentBuilder as _,
@@ -29,7 +33,7 @@ use super::{
     worker_update::fleet_update,
     worker_update_strip::WorkerUpdateStrip,
 };
-use crate::AgentsAtOnceProps;
+use crate::{AgentsAtOnce, AgentsAtOnceProps};
 
 /// The steps of an agent's sign-in on a worker.
 #[derive(Clone, Debug, Deserialize)]
@@ -430,7 +434,16 @@ impl RenderOnce for WorkerSheet {
             Some(at_once) => {
                 let on_at_once = calls.on_at_once.clone();
                 let worker_id = worker.id.clone();
-                let mut row = super::worker_at_once::WorkerAtOnce::new(
+                let said = t.at_once(&worker.name);
+                let machine = Machine {
+                    count: f64::from(at_once.machine.count),
+                    memory: at_once.machine.memory,
+                    cores: at_once.machine.cores,
+                };
+                let of = WorkerAtOnce {
+                    count: machine.count,
+                };
+                let mut row = AgentsAtOnce::new(
                     sub(&id, "at-once"),
                     AgentsAtOnceProps {
                         count: at_once.count,
@@ -441,8 +454,12 @@ impl RenderOnce for WorkerSheet {
                         compact: false,
                         disabled: on_at_once.is_none(),
                     },
-                    t.at_once(&worker.name),
-                );
+                )
+                .mark(said.mark(&of), {
+                    let said = said.clone();
+                    move |n| said.value(f64::from(n), &of)
+                })
+                .note(move |n| said.note(f64::from(n), &machine));
                 if let Some(on) = on_at_once {
                     row = row.on_change(move |count, window, cx| on(&worker_id, count, window, cx));
                 }
@@ -945,7 +962,6 @@ mod tests {
         given: Given,
         heard: &Heard,
     ) -> &'a mut VisualTestContext {
-        app.update(gpui_kit::base::init);
         let heard = heard.clone();
         let cx = open(app, move |_, _| {
             let h = heard.clone();
@@ -1080,6 +1096,29 @@ mod tests {
         let mut app_ = app();
         let cx = sheet(&mut app_, back, Given::default(), &Heard::default());
         assert!(named(cx, Role::Region, "build-box can’t reach This Mac").is_none());
+    }
+
+    #[test]
+    fn says_how_many_of_its_agents_work_at_once_of_the_worker_by_its_name() {
+        let worker = with(json!({
+            "atOnce": { "count": 4, "own": false, "machine": { "count": 4, "memory": 16, "cores": 10 } }
+        }));
+        let mut app_ = app();
+        let cx = sheet(&mut app_, worker, Given::default(), &Heard::default());
+        let said = words().kit.setup.computers.at_once("build-box");
+        let machine = Machine {
+            count: 4.,
+            memory: 16.,
+            cores: 10.,
+        };
+        reads(cx, &said.note(4., &machine));
+        let value = said.value(4., &WorkerAtOnce { count: 4. });
+        assert!(
+            (cx.update(|window, _| althar_kit::observe::dom(window))
+                .iter())
+            .flat_map(|one| &one.attrs)
+            .any(|(name, said)| name == "aria-valuetext" && *said == value)
+        );
     }
 
     #[test]

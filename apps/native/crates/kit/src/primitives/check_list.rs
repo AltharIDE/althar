@@ -257,7 +257,7 @@ mod plays {
     use gpui_kit::{IntoElement, SharedString, VisualTestContext, accesskit};
 
     use super::{CheckItem, CheckList};
-    use crate::primitives::harness::{app, click, keys, nodes, open};
+    use crate::harness::{app, click, keys, nodes, open};
 
     fn items(names: &[(&str, &str)]) -> Vec<CheckItem> {
         names

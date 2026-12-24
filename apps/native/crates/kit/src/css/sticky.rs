@@ -346,7 +346,7 @@ mod tests {
     use super::*;
     use crate::{
         css::{El, kept},
-        primitives::harness::{app, frame, inside as at, nodes, open},
+        harness::{app, frame, inside as at, nodes, open},
     };
 
     fn sized(width: &'static str, height: &'static str) -> El {

@@ -148,7 +148,7 @@ of its own. One published without them leaves its people on Electron, told of no
 | Tells a computer the native app can't open on of the last Electron version's patches | `orPatches` in `src/main/updates/channel.ts`, `left` in `updater.ts`; `tests/scripts/releaseFeeds.test.ts` | 7686de91c |
 | Tries a version before it is put in place | `src/main/updates/trial.ts`, `updater.ts`, `left` in `updates.ts`, what `main.ts` gives `updates.start`; `cantOpen` in `src/main/diagnostics/crashReports.ts`; `tests/main/updates/trial.test.ts` | 103f9abd6, 948195f54 |
 | Quits as its session ends, though its runtime went first: not needed for the move, a fault of its own | `src/main/quit/quit.ts`; `tests/main/quit/quit.test.ts` | 706afd33a, which applies to main by itself |
-| Every migration of the native app's store | `packages/persistence-sqlite/src/migrations`; main has them | none |
+| Every migration of the native app's store | `packages/persistence-sqlite/src/migrations`; main has them to 0129, the branch 0130 too | none |
 
 **The move, tried whole**: `ALTHAR_PACKAGED_MOVE=1 bunx playwright test e2e/updatesToNative.spec.ts --trace off` in `apps/desktop`,
 with `ALTHAR_E2E_APP=native`, once both apps are packaged (`bun run package` in `apps/desktop`; `bun run package --unsigned` in

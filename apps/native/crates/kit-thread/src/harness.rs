@@ -1,83 +1,24 @@
-//! What this area's window tests draw in: a window of GPUI's test app with the kit's theme, showing what a test's
-//! closure makes 16 px in, as the web kit's tests render a component into a page. Its parts' nodes and the words a
-//! frame painted are read as the gallery reads them (`althar_kit::observe`, which the dev-dependency builds with
-//! `test-support`), and a test presses and types as a person does.
+//! What this area's tests draw in: the kit's harness ([`althar_kit::harness`]), and what a thread's tests press, type and
+//! read of a window as a person does.
 
 use std::time::Duration;
 
-use althar_kit::{ActiveTheme as _, Appearance, Theme, observe::Node, text::Typed as _};
+use althar_kit::observe::{self, Node};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
-    Modifiers, ParentElement as _, Render, Role, Styled as _, TestAppContext, TestDispatcher,
-    VisualTestContext, Window, div, px,
+    AnyElement, App, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Role, TestAppContext,
+    VisualTestContext, Window,
 };
 
-type Draw = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+pub(crate) use althar_kit::harness::*;
 
-struct Harness {
-    draw: Draw,
-}
-
-impl Render for Harness {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = *cx.theme();
-        div()
-            .size_full()
-            .p(px(16.))
-            .root_type(&theme)
-            .flex()
-            .items_start()
-            .child((self.draw)(window, cx))
-    }
-}
-
-/// A test app with gpui-base set up and the kit's theme put in place, as the app's are.
-pub(crate) fn app() -> TestAppContext {
-    let app = TestAppContext::build(TestDispatcher::new(0), None);
-    app.update(|cx| {
-        gpui_kit::base::init(cx);
-        althar_kit::fonts::load(cx);
-        Theme::set(Appearance::Light, cx);
-    });
-    app
-}
-
-/// A window showing what `draw` makes, drawn once.
+/// The kit's window, with its lines of text kept: these tests read what a person does.
 pub(crate) fn open(
     app: &mut TestAppContext,
     draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
 ) -> &mut VisualTestContext {
-    let (_, cx) = app.add_window_view(|window, cx| {
-        let view = cx.new(|_| Harness {
-            draw: Box::new(draw),
-        });
-        gpui_kit::base::Root::new(view, window, cx)
-    });
-    frame(cx);
+    let cx = althar_kit::harness::open(app, draw);
+    read(cx);
     cx
-}
-
-/// Draws the window's next frame, as the gallery does.
-pub(crate) fn frame(cx: &mut VisualTestContext) {
-    cx.update(|window, cx| {
-        althar_kit::observe::begin_frame(window);
-        window.keep_painted_text(true);
-        window.simulate_next_frame(cx);
-        window.refresh();
-        window.draw(cx).clear(cx);
-    });
-}
-
-/// Steps the test's clock, and draws the frame there.
-pub(crate) fn after(by: Duration, cx: &mut VisualTestContext) {
-    cx.executor().advance_clock(by);
-    cx.run_until_parked();
-    frame(cx);
-}
-
-/// The nodes the last frame drew with a role, as the gallery reads them.
-pub(crate) fn nodes(cx: &mut VisualTestContext) -> Vec<Node> {
-    cx.update(|window, _| althar_kit::observe::nodes(window))
 }
 
 /// The parts with the role `role` named `name`, in the order they were drawn.
@@ -138,7 +79,7 @@ pub(crate) fn type_words(words: &str, cx: &mut VisualTestContext) {
 /// Whether the last frame painted a line that has `words`.
 pub(crate) fn says(words: &str, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, _| {
-        althar_kit::observe::painted_text(window)
+        observe::painted_text(window)
             .into_iter()
             .any(|line| line.text.contains(words))
     })
@@ -147,7 +88,7 @@ pub(crate) fn says(words: &str, cx: &mut VisualTestContext) -> bool {
 /// The words painted inside `node`, its lines put end to end as a page's `textContent` has them.
 pub(crate) fn text_of(node: &Node, cx: &mut VisualTestContext) -> String {
     cx.update(|window, _| {
-        althar_kit::observe::painted_text(window)[node.lines.clone()]
+        observe::painted_text(window)[node.lines.clone()]
             .iter()
             .map(|line| line.text.to_string())
             .collect()
@@ -157,7 +98,7 @@ pub(crate) fn text_of(node: &Node, cx: &mut VisualTestContext) -> String {
 /// Every word the last frame painted, its lines joined by a space: what `says` can't find where a sentence wraps.
 pub(crate) fn page(cx: &mut VisualTestContext) -> String {
     cx.update(|window, _| {
-        althar_kit::observe::painted_text(window)
+        observe::painted_text(window)
             .iter()
             .map(|line| line.text.to_string())
             .collect::<Vec<_>>()
@@ -186,7 +127,7 @@ pub(crate) fn attr(node: &Node, name: &str) -> Option<String> {
 /// Every word the last frame painted, its lines put end to end, as a page's `textContent` has them.
 pub(crate) fn content(cx: &mut VisualTestContext) -> String {
     cx.update(|window, _| {
-        althar_kit::observe::painted_text(window)
+        observe::painted_text(window)
             .iter()
             .map(|line| line.text.to_string())
             .collect()

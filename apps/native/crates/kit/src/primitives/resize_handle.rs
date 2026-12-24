@@ -391,7 +391,7 @@ mod tests {
 
     fn column(edge: Edge) -> (Seen, &'static mut VisualTestContext) {
         // The kit's theme in place, as every part reads it while it draws.
-        let app = Box::leak(Box::new(crate::primitives::harness::app()));
+        let app = Box::leak(Box::new(crate::harness::app()));
         let seen = Seen {
             width: Rc::new(RefCell::new(400.)),
             changes: Rc::default(),

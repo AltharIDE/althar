@@ -13,7 +13,7 @@ pub mod code;
 pub mod diff;
 pub mod finding_note;
 #[cfg(test)]
-mod harness;
+use althar_kit::harness;
 pub mod inked;
 pub mod lightbox;
 pub mod markdown;

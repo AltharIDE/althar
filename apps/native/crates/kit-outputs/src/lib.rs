@@ -10,7 +10,7 @@ mod change_track;
 mod change_view;
 mod checks_wait;
 #[cfg(test)]
-mod harness;
+use althar_kit::harness;
 mod line_comments;
 pub(crate) mod merge_needs;
 mod no_outputs;

@@ -26,8 +26,7 @@ use crate::{
     primitives::overlay::{
         Align, Anchored, Change, Changer, EscapeKey, Kept, MakeOpener, OnEscapeKeyDown,
         OnInteractOutside, OnOpenChange, Opening, Outside, Placement, Placing, Presses, Trigger,
-        WithOverlay, after_frame, close_layer, current_layer, focus_first_opened, follow,
-        give_focus_back, loop_tab, opener,
+        WithOverlay, after_frame, focus_first_opened, follow, give_focus_back, loop_tab, opener,
     },
     primitives::provide::Provide,
     text::Typed,
@@ -569,13 +568,6 @@ impl RenderOnce for Popover {
                     }
                 }));
             panel.style().refine(&self.style);
-            if let Some(layer) = &layer {
-                let changer = changer.clone();
-                layer.on_close(
-                    Rc::new(move |window, cx| changer.change(false, window, cx)),
-                    cx,
-                );
-            }
             // `.panel`, as the web's motion capture names it once it has gone.
             crate::observe::say(crate::observe::Said {
                 part: Some(part),
@@ -635,39 +627,6 @@ fn leave(changer: &Changer, after: Duration, window: &mut Window, cx: &mut App) 
     changer.later(false, after, false, window, cx);
 }
 
-/// Wraps a button inside a popover so pressing it also shuts the popover (Radix's `Popover.Close`): after the
-/// button's own click, by the pointer, Enter or Space.
-#[derive(IntoElement)]
-pub struct PopoverClose {
-    child: AnyElement,
-}
-
-impl PopoverClose {
-    pub fn new(child: impl IntoElement) -> PopoverClose {
-        PopoverClose {
-            child: child.into_any_element(),
-        }
-    }
-}
-
-impl RenderOnce for PopoverClose {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let Some(layer) = current_layer() else {
-            return self.child;
-        };
-        Trigger::new(self.child, Rc::new(Cell::new(None)))
-            .id("close")
-            .on_click(move |_, window, cx| close_layer(layer, window, cx))
-            .on_key_up(move |event, window, cx| {
-                let key = &event.keystroke;
-                if matches!(key.key.as_str(), "enter" | "space") && !key.modifiers.modified() {
-                    close_layer(layer, window, cx);
-                }
-            })
-            .into_any_element()
-    }
-}
-
 #[cfg(all(test, feature = "test-support"))]
 mod tests {
     use std::{
@@ -682,10 +641,8 @@ mod tests {
     };
 
     use super::{HOVER_CLOSE, HOVER_OPEN, Popover};
-    use crate::primitives::{
-        Button,
-        harness::{after, app, click, nodes, open},
-    };
+    use crate::harness::{after, app, click, nodes, open};
+    use crate::primitives::Button;
 
     /// As long again as a panel takes to come and go, so what a timer started has been drawn.
     const SETTLE: Duration = Duration::from_millis(300);

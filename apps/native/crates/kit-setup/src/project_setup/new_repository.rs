@@ -291,7 +291,6 @@ mod tests {
     fn waits_for_owners_ties_the_servers_error_to_the_name_and_lets_the_person_change_visibility() {
         let heard = Heard::default();
         let mut waiting = app();
-        waiting.update(gpui_kit::base::init);
         let cx = fields(
             &mut waiting,
             None,
@@ -314,7 +313,6 @@ mod tests {
         assert!(heard.names.borrow()[0].contains('x'));
 
         let mut read = app();
-        read.update(gpui_kit::base::init);
         let cx = fields(
             &mut read,
             Some(vec![RepositoryOwner {
