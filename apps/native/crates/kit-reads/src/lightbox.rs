@@ -645,6 +645,8 @@ impl Lightbox {
             .child(
                 el(&STYLES, "name")
                     .tag("h2")
+                    // Cut after three lines, so the whole of it is by the pointer.
+                    .attr("title", name.clone())
                     .on(div()
                         .id(child("name"))
                         .role(Role::Heading)

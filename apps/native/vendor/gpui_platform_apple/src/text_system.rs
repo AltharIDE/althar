@@ -861,7 +861,10 @@ impl AppleTextSystemState {
 /// A mark that says which way the words beside it are read, and is never seen. CoreText gives one its font
 /// lacks the room of a space.
 fn is_direction_mark(character: char) -> bool {
-    matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}')
+    matches!(
+        character,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -1411,6 +1414,9 @@ mod tests {
                 "one\u{200e} two",
                 "one two\u{200f}",
                 "\u{61c}one two",
+                "\u{202a}one two\u{202c}",
+                "\u{200e}\u{202d}one two\u{202c}",
+                "\u{2066}one two\u{2069}",
             ] {
                 let marked_width = width(marked);
                 assert!(

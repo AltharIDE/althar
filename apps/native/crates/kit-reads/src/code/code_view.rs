@@ -473,6 +473,7 @@ impl RenderOnce for CodePeek {
                 .child(
                     el(&STYLES, "fromBranch")
                         .tag("span")
+                        .attr("title", place.branch.clone())
                         .child(
                             El::new()
                                 .tag("svg")

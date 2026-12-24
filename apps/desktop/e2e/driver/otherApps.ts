@@ -53,3 +53,33 @@ export const selectElsewhere = (words: string): Promise<void> =>
     holds.once('exit', (code) => (code === 0 ? done() : fail(new Error(`xclip ended with ${code}`))))
     holds.stdin.end(words)
   })
+
+/** The middle button by hand, which scrolls as Windows has it: a native app of another system is asked to first. */
+export const middleButton = async (app: App) => {
+  const electron = ELECTRON.get(app)
+  if (electron !== undefined) {
+    const { mouse } = electron.page
+    return {
+      press: async (x: number, y: number) => {
+        await mouse.move(x, y)
+        await mouse.down({ button: 'middle' })
+      },
+      move: (x: number, y: number) => mouse.move(x, y),
+      letGo: async (x: number, y: number) => {
+        await mouse.move(x, y)
+        await mouse.up({ button: 'middle' })
+      },
+    }
+  }
+  const ask = NATIVE.get(app)
+  if (ask === undefined) throw new Error('Not an app of the driver')
+  if (process.platform !== 'win32') await ask('middle scrolls')
+  return {
+    press: async (x: number, y: number) => {
+      await ask(`hand move ${x} ${y}`)
+      await ask(`hand down ${x} ${y} middle`)
+    },
+    move: async (x: number, y: number) => void (await ask(`hand move ${x} ${y}`)),
+    letGo: async (x: number, y: number) => void (await ask(`hand up ${x} ${y} middle`)),
+  }
+}
