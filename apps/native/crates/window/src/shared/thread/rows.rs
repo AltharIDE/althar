@@ -50,6 +50,31 @@ impl<H, I> PartialEq for RowsOf<H, I> {
     }
 }
 
+/// What a thread was last made of, for it to be made again only as any of it moves.
+pub struct MadeOf<H, I> {
+    pub head: *const H,
+    pub items: *const I,
+    /// Counts each press shown and the like, and each word streamed or line printed.
+    pub heard: (u64, u64),
+    pub pending: bool,
+    pub tick: i64,
+}
+
+impl<H, I> MadeOf<H, I> {
+    /// Whether all but what streams is as it was.
+    pub fn but_streams(&self, now: &MadeOf<H, I>) -> bool {
+        (self.head, self.items) == (now.head, now.items)
+            && self.heard.0 == now.heard.0
+            && (self.pending, self.tick) == (now.pending, now.tick)
+    }
+}
+
+impl<H, I> PartialEq for MadeOf<H, I> {
+    fn eq(&self, other: &MadeOf<H, I>) -> bool {
+        self.but_streams(other) && self.heard.1 == other.heard.1
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +102,23 @@ mod tests {
         for _ in 0..8 {
             assert!(rows != RowsOf::new(&head, &Rc::new(vec![1]), 1, false, 7));
         }
+    }
+
+    #[test]
+    fn a_thread_is_made_again_as_anything_moves_and_only_a_word_is_told_apart() {
+        let (head, items) = ("head", vec![1]);
+        let made = |heard, pending, tick| MadeOf {
+            head: &raw const head,
+            items: &raw const items,
+            heard,
+            pending,
+            tick,
+        };
+        let was = made((1, 1), false, 7);
+        assert!(was == made((1, 1), false, 7));
+        assert!(was != made((1, 2), false, 7) && was.but_streams(&made((1, 2), false, 7)));
+        assert!(!was.but_streams(&made((2, 1), false, 7)));
+        assert!(!was.but_streams(&made((1, 1), true, 7)));
+        assert!(!was.but_streams(&made((1, 1), false, 8)));
     }
 }

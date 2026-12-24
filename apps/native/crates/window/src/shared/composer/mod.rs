@@ -2,9 +2,7 @@
 //! (images, files, comments), the commands a slash offers, and the asks that open a coordinator's composer. The
 //! conversation's own composer, which sends them, is `shared::conversation::composer`.
 //!
-//! Not ported, as only Chromium needs them: `DraftComposer.tsx` (the field's DOM focus and caret: [`drafts::Drafts`]
-//! keeps the ask for the focus, the kit's field takes it), reading a `File` into an image, a crop's data address, and
-//! IndexedDB for the crops ([`crops::Crops`] is the host's).
+//! [`drafts::Drafts`] keeps the ask for the focus, which the kit's field takes, and [`crops::Crops`] is the host's.
 
 pub mod attachments;
 #[cfg(feature = "views")]

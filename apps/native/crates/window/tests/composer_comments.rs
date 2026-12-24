@@ -1,8 +1,6 @@
 //! The renderer's `tests/renderer/shared/composer/comments.test.ts` (and the diff's lines of `lineComments.test.tsx`):
 //! comments gathered for a conversation's agent (ADR-100): kept by the thread's draft, numbered by their place, and sent
 //! after the person's words, each with what it is on, the page and its size, and its crop.
-//!
-//! Not ported: `a crop the main process drew` (its two cases): reading a PNG's data address on a canvas is the shell's.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -17,8 +15,7 @@ use althar_window::model::Scope;
 use althar_window::shared::composer::attachments::{Attachments, Receiver};
 use althar_window::shared::composer::comments::{
     CanvasSpot, CommentOn, Comments, DiffSpot, GatheredComment, LINE_COMMENTS_COUNT, PageSpot,
-    canvas_comments_of, canvas_place, comments_text, composer_comment, crops_of, page_comments_of,
-    with_comments,
+    canvas_comments_of, canvas_place, comments_text, composer_comment, crops_of, with_comments,
 };
 use althar_window::shared::composer::crops::Crops;
 use althar_window::shared::composer::drafts::Drafts;
@@ -1028,13 +1025,6 @@ fn a_comment_on_a_canvas_is_sent_for_the_runtime_to_keep_with_the_message_apart_
     );
     assert_eq!(sent[0].anchor, whole());
     assert_eq!(sent[1].body, "Say Sign in");
-    assert_eq!(
-        page_comments_of(&all)
-            .iter()
-            .map(|one| one.id.as_str())
-            .collect::<Vec<_>>(),
-        ["p"]
-    );
 }
 
 fn board_anchor(text: &str, page: bool, board: bool) -> CanvasAnchor {

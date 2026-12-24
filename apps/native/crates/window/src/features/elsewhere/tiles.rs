@@ -2,8 +2,8 @@
 //! a tile for each tool, in the order people move from them, with its worktrees, its setup and, for an agent, its
 //! conversations. What came in already isn't offered again.
 //!
-//! Not ported: the JSX the facts and places are drawn in. A fact says what kind it is (`Fact`) and a place its parts
-//! (`Place`), for the view to draw with the kit's icons and `code` runs.
+//! A fact says what kind it is (`Fact`) and a place its parts (`Place`), for the view to draw with the kit's icons and
+//! `code` runs.
 
 use std::collections::BTreeSet;
 

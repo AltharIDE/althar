@@ -16,7 +16,6 @@ use althar_contract::{
     ThreadItem, ThreadSnapshot,
 };
 use althar_kit::css::{El, Module, el};
-use althar_kit::foundations::TaskStatus as KitStatus;
 use althar_kit::foundations::vocabulary::TrackStep;
 use althar_kit::motion::typed_title::typed_title;
 use althar_kit::primitives::{
@@ -98,10 +97,10 @@ use crate::features::browser::opener::{
     ConversationRuns, Links, PageRun, is_local_address, run_cards_of,
 };
 use crate::features::canvases::arrivals::Arrivals;
+use crate::features::canvases::beside::{Conversing, opens_artifact};
 use crate::features::canvases::draft_versions::DraftVersions;
 use crate::features::canvases::model::OpenCanvas;
-use crate::features::canvases::opening::ask_to_open;
-use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
+use crate::features::canvases::view::CanvasScreen;
 use crate::features::connections::panel_view::connect_panel;
 use crate::features::connections::walk::{Connect, Opens as Walks};
 use crate::features::finder::reveal_search::{Hears, on_wanted, take_for};
@@ -116,13 +115,10 @@ use crate::features::runs::running_view::{RunsDrawn, RunsView};
 use crate::features::team::{ChangeTeam, can_hold, team_change_of, view::team_dialog};
 use crate::host::{Hosted, WorkerCopies};
 use crate::model::{Scope, State, moved};
-use crate::models::{Earlier, task_of_thread};
 use crate::navigation::ProjectSearch;
 use crate::navigation::{At as Where, Place};
 use crate::shared::calls::reply_of;
-use crate::shared::cards::put_on_host::{
-    HostConnection, PutOnHost, host_choices, service_of_product, thing_on,
-};
+use crate::shared::cards::put_on_host::{HostConnection, PutOnHost, host_choices, thing_on};
 use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
 use crate::shared::code::open_in::{
     At, Editor, EditorChoice, EditorKept, Editors, WorkspaceEditors, text_in, text_more,
@@ -132,6 +128,7 @@ use crate::shared::code::view::{CodeBeside, Steps, editors_elsewhere, steps};
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::conversation::Conversation;
+use crate::shared::conversation::earlier::{Earlier, older_page};
 use crate::shared::conversation::moving::{messages_of, moving};
 use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::dictation::Voice;
@@ -139,14 +136,15 @@ use crate::shared::models::browser::{Browse, Browsing as TeamModels, ModelsBrows
 use crate::shared::models::catalog::on_worker;
 use crate::shared::models::catalog::{Keeping, ModelPrefs, catalog_of};
 use crate::shared::models::view::{OnChoice, worker_choice};
-use crate::shared::tasks::TaskStatus;
+use crate::shared::tasks::by_thread::task_of_thread;
+use crate::shared::tasks::kit_status::kit_status;
 use crate::shared::tasks::{Waiting, open_blockers};
 use crate::shared::thread::artifact_view::newest_in_rounds;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::host_view::{KeptShell, ThreadHost};
 use crate::shared::thread::kit;
 use crate::shared::thread::rounds::{RoundAtWork, RoundBlock};
-use crate::shared::thread::rows::RowsOf;
+use crate::shared::thread::rows::{MadeOf, RowsOf};
 use crate::shared::thread::view::{
     Answering, DrawSmall, Draws, PartReads, ThreadAct, Trusting, earlier_turns,
 };
@@ -155,6 +153,7 @@ use crate::shared::thread::writing::{Heard, Streams as Writing};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::window::read_failed::read_failed;
+use crate::shared::words::service_of_product;
 use crate::shared::words::{MINUTE, SECOND, WorkspaceName, clock, short_folder, workspace_name};
 use crate::state::Saved;
 use crate::styles;
@@ -200,28 +199,6 @@ struct Abandoning {
 struct Attaching {
     value: String,
     start: Option<StartFrom>,
-}
-
-/// What its rounds were last made of.
-#[derive(PartialEq)]
-struct MadeOf {
-    head: *const ThreadSnapshot,
-    items: *const Vec<ThreadItem>,
-    /// Counts each word streamed or line printed, and each press shown.
-    heard: (u64, u64),
-    pending: bool,
-    tick: i64,
-}
-
-impl MadeOf {
-    /// Whether all but what streams is as it was.
-    fn but_streams(&self, now: &MadeOf) -> bool {
-        let streams = (self.heard.0, now.heard.1);
-        *now == MadeOf {
-            heard: streams,
-            ..*self
-        }
-    }
 }
 
 /// What a row of its thread is drawn from.
@@ -294,7 +271,7 @@ pub struct TaskScreen {
     /// And those selected in its Outputs.
     outputs_words: Entity<Selection>,
     rounds: Option<Rc<Rounds>>,
-    made_of: Option<MadeOf>,
+    made_of: Option<MadeOf<ThreadSnapshot, Vec<ThreadItem>>>,
     /// What of them streams, and how many rounds were made again alone as a word came in.
     streams_in: Option<Writing<RoundAtWork>>,
     rounds_made: u64,
@@ -364,7 +341,6 @@ pub struct TaskScreen {
     /// Its window is parked behind another: hidden, though nothing in it changed place.
     parked: bool,
     earlier: Earlier,
-    at_top: bool,
     beside: Option<AnyView>,
     /// The project's runs and terminals, along its foot, once its project is known.
     foot: Option<Entity<FootView>>,
@@ -396,17 +372,6 @@ pub type OnCanvas = Rc<dyn Fn(&str, Option<u32>, &mut App)>;
 pub struct ArtifactRoom {
     pub opened: Option<String>,
     pub on_canvas: OnCanvas,
-}
-
-fn kit_status(status: TaskStatus) -> KitStatus {
-    match status {
-        TaskStatus::Running => KitStatus::Running,
-        TaskStatus::Yours => KitStatus::Yours,
-        TaskStatus::Done => KitStatus::Done,
-        TaskStatus::Paused => KitStatus::Paused,
-        TaskStatus::Queued => KitStatus::Queued,
-        TaskStatus::Stopped => KitStatus::Stopped,
-    }
 }
 
 impl TaskScreen {
@@ -657,7 +622,6 @@ impl TaskScreen {
             reads_files: ReadsFiles::default(),
             parked: false,
             earlier: Earlier::default(),
-            at_top: false,
             beside: None,
             foot: None,
             canvas: None,
@@ -798,21 +762,19 @@ impl TaskScreen {
     ) -> Entity<CanvasScreen> {
         self.opened.close_all();
         let id = open.canvas_id.clone();
-        let draft = CanvasDraft {
-            comments: self.model.composing().comments.clone(),
-            key: self.model.draft().to_owned(),
+        let me = cx.weak_entity();
+        let close = move |_: &mut Window, cx: &mut App| {
+            let _ = me.update(cx, |this, cx| this.set_beside(None, cx));
         };
-        let (live, me) = (self.live.clone(), cx.weak_entity());
-        let (goes, workspace, artifact) = (self.goes.clone(), self.workspace.clone(), id.clone());
-        let project = self.project.clone().unwrap_or_default();
-        let screen = cx.new(|cx| {
-            let close = move |_: &mut Window, cx: &mut App| {
-                let _ = me.update(cx, |this, cx| this.set_beside(None, cx));
-            };
-            CanvasScreen::new(live, open, Some(draft), close, cx).on_artifact(move |_, cx| {
-                opens_artifact(&goes, &workspace, project.clone(), &artifact, cx)
-            })
-        });
+        let conversing = Conversing {
+            live: self.live.clone(),
+            goes: self.goes.clone(),
+            workspace: self.workspace.clone(),
+            project_id: self.project.clone().unwrap_or_default(),
+            comments: self.model.composing().comments.clone(),
+            draft: self.model.draft().to_owned(),
+        };
+        let screen = conversing.beside(open, close, cx);
         self.set_beside(Some(screen.clone().into()), cx);
         self.canvas = Some(id);
         screen
@@ -925,10 +887,7 @@ impl TaskScreen {
     /// The person scrolled: within a view of the top, the next earlier page is read, where there is one. A page that failed is read
     /// again only once they scroll back to the top.
     fn scrolled(&mut self, at_top: bool, cx: &mut Context<TaskScreen>) {
-        let arrived = at_top && !self.at_top;
-        self.at_top = at_top;
-        let again = self.earlier.failed().is_none() || arrived;
-        if again && self.earlier.wants(at_top, self.whole()) && self.ready() {
+        if self.earlier.scrolled(at_top, self.whole()) && self.ready() {
             self.read_earlier(cx).detach();
         }
     }
@@ -938,12 +897,9 @@ impl TaskScreen {
         let workspace = self.live.read(cx).workspace().clone();
         self.earlier.begin();
         cx.notify();
-        let older = workspace.synced().older(&self.key());
+        let older = older_page(&workspace, &self.key());
         cx.spawn(async move |this: WeakEntity<TaskScreen>, cx| {
-            let failed = older
-                .await
-                .err()
-                .map(|refusal| refusal.map(|refusal| refusal.name).unwrap_or_default());
+            let failed = older.await;
             let _ = this.update(cx, |this, cx| {
                 this.earlier.end(failed);
                 this.refresh(cx);
@@ -1178,19 +1134,12 @@ impl TaskScreen {
             } => {
                 // Said at once, and so it stays once the runtime says so.
                 let mine = self.answers.entry(attention_id.clone()).or_default();
-                mine.error = None;
-                mine.answering = true;
-                mine.sent = Some(picked);
+                *mine = Answering::on_its_way(picked);
                 let answering = model.answer_question(&attention_id, answers);
                 cx.spawn(async move |this, cx| {
                     let failed = answering.await;
                     let _ = this.update(cx, |this, cx| {
-                        let mine = this.answers.entry(attention_id).or_default();
-                        mine.answering = false;
-                        if failed.is_some() {
-                            mine.sent = None;
-                        }
-                        mine.error = failed;
+                        this.answers.entry(attention_id).or_default().came(failed);
                         cx.notify();
                     });
                 })
@@ -1575,7 +1524,7 @@ impl TaskScreen {
     /// work: that round is made again, and every other stays as it was. None where they are to be made again.
     fn heard_more(
         &mut self,
-        made_of: &MadeOf,
+        made_of: &MadeOf<ThreadSnapshot, Vec<ThreadItem>>,
         items: &[ThreadItem],
         now: Timestamp,
     ) -> Option<Rc<Rounds>> {
@@ -3733,34 +3682,6 @@ fn undo_dialog(model: &Rc<TaskModel>, asked: Asked) -> UndoTurnDialog {
         }
     }
     dialog
-}
-
-/// Opens a project's artifacts, in their room; the one asked for ([`ask_to_open`]) opens there as itself.
-pub fn open_artifacts(goes: &Goes, workspace: &str, project_id: String, cx: &mut App) {
-    let place = Place::on(
-        workspace.to_owned(),
-        Where::Project {
-            project_id,
-            search: crate::navigation::place::ProjectSearch {
-                room: Some("artifacts".into()),
-                section: None,
-                automation: None,
-            },
-        },
-    );
-    goes.go(place, cx);
-}
-
-/// Opens an artifact as itself, in its project's artifacts.
-pub fn opens_artifact(
-    goes: &Goes,
-    workspace: &str,
-    project_id: String,
-    artifact: &str,
-    cx: &mut App,
-) {
-    ask_to_open(workspace, &project_id, artifact);
-    open_artifacts(goes, workspace, project_id, cx);
 }
 
 /// The task's window: its bar, the face under it, and what is open over both.

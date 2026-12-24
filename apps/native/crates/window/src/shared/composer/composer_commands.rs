@@ -64,7 +64,6 @@ pub fn goal_command(body: &str) -> Option<GoalCommand> {
 }
 
 /// What an option of a command does.
-// kit: composer/CommandOption once ported.
 #[derive(Clone)]
 pub struct CommandOption {
     pub name: String,
@@ -94,7 +93,6 @@ pub type Action = Rc<dyn Fn(&str) -> Option<String>>;
 pub type RunWith = Rc<dyn Fn(Option<&str>)>;
 
 /// A command a slash offers.
-// kit: composer/ComposerCommand once ported.
 #[derive(Clone)]
 pub struct ComposerCommand {
     pub name: String,

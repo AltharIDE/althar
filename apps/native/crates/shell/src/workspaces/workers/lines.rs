@@ -5,7 +5,7 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use althar_contract::transport::ssh::{SshTarget, quote, ssh_arguments};
+use althar_contract::transport::ssh::{SshTarget, quote};
 use regex::Regex;
 
 static TOKEN: LazyLock<Regex> =
@@ -32,39 +32,6 @@ pub fn for_the_log(text: &str, lines: usize) -> String {
     // The last 4,000 UTF-16 units.
     let units: Vec<u16> = joined.encode_utf16().collect();
     String::from_utf16_lossy(&units[units.len().saturating_sub(4_000)..])
-}
-
-/// The arguments every worker SSH call has: host keys checked, nothing forwarded, no terminal, no shared connection. It
-/// refuses a target OpenSSH wouldn't be given, in the words the contract has for it.
-pub fn worker_ssh_args(target: &SshTarget, verbose: bool) -> Result<Vec<String>, String> {
-    ssh_arguments(target, None, None).map_err(|error| error.message)?;
-    let mut args = vec!["-T".to_owned()];
-    if verbose {
-        args.push("-v".to_owned());
-    }
-    args.extend(
-        [
-            "-oBatchMode=yes",
-            "-oStrictHostKeyChecking=yes",
-            "-oForwardAgent=no",
-            "-oClearAllForwardings=yes",
-            "-oControlMaster=no",
-            "-oControlPath=none",
-            "-oConnectTimeout=20",
-            "-oServerAliveInterval=15",
-            "-oServerAliveCountMax=3",
-            "-oRequestTTY=no",
-        ]
-        .map(str::to_owned),
-    );
-    if let Some(file) = &target.config_file {
-        args.extend(["-F".to_owned(), file.clone()]);
-    }
-    if let Some(port) = target.port {
-        args.extend(["-p".to_owned(), port.to_string()]);
-    }
-    args.extend(["--".to_owned(), target.target.clone()]);
-    Ok(args)
 }
 
 /// A worker's SSH address as the workspace keeps it, `user@host` or `user@host:port`.

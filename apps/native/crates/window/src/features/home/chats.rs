@@ -17,8 +17,8 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use althar_client::reads::Watch;
 use althar_client::reads::keys;
-use althar_client::reads::{Again, Watch};
 use althar_client::{Failed, Pressed, Presses, Workspace, command_id};
 use althar_contract::{
     BoardTask, Lane, MarkTaskDonePayload, PinTaskPayload, PlanStep, RenameTaskPayload, SendPayload,
@@ -47,7 +47,6 @@ pub fn chats_text() -> &'static AppProjectsChats {
 }
 
 /// A chat as its row is given it.
-// kit: home/ChatList (ChatListItem) once the kit is the model's to name
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChatRow {
     pub id: String,
@@ -62,7 +61,6 @@ pub struct ChatRow {
 }
 
 /// The chats as the list takes them.
-// kit: home/ChatList (ChatListProps) once the kit is the model's to name
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listing {
     /// Not put away, in the order shown: pinned first, then those starting, then the latest.
@@ -873,17 +871,5 @@ impl ChatsModel {
                 });
             }),
         );
-    }
-}
-
-/// Reads the pins again, as a change touches them.
-impl ChatsModel {
-    pub fn read_pins_again(&self) {
-        if let Some(pins) = &self.inner.pins {
-            self.inner
-                .workspace
-                .reads()
-                .invalidate(pins.key(), Again::Shown, Lane::Immediate);
-        }
     }
 }

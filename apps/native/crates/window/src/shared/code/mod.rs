@@ -1,4 +1,4 @@
-//! The renderer's `shared/code`: the code a thread's agent names, as the thread's screen offers it to the kit (PORTING.md).
+//! The renderer's `shared/code`: the code a thread's agent names, as the thread's screen offers it to the kit.
 //! `bench` is the workbench's width, `finds` what the names in a thread's messages name, `file_picture` a picture a
 //! markdown file names (`picture_view` draws it), `named` where a name is among a thread's, `open_in` the editors on this computer and `code_host` the file beside the thread.
 

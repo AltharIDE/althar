@@ -1,9 +1,4 @@
-//! `tests/renderer/shared/items/images.test.tsx`, ported where it checks what the model gives: the images in the thread.
-//!
-//! Not ported (a canvas, a `File` and the composer's own model): `reading an image to send` (5 cases: `readImage`'s bytes
-//! believed, hashed and drawn smaller), `drawing an image smaller in the window` (3: `shrinkInWindow`'s `OffscreenCanvas`)
-//! and `the images waiting in a composer` (13: `useAttachments`, the composer's, with its undo and its host). `takesImages`
-//! and `sentWith` are the composer's too.
+//! `tests/renderer/shared/items/images.test.tsx` where it checks what the model gives: the images in the thread.
 
 use althar_contract::Picture;
 use althar_window::shared::items::images::{AttachmentKind, Previews, SentImage, sent_of};

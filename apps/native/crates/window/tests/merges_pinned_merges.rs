@@ -1,7 +1,7 @@
 //! What is on its way into a branch, pinned on the composer's edge: one thing open there at a time, why one came back
 //! on the notice line while its pill is folded, and a pill that saw its merges in showing them so for a moment before it
 //! goes (`shared/merges/pinnedMerges.test.tsx`). What the kit's pill and card write of those rows (their aria labels,
-//! words and links) is the kit's to test once ported.
+//! words and links) is the kit's to test.
 
 mod support;
 mod thread_fixtures;

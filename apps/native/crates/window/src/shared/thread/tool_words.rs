@@ -259,7 +259,7 @@ pub fn plain_title(title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! `packages/contracts/tests/words/toolWords.test.ts`, ported where `toolWordsOf` and `plainTitle` are what the thread
+    //! `packages/contracts/tests/words/toolWords.test.ts`where `toolWordsOf` and `plainTitle` are what the thread
     //! says a tool call by.
     use super::*;
 

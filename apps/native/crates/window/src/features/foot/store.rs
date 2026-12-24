@@ -13,13 +13,12 @@
 //! - A terminal's session (`TerminalSession`, the widget xterm draws) is the view's. The store keeps what the session
 //!   needs of it: a number for each session made ([`FootStore::session_of`], new each time the terminal is attached
 //!   afresh), what the shell printed until something draws it ([`FootStore::printed`], [`FootStore::draw_on`]), the keys typed to it ([`FootStore::typed`]), the size it
-//!   was drawn at ([`FootStore::drawn`], [`FootStore::resized`]). Not ported: a link or a paste in a terminal
-//!   (`links`, the host's `paste`/`pathOfFile`), which belong to the widget.
+//!   was drawn at ([`FootStore::drawn`], [`FootStore::resized`]).
 //! - A terminal's output is attached through an [`Attach`], so a test says what a shell prints; [`attach_through`] is the
 //!   app's, over the connection's `AttachTerminal` stream (no test of its own: the fake calls open no connection).
 //! - The drawer's kept height is the window's `localStorage` key as the renderer wrote it, on [`Saved`].
 //!
-//! Also here, as pure parts of `Foot.tsx` the store's tests stand on: [`terminal_names`] and [`toggle_terminal`].
+//! Also here, as pure parts of the line: [`terminal_names`], and what Ctrl+` does, [`TerminalKey`].
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -425,6 +424,7 @@ impl FootStore {
         self.core.held.update(|held| held.state.height = height);
     }
 
+    /// Puts away why what was closed last is back.
     pub fn dismiss_problem(&self) {
         self.core.held.update(|held| held.state.problem = None);
     }
@@ -915,25 +915,27 @@ pub fn terminal_names<'a>(
     names
 }
 
-/// What the terminal shortcut does (`toggleTerminal`): with `fresh`, or none yet, opens one; else raises the last, or,
-/// shown already, lowers it.
-pub fn toggle_terminal(store: &FootStore, task_id: Option<&str>, at: &str, fresh: bool) {
-    let state = store.get();
-    let Some(last) = state.terminals.last() else {
-        store.open_terminal(task_id, None, at);
-        return;
-    };
-    if fresh {
-        store.open_terminal(task_id, None, at);
-        return;
+/// What Ctrl+` does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TerminalKey {
+    /// Opens one.
+    Open,
+    /// Raises the last, by its id.
+    Raise(String),
+    /// Lowers the drawer.
+    Lower,
+}
+
+impl TerminalKey {
+    /// With Shift (`fresh`), or where there is none yet, it opens one; else it raises the last, or, raised already,
+    /// lowers it. Hidden, the line is as good as closed: nothing is lowered.
+    pub fn of(state: &FootState, fresh: bool, shown: bool) -> TerminalKey {
+        let raised = state.raised
+            && (state.chosen.as_ref()).is_some_and(|one| one.kind == ChoiceKind::Terminal);
+        match state.terminals.last() {
+            Some(_) if !fresh && shown && raised => TerminalKey::Lower,
+            Some(last) if !fresh => TerminalKey::Raise(last.id.clone()),
+            _ => TerminalKey::Open,
+        }
     }
-    if state.raised
-        && state
-            .chosen
-            .as_ref()
-            .is_some_and(|c| c.kind == ChoiceKind::Terminal)
-    {
-        return store.lower();
-    }
-    store.show(Choice::terminal(&last.id));
 }

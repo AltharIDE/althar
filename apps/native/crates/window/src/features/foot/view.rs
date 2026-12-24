@@ -33,7 +33,9 @@ use gpui_kit::{
 use jiff::Timestamp;
 
 use super::shown::FootShown;
-use super::store::{Choice, ChoiceKind, FootState, FootStore, FootTerminal, terminal_names};
+use super::store::{
+    Choice, ChoiceKind, FootState, FootStore, FootTerminal, TerminalKey, terminal_names,
+};
 use super::terminals::Terminals;
 use crate::features::browser::host::open_run;
 use crate::features::browser::opener::run_opened_of;
@@ -340,24 +342,14 @@ impl FootView {
     /// a new one always. Hidden, the line is as good as closed: the key brings it back with a terminal raised, never
     /// lowering one.
     pub fn pressed(&self, keystroke: &Keystroke, window: &mut Window, cx: &mut App) {
-        let modifiers = keystroke.modifiers;
         let foot = self.foot.read(cx);
         let (store, shown) = (foot.store.clone(), foot.shown.clone());
         let was = shown.shown();
         shown.set(true);
-        let state = store.get();
-        let last = state.terminals.last().map(|one| one.id.clone());
-        let raised = state.raised
-            && (state.chosen.as_ref()).is_some_and(|one| one.kind == ChoiceKind::Terminal);
-        match last {
-            Some(last) if !modifiers.shift => {
-                if was && raised {
-                    store.lower();
-                } else {
-                    self.show_terminal(&last, window, cx);
-                }
-            }
-            _ => self.new_terminal(window, cx),
+        match TerminalKey::of(&store.get(), keystroke.modifiers.shift, was) {
+            TerminalKey::Open => self.new_terminal(window, cx),
+            TerminalKey::Raise(last) => self.show_terminal(&last, window, cx),
+            TerminalKey::Lower => store.lower(),
         }
     }
 

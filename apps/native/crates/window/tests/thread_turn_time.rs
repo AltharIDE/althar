@@ -1,4 +1,4 @@
-//! `tests/renderer/shared/thread/turnTime.test.tsx`, ported where it checks what the helpers give.
+//! `tests/renderer/shared/thread/turnTime.test.tsx` where it checks what the helpers give.
 //!
 //! The case that gives a turn block its `spent` (`gives a turn over the time its items' turns kept, and none to one at
 //! work`) is `blocks_of`'s, and is at the end of this file. `names the part that took most on the line, and opens to every part`
