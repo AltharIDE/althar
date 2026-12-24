@@ -315,12 +315,38 @@ enum Woke {
 }
 
 /// Pumps a socket into a pipe's end and back, until either ends: `read` is what the upgrade read past its answer.
-pub async fn pump<S: AsyncRead + AsyncWrite + Unpin>(mut socket: S, read: Vec<u8>, mut end: End) {
+pub async fn pump<S: AsyncRead + AsyncWrite + Unpin>(socket: S, read: Vec<u8>, end: End) {
+    pump_at(HEARTBEAT, socket, read, end).await;
+}
+
+/// Sends a frame, unless the socket takes no more of it for a whole beat: the network went with more waiting to be sent than
+/// the system holds, where no ping gets out to find that nobody answers.
+async fn sends<S: AsyncWrite + Unpin>(
+    socket: &mut S,
+    opcode: Opcode,
+    payload: &[u8],
+    beat: Duration,
+) -> bool {
+    let frame = client_frame(opcode, payload);
+    async { socket.write_all(&frame).await.is_ok() && socket.flush().await.is_ok() }
+        .or(async {
+            async_io::Timer::after(beat).await;
+            false
+        })
+        .await
+}
+
+async fn pump_at<S: AsyncRead + AsyncWrite + Unpin>(
+    every: Duration,
+    mut socket: S,
+    read: Vec<u8>,
+    mut end: End,
+) {
     let mut from_socket = read;
     let mut socket_chunk = vec![0; 64 * 1024];
     let mut pipe_chunk = vec![0; 64 * 1024];
     let mut answered = true;
-    let mut beat = async_io::Timer::interval(HEARTBEAT);
+    let mut beat = async_io::Timer::interval(every);
     loop {
         // Whole frames first: what was read may hold several.
         loop {
@@ -334,19 +360,13 @@ pub async fn pump<S: AsyncRead + AsyncWrite + Unpin>(mut socket: S, read: Vec<u8
                             }
                         }
                         Opcode::Ping => {
-                            if socket
-                                .write_all(&client_frame(Opcode::Pong, &payload))
-                                .await
-                                .is_err()
-                            {
+                            if !sends(&mut socket, Opcode::Pong, &payload, every).await {
                                 return;
                             }
-                            let _ = socket.flush().await;
                         }
                         Opcode::Pong => answered = true,
                         Opcode::Close | Opcode::Text => {
-                            let _ = socket.write_all(&client_frame(Opcode::Close, &[])).await;
-                            let _ = socket.flush().await;
+                            sends(&mut socket, Opcode::Close, &[], every).await;
                             return;
                         }
                     }
@@ -368,12 +388,7 @@ pub async fn pump<S: AsyncRead + AsyncWrite + Unpin>(mut socket: S, read: Vec<u8
                 from_socket.extend_from_slice(&socket_chunk[..count])
             }
             Woke::Pipe(Ok(count)) if count > 0 => {
-                if socket
-                    .write_all(&client_frame(Opcode::Binary, &pipe_chunk[..count]))
-                    .await
-                    .is_err()
-                    || socket.flush().await.is_err()
-                {
+                if !sends(&mut socket, Opcode::Binary, &pipe_chunk[..count], every).await {
                     return;
                 }
             }
@@ -382,19 +397,13 @@ pub async fn pump<S: AsyncRead + AsyncWrite + Unpin>(mut socket: S, read: Vec<u8
                     return;
                 }
                 answered = false;
-                if socket
-                    .write_all(&client_frame(Opcode::Ping, &[]))
-                    .await
-                    .is_err()
-                {
+                if !sends(&mut socket, Opcode::Ping, &[], every).await {
                     return;
                 }
-                let _ = socket.flush().await;
             }
             // Either end closed, or failed.
             Woke::Pipe(Err(_)) | Woke::Pipe(Ok(_)) => {
-                let _ = socket.write_all(&client_frame(Opcode::Close, &[])).await;
-                let _ = socket.flush().await;
+                sends(&mut socket, Opcode::Close, &[], every).await;
                 return;
             }
             Woke::Socket(_) => return,
@@ -513,6 +522,48 @@ mod tests {
                 0,
                 "the pipe ends with the socket"
             );
+        });
+    }
+
+    /// A socket whose network went: nothing comes, and it takes nothing more.
+    struct Gone;
+
+    impl AsyncRead for Gone {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &mut [u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Pending
+        }
+    }
+
+    impl AsyncWrite for Gone {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Pending
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Pending
+        }
+
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Pending
+        }
+    }
+
+    #[test]
+    fn ends_where_the_network_went_in_the_middle_of_a_send() {
+        futures_lite::future::block_on(async {
+            let (here, mut connection) = duplex();
+            connection.write_all(b"from the client").await.unwrap();
+            pump_at(Duration::from_millis(20), Gone, Vec::new(), here).await;
+            let read = connection.read(&mut [0; 8]).await.unwrap();
+            assert_eq!(read, 0, "the pipe ends with it");
         });
     }
 }

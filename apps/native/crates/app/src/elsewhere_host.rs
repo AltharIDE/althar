@@ -150,7 +150,7 @@ impl Host for ElsewhereHost {
         self.here.storage_places()
     }
 
-    fn show_storage(&self, place: StoragePlace) -> Result<(), String> {
+    fn show_storage(&self, place: StoragePlace) -> BoxedLocal<Result<(), String>> {
         self.here.show_storage(place)
     }
 
