@@ -1,14 +1,15 @@
 //! `thread/Diff`: the file's own lines in their colours, with the changed words inside a line marked more strongly, so
 //! the eye lands on what moved.
 //!
-//! A long diff's rows go in strips, as the web's go in chunks (`lib/code/chunks.ts`), but of a few lines each: a strip is
-//! drawn while it is near the screen, and held at the size its rows take while it isn't; and it is kept (`css::kept`), so
-//! that a diff that scrolls draws no line of it again. One stays drawn wherever it is while the keys are in it, a note is
-//! under one of its lines, or words are being selected, whose lines are all to be copied.
+//! A long diff draws the rows about what shows alone, and holds the rest's place: every row is as tall as another of its
+//! kind, so where each is is known without it (the web lets a chunk of rows go once it is away from the screen,
+//! `content-visibility: auto`). A line with a note under it, and the one the keys are on, are drawn wherever they are.
+//! What is read of its lines, its two sides, its folds and its widest line, is read once, and again where they change.
 
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap},
+    ops::{Deref, Range},
     rc::Rc,
     sync::LazyLock,
     time::Instant,
@@ -17,21 +18,21 @@ use std::{
 use althar_kit::{
     code::{
         Run,
-        chunks::width_of,
+        chunks::{CHUNK, width_of},
         syntax::{TokenLines, tokens},
     },
     control::focus_handle,
-    css::{self, El, Latest, Module, el},
+    css::{El, Module, el},
     dom::{Block, reveal_in_scroller},
     forced::{self, Kind},
     foundations::DiffLineKind,
     primitives::{Pressable, VisuallyHidden},
-    text::selection,
+    text::selection::copying_all,
 };
 use althar_tokens as tokens;
 use althar_words::{types::DiffText, words};
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Pixels,
     RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
     Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
@@ -140,11 +141,42 @@ pub struct DiffPick {
     pub to: usize,
 }
 
+/// A diff's lines, shared by all who draw them: a clone is the same lines, and comparing them with themselves reads none.
+#[derive(Clone, Debug, Default, Eq, Deserialize)]
+#[serde(from = "Vec<DiffLine>")]
+pub struct DiffLines(Rc<Vec<DiffLine>>);
+
+impl PartialEq for DiffLines {
+    fn eq(&self, other: &DiffLines) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl From<Vec<DiffLine>> for DiffLines {
+    fn from(lines: Vec<DiffLine>) -> DiffLines {
+        DiffLines(Rc::new(lines))
+    }
+}
+
+impl FromIterator<DiffLine> for DiffLines {
+    fn from_iter<T: IntoIterator<Item = DiffLine>>(lines: T) -> DiffLines {
+        lines.into_iter().collect::<Vec<_>>().into()
+    }
+}
+
+impl Deref for DiffLines {
+    type Target = Vec<DiffLine>;
+
+    fn deref(&self) -> &Vec<DiffLine> {
+        &self.0
+    }
+}
+
 /// What a story's JSON gives a diff.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DiffProps {
-    pub lines: Vec<DiffLine>,
+    pub lines: DiffLines,
     /// What changed: usually the file.
     pub label: Option<SharedString>,
     /// The file, whose name says the language its lines are coloured in. Without it, or in a language not coloured,
@@ -412,11 +444,11 @@ pub struct Diff {
 }
 
 impl Diff {
-    pub fn new(id: impl Into<ElementId>, lines: Vec<DiffLine>) -> Diff {
+    pub fn new(id: impl Into<ElementId>, lines: impl Into<DiffLines>) -> Diff {
         Diff::from_props(
             id,
             DiffProps {
-                lines,
+                lines: lines.into(),
                 ..DiffProps::default()
             },
         )
@@ -504,74 +536,182 @@ impl Styled for Diff {
     }
 }
 
-/// Lines to a strip.
-const STRIP: usize = 8;
-
-/// How high a line is: 1.75em of 11.5 px; a fold is a line and its padding.
+/// How tall a line is, and a fold with its padding, in px (`font: 11.5px/1.75`).
 const LINE: f32 = 11.5 * 1.75;
 const FOLD: f32 = LINE + 6.;
+/// How tall a note is taken to be until it is drawn, in px.
+const NOTE: f32 = 48.;
+/// How far past what shows rows are drawn, in px: where what scrolls it is known, where each row will stand is too, and a
+/// line either side is enough; else as far as a turn of the wheel takes it before it is drawn again.
+const BESIDE: f32 = LINE;
+const REACH: f32 = 200.;
+
+/// What is read of a diff's lines, kept while they, and what folds them, are the same.
+struct Read {
+    lines: DiffLines,
+    fold: Option<usize>,
+    opened: BTreeSet<usize>,
+    kept: BTreeSet<usize>,
+    coloured: bool,
+    rows: Vec<Row>,
+    /// The lines among them that have a number, in order.
+    shown: Vec<usize>,
+    /// The widest line shown, in characters.
+    widest: usize,
+    sides: Option<Sides>,
+    old: Option<SharedString>,
+    new: Option<SharedString>,
+}
+
+impl Read {
+    fn of(
+        lines: &DiffLines,
+        fold: Option<usize>,
+        opened: &BTreeSet<usize>,
+        kept: &BTreeSet<usize>,
+        coloured: bool,
+    ) -> Read {
+        let rows: Vec<Row> = match fold {
+            None => (0..lines.len()).map(|at| Row::Line { at }).collect(),
+            Some(keep) => folded(lines, keep, opened, kept),
+        };
+        let numbered = |row: &Row| match row {
+            Row::Line { at } if lines[*at].kind() != DiffLineKind::Hunk => Some(*at),
+            _ => None,
+        };
+        let widest = rows.iter().map(|row| match row {
+            Row::Line { at } => width_of(lines[*at].text()),
+            _ => 0,
+        });
+        let mut sides = coloured.then(|| sides_of(lines));
+        let mut side = |which: fn(&mut Sides) -> &mut String| {
+            let text = std::mem::take(which(sides.as_mut()?));
+            (!text.is_empty()).then(|| SharedString::from(text))
+        };
+        let (old, new) = (side(|sides| &mut sides.old), side(|sides| &mut sides.new));
+        Read {
+            lines: lines.clone(),
+            fold,
+            opened: opened.clone(),
+            kept: kept.clone(),
+            coloured,
+            shown: rows.iter().filter_map(numbered).collect(),
+            widest: widest.max().unwrap_or_default(),
+            rows,
+            sides,
+            old,
+            new,
+        }
+    }
+}
+
+/// Where a long diff was as last drawn: its top in the window, how far down what scrolls it was then, and what of the
+/// window it shows in.
+#[derive(Clone, Copy)]
+struct Stood {
+    top: Pixels,
+    scrolled: Pixels,
+    view: (Pixels, Pixels),
+}
+
+/// What a diff keeps from frame to frame.
+#[derive(Default)]
+struct Laid {
+    read: Option<Rc<Read>>,
+    stood: Option<Stood>,
+    /// How tall each note under a line was, once drawn: by its line and which of them it is.
+    notes: HashMap<(usize, usize), Pixels>,
+    /// When each line was first drawn: its inks ease in from then, and not again as it comes back into view.
+    since: Rc<RefCell<HashMap<usize, Instant>>>,
+}
+
+/// A run of rows a long diff draws: the room those before it that aren't drawn take, and how tall they are themselves.
+#[derive(Clone, Debug, PartialEq)]
+struct DrawnRun {
+    room: f32,
+    rows: Range<usize>,
+    tall: f32,
+}
+
+/// The rows a long diff draws, whole stretches of them, as runs: those that show between `from` and `to`, in px down it,
+/// and those `held` says are drawn wherever they are; and between the runs, how much room the rest take.
+fn drawn_rows(
+    tall: impl ExactSizeIterator<Item = f32>,
+    (from, to): (f32, f32),
+    stretch: impl Fn(usize) -> usize,
+    held: impl Fn(usize) -> bool,
+) -> Vec<DrawnRun> {
+    let tall: Vec<f32> = tall.collect();
+    let (mut first, mut last, mut top) = (None, 0, 0.);
+    for (at, height) in tall.iter().enumerate() {
+        if top + height >= from && top <= to {
+            first.get_or_insert(at);
+            last = at;
+        }
+        top += height;
+    }
+    let near = first.map_or(0..0, |first| {
+        let start = (0..first).rfind(|at| stretch(*at) != stretch(first));
+        let end = (last..tall.len()).find(|at| stretch(*at) != stretch(last));
+        start.map_or(0, |at| at + 1)..end.unwrap_or(tall.len())
+    });
+    let mut runs: Vec<DrawnRun> = Vec::new();
+    let mut room = 0.;
+    for (at, height) in tall.iter().enumerate() {
+        if !near.contains(&at) && !held(at) {
+            room += height;
+            continue;
+        }
+        match runs.last_mut().filter(|run| run.rows.end == at) {
+            Some(run) => {
+                run.rows.end = at + 1;
+                run.tall += height;
+            }
+            None => runs.push(DrawnRun {
+                room: std::mem::take(&mut room),
+                rows: at..at + 1,
+                tall: *height,
+            }),
+        }
+    }
+    runs.push(DrawnRun {
+        room,
+        rows: tall.len()..tall.len(),
+        tall: 0.,
+    });
+    runs
+}
 
 /// What every line of one diff is drawn with.
-struct Drawing {
+struct Drawing<'a> {
     focus_back: Option<FocusHandle>,
-    id: ElementId,
-    lines: Vec<DiffLine>,
-    sides: Option<Sides>,
-    old: Option<TokenLines>,
-    new: Option<TokenLines>,
+    id: &'a ElementId,
+    lines: &'a [DiffLine],
+    sides: Option<&'a Sides>,
+    old: Option<&'a TokenLines>,
+    new: Option<&'a TokenLines>,
     old_numbers: bool,
-    /// Read as a number is pressed: its strip may have been drawn long before.
-    on_pick: Latest<Option<OnPick>>,
-    picks: bool,
+    on_pick: Option<&'a OnPick>,
     picked: Option<DiffPick>,
     tab_at: Option<usize>,
-    focus_at: Entity<Option<usize>>,
+    focus_at: gpui_kit::Entity<Option<usize>>,
     /// The focus of the number in the tab order, whichever line's it is: the arrows move the number, and it keeps the keys.
     tab_focus: FocusHandle,
     /// A key went to that line: it is brought into view once it is laid out.
     went: Rc<Cell<bool>>,
     scroller: Option<ScrollHandle>,
-    text: DiffText,
-    opened: Entity<BTreeSet<usize>>,
-    /// The focus of each fold's button, by where the fold is.
-    folds: HashMap<usize, FocusHandle>,
-    strips: Rc<Strips>,
+    since: &'a RefCell<HashMap<usize, Instant>>,
+    text: &'a DiffText,
 }
 
-/// What a diff keeps of its strips from one frame to the next.
-#[derive(Default)]
-struct Strips {
-    /// Those drawn, by the first of their rows.
-    drawn: RefCell<BTreeSet<usize>>,
-    /// Where the diff's top last was in what scrolls it, where that is told, and the top and foot of what shows there.
-    seen: Cell<Option<(f32, (f32, f32))>>,
-    /// How high each was as it was last drawn, where that isn't by its rows alone.
-    heights: RefCell<HashMap<usize, f32>>,
-    /// Since when each line has been in the diff, drawn or not: its ink fades in then.
-    since: RefCell<HashMap<usize, Instant>>,
-}
-
-/// All that a strip's rows are drawn from.
-#[derive(Clone, PartialEq)]
-struct StripSays {
-    rows: Vec<Row>,
-    lines: Vec<DiffLine>,
-    inks: Vec<Option<Vec<Run>>>,
-    old_numbers: bool,
-    picks: bool,
-    picked: Vec<bool>,
-    /// The line in it whose number is in the tab order, and whether a key just went there.
-    tab_at: Option<(usize, bool)>,
-}
-
-impl Drawing {
+impl Drawing<'_> {
     /// A line's runs, where it has any: from its side's colours, none for a hunk's header.
     fn runs(&self, at: usize) -> Option<&[Run]> {
-        let sides = self.sides.as_ref()?;
+        let sides = self.sides?;
         match &self.lines[at] {
             DiffLine::Hunk { .. } => None,
-            DiffLine::Removed { .. } => self.old.as_ref()?.get(sides.old_at[at]?),
-            _ => self.new.as_ref()?.get(sides.new_at[at]?),
+            DiffLine::Removed { .. } => self.old?.get(sides.old_at[at]?),
+            _ => self.new?.get(sides.new_at[at]?),
         }
     }
 
@@ -631,11 +771,11 @@ impl Drawing {
             row = row.class(&STYLES, "picked").attr("data-picked", "true");
         }
         let number = line.new().or(line.old());
-        row = match number.filter(|_| self.picks) {
-            Some(number) => {
+        row = match (self.on_pick, number) {
+            (Some(on_pick), Some(number)) => {
                 let name = self.text.pick(f64::from(number), line.new().is_none());
                 let id = ElementId::NamedInteger("pick".into(), at as u64);
-                let on_pick = self.on_pick.clone();
+                let on_pick = on_pick.clone();
                 let (focus_at, tab_focus) = (self.focus_at.clone(), self.tab_focus.clone());
                 let tabbed = self.tab_at == Some(at);
                 // Given the focus with no press or key of its own (a screen reader's, a script's), it is the one in the
@@ -655,9 +795,7 @@ impl Drawing {
                     on_click: Some(Rc::new(move |event, window, cx| {
                         focus_at.update(cx, |focus_at, _| *focus_at = Some(at));
                         tab_focus.focus(window, cx);
-                        if let Some(on_pick) = on_pick.get() {
-                            on_pick(at, event.modifiers().shift, window, cx);
-                        }
+                        on_pick(at, event.modifiers().shift, window, cx);
                     })),
                     ..Pressable::new(
                         id.clone(),
@@ -681,13 +819,13 @@ impl Drawing {
                         ),
                 )
             }
-            None => row.children(numbers),
+            _ => row.children(numbers),
         };
         // Each span with a style of its own (a coloured word, the sign's `<VisuallyHidden>`) fades its ink in from the
         // line's over `--base` once it is there: `.line span[style]`. Worked out here, once for a line, so a word keeps
         // nothing of its own.
         let now = althar_kit::motion::now(cx);
-        let since = *self.strips.since.borrow_mut().entry(at).or_insert(now);
+        let since = *self.since.borrow_mut().entry(at).or_insert(now);
         let elapsed = now.saturating_duration_since(since);
         let progress = match elapsed >= tokens::BASE || althar_kit::motion::reduced_motion(cx) {
             true => 1.,
@@ -771,6 +909,8 @@ impl Drawing {
         &self,
         rows: &[Row],
         under: &mut BTreeMap<usize, Vec<AnyElement>>,
+        opened: &gpui_kit::Entity<BTreeSet<usize>>,
+        measured: Option<&dyn Fn(usize, usize) -> AnyElement>,
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<El> {
@@ -793,7 +933,7 @@ impl Drawing {
                         std::sync::Arc::new(self.id.clone()),
                         format!("fold-{at}").into(),
                     );
-                    let opened = self.opened.clone();
+                    let opened = opened.clone();
                     let focus_back = self.focus_back.clone();
                     let at = *at;
                     let (host, pointer) = Pressable {
@@ -806,7 +946,6 @@ impl Drawing {
                             }
                             window.refresh();
                         })),
-                        focus: self.folds.get(&at).cloned(),
                         ..Pressable::new(
                             id.clone(),
                             words.clone(),
@@ -826,120 +965,18 @@ impl Drawing {
                 }
                 Row::Line { at } => {
                     out.push(self.line(*at, window, cx));
-                    for node in under.remove(at).unwrap_or_default() {
-                        out.push(el(&STYLES, "under").element(node));
+                    let notes = under.remove(at).unwrap_or_default();
+                    for (nth, node) in notes.into_iter().enumerate() {
+                        let mut under = el(&STYLES, "under").element(node);
+                        if let Some(measured) = measured {
+                            under = under.element(measured(*at, nth));
+                        }
+                        out.push(under);
                     }
                 }
             }
         }
         out
-    }
-
-    /// What the strip of `rows` is drawn from.
-    fn says(&self, rows: &[Row]) -> StripSays {
-        let lines = || {
-            rows.iter().filter_map(|row| match row {
-                Row::Line { at } => Some(*at),
-                _ => None,
-            })
-        };
-        StripSays {
-            rows: rows.to_vec(),
-            lines: lines().map(|at| self.lines[at].clone()).collect(),
-            inks: lines()
-                .map(|at| self.runs(at).map(<[Run]>::to_vec))
-                .collect(),
-            old_numbers: self.old_numbers,
-            picks: self.picks,
-            picked: lines()
-                .map(|at| self.picked.is_some_and(|p| at >= p.from && at <= p.to))
-                .collect(),
-            tab_at: (self.tab_at.filter(|tab| lines().any(|at| at == *tab)))
-                .map(|at| (at, self.went.get())),
-        }
-    }
-
-    /// The strip of `rows`, and the notes under its lines. Its height is noted, for the strips after it to be found by.
-    fn strip(
-        &self,
-        first: usize,
-        rows: &[Row],
-        under: &mut BTreeMap<usize, Vec<AnyElement>>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> El {
-        let strips = self.strips.clone();
-        el(&STYLES, "chunk")
-            .children(self.rows(rows, under, window, cx))
-            .element(
-                canvas(
-                    move |bounds, _, _| {
-                        let height = f32::from(bounds.size.height);
-                        strips.heights.borrow_mut().insert(first, height);
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
-    }
-}
-
-/// The room over a diff's first row and under its last (`.diff`'s padding), and how round its corners are.
-const PAD: f32 = 4.;
-const ROUND: f32 = 8.;
-
-/// The corners of its diff a strip comes to, by the room there is there between them.
-#[derive(Clone, Copy, PartialEq)]
-struct Corners {
-    top: Option<f32>,
-    foot: Option<f32>,
-}
-
-impl Corners {
-    /// `strip` over that room, cut by the corners.
-    fn cut(self, strip: El) -> El {
-        if self.top.is_none() && self.foot.is_none() {
-            return strip;
-        }
-        let of = |room: Option<f32>| (room.unwrap_or(0.), room.map_or(0., |_| ROUND));
-        let ((over, top), (under, foot)) = (of(self.top), of(self.foot));
-        strip
-            .style("margin", format!("{}px 0 {}px", -over, -under))
-            .style("padding", format!("{over}px 0 {under}px"))
-            .style(
-                "border-radius",
-                format!("{top}px {top}px {foot}px {foot}px"),
-            )
-            .style("overflow", "clip")
-    }
-}
-
-/// How high a strip's rows are, where nothing is under them.
-fn height_of(rows: &[Row]) -> f32 {
-    rows.iter()
-        .map(|row| match row {
-            Row::Fold { .. } => FOLD,
-            Row::Line { .. } | Row::Gap { .. } => LINE,
-        })
-        .sum()
-}
-
-/// Which strips, of those that stand at `places` (each by its first row, from its top to its foot), are within `reach` of a
-/// view from `top` to `foot`.
-fn near(places: &[(usize, f32, f32)], (top, foot): (f32, f32), reach: f32) -> BTreeSet<usize> {
-    (places.iter())
-        .filter(|(_, from, to)| *from < foot + reach && *to > top - reach)
-        .map(|(first, ..)| *first)
-        .collect()
-}
-
-/// How far out of a view `screen` high a strip is drawn: no further than it, as one that moves is drawn again; but a screen
-/// where something reads the page whole.
-fn reach(screen: f32, window: &Window) -> f32 {
-    match window.is_read_whole() {
-        true => screen,
-        false => 0.,
     }
 }
 
@@ -951,7 +988,7 @@ impl RenderOnce for Diff {
             notes,
             on_pick,
             text,
-            mut style,
+            style,
             focus_back,
             scroller,
             cut,
@@ -988,29 +1025,47 @@ impl RenderOnce for Diff {
         if let Some(picked) = props.picked {
             kept.extend(picked.from..=picked.to);
         }
-        let rows: Vec<Row> = match props.fold {
-            None => (0..lines.len()).map(|at| Row::Line { at }).collect(),
-            Some(keep) => folded(lines, keep, opened.read(cx), &kept),
+        let laid = window
+            .use_keyed_state(child("laid"), cx, |_, _| {
+                Rc::new(RefCell::new(Laid::default()))
+            })
+            .read(cx)
+            .clone();
+        let coloured = props.path.is_some();
+        let read = {
+            let opened = opened.read(cx);
+            let known = laid.borrow().read.clone().filter(|read| {
+                read.fold == props.fold
+                    && read.coloured == coloured
+                    && read.opened == *opened
+                    && read.kept == kept
+                    && read.lines == *lines
+            });
+            known.unwrap_or_else(|| {
+                let read = Rc::new(Read::of(lines, props.fold, opened, &kept, coloured));
+                let mut laid = laid.borrow_mut();
+                // Lines of another change: none of them has been drawn.
+                if laid.read.as_ref().is_some_and(|was| was.lines != *lines) {
+                    laid.since.borrow_mut().clear();
+                    laid.notes.clear();
+                }
+                laid.read = Some(read.clone());
+                read
+            })
         };
+        let (rows, shown) = (&read.rows, &read.shown);
         // Of the lines shown, the one whose number is in the tab order: the last gone to, else the last picked, else
         // the first.
-        let shown: Vec<usize> = rows
-            .iter()
-            .filter_map(|row| match row {
-                Row::Line { at } if lines[*at].kind() != DiffLineKind::Hunk => Some(*at),
-                _ => None,
-            })
-            .collect();
         let tab_at = [*focus_at.read(cx), props.picked.map(|p| p.to)]
             .into_iter()
             .flatten()
-            .find(|at| shown.contains(at))
+            .find(|at| shown.binary_search(at).is_ok())
             .or(shown.first().copied());
         // The arrows go from number to number, and with Shift take the lines with them: nothing picked yet, from the line
         // left. The view's own arrows, which go through the files, aren't heard while a number has the keys.
         let on_key = on_pick.clone().map(|on_pick| {
             let (tab_focus, focus_at, went) = (tab_focus.clone(), focus_at.clone(), went.clone());
-            let (shown, picked) = (shown.clone(), props.picked.is_some());
+            let (read, picked) = (read.clone(), props.picked.is_some());
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let forward = match event.keystroke.key.as_str() {
                     "down" => true,
@@ -1022,7 +1077,8 @@ impl RenderOnce for Diff {
                 };
                 window.prevent_default();
                 cx.stop_propagation();
-                let place = shown.iter().position(|one| *one == at);
+                let shown = &read.shown;
+                let place = shown.binary_search(&at).ok();
                 let next =
                     place.and_then(|place| place.checked_add_signed(if forward { 1 } else { -1 }));
                 let Some(to) = next.and_then(|next| shown.get(next)).copied() else {
@@ -1039,81 +1095,33 @@ impl RenderOnce for Diff {
                 window.refresh();
             }
         });
-        let sides = props.path.as_ref().map(|_| sides_of(lines));
         let path = props.path.clone().unwrap_or_default();
-        let side_tokens =
-            |which: &str, text: Option<&String>, window: &mut Window, cx: &mut App| {
-                let text = text
-                    .filter(|text| !text.is_empty())
-                    .map(|text| SharedString::from(text.clone()));
-                tokens(
-                    ElementId::NamedChild(std::sync::Arc::new(id.clone()), which.to_owned().into()),
-                    text.as_ref(),
-                    &path,
-                    window,
-                    cx,
-                )
-            };
-        let old = side_tokens("old", sides.as_ref().map(|s| &s.old), window, cx);
-        let new = side_tokens("new", sides.as_ref().map(|s| &s.new), window, cx);
+        let old = tokens(child("old"), read.old.as_ref(), &path, window, cx);
+        let new = tokens(child("new"), read.new.as_ref(), &path, window, cx);
         // Whether any of its words has a syntax ink yet, which the end-to-end specs' driver reads (`data-inked`).
         let inked = [&old, &new]
             .into_iter()
             .flatten()
             .any(|lines| lines.iter().flatten().any(|run| run.style.ink.is_some()));
-        let strips = window
-            .use_keyed_state(child("strips"), cx, |_, _| Rc::new(Strips::default()))
-            .read(cx)
-            .clone();
-        {
-            let now = althar_kit::motion::now(cx);
-            let mut since = strips.since.borrow_mut();
-            for at in rows.iter().filter_map(|row| match row {
-                Row::Line { at } => Some(*at),
-                _ => None,
-            }) {
-                since.entry(at).or_insert(now);
-            }
-        }
-        let on_pick_now = Latest::of(child("on-pick"), on_pick.clone(), window, cx);
-        let folds: HashMap<usize, FocusHandle> = rows
-            .iter()
-            .filter_map(|row| match row {
-                Row::Fold { at, .. } => {
-                    let id = child(&format!("fold-focus-{at}"));
-                    Some((*at, focus_handle(&id, window, cx)))
-                }
-                _ => None,
-            })
-            .collect();
-        let drawing = Rc::new(Drawing {
-            id: id.clone(),
+        let since = laid.borrow().since.clone();
+        let drawing = Drawing {
+            id: &id,
             focus_back,
-            lines: props.lines.clone(),
-            sides,
-            old,
-            new,
+            lines,
+            sides: read.sides.as_ref(),
+            old: old.as_ref(),
+            new: new.as_ref(),
             old_numbers: props.old_numbers,
-            on_pick: on_pick_now,
-            picks: on_pick.is_some(),
+            on_pick: on_pick.as_ref(),
             picked: props.picked,
             tab_at,
             focus_at,
             tab_focus: tab_focus.clone(),
             went,
-            scroller,
-            text,
-            opened,
-            folds: folds.clone(),
-            strips: strips.clone(),
-        });
-        // Its round corners cut the strips that come to them alone, each as high as the diff there. Cut by the diff itself, as
-        // it is where what scrolls it sideways is itself, every strip would be cut by something else as it scrolls, and drawn
-        // again.
-        let stripped = rows.len() > STRIP * 2;
-        if cut && stripped {
-            style.overflow = Default::default();
-        }
+            scroller: scroller.clone(),
+            since: &since,
+            text: &text,
+        };
         let label: SharedString = props.label.clone().unwrap_or_else(|| text.changes.into());
         let mut root = el(&STYLES, "diff")
             .when(props.old_numbers, |root| root.class(&STYLES, "both"))
@@ -1127,139 +1135,122 @@ impl RenderOnce for Diff {
                 .when(!cut, |root| root.overflow_x_scroll())
                 .when_some(on_key, |root, on_key| root.on_key_down(on_key)))
             .observed()
+            .when(cut, |root| root.style("overflow", "clip"))
             .refine(&style);
-        if !stripped {
-            return root
-                .when(cut, |root| root.style("overflow", "clip"))
-                .children(drawing.rows(&rows, &mut under, window, cx));
-        }
-        root = root.when(cut, |root| root.style("overflow", "visible"));
-        let ruled = matches!(rows.first(), Some(Row::Gap { .. }))
-            || matches!(rows.first(), Some(Row::Line { at }) if drawing.lines[*at].kind() == DiffLineKind::Hunk);
-        let (opens, ends) = (rows.first().cloned(), rows.last().cloned());
-        let corners = move |rows: &[Row]| Corners {
-            top: (cut && rows.first() == opens.as_ref()).then_some(if ruled { 0. } else { PAD }),
-            foot: (cut && rows.last() == ends.as_ref()).then_some(PAD),
-        };
-        // By where each is in the lines, so opening a fold adds its lines to the strips they are in.
-        let mut each: BTreeMap<usize, Vec<Row>> = BTreeMap::new();
-        for row in rows {
-            each.entry(row.place() / STRIP).or_default().push(row);
-        }
-        let selecting = selection::begun(cx);
-        let keyed = tab_focus.is_focused(window);
-        let mut top = 0.;
-        let mut places = Vec::new();
-        let mut stay = BTreeSet::new();
-        let first_drawn = strips.drawn.borrow().is_empty();
-        for (k, rows) in &each {
-            let noted = rows
-                .iter()
-                .any(|row| matches!(row, Row::Line { at } if under.contains_key(at)));
-            // Where the keys are, wherever that is: for the line a key goes to, to take them.
-            let gone_to = rows.iter().any(|row| match row {
-                Row::Line { at } => keyed && Some(*at) == tab_at,
-                Row::Fold { at, .. } => folds.get(at).is_some_and(|fold| fold.is_focused(window)),
-                Row::Gap { .. } => false,
-            });
-            if noted || gone_to || (selecting && strips.drawn.borrow().contains(k)) {
-                stay.insert(*k);
-            }
-            let height = match noted {
-                true => (strips.heights.borrow().get(k).copied())
-                    .unwrap_or_else(|| height_of(rows) + 48.),
-                false => height_of(rows),
+        if rows.len() <= CHUNK {
+            root = root.children(drawing.rows(rows, &mut under, &opened, None, window, cx));
+        } else {
+            let viewport = window.viewport_size().height;
+            // What of it shows, as it was last drawn and has been scrolled since; before that, its start.
+            let scrolled = scroller.as_ref().map_or(px(0.), |one| one.offset().y);
+            let (from, to) = match laid.borrow().stood {
+                _ if copying_all(cx) => (0., f32::MAX),
+                None => (0., f32::from(viewport)),
+                Some(stood) => {
+                    let top = stood.top + scrolled - stood.scrolled;
+                    let reach = scroller.as_ref().map_or(REACH, |_| BESIDE);
+                    (
+                        f32::from(stood.view.0 - top) - reach,
+                        f32::from(stood.view.1 - top) + reach,
+                    )
+                }
             };
-            places.push((*k, top, top + height));
-            top += height;
-        }
-        // Where it is to be drawn, as far as what scrolls it says: a scroll draws what it brings in with it. One that opens
-        // on screen is drawn from its first frame.
-        let shows = match (&drawing.scroller, strips.seen.get()) {
-            (Some(scroller), Some((at, view))) => {
-                let at = at + f32::from(scroller.offset().y);
-                Some((view.0 - at, view.1 - at))
-            }
-            _ if first_drawn => Some((0., f32::from(window.viewport_size().height))),
-            _ => None,
-        };
-        if let Some(shows) = shows {
-            *strips.drawn.borrow_mut() = near(&places, shows, reach(shows.1 - shows.0, window));
-        }
-        strips.drawn.borrow_mut().extend(&stay);
-        // The room of the strips away from the screen, those beside each other as one: how high, and how many characters wide.
-        let mut away = (0., 0);
-        let old_numbers = props.old_numbers;
-        let room = move |away: &mut (f32, usize), window: &Window| {
-            let (height, widest) = std::mem::take(away);
-            // With its numbers and sign.
-            let gutter = if old_numbers { 102. } else { 60. };
-            let width = widest as f32 * mono_ch(11.5, window) + gutter;
-            (height > 0.).then(|| {
-                el(&STYLES, "chunk")
-                    .style("height", format!("{height}px"))
-                    .style("width", format!("{width}px"))
-            })
-        };
-        for ((k, rows), (_, from, to)) in each.into_iter().zip(places.clone()) {
-            let noted = rows
-                .iter()
-                .any(|row| matches!(row, Row::Line { at } if under.contains_key(at)));
-            let drawn = strips.drawn.borrow().contains(&k);
-            let corners = corners(&rows);
-            if noted {
-                root = root.children(room(&mut away, window));
-                let strip = drawing.strip(k, &rows, &mut under, window, cx);
-                root = root.child(corners.cut(strip));
-                continue;
-            }
-            if !drawn {
-                // As wide as its longest line, so the lines' width is right before it is drawn.
-                let wide = rows.iter().map(|row| match row {
-                    Row::Line { at } => width_of(drawing.lines[*at].text()),
-                    _ => 0,
+            let runs = {
+                let laid = laid.borrow();
+                let tall = rows.iter().map(|row| match row {
+                    Row::Fold { .. } => FOLD,
+                    Row::Gap { .. } => LINE,
+                    Row::Line { at } => (0..under.get(at).map_or(0, Vec::len))
+                        .map(|nth| (laid.notes.get(&(*at, nth))).map_or(NOTE, |one| (*one).into()))
+                        .fold(LINE, |tall, note| tall + note),
                 });
-                away.0 += to - from;
-                away.1 = wide.max().unwrap_or_default().max(away.1);
-                continue;
+                // Its first row, which the page's own rules read; what holds what the person writes; and the one the
+                // keys are on or Tab comes to.
+                // Read by a screen reader, or gone through by Tab, it has the stretches the web lays out near the view.
+                let whole = window.is_read_whole();
+                let stretch = |row: usize| match whole {
+                    true => rows[row].place() / CHUNK,
+                    false => row,
+                };
+                drawn_rows(tall, (from, to), stretch, |row| {
+                    row == 0
+                        || matches!(&rows[row], Row::Line { at } if under.contains_key(at) || Some(*at) == tab_at)
+                })
+            };
+            let measured = |at: usize, nth: usize| {
+                let laid = laid.clone();
+                canvas(
+                    move |bounds, _, _| {
+                        laid.borrow_mut()
+                            .notes
+                            .insert((at, nth), bounds.size.height);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0()
+                .into_any_element()
+            };
+            for run in &runs {
+                if run.room > 0. {
+                    root = root.child(El::new().style("height", format!("{}px", run.room)));
+                }
+                let run = &rows[run.rows.clone()];
+                root = root.children(drawing.rows(
+                    run,
+                    &mut under,
+                    &opened,
+                    Some(&measured),
+                    window,
+                    cx,
+                ));
             }
-            root = root.children(room(&mut away, window));
-            let says = (drawing.says(&rows), corners);
-            let drawing = drawing.clone();
-            root = root.element(css::kept(("strip", k), says, move |window, cx| {
-                corners.cut(drawing.strip(k, &rows, &mut BTreeMap::new(), window, cx))
-            }));
+            // As wide as its longest line with its numbers and sign, drawn or not, so it scrolls sideways as far.
+            let gutter = if props.old_numbers { 102. } else { 60. };
+            let width = read.widest as f32 * mono_ch(11.5, window) + gutter;
+            let seen = laid.clone();
+            root = root
+                .style("position", "relative")
+                .child(
+                    El::new()
+                        .style("height", "0px")
+                        .style("width", format!("{width}px")),
+                )
+                .element(
+                    canvas(
+                        move |bounds, window, _| {
+                            let shows = window.content_mask().bounds.intersect(&bounds);
+                            if shows.size.height <= px(0.) {
+                                return;
+                            }
+                            seen.borrow_mut().stood = Some(Stood {
+                                top: bounds.top(),
+                                scrolled,
+                                view: (
+                                    window.content_mask().bounds.top(),
+                                    window.content_mask().bounds.bottom(),
+                                ),
+                            });
+                            // Some of what shows isn't drawn, as it opens far down or was thrown there: drawn before it is.
+                            let slack = px(8.);
+                            let mut top = bounds.top();
+                            let bare = runs.iter().any(|run| {
+                                let end = top + px(run.room);
+                                let shows =
+                                    top + slack < shows.bottom() && end - slack > shows.top();
+                                top = end + px(run.tall);
+                                run.room > 0. && shows
+                            });
+                            if bare {
+                                window.refresh_before_shown();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
         }
-        root = root.children(room(&mut away, window));
-        let scroller = drawing.scroller.clone();
-        root = root.element(
-            canvas(
-                move |diff, window, _| {
-                    let at = f32::from(diff.top());
-                    let mask = window.content_mask().bounds;
-                    let view = (f32::from(mask.top()), f32::from(mask.bottom()));
-                    let scrolled = scroller.map(|scroller| f32::from(scroller.offset().y));
-                    strips
-                        .seen
-                        .set(scrolled.map(|scrolled| (at - scrolled, view)));
-                    let shows = (view.0 - at, view.1 - at);
-                    let drawn = strips.drawn.borrow().clone();
-                    // What shows and wasn't drawn is drawn before this frame is; what is only near, in the next.
-                    let near_it = near(&places, shows, reach(shows.1 - shows.0, window));
-                    if near_it.is_subset(&drawn) {
-                        return;
-                    }
-                    *strips.drawn.borrow_mut() = near_it;
-                    match near(&places, shows, 0.).is_subset(&drawn) {
-                        true => window.request_animation_frame(),
-                        false => window.refresh_before_shown(),
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        );
         root
     }
 }
@@ -1318,6 +1309,40 @@ mod tests {
             })
         });
         assert!(inked);
+    }
+
+    /// Those in view, and those held wherever they are; the rest is room.
+    #[test]
+    fn a_long_diff_draws_the_rows_about_what_shows() {
+        let runs = drawn_rows(
+            (0..1000).map(|_| 10.),
+            (4005., 4600.),
+            |row| row,
+            |row| row == 0 || row == 900,
+        );
+        let run = |room: f32, rows: std::ops::Range<usize>| DrawnRun {
+            room,
+            tall: rows.len() as f32 * 10.,
+            rows,
+        };
+        assert_eq!(
+            runs,
+            [
+                run(0., 0..1),
+                run(3990., 400..461),
+                run(4390., 900..901),
+                run(990., 1000..1000),
+            ]
+        );
+        let near = drawn_rows(
+            (0..1000).map(|_| 10.),
+            (4005., 4600.),
+            |row| row / 200,
+            |row| row == 0,
+        );
+        assert_eq!(near[1], run(3990., 400..600));
+        let room: f32 = runs.iter().map(|run| run.room + run.tall).sum();
+        assert_eq!(room, 10_000.);
     }
 
     #[test]
@@ -1516,21 +1541,6 @@ mod tests {
         );
         let lines = vec![hunk("Binary files differ"), context(1, 1)];
         assert_eq!(rows_of(&lines, 3), vec![Row::Line { at: 1 }]);
-    }
-
-    #[test]
-    fn draws_the_strips_a_view_shows_and_those_within_reach_of_it() {
-        let places: Vec<(usize, f32, f32)> = (0..20)
-            .map(|k| (k, k as f32 * 100., k as f32 * 100. + 100.))
-            .collect();
-        let of = |range: std::ops::RangeInclusive<usize>| range.collect::<BTreeSet<usize>>();
-        assert_eq!(near(&places, (810., 1190.), 0.), of(8..=11));
-        assert_eq!(
-            near(&places, (800., 1200.), 0.),
-            of(8..=11),
-            "not those it only touches"
-        );
-        assert_eq!(near(&places, (810., 1190.), 380.), of(4..=15));
     }
 
     fn whole_file() -> Vec<DiffLine> {
@@ -1773,7 +1783,7 @@ mod key_tests {
                     new: at,
                     text: format!("line {at}"),
                 })
-                .collect();
+                .collect::<Vec<_>>();
             let (said, now) = (said.clone(), picked.clone());
             div()
                 .id("view")
@@ -1843,12 +1853,12 @@ mod key_tests {
         assert_eq!(*picks.borrow(), [(3, false)]);
     }
 
-    /// With nothing picked, Shift starts from the line it leaves; and the line gone to is brought into view, one in a strip
+    /// With nothing picked, Shift starts from the line it leaves; and the line gone to is brought into view, one in a chunk
     /// not drawn yet too.
     #[test]
     fn shift_starts_from_the_line_left_and_the_line_shows() {
         let mut app = app();
-        let count = 206;
+        let count = CHUNK as u32 + 6;
         let (cx, picks, scroll) = lines(&mut app, count);
         click(inside(8., 10.), cx);
         for _ in 1..count {
@@ -1862,24 +1872,62 @@ mod key_tests {
         assert_eq!(scroll.offset().y, end);
     }
 
-    /// A line far down a long diff is there in the frame it is scrolled to, where its number says, and only those near it are
-    /// drawn.
+    /// A line far down a long diff is there in the frame it is scrolled to, and its number picks it.
     #[test]
-    fn the_lines_scrolled_to_are_there_and_no_others() {
+    fn a_line_scrolled_to_is_there_to_pick() {
         let mut app = app();
         let (cx, picks, scroll) = lines(&mut app, 1000);
         for at in [500, 20, 999] {
-            scroll.set_offset(gpui_kit::point(px(0.), px(-(at as f32 * LINE) - PAD)));
+            scroll.set_offset(gpui_kit::point(px(0.), px(-(at as f32 * LINE) - 4.)));
             cx.update(|window, _| window.refresh_whole());
             frame(cx);
-            let drawn = cx.update(|window, _| {
-                let tree = window.debug_a11y_tree_json();
-                tree.map_or(0, |tree| tree.matches("\"Button\"").count())
-            });
-            assert!(drawn < 60, "{drawn} at {at}");
             click(inside(8., 30.), cx);
             let (picked, _) = *picks.borrow().last().expect("a line was picked");
             assert!(picked.abs_diff(at) <= 2, "{picked} at {at}");
         }
+    }
+
+    /// A change of thousands of lines draws those about what shows, where they stand, however it was scrolled there; what
+    /// is out of view is let go of again.
+    #[test]
+    fn a_long_diff_draws_no_more_than_what_shows() {
+        let mut app = app();
+        let count = 5000;
+        let (cx, _, scroll) = lines(&mut app, count);
+        frame(cx);
+        let most = scroll.max_offset().y;
+        let whole = count as f32 * LINE + 8. - 60.;
+        assert!((f32::from(most) - whole).abs() < 1., "{most:?}, {whole}");
+        // Each line drawn, and its top.
+        let drawn = |down: f32, cx: &mut VisualTestContext| -> BTreeMap<u32, f32> {
+            scroll.set_offset(gpui_kit::point(px(0.), px(-down)));
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+            cx.update(|window, _| althar_kit::observe::dom(window).clone())
+                .iter()
+                .filter(|one| one.classes.iter().any(|class| &**class == "pick"))
+                .filter_map(|one| {
+                    let at = one.attrs.iter().find(|(name, _)| &**name == "data-at")?;
+                    Some((at.1.parse().ok()?, one.bounds.top().into()))
+                })
+                .collect()
+        };
+        let in_view = |down: f32| ((down - 4.) / LINE) as u32 + 1;
+        for down in [0., 40_000., 60_000., 41_000.] {
+            let lines = drawn(down, cx);
+            let top = lines[&in_view(down)];
+            assert!((0. ..=60.).contains(&top), "{down}: at {top}");
+            assert!(lines.len() < 20, "{down}: {} lines", lines.len());
+        }
+        // Read by a screen reader, the stretch of them the web has near the view.
+        cx.update(|window, _| window.keep_painted_text(true));
+        let lines = drawn(40_000., cx);
+        let stretch = in_view(40_000.) / CHUNK as u32 * CHUNK as u32;
+        assert!(
+            (stretch..stretch + CHUNK as u32).all(|at| lines.contains_key(&at)),
+            "{:?}",
+            lines.keys()
+        );
+        assert!(lines.len() <= 2 * CHUNK + 1, "{} lines", lines.len());
     }
 }

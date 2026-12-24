@@ -357,6 +357,7 @@ impl TaskScreen {
             &thread_id,
             choice.clone(),
             &scope,
+            cx,
         );
         let opened = ThreadHost::new(workspace.clone(), &thread_id, code, parts.clone(), &scope);
         let told = scope.clone();

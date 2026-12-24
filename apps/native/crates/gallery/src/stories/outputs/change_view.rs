@@ -114,7 +114,7 @@ fn change_view(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             && let Some(gone) = lines("thread/diffs#/GONE_README_DIFF")
         {
             data.view = Some(FileView::Ready {
-                lines: gone,
+                lines: gone.into(),
                 truncated: false,
                 whole: true,
             });
@@ -168,7 +168,7 @@ fn reviewed(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         lines(&format!("thread/reviewFindings#/REVIEW_DIFFS/{pointer}"))
     });
     data.view = Some(FileView::Ready {
-        lines: read.unwrap_or_default(),
+        lines: read.unwrap_or_default().into(),
         truncated: false,
         whole: false,
     });
