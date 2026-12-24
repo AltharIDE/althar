@@ -222,7 +222,7 @@ fn everything_kept_beside_the_frame_says_how_it_stands_a_part_copied() {
     let mut found = Vec::new();
     for entry in fs::read_dir(crates).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
-        if name != "kit" && !name.starts_with("kit-") && name != "window" {
+        if !["kit", "window", "words"].contains(&name.as_str()) && !name.starts_with("kit-") {
             continue;
         }
         files(&crates.join(&name).join("src"), &mut |path| {
