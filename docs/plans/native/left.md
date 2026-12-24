@@ -55,7 +55,5 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 - Dragging a picture, a link or words out of a page into another app. [platforms]
 - H.264 and AAC, so most .mp4 and .m4a files don't play ([shell.md](shell.md)): a licence. [the person's to decide]
 - A proxy that signs in with the system's account (NTLM, Kerberos): reports, usage and updates don't go through it. [window-computers]
-- On a Mac, a folder's picker is a window of its own, not a sheet, and doesn't follow an alias. [platforms]
 - Spelling, underlined and corrected. [engine]
-- On Windows the middle button doesn't scroll (to check). [no one yet]
-- Windows' contrast themes ([native.md](../native.md)). [no one yet]
+- Windows' contrast themes ([native.md](../native.md)). [platforms]

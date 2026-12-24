@@ -145,12 +145,13 @@ pub fn mouse(
     true
 }
 
-/// Files dragged over the page from outside Althar.
-pub fn files(
+/// Files, or words, dragged over the page from outside Althar. A link's address is words, or the page would go there.
+pub fn from_outside(
     shared: &Arc<Shared>,
     host: &BrowserHost,
     kind: DragKind,
     paths: &[String],
+    text: &str,
     event: &MouseEvent,
 ) {
     match kind {
@@ -168,6 +169,9 @@ pub fn files(
                         Some(&CefString::from(path.as_str())),
                         Some(&CefString::from(name.as_str())),
                     );
+                }
+                if !text.is_empty() {
+                    data.set_fragment_text(Some(&CefString::from(text)));
                 }
                 *drag(shared) = Some(Drag {
                     data: Held(data),
