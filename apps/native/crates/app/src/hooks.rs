@@ -1569,8 +1569,10 @@ async fn through(
                 LONG_WAIT.as_secs()
             ));
         }
-        let one = thread.clone();
+        let (one, whole) = (thread.clone(), view.clone());
         next_frame(window, cx, move |cx| {
+            // As a wheel's step says.
+            whole.read(cx).used(cx);
             one.update(cx, |thread, cx| {
                 thread.list().scroll_by(px(step));
                 cx.notify();

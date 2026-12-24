@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -28,7 +29,7 @@ use althar_kit_thread::task_face::{TaskFace, clear};
 use althar_kit_thread::thread::ThreadMeasure;
 use althar_kit_thread::thread_skeleton::ThreadSkeleton;
 use althar_kit_thread::virtual_blocks::{
-    Block as KitBlock, Blocks, DrawnOf, Ending, VirtualBlocks,
+    Block as KitBlock, Blocks, DrawnOf, Ending, SaysItself, VirtualBlocks,
 };
 use althar_kit_thread::you::You;
 use althar_store::screens::Thread;
@@ -144,7 +145,9 @@ struct MadeOf {
 
 /// The coordinator's blocks, and what each is drawn with.
 struct Made {
-    blocks: Vec<Block>,
+    blocks: Vec<Rc<Block>>,
+    /// Those a failed last turn holds.
+    failed: Range<usize>,
     cards: Rc<Cards>,
     draws: Rc<Draws>,
 }
@@ -152,8 +155,8 @@ struct Made {
 /// What a row of the conversation is drawn from.
 struct Row {
     of: Rc<RowsOf<CoordinatorSnapshot, Vec<ThreadItem>>>,
-    made: Rc<Made>,
-    at: usize,
+    /// Its own block, and no other of the conversation's: a row keeps what it was measured from for as long as it is open.
+    block: Rc<Block>,
     /// Whether it is the last turn or wait, and what the failed last one holds.
     last: bool,
     held: bool,
@@ -161,8 +164,13 @@ struct Row {
 
 impl PartialEq for Row {
     fn eq(&self, other: &Row) -> bool {
-        self.of == other.of
-            && self.made.blocks.get(self.at) == other.made.blocks.get(other.at)
+        self.of == other.of && self.says_the_same(other)
+    }
+}
+
+impl SaysItself for Row {
+    fn says_the_same(&self, other: &Row) -> bool {
+        (Rc::ptr_eq(&self.block, &other.block) || self.block == other.block)
             && (self.last, self.held) == (other.last, other.held)
     }
 }
@@ -879,7 +887,7 @@ impl TalkScreen {
     fn said(&self) -> Vec<String> {
         let blocks = self.made.iter().flat_map(|made| made.blocks.iter());
         blocks
-            .flat_map(|block| match block {
+            .flat_map(|block| match &**block {
                 Block::Turn(turn) => (turn.parts.iter().map(|part| part.id().to_owned())).collect(),
                 block => vec![block.id().to_owned()],
             })
@@ -1296,7 +1304,8 @@ impl TalkScreen {
                 }),
             }),
             cards,
-            blocks,
+            failed: held_by_failed(&blocks),
+            blocks: blocks.into_iter().map(Rc::new).collect(),
         });
         let mut keys = vec![KitBlock {
             key: "opening".into(),
@@ -1306,7 +1315,9 @@ impl TalkScreen {
             KitBlock {
                 key: block.id().to_owned().into(),
                 stop: stop_in(block, || {
-                    made.blocks.get(at + 1).map(said_in).unwrap_or_default()
+                    (made.blocks.get(at + 1))
+                        .map(|next| said_in(next))
+                        .unwrap_or_default()
                 })
                 .map(|stop| (stop.prompt.into(), stop.reply.into())),
                 items: vec![block.id().to_owned().into()],
@@ -1396,7 +1407,7 @@ impl Render for TalkScreen {
             focus.focus(window, cx);
         }
         let count = made.blocks.len();
-        let moves = messages_of(&made.blocks);
+        let moves = messages_of(made.blocks.iter().map(Rc::as_ref));
         let queued = self.model.queued(&head, &self.model.items());
         let earlier = (
             self.earlier.reading(),
@@ -1419,9 +1430,9 @@ impl Render for TalkScreen {
         let last = made
             .blocks
             .iter()
-            .rposition(|block| matches!(block, Block::Turn(_) | Block::Waiting(_)));
+            .rposition(|block| matches!(**block, Block::Turn(_) | Block::Waiting(_)));
         let held = match head.retryable {
-            Some(true) => held_by_failed(&made.blocks),
+            Some(true) => made.failed.clone(),
             _ => 0..0,
         };
         let (me, drawn) = (cx.entity().downgrade(), made.clone());
@@ -1478,12 +1489,11 @@ impl Render for TalkScreen {
                 return Some(DrawnOf::new(opens.clone()).every_frame());
             }
             // What the person said moves between the thread and the queue, by the frame.
-            let moves = |at: usize| matches!(rows_made.blocks.get(at), Some(Block::You(_)));
+            let moves = |at: usize| matches!(rows_made.blocks[at].as_ref(), Block::You(_));
             ((1..=count).contains(&at) && !moves(at - 1)).then(|| {
-                DrawnOf::new(Row {
+                DrawnOf::around(Row {
                     of: rows.clone(),
-                    made: rows_made.clone(),
-                    at: at - 1,
+                    block: rows_made.blocks[at - 1].clone(),
                     last: Some(at - 1) == last,
                     held: rows_held.contains(&(at - 1)),
                 })
@@ -1493,7 +1503,7 @@ impl Render for TalkScreen {
             if at == 0 || at > count {
                 Ending::default()
             } else {
-                made.blocks.get(at - 1).map(ending_of).unwrap_or_default()
+                (made.blocks.get(at - 1)).map_or_else(Ending::default, |block| ending_of(block))
             }
         })
         .roomed(roomed)
