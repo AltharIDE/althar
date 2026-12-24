@@ -81,6 +81,13 @@ pub enum ToRuntime {
     Online {
         online: bool,
     },
+    /// The proxy the system's settings say now, for Node's own network (proxy.rs): each a URL, or none, and the hosts
+    /// that go direct.
+    Proxy {
+        http: Option<String>,
+        https: Option<String>,
+        bypass: String,
+    },
     /// Whether the meter is on, so the runtime reads the computer for its trace.
     Load {
         on: bool,
@@ -287,6 +294,7 @@ impl ToRuntime {
             ToRuntime::FirstScreen
                 | ToRuntime::Language { .. }
                 | ToRuntime::Online { .. }
+                | ToRuntime::Proxy { .. }
                 | ToRuntime::Load { .. }
                 | ToRuntime::Accounts { .. }
                 | ToRuntime::CommandLine { .. }

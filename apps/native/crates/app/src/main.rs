@@ -63,6 +63,7 @@ mod slow_frames;
 mod spelling;
 mod stills;
 mod task_folders;
+mod time_zone;
 mod tools_here;
 mod tray;
 mod trial;
@@ -522,6 +523,7 @@ fn main() {
         hooks::start(shell.clone(), cx);
         shell.follow_chrome(cx);
         shell.hold_stop_key(cx);
+        time_zone::follow(cx);
         shell.show_dock_icon(cx);
         // Opened by the system at login, Althar starts in the background with no window: the runtime and its
         // automations run, and a window opens as the person asks (Electron's `startedAtLogin`).
