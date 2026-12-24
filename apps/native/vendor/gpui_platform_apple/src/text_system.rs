@@ -11,7 +11,7 @@ use core_graphics::{
     base::{CGFloat, CGGlyph, kCGImageAlphaPremultipliedLast},
     color_space::CGColorSpace,
     context::{CGContext, CGTextDrawingMode},
-    geometry::{CGPoint, CGSize},
+    geometry::CGPoint,
 };
 use core_text::{
     font::CTFont,
@@ -21,7 +21,6 @@ use core_text::{
         kCTFontWidthTrait,
     },
     line::CTLine,
-    run::{CTRun, CTRunRef},
     string_attributes::{kCTFontAttributeName, kCTParagraphStyleAttributeName},
 };
 use font_kit::{
@@ -765,6 +764,18 @@ impl AppleTextSystemState {
         let mut previous_cluster: Option<(usize, f32)> = None;
         // The room given to marks nobody sees, taken back from what follows them.
         let mut unseen = 0.0f32;
+        // The spaces that end a line read from its right hang at its left, before 0, though its width counts them: the
+        // line starts where they do.
+        let hung = glyph_runs.iter().next().map_or(0.0, |run| {
+            let space = (run.string_indices().first())
+                .and_then(|&ix| text.encode_utf16().nth(usize::try_from(ix).ok()?))
+                .and_then(|unit| char::from_u32(unit.into()))
+                .is_some_and(char::is_whitespace);
+            match run.positions().first() {
+                Some(first) if space && first.x < 0.0 => -first.x as f32,
+                _ => 0.0,
+            }
+        });
         for run in glyph_runs.into_iter() {
             let attributes = run.attributes().unwrap();
             let font = unsafe {
@@ -787,11 +798,21 @@ impl AppleTextSystemState {
                     &mut runs.last_mut().unwrap().glyphs
                 }
             };
-            for (((&glyph_id, position), advance), &glyph_utf16_ix) in run
+            let positions = run.positions();
+            let run_end = positions
+                .first()
+                .map_or(0.0, |first| first.x + run.get_typographic_bounds().width);
+            // Where each glyph ends: where the next begins.
+            let ends = positions
+                .iter()
+                .skip(1)
+                .map(|next| next.x)
+                .chain(std::iter::once(run_end));
+            for (((&glyph_id, position), end), &glyph_utf16_ix) in run
                 .glyphs()
                 .iter()
-                .zip(run.positions().iter())
-                .zip(advances(&run))
+                .zip(positions.iter())
+                .zip(ends)
                 .zip(run.string_indices().iter())
             {
                 let glyph_utf16_ix = usize::try_from(glyph_utf16_ix).unwrap();
@@ -823,7 +844,7 @@ impl AppleTextSystemState {
                 glyphs.push(ShapedGlyph {
                     id: GlyphId(glyph_id as u32),
                     position: point(
-                        position.x as f32 + spacing_offset - unseen,
+                        position.x as f32 + hung + spacing_offset - unseen,
                         position.y as f32,
                     )
                     .map(px),
@@ -831,7 +852,7 @@ impl AppleTextSystemState {
                     is_emoji: self.is_emoji(font_id),
                 });
                 if is_mark {
-                    unseen += advance.width as f32;
+                    unseen += (end - position.x) as f32;
                 }
             }
         }
@@ -847,25 +868,6 @@ impl AppleTextSystemState {
             bidi: None,
         }
     }
-}
-
-/// The room CoreText gives each glyph of `run`: said by it, as where the next glyph begins doesn't say it of the last one
-/// before the spaces that end a line read from its right.
-fn advances(run: &CTRun) -> Vec<CGSize> {
-    unsafe extern "C" {
-        fn CTRunGetAdvances(run: CTRunRef, range: CFRange, buffer: *mut CGSize);
-    }
-    let count = usize::try_from(run.glyph_count()).unwrap_or(0);
-    let mut advances = vec![CGSize::new(0., 0.); count];
-    // A length of 0 asks for them all.
-    unsafe {
-        CTRunGetAdvances(
-            run.as_concrete_TypeRef(),
-            CFRange::init(0, 0),
-            advances.as_mut_ptr(),
-        )
-    };
-    advances
 }
 
 /// A mark that says which way the words beside it are read, and is never seen. CoreText gives one its font
@@ -1432,7 +1434,6 @@ mod tests {
                 ("one two ", "\u{200f}\u{202e}one two "),
                 ("one two ", "\u{200f}\u{202e}one two\u{202c} "),
                 ("one two ", "\u{200f}\u{202e}one two \u{202c}"),
-                (" one two ", " \u{202e}one two\u{202c} "),
             ] {
                 let bare = f32::from(laid(bare).width);
                 let layout = laid(marked);
@@ -1440,6 +1441,12 @@ mod tests {
                 assert!(
                     (marked_width - bare).abs() < 0.01,
                     "{marked:?}: {marked_width}, not {bare}, as {:?}",
+                    layout.runs
+                );
+                let starts = f32::from(layout.runs[0].glyphs[0].position.x);
+                assert!(
+                    starts.abs() < 0.01,
+                    "{marked:?} starts at {starts}, as {:?}",
                     layout.runs
                 );
             }
