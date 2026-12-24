@@ -8,6 +8,7 @@ use althar_kit::observe::ObservePart as _;
 use althar_kit::{
     ActiveTheme as _,
     css::{El, Module, el},
+    foundations::loops,
     foundations::{
         BrandMark, CodeHost, Icon, IconName, ProjectMark,
         brands::Brand,
@@ -376,13 +377,17 @@ pub fn review(id: &ElementId, instant: bool, window: &mut Window, cx: &mut App) 
         cx,
     );
     let (read, fixed, aside, sealed) = (passed >= 1, passed >= 2, passed >= 3, passed >= 4);
-    // Shown from a frame after the scene arrives, though it arrives finished: the web's effect sets it once mounted,
-    // so the line rises in there too.
-    let now = motion::now(cx);
-    let arrived = window.use_keyed_state(sub(id, "arrived"), cx, |_, _| now);
-    let sealed = sealed && *arrived.read(cx) < now;
-    if *arrived.read(cx) == now {
-        window.request_animation_frame();
+    // Hidden in the scene's first frame, though it arrives finished, and shown once that is seen: the web's effect sets
+    // it once mounted, so the line rises in there too, from the first frame.
+    let mounted = window.use_keyed_state(sub(id, "mounted"), cx, |_, _| false);
+    let sealed = sealed && *mounted.read(cx);
+    if !*mounted.read(cx) {
+        loops::after_seen(window, cx, move |_, cx| {
+            mounted.update(cx, |mounted, cx| {
+                *mounted = true;
+                cx.notify();
+            })
+        });
     }
     let review = Review::new(
         sub(id, "review"),

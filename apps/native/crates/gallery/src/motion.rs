@@ -771,6 +771,13 @@ pub fn capture(
     let mut tree = Tree::new(cx, window);
     tree.apply(&Op::Frame)?;
     althar_kit::foundations::loops::unseen(false);
+    // What waited for the story to be seen (what a component does once mounted) is done at its first frame, as the
+    // web's effects are, and drawn there.
+    if cx.clone().update_window(window, |_, window, cx| {
+        althar_kit::foundations::loops::run_after_seen(window, cx)
+    })? {
+        tree.apply(&Op::Frame)?;
+    }
     let played = plays::has_play(story)?;
     {
         // The tree stays the play's, with what it last published: a new one has published nothing, and a story

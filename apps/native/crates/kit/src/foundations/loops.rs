@@ -6,6 +6,7 @@
 //! held asks for no frames, so the window can settle.
 
 use std::{
+    cell::RefCell,
     sync::{
         OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -13,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{App, ElementId, EntityId, Window};
+use gpui_kit::{AnyWindowHandle, App, ElementId, EntityId, Window};
 
 static HELD: AtomicBool = AtomicBool::new(false);
 static SAMPLED: AtomicBool = AtomicBool::new(false);
@@ -45,6 +46,41 @@ pub fn unseen(unseen: bool) {
 /// Whether something drawn is seen yet ([`unseen`]).
 pub fn seen() -> bool {
     !UNSEEN.load(Ordering::Relaxed)
+}
+
+type Waiting = (AnyWindowHandle, Box<dyn FnOnce(&mut Window, &mut App)>);
+
+thread_local! {
+    static AFTER_SEEN: RefCell<Vec<Waiting>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Does `what` once what is drawn now has been seen, as the web's effect runs once a component is on the page: what it
+/// changes eases from what was drawn. That is as soon as this draw is done, or, while nothing drawn is seen
+/// ([`unseen`]), when the gallery says it is ([`run_after_seen`]).
+pub fn after_seen(
+    window: &mut Window,
+    cx: &mut App,
+    what: impl FnOnce(&mut Window, &mut App) + 'static,
+) {
+    if seen() {
+        window.defer(cx, what);
+    } else {
+        let handle = window.window_handle();
+        AFTER_SEEN.with_borrow_mut(|waiting| waiting.push((handle, Box::new(what))));
+    }
+}
+
+/// Does what waited for this window to be seen ([`after_seen`]), and forgets what other windows left; whether there
+/// was any to do, for the window to be drawn again.
+pub fn run_after_seen(window: &mut Window, cx: &mut App) -> bool {
+    let handle = window.window_handle();
+    let waiting = AFTER_SEEN.take();
+    let mut ran = false;
+    for (_, what) in waiting.into_iter().filter(|(of, _)| *of == handle) {
+        what(window, cx);
+        ran = true;
+    }
+    ran
 }
 
 /// Over how long what changed now is eased: `duration`, or no time where nothing drawn was seen ([`unseen`]).
@@ -136,4 +172,32 @@ pub(super) fn first(id: impl Into<ElementId>, window: &mut Window, cx: &mut App)
 pub fn phase(id: impl Into<ElementId>, round: Duration, window: &mut Window, cx: &mut App) -> f32 {
     let ran = running(id, window, cx);
     (ran.as_secs_f64() / round.as_secs_f64()).fract() as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use gpui_kit::{Empty, TestAppContext};
+
+    use super::{after_seen, run_after_seen, unseen};
+
+    #[gpui_kit::test]
+    fn what_waits_to_be_seen_is_done_once_it_is(app: &mut TestAppContext) {
+        let (_, cx) = app.add_window_view(|_, _| Empty);
+        let done = Rc::new(Cell::new(0));
+        let count = |done: &Rc<Cell<i32>>| {
+            let done = done.clone();
+            move |_: &mut gpui_kit::Window, _: &mut gpui_kit::App| done.set(done.get() + 1)
+        };
+        cx.update(|window, cx| after_seen(window, cx, count(&done)));
+        assert_eq!(done.get(), 1);
+        unseen(true);
+        cx.update(|window, cx| after_seen(window, cx, count(&done)));
+        unseen(false);
+        assert_eq!(done.get(), 1);
+        assert!(cx.update(run_after_seen));
+        assert_eq!(done.get(), 2);
+        assert!(!cx.update(run_after_seen));
+    }
 }
