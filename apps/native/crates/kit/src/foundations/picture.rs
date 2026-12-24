@@ -28,7 +28,11 @@ const READ_FOR: Duration = Duration::from_secs(5 * 60);
 
 /// The pictures read by their address, and when each was last drawn. GPUI would keep each it read until Althar quits.
 #[derive(Default)]
-struct Read(HashMap<SharedString, (ImageCacheItem, Instant)>);
+struct Read(
+    HashMap<SharedString, (ImageCacheItem, Instant)>,
+    /// The stills of those that move ([`still`]), by the same address, for as long.
+    HashMap<SharedString, Arc<RenderImage>>,
+);
 
 impl Global for Read {}
 
@@ -38,6 +42,7 @@ impl Read {
         if self.0.len() >= READ {
             self.0
                 .retain(|_, (_, last)| now.saturating_duration_since(*last) < READ_FOR);
+            self.1.retain(|src, _| self.0.contains_key(src));
         }
     }
 }
@@ -46,6 +51,16 @@ impl Read {
 /// answers the person, from what the app serves there, and kept while it is drawn; none for any other source, which
 /// isn't loaded. Its box and how it fills it (`object_fit`) are the caller's.
 pub fn addressed(src: &str) -> Option<gpui_kit::Img> {
+    drawn(src, false)
+}
+
+/// [`addressed`], but of one that moves its first frame alone, as the web makes a poster of a recording that comes with
+/// none: motion is the person's to start.
+pub fn still(src: &str) -> Option<gpui_kit::Img> {
+    drawn(src, true)
+}
+
+fn drawn(src: &str, still: bool) -> Option<gpui_kit::Img> {
     if !src.starts_with("althar-picture://") {
         return None;
     }
@@ -63,9 +78,26 @@ pub fn addressed(src: &str) -> Option<gpui_kit::Img> {
             }
             let (item, last) = cx.default_global::<Read>().0.get_mut(&src)?;
             *last = now;
-            item.use_image(window)
+            let picture = item.use_image(window)?;
+            if !still {
+                return Some(picture);
+            }
+            Some(picture.map(|picture| {
+                let stills = &mut cx.default_global::<Read>().1;
+                (stills.entry(src.clone()))
+                    .or_insert_with(|| first_frame(&picture).unwrap_or(picture))
+                    .clone()
+            }))
         },
     ))
+}
+
+/// The frame a picture stands at, by itself: its first, where it hasn't been played.
+fn first_frame(picture: &RenderImage) -> Option<Arc<RenderImage>> {
+    let size = picture.size(0).map(u32::from);
+    let pixels = picture.as_bytes(0)?.into_owned();
+    let frame = image::RgbaImage::from_raw(size.width, size.height, pixels)?;
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))
 }
 
 /// The picture at an address of Althar's own, where it has been drawn and read.
@@ -188,6 +220,26 @@ mod covering_tests {
     use gpui_kit::{Bounds, point, size};
 
     use super::{Kept, covering, data_svg, laid};
+
+    /// A recording's still is its first frame, and one picture that doesn't move.
+    #[test]
+    fn a_still_is_the_first_frame() {
+        let mut gif = Vec::new();
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut gif);
+            for ink in [[250, 0, 0, 255], [0, 0, 250, 255]] {
+                let frame = image::RgbaImage::from_pixel(4, 2, image::Rgba(ink));
+                encoder.encode_frame(image::Frame::new(frame)).unwrap();
+            }
+        }
+        let moves = super::raster(&gif).unwrap();
+        let still = super::first_frame(&moves).unwrap();
+        assert_eq!(still.size(0), moves.size(0));
+        assert_eq!(still.frame_count(), 1);
+        assert_eq!(still.as_bytes(0), moves.as_bytes(0));
+        // GPUI's pixels are blue first.
+        assert_eq!(still.as_bytes(0).unwrap()[..4], [0, 0, 250, 255]);
+    }
 
     /// In its place in a larger document, its own root's size and place replaced, and only those.
     #[test]

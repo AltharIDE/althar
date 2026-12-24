@@ -247,21 +247,19 @@ jobs:
           esac
       - if: ${{ always() && inputs.electron && matrix.part == 1 && runner.os == 'macOS' }}
         run: security delete-keychain "$RUNNER_TEMP/althar-native.keychain-db" || true
-      # The system's own file picker, by a real desktop portal: apart from the rest, whose bus must have none, as it would say
-      # the desktop's colours to each app that asks.
+      # What the driver or a fake answers for the system in the specs above, asked of a desktop as a person has one: apart from
+      # them, whose bus must have no portal, as it would say the desktop's colours to each app that asks.
       - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
-        run: sudo apt-get install -y --no-install-recommends xdg-desktop-portal xdg-desktop-portal-gtk
-      - name: The file picker, by the desktop's portal
+        run: >-
+          sudo apt-get install -y --no-install-recommends openbox dunst xfce4-panel pulseaudio pulseaudio-utils
+          libglib2.0-bin at-spi2-core python3-gi gir1.2-atspi-2.0 python3-dbusmock xdg-desktop-portal xdg-desktop-portal-gtk
+      - name: On a real desktop
         if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
         working-directory: apps/desktop
-        timeout-minutes: 6
-        env:
-          ALTHAR_E2E_PORTAL: 1
-          XDG_CURRENT_DESKTOP: GNOME
-        run: |
-          xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session -- bash -c \
-            'dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP && exec "$@"' portal \
-            bunx playwright test e2e/filePortal.spec.ts --trace off --reporter=list,github --output test-results/portal
+        timeout-minutes: 12
+        run: >-
+          bash scripts/onADesktop.sh
+          bunx playwright test e2e/realDesktop.spec.ts --trace off --reporter=list,github --output test-results/real-desktop
       # The pictures the specs take, passed or not: what stands for a look at the app on a system no one here has.
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
