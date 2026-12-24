@@ -21,6 +21,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use althar_client::Workspace;
 use althar_shell::edge::{
@@ -107,10 +108,23 @@ pub struct Edge {
     shows_tray: Cell<bool>,
     /// One of Althar's windows is in front.
     in_front: Cell<bool>,
+    /// When the sheet last closed as something else came to the front.
+    left: Cell<Option<Instant>>,
+    /// The press on the mark that is still down puts the sheet away.
+    puts_away: Cell<bool>,
     /// The sheet stands on the screen's foot, over a taskbar there.
     on_foot: Cell<bool>,
     /// How often the windows said whether they are in front: what was said before the last isn't taken.
     fronts: Cell<u64>,
+}
+
+/// How long after the sheet left the front a press on the mark is the one that took it away.
+const SAME_PRESS: Duration = Duration::from_millis(300);
+
+/// Whether a press on the mark puts the sheet away, rather than opens it: it is open, or `left` the front as the press
+/// itself took it, which Windows and a Mac may say before the press.
+fn puts_away(open: bool, left: Option<Duration>) -> bool {
+    open || left.is_some_and(|left| left < SAME_PRESS)
 }
 
 /// Says whether the system shows a tray, now and as that changes: as a build with the tests' hooks is told
@@ -146,6 +160,8 @@ impl Edge {
             shows_tray: Cell::new(false),
             in_front: Cell::new(false),
             fronts: Cell::new(0),
+            left: Cell::new(None),
+            puts_away: Cell::new(false),
             on_foot: Cell::new(false),
         });
         let (sheet, places) = (edge.clone(), edge.clone());
@@ -352,6 +368,14 @@ impl Edge {
 
     fn hear(self: &Rc<Edge>, heard: Heard, cx: &mut App) {
         match heard {
+            Heard::Pressed => {
+                let left = self.left.get().map(|left| left.elapsed());
+                self.puts_away
+                    .set(puts_away(self.sheet.borrow().is_some(), left));
+            }
+            Heard::Clicked(_) if self.puts_away.take() => {
+                self.close_sheet(cx);
+            }
             Heard::Clicked(mark) => self.toggle_sheet(mark.map(tray::in_points), cx),
             Heard::Open => self.does.bring_forward(cx),
             Heard::Quit => self.does.quit(cx),
@@ -429,7 +453,7 @@ impl Edge {
             app_id: Some(althar_shell::desktop_id().into()),
             ..Default::default()
         };
-        let edge = self.clone();
+        let (edge, left) = (self.clone(), Rc::downgrade(self));
         let waiting = self.waiting.get();
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
@@ -439,6 +463,9 @@ impl Edge {
                 cx.observe_window_activation(window, move |_: &mut Sheet, window, _| {
                     let was = std::mem::replace(&mut in_front, window.is_window_active());
                     if was && !in_front {
+                        if let Some(edge) = left.upgrade() {
+                            edge.left.set(Some(Instant::now()));
+                        }
                         window.remove_window();
                     }
                 })
@@ -657,5 +684,12 @@ mod tests {
         assert!(!in_reach(EdgePlace::Menu, true).notch_island);
         assert!(in_reach(EdgePlace::Island, false).notch_island);
         assert_eq!(in_reach(EdgePlace::Menu, false), Default::default());
+    }
+    #[test]
+    fn a_press_on_the_mark_that_took_the_front_from_the_sheet_puts_it_away_and_opens_none() {
+        assert!(puts_away(true, None));
+        assert!(puts_away(false, Some(Duration::from_millis(40))));
+        assert!(!puts_away(false, None));
+        assert!(!puts_away(false, Some(Duration::from_secs(2))));
     }
 }
