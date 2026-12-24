@@ -276,7 +276,7 @@ jobs:
       # And on Wayland, which most Linux desktops are: what is its own there, and what reaches the desktop another way than on
       # X11; then on two screens of different fractional scales. The other specs drive the app within its own window.
       - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
-        run: sudo apt-get install -y --no-install-recommends sway grim wl-clipboard python3
+        run: sudo apt-get install -y --no-install-recommends sway foot grim wl-clipboard python3
       - name: On Wayland
         if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
         working-directory: apps/desktop

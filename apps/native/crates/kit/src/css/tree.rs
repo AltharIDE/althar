@@ -32,6 +32,8 @@ pub struct Node {
     pub tag: SharedString,
     /// Its classes, each with its module's number ([`Sheet::id`]), or [`GLOBAL`].
     pub classes: Vec<(u16, &'static str)>,
+    /// Those of them that change nothing of a part drawn in it, by which no part is drawn anew ([`super::El::class_aside`]).
+    pub aside: Vec<(u16, &'static str)>,
     pub attrs: Vec<(SharedString, SharedString)>,
     pub states: States,
     /// Its inline style: declarations as CSS writes them, over every rule's but an `!important` one.
@@ -81,7 +83,9 @@ impl Node {
     /// Hashes what it is to a selector: to one after it, with what a component drew in its place.
     fn seen(&self, drawn: bool, hasher: &mut impl Hasher) {
         self.tag.hash(hasher);
-        self.classes.hash(hasher);
+        for class in self.classes.iter().filter(|one| !self.aside.contains(one)) {
+            class.hash(hasher);
+        }
         self.attrs.hash(hasher);
         // How it is moved or fades is its own box's: nothing under it or beside it reads it, and it may change each frame.
         for (name, value) in &self.inline {
