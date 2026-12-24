@@ -104,6 +104,10 @@ wrap_app! {
                     Some(&CefString::from(spaces.as_str())),
                 );
             }
+            // Nor a Linux desktop's keyring, which asks the person to unlock it, and every page waits for the answer:
+            // Electron's pages keep their cookies without it.
+            #[cfg(target_os = "linux")]
+            command_line.append_switch_with_value(Some(&CefString::from("password-store")), Some(&CefString::from("basic")));
             // Chromium's platform on Linux: the session's own where it has one, so what a page copies is on the
             // system's clipboard and what another app copied pastes in (the headless platform keeps a clipboard of its
             // own); headless only where there is no display at all (a server, CI). Pages draw windowless either way.

@@ -169,20 +169,21 @@ mod platform {
     }
 }
 
-/// Says whether the computer is online now and on each change, on a thread of its own, until what it returns is
-/// dropped.
-pub fn watch_online(
-    read: impl Fn() -> bool + Send + 'static,
-    tell: impl Fn(bool) + Send + 'static,
+/// Says what is read of the computer, as whether it is online, now and on each change, on a thread of its own (`name`),
+/// until what it returns is dropped.
+pub fn watch<T: Clone + PartialEq + Send + 'static>(
+    name: &str,
+    mut read: impl FnMut() -> T + Send + 'static,
+    tell: impl Fn(T) + Send + 'static,
     every: Duration,
 ) -> std::io::Result<Watching> {
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
     std::thread::Builder::new()
-        .name("althar-online".into())
+        .name(name.into())
         .spawn(move || {
             let mut last = read();
-            tell(last);
+            tell(last.clone());
             loop {
                 std::thread::park_timeout(every);
                 if stopped.load(Ordering::Relaxed) {
@@ -191,7 +192,7 @@ pub fn watch_online(
                 let now = read();
                 if now != last {
                     last = now;
-                    tell(now);
+                    tell(last.clone());
                 }
             }
         })
@@ -225,7 +226,8 @@ mod tests {
     fn says_whether_the_computer_is_online_at_once_then_only_when_that_changes() {
         let readings = Arc::new(Mutex::new(vec![true, true, false, false, true].into_iter()));
         let (told, heard) = mpsc::channel();
-        let watching = watch_online(
+        let watching = watch(
+            "online",
             move || readings.lock().unwrap().next().unwrap_or(true),
             move |online| told.send(online).unwrap(),
             Duration::from_millis(5),
