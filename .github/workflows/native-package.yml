@@ -67,7 +67,18 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-      - run: bun run order
+      # As root, whom alone the app lets see into it as it runs (scripts/order/ran.c).
+      - run: sudo -E env PATH="$PATH" HOME="$HOME" bun run order
+      # What the app wrote, where it didn't come up.
+      - if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-functions-order-logs
+          path: |
+            apps/native/conformance/out/budget/**/*.log
+            apps/native/conformance/out/order/*.log
+          if-no-files-found: ignore
+          retention-days: 14
       - uses: actions/upload-artifact@v6
         with:
           name: native-functions-order

@@ -14,14 +14,14 @@ use althar_kit::motion::list_motion::{Enter, Options as MotionOptions, list_moti
 use althar_kit::observe::Observe as _;
 use althar_kit::primitives::{
     Align, Button, ButtonSize, ButtonVariant, Dialog, EscapeKey, IconButton, IconButtonSize,
-    LinkButton, LiveDot, Menu, MenuItem, MenuSeparator, MenuTone, Problem, ProblemSize, Spinner,
-    SpinnerSize,
+    LineInput, LinkButton, LiveDot, Menu, MenuItem, MenuSeparator, MenuTone, Problem, ProblemSize,
+    Spinner, SpinnerSize,
 };
 use althar_kit::theme::{ActiveTheme as _, colour};
 use althar_words::{Part, words};
 use gpui_kit::Focusable as _;
 use gpui_kit::Styled as _;
-use gpui_kit::base::input::{Input, InputEditorStyle, InputEvent, InputState};
+use gpui_kit::base::input::{InputEditorStyle, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClipboardItem, Context, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
@@ -102,7 +102,7 @@ impl RenderOnce for NameField {
             .when(!value.is_empty(), |field| field.aria_value(value))
             .flex_1()
             .min_w(px(0.))
-            .child(Input::new(&line))
+            .child(LineInput::new(&line))
             .observe()
     }
 }

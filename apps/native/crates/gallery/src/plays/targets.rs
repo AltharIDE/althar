@@ -209,6 +209,25 @@ fn dom_at(page: &Page, at: usize) -> DomAt {
     }
 }
 
+/// The link or the button set in a line of words that a node is: known by its words, with which its name begins, in
+/// an element drawn round it.
+fn span_of(page: &Page, node: &super::page::Node) -> Option<usize> {
+    let tag = match node.role? {
+        "link" => "a",
+        "button" => "button",
+        _ => return None,
+    };
+    (0..page.dom.len()).find(|&at| {
+        let dom = &page.dom[at];
+        page.is_span(at)
+            && dom.tag.as_ref() == tag
+            && dom.layer == node.layer
+            && dom.bounds.contains(&node.bounds.center())
+            && !dom.text.trim().is_empty()
+            && node.name.starts_with(dom.text.trim())
+    })
+}
+
 /// The element of the CSS engine's an element found is, or is drawn as: itself where a selector or a walk found it;
 /// for a node, the innermost of the engine's elements in the same box, which a node of its draws as the web's
 /// element does.
@@ -225,6 +244,7 @@ pub fn dom_of(page: &Page, element: &Element) -> Option<usize> {
                 })
                 .map(|(at, _)| at)
                 .next_back()
+                .or_else(|| span_of(page, node))
         }),
         // Words found by what they say: the innermost of the engine's elements whose painted lines hold them, or
         // the span of its line whose words they are, as `getByText` finds the element whose own text matches.

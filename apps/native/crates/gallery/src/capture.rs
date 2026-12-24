@@ -300,9 +300,9 @@ fn read_tree(
     scale: f32,
 ) -> Result<Read> {
     let held = held(&story.id);
-    let _running = held.map(|_| Running::new());
+    let running = held.map(|_| Running::new());
     let (window, root) = open_in_tree(tree, drawing.clone(), story, shown, viewport, scale)?;
-    let (played, tape, settled) = match held {
+    let (mut played, tape, settled) = match held {
         Some(at) => {
             loops::unseen(true);
             InTree { cx: tree, window }.draw()?;
@@ -340,6 +340,22 @@ fn read_tree(
     tree.clone()
         .update_window(window, |_, window, _| window.remove_window())?;
     tree.run_until_parked();
+    drop(running);
+    // Its play stopped, played from its first frame as the held clock has it, where the web's settles first (a width
+    // read while what holds it still comes in): it is judged settled, as any other is.
+    if held.is_some()
+        && played
+            .as_ref()
+            .is_some_and(|played| played.failed.is_some())
+    {
+        let (window, root) = open_in_tree(tree, drawing.clone(), story, shown, viewport, scale)?;
+        settle(&mut InTree { cx: tree, window })?;
+        clock::restart();
+        played = plays::play(story, &drawing, root, tree, window, viewport)?.0;
+        tree.clone()
+            .update_window(window, |_, window, _| window.remove_window())?;
+        tree.run_until_parked();
+    }
     Ok(Read {
         a11y: a11y.context("GPUI built no accessibility tree: the screen reader didn't connect")?,
         recorded,

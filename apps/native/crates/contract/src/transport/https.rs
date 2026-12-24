@@ -13,6 +13,8 @@
 //!
 //! Pairing ([`pair`]) exchanges a code for this device's place on the workspace, its key's proof of possession signed.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use base64::Engine as _;
@@ -98,6 +100,9 @@ pub async fn device_proof(
 }
 
 /// A connection at one address: the origin's own, or a relay name's through its region's nodes.
+/// How long a connection may take to be joined, as the `ws` handshake had: one that says nothing would open for ever.
+const JOINS_WITHIN: Duration = Duration::from_secs(10);
+
 async fn open_at(
     target: &HttpsTarget,
     origin: &str,
@@ -107,9 +112,20 @@ async fn open_at(
     let certificate = target.tls_certificate.as_deref().ok_or_else(repair)?;
     paired_certificate(certificate, &target.tls_key_pin).ok_or_else(repair)?;
     let authorization = device_proof(target, origin, dial, signer).await?;
-    let mut socket = tls::connect(origin, &target.tls_key_pin, dial).await?;
     let host = host_header(origin).ok_or_else(repair)?;
-    let read = websocket::upgrade(&mut socket, &host, "/v1/api", &authorization).await?;
+    let joining = async {
+        let mut socket = tls::connect(origin, &target.tls_key_pin, dial).await?;
+        let read = websocket::upgrade(&mut socket, &host, "/v1/api", &authorization).await?;
+        Ok((socket, read))
+    };
+    let silent = async {
+        async_io::Timer::after(JOINS_WITHIN).await;
+        Err(ApiError::new(
+            "HostUnavailable",
+            "The workspace did not answer in time.",
+        ))
+    };
+    let (socket, read) = joining.or(silent).await?;
     let (pumped, connection_end) = websocket::duplex();
     std::thread::Builder::new()
         .name("althar-workspace-socket".into())

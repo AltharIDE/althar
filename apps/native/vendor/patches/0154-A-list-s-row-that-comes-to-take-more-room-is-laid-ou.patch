@@ -1,0 +1,164 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 02:27:45 +0000
+Subject: [PATCH] A list's row that comes to take more room is laid out with
+ its list
+
+A part drawn alone is laid out again in the room it has, and whether what is around it stands is told by where that was laid out. A
+list's row is laid out by itself: nothing around it says what room it takes, so one drawn alone that came to be taller or shorter
+left every row under it where it was, until something else drew the window: a turn's work shut in a thread left a gap over what
+followed, and a press where that was to be found nothing. The layout now says what room the row takes, and one that takes another is
+drawn with its list. One that takes what it did is drawn alone still.
+---
+ gpui/src/kept.rs   | 69 ++++++++++++++++++++++++++++++++++++++++++++--
+ gpui/src/taffy.rs  | 10 +++++--
+ gpui/src/window.rs | 10 +++----
+ 3 files changed, 78 insertions(+), 11 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index 8abca5b..af7aad6 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -1081,9 +1081,15 @@ impl Window {
+             return true;
+         };
+         let top = if top == was { layout } else { top };
+-        self.lay_out_in_place(top, top, None, input, cx);
+-        (self.layout_engine.as_ref())
+-            .is_some_and(|engine| engine.shapes_around(top, layout) == shapes)
++        let takes = self.lay_out_in_place(top, top, None, input, cx);
++        // Nothing around the top says what room it takes, as a list's row, so it is asked itself: no more than a layout
++        // unit off, it takes what it did.
++        let [.., width, height] = shapes[0];
++        let as_much = takes
++            .is_none_or(|[w, h]| (w - width).abs() < 1. / 32. && (h - height).abs() < 1. / 32.);
++        as_much
++            && (self.layout_engine.as_ref())
++                .is_some_and(|engine| engine.shapes_around(top, layout) == shapes)
+     }
+ 
+     /// The part `facts`, where it was drawn alone and what it is in is drawn anew after all.
+@@ -2722,6 +2728,63 @@ mod tests {
+         }
+     }
+ 
++    /// A list's row is laid out by itself: nothing around it says what room it takes but it, and it is drawn alone only
++    /// while it takes what it did.
++    #[gpui::test]
++    fn a_lists_row_that_comes_to_be_taller_moves_those_under_it(cx: &mut TestAppContext) {
++        struct Tall(Pixels, u32);
++        struct Thread(crate::ListState, Vec<Entity<Tall>>, Rc<Cell<usize>>);
++        impl Render for Thread {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                self.2.set(self.2.get() + 1);
++                let rows = self.1.clone();
++                crate::list(self.0.clone(), move |at, _, _| {
++                    let row = rows[at].clone();
++                    let draw = move |_: &mut Window, cx: &mut App| {
++                        let Tall(tall, hue) = *row.read(cx);
++                        div().w_full().child(div().h(tall).w_full().bg(rgb(hue)))
++                    };
++                    kept(("row", at), (), draw).into_any_element()
++                })
++                .size_full()
++            }
++        }
++        struct Screen(Entity<Thread>);
++        impl Render for Screen {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                div().size_full().child(self.0.clone().kept())
++            }
++        }
++        let state = crate::ListState::new(3, crate::ListAlignment::Top, px(10.));
++        let (list, threads) = (state.clone(), Rc::new(Cell::new(0)));
++        let (mut rows, drawn) = (Vec::new(), threads.clone());
++        let (_, cx) = cx.add_window_view(|_, cx| {
++            rows = (0..3).map(|_| cx.new(|_| Tall(px(20.3), 0))).collect();
++            Screen(cx.new(|_| Thread(list, rows.clone(), drawn)))
++        });
++        cx.simulate_resize(size(px(200.), px(300.)));
++        cx.run_until_parked();
++        let mut change = |cx: &mut VisualTestContext, tall: f32, hue: u32| {
++            threads.set(0);
++            rows[0].update(cx, |row, cx| {
++                *row = Tall(px(tall), hue);
++                cx.notify();
++            });
++            cx.update(|window, cx| window.draw(cx).clear(cx));
++            let (drawn, under) = (
++                threads.get(),
++                state.bounds_for_item(1).expect("it shows").top(),
++            );
++            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++            (drawn, f32::from(under).round())
++        };
++        // Otherwise coloured, it is drawn alone; taller and shorter, with what it is in.
++        assert_eq!(change(cx, 20.3, 0xff0000), (0, 20.));
++        assert_eq!(change(cx, 60.3, 0xff0000), (1, 60.));
++        assert_eq!(change(cx, 10.3, 0xff0000), (1, 10.));
++        assert_eq!(change(cx, 10.3, 0x00ff00), (0, 10.));
++    }
++
+     /// A part that draws a box as wide as what it is told says, as a test's words are painted by their size alone.
+     struct Asks {
+         focus: FocusHandle,
+diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
+index 9141798..daa254c 100644
+--- a/gpui/src/taffy.rs
++++ b/gpui/src/taffy.rs
+@@ -390,7 +390,8 @@ impl TaffyLayoutEngine {
+     }
+ 
+     /// Lays out `now` where `was` was laid out this frame, with what `was` was, `input`: its nodes are most often the same,
+-    /// asked for again. What is around it stays as it is laid out.
++    /// asked for again. What is around it stays as it is laid out, and so does the room `now` has in it: the room it takes
++    /// now, where it was laid out again.
+     pub(crate) fn lay_out_in_place(
+         &mut self,
+         was: LayoutId,
+@@ -399,7 +400,7 @@ impl TaffyLayoutEngine {
+         input: Option<taffy::LayoutInput>,
+         window: &mut Window,
+         cx: &mut App,
+-    ) {
++    ) -> Option<[f32; 2]> {
+         if was != now {
+             self.put_in_place(stood, now);
+             self.taffy.take_layout_of(now.0, was.0);
+@@ -410,11 +411,14 @@ impl TaffyLayoutEngine {
+         {
+             let scale_factor = window.scale_factor();
+             let contexts = &mut self.contexts;
+-            self.taffy
++            let laid = self
++                .taffy
+                 .layout_again_with_measure(now.0, input, |input, id, _, style| {
+                     lay_out_leaf(contexts, input, id, style, scale_factor, window, cx)
+                 });
++            return Some([laid.size.width, laid.size.height]);
+         }
++        None
+     }
+ 
+     /// Where `id` stands, for [`Self::put_in_place`]: read before its nodes are asked for again, as what then holds other
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 68140cc..533fb34 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -5870,11 +5870,11 @@ impl Window {
+         stood: Option<crate::taffy::Stood>,
+         input: Option<taffy::LayoutInput>,
+         cx: &mut App,
+-    ) {
+-        if let Some(mut engine) = self.layout_engine.take() {
+-            engine.lay_out_in_place(was, now, stood, input, self, cx);
+-            self.layout_engine = Some(engine);
+-        }
++    ) -> Option<[f32; 2]> {
++        let mut engine = self.layout_engine.take()?;
++        let takes = engine.lay_out_in_place(was, now, stood, input, self, cx);
++        self.layout_engine = Some(engine);
++        takes
+     }
+ 
+     /// How opaque what is drawn now is, as it is laid out and as it is painted.

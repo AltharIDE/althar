@@ -6,11 +6,11 @@ use std::rc::Rc;
 use gpui_kit::{
     App, ElementId, Entity, Focusable as _, InteractiveElement as _, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     div, px,
 };
 
-use althar_kit::{ActiveTheme as _, aria::Aria, css::El, theme::colour};
+use althar_kit::{ActiveTheme as _, aria::Aria, css::El, primitives::LineInput, theme::colour};
 
 /// What hears the words typed.
 pub type OnWords = Rc<dyn Fn(&str, &mut Window, &mut App)>;
@@ -74,11 +74,6 @@ pub fn line(
     let id: ElementId = id.into();
     let theme = cx.theme().tokens;
     let state = state_of(&id, value, placeholder, options.masked, window, cx);
-    if options.centred {
-        state.update(cx, |input, cx| {
-            input.set_text_align(gpui_kit::TextAlign::Center, cx)
-        });
-    }
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
     if !focused && state.read(cx).value().as_ref() != value {
         let value = value.to_owned();
@@ -150,7 +145,7 @@ pub fn line(
         .min_w(px(0.))
         .h_full()
         .items_center()
-        .child(Input::new(&state));
+        .child(LineInput::new(&state).centred(options.centred));
     let host = match options.description {
         Some(description) => host.aria_description(description),
         None => host,
