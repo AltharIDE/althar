@@ -242,6 +242,39 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+      # Squirrel takes an app only from who signed the one it replaces, so both are signed by one the runner makes up for this run
+      # and trusts itself. No other Mac would, and it goes with the runner.
+      - name: Someone to sign for this run
+        if: runner.os == 'macOS'
+        run: |
+          cd "$RUNNER_TEMP"
+          password="$(openssl rand -base64 24)"
+          name='Developer ID Application: Althar On This Runner'
+          # Its extensions from here alone: given beside OpenSSL's own, one is there twice, and the Mac then finds no key for it.
+          printf '%s\n' '[req]' 'distinguished_name=dn' 'x509_extensions=ext' 'prompt=no' '[dn]' "CN=$name" '[ext]' \
+            'keyUsage=critical,digitalSignature' 'extendedKeyUsage=critical,codeSigning' 'basicConstraints=critical,CA:false' > signs.cnf
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -config signs.cnf -keyout signs.key -out signs.crt
+          # As the Mac's own tools read one: what OpenSSL 3 seals by, they don't open.
+          legacy=''; if openssl version | grep -q 'OpenSSL 3'; then legacy=-legacy; fi
+          openssl pkcs12 -export $legacy -name "$name" -inkey signs.key -in signs.crt -out signs.p12 -passout "pass:$password"
+          security create-keychain -p "$password" signs.keychain-db
+          security set-keychain-settings -lut 21600 signs.keychain-db
+          security unlock-keychain -p "$password" signs.keychain-db
+          security import signs.p12 -k signs.keychain-db -P "$password" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" signs.keychain-db > /dev/null
+          security list-keychains -d user -s signs.keychain-db login.keychain-db
+          security default-keychain -d user -s signs.keychain-db
+          # Where its key is: another copy of the certificate alone would be found first, and sign nothing.
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k "$HOME/Library/Keychains/signs.keychain-db" signs.crt
+          rm -f signs.key signs.p12
+          security find-identity -v -p codesigning
+          # It signs, before the hour the packages take.
+          cp /bin/ls signed
+          codesign --force --sign "$name" --timestamp --options runtime signed
+          codesign -dvv signed
+          rm signed
+          echo "ALTHAR_MAC_IDENTITY=$name" >> "$GITHUB_ENV"
+          echo 'ALTHAR_MAC_NO_TEAM=1' >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
@@ -261,30 +294,6 @@ jobs:
             !apps/native/target/dist/libcef.dll
           key: native-package-built-symbols-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: native-package-built-symbols-${{ matrix.os }}-
-      # Squirrel takes an app only from who signed the one it replaces, so both are signed by one the runner makes up for this run
-      # and trusts itself. No other Mac would, and it goes with the runner.
-      - name: Someone to sign for this run
-        if: runner.os == 'macOS'
-        run: |
-          cd "$RUNNER_TEMP"
-          password="$(openssl rand -base64 24)"
-          name='Developer ID Application: Althar On This Runner'
-          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout signs.key -out signs.crt -subj "/CN=$name" \
-            -addext 'keyUsage=critical,digitalSignature' -addext 'extendedKeyUsage=critical,codeSigning' -addext 'basicConstraints=critical,CA:false'
-          # As the Mac's own tools read one: what OpenSSL 3 seals by, they don't open.
-          openssl pkcs12 -export -legacy -inkey signs.key -in signs.crt -out signs.p12 -passout "pass:$password" ||
-            openssl pkcs12 -export -inkey signs.key -in signs.crt -out signs.p12 -passout "pass:$password"
-          security create-keychain -p "$password" signs.keychain-db
-          security set-keychain-settings -lut 21600 signs.keychain-db
-          security unlock-keychain -p "$password" signs.keychain-db
-          security import signs.p12 -k signs.keychain-db -P "$password" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" signs.keychain-db > /dev/null
-          security list-keychains -d user -s signs.keychain-db login.keychain-db
-          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain signs.crt
-          rm -f signs.key signs.p12
-          security find-identity -v -p codesigning
-          echo "ALTHAR_MAC_IDENTITY=$name" >> "$GITHUB_ENV"
-          echo 'ALTHAR_MAC_NO_TEAM=1' >> "$GITHUB_ENV"
       # Not as a release's, which CI has signed and notarized by Althar's own.
       - run: bun run package
         working-directory: apps/desktop
@@ -314,7 +323,8 @@ jobs:
   move:
     name: Electron's app moves to the native one (${{ matrix.os }})
     needs: move-packages
-    if: ${{ !cancelled() && inputs.move && (needs.move-packages.result == 'success' || inputs.packages) }}
+    # One system's packages failing doesn't keep the other's from being tried: it ends as it finds none of its own.
+    if: ${{ !cancelled() && inputs.move }}
     strategy:
       fail-fast: false
       matrix:
