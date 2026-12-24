@@ -11,7 +11,7 @@ import { appKind, expect, launch } from './driver/driver'
 import { openFirstProject, startTask } from './driver/flows'
 import { drawsWithLessMotion, movesByItself } from './driver/moving'
 import { settingsPortal } from './driver/settingsPortal'
-import { askForLessMotion, asksForLessMotion } from './driver/systemMotion'
+import { askForLessMotion, leaveMotionAs, asksForLessMotion } from './driver/systemMotion'
 
 const homeOf = () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
@@ -122,6 +122,6 @@ test('takes less motion from a Mac’s or Windows’ own setting, and gives it b
       await again.close()
     }
   } finally {
-    askForLessMotion(before)
+    leaveMotionAs(before)
   }
 })
