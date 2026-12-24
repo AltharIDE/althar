@@ -228,12 +228,17 @@ export const loaded = async (timeout: number) => {
     const asked = (window as any).__askedOfWorkers as ReadonlySet<string>
     while (asked.size > 0) await new Promise((resolve) => setTimeout(resolve, 10))
   }
+  // A recording's poster is made of its first frame, and drawn once it is; one still on its way for good is left at that.
+  const posters = async () => {
+    for (let waited = 0; waited < 500 && document.querySelector('span[data-state="loading"]') !== null; waited += 10)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+  }
   // A diagram is drawn in the page by a module fetched for it, and takes the place of its source once it is.
   const drawn = async () => {
     while (document.querySelector('[data-drawing]') !== null) await new Promise((resolve) => setTimeout(resolve, 10))
   }
   await Promise.race([
-    Promise.all([document.fonts.ready, answered(), drawn(), ...pictures]),
+    Promise.all([document.fonts.ready, answered(), drawn(), posters(), ...pictures]),
     new Promise((resolve) => setTimeout(resolve, timeout)),
   ])
   return document.fonts.status === 'loaded' && [...document.images].every((image) => image.complete)
@@ -562,18 +567,20 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     const contained = /\b(paint|content|strict)\b/.test(own.contain)
     if ((clipX || clipY || contained) && own.display !== 'inline') {
       const box = element.getBoundingClientRect()
+      // Its own sizes are said before its `zoom`, and its box after it.
+      const zoom = element.currentCSSZoom ?? 1
       // `clientWidth` and `clientHeight` are whole: where they are the box's own, rounded, it clips at its own edge.
-      const across = box.width - Number.parseFloat(own.borderLeftWidth) - Number.parseFloat(own.borderRightWidth)
-      const down = box.height - Number.parseFloat(own.borderTopWidth) - Number.parseFloat(own.borderBottomWidth)
-      const wide = Math.abs(across - element.clientWidth) < 1 ? across : element.clientWidth
-      const tall = Math.abs(down - element.clientHeight) < 1 ? down : element.clientHeight
+      const across = box.width - (Number.parseFloat(own.borderLeftWidth) + Number.parseFloat(own.borderRightWidth)) * zoom
+      const down = box.height - (Number.parseFloat(own.borderTopWidth) + Number.parseFloat(own.borderBottomWidth)) * zoom
+      const wide = Math.abs(across - element.clientWidth * zoom) < 1 ? across : element.clientWidth * zoom
+      const tall = Math.abs(down - element.clientHeight * zoom) < 1 ? down : element.clientHeight * zoom
       const inner =
         own.transform === 'none'
           ? {
-              left: box.left + element.clientLeft,
-              top: box.top + element.clientTop,
-              right: box.left + element.clientLeft + wide,
-              bottom: box.top + element.clientTop + tall,
+              left: box.left + element.clientLeft * zoom,
+              top: box.top + element.clientTop * zoom,
+              right: box.left + element.clientLeft * zoom + wide,
+              bottom: box.top + element.clientTop * zoom + tall,
             }
           : ltrb(box)
       rect = {

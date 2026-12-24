@@ -59,6 +59,13 @@ test('a chat with no project: asked from the home, open there at once, answered 
     await chats.getByRole('button', { name: /^Hi\b/ }).click()
     // Its composer has the keys again, as the first time.
     await expect(middle.getByRole('textbox').last()).toBeFocused()
+    // What a slash offers there is a conversation's, and nothing of a board, a change or a run, which a chat has none of.
+    await page.keyboard.type('/')
+    const offered = page.getByRole('listbox', { name: 'Commands' })
+    await expect(offered.getByRole('option', { name: /\/rename/ })).toBeVisible()
+    await expect(offered.getByRole('option', { name: /\/(scratch|board|change|run)/ })).toHaveCount(0)
+    await page.keyboard.press('Backspace')
+    await expect(offered).toHaveCount(0)
     await middle.getByRole('button', { name: 'Chat options' }).click()
     await expect(page.getByRole('menuitem', { name: 'Archive' })).toBeVisible()
     await page.still()
