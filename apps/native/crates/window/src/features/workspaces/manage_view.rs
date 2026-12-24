@@ -62,9 +62,14 @@ impl RenderOnce for NameField {
         });
         if heard.read(cx).is_none() {
             let (model, kept) = (self.model.clone(), self.kept.clone());
-            let hearing = window.subscribe(&line, cx, move |line, event, _, cx| match event {
+            let hearing = window.subscribe(&line, cx, move |line, event, window, cx| match event {
                 InputEvent::Change => {
-                    let typed: String = line.read(cx).value().chars().take(LONGEST).collect();
+                    let mut typed = line.read(cx).value();
+                    // What is typed past it isn't shown either, or it would seem kept.
+                    if typed.chars().count() > LONGEST {
+                        typed = typed.chars().take(LONGEST).collect::<String>().into();
+                        line.update(cx, |line, cx| line.set_value(typed.clone(), window, cx));
+                    }
                     model.type_name(&typed);
                 }
                 InputEvent::Blur | InputEvent::PressEnter { .. } => {
