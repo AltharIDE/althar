@@ -21,14 +21,6 @@ test.skip(
   'Windows’ own, for the native app, on a computer thrown away after',
 )
 
-const FORWARDED = [
-  'D3D11CreateDeviceAndSwapChain',
-  'D3D11On12CreateDevice',
-  'D3D11CoreCreateDevice',
-  'CreateDirect3D11DeviceFromDXGIDevice',
-  'CreateDirect3D11SurfaceFromDXGISurface',
-]
-
 /** What is on the screen itself, whatever the app says it draws. */
 const onScreen = (path: string) => {
   powershell(`
@@ -44,7 +36,6 @@ test('is drawn again after its graphics device is lost, and lost once more', asy
   const made = mkdtempSync(join(tmpdir(), 'althar-d3d11-'))
   execFileSync('rustc', [
     ...['--edition', '2024', '--crate-type', 'cdylib', '--crate-name', 'd3d11', '-O', '--out-dir', made],
-    ...FORWARDED.flatMap((name) => ['-C', `link-arg=/EXPORT:${name}=C:\\Windows\\System32\\d3d11.${name}`]),
     join('..', 'native', 'scripts', 'loseDevice', 'd3d11.rs'),
   ])
   copyFileSync(join(made, 'd3d11.dll'), beside)
