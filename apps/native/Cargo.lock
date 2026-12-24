@@ -627,6 +627,7 @@ dependencies = [
  "aes",
  "althar-client",
  "althar-contract",
+ "althar-ways",
  "althar-words",
  "async-channel",
  "async-io",
@@ -702,10 +703,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "althar-ways"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "percent-encoding",
+ "url",
+]
+
+[[package]]
 name = "althar-web"
 version = "0.0.0"
 dependencies = [
  "althar-shell",
+ "althar-ways",
  "althar-words",
  "base64 0.22.1",
  "bzip2",
@@ -713,7 +724,6 @@ dependencies = [
  "httparse",
  "icu_normalizer",
  "memmap2",
- "percent-encoding",
  "serde",
  "serde_json",
  "sha2",

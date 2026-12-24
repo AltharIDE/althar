@@ -20,6 +20,8 @@ althar-contract = { path = "../contract" }
 althar-client = { path = "../client" }
 # What the shell says to the person, a notification's words, a keyring's refusal or a report's, in the app's language.
 althar-words = { path = "../words" }
+# The way out through the system's proxies, which a canvas's pages go by too (runtime/relay.rs).
+althar-ways = { path = "../ways" }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 # Chromium's OSCrypt, as Electron's safeStorage seals: AES with a key made by PBKDF2-HMAC-SHA1 (system/oscrypt.rs). Both
