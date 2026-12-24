@@ -33,7 +33,8 @@ const app = () => {
 }
 const mode = (root: string, path: string) => statSync(join(root, path)).mode & 0o7777
 
-describe('the modes of what ships', () => {
+// Group and other write bits exist only on POSIX; Windows reports every file as 0666 and ignores chmod. The check runs only where Linux packages are made.
+describe.skipIf(process.platform === 'win32')('the modes of what ships', () => {
   it('names every file and folder the group or others may write, and not a symlink', () => {
     const root = app()
     expect(writableByOthers(root).map((path) => path.slice(root.length + 1))).toEqual(
