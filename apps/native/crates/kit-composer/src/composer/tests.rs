@@ -2,7 +2,10 @@
 //! and `Commands/picks`' component cases), as the native `Composer` takes them: a window with the composer in it,
 //! its field focused, its words typed and its keys pressed, what a consumer is told read back.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use althar_kit::foundations::IconName;
 use gpui_kit::{IntoElement as _, Role, SharedString, VisualTestContext};
@@ -1764,4 +1767,34 @@ fn a_key_pressed_as_a_composer_takes_anothers_place_goes_to_it() {
     });
     frame(cx);
     assert_eq!(*submitted.borrow(), ["second: Make it calmer"]);
+}
+
+/// Its field's Enter reached the field again through what the commands put in it, and every composer drawn stayed: its
+/// words as they were laid out, and all its handlers hold.
+#[test]
+fn one_no_longer_drawn_is_let_go_with_its_handlers() {
+    let mut app = app();
+    let (held, shown) = (Rc::new(()), Rc::new(Cell::new(true)));
+    let cx = open(&mut app, {
+        let (held, shown) = (held.clone(), shown.clone());
+        move |_, _| {
+            if !shown.get() {
+                return gpui_kit::div().into_any_element();
+            }
+            let held = held.clone();
+            let on = ComposerHandlers {
+                on_submit: Some(Rc::new(move |_, _, _| drop(held.clone()))),
+                ..ComposerHandlers::default()
+            };
+            Composer::new("composer", ComposerProps::default())
+                .handlers(on)
+                .into_any_element()
+        }
+    });
+    frame(cx);
+    assert!(Rc::strong_count(&held) > 2);
+    shown.set(false);
+    // A frame without it, and the one its states went with is gone.
+    (0..3).for_each(|_| frame(cx));
+    assert_eq!(Rc::strong_count(&held), 2, "the test's and its screen's");
 }
