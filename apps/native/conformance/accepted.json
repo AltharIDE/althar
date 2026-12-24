@@ -64,6 +64,133 @@
     "by": "native-window-rooms"
   },
   {
+    "case": "thread-gallery--recording/*@*",
+    "component": "Gallery",
+    "rules": ["motion"],
+    "saying": [
+      "at 16 ms, img \"opening.gif\" *: opacity *",
+      "at 33 ms, img \"opening.gif\" *: opacity *",
+      "at 50 ms, img \"opening.gif\" *: opacity *",
+      "at 75 ms, img \"opening.gif\" *: opacity *",
+      "at 0 ms, native draws img \"opening.gif\" [1], which the web doesn't"
+    ],
+    "reason": "The web's recording is fetched and decoded before it fades in, a frame after native's, which is there. How it fades is the web's",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-threadnavigator--*/*@*",
+    "component": "TaskFace",
+    "rules": ["motion"],
+    "saying": [
+      "motion.json is missing on native",
+      "at * ms, part \"tick*\" is drawn on the web and not on native",
+      "at * ms, native draws part \"tick*\", which the web doesn't",
+      "at * ms, part \"tick*\": opacity *"
+    ],
+    "reason": "The web's navigator reads which message is in view as the thread is still on its way to its end, or once it is there, whichever comes first from one capture to the next, so its ticks fade from the first message's or don't; native reads it once the thread is laid out at its end",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-thread--hands-back/*@*",
+    "component": "Thread",
+    "rules": ["motion"],
+    "saying": ["at * ms, part \"tick*\"*", "motion.json is missing on native"],
+    "reason": "The web's navigator reads which message is in view as the thread is still on its way to its end, or once it is there, whichever comes first from one capture to the next, so its ticks fade from the first message's or don't; native reads it once the thread is laid out at its end",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-relayed--*/*@2",
+    "component": "Relayed",
+    "rules": ["texts"],
+    "saying": ["\"*keys 1–9 and ←/→ switch too. (2)*\" at * isn't on native"],
+    "reason": "ours: The line after the last that fits stands a pixel into its box, under a mask that is clear there: the web counts it as drawn at 1.05 px and native doesn't. Neither shows any of it",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "screens-home--all-states/*@*",
+    "component": "Home",
+    "rules": ["boxes"],
+    "saying": ["region \"Why is my Mac slow\" *: left 46.28 → 42.89, *", "article \"*\" *: left 46.28 → 42.89, *"],
+    "reason": "The story's cells are drawn at `zoom: 0.66`, which leaves a scrollbar's room as wide as it was: the thread's column is 5 px less at each side in the web's. Nothing in the app is zoomed so",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "screens-home--all-states/*@1",
+    "component": "Home",
+    "rules": ["pixels"],
+    "saying": ["a spot at 620, 325, *", "a spot at 490, 135, *"],
+    "reason": "The story's cells are drawn at `zoom: 0.66`: a dot of 5 px is 3 of the screen's across in Chromium and 4 natively, and a project's mark stands a part of a pixel off. Nothing in the app is zoomed so",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "screens-home--busy/dark@1",
+    "component": "Home",
+    "rules": ["pixels"],
+    "saying": ["0.5?% of the pixels judged differ *"],
+    "reason": "ours: the play presses Decide, which is scrolled to first: Chromium goes on to the next whole pixel and the gallery's play stops at the one before, so the column stands a pixel lower natively",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-thread--hands-back/dark@1",
+    "component": "Thread",
+    "rules": ["pixels"],
+    "saying": ["a spot at 130, 680, *", "a spot at 485, 680, *", "a spot at 115, 680, *", "a spot at 470, 680, *"],
+    "reason": "ours: a picture whose box starts at 682.59 is drawn from there natively and from half a pixel over it by Chromium, so its smallest letters are smoothed otherwise; in light it is under what may differ",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-threadnavigator--with-screenshots-in-narrow-pane/*@1",
+    "component": "TaskFace",
+    "rules": ["pixels"],
+    "saying": ["a spot at 45, 815, *"],
+    "reason": "ours: The play scrolls the pictures to the middle, which falls a quarter of a pixel from half of one: the thread stands a pixel lower on the web, and a line cut by the composer shows a row less",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-selectedwords--scrolled-under-the-bar*/*@*",
+    "component": "TaskFace",
+    "rules": ["motion"],
+    "saying": [
+      "at * ms, part \"edge\" is drawn on the web and not on native",
+      "at * ms, native draws part \"sheet\", which the web doesn't",
+      "at * ms, part \"sheet\"*"
+    ],
+    "reason": "ours: A browser says a scroll the frame after it, so the sheet comes back a frame later on the web; and the shadow under the bar eases in there from the scroll to the thread's end, which the gallery does before its first frame (task_face.rs tests that it eases)",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-task-thread--live-turn/*@*",
+    "component": "TaskThread",
+    "rules": ["motion"],
+    "saying": ["at 2500 ms, part \"sheen*", "at 3000 ms, part \"sheen*"],
+    "reason": "ours: Its work starts on a timer of 2.2 s, which is 132 frames to the nanosecond: native shows it in that frame and the web in the next, and the light over its words is that frame further on",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-markdown--diagram-source/*@*",
+    "component": "Markdown",
+    "rules": ["motion"],
+    "saying": ["at 0 ms, native draws part \"copy\", which the web doesn't"],
+    "reason": "The web's diagram is drawn by a module still being fetched as the clock starts, so its corner isn't there in the first frame; native's is, at an opacity of 0",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-graph--all-states/*@*",
+    "component": "Graph",
+    "rules": ["motion"],
+    "saying": ["at * ms, button \"Undo\" * is drawn on the web and not on native"],
+    "reason": "ours: Undo's time left goes from 10s to 9s as the window ends, and the button is narrower by it, on both. The web lists a box laid out anew as a move where anything of it eased",
+    "by": "native-window-rooms"
+  },
+  {
+    "case": "thread-permission--allow-always-by-prefix/*@*",
+    "component": "Permission",
+    "rules": ["motion"],
+    "saying": ["at * ms, part \"card\"*"],
+    "reason": "ours: The play presses Allow as the list it picked from has gone: on the web in the frame its exit ends, natively in the one after, as the list is drawn shut in that one. The card's motion is held to the web by the stories that answer without a list",
+    "by": "native-window-rooms"
+  },
+  {
     "case": "screens-whatsnew--from-the-release-before/*@*",
     "component": "WhatsNew",
     "rules": ["motion"],
