@@ -1,9 +1,9 @@
 //! The code a thread's agent names, as its screen draws it (the renderer's `shared/code/codeHost.tsx`): each name found
 //! where the agent works is a chip, and a press on it opens the file beside the thread, on the conversation's workbench.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use althar_client::reads::Watch;
 use althar_client::{HERE, Workspace};
@@ -12,12 +12,12 @@ use althar_kit::primitives::{Align, Button, ButtonSize, Menu, MenuItem, SplitBut
 use althar_kit_reads::code as kit;
 use althar_kit_reads::diff::DiffLine;
 use althar_kit_reads::shell::{
-    CodeShell, FoundNames, ThreadShell, ThreadShellProvider, thread_shell,
+    CodeShell, FoundNames, NameAt, Sought, ThreadShell, ThreadShellProvider, thread_shell,
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, KeyDownEvent, Keystroke, ParentElement as _,
-    RenderOnce, SharedString, Window, div,
+    AnyElement, App, Bounds, ElementId, IntoElement, KeyDownEvent, Keystroke, ParentElement as _,
+    Pixels, RenderOnce, SharedString, Window, div,
 };
 use indexmap::IndexMap;
 use jiff::Timestamp;
@@ -234,6 +234,9 @@ pub fn editors_elsewhere(workspace: &str, cx: &App) -> Option<Rc<dyn WorkspaceEd
         .and_then(|elsewhere| (elsewhere.0)(workspace))
 }
 
+/// Where a name stepped to is, for as long as the thread waits to be told ([`NameAt`]).
+type WhereNamed = Weak<Cell<Option<Bounds<Pixels>>>>;
+
 struct Beside {
     workspace: Rc<Workspace>,
     host: CodeHost,
@@ -247,6 +250,8 @@ struct Beside {
     clear_under: RefCell<Option<Rc<dyn Fn()>>>,
     /// The item the one open was pressed in, where it was pressed in the thread.
     from: RefCell<Option<String>>,
+    /// The name stepped to, while the thread brings it into view.
+    sought: RefCell<Option<(Named, WhereNamed)>>,
     steps: RefCell<Option<Steps>>,
     /// The name pointed at, as its peek reads it.
     peeked: RefCell<Option<(SharedString, Rc<CodePanel>)>>,
@@ -285,6 +290,7 @@ impl CodeBeside {
             open: RefCell::default(),
             clear_under: RefCell::default(),
             from: RefCell::default(),
+            sought: RefCell::default(),
             steps: RefCell::default(),
             peeked: RefCell::default(),
             task_id: RefCell::default(),
@@ -463,10 +469,22 @@ impl CodeBeside {
                 }) as _
             }),
             opened,
+            sought: self.sought(),
             close: Some(Rc::new(move |_, _| {
                 closes.close();
             })),
         }
+    }
+
+    /// The name being brought into view, until it has been.
+    fn sought(&self) -> Option<Sought> {
+        let sought = self.0.sought.borrow();
+        let (named, at) = sought.as_ref()?;
+        Some(Sought {
+            said_in: named.said_in.clone().into(),
+            key: named.key.clone().into(),
+            at: at.upgrade()?,
+        })
     }
 
     fn wire_of(&self, found: &kit::FoundCode) -> Option<CodeFound> {
@@ -535,9 +553,9 @@ impl CodeBeside {
         })
     }
 
-    /// Opens the thread's next name, or its last, that names other code: the item it is in, for the screen to bring into
-    /// view.
-    pub fn step(&self, items: &[String], forward: bool) -> Option<String> {
+    /// Opens the thread's next name, or its last, that names other code: the item it is in, and where in the window it is
+    /// once drawn, for the screen to bring into view.
+    pub fn step(&self, items: &[String], forward: bool) -> Option<(String, NameAt)> {
         let names = self.names_in(items);
         let (from, key) = (self.0.from.borrow().clone(), self.open_key());
         let open = key.as_ref().map(|key| (from.as_deref(), key.as_ref()));
@@ -545,7 +563,9 @@ impl CodeBeside {
         let found = self.0.wire.borrow().get(named.key.as_str()).cloned()?;
         self.open(found, false);
         *self.0.from.borrow_mut() = Some(named.said_in.clone());
-        Some(named.said_in)
+        let at = NameAt::default();
+        *self.0.sought.borrow_mut() = Some((named.clone(), Rc::downgrade(&at)));
+        Some((named.said_in, at))
     }
 
     /// The peek over a name: its lines as it first shows, where they were read from, and the ways on (`CodePeekOf`).

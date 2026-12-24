@@ -64,6 +64,7 @@ mod stills;
 mod task_folders;
 mod tools_here;
 mod tray;
+mod trial;
 mod tunnels;
 mod unopened;
 mod unstarted;
@@ -138,6 +139,10 @@ fn main() {
     };
     #[cfg(feature = "test-hooks")]
     hooks::fix_clock();
+    // Before anything of the person's is read, or an Althar that is open hears of it.
+    if trial::asked() {
+        trial::run();
+    }
     let places = Places::here();
     // One Althar for each profile: a second launch hands its arguments to the first, which comes forward, and goes.
     let launches = match instance::claim(
