@@ -1,0 +1,182 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 23:31:30 +0000
+Subject: [PATCH] A Mac's pickers are sheets of the window they are asked from
+
+As Electron has them, and AppKit's own apps: a window of its own could be
+lost behind the one it is for. What an alias stands for is what is
+picked.
+---
+ gpui_platform_macos/Cargo.toml                |  6 ++
+ .../src/gpui_platform_macos.rs                |  4 ++
+ gpui_platform_macos/src/platform.rs           | 28 +++++++--
+ gpui_platform_macos/tests/panel.rs            | 61 +++++++++++++++++++
+ 4 files changed, 95 insertions(+), 4 deletions(-)
+ create mode 100644 gpui_platform_macos/tests/panel.rs
+
+diff --git a/gpui_platform_macos/Cargo.toml b/gpui_platform_macos/Cargo.toml
+index d6a8513..cdfdcbb 100644
+--- a/gpui_platform_macos/Cargo.toml
++++ b/gpui_platform_macos/Cargo.toml
+@@ -55,6 +55,12 @@ path = "tests/question.rs"
+ harness = false
+ required-features = ["test-support"]
+ 
++[[test]]
++name = "panel"
++path = "tests/panel.rs"
++harness = false
++required-features = ["test-support"]
++
+ [dependencies.gpui]
+ version = "=0.3.0"
+ default-features = false
+diff --git a/gpui_platform_macos/src/gpui_platform_macos.rs b/gpui_platform_macos/src/gpui_platform_macos.rs
+index d3e44ba..6be3107 100644
+--- a/gpui_platform_macos/src/gpui_platform_macos.rs
++++ b/gpui_platform_macos/src/gpui_platform_macos.rs
+@@ -49,6 +49,10 @@ pub use platform::MacPlatform;
+ #[cfg(feature = "test-support")]
+ #[doc(hidden)]
+ pub use window::alert_of;
++/// How a picker is put over a window, for a test of it.
++#[cfg(feature = "test-support")]
++#[doc(hidden)]
++pub use platform::show_panel;
+ 
+ trait BoolExt {
+     fn to_objc(self) -> Bool;
+diff --git a/gpui_platform_macos/src/platform.rs b/gpui_platform_macos/src/platform.rs
+index 6727dc3..d0b9222 100644
+--- a/gpui_platform_macos/src/platform.rs
++++ b/gpui_platform_macos/src/platform.rs
+@@ -35,7 +35,7 @@ use objc2_app_kit::{
+     NSAppearanceNameVibrantLight, NSApplication, NSApplicationActivationPolicy,
+     NSApplicationOcclusionState, NSControlStateValueOn, NSCursor, NSDocumentController,
+     NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
+-    NSSavePanel, NSScroller, NSScrollerStyle, NSWorkspace, NSWorkspaceDidWakeNotification,
++    NSSavePanel, NSScroller, NSScrollerStyle, NSWindow, NSWorkspace, NSWorkspaceDidWakeNotification,
+     NSWorkspaceWillSleepNotification,
+ };
+ use objc2_foundation::{
+@@ -681,7 +681,7 @@ impl MacPlatform {
+                     }
+                 });
+ 
+-                panel.beginWithCompletionHandler(&handler);
++                show_panel(&panel, window_asked_from().as_deref(), &handler);
+             })
+             .detach();
+ 
+@@ -689,6 +689,25 @@ impl MacPlatform {
+     }
+ }
+ 
++/// The window a panel is asked from: the app's main one, unless it has a sheet over it already.
++fn window_asked_from() -> Option<Retained<NSWindow>> {
++    let main_thread = MainThreadMarker::new()?;
++    let window = NSApplication::sharedApplication(main_thread).mainWindow()?;
++    window.attachedSheet().is_none().then_some(window)
++}
++
++/// Shows a panel as a sheet of the window it is asked from, or by itself where there is none.
++pub fn show_panel(
++    panel: &NSSavePanel,
++    window: Option<&NSWindow>,
++    answered: &block2::DynBlock<dyn Fn(NSModalResponse)>,
++) {
++    match window {
++        Some(window) => panel.beginSheetModalForWindow_completionHandler(window, answered),
++        None => panel.beginWithCompletionHandler(answered),
++    }
++}
++
+ impl Platform for MacPlatform {
+     fn platform_info(&self) -> gpui::PlatformInfo {
+         gpui::PlatformInfo {
+@@ -1093,7 +1112,8 @@ impl Platform for MacPlatform {
+                 panel.setAllowsMultipleSelection(options.multiple);
+ 
+                 panel.setCanCreateDirectories(true);
+-                panel.setResolvesAliases(false);
++                // What an alias stands for is what the person means by it.
++                panel.setResolvesAliases(true);
+ 
+                 let kinds = PanelKinds::offer(&panel, &options);
+ 
+@@ -1134,7 +1154,7 @@ impl Platform for MacPlatform {
+                     panel.setPrompt(Some(&NSString::from_str(prompt.as_str())));
+                 }
+ 
+-                panel.beginWithCompletionHandler(&handler);
++                show_panel(&panel, window_asked_from().as_deref(), &handler);
+             })
+             .detach();
+         done_rx
+diff --git a/gpui_platform_macos/tests/panel.rs b/gpui_platform_macos/tests/panel.rs
+new file mode 100644
+index 0000000..e66d00b
+--- /dev/null
++++ b/gpui_platform_macos/tests/panel.rs
+@@ -0,0 +1,61 @@
++//! A picker is a sheet of the window it is asked from, as a Mac's own apps have it. AppKit makes one on the main thread
++//! alone, which no test of the usual harness runs on, so this one has a `main` of its own.
++
++#[cfg(target_os = "macos")]
++fn main() {
++    use std::{cell::Cell, rc::Rc};
++
++    use block2::RcBlock;
++    use objc2::{AnyThread as _, MainThreadOnly as _};
++    use objc2_app_kit::{
++        NSApplication, NSBackingStoreType, NSModalResponse, NSModalResponseCancel, NSOpenPanel,
++        NSWindow, NSWindowStyleMask,
++    };
++    use objc2_foundation::{
++        MainThreadMarker, NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSRunLoop, NSSize,
++    };
++
++    let main_thread = MainThreadMarker::new().expect("a program's main is on its main thread");
++    let _app = NSApplication::sharedApplication(main_thread);
++    let window = unsafe {
++        NSWindow::initWithContentRect_styleMask_backing_defer(
++            NSWindow::alloc(main_thread),
++            NSRect::new(NSPoint::new(100., 100.), NSSize::new(800., 600.)),
++            NSWindowStyleMask::Titled,
++            NSBackingStoreType::Buffered,
++            false,
++        )
++    };
++    // SAFETY: it is held here for as long as it is used.
++    unsafe { window.setReleasedWhenClosed(false) };
++    window.orderFront(None);
++
++    let turn_until = |what: &str, holds: &dyn Fn() -> bool| {
++        for _ in 0..200 {
++            if holds() {
++                return;
++            }
++            let soon = NSDate::initWithTimeIntervalSinceNow(NSDate::alloc(), 0.05);
++            NSRunLoop::currentRunLoop()
++                .runMode_beforeDate(unsafe { NSDefaultRunLoopMode }, &soon);
++        }
++        panic!("{what} within ten seconds");
++    };
++    let answer = Rc::new(Cell::new(None));
++    let answered = RcBlock::new({
++        let answer = answer.clone();
++        move |response: NSModalResponse| answer.set(Some(response))
++    });
++    let panel = NSOpenPanel::openPanel(main_thread);
++    gpui_platform_macos::show_panel(&panel, Some(&window), &answered);
++    turn_until("no sheet over the window", &|| {
++        window.attachedSheet().is_some()
++    });
++    window.endSheet_returnCode(&panel, NSModalResponseCancel);
++    turn_until("no answer", &|| answer.get().is_some());
++    assert_eq!(answer.get(), Some(NSModalResponseCancel));
++    println!("a picker is a sheet of its window");
++}
++
++#[cfg(not(target_os = "macos"))]
++fn main() {}

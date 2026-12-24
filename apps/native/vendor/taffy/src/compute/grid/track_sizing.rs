@@ -6,7 +6,6 @@ use crate::compute::common::alignment::child_first_baseline;
 use crate::geometry::{AbstractAxis, Line, Size};
 use crate::style::CalcHandle;
 use crate::style::{AlignContent, AlignContentKeyword, AvailableSpace};
-use crate::style_helpers::TaffyMinContent;
 use crate::tree::{LayoutPartialTree, LayoutPartialTreeExt, SizingMode};
 use crate::util::sys::{Vec, f32_max, f32_min};
 use crate::util::{FrontBackVecBuilder, MaybeMath, ResolveOrZero};
@@ -284,7 +283,7 @@ pub(super) fn track_sizing_algorithm<Tree: LayoutPartialTree>(
 
     // 11.5.1 Shim item baselines
     if has_baseline_aligned_item {
-        resolve_item_baselines(tree, axis, items, inner_node_size);
+        resolve_item_baselines(tree, axis, items, inner_node_size, None);
     }
 
     // If all tracks have a fixed min track sizing function and base_size = growth_limit,
@@ -451,11 +450,15 @@ fn initialize_track_sizes(
 }
 
 /// 11.5.1 Shim baseline-aligned items so their intrinsic size contributions reflect their baseline alignment.
-fn resolve_item_baselines(
+///
+/// An item's baseline is where it is at the width it has: its columns', once they are sized (`columns`). Before
+/// that it is measured at its least, where words that break wrap to more lines than they will take.
+pub(super) fn resolve_item_baselines(
     tree: &mut impl LayoutPartialTree,
     axis: AbstractAxis,
     items: &mut [GridItem],
     inner_node_size: Size<Option<f32>>,
+    columns: Option<&[GridTrack]>,
 ) {
     // Sort items by track in the other axis (row) start position so that we can iterate items in groups which
     // are in the same track in the other axis (row)
@@ -501,11 +504,22 @@ fn resolve_item_baselines(
                 continue;
             }
 
+            let width = columns.map(|columns| {
+                let area: f32 = columns[item.track_range_excluding_lines(AbstractAxis::Inline)]
+                    .iter()
+                    .map(|track| track.base_size)
+                    .sum();
+                let margin = item.margin.resolve_or_zero(Some(area), |val, basis| tree.calc(val, basis));
+                f32_max(area - margin.horizontal_axis_sum(), 0.0)
+            });
             let measured_size_and_baselines = tree.perform_child_layout(
                 item.node,
                 Size::NONE,
                 inner_node_size,
-                Size::MIN_CONTENT,
+                Size {
+                    width: width.map_or(AvailableSpace::MinContent, AvailableSpace::Definite),
+                    height: AvailableSpace::MinContent,
+                },
                 SizingMode::InherentSize,
                 Line::FALSE,
             );

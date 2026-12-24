@@ -24,10 +24,9 @@ const skill = (folder: string, name: string, description: string) => {
 const shoot = async (page: Win, name: string) => {
   await page.still()
   const list = page.getByRole('listbox', { name: 'Commands' })
-  const boxes = [
-    await page.getByRole('textbox', { name: /^Tell .* something/ }).boundingBox(),
-    (await list.count()) > 0 ? await list.boundingBox() : null,
-  ].filter((one) => one !== null)
+  const boxes = [await page.getByRole('textbox', { name: /^Tell .* something/ }).boundingBox(), await list.boxNow()].filter(
+    (one) => one !== null,
+  )
   const top = Math.min(...boxes.map((one) => one.y)) - 24
   const bottom = Math.max(...boxes.map((one) => one.y + one.height)) + 56
   const left = Math.min(...boxes.map((one) => one.x)) - 32

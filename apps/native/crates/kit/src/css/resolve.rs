@@ -533,6 +533,7 @@ fn compute(
     };
     css.extra.awaited = awaited.iter().filter_map(eased).flatten().collect();
     css.vars = settled;
+    css.current = own_colour.or(inherited);
     (css, vars)
 }
 

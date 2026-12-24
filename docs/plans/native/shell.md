@@ -63,6 +63,18 @@ release on the person's own folders, updated into the native package by its own 
 - Windows open where the system puts them, as Electron's did: neither app keeps where a window stood.
 - Words typed in the last seconds before the Electron app quits can be missing. Electron loses them, whichever app opens next.
 
+**The computer's side of it**, as the app is put in the other's place
+
+| What | On | How it stands | Held by |
+| --- | --- | --- | --- |
+| A system too old for the native app | a Mac before 13.5, Linux before glibc 2.34 (Ubuntu 20.04, Debian 11, RHEL 8) | The feed says what a version needs, and 0.13 and later leave it alone, saying nothing is newer. **0.12.1 and older read a Mac's and not Linux'**: their AppImage is replaced by one that can't start | runsHere.test.ts, nativeRelease.test.ts; packaging refuses a program that needs a newer glibc |
+| No driver to draw with | Linux without Vulkan, where Electron drew by itself | The system says why in a box of its own and Althar quits; before 23 December it ran on unseen | tried by hand on Linux; the boxes of a Mac and Windows nowhere |
+| Permissions: microphone, notifications, folders | a Mac | Kept by an app that meets the old one's signing requirement, which is asked of the package | `move-over`, in a signed release alone; that nothing is asked again, a person |
+| The login item | a Mac, Windows | One, of the app that is there | `scripts/moves/login.ts`; `move-over` (Windows) |
+| althar:// links | all | Open the app that is there | `move-over` (Windows); the package's smoke |
+| Pins: the Dock, the taskbar | a Mac, Windows | The app stays at its path, under its id, with one entry in the Start menu; the pin itself wasn't looked at | `move-over` (the path, the entry); a person |
+| Electron's program files | a Mac, Windows | None left | `move-over` |
+
 **Going back**, tried with the last release, 0.12.1, installed over the native app:
 
 - It opens no window. The native app's runtime moves the store on (from migration 120 to 129 today), and an older release refuses

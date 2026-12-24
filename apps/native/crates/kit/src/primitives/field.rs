@@ -477,7 +477,7 @@ impl RenderOnce for Field {
             });
         let description = self.description.clone();
         let large = self.props.size == FieldSize::Large && !self.area;
-        let disabled = self.props.disabled;
+        let disabled = self.props.disabled || crate::control::fieldset_disabled(cx);
         let invalid = self.props.invalid;
         let rows = self.props.rows.unwrap_or(5);
         let font = if large { LARGE } else { SIZE };
@@ -619,10 +619,6 @@ impl RenderOnce for Field {
                             }
                             on_change(value, window, cx)
                         }
-                        // A line left shows from its start again, as an `<input>` does.
-                        InputEvent::Blur => state.update(cx, |input, cx| {
-                            input.set_scroll_offset(gpui_kit::point(px(0.), px(0.)), cx)
-                        }),
                         InputEvent::PressEnter { .. } => {
                             let submit = handler
                                 .upgrade()
