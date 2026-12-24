@@ -11,7 +11,7 @@
  * release build with `--features test-hooks`. On Linux they run on a display of their own that no one sees.
  */
 
-import { cpSync, readdirSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, readdirSync, readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { chooseDisplay, displayEnv, onPath, startXvfb, type Xvfb } from '../../../desktop/scripts/display'
@@ -199,8 +199,16 @@ const capture = async (kind: 'electron' | 'native', scale: number, on: On) => {
             // An artifact's page is a view of its own over Electron's window, which the window's own picture leaves out.
             const paged = (await app.canvas.shown()) !== null
             const shot = { path: join(folder, 'shot.png') }
-            if (page === undefined || paged) await (paged ? app.canvas : window).screenshot(shot)
-            else await page.screenshot({ ...shot, scale: 'device' })
+            // Twice the same too: what fades in is among the lines read before it is seen. What never rests is taken as it is.
+            let [before, same] = [Buffer.alloc(0), false]
+            for (let time = 0; time < 5 && !same; time += 1) {
+              if (time > 0) await Bun.sleep(200)
+              if (page === undefined || paged) await (paged ? app.canvas : window).screenshot(shot)
+              else await page.screenshot({ ...shot, scale: 'device' })
+              const now = readFileSync(shot.path)
+              same = now.equals(before)
+              before = now
+            }
             const said = {
               story: screen.name,
               theme,
