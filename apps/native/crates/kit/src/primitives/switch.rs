@@ -165,7 +165,7 @@ mod tests {
     use gpui_kit::{IntoElement, accesskit};
 
     use super::Switch;
-    use crate::primitives::harness::{app, click, keys, nodes, open};
+    use crate::harness::{app, click, keys, nodes, open};
 
     /// The story's play: on, a press turns it off and says so; Space turns it back on.
     #[test]

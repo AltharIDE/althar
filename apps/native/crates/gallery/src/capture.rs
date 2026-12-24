@@ -427,6 +427,7 @@ fn next_frame(window: &mut Window, cx: &mut App) -> usize {
     crate::frame::frame_asked(asked);
     window.refresh();
     window.draw(cx).clear(cx);
+    crate::frame::check_kept(window);
     asked
 }
 

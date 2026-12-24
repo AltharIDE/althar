@@ -48,11 +48,6 @@ impl std::fmt::Display for NoGrammar {
 
 impl std::error::Error for NoGrammar {}
 
-/// The kit's languages: whether `lang` is one, by the name shiki.ts's table gives it.
-pub fn has_grammar(lang: &str) -> bool {
-    LANGUAGES.iter().any(|(name, _, _)| *name == lang)
-}
-
 /// The highlighter, made the first time a text is coloured, with no language until one is asked for.
 struct Shiki {
     highlighter: Highlighter,

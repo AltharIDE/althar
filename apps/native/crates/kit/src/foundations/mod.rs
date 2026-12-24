@@ -24,7 +24,7 @@ pub mod usage;
 pub mod vocabulary;
 pub mod vocabulary_text;
 
-pub use brands::{Brand, BrandDrawing, BrandPath, lab_brand, source_brand};
+pub use brands::{Brand, BrandDrawing, BrandPath};
 pub use code_host::CodeHost;
 pub use halftone_mark::{HalftoneMark, HalftoneMarkProps};
 pub use icon::{Icon, IconName, IconProps};
@@ -33,7 +33,7 @@ pub use light::{Light, LightFrame, LightMotion, LightProps};
 pub use logo::{LOGO_BORE, LOGO_SECTION, Logo, LogoProps};
 pub use looped::{ByScene, Flipped, MovedByScene, Moving};
 pub use marks::{BrandChip, BrandChipProps, BrandMark, BrandMarkProps};
-pub use project_mark::{ProjectInk, ProjectMark, ProjectMarkProps, project_ink};
+pub use project_mark::{ProjectInk, ProjectMark, ProjectMarkProps};
 pub use turning::Turning;
 pub use vocabulary::*;
 pub use vocabulary_text::*;

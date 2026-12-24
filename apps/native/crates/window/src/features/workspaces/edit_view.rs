@@ -14,7 +14,7 @@ use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, IntoElement, ParentElement as _, Window};
 
-use super::connect_view::{identity, more, option_fields};
+use super::connect_view::{LONGEST_HOST, identity, more, option_fields};
 use super::edit::{Edit, Options, Phase, options_of};
 
 static MANAGE: Module = Module::new("renderer/features/workspaces/ManageWorkspaces.module.css");
@@ -72,6 +72,7 @@ pub fn connection(edit: &Rc<Edit>, changed: Changed, done: Done) -> El {
                         .default_value(target.clone())
                         .aria_label(text.ssh_host)
                         .invalid(refused.is_some())
+                        .max_length(LONGEST_HOST)
                         // Edit connection was pressed to change the host: its field takes the keys.
                         .focus_when(Rc::new(Cell::new(edit.opens())))
                         .on_change({

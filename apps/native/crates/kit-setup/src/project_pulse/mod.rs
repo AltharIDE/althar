@@ -588,7 +588,6 @@ mod tests {
         renamed: &Log,
         inks: &Rc<RefCell<Vec<ProjectInk>>>,
     ) -> &'a mut gpui_kit::VisualTestContext {
-        app.update(gpui_kit::base::init);
         let (renamed, inks) = (renamed.clone(), inks.clone());
         let cx = open(app, move |_, _| {
             let (renamed, inks) = (renamed.clone(), inks.clone());
