@@ -47,6 +47,7 @@ pub mod resources;
 pub mod runtime;
 pub mod runtime_process;
 pub mod services;
+pub mod spelling;
 pub mod system;
 pub mod updates;
 pub mod windows;

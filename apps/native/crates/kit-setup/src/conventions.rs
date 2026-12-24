@@ -236,6 +236,7 @@ impl RenderOnce for NamingRule {
         };
 
         let field = Field::new(field_id.clone())
+            .spell_check(false)
             .default_value(value_text.to_string())
             .focus_when(refocus)
             .aria_label(

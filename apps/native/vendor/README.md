@@ -755,6 +755,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 175. **A keyboard with no keymap ends no app on Wayland** (`gpui_platform_linux`). A compositor may give a keyboard with no
     keymap, as one a program makes until it presses something, and its modifiers and keys unwrapped one. They are passed
     by, and a keymap that can't be read leaves the one before.
+176. **A wrong word is marked as Chromium marks it** (`gpui`, `gpui_renderer_wgpu`, `gpui_renderer_d3d11`,
+    `gpui_platform_apple`). GPUI's wave is nine pixels long and hangs from the font's descent.
+    `UnderlineStyle::spelling_mark` is Chromium's: six pixels long, begun at its top, and as far under the baseline as
+    Chromium puts it at each scale, the same under text of any size.
 177. **What a picture may do is what it is in a browser** (`gpui`). An SVG drawn as a picture shows the pictures written in it
     alone: usvg read a file by the path an `<image>` named, whoever wrote it, and waited on a pipe for ever. A picture that
     says it is larger than 1 GB decoded, one in an SVG and a GIF's frame among them, can't be drawn: its buffer was made by
@@ -762,6 +766,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 179. **A box scrolls to what a box inside it shows past its own edges** (`taffy`). Patch 85's scroll range counted a
     box's children alone, so what overflowed a box inside one, visibly, couldn't be scrolled to: a column wider than
     its side. As CSS's scrollable overflow has it, that counts too; what a box clips still doesn't.
+180. **An input marks its wrong words as Chromium does** (`gpui-base`). With patch 176's mark, where they had an editor's
+    diagnostic.
 182. **What is live is said to be, and what can be pressed is out of reach behind a dialog** (`gpui`). A status and an alert
     are live by their role, as ARIA has it, where AccessKit reads out only what a node says is live. Behind a modal
     dialog what is live still speaks (patch 109), and what holds it was kept with it: a Copy button, for the region in it

@@ -382,6 +382,7 @@ impl RenderOnce for FindBar {
             }
         };
         let field = Field::new((id.clone(), "field"))
+            .spell_check(false)
             .aria_label(t.find_label)
             .placeholder(t.find)
             .default_value(first)

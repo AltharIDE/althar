@@ -452,6 +452,7 @@ impl ConnectWorkspace {
         let held = (setup.phase.is_some() && setup.problem.is_none())
             || self.model.stage() == Stage::Connecting;
         let line = Field::new(("ssh-host", self.model.resets() as usize))
+            .spell_check(false)
             .default_value(self.model.target())
             .placeholder(t.host_placeholder)
             .read_only(held)
@@ -472,6 +473,7 @@ impl ConnectWorkspace {
         let t = &words().app.connections;
         let model = self.model.clone();
         let line = Field::new("pairing-code")
+            .spell_check(false)
             .default_value(self.model.code())
             .masked(true)
             .max_length(LONGEST_CODE)
@@ -936,6 +938,7 @@ pub(super) fn option_fields(
                     .child(El::new().tag("span").text(label))
                     .element(
                         Field::new((gpui_kit::ElementId::from(id), format!("option-{resets}")))
+                            .spell_check(false)
                             .default_value(value.clone())
                             .placeholder(hint)
                             .aria_label(label)

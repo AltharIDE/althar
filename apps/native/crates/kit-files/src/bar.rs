@@ -268,6 +268,7 @@ impl RenderOnce for Find {
             t.find_label,
             crate::field::Line {
                 on_change: self.on_words.clone(),
+                unchecked: true,
                 ..crate::field::Line::default()
             },
             window,

@@ -747,6 +747,7 @@ impl RenderOnce for RunList {
                 .element(
                     // A long list opens on its field, the first the popover focuses: you arrive typing.
                     Field::new((id.clone(), format!("find-{opened}")))
+                        .spell_check(false)
                         .placeholder(t.find)
                         .aria_label(t.find)
                         .on_change(move |value, window, cx| {

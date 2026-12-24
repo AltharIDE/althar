@@ -906,7 +906,7 @@ impl RenderOnce for Search {
                             .observe()
                             .into_any_element()
                     })
-                    .element(LineInput::new(&field)),
+                    .element(LineInput::new(&field).spell_check(false)),
             );
         if let Some(kbd) = self.kbd.clone() {
             line = line.element(Kbd::new(kbd));

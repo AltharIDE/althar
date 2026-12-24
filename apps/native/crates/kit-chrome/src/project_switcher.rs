@@ -296,6 +296,7 @@ impl RenderOnce for ProjectSwitcher {
                 muted_foreground: colour(theme.t_3),
                 caret: colour(theme.t_1),
                 selection: colour(theme.selection),
+                diagnostics: althar_kit::spelling::marks(),
                 ..InputEditorStyle::default()
             })
         });

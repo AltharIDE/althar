@@ -379,6 +379,7 @@ impl Compared {
         });
         let typed = self.on_draft;
         let mut field = Field::new(field_id)
+            .spell_check(false)
             .default_value(self.compared.value.to_string())
             // Changed by another, or put back, it is given again; typed here, it is what it holds.
             .given_again_on(state.read(cx).given.to_string())
