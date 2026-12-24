@@ -1131,7 +1131,7 @@ marked!(MainAttentionAwake: reason);
 marked!(MainProcesses: overlay computer dictation connection relay phones workers keychain file_managers store report);
 marked!(MainProcessesOverlay: chip whole_board);
 marked!(MainProcessesOverlayChip: comment close);
-marked!(MainProcessesComputer: stopped you_have_control resumed turn_ended expired not_approved_in_time finding waiting_for_task waiting_for_you approved declined agent_cancelled runtime_stopped task_ended window_closed quitting locked asleep session_changed layout_changed stopped_by_you observed_display);
+marked!(MainProcessesComputer: stopped you_have_control resumed turn_ended expired not_approved_in_time finding waiting_for_task waiting_for_you approved declined agent_cancelled runtime_stopped task_ended window_closed quitting locked asleep session_changed layout_changed stopped_by_you stop_key observed_display);
 marked!(MainProcessesDictation: process_stopped busy nothing);
 marked!(MainProcessesConnection: no_status closed invalid wsl);
 marked!(MainProcessesConnectionWsl: not_installed);

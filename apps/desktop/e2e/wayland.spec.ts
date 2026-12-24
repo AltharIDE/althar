@@ -9,6 +9,7 @@ import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { type App, appKind, expect, launch } from './driver/driver'
+import { copyPicture } from './driver/clipboard'
 import { openFirstProject, startTask, toConversation } from './driver/flows'
 import { dragByPointer, processOf } from './driver/frame'
 import { openBeside } from './driver/hooks'
@@ -96,6 +97,12 @@ test('types, copies and pastes with other programs, by the keyboard itself', asy
     copy(readFileSync(picture), '--type', 'image/png')
     seat('key', 'ctrl+v')
     await expect(app.window.getByRole('list', { name: '1 attachment to send' })).toBeVisible()
+    // And one Althar has copied is another program's to paste, as the picture it is.
+    if (appKind() === 'native') {
+      await copyPicture(app, picture)
+      await expect.poll(() => spawnSync('wl-paste', ['--list-types'], { encoding: 'utf8' }).stdout.split('\n')).toContain('image/png')
+      expect(spawnSync('wl-paste', ['--type', 'image/png']).stdout.equals(readFileSync(picture))).toBe(true)
+    }
   })
 })
 

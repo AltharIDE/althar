@@ -68,6 +68,7 @@ mod tray;
 mod trial;
 mod tunnels;
 mod unopened;
+mod unpacked;
 mod unstarted;
 mod updating;
 mod window_host;
@@ -154,7 +155,10 @@ fn main() {
         ),
     ) {
         Ok(instance::Claimed::First(launches)) => Some(launches),
-        Ok(instance::Claimed::Second) => return,
+        Ok(instance::Claimed::Second) => {
+            unpacked::leaves_the_files();
+            return;
+        }
         Err(error) => {
             eprintln!("Althar can't tell whether it is open already, and opens: {error}");
             None

@@ -8952,6 +8952,14 @@ impl Window {
             }
             RecognizedTouchGesture::Tap { down, up } => {
                 self.mouse_position = up.position;
+                // The pointer comes first, as a browser has a tap: what shows as it does can be tapped.
+                let comes = MouseMoveEvent {
+                    position: down.position,
+                    pressed_button: None,
+                    modifiers: down.modifiers,
+                };
+                cx.propagate_event = true;
+                self.dispatch_mouse_event(&comes, cx);
                 cx.propagate_event = true;
                 self.dispatch_mouse_event(&down, cx);
                 cx.propagate_event = true;
@@ -9031,6 +9039,10 @@ impl Window {
     }
 
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
+        // A press goes to what is there now, as a key does: one that comes with the pointer finds what its coming showed.
+        if event.is::<crate::MouseDownEvent>() && self.invalidator.is_dirty() {
+            self.draw(cx).clear(cx);
+        }
         self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -13444,6 +13456,68 @@ mod tests {
             said(cx),
             [one("Dialog", "", false), one("Label", "Words in it", false)]
         );
+    }
+
+    /// A button there only while the pointer is over the row it is in, and how often it was pressed.
+    struct Shows {
+        over: bool,
+        pressed: Rc<Cell<usize>>,
+    }
+
+    impl Render for Shows {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let pressed = self.pressed.clone();
+            div()
+                .id("row")
+                .size(px(100.))
+                .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                    this.over = *over;
+                    cx.notify();
+                }))
+                .children(self.over.then(|| {
+                    div()
+                        .id("shown")
+                        .size(px(50.))
+                        .on_click(move |_, _, _| pressed.set(pressed.get() + 1))
+                }))
+        }
+    }
+
+    #[gpui::test]
+    fn a_press_that_comes_with_the_pointer_finds_what_its_coming_shows(cx: &mut TestAppContext) {
+        let pressed = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view(|_, _| Shows {
+            over: false,
+            pressed: pressed.clone(),
+        });
+        let (position, modifiers) = (crate::point(px(10.), px(10.)), crate::Modifiers::default());
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            // All before a frame is drawn.
+            for event in [
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers,
+                }),
+                PlatformInput::MouseDown(crate::MouseDownEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                }),
+            ] {
+                window.dispatch_event(event, cx);
+            }
+        });
+        assert_eq!(pressed.get(), 1);
     }
 
     /// A part of each kind that takes the focus, and the keys each heard.

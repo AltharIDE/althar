@@ -1,0 +1,38 @@
+import { deepEqual, equal } from 'node:assert/strict'
+import { test } from 'node:test'
+
+import type { Sample } from './memory'
+import { type App, compare, type Phase, type Result, summarise } from './result'
+
+const phase = (name: string, mb: number): Phase => {
+  const process = { role: 'window', mb, detail: {} }
+  const sample = { at: 0, total: mb, runtime: 0, whole: { total: mb }, foreign: 0, processes: [process] }
+  return summarise(name, [sample as unknown as Sample])
+}
+const result = (app: App, ...phases: ReadonlyArray<Phase>) =>
+  ({
+    app,
+    driven: true,
+    machine: { platform: 'linux' },
+    measure: 'PSS',
+    window: { width: 1100, height: 800 },
+    seed: { version: 1 },
+    phases,
+  }) as unknown as Result
+
+test('the native app is held to its share of Electron’s, in every phase', () => {
+  const electron = result('electron', phase('settled', 400), phase('scrolled', 500))
+  equal(compare('thread-282', electron, result('native', phase('settled', 170), phase('scrolled', 200))).passed, true)
+  equal(compare('thread-282', electron, result('native', phase('settled', 170), phase('scrolled', 300))).passed, false)
+})
+
+test('a run that measured nothing, or not all the scenario has, passes no budget', () => {
+  const electron = result('electron', phase('settled', 400), phase('scrolled', 500))
+  deepEqual(compare('thread-282', electron, result('native', phase('settled', 170), phase('scrolled', 0))).problems, [
+    'thread-282: native held nothing in the phase scrolled',
+  ])
+  const alike = [result('electron', phase('settled', 400)), result('native', phase('settled', 170))] as const
+  equal(compare('thread-282', ...alike).problems.length, 2)
+  equal(compare('ten-tasks', ...alike).passed, true)
+  equal(compare('ten-tasks', result('electron'), result('native')).passed, false)
+})
