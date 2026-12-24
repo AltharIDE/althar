@@ -386,7 +386,7 @@ impl WindowView {
             phones: None,
             links: Links::default(),
             around: cx.new(|cx| Around::new(runtime, host.clone(), cx)),
-            preferences: PreferenceStore::new(host.clone()),
+            preferences: PreferenceStore::shared(&host, cx),
             settings: HashMap::new(),
             new_projects: HashMap::new(),
             kept_chats: None,
