@@ -1,5 +1,6 @@
 //! A canvas of boards' keys on its panel, in a window in small: they stay its own as one version's view gives way to
 //! another's.
+#![cfg(feature = "views")]
 
 mod support;
 
