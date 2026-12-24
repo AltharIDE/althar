@@ -1607,7 +1607,7 @@ impl Body<'_> {
         };
         // The box goes, and the view takes its focus back, as Radix's `FocusScope` does: Tab would else go on from the
         // window's first control, behind the view.
-        let focus_back: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let focus_back: Act = {
             let (view, inside) = (self.view_focus.clone(), self.box_focus.clone());
             Rc::new(move |window, cx| {
                 if let Some(view) = &view

@@ -49,12 +49,22 @@ Chromium makes of the same words. Stories: `thread-markdown--from-the-right`, `b
 | Linux: Chinese, Korean, Arabic, Thai and Hindi in bold were thickened twice as much as Chrome's | patch 196 |
 | Linux: ✍🏾 was a sign and a box | patch 197 |
 | A tab in a field stopped every two spaces, not eight, and one in a heading wasn't a space | patch 198, the kit's `Heading` |
+| Ctrl with an arrow, Backspace or Delete took signs one at a time (`).`), `a.example` whole and Thai a letter at a time | patch 200 |
+| A comment on a line of a change drew a ring round the whole change from its first letter, and Tab after Escape went behind the view | the kit's `El::holding`, `ChangeView` |
+
+## Electron's own faults, mended in the kit both share
+
+- A project's name with no space in it ran over a task's whole header, its title gone.
+- A long word in an artifact's note made the thread scroll sideways.
+- An artifact's name, an automation's, what a task did and what the finder found were set from the left in Arabic and Hebrew.
 
 ## Native still differs
 
 | What | Where |
 | --- | --- |
 | Ctrl+Backspace takes a word of Chinese or Japanese in Chrome (だけ), one character natively: [what it would cost](left.md#what-a-browser-gives-by-itself) | |
+| A title from the right cut inside an English word shows how the word starts (Kestrel API [coord…), where Chrome shows how it ends | kept: it reads better |
+| Shift and an arrow in an Arabic paragraph go the way the arrow points; in Chrome against it, though the arrow alone goes with it. Ctrl and Left at the start of a line go to the word before; Chrome stays | kept: Chrome's own faults |
 | The candidates stand a character behind the caret in a one-line field | Linux |
 
 ## How it was walked
@@ -68,5 +78,8 @@ macOS and Windows compose by other code, which nothing here ran. What to try the
 terminal, Escape while composing (nothing is left, and the next Enter works), Enter while composing (nothing is sent), and the
 spec, which runs on both. On Windows, brackets around English in an Arabic sentence, which DirectWrite is asked to set from the left.
 
-Not walked: a comment on a line of a change, a file's own page and a diff, renaming a project, dictation, and an input method on
-Wayland.
+On 2026-12-24, Pinyin and kana again in the composer, a task's title and a comment on a line of a change: the same in both, letter by
+letter and in the pictures. And every screen of both apps with four sets of hard words (`bun run windows --words`): 200 letters with
+no space, Chinese, Japanese, Korean and Thai, Arabic and Hebrew, and emoji, accents, tabs and quotes.
+
+Not walked: renaming a project, dictation, and an input method on Wayland.
