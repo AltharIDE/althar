@@ -38,6 +38,26 @@ or Windows unless said:
 - SSH's: why a connection failed, in words; a workspace's update; a worker's sign-in (any system).
 - In a page beside: ⇧⌘C and ⇧⌘D, and the keys while pointing (any system).
 
+## What a computer goes through while Althar is open
+
+Both apps side by side on Linux, 24 December, each brought about for real but where said. Nothing of it was tried on a Mac or on
+Windows, beyond the specs named elsewhere here.
+
+| What happens | How it was tried | What a person sees |
+| --- | --- | --- |
+| Sleep and wake | Every process of the app stopped for 100 s with a lead at work, not a computer's own sleep | The same in both: the lead goes on, times catch up, a new message is queued |
+| A monitor unplugged with the window on it, plugged in at another scale, all of them gone | Sway's outputs, native alone | The window goes to the screen left and is as sharp at each scale. On X11: not tried |
+| The graphics device lost | A Vulkan layer that loses it when told, native alone | Mended (patch 187): where only software was left the last frame stayed for good. Windows' TDR and a Mac's GPUs: read, not tried |
+| Light or dark | The portal's setting | The same in both, at once |
+| Text size and scale | `Xft.dpi` and XSETTINGS on X11 | Mended (patch 188): native kept the size it started with. On Wayland by the screen's scale. By the resource alone, which Electron doesn't hear, native follows too |
+| Language | Not tried: a Linux session's is set as it starts | |
+| Clock a day ahead, an hour back | libfaketime | The same in both. Another time zone is followed within some minutes, as it is read again: not tried |
+| The disk full | A disk of its own filled: a message sent, Settings opened, then room again | The same in both, which say there is no room. A task started with none: not tried |
+| The network gone and back | Links and addresses taken away in a network of the app's own | Mended: native was online by a link with no address, as a container's half or a cable to nothing. "Offline" shows within 2 s, Electron's at once |
+| A connection gone without a word | The heartbeat's unit tests | Another computer's is found dead by its next ping, as Electron's |
+| The proxy changed | Read | Followed within 20 s |
+| The session ended with a task at work | `quit.spec` | Quits at once, unasked, and the work is there at the next start |
+
 ## Moving from the Electron app
 
 What a person finds the first time the native app opens where the Electron one was. "Spec" is `e2e/movesFromElectron.spec.ts`,
