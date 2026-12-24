@@ -13,7 +13,12 @@
 !macroend
 
 ; Leaves the Althar that was there as it was, says so where the person is looking, and opens it again where it was asked to be.
-!macro altharLeft SAYS
+; An update asks for no window, so why is also left beside the updater's cache.
+!macro altharLeft SAYS WHY
+  CreateDirectory "$LOCALAPPDATA\althar-updater"
+  FileOpen $R2 "$LOCALAPPDATA\althar-updater\not-installed.log" w
+  FileWrite $R2 "Althar ${VERSION} wasn't put in $INSTDIR: ${WHY}$\r$\n"
+  FileClose $R2
   SetOutPath "$PLUGINSDIR"
   RMDir /r "$INSTDIR.new"
   ; Only where it is empty, made for a first install.
@@ -58,16 +63,16 @@
 
   ; Neither says what it couldn't write, as on a full disk: what is there is weighed against what was packed, in KB.
   ${GetSize} "$INSTDIR.new" "/S=0K" $0 $1 $2
-  IntOp $0 $0 - ${ESTIMATED_SIZE}
-  ${if} $0 < -1
-  ${orIf} $0 > 1
+  IntOp $3 $0 - ${ESTIMATED_SIZE}
+  ${if} $3 < -1
+  ${orIf} $3 > 1
   ${orIfNot} ${FileExists} "$INSTDIR.new\${APP_EXECUTABLE_FILENAME}"
-    !insertmacro altharLeft "$(decompressionFailed)"
+    !insertmacro altharLeft "$(decompressionFailed)" "$0 KB of ${ESTIMATED_SIZE} came out of it, in $1 files"
   ${endIf}
   ClearErrors
   File "/oname=$INSTDIR.new\${UNINSTALL_FILENAME}" "${UNINSTALLER_OUT_FILE}"
   ${if} ${Errors}
-    !insertmacro altharLeft "$(decompressionFailed)"
+    !insertmacro altharLeft "$(decompressionFailed)" "its uninstaller couldn't be written"
   ${endIf}
   ${Locate} "$INSTDIR.new" "/L=F" "altharKept"
 
@@ -87,7 +92,7 @@
     ${endIf}
     IntOp $R1 $R1 + 1
     ${if} $R1 > 60
-      !insertmacro altharLeft "$(appCannotBeClosed)"
+      !insertmacro altharLeft "$(appCannotBeClosed)" "something holds the folder"
     ${endIf}
     Sleep 500
   ${loop}

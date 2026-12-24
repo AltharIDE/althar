@@ -7,6 +7,8 @@ export const nsisOf = (name: string) => ({
   oneClick: true,
   perMachine: false,
   allowElevation: false,
+  // Electron's updater has it ask for an administrator, which nothing here does; and it is put in after the app was weighed (inPlace.nsh).
+  packElevateHelper: false,
   createStartMenuShortcut: true,
   shortcutName: name,
   artifactName: '${productName}-${version}-x64-setup.${ext}',
