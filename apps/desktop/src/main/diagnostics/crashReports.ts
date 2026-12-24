@@ -104,7 +104,7 @@ export const windowThrown = (report: unknown): { readonly how: CrashHow; readonl
   const stack = text(report.stack, 16_000)
   const name = nameIn(stack)
   // Chromium says an error event's message as `Uncaught TypeError: …`; the type is said apart.
-  const message = text(report.message, 4_000).replace(new RegExp(`^Uncaught (?:${name.replace(/[.$]/g, '\\$&')}: )?`), '')
+  const message = text(report.message, 4_000).replace(new RegExp(`^Uncaught (?:${name.replace(/[\\.$]/g, '\\$&')}: )?`), '')
   return { how: report.kind === 'rejection' ? 'rejection' : 'uncaught', thrown: { name, message, stack } }
 }
 
