@@ -801,12 +801,13 @@ wrap_permission_handler! {
                     say(&FromHelper::Asked { page: self.shared.page, what: asked.as_str().into(), host: host_asking(requesting_origin) });
                 }
             }
-            // A canvas and its frames may be drawn from a page this computer serves: Chromium asks before it reaches the
-            // computer itself or its network, where Electron doesn't. Althar's own listeners are kept from it all the
-            // same: nothing it connects to, a WebSocket or a worker's own among it, goes past the gate (althar_web::gate).
+            // A page beside a conversation, and a canvas and its frames, may read from a page this computer serves: Chromium
+            // asks before one of the web reaches the computer itself or its network, where Electron doesn't. Althar's own
+            // listeners are kept from a canvas all the same: nothing it connects to, a WebSocket or a worker's own among it,
+            // goes past the gate (althar_web::gate).
             let near = bit(PermissionRequestTypes::LOCAL_NETWORK.get_raw())
                 | bit(PermissionRequestTypes::LOOPBACK_NETWORK.get_raw());
-            let near = self.shared.purpose == Purpose::Canvas
+            let near = matches!(self.shared.purpose, Purpose::Beside | Purpose::Canvas)
                 && requested_permissions != 0
                 && requested_permissions & !near == 0;
             if let Some(callback) = callback {

@@ -2848,6 +2848,7 @@
 ["kit.setup.aboutHeader.website","text","Website"],
 ["kit.setup.aboutHeader.notes","text","What’s new"],
 ["kit.setup.aboutHeader.community","text","Discord"],
+["kit.setup.aboutHeader.licences","text","Licences"],
 ["kit.setup.aboutHeader.report","text","Report a problem"],
 ["kit.setup.aboutHeader.check","text","Check for updates"],
 ["kit.setup.aboutHeader.checking","text","Checking…"],
