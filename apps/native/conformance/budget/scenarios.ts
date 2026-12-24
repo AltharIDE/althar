@@ -22,7 +22,7 @@ export interface Scenario {
   /** What the profile holds and what is on show, in a sentence. */
   readonly what: string
   /** How the profile is seeded (seed.ts). */
-  readonly seed: 'thread' | 'history' | 'startup' | 'tasks' | 'pictures' | 'busy'
+  readonly seed: 'thread' | 'history' | 'startup' | 'tasks' | 'pictures' | 'busy' | 'full'
   /** From the window as it opens to the screen measured. */
   readonly screen: ReadonlyArray<Step>
   /** What is done on the screen before it is measured again, where the scenario has something; and the phase's name. */
@@ -45,6 +45,13 @@ export const HISTORY_TASK = 'History scrolling'
 
 /** markdown.spec.ts's task, whose change is to this repository's own README, with the pictures it shows. */
 export const README_TASK = 'Say it is early'
+
+/** The tasks of `full` with a conversation, the first two long and the others opened once each. */
+export const TALKED_TASKS = [
+  'Keep the checkout honest',
+  'Answer a refused payment',
+  ...Array.from({ length: 6 }, (_, i) => `Look into report ${i + 1}`),
+]
 
 /** The ten tasks of `ten-tasks`. */
 export const TEN_TASKS = Array.from({ length: 10 }, (_, i) => `Budget task ${i + 1}`)
@@ -110,6 +117,12 @@ const PRESSED: ReadonlyArray<Scenario> = [
       { do: 'project', name: KESTREL },
       { do: 'panes', conversation: true, board: true },
     ],
+  },
+  {
+    name: 'full',
+    what: 'What a person has after months: 2,000 tasks and chats in 25 projects, one with 60 plans up next, eight tasks talked with, its coordinator’s conversation of 280 items, and a change of 40 files.',
+    seed: 'full',
+    screen: [{ do: 'project', name: KESTREL }],
   },
 ]
 

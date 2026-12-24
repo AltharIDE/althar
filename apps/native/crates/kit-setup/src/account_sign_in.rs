@@ -4,6 +4,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
+    control::focus_handle,
     css::{El, Module, el},
     fonts::{Family, input_width},
     foundations::{IconName, device::device, vocabulary::SignInWay},
@@ -20,7 +21,10 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
-use crate::accounts::FoundFolder;
+use crate::{
+    accounts::FoundFolder,
+    step_focus::{Stepped, follows_steps},
+};
 
 static STYLES: Module = Module::new("setup/Accounts/AccountSignIn.module.css");
 
@@ -175,8 +179,8 @@ struct Kept {
 
 /// Signing an account in, in its line of the list.
 ///
-/// The web puts focus on the sheet as it opens and as its step changes where focus was lost, and in a form's field as
-/// it appears, and selects the name given; neither is done here yet. The name is a bare `<input>` there, as wide as
+/// Focus is on the sheet as it opens and as its step changes where what had it went, and in a form's field as it appears,
+/// the name given chosen, to type over. The name is a bare `<input>` there, as wide as
 /// what it holds (`size`); here it is the kit's `Field` under the same class.
 #[derive(IntoElement)]
 pub struct AccountSignIn {
@@ -325,8 +329,27 @@ impl RenderOnce for AccountSignIn {
                 kept.given = naming.clone();
                 if let Some(name) = naming {
                     kept.name = name;
+                    kept.asked.set(true);
                 }
             });
+        }
+        let focus = focus_handle(&ElementId::from((id.clone(), "sheet")), window, cx);
+        let stepped = follows_steps(
+            (id.clone(), "steps"),
+            std::mem::discriminant(&step),
+            true,
+            &focus,
+            window,
+            cx,
+        );
+        // A form just come starts in its field: the key's, or the name it comes with.
+        let starts = match &step {
+            AccountSignInStep::Key { .. } | AccountSignInStep::Named { .. } => true,
+            AccountSignInStep::Choose { enterprise, .. } => ways.enterprise && enterprise.is_some(),
+            _ => false,
+        };
+        if stepped != Stepped::Stayed && starts {
+            kept.read(cx).asked.set(true);
         }
         let now = kept.read(cx).clone();
         let empty = now.empty;
@@ -411,6 +434,8 @@ impl RenderOnce for AccountSignIn {
                                     .aria_label(said.name_field)
                                     .default_value(now.name.to_string())
                                     .invalid(empty)
+                                    .focus_when(now.asked.clone())
+                                    .selects_on_focus()
                                     .on_change(move |value, _, cx| {
                                         let value = value.clone();
                                         typing.update(cx, |kept, cx| {
@@ -448,19 +473,14 @@ impl RenderOnce for AccountSignIn {
         let status_part = el(&ACCOUNTS, "who")
             .tag("span")
             .class(&STYLES, "status")
-            .attr("aria-live", "polite");
+            .live((id.clone(), "status"));
         let status_part = match (empty && naming.is_some(), status) {
             (true, _) => {
                 status_part.element(FieldError::new((id.clone(), "name-error"), said.empty_name))
             }
             (false, status) => {
                 let status: SharedString = status.unwrap_or_default();
-                status_part
-                    .element(althar_kit::aria::says(
-                        (id.clone(), "status"),
-                        status.clone(),
-                    ))
-                    .when(!status.is_empty(), |part| part.text(status))
+                status_part.when(!status.is_empty(), |part| part.text(status))
             }
         };
         let paid = match &step {
@@ -552,7 +572,7 @@ impl RenderOnce for AccountSignIn {
                     .default_value(one.value.to_string())
                     .invalid(one.invalid)
                     .masked(one.masked)
-                    .when(one.key != "key", |field| field.focus_when(asked.clone()))
+                    .focus_when(asked.clone())
                     .when_some(one.error, |field, error| field.description(error))
                     .on_change(move |value, _, cx| {
                         let value = value.clone();
@@ -1045,6 +1065,7 @@ impl RenderOnce for AccountSignIn {
                 .id(id.clone())
                 .role(Role::Group)
                 .aria_label(label)
+                .track_focus(&focus)
                 .when_some(on_cancel.clone(), |sheet, on_cancel| {
                     sheet.on_key_down(move |event, window, cx| {
                         if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified()
@@ -1210,6 +1231,50 @@ mod tests {
             field(cx).expect("the name's field").node.value(),
             Some("Work")
         );
+    }
+
+    /// Opened, the focus comes in to it, so Escape cancels it from wherever it was opened; and a form that comes has it
+    /// in its field, a name it is given chosen, to type over.
+    #[test]
+    fn the_focus_comes_in_as_it_opens_and_into_the_field_of_a_form_that_comes() {
+        let step = Rc::new(RefCell::new(json!({ "kind": "choose" })));
+        let cancelled = Rc::new(RefCell::new(0));
+        let mut app = app();
+        app.update(gpui_kit::base::init);
+        let (at, said) = (step.clone(), cancelled.clone());
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            let ways = json!({ "key": "Anthropic API key", "console": "Anthropic Console" });
+            AccountSignIn::new("sign-in", props(at.borrow().clone(), ways))
+                .on_done(|_, _, _| {})
+                .on_cancel(move |_, _| *said.borrow_mut() += 1)
+                .into_any_element()
+        });
+        frame(cx);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(*cancelled.borrow(), 1);
+
+        let goes = |next: serde_json::Value, cx: &mut VisualTestContext| {
+            *step.borrow_mut() = next;
+            cx.update(|window, _| window.refresh());
+            for _ in 0..3 {
+                frame(cx);
+            }
+        };
+        let holds = |name: &str, cx: &mut VisualTestContext| {
+            let node = named(cx, Role::TextInput, name)
+                .or_else(|| named(cx, Role::PasswordInput, name))
+                .expect("the form's field");
+            node.node.value().map(str::to_owned)
+        };
+        goes(json!({ "kind": "key" }), cx);
+        cx.simulate_input("sk");
+        frame(cx);
+        assert!(holds("Anthropic API key", cx).is_some_and(|held| held.chars().count() == 2));
+        goes(json!({ "kind": "named", "name": "Work" }), cx);
+        cx.simulate_input("Home");
+        frame(cx);
+        assert_eq!(holds("Name this account", cx).as_deref(), Some("Home"));
     }
 
     #[test]

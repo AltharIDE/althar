@@ -7,7 +7,9 @@
 use std::rc::Rc;
 
 use althar_kit::{
+    control::focus_handle,
     css::{El, Module, el},
+    dom::refocus,
     foundations::{Icon, IconName, vocabulary::StuckAnswer},
     primitives::{
         AskAnswered, AskCard, AskFoot, AskNote, Button, ButtonVariant, HeadingLevel, LinkButton,
@@ -399,11 +401,15 @@ impl RenderOnce for Stuck {
 
         let mut ways: Vec<(StuckWay, AnyElement)> = Vec::new();
         if tells {
+            let telling = kept.read(cx).telling;
+            let tell = focus_handle(&(id.clone(), "tell").into(), window, cx);
+            refocus((id.clone(), "refocus"), telling, &tell, window, cx);
             let kept = kept.clone();
             ways.push((
                 StuckWay::Tell,
                 Button::new((id.clone(), "tell"), say(&text.tell, kit.tell))
                     .variant(variant(StuckWay::Tell, first, has_fix))
+                    .track_focus(&tell)
                     .on_click(move |_, window, cx| {
                         kept.update(cx, |kept, _| kept.telling = true);
                         window.refresh();
@@ -762,5 +768,27 @@ mod window_tests {
         press(Role::Button, "Undo", cx);
         assert_eq!(undone.get(), 1);
         assert!(named(Role::Heading, "WHAT IT TRIED", cx).is_some());
+    }
+
+    /// The note cancelled with the focus in it, the button that opened it has it again: Enter opens it afresh.
+    #[test]
+    fn a_note_cancelled_gives_the_focus_back_to_its_button() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(700.))
+                .child(Stuck::new("stuck", "Verify", "It failed.").on_tell(|_, _, _| {}))
+                .into_any_element()
+        });
+        let tell = names(Role::Button, cx).first().cloned().expect("its way");
+        let noting =
+            |cx: &mut gpui_kit::VisualTestContext| named(Role::Button, &tell, cx).is_none();
+        press(Role::Button, &tell, cx);
+        assert!(noting(cx));
+        for (key, open) in [("escape", false), ("enter", true)] {
+            crate::flow_test::keys(key, cx);
+            crate::flow_test::frame(cx);
+            assert_eq!(noting(cx), open, "{key}");
+        }
     }
 }

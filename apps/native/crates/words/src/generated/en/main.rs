@@ -50,6 +50,8 @@ pub(crate) const MAIN: Main = Main {
             earlier: crate::generated::en::main::app::unopened_earlier,
             earlier_ones: crate::generated::en::main::app::unopened_earlier_ones,
             body_on_linux: "Althar draws with Vulkan, and this computer has no driver for it. On most systems the package is mesa-vulkan-drivers. Your projects are as you left them.",
+            no_display: "Althar opens in a window, and there is no display here to open it on. Start it from your desktop.",
+            display_silent: crate::generated::en::main::app::unopened_display_silent,
         },
         windows: MainAppWindows {
             local_services_unavailable: "This connection cannot use files, previews or credentials on this computer. Use a local window for them.",
@@ -613,6 +615,11 @@ pub(crate) mod app {
     /// `main.app.taskFolders.link`
     pub(crate) fn task_folders_link(path: &str) -> String {
         format!("{} is a link to another folder. Choose another.", path)
+    }
+
+    /// `main.app.unopened.displaySilent`
+    pub(crate) fn unopened_display_silent(named: &str) -> String {
+        format!("Althar can’t reach the display it was given ({}). Start it from your desktop.", named)
     }
 
     /// `main.app.unopened.earlier`

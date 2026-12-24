@@ -88,6 +88,8 @@ test('signs in from Settings, deletes the account once signed in again, cancels 
     // Signed out: at once here, and ended at the cloud behind it.
     await main.getByRole('button', { name: 'Sign out' }).click()
     await expect(main.getByRole('heading', { name: 'Sign in to Althar' })).toBeVisible()
+    // Pressed from far down the page: the way in is in sight, not above it.
+    await expect(main.getByRole('heading', { name: 'Sign in to Althar' })).toBeInViewport()
     await expect.poll(() => cloud.signOuts()).toBe(1)
     await shoot(page, 'account-05-signed-out')
   } finally {

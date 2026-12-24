@@ -1,0 +1,536 @@
+/*
+ * What the app is like to use, as a person feels it and with Electron's beside it (budget/README.md): how long a key, a
+ * press or a drag takes to show, and how evenly what moves is drawn, on a profile as full as a person's after months
+ * (`full`, scenarios.ts). Both apps are timed alike. On Linux from outside: real input to the display, and the pixels that
+ * change on it (seen.c), on a virtual display, where both draw with the processor: what it says is how the two compare on
+ * this machine, and before and after a change, not how fast either is on a screen of its own. Elsewhere, or with `--inside`,
+ * from inside each app (inside.ts): when it handed each frame to the system, on whatever draws there, which it says.
+ *
+ *   bun conformance/budget/feel.ts [--app native,electron] [--only streaming,typing,flick,opening,finder,dragging,resizing]
+ *     [--window 1440x900] [--rounds 3] [--out <dir>] [--program <native app>] [--shots] [--inside]
+ *     [--node <path>]
+ *
+ * Written to out/budget/feel.json, or feel-inside.json, each app's beside what is there of the other's, and printed as a table.
+ */
+
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+
+import { chooseDisplay, displayEnv, onPath, startXvfb } from '../../../desktop/scripts/display'
+import { insideElectron, insideNative, type Seen } from './inside'
+import { held, tree } from './memory'
+import { scenarioNamed, TALKED_TASKS } from './scenarios'
+
+const ROWS = ['typing', 'flick', 'opening', 'finder', 'dragging', 'resizing', 'streaming'] as const
+
+const native = resolve(import.meta.dir, '../..')
+const { values } = parseArgs({
+  options: {
+    app: { type: 'string', default: 'electron,native' },
+    only: { type: 'string', default: ROWS.join(',') },
+    window: { type: 'string', default: '1440x900' },
+    rounds: { type: 'string', default: '3' },
+    out: { type: 'string' },
+    program: { type: 'string' },
+    shots: { type: 'boolean', default: false },
+    inside: { type: 'boolean', default: process.platform !== 'linux' },
+    node: { type: 'string' },
+  },
+})
+const inside = values.inside
+if (process.platform !== 'linux' && !inside) throw new Error('feel.ts times an app from outside on an X display: Linux’s alone')
+const out = resolve(values.out ?? join(native, 'conformance/out/budget'))
+const [width = 0, height = 0] = values.window.split('x').map(Number)
+/** The size the window is brought to and back: no less than its least. */
+const [lessWide, lessHigh] = [Math.max(880, width - 440), Math.max(600, height - 200)]
+const rounds = Number(values.rounds)
+const only = values.only.split(',')
+const program = resolve(
+  values.program ??
+    join(
+      process.env.CARGO_TARGET_DIR ?? join(native, 'target'),
+      'release',
+      process.platform === 'win32' ? 'althar-native.exe' : 'althar-native',
+    ),
+)
+
+/** A frame of a 60 Hz screen, and the longest between two changes before one was missed: half of another late. */
+const FRAME = 1000 / 60
+const MISSED = FRAME * 1.5
+
+const say = (what: string) => process.stdout.write(`${what}\n`)
+mkdirSync(out, { recursive: true })
+
+// The watcher, built each time: a second's work. Its libraries' headers are often not there, their files are.
+const seenAt = join(out, 'seen')
+if (!inside) execFileSync('cc', ['-O2', '-w', '-o', seenAt, join(import.meta.dir, 'seen.c'), '-lX11', '-lXext', '-l:libXtst.so.6'])
+
+const display = chooseDisplay(process.platform, { ...process.env, DISPLAY: undefined }, (name) => onPath(name))
+if (process.platform === 'linux' && display.kind !== 'xvfb') throw new Error('feel.ts needs Xvfb: it takes the pointer and the keys')
+let screen: ReturnType<typeof startXvfb> | undefined
+if (display.kind === 'xvfb') {
+  // The larger of the specs' two screens, which holds the window whole.
+  const asked = process.env.ALTHAR_E2E_APP
+  process.env.ALTHAR_E2E_APP = 'native'
+  screen = startXvfb(display.program)
+  if (asked === undefined) delete process.env.ALTHAR_E2E_APP
+  else process.env.ALTHAR_E2E_APP = asked
+  const x = { display: await screen.ready, authority: screen.authority }
+  for (const [name, value] of Object.entries(displayEnv(display, process.env, x)))
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+}
+process.on('exit', () => screen?.stop())
+// The native app says how long its own thread was at each frame.
+process.env.GPUI_MEASUREMENTS = '1'
+
+const { seeded } = await import('./seed')
+const { NATIVE_RUNTIME, nativeDriver } = await import('./native')
+const { electronDriver, go } = await import('./electron')
+
+const full = scenarioNamed('full')
+if (full === undefined) throw new Error('No scenario full')
+
+/** An app under a hand: what differs between the two is only how a part is found, and how a place is opened untimed. */
+interface Hand {
+  readonly driver: {
+    readonly root: () => number
+    readonly runtime: (one: ReturnType<typeof tree>[number]) => boolean
+    readonly shot: (path: string) => Promise<void>
+  }
+  /** The middle of a button or a field on show, by its name, or of the one field of a list, as the finder's is. */
+  readonly at: (name: RegExp | 'combobox') => Promise<{ readonly x: number; readonly y: number; readonly box: string }>
+  readonly open: (place: { readonly project: string } | { readonly thread: string }) => Promise<void>
+  readonly act: (what: string) => Promise<Seen>
+  /** Watches the window's first pixels alone, so many across and down. */
+  readonly watch: (width: number, height: number) => void
+}
+
+const middle = (at: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }) => ({
+  x: Math.round(at.x + at.width / 2),
+  y: Math.round(at.y + at.height / 2),
+  box: [at.x, at.y, at.width, at.height].map(Math.round).join(' '),
+})
+
+/** One figure of a row, less being better. */
+type Figures = Record<string, number>
+const results: Record<string, Record<string, Figures>> = {}
+
+const round = (n: number) => Math.round(n * 10) / 10
+const sorted = (all: ReadonlyArray<number>) => all.toSorted((a, b) => a - b)
+const median = (all: ReadonlyArray<number>) => sorted(all)[Math.floor(all.length / 2)] ?? Number.NaN
+const worst = (all: ReadonlyArray<number>) => Math.max(...all)
+
+/** The frames of a movement of `ms`, or to its rest: how far apart what showed was, a frame drawn in two halves counted once. */
+const evenness = (all: ReadonlyArray<Seen>, ms = Number.POSITIVE_INFINITY): Figures => {
+  const gaps = all.flatMap(({ frames }) => {
+    const whole = frames.filter((at, i) => at <= ms && (i === 0 || at - (frames[i - 1] ?? 0) > 4))
+    return whole.slice(1).map((at, i) => at - (whole[i] ?? 0))
+  })
+  return {
+    'frames shown': gaps.length,
+    'median apart, ms': round(median(gaps)),
+    'over 16.7 ms by half': gaps.filter((gap) => gap > MISSED).length,
+    'worst, ms': round(worst(gaps)),
+  }
+}
+
+/** What the native app's own thread did for each frame since last asked, from its log: all a frame costs it where a graphics card draws. */
+const work = (() => {
+  let read = 0
+  const ms = (said: string) => Number.parseFloat(said) * (said.endsWith('µs') ? 1e-3 : said.endsWith('ns') ? 1e-6 : 1)
+  return (log: string): Figures => {
+    const all = readFileSync(log)
+    const said = all.subarray(read > all.length ? 0 : read).toString()
+    read = all.length
+    const each = [...said.matchAll(/frame phases: asked (\S+), laid out (\S+), painted (\S+);/g)].map(([, ...of]) =>
+      of.reduce((sum, one) => sum + ms(one), 0),
+    )
+    return each.length === 0 ? {} : { 'its own work a frame, ms': round(median(each)), 'its most, ms': round(worst(each)) }
+  }
+})()
+
+/** A process's processor time so far, in ms, as macOS's `ps` says it, `minutes:seconds`; nothing on Windows, which isn't asked. */
+const clocked = (pid: number) => {
+  if (process.platform !== 'darwin') return 0
+  try {
+    const said = execFileSync('ps', ['-o', 'time=', '-p', String(pid)], {
+      encoding: 'utf8',
+    }).trim()
+    return said.split(':').reduce((sum, part) => sum * 60 + Number(part), 0) * 1000
+  } catch {
+    return 0
+  }
+}
+
+/** The window side's processor time so far, in ms: every process of the app's but the runtime and what it started. */
+const spent = (hand: Hand) => {
+  const all = tree(hand.driver.root())
+  const left = new Set(all.filter((one) => hand.driver.runtime(one)).flatMap((one) => tree(one.pid).map(({ pid }) => pid)))
+  return all
+    .filter(({ pid }) => !left.has(pid))
+    .reduce((sum, { pid }) => {
+      if (process.platform !== 'linux') return sum + clocked(pid)
+      try {
+        const [, after = ''] = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')
+        const fields = after.split(' ')
+        return sum + (Number(fields[11]) + Number(fields[12])) * 10
+      } catch {
+        return sum
+      }
+    }, 0)
+}
+
+const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof seeded>>) => {
+  const { act, at, open } = hand
+  const row = (what: string, figures: Figures) => {
+    const all = app === 'native' ? { ...figures, ...work(log) } : figures
+    ;(results[what] ??= {})[app] = all
+    say(
+      `  ${what}: ${Object.entries(all)
+        .map(([name, figure]) => `${name} ${figure}`)
+        .join(', ')}`,
+    )
+  }
+  const shot = async (name: string) => {
+    if (values.shots) await hand.driver.shot(join(out, `feel-${app}-${name}.png`))
+  }
+  const project = facts.projects.find(({ name }) => name === 'kestrel')?.id ?? ''
+  const thread = (title: string) => {
+    const found = facts.tasks.find((one) => one.title === title)
+    if (found === undefined) throw new Error(`No task ${title}`)
+    return found.threadId
+  }
+  const click = async (name: RegExp) => {
+    const one = await at(name)
+    return act(`click ${one.x} ${one.y}`)
+  }
+  const [long = '', other = '', ...unopened] = TALKED_TASKS
+  /** Types letters into the field that has the keys, found by its name. */
+  const type = async (field: RegExp | 'combobox', every: number, letters: string) =>
+    act(`type ${every} ${letters} ${(await at(field)).box}`)
+  const rest = () => act('wait 1500')
+  const log = join(out, 'feel-native.log')
+  /** What is measured begins: what was drawn to come to it isn't its. */
+  const begins = () => {
+    if (app === 'native') work(log)
+  }
+
+  if (only.includes('dragging')) {
+    await open({ project })
+    await rest()
+    await shot('board')
+    begins()
+    const seen: Seen[] = []
+    for (let n = 0; n < rounds; n++) {
+      const grip = await at(/^Move Plan the next change, part \d+ in the line$/)
+      // Down the lane and back, twice.
+      const foot = height - 150
+      seen.push(await act(`drag ${grip.x} ${grip.y} ${grip.x + 10} ${foot} 1500`))
+      await rest()
+    }
+    row('dragging a card over 60', evenness(seen, 1500))
+  }
+
+  // Straight from one task to another by the finder, its title typed and Enter timed.
+  if (only.includes('opening')) {
+    await open({ thread: thread(long) })
+    await rest()
+    const by = async (title: string) => {
+      await act('key ctrl+k')
+      await act(`key ${[...title].map((letter) => (letter === ' ' ? 'space' : letter)).join(' ')}`)
+      return act('key Return')
+    }
+    const told = (all: ReadonlyArray<Seen>) => ({
+      'first change, ms': round(median(all.map(({ first }) => first ?? Number.NaN))),
+      'whole, ms': round(median(all.map(({ whole }) => whole ?? Number.NaN))),
+      'worst whole, ms': round(worst(all.map(({ whole }) => whole ?? Number.NaN))),
+    })
+    const first: Seen[] = []
+    begins()
+    for (const title of unopened) {
+      first.push(await by(title))
+      if (title === unopened[0]) await shot('opened')
+    }
+    row('opening a task never opened', told(first))
+    await by(other)
+    const again: Seen[] = []
+    begins()
+    for (let n = 0; n < rounds * 2; n++) again.push(await by(n % 2 === 0 ? long : other))
+    row('switching between two', told(again))
+  }
+
+  if (only.includes('typing')) {
+    await open({ thread: thread(long) })
+    await rest()
+    await click(/^Tell /)
+    await type(/^Tell /, 120, 'ab')
+    const letters: number[] = []
+    begins()
+    for (let n = 0; n < rounds; n++) letters.push(...(await type(/^Tell /, 120, 'thequickbrownfoxjumps')).letters)
+    await shot('typed')
+    row('typing under a long conversation', {
+      'key to frame, ms': round(median(letters)),
+      'worst, ms': round(worst(letters)),
+    })
+    for (let n = 0; n < rounds * 21 + 2; n += 20) await act(`key ${Array.from({ length: 20 }, () => 'BackSpace').join(' ')}`)
+  }
+
+  if (only.includes('flick')) {
+    await open({ thread: thread(long) })
+    await rest()
+    const seen: Seen[] = []
+    begins()
+    const [x, y] = [Math.round(width / 2), Math.round(height / 2)]
+    for (let n = 0; n < rounds; n++) {
+      seen.push(await act(`wheel -40 16 ${x} ${y}`))
+      if (n === 0) await shot('flicked')
+    }
+    row('a flick back through 282 items', evenness(seen))
+    seen.length = 0
+    for (let n = 0; n < rounds; n++) seen.push(await act(`wheel 40 16 ${x} ${y}`))
+    row('and forward again', evenness(seen))
+  }
+
+  if (only.includes('finder')) {
+    await open({ project })
+    await rest()
+    begins()
+    const opened: number[] = []
+    const letters: number[] = []
+    const found: number[] = []
+    for (let n = 0; n < rounds; n++) {
+      opened.push((await act('key ctrl+k')).whole ?? Number.NaN)
+      const typed = await type('combobox', 120, ['check', 'refun', 'invoi', 'baske', 'deliv'][n % 5] ?? '')
+      letters.push(...typed.letters)
+      // From the last letter to the list as it stays.
+      found.push((typed.whole ?? Number.NaN) - 4 * 120)
+      if (n === 0) await shot('finder')
+      await act('key Escape')
+      await act('key Escape')
+    }
+    row('the finder among 2,000', {
+      'open and whole, ms': round(median(opened)),
+      'letter to frame, ms': round(median(letters)),
+      'worst letter, ms': round(worst(letters)),
+      'last letter to its list, ms': round(median(found)),
+    })
+  }
+
+  if (only.includes('resizing')) {
+    await open({ thread: thread(long) })
+    await rest()
+    await click(/^Outputs/)
+    await rest()
+    await shot('outputs')
+    await act('key ctrl+d')
+    await rest()
+    await shot('diff')
+    const over: Seen[] = []
+    const [x, y] = [Math.round(width * 0.6), Math.round(height / 2)]
+    begins()
+    for (let n = 0; n < rounds; n++) over.push(await act(`wheel ${n % 2 === 0 ? 30 : -30} 16 ${x} ${y}`))
+    row('scrolling a diff', evenness(over))
+    // Within its least size: the window's edge moves by itself, whether or not the app has laid itself out to it.
+    hand.watch(lessWide, lessHigh)
+    const seen: Seen[] = []
+    begins()
+    for (let n = 0; n < rounds; n++) {
+      seen.push(await act(`size WINDOW ${width} ${height} ${lessWide} ${lessHigh} 1000`))
+      seen.push(await act(`size WINDOW ${lessWide} ${lessHigh} ${width} ${height} 1000`))
+    }
+    row('resizing over a diff', evenness(seen, 1000))
+    hand.watch(width, height)
+    await rest()
+    await act('key Escape')
+  }
+
+  if (only.includes('streaming')) {
+    await open({ project })
+    await rest()
+    await click(/^Tell /)
+    await act('key m o r e space bracketleft s t r e a m s colon 4 0 bracketright')
+    // Its answer is 26 s of words: watched once they are coming, and not until they end.
+    await act('send Return')
+    await act('watch 4000')
+    begins()
+    const before = spent(hand)
+    const from = performance.now()
+    const seen = await act('watch 12000')
+    const cpu = (spent(hand) - before) / ((performance.now() - from) / 1000)
+    await shot('streaming')
+    row('words streaming to a coordinator of 280 items', {
+      'its CPU, ms a second': round(cpu),
+      ...evenness([seen]),
+    })
+  }
+  row('memory held at the end', {
+    MB: round(
+      tree(hand.driver.root())
+        .filter(
+          (one) =>
+            !tree(hand.driver.root()).some((other) => hand.driver.runtime(other) && tree(other.pid).some(({ pid }) => pid === one.pid)),
+        )
+        .reduce((sum, one) => sum + (held(one.pid)?.mb ?? 0), 0),
+    ),
+  })
+}
+
+/** Launches an app and gives it to `taken`. */
+const on = async (app: string) => {
+  const facts = await seeded(full, out, false)
+  const size = { width, height }
+  const electron = app === 'electron' ? electronDriver(facts, size) : undefined
+  const driven = nativeDriver(facts, size, {
+    command: [program],
+    runtime: NATIVE_RUNTIME,
+    log: join(out, 'feel-native.log'),
+    ...(values.node === undefined ? {} : { node: values.node }),
+  })
+  const driver = electron ?? driven
+  let watcher: ReturnType<typeof spawn> | undefined
+  /** The window on an X display, at its corner and with the keys. */
+  const found = async () => {
+    const id = execFileSync('xdotool', ['search', '--onlyvisible', '--name', '.'], {
+      encoding: 'utf8',
+    })
+      .trim()
+      .split('\n')
+      .find((one) => execFileSync('xdotool', ['getwindowgeometry', one], { encoding: 'utf8' }).includes(`${width}x${height}`))
+    if (id === undefined) throw new Error(`${app}’s window isn’t on the display at ${width}x${height}`)
+    execFileSync('xdotool', ['windowmove', id, '0', '0', 'windowfocus', id])
+    await Bun.sleep(500)
+    return id
+  }
+  /** What watches so many of its first pixels. */
+  const outside = (id: string) => {
+    /** Watches the window's first `w` by `h` pixels, in place of what was watched. */
+    const watches = (w: number, h: number) => {
+      watcher?.kill()
+      const child = spawn(seenAt, ['0', '0', String(w), String(h)], {
+        stdio: ['pipe', 'pipe', 'inherit'],
+      })
+      watcher = child
+      child.setMaxListeners(0)
+      let heard = ''
+      let answer: ((seen: Seen) => void) | undefined
+      child.stdout.on('data', (chunk) => {
+        heard += String(chunk)
+        const end = heard.indexOf('\n')
+        if (end === -1) return
+        const line = heard.slice(0, end)
+        heard = heard.slice(end + 1)
+        answer?.(JSON.parse(line) as Seen)
+      })
+      return (what: string) =>
+        new Promise<Seen>((done, refused) => {
+          answer = done
+          child.once('exit', () => refused(new Error(`seen ended at ${what}`)))
+          child.stdin.write(`${what.replace('WINDOW', id)}\n`)
+        })
+    }
+    return watches
+  }
+  try {
+    await driver.launch()
+    // What the runtime reads as it starts, and the window hears of, is over: each finds 2,000 rows to index.
+    await Bun.sleep(12_000)
+    await driver.roles()
+    if (electron === undefined) await driven.ask('motion full')
+    // A window that isn't the active one is drawn 30 times a second at most by the native app, which isn't what is timed.
+    const id = process.platform === 'linux' ? await found() : undefined
+    if (inside && electron === undefined) {
+      if (id === undefined) await driven.ask('activate')
+      await Bun.sleep(1000)
+      say(`  its window: ${JSON.stringify(await driven.ask('window'))}`)
+    }
+    const watches = inside || id === undefined ? undefined : outside(id)
+    let told = watches?.(width, height) ?? (electron === undefined ? insideNative(driven) : await insideElectron(electron))
+    const act = (what: string) => told(what)
+    const hand: Hand = {
+      driver,
+      act,
+      watch: (w, h) => {
+        if (watches !== undefined) told = watches(w, h)
+      },
+      open: async (place) => {
+        if (electron === undefined) await driven.ask('project' in place ? `open project ${place.project}` : `open thread ${place.thread}`)
+        else await go(electron.page(), 'project' in place ? `#/projects/${place.project}` : `#/threads/${place.thread}`)
+        await act('wait 1000')
+        // A finished task opens on what it made: its conversation is the header's other face.
+        if ('thread' in place) {
+          const face = await hand.at(/^Conversation/)
+          await act(`click ${face.x} ${face.y}`)
+        }
+      },
+      at: async (name) => {
+        for (let tries = 0; ; tries++) {
+          if (electron === undefined) {
+            const { elements } = (await driven.ask('tree')) as unknown as {
+              elements: ReadonlyArray<{
+                label?: string | null
+                role?: string
+                visible?: boolean
+                bounds: { x: number; y: number; width: number; height: number }
+              }>
+            }
+            const one = elements.find(
+              (part) => (name === 'combobox' ? part.role === name : name.test(part.label ?? '')) && part.visible !== false,
+            )
+            if (one !== undefined) return middle(one.bounds)
+          } else {
+            for (const role of name === 'combobox' ? [name] : (['button', 'radio', 'textbox'] as const)) {
+              const box = await electron
+                .page()
+                .getByRole(role, name === 'combobox' ? {} : { name })
+                .filter({ visible: true })
+                .first()
+                .boundingBox({ timeout: 300 })
+                .catch(() => null)
+              if (box !== null) return middle(box)
+            }
+          }
+          if (tries > 20) {
+            await driver.shot(join(out, `feel-${app}-lost.png`))
+            throw new Error(`Nothing on show in ${app} is named ${name}`)
+          }
+          await Bun.sleep(200)
+        }
+      },
+    }
+    say(app)
+    await taken(app, hand, facts)
+  } finally {
+    watcher?.kill()
+    await driver.close()
+  }
+}
+
+/** What draws here: a graphics card, a virtual machine's, or the processor. */
+const draws = () => {
+  if (process.platform === 'linux') return 'the processor, through Mesa’s software Vulkan'
+  const [of, args] =
+    process.platform === 'darwin'
+      ? (['system_profiler', ['SPDisplaysDataType']] as const)
+      : (['powershell', ['-Command', 'Get-CimInstance Win32_VideoController | Format-List Name,CurrentRefreshRate']] as const)
+  return execFileSync(of, args, { encoding: 'utf8' }).trim()
+}
+if (inside) say(`Drawn by: ${draws()}`)
+
+const kept = join(out, inside ? 'feel-inside.json' : 'feel.json')
+if (!existsSync(program) && values.app.includes('native')) throw new Error(`No native app at ${program}`)
+for (const app of values.app.split(',')) await on(app)
+const before = existsSync(kept) ? (JSON.parse(readFileSync(kept, 'utf8')) as typeof results) : {}
+for (const [what, by] of Object.entries(results)) before[what] = { ...before[what], ...by }
+writeFileSync(kept, `${JSON.stringify(before, undefined, 2)}\n`)
+
+say(`\n${''.padEnd(76)}${'electron'.padStart(10)}${'native'.padStart(10)}`)
+for (const [what, by] of Object.entries(before))
+  for (const figure of Object.keys(by.native ?? by.electron ?? {}))
+    say(
+      `${`${what}: ${figure}`.padEnd(76)}${String(by.electron?.[figure] ?? '').padStart(10)}${String(by.native?.[figure] ?? '').padStart(10)}`,
+    )
+screen?.stop()
+process.exit(0)

@@ -109,6 +109,15 @@ impl Written {
     }
 }
 
+/// A terminal is at least two cells wide and one tall: in one a cell wide, a wide character is wrapped for ever, a line
+/// kept each time.
+fn roomy(size: Size) -> Size {
+    Size {
+        cols: size.cols.max(2),
+        rows: size.rows.max(1),
+    }
+}
+
 impl Emulator {
     pub fn new(size: Size) -> Emulator {
         let heard = Heard::default();
@@ -125,7 +134,7 @@ impl Emulator {
             ..Config::default()
         };
         Emulator {
-            term: Term::new(config, &size, heard.clone()),
+            term: Term::new(config, &roomy(size), heard.clone()),
             parser: Processor::new(),
             heard,
             finding: Finding::default(),
@@ -172,7 +181,7 @@ impl Emulator {
     }
 
     pub fn resize(&mut self, size: Size) {
-        self.term.resize(size);
+        self.term.resize(roomy(size));
         self.finding.stale = true;
     }
 
@@ -541,6 +550,15 @@ mod tests {
         whole_word: false,
         regex: false,
     };
+
+    #[test]
+    fn a_wide_character_in_a_terminal_too_narrow_for_it_ends() {
+        let mut made = printed(1, 3, "\u{4e2d}\u{1f469}a");
+        assert_eq!(made.size().cols, 2);
+        made.resize(Size { cols: 0, rows: 0 });
+        made.feed("\u{4e2d}", &Palette::of(Theme::light()));
+        assert_eq!((made.size().cols, made.size().rows), (2, 1));
+    }
 
     #[test]
     fn what_a_shell_prints_is_on_the_grid_and_its_questions_are_answered() {

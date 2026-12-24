@@ -8,6 +8,11 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rustc-env=ALTHAR_VERSION={}", version());
+    // The window's thread has the 8 MB the other systems give one: Windows gives a program 1 MB, and what is drawn stands as
+    // deep on each.
+    if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc") {
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    }
     #[cfg(windows)]
     windows::resources();
 }

@@ -219,6 +219,7 @@ impl RenderOnce for WorkerReachStrip {
             .child(
                 el(&STYLES, "updateText")
                     .tag("span")
+                    .live(sub(&id, "said"))
                     .child(
                         el(&STYLES, "updateTitle")
                             .tag("span")

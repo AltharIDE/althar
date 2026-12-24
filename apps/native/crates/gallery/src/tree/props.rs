@@ -541,6 +541,8 @@ impl Slottable for SlotNode {
 }
 
 /// What opens an overlay, when a story's own element does: it says what the overlay tells it.
+impl althar_kit::primitives::Presses for SlotNode {}
+
 impl Opener for SlotNode {
     fn opening(self, opening: Opening) -> (AnyElement, bool) {
         self.slotted(Slotted::from(&opening))

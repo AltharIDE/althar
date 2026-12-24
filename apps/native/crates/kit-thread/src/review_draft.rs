@@ -664,7 +664,7 @@ impl ReviewDraft {
         }
 
         // what came of posting, said as it comes (`aria-live="polite"`)
-        let mut came = El::new();
+        let mut came = El::new().live(named(&id, "came"));
         let with_error = |said: String| match &props.error {
             Some(error) => format!("{said} {error}"),
             None => said,

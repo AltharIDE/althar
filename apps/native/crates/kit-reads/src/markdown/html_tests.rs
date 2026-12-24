@@ -242,3 +242,26 @@ fn draws_a_rule_two_pixels_tall_and_breaks_a_word_longer_than_its_line() {
     );
     assert!(said.concat().contains(&word), "{said:?}");
 }
+
+/// Drawn on a stack as large as the window's thread has, which a test's own is a quarter of.
+#[test]
+fn draws_a_text_that_nests_without_end_without_running_out_of_room() {
+    let draws = || {
+        for source in [
+            format!("{}deep", ">".repeat(1000)),
+            format!("{}deep", "- ".repeat(95)),
+            (0..200)
+                .map(|at| format!("{}- deep\n", "  ".repeat(at)))
+                .collect(),
+            format!("{}deep{}", "<div>".repeat(5000), "</div>".repeat(5000)),
+            format!("A {}deep{}", "<sub>".repeat(300), "</sub>".repeat(300)),
+            format!("{}deep{}", "**a ".repeat(300), " a**".repeat(300)),
+        ] {
+            let mut app = app();
+            let cx = drawn(&mut app, source, Some(file(&Asked::default())));
+            assert!(!lines(cx).is_empty());
+        }
+    };
+    let thread = std::thread::Builder::new().stack_size(8 * 1024 * 1024);
+    thread.spawn(draws).unwrap().join().unwrap();
+}

@@ -125,7 +125,9 @@ impl ConnectWorkspace {
             .text(t.not_running)
             .text(" ")
             .inline(
-                LinkButton::new("by-hand", t.by_hand).on_click(move |_, _, cx| opens(BY_HAND, cx)),
+                LinkButton::new("by-hand", t.by_hand)
+                    .link(true)
+                    .on_click(move |_, _, cx| opens(BY_HAND, cx)),
             )
     }
 
@@ -385,7 +387,10 @@ impl ConnectWorkspace {
         let wsl = self.model.wsl();
         let aside = |says: String| el(&CONNECT, "aside").tag("p").text(says);
         if wsl.failed {
-            return aside(t.unread.to_owned());
+            // Read out as it appears, as an alert is.
+            return (aside(t.unread.to_owned()))
+                .on(div().id("connect-unread").role(Role::Alert))
+                .observed();
         }
         if wsl.look.is_none() {
             return working(t.looking);
@@ -475,15 +480,25 @@ impl ConnectWorkspace {
             .disabled(self.model.busy())
             .focus_when(Rc::new(Cell::new(focus)))
             .on_change(move |value, _, _| model.set_code(value));
-        let mut field = SetupField::new("connect-code", t.drawing.pairing_code, line);
+        let named = |line: Field| SetupField::new("connect-code", t.drawing.pairing_code, line);
         let problem = self
             .model
             .problem()
             .filter(|_| self.model.found().is_none());
         if let Some(problem) = problem {
-            field = field.problem(problem);
-            return El::new().element(field);
+            return El::new().element(named(line).problem(problem));
         }
+        // How to have one describes the field, as it is drawn under it.
+        let unset = (self.model.sets_up()).then(|| t.connect_workspace.not_set_up.to_owned());
+        let described: String = (t.connect_workspace)
+            .code_help(PAIR_COMMAND.to_owned(), unset)
+            .into_iter()
+            .map(|part| match part {
+                Part::Words(words) => words.into_owned(),
+                Part::Item(item) => item,
+            })
+            .collect();
+        let field = named(line.description(described));
         let setting = self.model.clone();
         let help = t.connect_workspace.code_help(
             code(PAIR_COMMAND),

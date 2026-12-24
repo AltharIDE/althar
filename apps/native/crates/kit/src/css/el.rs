@@ -320,6 +320,24 @@ impl El {
         self
     }
 
+    /// `aria-live="polite"`: what changes in it is read out as it does. It stands from the start, whatever it holds, as
+    /// what comes with its region is no change.
+    pub fn live(self, id: impl Into<ElementId>) -> El {
+        self.attr("aria-live", "polite")
+            .on(gpui_kit::div().id(id))
+            .finish(|region| {
+                use crate::{aria::AriaExt as _, observe::Observe as _};
+                let live = Some(gpui_kit::accesskit::Live::Polite);
+                (region
+                    .aria(crate::aria::Aria {
+                        live,
+                        ..Default::default()
+                    })
+                    .observe())
+                .into_any_element()
+            })
+    }
+
     /// Draws it, dressed, in what `around` makes of it: what measures where it stands, or glides it there. It takes the
     /// element's place in its line or its grid, so it is laid out as the element is. For one that is a box, not words
     /// in a line.
@@ -8850,7 +8868,7 @@ mod tests {
     /// The engine follows the focus into what it didn't make. A part that stands for a control a foreign element
     /// draws (`tag("input")`) has `:focus` and `:focus-visible` while that element has the focus, so Question's
     /// `.option:has(.input:focus-visible)` rings its option; a foreign element itself is asked them from around it,
-    /// as TaskLaunch's `.pickable:has(:focus-visible)` asks, and shows the focus the keyboard gave; and
+    /// as TaskLaunch's `.pickable:has(:focus-visible)` asks, and shows the focus the keyboard gave, or any before a press; and
     /// `:focus-within` holds of a part that doesn't say it, as WindowButtons' lights take their colours.
     #[cfg(feature = "test-support")]
     #[test]
@@ -8931,7 +8949,11 @@ mod tests {
         // A control that takes text shows its focus however it came.
         focus(0, cx);
         assert_eq!(drawn(cx), (rest + 1, unlit));
-        // Another shows the focus the keyboard gave it.
+        // Another shows it while nothing was pressed yet, as in a page just opened, and once a pointer was, the focus the
+        // keyboard gave it.
+        focus(1, cx);
+        assert_eq!(drawn(cx), (rest + 1, unlit));
+        crate::primitives::harness::click(gpui_kit::point(px(300.), px(300.)), cx);
         focus(1, cx);
         assert_eq!(drawn(cx), (rest, unlit));
         crate::primitives::harness::keys("a", cx);

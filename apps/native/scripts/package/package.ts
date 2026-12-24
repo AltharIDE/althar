@@ -1,15 +1,15 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 
 import { macBuild, wrongArchs } from '../../../desktop/scripts/archs.ts'
 import { joinFeeds, refresh, withNeeds } from '../../../desktop/scripts/feed.ts'
 import { NOT_NOTARIZING, notarize, notaryAuth } from '../../../desktop/scripts/notarize.ts'
 import { agedWords } from '../order/age.ts'
+import { beforeAppImage } from './beforeAppImage.ts'
 import { layOut, signApp, signDmg, signer } from './mac.ts'
 import { assertGlibc, needsOn } from './needs.ts'
+import { electronBuilder, nsisOf } from './nsis.ts'
 import { buildProgram, PROFILE } from './program.ts'
 import { assertStoreKnown } from './storeKnown.ts'
 import { assertResources, buildBundles, description, desktop, productName, stageResources, version } from './stage.ts'
@@ -89,10 +89,7 @@ const buildPrograms = (arch: string) => {
   return join(target, ...(cross ? [triple ?? ''] : []), PROFILE)
 }
 
-// electron-builder is apps/desktop's.
-const { build } = (await import(pathToFileURL(createRequire(join(desktop, 'package.json')).resolve('electron-builder')).href)) as {
-  readonly build: (options: Readonly<Record<string, unknown>>) => Promise<unknown>
-}
+const build = await electronBuilder()
 
 const resources = join(desktop, 'resources')
 /**
@@ -178,15 +175,7 @@ const installers = async (prepackaged: string, arch: string) => {
         : windows
           ? {
               win: { target: [{ target: 'nsis', arch: ['x64'] }], icon: join(resources, 'icons', 'cobalt.png'), ...windowsSigning },
-              nsis: {
-                oneClick: true,
-                perMachine: false,
-                allowElevation: false,
-                createStartMenuShortcut: true,
-                shortcutName: productName,
-                artifactName: '${productName}-${version}-x64-setup.${ext}',
-                include: join(import.meta.dirname, 'installer.nsh'),
-              },
+              nsis: nsisOf(productName),
             }
           : {
               linux: {
@@ -256,7 +245,7 @@ for (const arch of arches) {
     if (windows) {
       cpSync(join(programs, 'althar-native.exe'), join(app, 'Althar.exe'))
       windowsHelper(app, PROFILE, env)
-    } else
+    } else {
       for (const [built, name] of [
         ['althar-native', 'althar'],
         ['althar-web-helper', 'althar-web-helper'],
@@ -266,6 +255,8 @@ for (const arch of arches) {
         stripped(join(app, name))
         chmodSync(join(app, name), 0o755)
       }
+      writeFileSync(join(app, 'resources', 'before.sh'), beforeAppImage(lastElectron))
+    }
     process.stdout.write(`${app}\n`)
     if (folderOnly) continue
     await installers(app, arch)
