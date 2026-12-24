@@ -5,7 +5,7 @@
 //! counts as spelled right until the answer is in, when `more` is told.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ops::Range,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -133,7 +133,11 @@ impl Spelling {
         let mut unmet = Vec::new();
         let mut words = self.answers.words();
         if words.len() > KEPT {
-            words.clear();
+            // Those of this text stay, or a text of more words than are kept would be asked about for ever.
+            let here: HashSet<&str> = (words_of(text).into_iter())
+                .map(|word| &text[word])
+                .collect();
+            words.retain(|word, _| here.contains(&**word));
         }
         for word in words_of(text) {
             match words.get(&text[word.clone()]) {
@@ -287,5 +291,25 @@ mod tests {
             assert_eq!(right(word), !matches!(word, "the:don" | "v1.2"), "{word}");
         }
         assert!(right("v.1.2") && !right("the.zzq") && !right("zzq"));
+    }
+
+    #[test]
+    fn a_text_of_more_words_than_are_kept_is_asked_about_once() {
+        let (spelling, found) = Spelling::on_a_thread(|| Some(|word: &str| word != "wrod"));
+        let letters = |mut at: usize| {
+            let mut word = String::new();
+            for _ in 0..4 {
+                word.push(char::from(b'a' + (at % 26) as u8));
+                at /= 26;
+            }
+            word
+        };
+        let mut text: String = (0..=KEPT).map(|at| letters(at) + " ").collect();
+        text.push_str("wrod");
+        assert!(spelling.misspelled(&text).is_empty());
+        told(&found);
+        assert_eq!(spelling.misspelled(&text).len(), 1);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(found.try_recv().is_err(), "nothing more was asked");
     }
 }

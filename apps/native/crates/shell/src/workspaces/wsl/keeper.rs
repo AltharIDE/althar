@@ -4,11 +4,11 @@
 //! Althar quits or the workspace is forgotten. A distro is only ever started by the person's own action (setting it up,
 //! opening its workspace); one already running is kept as Althar starts.
 //!
-//! Starting a keeper is a function given in ([`StartKeeper`]) so a test fakes it; [`native_keeper`] is wsl.exe sleeping in
+//! Starting a keeper is a function given in ([`StartKeeper`]) so a test fakes it; [`native_keeper`] is wsl.exe waiting in
 //! the distro, its tree stopped with `run::stop`.
 
 use std::collections::HashMap;
-use std::process::{Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use althar_contract::transport::wsl::{
@@ -35,6 +35,8 @@ struct Shared {
 struct Native {
     pid: u32,
     shared: Arc<Mutex<Shared>>,
+    /// Its input, which ends with Althar however Althar ends, and it with that.
+    _input: Option<ChildStdin>,
 }
 
 impl Kept for Native {
@@ -60,7 +62,7 @@ impl Kept for Native {
     }
 }
 
-/// wsl.exe, sleeping in the distro until stopped: its process tree goes with it.
+/// wsl.exe, waiting in the distro until stopped, its process tree going with it, or until Althar is gone, crashed or not.
 pub fn native_keeper() -> StartKeeper {
     Box::new(|distro| {
         let target = WslTarget {
@@ -68,44 +70,54 @@ pub fn native_keeper() -> StartKeeper {
             user: None,
         };
         let arguments =
-            wsl_command_arguments(&target, &["/bin/sh", "-c", "exec sleep 2147483647"], false)
+            wsl_command_arguments(&target, &["/bin/sh", "-c", "exec cat >/dev/null"], false)
                 .map_err(|error| error.message)?;
-        let environment: HashMap<String, String> = std::env::vars().collect();
+        let environment = crate::environment();
         let mut command = Command::new(wsl_program(None, &environment));
         command
             .args(arguments)
             .env_clear()
-            .envs(wsl_environment(&environment))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt as _;
-            command.process_group(0);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt as _;
-            command.creation_flags(0x0800_0000);
-        }
-        let mut child = command.spawn().map_err(|error| error.to_string())?;
-        let pid = child.id();
-        let shared = Arc::new(Mutex::new(Shared::default()));
-        let waiting = shared.clone();
-        std::thread::spawn(move || {
-            let _ = child.wait();
-            let listeners = {
-                let mut shared = waiting.lock().unwrap_or_else(|p| p.into_inner());
-                shared.done = true;
-                std::mem::take(&mut shared.listeners)
-            };
-            for listener in listeners {
-                listener();
-            }
-        });
-        Ok(Arc::new(Native { pid, shared }) as Arc<dyn Kept>)
+            .envs(wsl_environment(&environment));
+        keeper(command)
     })
+}
+
+/// Starts a program that waits on its input.
+fn keeper(mut command: Command) -> Result<Arc<dyn Kept>, String> {
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let (pid, input) = (child.id(), child.stdin.take());
+    let shared = Arc::new(Mutex::new(Shared::default()));
+    let waiting = shared.clone();
+    std::thread::spawn(move || {
+        let _ = child.wait();
+        let listeners = {
+            let mut shared = waiting.lock().unwrap_or_else(|p| p.into_inner());
+            shared.done = true;
+            std::mem::take(&mut shared.listeners)
+        };
+        for listener in listeners {
+            listener();
+        }
+    });
+    Ok(Arc::new(Native {
+        pid,
+        shared,
+        _input: input,
+    }))
 }
 
 #[derive(Default)]
@@ -179,5 +191,24 @@ impl WslKeepers {
         for one in all {
             one.stop();
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn goes_with_the_althar_that_keeps_it_though_nothing_stops_it() {
+        // Its input ends as the process that holds it does; here, as what holds it is dropped.
+        let mut waits = Command::new("cat");
+        waits.arg("-");
+        let kept = keeper(waits).unwrap();
+        let (tell, told) = std::sync::mpsc::channel();
+        kept.ended(Box::new(move || tell.send(()).unwrap()));
+        assert!(kept.alive());
+        drop(kept);
+        told.recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
     }
 }
