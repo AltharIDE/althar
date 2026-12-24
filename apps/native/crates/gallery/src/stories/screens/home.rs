@@ -27,7 +27,7 @@ use althar_kit_thread::{
 };
 use gpui_kit::{
     AnyElement, App, ElementId, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
-    deferred, div, px,
+    div, px,
 };
 use serde::Deserialize;
 
@@ -163,12 +163,6 @@ fn story_window(props: &Props, window: &mut Window, _: &mut App) -> AnyElement {
         said.yours = said.yours.saturating_sub(done as u32);
         tabs_of(&tabs, said)
     });
-    let mut children = props.children();
-    if props.story() == "screens-home--call-comes" {
-        // Its toggle floats over the page (`z-index`), and comes before it.
-        let toggle = children.remove(0);
-        children.insert(0, deferred(toggle).into_any_element());
-    }
     div()
         .relative()
         .w_full()
@@ -177,7 +171,7 @@ fn story_window(props: &Props, window: &mut Window, _: &mut App) -> AnyElement {
         .flex_col()
         .bg(colour(theme.n_2))
         .children(bar)
-        .child(div().flex_1().min_h_0().children(children))
+        .child(div().flex_1().min_h_0().children(props.children()))
         .into_any_element()
 }
 
