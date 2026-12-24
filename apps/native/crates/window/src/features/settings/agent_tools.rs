@@ -125,7 +125,7 @@ impl AgentToolsModel {
                 .as_ref()
                 .and_then(|at| at.parse::<Timestamp>().ok())
                 .is_some_and(|at| {
-                    Timestamp::now().as_millisecond() - at.as_millisecond() < CHECK_EVERY
+                    althar_kit::clock::now().as_millisecond() - at.as_millisecond() < CHECK_EVERY
                 });
             if fresh {
                 return;

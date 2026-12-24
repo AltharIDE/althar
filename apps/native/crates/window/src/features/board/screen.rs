@@ -22,7 +22,6 @@ use gpui_kit::{
     App, Context, Div, Entity, EventEmitter, IntoElement, ParentElement, Render, SharedString,
     Styled, Subscription, Task, Window, div,
 };
-use jiff::Timestamp;
 
 use super::arrived::Arrived;
 use super::cards::{Acting, Press};
@@ -273,7 +272,7 @@ impl BoardScreen {
 
     /// The time of day, as the person's clock has it: the scope's clock counts from when the app started.
     fn now(&self) -> String {
-        Timestamp::now()
+        althar_kit::clock::now()
             .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
             .to_string()
     }

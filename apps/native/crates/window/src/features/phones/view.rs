@@ -14,7 +14,6 @@ use althar_kit_setup::phones::{
 use althar_kit_setup::relay::RelayFar;
 use althar_words::words;
 use gpui_kit::{App, Context, IntoElement, ParentElement as _, Render, Task, Window};
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::model::{PairedPhones, Pairing, PairingModel, paired_words};
@@ -39,7 +38,7 @@ pub struct PhonesDialog {
 
 /// The phones paired, as the kit lists them.
 pub fn listed(phones: &PairedPhones) -> Vec<PairedPhone> {
-    let (now, zone) = (Timestamp::now(), TimeZone::system());
+    let (now, zone) = (althar_kit::clock::now(), TimeZone::system());
     phones
         .devices()
         .unwrap_or_default()

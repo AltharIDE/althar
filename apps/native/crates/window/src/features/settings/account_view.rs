@@ -20,7 +20,6 @@ use althar_kit_screens::your_account::{
 };
 use althar_words::words;
 use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
-use jiff::Timestamp;
 
 use crate::data::while_shown::WhileShown;
 use crate::features::phones::model::PairedPhones;
@@ -105,7 +104,7 @@ impl OwnAccount {
         let account = self.account.data()?;
         let deletion = account.person.as_ref()?.deletion.as_ref()?;
         let cancels = self.clone();
-        let on = day_of(&deletion.due_at, false, Timestamp::now());
+        let on = day_of(&deletion.due_at, false, althar_kit::clock::now());
         let mut banner = El::new().element(DeletionBanner::new("deletion", on, move |_, _| {
             cancels.cancel_deletion();
         }));
@@ -186,7 +185,7 @@ impl AccountSection {
                 workspace,
                 scope,
                 Rc::new(sign_in.clone()),
-                Timestamp::now(),
+                althar_kit::clock::now(),
             ),
             sign_in,
             host,
