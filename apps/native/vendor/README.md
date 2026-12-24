@@ -807,6 +807,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     conversation scrolled sideways and kept the room of a scrollbar at its foot, where its last line was cut. A style says
     how far its transform moves it at rest (`Style::moved`), and what holds it scrolls by that. The room it takes in the
     flow of what scrolls it itself stays, with the space after it, as Chromium keeps it.
+188. **X11 shows a frame while more is still being heard** (`gpui_platform_linux`). What the X server sends is heard until nothing
+    more waits, and only then has the timer frames come from its turn. Each key draws a frame before the next is heard, so
+    where that takes as long as the next key takes to come, as in a comment on a change of thousands of lines, nothing showed
+    until the typing stopped. A window that has shown nothing for 50 ms has its frame before the next is heard, if one waits.
 189. **A window whose GPU doesn't come back is drawn by software** (`gpui_renderer_wgpu`). Once a device was lost, only another
     GPU was taken for it, looked for each frame for as long as it took: a computer whose GPU is gone (an external one
     unplugged, a driver that stays down), or that never had one, showed its last frame for good. Software is taken after ten

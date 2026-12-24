@@ -140,4 +140,5 @@ whoever shares them. **The owner decides** what is bad enough to stop, before pu
 | 2 | `release/0.13` cut; 0.14.0's notes and release | the owner |
 | 3 | `native.yml` last passed whole on 23 December, at 02:20, on fewer specs than it has now; `native-budget`'s thread of 282 failed on Linux in the morning's run, and its mend is in but not yet run there | the native sessions |
 | 3 | The numbers, the copy of the web engine, how long 0.14.x lives, what stops it | the owner |
+| 2 | Whether the Electron app goes on shipping the GLSL grammar, whose project states no licence; the native one leaves it out, so a shader in a C++ string has no colours | the owner |
 | 3 | A Mac's real update, and what only a person can try, on the draft | the owner, or a tester |

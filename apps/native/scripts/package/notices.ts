@@ -239,13 +239,16 @@ const linked = (triple: string) => {
   return [...found].map((id) => crates.get(id)!).filter((crate) => !ours(crate))
 }
 
+/** An author as a manifest writes one, `Name <mail> (site)`, by name alone. */
+const nameOf = (author: string) => author.split(/[<(]/, 1)[0]!.trim()
+
 export const crateNotices = (triple: string): readonly Notice[] =>
   linked(triple).map((crate) => {
     const licences = licencesOf(crate.license ?? '')
     if (licences === undefined)
       throw new Error(`The crate ${crate.name} ${crate.version} is licensed ${crate.license ?? 'under nothing it says'}`)
     const folder = dirname(crate.manifest_path)
-    const authors = crate.authors.map((one) => one.replace(/\s*<.*>/, '')).join(', ')
+    const authors = crate.authors.map(nameOf).join(', ')
     // Offered under Apache-2.0 too, one with no file goes by that, whose words name nobody.
     const without = noticesIn(folder).length === 0 && /Apache-2\.0/.test(crate.license ?? '') && licences.length === 1
     const by = without ? ['Apache-2.0'] : licences
@@ -336,7 +339,7 @@ const OWN: ReadonlyArray<{
 ]
 
 const personOf = (author: unknown): string | undefined => {
-  if (typeof author === 'string') return author.replaceAll(/\s*[<(].*?[>)]/g, '') || undefined
+  if (typeof author === 'string') return nameOf(author) || undefined
   return typeof author === 'object' && author !== null && 'name' in author ? String(author.name) : undefined
 }
 
@@ -474,13 +477,6 @@ export const others = (): readonly Notice[] => [
     license: 'TextMate’s bundle licence',
     text: TEXTMATE,
     source: 'https://github.com/textmate/toml.tmbundle, https://github.com/textmate/yaml.tmbundle',
-  },
-  {
-    name: 'The GLSL grammar',
-    version: '',
-    license: 'none its project states',
-    text: 'Published without a licence of its own.\n',
-    source: 'https://github.com/polym0rph/GLSL.tmbundle',
   },
   {
     name: 'Rust’s standard library',
