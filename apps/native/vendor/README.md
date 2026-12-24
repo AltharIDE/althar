@@ -727,6 +727,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 166. **A path under a turn is clipped where it shows** (`gpui`). A quarter turn at paint time (patch 16) turns no
     path, but turned back the clip round what it does turn, and a path was cut by that: the countdown ring in a task's
     launch card, by the card's footer stood on its end. A path is cut by the clip as the window has it.
+167. **What is live is said to be, and what can be pressed is out of reach behind a dialog** (`gpui`). A status and an alert
+   are live by their role, as ARIA has it, where AccessKit reads out only what a node says is live. Behind a modal
+   dialog what is live still speaks (patch 109), and what holds it was kept with it: a Copy button, for the region in it
+   that says it copied, could still be reached and pressed. What is live in what can be pressed is read alone.
 
 ### What the patches don't do yet
 

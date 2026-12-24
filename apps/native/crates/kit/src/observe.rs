@@ -1739,7 +1739,10 @@ mod recording {
                 std::hash::Hash::hash(&own, &mut hasher);
                 std::hash::Hasher::finish(&hasher)
             });
-            let index = match (id, self.inner.a11y_role(), self.part) {
+            // A part of no role that is live is a node for what it holds alone, as a web's is.
+            let role =
+                (self.inner.a11y_role()).filter(|role| *role != gpui_kit::Role::GenericContainer);
+            let index = match (id, role, self.part) {
                 (_, _, Some(name)) => FRAMES.with(|frames| {
                     let mut frames = frames.borrow_mut();
                     let frame = frames.entry(key(window)).or_default();

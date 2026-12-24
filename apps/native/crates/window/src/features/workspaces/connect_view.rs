@@ -385,7 +385,10 @@ impl ConnectWorkspace {
         let wsl = self.model.wsl();
         let aside = |says: String| el(&CONNECT, "aside").tag("p").text(says);
         if wsl.failed {
-            return aside(t.unread.to_owned());
+            // Read out as it appears, as an alert is.
+            return (aside(t.unread.to_owned()))
+                .on(div().id("connect-unread").role(Role::Alert))
+                .observed();
         }
         if wsl.look.is_none() {
             return working(t.looking);

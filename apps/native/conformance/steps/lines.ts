@@ -28,3 +28,26 @@ export const changes = (one: ReadonlyArray<string>, two: ReadonlyArray<string>):
   }
   return out
 }
+
+/** The changes that are only a line read in another place, by the line, and what is left of the rest without them. */
+export const movedApart = (all: ReadonlyArray<readonly [string, string]>) => {
+  const native = all.flatMap(([, line]) => (line === '' ? [] : [line]))
+  const moved: string[] = []
+  for (const [line] of all) {
+    const at = line === '' ? -1 : native.indexOf(line)
+    if (at < 0) continue
+    native.splice(at, 1)
+    moved.push(line)
+  }
+  const gone = (left: string[], line: string) => {
+    const at = left.indexOf(line)
+    if (at < 0) return line
+    left.splice(at, 1)
+    return ''
+  }
+  const [there, here] = [[...moved], [...moved]]
+  const rest = all
+    .map(([electron, line]) => [electron === '' ? '' : gone(there, electron), line === '' ? '' : gone(here, line)] as const)
+    .filter(([electron, line]) => electron !== '' || line !== '')
+  return { moved, rest }
+}

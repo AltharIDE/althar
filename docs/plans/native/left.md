@@ -9,6 +9,8 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 - Shift with a click extends nothing after a plain click, nor do the arrows with Shift. [talk]
 - Copying a selection made across messages never drawn leaves those out (to check). [talk]
+- A panel the coordinator's conversation opens over the board is read, and reached by Tab, after the board it covers;
+  in Electron, after the conversation. [talk]
 
 ## The composer
 

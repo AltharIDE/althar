@@ -86,8 +86,8 @@ const GOAL: &str = "goal";
 pub const RUNS: &str = "runs";
 
 /// The composer's pane.
-/// What is over the composer of a task's as its head stands, or nothing.
-type Over = Rc<dyn Fn(&ThreadSnapshot) -> Option<AnyElement>>;
+/// What is over the composer of a task's as its head and its items stand, or nothing.
+type Over = Rc<dyn Fn(&ThreadSnapshot, &[ThreadItem]) -> Option<AnyElement>>;
 
 /// What another screen adds to the composer of a task shown in it: its aside's moves, and why one failed.
 #[derive(Clone)]
@@ -1223,7 +1223,8 @@ impl Render for ComposerPane {
         for notice in self.notice(&head) {
             composer = composer.notice(notice);
         }
-        if let Some(moves) = (self.aside.as_ref()).and_then(|aside| (aside.moves)(&head)) {
+        let items = self.model.items();
+        if let Some(moves) = (self.aside.as_ref()).and_then(|aside| (aside.moves)(&head, &items)) {
             composer = composer.above(moves);
         }
         // /goal picked shows the goal itself where it is typed: its line over the composer steps aside.

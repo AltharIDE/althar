@@ -630,7 +630,7 @@ impl Rounds {
             ));
         }
         held.extend(draws.mcp_acts(&block.parts, window, cx));
-        held.extend(draws.rule_receipt(&block.id, &block.parts));
+        held.extend(draws.rule_receipt(&block.id, &block.parts, window, cx));
         let pictures = |sets: &[Part]| -> Vec<Held> {
             sets.iter()
                 .filter_map(|part| match part {

@@ -373,8 +373,10 @@ impl RenderOnce for RelayWire {
                     )
                 })
         };
+        // A picture of what the words beside it say: seen, and not read.
         el(&WIRE, "frame")
             .attr("data-size", size.as_str())
+            .attr("aria-hidden", "true")
             .id(self.id.clone())
             .child(
                 el(&WIRE, "board")
@@ -550,6 +552,7 @@ impl RenderOnce for RelayCard {
                 words.child(
                     el(&STYLES, "connecting")
                         .tag("span")
+                        .live(sub(&id, "said-connecting"))
                         .element(Spinner::new(sub(&id, "connecting")).size(SpinnerSize::Small))
                         .text(t.said.connecting),
                 )

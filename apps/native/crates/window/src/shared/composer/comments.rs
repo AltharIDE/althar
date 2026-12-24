@@ -763,7 +763,15 @@ impl Comments {
             let crops = comments.inner.crops.clone();
             let crop = match &captured {
                 None => crops.read(&id).await,
-                Some(captured) => Some(captured.clone()),
+                // Named by the comment's place among them.
+                Some(captured) => {
+                    let all = thread.all.borrow();
+                    let at = all.iter().position(|comment| comment.id == one.id);
+                    Some(ReadImage {
+                        name: format!("comment-{}.png", at.map_or(0, |at| at + 1)),
+                        ..captured.clone()
+                    })
+                }
             };
             // Keep the processed image before showing its thumbnail. A crop the window couldn't save can still go in this
             // launch.
