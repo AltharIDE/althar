@@ -150,14 +150,15 @@ const ended = ({ exitCode, signalCode }: Started) => exitCode !== null || signal
 /** Serves the native package as a release's feed does, on this computer. */
 const serve = async () => {
   const file = native(windows ? '-setup.exe' : '.AppImage')
-  const feed = windows ? 'latest.yml' : 'latest-linux.yml'
+  // By both names: 0.12.1 reads the one, every later version the other.
+  const feed = windows ? /(latest|althar)\.yml$/ : /(latest|althar)-linux\.yml$/
   const name = `${productName}-${NEWER}${windows ? '-x64-setup.exe' : '.AppImage'}`
   const sha512 = createHash('sha512').update(readFileSync(file)).digest('base64')
   const { size } = statSync(file)
   const said = `version: ${NEWER}\nfiles:\n  - url: ${name}\n    sha512: ${sha512}\n    size: ${size}\npath: ${name}\nsha512: ${sha512}\nreleaseDate: '2026-12-23T00:00:00.000Z'\n`
   const server = createServer((asked, answer) => {
     const path = new URL(asked.url ?? '/', 'http://localhost').pathname
-    if (path.endsWith(feed)) return void answer.end(said)
+    if (feed.test(path)) return void answer.end(said)
     if (!path.endsWith(name)) return void answer.writeHead(404).end()
     answer.writeHead(200, { 'content-length': size })
     createReadStream(file).pipe(answer)

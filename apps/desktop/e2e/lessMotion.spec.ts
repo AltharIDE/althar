@@ -26,7 +26,8 @@ test('with less motion nothing loops while an agent works, on any screen, and it
   try {
     await openFirstProject(app, repository(home))
     await startTask(page, 'Cache the rates', '[lead:wait]')
-    // At work, its card says so by moving.
+    // At work, its card says so by moving. Asked for here: a Mac's runner has less motion turned on in its own settings.
+    await page.emulate({ reducedMotion: 'no-preference' })
     await expect.poll(() => movesByItself(app), { timeout: budget.medium }).toBe(true)
     await page.emulate({ reducedMotion: 'reduce' })
     await expect.poll(() => movesByItself(app)).toBe(false)
