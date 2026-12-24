@@ -133,9 +133,8 @@ whoever shares them. **The owner decides** what is bad enough to stop, before pu
 - With the switch undone, the guards took 0.15.0 for the last Electron release.
 - Those who can't leave Electron would have heard of no patch (step 2).
 - **The trial never started the runtime,** the one failure nobody could be reached after. It does now.
-- **Half of main's checks had never run on the branch,** nor Electron's end-to-end run. On 24 December each part of `post-merge` passed there, not
-  yet all in one run: at 9bb5b4a5b all but the desktop app's unit tests and a quarter of the end-to-end specs, mended by 9fa9d2077, where the
-  end-to-end run passed whole twice with no retry.
+- **Half of main's checks had never run on the branch,** nor Electron's end-to-end run. On 24 December `post-merge` passed whole there for the
+  first time, at bf14d1e89 (run 51660703343).
 - **What the person sent and its answer could come in out of view,** in the Electron app, with no scrolling of theirs. Two faults: the
   browser's own move up was taken for the reader's (`endsSeen`, packages/ui/src/lib/dom/ends.ts), and earlier turns put back a place the
   thread had left (`EarlierTurns.tsx`, as main has it). `threadPlace` and `sentPictures` failed on them now and then.
