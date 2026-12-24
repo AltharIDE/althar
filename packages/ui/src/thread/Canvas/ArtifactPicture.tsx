@@ -83,7 +83,10 @@ export function ArtifactPicture({
           <Icon name="boards" size={12} />
         </span>
         <button type="button" className={s.foldedName} onClick={onBeside ?? onOpen}>
-          <span className={s.foldedTitle}>{title}</span> {t.version(version, undefined)}
+          <span dir="auto" className={s.foldedTitle}>
+            {title}
+          </span>{' '}
+          {t.version(version, undefined)}
         </button>
         <span className={s.foldedOn}>{t.below(folded.latest)}</span>
       </div>
@@ -118,7 +121,7 @@ export function ArtifactPicture({
       </button>
       <figcaption className={s.caption}>
         <Icon name="boards" size={13} />
-        <span className={s.title} title={title}>
+        <span dir="auto" className={s.title} title={title}>
           {title}
         </span>
         {drawing ? (

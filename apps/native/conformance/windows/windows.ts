@@ -5,7 +5,10 @@
  * stories' own rules.
  *
  *   bun apps/native/conformance/windows/windows.ts [--app electron,native] [--screens 'task--*,home--*']
- *     [--sizes 1280x840,880x600] [--themes light,dark] [--scales 1,2] [--reseed] [--no-compare] [--out <dir>]
+ *     [--sizes 1280x840,880x600] [--themes light,dark] [--scales 1,2] [--words long|asian|right|marks]
+ *     [--reseed] [--no-compare] [--out <dir>]
+ *
+ * `--words` has the homes say what is hard to draw in place of their plain words (words.ts), kept apart in out/windows/<words>.
  *
  * Electron's app is the desktop's build (`vp run @althar/desktop#build`), the native one `ALTHAR_NATIVE_APP`, or the
  * release build with `--features test-hooks`. On Linux they run on a display of their own that no one sees.
@@ -16,6 +19,7 @@ import { join, resolve } from 'node:path'
 
 import { chooseDisplay, displayEnv, onPath, startXvfb, type Xvfb } from '../../../desktop/scripts/display'
 import { caseKey } from '../compare/case'
+import { HARD, use } from './words'
 
 const conformance = resolve(import.meta.dir, '..')
 
@@ -40,9 +44,12 @@ const options = (() => {
     index += inline === undefined ? 1 : 0
     given.set(name, inline ?? argv[index] ?? fail(`--${name} needs a value`))
   }
-  const known = ['app', 'screens', 'sizes', 'themes', 'scales', 'reseed', 'no-compare', 'list', 'out']
+  const known = ['app', 'screens', 'sizes', 'themes', 'scales', 'reseed', 'no-compare', 'list', 'out', 'words']
   for (const name of given.keys()) if (!known.includes(name)) fail(`there is no --${name}`)
   const listed = (name: string, usual: string) => (given.get(name) ?? usual).split(',').map((one) => one.trim())
+  const words = given.get('words')
+  if (words !== undefined && !Object.hasOwn(HARD, words)) fail(`--words is ${Object.keys(HARD).join(', ')}, not ${words}`)
+  if (words !== undefined) use(words)
   return {
     apps: listed('app', 'electron,native').map((one) =>
       one === 'electron' || one === 'native' ? one : fail(`--app is electron or native, not ${one}`),
@@ -60,7 +67,7 @@ const options = (() => {
     scales: listed('scales', '1').map((one) =>
       Number(one) > 0 ? Number(one) : fail(`--scales is device pixels to a logical one, not ${one}`),
     ),
-    out: resolve(given.get('out') ?? join(conformance, 'out/windows')),
+    out: join(resolve(given.get('out') ?? join(conformance, 'out/windows')), words ?? ''),
     reseed: given.has('reseed'),
     compares: !given.has('no-compare'),
     lists: given.has('list'),

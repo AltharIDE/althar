@@ -35,7 +35,8 @@ pub trait WorkerSystem: Send + Sync {
         cancel: &Cancel,
     ) -> Result<(), String>;
     fn read_file(&self, path: &Path) -> Option<String>;
-    fn write_file(&self, path: &Path, text: &str) -> Result<(), String>;
+    /// Adds to a file's end, making it and its folder where there is none.
+    fn append_file(&self, path: &Path, text: &str) -> Result<(), String>;
     /// A new folder only this user can open, for one attempt's archive; [`WorkerSystem::remove_scratch`] takes it away.
     fn scratch(&self) -> Result<PathBuf, String>;
     fn remove_scratch(&self, path: &Path);
@@ -111,8 +112,8 @@ impl WorkerSystem for SetupBacked {
     fn read_file(&self, path: &Path) -> Option<String> {
         self.0.read_file(path)
     }
-    fn write_file(&self, path: &Path, text: &str) -> Result<(), String> {
-        self.0.write_file(path, Some(text))
+    fn append_file(&self, path: &Path, text: &str) -> Result<(), String> {
+        self.0.append_file(path, text)
     }
     fn scratch(&self) -> Result<PathBuf, String> {
         self.0.scratch()
@@ -123,6 +124,26 @@ impl WorkerSystem for SetupBacked {
     fn user_home(&self) -> PathBuf {
         std::env::home_dir().unwrap_or_default()
     }
+}
+
+/// Takes the letters that are whole, what isn't UTF-8 said as U+FFFD, and leaves the start of one still coming.
+fn whole_letters(held: &mut Vec<u8>) -> String {
+    let mut whole = 0;
+    let rest = loop {
+        match std::str::from_utf8(&held[whole..]) {
+            Ok(_) => break Vec::new(),
+            Err(error) => {
+                whole += error.valid_up_to();
+                match error.error_len() {
+                    Some(bad) => whole += bad,
+                    None => break held.split_off(whole),
+                }
+            }
+        }
+    };
+    let said = String::from_utf8_lossy(held).into_owned();
+    *held = rest;
+    said
 }
 
 /// OpenSSH as the computer has it, started with its input open.
@@ -220,13 +241,10 @@ impl Interactive for NativeInteractive {
                     break;
                 }
                 held.extend_from_slice(&buffer[..read]);
-                let whole = match std::str::from_utf8(&held) {
-                    Ok(_) => held.len(),
-                    Err(error) => error.valid_up_to(),
-                };
-                let rest = held.split_off(whole);
+                on_stdout(&whole_letters(&mut held));
+            }
+            if !held.is_empty() {
                 on_stdout(&String::from_utf8_lossy(&held));
-                held = rest;
             }
             let status = child.wait().ok();
             finished.store(true, Ordering::SeqCst);
@@ -238,5 +256,19 @@ impl Interactive for NativeInteractive {
             input: std::sync::Mutex::new(input),
             ended,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_byte_that_isnt_utf_8_is_one_letter_lost_and_not_all_that_follows() {
+        let mut held = b"\xffwelcome \xc3".to_vec();
+        assert_eq!(whole_letters(&mut held), "\u{fffd}welcome ");
+        held.extend(b"\xa9\n{\"event\":1}\n");
+        assert_eq!(whole_letters(&mut held), "é\n{\"event\":1}\n");
+        assert!(held.is_empty());
     }
 }

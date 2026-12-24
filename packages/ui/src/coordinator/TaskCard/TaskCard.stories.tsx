@@ -35,6 +35,14 @@ export const Running: Story = {
   },
 }
 
+/** In Arabic: what it did reads from its right, its full stop at its left, beside where it stands. */
+export const FromTheRight: Story = {
+  args: { title: 'إعادة محاولة الدفع عبر checkout مرة واحدة.', now: 'تمت المهمة في README.' },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTitle('تمت المهمة في README.')).toHaveAttribute('dir', 'auto')
+  },
+}
+
 /** From several issues, on any trackers: each one's mark and key in its foot. */
 export const FromSeveralIssues: Story = {
   args: {

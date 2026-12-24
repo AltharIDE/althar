@@ -625,7 +625,12 @@ impl RenderOnce for Stuck {
                     );
                 }
                 // `.foot`: the row wraps where its buttons don't fit.
-                card = card.child(el(&STYLES, "foot").style("display", "flex").styling(foot));
+                card = card.child(
+                    el(&STYLES, "foot")
+                        .style("display", "flex")
+                        .holding()
+                        .styling(foot),
+                );
             }
             _ => {}
         }

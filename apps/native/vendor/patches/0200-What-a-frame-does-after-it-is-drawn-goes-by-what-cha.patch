@@ -1,0 +1,466 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 21:23:14 +0000
+Subject: [PATCH] What a frame does after it is drawn goes by what changed
+
+Four things were done for all that is in the window in every frame, though most of it was as in the last: a scene in which
+something stacks out of the order it was painted in, or a group has one thing over another, was put together as it was
+painted and then again; it was put together in new room; every entity read was told off and told again; and every element's
+state was moved from one frame's table to the next's.
+---
+ gpui/src/app.rs    | 112 ++++++++++++++++++++++++++++++++++++++-------
+ gpui/src/scene.rs  | 111 ++++++++++++++++++++++++++++++++++++++++----
+ gpui/src/window.rs |  86 ++++++++++++++++++++++++++++++++--
+ 3 files changed, 280 insertions(+), 29 deletions(-)
+
+diff --git a/gpui/src/app.rs b/gpui/src/app.rs
+index 85dc38f..0620093 100644
+--- a/gpui/src/app.rs
++++ b/gpui/src/app.rs
+@@ -1650,23 +1650,29 @@ impl App {
+     ) {
+         let mut tracked_entities =
+             std::mem::take(self.tracked_entities.entry(window_handle.id).or_default());
+-        for entity in tracked_entities.iter() {
+-            self.window_invalidators_by_entity
+-                .entry(*entity)
+-                .and_modify(|windows| {
+-                    windows.remove(&window_handle.id);
+-                });
+-        }
++        // Most are read in every frame: only what differs from the last is told.
++        tracked_entities.retain(|entity| {
++            let read = entities.contains(entity);
++            if !read && let Some(windows) = self.window_invalidators_by_entity.get_mut(entity) {
++                windows.remove(&window_handle.id);
++            }
++            read
++        });
++        // With one window, it is the last that drew all it drew.
++        let alone = self.windows.len() == 1;
+         for entity in entities.iter() {
+-            self.window_invalidators_by_entity
+-                .entry(*entity)
+-                .or_default()
+-                .insert(window_handle.id, invalidator.clone());
+-            self.current_window_by_entity
+-                .insert(*entity, window_handle.id);
++            let new = tracked_entities.insert(*entity);
++            if new {
++                self.window_invalidators_by_entity
++                    .entry(*entity)
++                    .or_default()
++                    .insert(window_handle.id, invalidator.clone());
++            }
++            if new || !alone {
++                self.current_window_by_entity
++                    .insert(*entity, window_handle.id);
++            }
+         }
+-        tracked_entities.clear();
+-        tracked_entities.extend(entities.iter().copied());
+         self.tracked_entities
+             .insert(window_handle.id, tracked_entities);
+     }
+@@ -3667,13 +3673,21 @@ impl App {
+                     cx.windows.remove(window_id);
+                     if let Some(tracked) = cx.tracked_entities.remove(&window_id) {
+                         for entity_id in tracked {
++                            let mut other = None;
+                             if let Some(windows) =
+                                 cx.window_invalidators_by_entity.get_mut(&entity_id)
+                             {
+                                 windows.remove(&window_id);
++                                other = windows.keys().next().copied();
+                             }
+                             if cx.current_window_by_entity.get(&entity_id) == Some(&window_id) {
+-                                cx.current_window_by_entity.remove(&entity_id);
++                                // Another that shows it goes on as its window.
++                                match other {
++                                    Some(other) => {
++                                        cx.current_window_by_entity.insert(entity_id, other)
++                                    }
++                                    None => cx.current_window_by_entity.remove(&entity_id),
++                                };
+                             }
+                         }
+                     }
+@@ -4440,6 +4454,72 @@ mod test {
+         assert_eq!(*observation_count.borrow(), 2);
+     }
+ 
++    /// What two windows show draws both as it changes, and only those that show it still; and one of them closed, the other
++    /// goes on as its window.
++    #[gpui::test]
++    fn test_what_windows_read_is_told_as_it_changes(cx: &mut TestAppContext) {
++        struct Reads {
++            shown: crate::Entity<usize>,
++            reads: bool,
++            drawn: Rc<Cell<usize>>,
++        }
++        impl Render for Reads {
++            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++                self.drawn.set(self.drawn.get() + 1);
++                let shown = self.reads.then(|| *self.shown.read(cx));
++                crate::ParentElement::children(crate::div(), shown.map(|shown| shown.to_string()))
++            }
++        }
++        let shown = cx.new(|_| 0);
++        let windows = [(); 2].map(|_| {
++            let drawn = Rc::new(Cell::new(0));
++            let (shown, counts) = (shown.clone(), drawn.clone());
++            let window = cx.add_window(|_, _| Reads {
++                shown,
++                reads: true,
++                drawn: counts,
++            });
++            (window, drawn)
++        });
++        cx.run_until_parked();
++        let drawn = |cx: &mut TestAppContext| {
++            for (_, drawn) in &windows {
++                drawn.set(0);
++            }
++            shown.update(cx, |shown, cx| {
++                *shown += 1;
++                cx.notify();
++            });
++            cx.run_until_parked();
++            windows.each_ref().map(|(_, drawn)| drawn.get() > 0)
++        };
++        for _ in 0..3 {
++            assert_eq!(drawn(cx), [true, true]);
++        }
++        let reads = |reads: bool, cx: &mut TestAppContext| {
++            let read = windows[1].0.update(cx, |this, _, cx| {
++                this.reads = reads;
++                cx.notify();
++            });
++            read.expect("it is open");
++            cx.run_until_parked();
++        };
++        reads(false, cx);
++        assert_eq!(drawn(cx), [true, false]);
++        reads(true, cx);
++        assert_eq!(drawn(cx), [true, true]);
++
++        let closed = windows[1]
++            .0
++            .update(cx, |_, window, _| window.remove_window());
++        closed.expect("it was open");
++        cx.run_until_parked();
++        assert_eq!(drawn(cx), [true, false]);
++        let of = shown.downgrade();
++        let window = of.update_in(cx, |_, window, _| window.window_handle().window_id());
++        assert_eq!(window.ok(), Some(windows[0].0.window_id()));
++    }
++
+     #[gpui::test]
+     async fn test_restart_preserves_path_and_arguments(cx: &mut TestAppContext) {
+         #[cfg(unix)]
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index 333a243..84b9457 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -53,6 +53,11 @@ struct Layer {
+     has_native_view: bool,
+ }
+ 
++thread_local! {
++    /// The room of the last scene that was put together again, for the next: one for every window.
++    static ROOM: std::cell::Cell<Scene> = std::cell::Cell::default();
++}
++
+ #[derive(Default)]
+ #[expect(missing_docs)]
+ pub struct Scene {
+@@ -99,6 +104,11 @@ pub struct Scene {
+     overlaps: bool,
+     /// Whether it is being put together again: a group in which one thing is over another is then drawn as one.
+     regrouping: bool,
++    /// Whether it is put together only as it is finished, as [`Self::was_put_together_again`] says the last one was: until
++    /// then only its operations are kept, and nothing is drawn twice.
++    pub(crate) put_together_once: bool,
++    /// Whether what it holds is drawn in another order than it was painted in, or in groups.
++    again: bool,
+     /// What is drawn so far, as it is.
+     drawn: Vec<Drawn>,
+     /// How many groups are drawn as one, and so how many copies of what is under one a renderer keeps.
+@@ -346,10 +356,17 @@ impl Scene {
+         self.groups.clear();
+         self.overlaps = false;
+         self.regrouping = false;
++        self.put_together_once = false;
++        self.again = false;
+         self.kept = 0;
+         self.strips.clear();
+     }
+ 
++    /// Whether it had to be put together again as it was finished: most often the next one has to be too.
++    pub(crate) fn was_put_together_again(&self) -> bool {
++        self.again
++    }
++
+     /// Whether what is painted now can fade as one: not in a loop, whose place isn't known, nor in a layer, which has one
+     /// place in the drawing order, nor turned.
+     pub(crate) fn takes_groups(&self) -> bool {
+@@ -560,6 +577,10 @@ impl Scene {
+         if bounds.is_empty() {
+             return false;
+         }
++        if self.put_together_once {
++            self.paint_operations.push(operation);
++            return true;
++        }
+         if !self.layer_stack.is_empty() || self.fading().is_none() {
+             if let Some(order) = self.order_of(bounds, kind) {
+                 match operation.clone() {
+@@ -1312,19 +1333,23 @@ impl Scene {
+         // were made, as a cached view's are found by their place. So is a scene with a group that fades as one, as what is
+         // under it is kept before it is drawn.
+         let order = stacked_operations(&self.paint_operations);
+-        let as_painted = || self.overlaps.then(|| vec![0..self.paint_operations.len()]);
++        let again = order.is_some() || self.overlaps;
++        let as_painted =
++            || (again || self.put_together_once).then(|| vec![0..self.paint_operations.len()]);
+         if let Some(order) = order.or_else(as_painted) {
+-            let mut stacked = Scene {
+-                regrouping: true,
+-                ..Scene::default()
+-            };
++            // In the room the last one put together left: frame after frame it takes as much.
++            let mut stacked = ROOM.take();
++            stacked.regrouping = true;
+             for range in order {
+                 stacked.replay(range, self);
+             }
+-            stacked.drawn = Vec::new();
+-            stacked.paint_operations = std::mem::take(&mut self.paint_operations);
+-            *self = stacked;
++            stacked.drawn.clear();
++            std::mem::swap(&mut stacked.paint_operations, &mut self.paint_operations);
++            std::mem::swap(self, &mut stacked);
++            stacked.clear();
++            ROOM.set(stacked);
+         }
++        self.again = again;
+         self.follow_loops();
+         let keys = &mut Vec::new();
+         sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
+@@ -3479,6 +3504,76 @@ mod tests {
+         assert_eq!(drawn(&mut again), drawn(&mut scene));
+     }
+ 
++    /// Put together only as it is finished, a scene is what it is put together as it is painted too: whether or not what is in
++    /// it has to be drawn in another order, and in the room the last one left.
++    #[test]
++    fn a_scene_put_together_once_is_the_same() {
++        let looks = |scene: &Scene| {
++            let all: Vec<_> = (scene.quads.iter())
++                .map(|quad| (quad.order, quad.bounds, quad.background.as_solid()))
++                .collect();
++            let lines: Vec<_> = (scene.underlines.iter())
++                .map(|line| (line.order, line.bounds))
++                .collect();
++            (all, lines, scene.kept, scene.len())
++        };
++        type Paint = fn(&mut Scene);
++        let paints: [(&str, bool, Paint); 5] = [
++            ("in order", false, |scene| {
++                scene.insert_primitive(solid(0., 0., 100.));
++                scene.insert_primitive(solid(10., 10., 20.));
++                scene.insert_primitive(underline(30.));
++            }),
++            ("in a layer", false, |scene| {
++                scene.insert_primitive(solid(0., 0., 100.));
++                scene.push_layer();
++                scene.insert_primitive(underline(30.));
++                scene.insert_primitive(solid(10., 10., 20.));
++                scene.pop_layer();
++            }),
++            ("in a group with nothing over another", false, |scene| {
++                scene.insert_primitive(solid(0., 0., 100.));
++                scene.start_group(0.75, None);
++                scene.insert_primitive(solid(10., 10., 20.));
++                scene.insert_primitive(solid(50., 10., 20.));
++                scene.end_group();
++            }),
++            ("in a group", true, |scene| {
++                scene.insert_primitive(solid(0., 0., 100.));
++                scene.start_group(0.75, None);
++                scene.insert_primitive(solid(10., 10., 20.));
++                scene.insert_primitive(solid(15., 15., 5.));
++                scene.end_group();
++            }),
++            ("stacked", true, |scene| {
++                scene.mark_stack(StackMark::Start(2));
++                scene.insert_primitive(solid(10., 10., 20.));
++                scene.mark_stack(StackMark::End);
++                scene.insert_primitive(solid(0., 0., 100.));
++            }),
++        ];
++        for (what, again, paint) in paints {
++            let mut scene = Scene::default();
++            paint(&mut scene);
++            scene.finish();
++            assert_eq!(scene.was_put_together_again(), again, "{what}");
++            for _ in 0..2 {
++                let mut once = Scene {
++                    put_together_once: true,
++                    ..Scene::default()
++                };
++                paint(&mut once);
++                assert!(
++                    once.quads.is_empty(),
++                    "{what} isn't drawn before it is finished"
++                );
++                once.finish();
++                assert_eq!(looks(&once), looks(&scene), "{what}");
++                assert_eq!(once.was_put_together_again(), again, "{what}");
++            }
++        }
++    }
++
+     /// What a group holds that stacks over the rest of it is still in it, and fades with it.
+     #[test]
+     fn what_stacks_in_a_group_fades_with_it() {
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 504911c..860452e 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1395,12 +1395,21 @@ impl Frame {
+     }
+ 
+     pub(crate) fn finish(&mut self, prev_frame: &mut Self) {
+-        for element_state_key in &self.accessed_element_states {
+-            if let Some((element_state_key, element_state)) =
+-                prev_frame.element_states.remove_entry(element_state_key)
+-            {
+-                self.element_states.insert(element_state_key, element_state);
++        // Most states stay from frame to frame: they stay in the last frame's table, which becomes this one's, and only what
++        // came goes in it, and what is no longer asked for out of it.
++        let states = &mut prev_frame.element_states;
++        if !states.is_empty() {
++            for key in &self.accessed_element_states {
++                if let Some(state) = states.get_mut(key) {
++                    state.kept = true;
++                }
+             }
++            let gone: FxHashMap<_, _> = states
++                .extract_if(|_, state| !mem::take(&mut state.kept))
++                .collect();
++            states.extend(self.element_states.drain());
++            mem::swap(states, &mut self.element_states);
++            prev_frame.element_states = gone;
+         }
+ 
+         self.scene.finish();
+@@ -2358,6 +2367,8 @@ pub(crate) struct ElementStateBox {
+     pub(crate) inner: Box<dyn Any>,
+     /// It goes with the first frame it isn't in, whoever holds the others ([`Window::use_passing_state`]).
+     pub(crate) passing: bool,
++    /// Said only while a frame is finished: it is in it ([`Frame::finish`]).
++    kept: bool,
+     #[cfg(debug_assertions)]
+     pub(crate) type_name: &'static str,
+ }
+@@ -5272,6 +5283,8 @@ impl Window {
+             } else if self.sprite_atlas.take_glyphs_invalidated() {
+                 self.glyph_cache.clear();
+             }
++            self.next_frame.scene.put_together_once =
++                self.rendered_frame.scene.was_put_together_again();
+             self.draw_roots(cx);
+             #[cfg(feature = "profiler")]
+             {
+@@ -6952,6 +6965,7 @@ impl Window {
+             let ElementStateBox {
+                 inner,
+                 passing: was_passing,
++                kept: _,
+                 #[cfg(debug_assertions)]
+                 type_name,
+             } = any;
+@@ -6988,6 +7002,7 @@ impl Window {
+                 ElementStateBox {
+                     inner: state_box,
+                     passing: was_passing,
++                    kept: false,
+                     #[cfg(debug_assertions)]
+                     type_name,
+                 },
+@@ -7000,6 +7015,7 @@ impl Window {
+                 ElementStateBox {
+                     inner: Box::new(Some(state)),
+                     passing,
++                    kept: false,
+                     #[cfg(debug_assertions)]
+                     type_name: std::any::type_name::<S>(),
+                 },
+@@ -12189,6 +12205,66 @@ mod tests {
+     /// Visibility transitions reach observers exactly once each, with the new
+     /// state already stored on the window, and never wake the platform for a
+     /// frame: the platform requests one itself when it resumes presenting.
++    /// What an element keeps from frame to frame stays as others come and go around it, goes with the first frame the element
++    /// isn't in, and is made anew as it comes back.
++    #[gpui::test]
++    fn test_element_states_stay_and_go_with_their_elements(cx: &mut TestAppContext) {
++        struct Rows {
++            shown: Vec<usize>,
++            made: Rc<Cell<usize>>,
++            held: Rc<RefCell<Vec<(usize, usize)>>>,
++        }
++        impl Render for Rows {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let (made, held) = (self.made.clone(), self.held.clone());
++                let shown = self.shown.clone();
++                canvas(
++                    move |_, window, _| {
++                        for row in shown {
++                            window.with_id(row, |window| {
++                                window.with_global_id("state".into(), |id, window| {
++                                    window.with_element_state(id, |state, _| {
++                                        let state = state.unwrap_or_else(|| {
++                                            made.set(made.get() + 1);
++                                            made.get()
++                                        });
++                                        held.borrow_mut().push((row, state));
++                                        ((), state)
++                                    })
++                                })
++                            });
++                        }
++                    },
++                    |_, _, _, _| {},
++                )
++            }
++        }
++        let held = Rc::new(RefCell::new(Vec::new()));
++        let into = held.clone();
++        let window = cx.add_window(|_, _| Rows {
++            shown: vec![1, 2, 3],
++            made: Rc::default(),
++            held: into,
++        });
++        let frame = |shown: &[usize], cx: &mut TestAppContext| {
++            held.borrow_mut().clear();
++            let drawn = window.update(cx, |rows, window, cx| {
++                rows.shown = shown.to_vec();
++                cx.notify();
++                window.refresh();
++            });
++            drawn.expect("it is open");
++            cx.run_until_parked();
++            held.borrow().clone()
++        };
++        assert_eq!(frame(&[1, 2, 3], cx), [(1, 1), (2, 2), (3, 3)]);
++        assert_eq!(frame(&[3, 1, 4], cx), [(3, 3), (1, 1), (4, 4)]);
++        assert_eq!(frame(&[1, 2], cx), [(1, 1), (2, 5)]);
++        assert_eq!(frame(&[], cx), []);
++        assert_eq!(frame(&[1, 2], cx), [(1, 6), (2, 7)]);
++        assert_eq!(frame(&[1, 2], cx), [(1, 6), (2, 7)]);
++    }
++
+     #[gpui::test]
+     fn test_window_visibility(cx: &mut TestAppContext) {
+         use crate::WindowVisibility;

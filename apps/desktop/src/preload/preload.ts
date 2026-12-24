@@ -122,6 +122,12 @@ hear('althar:feature-flags', (_event, next: unknown) => {
   for (const listener of featureListeners) listener(featureFlags)
 })
 
+/* The app's own preferences, as main says a change to one was kept, made in this window or another. */
+const preferencesKept = new Set<(now: AppPreferences) => void>()
+hear('althar:preferences-kept', (_event, now) => {
+  for (const listener of preferencesKept) listener(now)
+})
+
 /* A thread to open, because the person clicked its notification or because it raised a prompt itself (`asked`): held until the page listens, as a window that just opened doesn't yet. */
 let pending: { threadId: string; asked: boolean } | undefined
 const opening = new Set<(threadId: string, asked: boolean) => void>()
@@ -442,6 +448,11 @@ contextBridge.exposeInMainWorld('althar', {
   preferences: () => ask('althar:preferences'),
   setPreference: <K extends PreferenceKey>(key: K, value: AppPreferences[K]): Promise<AppPreferences> =>
     ask('althar:set-preference', key, value),
+  // Told of every change kept, whichever window made it.
+  onPreferences: (listener: (now: AppPreferences) => void): (() => void) => {
+    preferencesKept.add(listener)
+    return () => void preferencesKept.delete(listener)
+  },
   // Workspaces are still experimental: true for the one dialog in the profile that says it first.
   claimHomesExperimental: (): Promise<boolean> => ask('althar:claim-homes-experimental'),
   sounds: (): Promise<ReadonlyArray<string>> => ask('althar:sounds'),

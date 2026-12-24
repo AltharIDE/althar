@@ -139,8 +139,33 @@ impl Installs {
         }
     }
 
-    /// Puts what is ready in place; opened after, where `opens`.
+    /// Puts what is ready in place; opened after, where `opens`: the version there was, where the new one couldn't go in, as
+    /// who asked for a restart is left with Althar open either way.
     pub fn put_in_place(&self, ready: &Path, opens: bool) -> Result<(), String> {
+        let put = self.put(ready, opens);
+        match (put, opens) {
+            (Err(why), true) => Err(match self.open_again() {
+                Ok(()) => why,
+                Err(unopened) => format!("{why}; and Althar couldn't be opened again: {unopened}"),
+            }),
+            (put, _) => put,
+        }
+    }
+
+    /// Opens the Althar that is there once this one has gone.
+    fn open_again(&self) -> Result<(), String> {
+        match self {
+            Installs::AppImage { running } => after_this(running, &[], &[]),
+            Installs::App { running } => after_this(Path::new("/usr/bin/open"), &[running], &[]),
+            // It waits for this one's lock itself.
+            Installs::Setup => std::env::current_exe()
+                .and_then(|program| Command::new(program).stdin(Stdio::null()).spawn())
+                .map(drop)
+                .map_err(said),
+        }
+    }
+
+    fn put(&self, ready: &Path, opens: bool) -> Result<(), String> {
         match self {
             Installs::AppImage { running } => install_appimage(running, ready, opens).map(drop),
             Installs::App { running } => {
@@ -148,19 +173,19 @@ impl Installs {
                 // checked, as Squirrel.Mac asks again as it installs.
                 #[cfg(target_os = "macos")]
                 signed_as(ready, running)?;
-                let put = if is_ours(running) {
-                    replace(running, ready)
+                if is_ours(running) {
+                    replace(running, ready)?;
                 } else if opens {
-                    replace_as_administrator(running, ready, None)
+                    // The version there is comes back where the person thought better of the password.
+                    replace_as_administrator(running, ready, None)?;
                 } else {
                     // A password is asked for only where the person asked for the update, never of one who only quits.
                     return Ok(());
-                };
-                if opens {
-                    // The version there is comes back where the person thought better of the password.
-                    after_this(Path::new("/usr/bin/open"), &[running], &[])?;
                 }
-                put
+                match opens {
+                    true => self.open_again(),
+                    false => Ok(()),
+                }
             }
             Installs::Setup => {
                 Command::new(ready)
@@ -579,6 +604,31 @@ mod tests {
         let now = install_appimage(&versioned, &gone, false).unwrap();
         assert_eq!(now, apps.join("Althar-0.4.0.AppImage"));
         assert!(!versioned.exists() && now.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_into_an_update_that_cant_go_in_opens_the_version_there_is() {
+        let home = tempfile::tempdir().unwrap();
+        let running = home.path().join("Althar.AppImage");
+        fs::write(&running, "#!/bin/sh\n").unwrap();
+        let installs = Installs::AppImage {
+            running: running.clone(),
+        };
+        // What waits for this process to go before it opens the app there.
+        let waits = || {
+            let found = Command::new("pgrep").arg("-f").arg(&running).output();
+            String::from_utf8(found.unwrap().stdout).unwrap()
+        };
+        let gone = home.path().join("gone/Althar-0.4.0.AppImage");
+        assert!(installs.put_in_place(&gone, false).is_err());
+        assert_eq!(waits(), "", "one who quits stays quit");
+        assert!(installs.put_in_place(&gone, true).is_err());
+        let waiting = waits();
+        for one in waiting.split_whitespace() {
+            let _ = Command::new("kill").arg(one).status();
+        }
+        assert!(!waiting.is_empty());
     }
 
     #[test]
