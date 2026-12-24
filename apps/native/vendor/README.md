@@ -778,6 +778,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     What had the focus in the dialog gone, the focus is said to be on the dialog, not on the window.
 183. **What has the focus in a window nothing was pressed in shows it** (`gpui`). What takes the focus by itself as a window
     opens, as the button a question starts on, matches `:focus-visible` in a page until a pointer is pressed in it.
+185. **An old software Vulkan comes after OpenGL** (`gpui_renderer_wgpu`). Mesa's Vulkan on the processor before 25, as
+    Ubuntu 22.04 and Debian 12 have it, opens a window and shows nothing in it, while the same Mesa's OpenGL draws it whole.
+186. **What a transform moves is scrolled to where it is shown** (`taffy`, `gpui`). Patch 179 counted a box where it is laid
+    out. A conversation's wide picture begins at the middle of its column and is moved back by half of itself, so the
+    conversation scrolled sideways and kept the room of a scrollbar at its foot, where its last line was cut. A style says
+    how far its transform moves it at rest (`Style::moved`), and what holds it scrolls by that.
 
 ### What the patches don't do yet
 

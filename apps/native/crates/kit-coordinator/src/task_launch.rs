@@ -415,6 +415,8 @@ struct Kept {
     end: Option<TaskEnd>,
     held: Option<bool>,
     started: bool,
+    /// It has shown: that it starts on its own is said from then on.
+    announced: bool,
     /// Seconds left of its own countdown, once it counts.
     left: Option<u32>,
     /// The time as last read, in milliseconds since the epoch, where something else keeps the clock.
@@ -1040,6 +1042,10 @@ impl RenderOnce for TaskLaunch {
         // Its own clock runs only while the card shows, nine tenths of it (`useOnScreen`).
         let watch = on_screen(named(&id, "seen"), window, cx);
         let seen = watch.shows;
+        if seen && !kept.read(cx).announced {
+            kept.update(cx, |kept, _| kept.announced = true);
+        }
+        let announced = kept.read(cx).announced;
         if counting && (seen || props.starts_at.is_some()) {
             if props.starts_at.is_none() {
                 kept.update(cx, |kept, _| {
@@ -1895,7 +1901,7 @@ impl RenderOnce for TaskLaunch {
             foot = foot.child(el(&STYLES, "when").tag("span").text(when));
             // That it starts on its own is said once, when it is first seen; the region stays.
             let says = El::new().tag("span").live(named(&id, "says"));
-            foot = foot.child(says.when(!held && !started, |live| {
+            foot = foot.child(says.when(announced && !held && !started, |live| {
                 live.element(VisuallyHidden::new(text.announce(f64::from(wait))))
             }));
             if !held {

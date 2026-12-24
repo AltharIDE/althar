@@ -6,15 +6,15 @@ use std::{collections::HashMap, hash::Hash, sync::Arc};
 
 use gpui_kit::{Pixels, RenderImage, Window};
 
-/// Pictures by what they are, and when each was last drawn.
-pub(crate) struct Pictures<K> {
-    pictures: HashMap<K, (Arc<RenderImage>, usize, u64)>,
+/// Pictures by what they are, and when each was last drawn, each with what else its drawer keeps of it (`T`).
+pub(crate) struct Pictures<K, T = ()> {
+    pictures: HashMap<K, (Arc<RenderImage>, T, usize, u64)>,
     bytes: usize,
     turn: u64,
 }
 
-impl<K> Default for Pictures<K> {
-    fn default() -> Pictures<K> {
+impl<K, T> Default for Pictures<K, T> {
+    fn default() -> Pictures<K, T> {
         Pictures {
             pictures: HashMap::new(),
             bytes: 0,
@@ -36,28 +36,41 @@ pub(crate) fn most(window: &Window) -> usize {
 impl<K: Clone + Eq + Hash> Pictures<K> {
     /// The picture for `key`, where it is kept.
     pub(crate) fn drawn(&mut self, key: &K) -> Option<Arc<RenderImage>> {
+        Some(self.drawn_with(key)?.0)
+    }
+
+    /// Keeps `picture`, as [`Self::keep_with`] does.
+    pub(crate) fn keep(&mut self, key: K, picture: Arc<RenderImage>, most: usize) {
+        self.keep_with(key, picture, (), most);
+    }
+}
+
+impl<K: Clone + Eq + Hash, T: Clone> Pictures<K, T> {
+    /// The picture for `key` and what is kept with it, where it is kept.
+    pub(crate) fn drawn_with(&mut self, key: &K) -> Option<(Arc<RenderImage>, T)> {
         self.turn += 1;
-        let (picture, _, last) = self.pictures.get_mut(key)?;
+        let (picture, with, _, last) = self.pictures.get_mut(key)?;
         *last = self.turn;
-        Some(picture.clone())
+        Some((picture.clone(), with.clone()))
     }
 
     /// Keeps `picture`, and lets those drawn longest ago go until they hold `most` bytes; this one stays, however large.
-    pub(crate) fn keep(&mut self, key: K, picture: Arc<RenderImage>, most: usize) {
+    pub(crate) fn keep_with(&mut self, key: K, picture: Arc<RenderImage>, with: T, most: usize) {
         let size = picture.size(0);
         let bytes = 4 * size.width.0.max(0) as usize * size.height.0.max(0) as usize;
         self.turn += 1;
         self.bytes += bytes;
-        if let Some((_, was, _)) = self.pictures.insert(key, (picture, bytes, self.turn)) {
+        let kept = (picture, with, bytes, self.turn);
+        if let Some((_, _, was, _)) = self.pictures.insert(key, kept) {
             self.bytes -= was;
         }
         while self.bytes > most && self.pictures.len() > 1 {
-            let last = |(_, (_, _, last)): &(&K, &(_, _, u64))| *last;
+            let last = |(_, (.., last)): &(&K, &(_, _, _, u64))| *last;
             let Some(oldest) = self.pictures.iter().min_by_key(last) else {
                 return;
             };
             let oldest = oldest.0.clone();
-            if let Some((_, bytes, _)) = self.pictures.remove(&oldest) {
+            if let Some((_, _, bytes, _)) = self.pictures.remove(&oldest) {
                 self.bytes -= bytes;
             }
         }

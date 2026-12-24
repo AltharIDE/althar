@@ -609,8 +609,10 @@ mod tests {
         *app.answer.lock().unwrap() = Some(QuitAnswer::Background);
         let (quitting, preferences, profile, _finished) = quitting_for(&app);
         quitting.ask();
-        for _ in 0..200 {
-            if preferences.now().keep_working_on_close {
+        // The file is written last, after what is held in memory has changed.
+        let file = profile.path().join("desktop.json");
+        for _ in 0..500 {
+            if app.closed.load(Ordering::SeqCst) && file.exists() {
                 break;
             }
             thread::sleep(Duration::from_millis(10));
@@ -626,7 +628,7 @@ mod tests {
         );
         assert!(app.closed.load(Ordering::SeqCst) && !app.quit.load(Ordering::SeqCst));
         assert!(preferences.now().keep_working_on_close);
-        let kept = std::fs::read_to_string(profile.path().join("desktop.json")).unwrap();
+        let kept = std::fs::read_to_string(file).unwrap();
         assert!(kept.contains("\"keepWorkingOnClose\": true"), "{kept}");
     }
 
