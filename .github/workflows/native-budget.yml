@@ -8,9 +8,17 @@ name: native-budget
 # as a runner there costs far more. Then the frames the native app draws while nothing is asked of it, held to a budget
 # of their own. The figures are the run's summary, and its artifact.
 #
+# With `feel` ticked, how both feel to use instead (budget/README.md, "How it feels"), on the runners Linux's own machine
+# says nothing of: a Mac's, whose graphics card is a virtual machine's share of one, and Windows', which has none.
+#
 # Run by hand, from the branch the native port is checked from, and every week on main until the native app ships.
 on:
   workflow_dispatch:
+    inputs:
+      feel:
+        description: How both apps feel to use, on a Mac and on Windows, in place of their memory
+        type: boolean
+        default: false
   push:
     branches: [claude/native-ci]
   schedule:
@@ -24,7 +32,65 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  feel:
+    name: How both feel to use (${{ matrix.os }})
+    if: inputs.feel
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+      # On Windows, Git by its own way in, as below.
+      ROOT: ${{ matrix.os == 'windows-2025' && 'env PATH="/c/Program Files/Git/cmd:$PATH"' || '' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+      - if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - if: runner.os == 'Windows'
+        run: command -v ninja || choco install ninja -y --no-progress
+      - run: rustup show
+      - run: bun scripts/package/program.ts --features test-hooks
+      - run: bun run build
+        working-directory: apps/desktop
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - if: runner.os == 'Windows'
+        run: echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      # One app's end leaves the other's to be read all the same.
+      - name: Both apps
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          program=target/dist/althar-native; [ "$RUNNER_OS" = Windows ] && program=$program.exe
+          for app in electron native; do
+            eval "$ROOT bun run budget:feel --inside --app $app --window 1000x640 --program $program --shots --node '$(node -p process.execPath)'" 2>&1 | tee "$RUNNER_TEMP/feel.txt" || failed=1
+            { echo '```'; cat "$RUNNER_TEMP/feel.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "${failed:-0}"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-feel-${{ matrix.os }}
+          path: apps/native/conformance/out/budget/feel*
+          if-no-files-found: ignore
+          retention-days: 14
   memory:
+    if: ${{ !inputs.feel }}
     name: Memory beside Electron's (${{ matrix.scenario }}, ${{ matrix.os }})
     strategy:
       fail-fast: false
