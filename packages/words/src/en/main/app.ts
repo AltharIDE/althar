@@ -110,7 +110,6 @@ const savePicture = {
   failed: 'Couldn’t save it there.',
 }
 
-/** Downloading a canvas, or one board of it. */
 /** The system's picker where a page takes only some kinds of file: what each is called, then the choice of any. */
 const kindsOfFile = {
   pictures: 'Pictures',
@@ -121,6 +120,7 @@ const kindsOfFile = {
   every: 'All files',
 }
 
+/** Downloading a canvas, or one board of it. */
 const canvases = {
   /** What a canvas without a name is saved as. */
   untitled: 'Untitled',
