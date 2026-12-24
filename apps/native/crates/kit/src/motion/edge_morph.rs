@@ -38,6 +38,7 @@ use gpui_kit::{
 };
 
 use crate::{
+    dom::Unsaid,
     observe::gliding,
     primitives::{Provide, provided},
 };
@@ -941,7 +942,7 @@ impl Element for Scope {
             let still = div()
                 .w(at.size.width)
                 .h(at.size.height)
-                .child(copy(&here, window, cx));
+                .child(Unsaid::new(copy(&here, window, cx)));
             let transform = Transform {
                 opacity,
                 ..Transform::NONE

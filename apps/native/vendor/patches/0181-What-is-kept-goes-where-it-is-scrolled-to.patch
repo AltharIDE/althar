@@ -10,11 +10,11 @@ of it for that. What its elements keep of where they are is right again before a
 once it rests.
 ---
  gpui-base/src/test_support.rs |   4 +-
- gpui/src/kept.rs              | 695 +++++++++++++++++++++++++++++++++-
+ gpui/src/kept.rs              | 761 +++++++++++++++++++++++++++++++++-
  gpui/src/scene.rs             | 231 ++++++++++-
  gpui/src/tab_stop.rs          |   8 +-
- gpui/src/window.rs            | 108 +++++-
- 5 files changed, 1020 insertions(+), 26 deletions(-)
+ gpui/src/window.rs            | 108 ++++-
+ 5 files changed, 1085 insertions(+), 27 deletions(-)
 
 diff --git a/gpui-base/src/test_support.rs b/gpui-base/src/test_support.rs
 index dd5d455..169b736 100644
@@ -39,7 +39,7 @@ index dd5d455..169b736 100644
          let focused = self.focused(window, cx);
          {
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
-index af7aad6..4225a0f 100644
+index af7aad6..c8e2748 100644
 --- a/gpui/src/kept.rs
 +++ b/gpui/src/kept.rs
 @@ -8,7 +8,8 @@
@@ -207,7 +207,31 @@ index af7aad6..4225a0f 100644
          let mut last = self.last.borrow_mut();
          let (painted, restless) = (mem::take(&mut last.painted), last.restless);
          let (id, around) = (last.id.take(), last.around.take());
-@@ -956,12 +1014,22 @@ impl Window {
+@@ -723,6 +781,12 @@ impl Window {
+             && (self.rendered_frame.records.get(id)).is_some_and(|record| record.paint.is_some())
+     }
+ 
++    /// Whether the last frame shows the part somewhere: one that was laid out and placed alone, as what is copied whole has
++    /// what is out of sight, has no place there to be drawn in.
++    fn is_shown(&self, facts: &Facts) -> bool {
++        (self.rendered_frame.records.get(facts.record)).is_some_and(|record| record.paint.is_some())
++    }
++
+     /// What of a part has to be drawn anew for what was notified, or for what answers otherwise now.
+     fn change_in(&self, facts: &Rc<Facts>) -> Change {
+         let change = match self.changed_in(facts) {
+@@ -767,7 +831,9 @@ impl Window {
+         for (at, part) in last.inside.iter().enumerate() {
+             let apart = at >= last.with;
+             match self.change_in(part) {
+-                Change::Own if part.can_be_alone() => anew.push((part.clone(), apart)),
++                Change::Own if part.can_be_alone() && self.is_shown(part) => {
++                    anew.push((part.clone(), apart))
++                }
+                 Change::Own => return Change::Own,
+                 Change::Inside(parts) => {
+                     anew.extend(
+@@ -956,12 +1022,22 @@ impl Window {
              last.opened.0 = self.next_frame.stack_opened;
          }
          let shape = self.shape_of(facts);
@@ -230,7 +254,7 @@ index af7aad6..4225a0f 100644
          last.place = Some(place);
          last.shape = shape;
      }
-@@ -997,7 +1065,20 @@ impl Window {
+@@ -997,7 +1073,20 @@ impl Window {
          let painted = self.painted_by();
          let start = self.paint_index();
          facts.last.borrow_mut().opened.1 = self.next_frame.stack_opened;
@@ -252,7 +276,7 @@ index af7aad6..4225a0f 100644
          let end = self.paint_index();
          if let Some(record) = self.next_frame.records.get_mut(facts.record) {
              record.paint = Some(start..end);
-@@ -1007,6 +1088,210 @@ impl Window {
+@@ -1007,6 +1096,210 @@ impl Window {
          last.painted = painted;
      }
  
@@ -463,7 +487,7 @@ index af7aad6..4225a0f 100644
      /// What a part is painted by now.
      fn painted_by(&self) -> Painted {
          Painted {
-@@ -1138,7 +1423,13 @@ impl Window {
+@@ -1138,7 +1431,13 @@ impl Window {
  
      /// Puts what is drawn now at `place`; what was set before.
      fn set_place(&mut self, place: &Place) -> PlaceBefore {
@@ -477,7 +501,7 @@ index af7aad6..4225a0f 100644
              offsets: mem::replace(&mut self.element_offset_stack, vec![place.offset]),
              masks: mem::replace(&mut self.content_mask_stack, vec![place.content_mask]),
              rounded: mem::replace(&mut self.rounded_mask, place.rounded_mask),
-@@ -1151,6 +1442,7 @@ impl Window {
+@@ -1151,6 +1450,7 @@ impl Window {
      fn put_back(&mut self, before: PlaceBefore) {
          self.element_offset_stack = before.offsets;
          self.content_mask_stack = before.masks;
@@ -485,7 +509,7 @@ index af7aad6..4225a0f 100644
          self.rounded_mask = before.rounded;
          self.paint_scale = before.scale;
          self.set_opacities(before.opacity);
-@@ -1495,7 +1787,15 @@ impl Window {
+@@ -1495,7 +1795,15 @@ impl Window {
          let Some(was) = record.was.clone() else {
              return;
          };
@@ -501,7 +525,7 @@ index af7aad6..4225a0f 100644
          let painted = self.painted_by();
          {
              let mut last = facts.last.borrow_mut();
-@@ -1526,6 +1826,7 @@ impl Window {
+@@ -1526,6 +1834,7 @@ impl Window {
  struct PlaceBefore {
      offsets: Vec<Point<Pixels>>,
      masks: Vec<ContentMask<Pixels>>,
@@ -509,7 +533,7 @@ index af7aad6..4225a0f 100644
      rounded: Option<(Bounds<Pixels>, Corners<Pixels>)>,
      scale: PaintScale,
      opacity: (f32, f32),
-@@ -1575,6 +1876,7 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
+@@ -1575,6 +1884,7 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
                  None => (Facts::new(self.view, window, cx), false, key),
              };
              facts.stays.set(self.stays);
@@ -517,7 +541,7 @@ index af7aad6..4225a0f 100644
              window.enter_part(&facts);
              *facts.draw.borrow_mut() = Some(self.draw.clone());
              // Notified, it is heard only if the frame read it.
-@@ -1645,7 +1947,14 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
+@@ -1645,7 +1955,14 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
                      window.prepaint_from_record(&facts, cx);
                      return (None, held);
                  }
@@ -532,7 +556,7 @@ index af7aad6..4225a0f 100644
                  let engine = window.layout_engine.as_ref();
                  let input = engine.and_then(|engine| engine.laid_out_with(laid.layout));
                  let stood = engine.and_then(|engine| engine.stood(laid.layout));
-@@ -1730,6 +2039,39 @@ impl Phases {
+@@ -1730,6 +2047,39 @@ impl Phases {
  #[cfg(any(test, feature = "test-support"))]
  struct Seen(Vec<(&'static str, Vec<String>)>);
  
@@ -572,7 +596,7 @@ index af7aad6..4225a0f 100644
  #[cfg(any(test, feature = "test-support"))]
  impl Window {
      fn seen(&self) -> Seen {
-@@ -1741,7 +2083,12 @@ impl Window {
+@@ -1741,7 +2091,12 @@ impl Window {
          let mut hears = said(
              &(frame.hitboxes.iter().zip(&frame.hitbox_places))
                  .map(|(hitbox, stands)| {
@@ -586,7 +610,7 @@ index af7aad6..4225a0f 100644
                  })
                  .collect::<Vec<_>>(),
          );
-@@ -1780,13 +2127,13 @@ impl Window {
+@@ -1780,13 +2135,13 @@ impl Window {
          let whole = self.seen();
          for ((what, kept), (_, whole)) in kept.0.iter().zip(&whole.0) {
              let differs =
@@ -602,10 +626,66 @@ index af7aad6..4225a0f 100644
                  });
                  if again.is_none() || moves {
                      return None;
-@@ -2785,6 +3132,338 @@ mod tests {
+@@ -2785,6 +3140,394 @@ mod tests {
          assert_eq!(change(cx, 10.3, 0x00ff00), (0, 10.));
      }
  
++    /// Lays its child out and prepaints it, and shows it nowhere, as what is copied whole does what is out of sight.
++    struct Unshown(AnyElement);
++
++    impl IntoElement for Unshown {
++        type Element = crate::Canvas<()>;
++        fn into_element(mut self) -> Self::Element {
++            crate::canvas(
++                move |_, window, cx| {
++                    let room = size(crate::AvailableSpace::MinContent, px(100.).into());
++                    self.0.layout_as_root(room, window, cx);
++                    self.0.prepaint(window, cx);
++                },
++                |_, (), _, _| {},
++            )
++        }
++    }
++
++    #[gpui::test]
++    fn a_part_laid_out_and_shown_nowhere_is_not_drawn_alone(cx: &mut TestAppContext) {
++        struct Copies(Entity<usize>, bool, Rc<Cell<usize>>);
++        impl Render for Copies {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                let (read, copies, drawn) = (self.0.clone(), self.1, self.2.clone());
++                div().size_full().child(kept("around", copies, move |_, _| {
++                    drawn.set(drawn.get() + 1);
++                    let read = read.clone();
++                    let inside = kept("inside", (), move |_, cx| {
++                        div()
++                            .size(px(10. + *read.read(cx) as f32))
++                            .bg(rgb(0xff0000))
++                    });
++                    div().size_full().when(copies, |around| {
++                        around.child(Unshown(inside.into_any_element()))
++                    })
++                }))
++            }
++        }
++        let (read, drawn) = (cx.new(|_| 0), Rc::new(Cell::new(0)));
++        let (screen, cx) = cx.add_window_view(|_, _| Copies(read.clone(), true, drawn.clone()));
++        cx.run_until_parked();
++        drawn.set(0);
++        read.update(cx, |count, cx| {
++            *count += 1;
++            cx.notify();
++        });
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++        assert!(drawn.get() > 0, "what it is in is drawn");
++        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++        screen.update(cx, |screen, cx| {
++            screen.1 = false;
++            cx.notify();
++        });
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++    }
++
 +    #[test]
 +    fn two_frames_are_alike_but_for_the_last_bits_of_a_place() {
 +        let said = |said: &str| Some(said.to_owned());

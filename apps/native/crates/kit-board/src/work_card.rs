@@ -103,7 +103,7 @@ impl RenderOnce for WorkCard {
             _ => "work",
         };
         let shell = card(&id, Shape::Card, props.current, self.on_open.clone())
-            .class(&STYLES, class)
+            .maybe_class(&STYLES, class)
             .refine(&self.style);
         let word = status_word(status);
         let top = el(&BOARD, "top")

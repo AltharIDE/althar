@@ -789,7 +789,8 @@ impl RenderOnce for NewProject {
                 .on_click(move |_, window, cx| create(window, cx)),
         );
 
-        el(&STYLES, if over { "page over" } else { "page" })
+        el(&STYLES, "page")
+            .when(over, |page| page.maybe_class(&STYLES, "over"))
             .style("--ink", format!("var(--project-{})", p.ink.as_str()))
             .on(root)
             .child(who)
@@ -1054,7 +1055,8 @@ fn finding_mark(host: &CodeHost) -> AnyElement {
 
 /// A part under the setup, with its heading.
 fn section(id: &ElementId, class: &'static str, name: &'static str, title: String) -> El {
-    el(&STYLES, class)
+    El::new()
+        .maybe_class(&STYLES, class)
         .tag("section")
         .on(div()
             .id(sub(id, name))
@@ -1305,7 +1307,7 @@ fn hosted_rows(
                 .element(button),
         );
     }
-    let section = section(id, "found hosted", "hosted", title).child(
+    let section = section(id, "found", "hosted", title).child(
         el(&STYLES, "foundRows")
             .tag("ul")
             .on(div().id(sub(id, "hosted-rows")).role(Role::List))
