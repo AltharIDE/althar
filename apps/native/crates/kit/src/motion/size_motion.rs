@@ -34,6 +34,7 @@ pub fn size_motion(id: impl Into<ElementId>) -> SizeMotion {
         id: id.into(),
         step: None,
         content_part: None,
+        morphs: false,
         style: StyleRefinement::default(),
         children: Vec::new(),
         inner: None,
@@ -44,6 +45,7 @@ pub struct SizeMotion {
     id: ElementId,
     step: Option<SharedString>,
     content_part: Option<&'static str>,
+    morphs: bool,
     style: StyleRefinement,
     children: Vec<AnyElement>,
     inner: Option<AnyElement>,
@@ -53,6 +55,13 @@ impl SizeMotion {
     /// What is on show, by name: a new one fades in.
     pub fn step(mut self, step: impl Into<SharedString>) -> Self {
         self.step = Some(step.into());
+        self
+    }
+
+    /// As a view transition moves one page to the next: its height glides only where the step changes, anything else
+    /// taking its new size at once, and nothing of its content fades: what's new on it is the consumer's to bring in.
+    pub fn morphing(mut self) -> Self {
+        self.morphs = true;
         self
     }
 
@@ -72,6 +81,8 @@ struct Sizing {
     glide: Option<Glide>,
     step: Option<SharedString>,
     stepped: Option<Instant>,
+    /// The step changed, and the new one's height hasn't been told yet.
+    turned: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -130,6 +141,7 @@ impl Element for SizeMotion {
         let now = cx.background_executor().now();
         let reduced = cx.reduce_motion();
         let step = self.step.clone();
+        let morphs = self.morphs;
         let (height, fade) = window.with_element_state(id.expect("keyed"), |state, _| {
             let mut sizing: Sizing = match state {
                 Some(sizing) => sizing,
@@ -140,7 +152,8 @@ impl Element for SizeMotion {
             };
             if sizing.step != step {
                 sizing.step = step;
-                sizing.stepped = (!reduced).then_some(now);
+                sizing.stepped = (!reduced && !morphs).then_some(now);
+                sizing.turned = true;
             }
             let gliding = sizing.glide.and_then(|glide| glide.at(now));
             if gliding.is_none() {
@@ -154,7 +167,9 @@ impl Element for SizeMotion {
             // first; reduced, its own.
             let height = match reduced {
                 true => None,
-                false => gliding.map(px).or(sizing.was),
+                false => gliding
+                    .map(px)
+                    .or(sizing.was.filter(|_| !morphs || sizing.turned)),
             };
             ((height, fade), sizing)
         });
@@ -203,6 +218,7 @@ impl Element for SizeMotion {
     ) -> Option<ContentMask<Pixels>> {
         let now = cx.background_executor().now();
         let reduced = cx.reduce_motion();
+        let morphs = self.morphs;
         let to = window.layout_bounds(sized.inner).size.height;
         let held = window.layout_bounds(sized.clip);
         let (gliding, told) = window.with_element_state(id.expect("keyed"), |state, _| {
@@ -214,8 +230,10 @@ impl Element for SizeMotion {
             };
             let told = sizing.was != Some(to);
             sizing.was = Some(to);
+            let turned = std::mem::take(&mut sizing.turned);
             // Only a new size starts a glide, as the web's observer is told only of one.
             if told
+                && (!morphs || turned || sizing.glide.is_some())
                 && let Some(from) = from
                 && (from - to).abs() >= px(1.)
                 && !reduced
@@ -282,9 +300,12 @@ mod tests {
         size,
     };
 
+    use gpui_kit::prelude::FluentBuilder as _;
+
     use super::*;
 
     struct Holder {
+        morphs: bool,
         tall: f32,
         step: &'static str,
         holder: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -297,15 +318,18 @@ mod tests {
             div()
                 .w(px(300.))
                 .child(
-                    size_motion("held").step(self.step).child(
-                        div().h(px(self.tall)).child(
-                            canvas(
-                                move |bounds, _, _| content.set(Some(bounds)),
-                                |_, _, _, _| {},
-                            )
-                            .size_full(),
+                    size_motion("held")
+                        .step(self.step)
+                        .when(self.morphs, SizeMotion::morphing)
+                        .child(
+                            div().h(px(self.tall)).child(
+                                canvas(
+                                    move |bounds, _, _| content.set(Some(bounds)),
+                                    |_, _, _, _| {},
+                                )
+                                .size_full(),
+                            ),
                         ),
-                    ),
                 )
                 .child(
                     canvas(
@@ -327,6 +351,7 @@ mod tests {
         app.update(|cx| cx.set_reduce_motion(reduced));
         let (below, content): (Seen, Seen) = (Rc::default(), Rc::default());
         let (view, cx) = app.add_window_view(|_, _| Holder {
+            morphs: false,
             tall: 100.,
             step: "rows",
             holder: below.clone(),
@@ -404,6 +429,29 @@ mod tests {
     fn is_its_new_size_at_once_with_reduced_motion() {
         let (view, cx, below, _) = holder(true);
         set(&view, cx, |it| it.tall = 300.);
+        assert_eq!(height(&below), 300.);
+    }
+
+    #[test]
+    fn morphing_glides_only_to_a_new_steps_height_and_fades_nothing() {
+        let (view, cx, below, content) = holder(false);
+        set(&view, cx, |it| it.morphs = true);
+        after(500, cx);
+        // A change on the same page is at its new size at once.
+        set(&view, cx, |it| it.tall = 160.);
+        frame(cx);
+        assert_eq!(height(&below), 160.);
+        let top = content.get().unwrap().origin.y;
+        set(&view, cx, |it| {
+            it.step = "form";
+            it.tall = 300.;
+        });
+        assert_eq!(height(&below), 160.);
+        assert_eq!(content.get().unwrap().origin.y, top);
+        after(100, cx);
+        let expected = mix(160., 300., MOVE.progress(Duration::from_millis(100)));
+        assert!((height(&below) - expected).abs() < 2., "{}", height(&below));
+        after(500, cx);
         assert_eq!(height(&below), 300.);
     }
 
