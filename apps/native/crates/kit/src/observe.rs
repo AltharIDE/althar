@@ -72,6 +72,8 @@ pub struct Moves {
     pub sized: bool,
     /// Whether a script's animation plays on it: the web lists it for that, though it stand still all the while.
     pub plays: bool,
+    /// Whether it is an item its list has on its way ([`sliding`]).
+    pub slides: bool,
 }
 
 impl Default for Moves {
@@ -85,6 +87,7 @@ impl Default for Moves {
             ran: false,
             sized: false,
             plays: false,
+            slides: false,
         }
     }
 }
@@ -547,6 +550,26 @@ pub fn gliding<R>(
     }
 }
 
+/// [`gliding`], for a list's item on its way to its place: the web's list sets its style for as long.
+pub fn sliding<R>(
+    by: gpui_kit::Point<gpui_kit::Pixels>,
+    scale: f32,
+    behind: Option<gpui_kit::Hsla>,
+    draw: impl FnOnce() -> R,
+) -> R {
+    #[cfg(feature = "test-support")]
+    {
+        let around = recording::SLIDES.replace(by != gpui_kit::Point::default());
+        let drawn = gliding(by, scale, behind, draw);
+        recording::SLIDES.set(around);
+        drawn
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        gliding(by, scale, behind, draw)
+    }
+}
+
 /// A still copy of what has gone, fading: hidden from assistive technology, as the web's clone is, so nothing in it is a
 /// node of the tree. Itself, unless the gallery is reading.
 pub fn still_copy(element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
@@ -719,6 +742,25 @@ pub trait ObservePart: gpui_kit::Element + Sized {
         }
     }
 
+    /// A part a script's animation plays on now and then (`element.animate`), told whether one does now: the web lists
+    /// it for that alone, and not for a size of its own that changes.
+    fn played_part(self, name: &'static str, plays: bool) -> NamedPart<Self> {
+        #[cfg(feature = "test-support")]
+        {
+            let mut part = self.part(name);
+            part.own = Some(Moves {
+                plays,
+                ..part.own.unwrap_or_default()
+            });
+            part
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            let _ = plays;
+            self.part(name)
+        }
+    }
+
     /// A part of one shape of what a script takes from one shape to another, kept by which (`key`): the other's of its
     /// name is another. With `plays`, the script sizes it, and it is told whether its animation plays.
     fn shaped_part(self, name: &'static str, key: &str, plays: Option<bool>) -> NamedPart<Self> {
@@ -834,6 +876,8 @@ mod recording {
         pub looped: Option<super::Looped>,
         /// Which element it is drawn under, by the ids there: two cards of one name, each its own trigger's, are two.
         pub place: u64,
+        /// Its own id, where it has one: one put in another's place in a frame is another.
+        pub own: Option<u64>,
         /// What it is from one frame to the next, among what the node or part it was drawn in holds, where the
         /// kit's CSS engine says: its name may change (`now i`, then `done i`), as its classes do.
         pub kept: Option<u64>,
@@ -943,8 +987,6 @@ mod recording {
         lines: Vec<PaintedText>,
         /// Those of them that are no text of the page ([`super::beside_text`]).
         beside: Vec<Range<usize>>,
-        /// Those of them that an item gone from its list says as it fades ([`super::leaving_item`]).
-        left: Vec<Range<usize>>,
     }
 
     /// Says the line painted last whole, where it was drawn cut.
@@ -970,6 +1012,8 @@ mod recording {
         /// The engine's elements being prepainted now, the innermost last: what a new one stands in.
         static DOM_STACK: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
         /// How the component around what is prepainted now moves it, until an element takes it ([`super::gliding`]).
+        /// Whether that is its list's doing ([`super::sliding`]).
+        pub(super) static SLIDES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub(super) static GLIDE: std::cell::Cell<Option<Glide>> =
             const { std::cell::Cell::new(None) };
         /// Whether what is prepainted now is in a still copy ([`super::still_copy`]).
@@ -1173,16 +1217,6 @@ mod recording {
             .collect()
     }
 
-    /// The lines of [`painted_text`] that items gone from their lists say as they fade: on the web they stand at the end
-    /// of the body, out of the story.
-    pub fn left_text(window: &Window) -> Vec<Range<usize>> {
-        FRAMES.with(|frames| {
-            let frames = frames.borrow();
-            let frame = frames.get(&key(window));
-            frame.map(|frame| frame.left.clone()).unwrap_or_default()
-        })
-    }
-
     /// An element whose lines are no text of the page ([`super::beside_text`]).
     pub struct Beside(pub(super) gpui_kit::AnyElement);
 
@@ -1281,7 +1315,9 @@ mod recording {
         ) {
             if self.1 {
                 LEFT.set(true);
-                self.0.prepaint(window, cx);
+                // The web's is at the end of the body, outside the page it left: what looks for its words there finds
+                // the item's own alone, where it has come back meanwhile.
+                in_layer(|| self.0.prepaint(window, cx));
                 LEFT.set(false);
                 return;
             }
@@ -1300,18 +1336,7 @@ mod recording {
             window: &mut Window,
             cx: &mut App,
         ) {
-            if !self.1 {
-                self.0.paint(window, cx);
-                return;
-            }
-            let start = take_lines(window);
             self.0.paint(window, cx);
-            let end = take_lines(window);
-            FRAMES.with(|frames| {
-                if let Some(frame) = frames.borrow_mut().get_mut(&key(window)) {
-                    frame.left.push(start..end);
-                }
-            });
         }
     }
 
@@ -1478,6 +1503,7 @@ mod recording {
                 laid: bounds,
                 looped: None,
                 place: 0,
+                own: None,
                 kept: Some(std::hash::Hasher::finish(&hasher)),
                 colours: None,
                 moves: Some(moves),
@@ -1575,6 +1601,7 @@ mod recording {
             if self.dom.is_none()
                 && let Some((by, scale, behind)) = GLIDE.take()
             {
+                let slides = SLIDES.take();
                 let moved = |own: Option<super::Moves>| {
                     let own = own.unwrap_or_default();
                     let [x, y, wide, tall] = own.shift;
@@ -1582,6 +1609,7 @@ mod recording {
                         shift: [x + f32::from(by.x), y + f32::from(by.y), wide, tall],
                         scale: own.scale * scale,
                         ran: true,
+                        slides,
                         ..own
                     })
                 };
@@ -1733,6 +1761,11 @@ mod recording {
                 return (prepainted, None);
             }
             let place = window.with_global_id("part".into(), |id, _| node_id(id));
+            let own = self.inner.id().map(|own| {
+                let mut hasher = std::hash::DefaultHasher::new();
+                std::hash::Hash::hash(&own, &mut hasher);
+                std::hash::Hasher::finish(&hasher)
+            });
             let index = match (id, self.inner.a11y_role(), self.part) {
                 (_, _, Some(name)) => FRAMES.with(|frames| {
                     let mut frames = frames.borrow_mut();
@@ -1740,6 +1773,7 @@ mod recording {
                     frame.parts.push(Part {
                         name,
                         place,
+                        own,
                         bounds: drawn,
                         laid: bounds,
                         looped: self.looping,
@@ -1771,6 +1805,7 @@ mod recording {
                             frame.parts.push(Part {
                                 name,
                                 place,
+                                own: None,
                                 bounds: drawn,
                                 laid: bounds,
                                 looped: None,

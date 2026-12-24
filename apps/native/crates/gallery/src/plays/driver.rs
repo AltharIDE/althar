@@ -511,6 +511,12 @@ impl<'a, H: Host> Driver<'a, H> {
         Ok(self.window.apply(op)?)
     }
 
+    /// The page as it is at this time, where it was drawn ahead of it ([`Host::draw_now`]).
+    pub(super) fn draw_now(&mut self) -> Run<()> {
+        self.page = None;
+        Ok(self.window.draw_now()?)
+    }
+
     /// A frame drawn, with what it published read: how many things asked for it.
     pub(super) fn frame(&mut self) -> Run<usize> {
         Ok(self.op(Op::Frame)?.asked)

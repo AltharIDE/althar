@@ -635,10 +635,8 @@ impl Drift {
         use timing::sway;
         let span = |ms: f64| Duration::from_secs_f64(ms / 1000.);
         let began = now.checked_sub(span(moment.drifted))?;
-        // It fills much of the window, soft pictures over each other: where the processor draws them, it drifts in ten steps a
-        // second.
-        // And what moves beside it steps as it does, for as long as this state is asked for, each time it is drawn drifting.
-        window.use_passing_state((id.clone(), "lit"), cx, |window, _| loops::lit(window));
+        // It fills much of the window, soft pictures over each other: where the processor draws them, it drifts in nine steps a
+        // second, as all that moves does.
         let every = loops::pace(window);
         let sways = Moving::since(
             (id.clone(), "sways"),

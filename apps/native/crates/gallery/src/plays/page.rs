@@ -41,6 +41,8 @@ pub struct Node {
     pub invalid: bool,
     pub busy: bool,
     pub modal: bool,
+    /// Painted at no opacity at all, its own times what it stands in.
+    pub transparent: bool,
     pub readonly: bool,
     pub current: Option<String>,
     pub haspopup: Option<String>,
@@ -71,6 +73,22 @@ pub struct Line {
     pub layer: usize,
     pub mask: Bounds<Pixels>,
     height: Pixels,
+}
+
+#[cfg(test)]
+impl Line {
+    /// One painted at an opacity, for a test.
+    pub fn painted(bounds: Bounds<Pixels>, opacity: f32) -> Line {
+        Line {
+            text: "words".to_owned(),
+            bounds,
+            opacity,
+            node: None,
+            layer: 0,
+            mask: bounds,
+            height: bounds.size.height,
+        }
+    }
 }
 
 /// Text as an element holds it: the lines of one wrapped run of words.
@@ -201,14 +219,6 @@ impl Page {
             .map(|(at, line)| page.line_of(at, line))
             .collect();
         page.blocks = blocks(&page.lines);
-        // What fades as it leaves its list says nothing here: on the web it stands out of the story.
-        let left = |at: usize| published.left.iter().any(|left| left.contains(&at));
-        page.blocks.retain(|block| !left(block.lines.start));
-        for element in &mut page.dom {
-            if !element.lines.is_empty() && left(element.lines.start) {
-                element.text = Default::default();
-            }
-        }
         Ok(page)
     }
 
@@ -478,8 +488,16 @@ impl Page {
             bounds: line.paint_scale.map_bounds(glyphs),
             opacity: line.opacity,
             node: node.map(|(id, _)| id),
-            // Text outside every part is the page's: an overlay holds its words in a part of its own.
-            layer: node.map_or(0, |(_, layer)| layer),
+            // Text outside every part is the page's, but where an element drawn over the page holds it.
+            layer: node.map_or_else(
+                || {
+                    (self.dom.iter())
+                        .filter(|element| element.lines.contains(&at))
+                        .min_by_key(|element| element.lines.len())
+                        .map_or(0, |element| element.layer)
+                },
+                |(_, layer)| layer,
+            ),
             mask: line.content_mask,
             height: line.paint_scale.map_bounds(line.bounds).size.height,
         }
@@ -615,6 +633,7 @@ fn node_of(aria: &Value, record: &observe::Node, parent: Option<u64>) -> Node {
         ],
         bounds: record.bounds,
         layer: record.layer,
+        transparent: record.opacity == 0.,
         lines: record.lines.clone(),
     }
 }

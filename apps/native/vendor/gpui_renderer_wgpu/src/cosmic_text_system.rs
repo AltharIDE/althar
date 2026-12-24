@@ -1895,6 +1895,59 @@ mod tests {
     }
 
     #[test]
+    fn a_fallback_named_is_drawn_at_its_nearest_weight() -> Result<()> {
+        // With the system's fonts, one of which has the character too.
+        let text_system = CosmicTextSystem::new("Lilex");
+        text_system.add_fonts(vec![Cow::Borrowed(LILEX)])?;
+        let mut state = text_system.0.write();
+        // Lilex is here at 400 alone; a variable font's words ask for any weight there is.
+        let attrs = Attrs::new()
+            .family(Family::Name("Lilex"))
+            .weight(Weight(550));
+        let line = ShapeLine::new(
+            &mut state.font_system,
+            "\u{2500}",
+            &AttrsList::new(&attrs),
+            cosmic_text::Shaping::Advanced,
+            4,
+        );
+        let laid = line.layout(
+            14.,
+            None,
+            cosmic_text::Wrap::None,
+            None,
+            None,
+            cosmic_text::Hinting::Disabled,
+        );
+        let drawn = laid[0].glyphs[0].font_id;
+        let family = &state
+            .font_system
+            .db()
+            .face(drawn)
+            .context("a face")?
+            .families[0]
+            .0;
+        assert_eq!(family, "Lilex");
+        Ok(())
+    }
+
+    #[test]
+    fn a_monospaced_font_added_is_known_as_one() -> Result<()> {
+        let text_system = text_system()?;
+        text_system.add_fonts(vec![Cow::Borrowed(LILEX)])?;
+        let monospaced = |family: &str| -> Result<bool> {
+            let font_id = text_system.font_id(&gpui::font(family.to_owned()))?;
+            let state = text_system.0.read();
+            Ok(state
+                .font_system
+                .is_monospace(state.loaded_font(font_id).font.id()))
+        };
+        assert!(monospaced("Lilex")?);
+        assert!(!monospaced("IBM Plex Sans")?);
+        Ok(())
+    }
+
+    #[test]
     fn emoji_are_the_clusters_drawn_as_one() {
         let found = |text: &'static str| -> Vec<&'static str> {
             let clusters = emoji_clusters(text).into_iter();

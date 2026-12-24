@@ -123,6 +123,22 @@ const install = (story: string) => {
   const root = document.getElementById('storybook-root') as Element
   const refs = new Map<string, Found>()
   const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
+  /** A task of the page's, after those that wait already. */
+  const task = () =>
+    new Promise<void>((done) => {
+      const channel = new MessageChannel()
+      channel.port1.addEventListener('message', () => {
+        channel.port1.close()
+        done()
+      })
+      channel.port1.start()
+      channel.port2.postMessage(null)
+    })
+  /** What waits its turn has had it, with no time passed: React draws what a drag over the page changes in tasks of its own. */
+  const turn = async () => {
+    await task()
+    await task()
+  }
 
   const matcherOf = (text: unknown) =>
     typeof text === 'string' ? text : new RegExp((text as { regexp: string }).regexp, (text as { flags?: string }).flags ?? '')
@@ -750,6 +766,8 @@ const install = (story: string) => {
         const carried = ['dataTransfer', 'clipboardData'].filter((key) => typeof init[key] === 'object' && init[key] !== null)
         if (carried.length === 0) {
           t.fireEvent[String(step.event)]!(element, init)
+          // As a play's own fireEvent, awaited, comes back once the page has drawn what it did.
+          await turn()
           return
         }
         // What a drag or a paste carries is an object whose files are Files, which Chromium's DragEvent and
@@ -767,6 +785,7 @@ const install = (story: string) => {
           Object.defineProperty(made, key, { value: transfer })
         }
         ;(t.fireEvent as unknown as (element: Element, event: Event) => boolean)(element, made)
+        await turn()
         return
       }
       case 'scroll': {
@@ -926,24 +945,13 @@ const install = (story: string) => {
   const runSteps = async (steps: readonly Step[]) => {
     page.__scriptStarted = true
     const tally = { unread: 0, calls: 0, synthetic: 0 }
-    // Until the page changes, or `most` ms on, as Testing Library's waitFor tries again: React takes up what some events
-    // change (a drag's leaving) in a task of its own, after the check that follows.
-    const changedOr = async (most: number) => {
-      let heard: MutationObserver | undefined
-      const changed = new Promise<void>((resolve) => {
-        heard = new MutationObserver(() => resolve())
-        heard.observe(document, { subtree: true, childList: true, attributes: true, characterData: true })
-      })
-      await Promise.race([changed, sleep(most)])
-      heard?.disconnect()
-    }
-    /** A check, given up to a second to hold, tried again as the page changes and every 50 ms. */
+    /** A check, given up to a second to hold, every 50 ms, as runScript gives it. */
     const holds = async (ask: () => Promise<string | null | undefined> | string | null | undefined) => {
       const until = performance.now() + 1000
       for (;;) {
         const why = await ask()
         if (why === null || why === undefined || performance.now() >= until) return why
-        await changedOr(50)
+        await sleep(50)
       }
     }
     // Inside a waitFor a check is tried once, as the play's expect is there: the waitFor tries it again.

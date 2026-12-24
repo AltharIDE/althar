@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { FEEDS, ourName } from '../../../desktop/scripts/feeds.ts'
+
 /*
  * Whether a person can go back from this native release to the Electron app: only to one whose store has every migration this one's
  * has, as an older app opens no window on a newer store (docs/plans/native/shell.md, "Going back"). Packaging a release asks it
@@ -27,10 +29,15 @@ export const { firstNative: FIRST_NATIVE } = JSON.parse(readFileSync(join(import
 if (FIRST_NATIVE !== null && !/^\d+\.\d+\.\d+$/.test(FIRST_NATIVE))
   throw new Error(`release.json's firstNative is a version, such as 1.2.3, or null: not ${FIRST_NATIVE}.`)
 
+interface Asset {
+  readonly name: string
+  readonly id: number
+}
 interface Release {
   readonly tag_name: string
   readonly draft: boolean
   readonly prerelease: boolean
+  readonly assets?: ReadonlyArray<Asset>
 }
 
 const numbersOf = (version: string) => version.replace(/^v/, '').split('.').map(Number)
@@ -62,10 +69,31 @@ export const unknownTo = (theirs: ReadonlyArray<string>, ours: ReadonlyArray<str
 const github = (path: string): unknown =>
   JSON.parse(execFileSync('gh', ['api', `repos/${REPOSITORY}/${path}`], { encoding: 'utf8', maxBuffer: 1 << 28 }))
 
+/** The last Electron release, as GitHub has it. */
+export const lastElectronOut = (): Release => {
+  const releases = github('releases?per_page=100') as ReadonlyArray<Release>
+  const tag = lastElectron(releases, FIRST_NATIVE)
+  const last = releases.find(({ tag_name }) => tag_name === tag)
+  if (last === undefined) throw new Error('No Electron release was found on GitHub.')
+  return last
+}
+
+/** What a file of a release says. */
+export const assetOf = ({ tag_name, assets = [] }: Release, name: string): string => {
+  const id = assets.find((asset) => asset.name === name)?.id
+  if (id === undefined) throw new Error(`${tag_name} has no ${name}.`)
+  const asked = ['api', `repos/${REPOSITORY}/releases/assets/${id}`, '-H', 'Accept: application/octet-stream']
+  return execFileSync('gh', asked, { encoding: 'utf8' })
+}
+
+/** Our feeds that a release lacks: its app then reads `latest*.yml` alone, and would never hear of a native version. */
+export const feedsMissing = ({ assets = [] }: { readonly assets?: ReadonlyArray<Pick<Asset, 'name'>> }): ReadonlyArray<string> =>
+  FEEDS.map(ourName).filter((name) => !assets.some((asset) => asset.name === name))
+
 /** Fails, saying what to do, where the last Electron release would refuse this one's store. */
 export const assertStoreKnown = (): void => {
-  const last = lastElectron(github('releases?per_page=100') as ReadonlyArray<Release>, FIRST_NATIVE)
-  if (last === undefined) throw new Error('No Electron release was found on GitHub, so nobody can say that one opens this store.')
+  const release = lastElectronOut()
+  const last = release.tag_name
   const theirs = (github(`contents/${MIGRATIONS}?ref=${last}`) as ReadonlyArray<{ readonly name: string }>).map(({ name }) => name)
   if (!theirs.some(isMigration)) throw new Error(`${last} has no migrations at ${MIGRATIONS}: say here where it keeps them.`)
   const missing = unknownTo(theirs, readdirSync(join(import.meta.dirname, '../../../..', MIGRATIONS)))
@@ -75,7 +103,15 @@ export const assertStoreKnown = (): void => {
         `(${missing.map((name) => name.replace(/\.ts$/, '')).join(', ')}). A person who went back to it would find no window. ` +
         'Release an Electron version that has them first, then cut this one.',
     )
-  process.stdout.write(`${last}, the last Electron release, has every migration of this store: a person can go back to it.\n`)
+  const unread = feedsMissing(release)
+  if (unread.length > 0)
+    throw new Error(
+      `A native release can't be cut: ${last}, the last Electron release, has no ${unread.join(', ')}, so the people on it would never ` +
+        'be told of this one (apps/desktop/src/main/updates/channel.ts). Release an Electron version that reads them first.',
+    )
+  process.stdout.write(
+    `${last}, the last Electron release, has every migration of this store: a person can go back to it. It reads the feed this one is told of by.\n`,
+  )
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {

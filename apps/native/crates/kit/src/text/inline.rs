@@ -2049,6 +2049,8 @@ impl Core {
         // Chromium shapes it by the font alone: the words' `letter-spacing` isn't its.
         let mut run = root.text.to_run(ellipsis.len());
         run.font.letter_spacing = px(0.);
+        // Chromium draws no line under it, nor through it.
+        (run.underline, run.strikethrough) = (None, None);
         let shaped = (window.text_system()).shape_line(ellipsis, root.size, &[run], None);
         let wide = shaped.width;
         let mut keep = line.frags.len();

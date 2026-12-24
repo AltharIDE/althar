@@ -133,7 +133,7 @@ pub enum Action {
     Select {
         options: Vec<Choice>,
     },
-    /// Files given to a file input.
+    /// `upload`: the files a file input is given, as `userEvent.upload` gives them.
     Upload {
         target: Target,
         files: Value,

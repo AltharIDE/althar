@@ -45,8 +45,8 @@ pub enum Op {
     Clipboard(String),
     /// Files put on the clipboard, as copying them in the system's file manager puts them.
     ClipboardFiles(Vec<PathBuf>),
-    /// The files the system's dialog answers from here.
-    Picks(Vec<PathBuf>),
+    /// Files given to the page's file input, as picking them in the system's dialog gives them.
+    GiveFiles(Vec<PathBuf>),
     /// The page deaf to the pointer, or hearing it again (`Deaf`).
     Deaf(bool),
     /// What the presses from here say they are at across the window (`observe::say_press_x`).
@@ -101,6 +101,7 @@ impl Held {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Done {
     /// For an event, whether it went through with nothing stopping it: the browser's default for it may run.
+    /// For files given, whether the page has an input that took them.
     pub propagated: bool,
     /// For a frame, how many things asked for it.
     pub asked: usize,
@@ -119,8 +120,6 @@ pub struct Published {
     pub tree: Option<String>,
     pub nodes: Vec<observe::Node>,
     pub lines: Vec<PaintedText>,
-    /// Those that items gone from their lists say as they fade, which are no part of the story (`observe::left_text`).
-    pub left: Vec<Range<usize>>,
     /// The parts named for the motion capture (`observe::ObservePart`).
     pub parts: Vec<observe::Part>,
     /// The elements the kit's CSS engine drew, as the web's elements a selector finds (`observe::dom_element`).
@@ -140,6 +139,10 @@ pub trait Host {
     /// How long until the display draws its next frame.
     fn next_frame(&self) -> Duration {
         FRAME
+    }
+    /// Draws the page as it is now, where what the play did last was drawn as it shows later.
+    fn draw_now(&mut self) -> Result<()> {
+        Ok(())
     }
 }
 
@@ -186,7 +189,9 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
                 paths.clone().into(),
             ))],
         }),
-        Op::Picks(paths) => cx.set_global(althar_kit::files::picker::FilesPicked(paths.clone())),
+        Op::GiveFiles(paths) => {
+            done.propagated = althar_kit::files::picker::give_files(paths.clone(), window, cx)
+        }
         Op::Deaf(deaf) => DEAF.set(*deaf),
         Op::PressX(x) => observe::say_press_x(*x),
         Op::Raise(by) => crate::frame::raise(*by),
@@ -204,7 +209,6 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
                     tree: window.debug_a11y_tree_json(),
                     nodes: observe::nodes(window),
                     lines: observe::painted_text(window),
-                    left: observe::left_text(window),
                     parts: observe::parts(window),
                     dom: observe::dom(window),
                     slots: observe::slots(window),
@@ -390,6 +394,11 @@ impl<H: Host> Recording<H> {
 
     pub fn next_frame(&self) -> Duration {
         self.host.next_frame()
+    }
+
+    /// Not on the tape: the pixels' window draws no frame ahead of its time.
+    pub fn draw_now(&mut self) -> Result<()> {
+        self.host.draw_now()
     }
 }
 

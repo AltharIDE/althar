@@ -1,18 +1,19 @@
 //! `primitives/Path`: a path, shortened where its room is narrow by whole folders from its start, never by part of a
 //! name: "…/tests/coordinatorTools.test.ts".
 
-use std::{cell::Cell, ops::Range, rc::Rc};
+use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
-    App, ElementId, FontWeight, HighlightStyle, Hsla, IntoElement, ParentElement, RenderOnce,
-    SharedString, StyleRefinement, Styled, StyledText, Window, canvas, div,
-    prelude::FluentBuilder as _, px,
+    App, ElementId, FontWeight, Hsla, IntoElement, Refineable as _, RenderOnce, Rgba, SharedString,
+    StyleRefinement, Styled, Window, canvas,
 };
 
 use crate::{
     code::short_path::{ellipsis_of, folders_to_drop, parts_of},
-    css::El,
+    css::{El, Module, el},
 };
+
+static STYLES: Module = Module::new("primitives/Path/Path.module.css");
 
 /// A path, shortened where its room is narrow by whole folders from its start, never by part of a name:
 /// "…/tests/coordinatorTools.test.ts". It measures its folders in the type it inherits, so it holds for any font, and
@@ -141,8 +142,9 @@ impl RenderOnce for Path {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let parts = parts_of(&self.path);
         let mark = ellipsis_of(&parts.folders);
-        // Each piece as the type it inherits draws it.
-        let style = window.text_style();
+        // Each piece as it is drawn: in the type it inherits, under what it is itself given.
+        let mut style = window.text_style();
+        style.refine(&self.style.text);
         let size = style.font_size.to_pixels(window.rem_size());
         let set = |text: &str, weight: Option<FontWeight>| -> f32 {
             if text.is_empty() {
@@ -162,8 +164,6 @@ impl RenderOnce for Path {
         let folders: Vec<f32> = parts.folders.iter().map(|folder| width(folder)).collect();
         let end = set(&parts.end, self.name_weight);
         let ellipsis = width(&mark);
-        // The hidden copy holds its mark too, as the web's does, so the room it asks for has the mark's width in it.
-        let whole = ellipsis + end + folders.iter().sum::<f32>();
 
         // The room as it was last laid out: shortened again on the next frame where it changed, as an observer of its
         // size would.
@@ -187,41 +187,80 @@ impl RenderOnce for Path {
             window.refresh();
         }
 
-        // The words shown, with the folders' and the end's inks where they're given.
-        let mut text = String::new();
-        let mut front: Range<usize> = 0..0;
-        if out > 0 {
-            text.push_str(&mark);
-        }
-        for folder in &parts.folders[out..] {
-            text.push_str(folder);
-        }
-        front.end = text.len();
-        text.push_str(&parts.end);
-        let mut highlights = Vec::new();
-        if let Some(dir) = self.dir.filter(|_| !front.is_empty()) {
-            highlights.push((front.clone(), HighlightStyle::color(dir)));
-        }
-        if self.name.is_some() || self.name_weight.is_some() {
-            let name = HighlightStyle {
-                color: self.name,
-                font_weight: self.name_weight,
-                ..HighlightStyle::default()
+        // The folders' and the end's inks and weight, where they're given (`dirClassName`, `nameClassName`).
+        let dir = self.dir;
+        let (name, weight) = (self.name, self.name_weight);
+        let in_dir = move |span: El| match dir {
+            Some(ink) => span.style("color", css_colour(ink)),
+            None => span,
+        };
+        let in_name = move |span: El| {
+            let span = match name {
+                Some(ink) => span.style("color", css_colour(ink)),
+                None => span,
             };
-            highlights.push((front.end..text.len(), name));
-        }
-        let whole_text = crate::observe::whole_text(self.path.clone());
-        let words = StyledText::new(SharedString::from(text)).with_highlights(highlights);
+            match weight {
+                Some(weight) => span.style("font-weight", weight.0.to_string()),
+                None => span,
+            }
+        };
+        let span = || El::new().tag("span");
 
-        let mut path = El::new()
+        let mut shown = el(&STYLES, "shown").tag("span").style("display", "block");
+        if out > 0 {
+            shown = shown.child(
+                in_dir(span())
+                    .attr("aria-hidden", "true")
+                    .text(mark.clone()),
+            );
+        }
+        if out == 0 && dir.is_none() && name.is_none() && weight.is_none() {
+            shown = shown.child(span().text(self.path.clone()));
+        } else {
+            for (at, folder) in parts.folders.iter().enumerate() {
+                let mut one = in_dir(span());
+                if at < out {
+                    // Out of sight and in the page. Not drawn at all here: placed absolutely, as the web's is, it
+                    // would break the line its neighbours share. What says the path says it whole ([`spoken_path`]).
+                    one = one
+                        .class(&STYLES, "out")
+                        .attr("data-out", "")
+                        .style("display", "none");
+                }
+                shown = shown.child(one.text(folder.clone()));
+            }
+            shown = shown.child(in_name(span()).text(parts.end.clone()));
+        }
+
+        // Whole, after it and not seen: the room the path asks for stays the same as it shortens.
+        let mut whole = el(&STYLES, "whole")
+            .tag("span")
+            .attr("aria-hidden", "true")
+            .style("display", "block")
+            // The web's is clipped to no height; words clipped so are still among those GPUI says it painted.
+            .style("visibility", "hidden")
+            .child(in_dir(span()).attr("data-text", mark));
+        for folder in &parts.folders {
+            whole = whole.child(in_dir(span()).attr("data-text", folder.clone()));
+        }
+        whole = whole.child(in_name(span()).attr("data-text", parts.end.clone()));
+
+        let mut path = el(&STYLES, "path")
             .tag("span")
             .id(self.id)
-            .style("display", "block")
             .style("position", "relative")
-            .style("min-width", "0")
-            .style("overflow", "hidden")
-            .style("white-space", "nowrap")
-            .refine(&self.style);
+            // The web's is a grid, both copies in one cell. Blocks lay them out the same, the hidden one having no
+            // height, where a grid's row of a box that hides what overflows it is squashed away in a capped list.
+            .style("display", "block")
+            .refine(&self.style)
+            .child(shown)
+            .child(whole);
+        // Cut, it is whole on the web's page all the same, its folders out of sight there: a test that reads the page's text
+        // finds it.
+        if out > 0 {
+            path =
+                (crate::observe::whole_text(self.path.clone()).into_iter()).fold(path, El::element);
+        }
         // The whole path on hover.
         if self.hover {
             path = path.attr("title", self.path);
@@ -242,19 +281,18 @@ impl RenderOnce for Path {
             .left_0()
             .size_full(),
         )
-        .element(
-            div()
-                .min_w(px(0.))
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(words),
-        )
-        // Cut, it is whole on the web's page all the same: a test that reads the page's text finds it.
-        .map(|path| whole_text.into_iter().fold(path, El::element))
-        // Whole, after it and not seen: the room the path asks for stays the same as it shortens. Its mark is in it,
-        // as the web's hidden copy holds its "…/" beside every folder and its end.
-        .element(div().h(px(0.)).w(px(whole)).max_w_full())
     }
+}
+
+/// A colour as a style attribute writes it.
+fn css_colour(colour: Hsla) -> String {
+    let Rgba { r, g, b, a } = colour.into();
+    format!(
+        "rgba({}, {}, {}, {a})",
+        (r * 255.).round(),
+        (g * 255.).round(),
+        (b * 255.).round()
+    )
 }
 
 #[cfg(test)]
@@ -286,5 +324,53 @@ mod tests {
             "…\\packages\\ui"
         );
         assert_eq!(shown("packages/runtime/src", 1), "…/runtime/src");
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn narrow_it_is_drawn_as_the_web_s_spans_with_the_folders_that_gave_way_out_of_sight() {
+        use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, div, px};
+
+        use crate::primitives::harness::{app, frame, open};
+
+        let path = "packages/runtime/tests/coordinatorTools.test.ts";
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            div()
+                .w(px(240.))
+                .child(super::Path::new("path", path))
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        // Its room is read as it is laid out, and it is shortened in the frame after.
+        frame(cx);
+        frame(cx);
+        let (dom, painted, whole) = cx.update(|window, _| {
+            let lines = crate::observe::painted_text(window);
+            let painted: Vec<String> = lines.iter().map(|line| line.text.to_string()).collect();
+            let whole: Vec<_> = lines.iter().map(crate::observe::whole_of).collect();
+            (crate::observe::dom(window), painted, whole)
+        });
+        let root = dom
+            .iter()
+            .position(|one| one.attrs.iter().any(|(name, _)| name == "title"))
+            .expect("the path, titled");
+        let shown = dom
+            .iter()
+            .position(|one| one.parent == Some(root) && one.classes.iter().any(|c| c == "shown"))
+            .expect("what is shown");
+        let spans = &dom[shown].spans;
+        let is_out =
+            |span: &&crate::observe::DomSpan| span.attrs.iter().any(|(name, _)| name == "data-out");
+        let out = spans.iter().filter(is_out).count();
+        assert!(out > 0, "nothing gave way");
+        let seen: String = spans
+            .iter()
+            .filter(|span| !is_out(span))
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(seen, super::visible_path(path, out));
+        assert_eq!(painted, [seen]);
+        assert_eq!(whole, [Some(path.to_owned())]);
     }
 }
