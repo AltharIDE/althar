@@ -174,3 +174,44 @@ The table the run prints has the same, by phase, as the median and the largest o
 other) uses a conversation of 200 turns for that long: messages sent and queued while long answers stream, reading back,
 copying, stopping, looking away. What went wrong is in `test-results/long-use-<app>.txt`. Beside it,
 `python3 conformance/budget/use.py <out> <app> 60` writes the CPU and memory of the app's processes each minute.
+
+It was done for half an hour in each on 24 December, at once, on Linux with 4 cores and no graphics card, the runtime
+counted with the app (PSS): the native app went from 455 to 477 MB, and Electron from 669 to 857, moving between 672 and
+857 on the way as its page collects what it dropped. Nothing went wrong in either.
+
+## A day
+
+`bun run budget:day` (`day.ts`) plays a day in each app, fast, and says what each hour leaves: the end-to-end spec
+`longDay.spec.ts`, with three projects and twenty tasks made as it goes, some 25 turns an hour, every task read back over,
+changes, settings, the finder, two web pages opened beside a conversation and closed, and a second window. Each hour ends
+on Home with all of it closed. `--hours` is how many (2 unless given, two to three minutes each), and `--only` names the
+parts to play, to find which of them keeps something. A page takes the native app's engine (`ALTHAR_NATIVE_WEB`). At rest,
+at each hour's end, the native app is held to 70% of Electron's; a step that went wrong fails it too, as what wasn't opened
+holds nothing. CI plays two hours, without web pages. Written to `out/budget/day.json`.
+
+Eight hours on 24 December, on Linux with no graphics card, in MB, the window side alone, and of it what is its own (`anon`):
+
+| | Electron | Native |
+|---|---|---|
+| The day begins | 399 (196) | 231 (78) |
+| At rest, after 1 hour | 503 (285) | 295 (115) |
+| At rest, after 4 | 522 (304) | 314 (131) |
+| At rest, after 8 | 541 (323) | 341 (158) |
+| A page open, hour 8 | 541 (315) | 667 (274) |
+| 5 s after the last page closes | 528 (298) | 593 (255) |
+| Two windows, just after | 569 (336) | 616 (262) |
+
+Both grow by 5 to 6 MB an hour. A profile of the native app's heap at each hour's end, over five, found no screen kept
+that should have gone: what is live levels off after the second hour (120 MB, then 130, 135, 127, 128). The rest is
+conversations that got longer, on the few screens kept behind the one on show, and the allocator's pages that something small
+still stands in. One arena for every thread rather than glibc's one for each would take 6 to 8 MB off, at the price of the
+threads waiting on each other, so it isn't set.
+
+A page is where native is the heavier, by a Chromium of its own, and only by that Chromium's program, which is mapped from
+its file and dropped first where memory is short: of what is written, native holds less with a page open too. A plain page
+costs the helper 97 MB written: 35 in the browser, 17 in the page's own process, 17 in the network's, 13 in the two that
+start others, 9 in the one that draws. About 48 of the 97 is the program's own tables, written again by each process as it is
+placed in memory. No switch tried moved the total by more than 2 MB: Chromium's own services and features off, one raster
+thread, no partial raster, one process per site, the drawing in the browser's process, V8 at its smallest. The graphics
+process, the spare page's and Chrome's own extensions were off already. Closing the last page gives its process back within
+5 s, some 60 MB, and the rest 30 s after.
