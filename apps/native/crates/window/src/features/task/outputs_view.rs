@@ -33,6 +33,7 @@ use althar_words::args::{
     AppTaskOutputsEarlierChange, AppTaskScreenshotsDestinationChange, Merged, Named,
 };
 use althar_words::words;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
     Role, SharedString, StatefulInteractiveElement as _, Window, div,

@@ -426,34 +426,25 @@ impl SetupConnectRow {
 #[derive(IntoElement)]
 pub struct SetupFixed {
     mark: AnyElement,
-    children: Vec<AnyElement>,
+    said: SharedString,
 }
 
 impl SetupFixed {
-    pub fn new(mark: impl IntoElement) -> SetupFixed {
+    /// Its mark, and the fact in words, which wrap where the page is narrow.
+    pub fn new(mark: impl IntoElement, said: impl Into<SharedString>) -> SetupFixed {
         SetupFixed {
             mark: mark.into_any_element(),
-            children: Vec::new(),
+            said: said.into(),
         }
-    }
-
-    /// The fact, in words.
-    pub fn child(mut self, child: impl IntoElement) -> SetupFixed {
-        self.children.push(child.into_any_element());
-        self
     }
 }
 
 impl RenderOnce for SetupFixed {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let mut said = El::new().tag("span");
-        for child in self.children {
-            said = said.inline(child);
-        }
         el(&STYLES, "fixed")
             .tag("p")
             .child(el(&STYLES, "fixedMark").tag("span").element(self.mark))
-            .child(said)
+            .child(El::new().tag("span").text(self.said))
     }
 }
 
