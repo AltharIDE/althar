@@ -502,7 +502,10 @@ fn handle(message: ToHelper) {
                 return;
             }
             let frames = match Frames::open(Path::new(&frames)) {
-                Ok(frames) => frames,
+                Ok(frames) => Some(frames),
+                // Its place in the window outgrew them while the engine started, and the window took them away: the larger
+                // ones come with the size it is told next.
+                Err(why) if why.kind() == std::io::ErrorKind::NotFound => None,
                 Err(why) => {
                     say(&FromHelper::Crashed {
                         page,
@@ -520,7 +523,7 @@ fn handle(message: ToHelper) {
                     width,
                     height,
                     scale,
-                    frames: Some(frames),
+                    frames,
                     slot: 0,
                     last: None,
                     popup: None,

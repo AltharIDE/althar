@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use althar_contract::{MergeLineItemContent, MergeLineState, NoticeItemContentErrand, ThreadItem};
 
 /// One pull request, or one merge kept for later, on a pill.
-// kit: composer/MergingRow once ported
 #[derive(Clone, Debug, PartialEq)]
 pub struct MergingRow {
     pub key: String,

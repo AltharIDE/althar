@@ -1,7 +1,4 @@
 //! What a place shows while a slow read comes: the shape of what is coming, said for those who can't see it.
-//!
-//! Not ported: the render of the skeletons (`ThreadPending`, `WorkspacePending`, `PagePending`, `PartPending`) and
-//! "no spinner": they are the view's, on the kit's skeletons; what a screen reader hears of each is the model's.
 
 use althar_window::shared::window::pending::{Pending, pending_label};
 use althar_words::words;

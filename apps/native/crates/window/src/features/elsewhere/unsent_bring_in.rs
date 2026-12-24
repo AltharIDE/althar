@@ -1,8 +1,6 @@
 //! A bringing in the runtime never got, said in the project's conversation as the runtime says what it got and couldn't
 //! bring in (`not_brought_in`; the renderer's `features/elsewhere/UnsentBringIn.tsx`): what was picked, by name, why it
 //! didn't go, and Try again. Gone through, the line goes; the runtime says from then on what didn't come in.
-//!
-//! Not ported: the kit's `NotBroughtIn` it draws on.
 
 use std::cell::Cell;
 use std::rc::Rc;

@@ -6,9 +6,6 @@
 //! The model is GPUI-free. A body the renderer draws as a React node is a list of [`Piece`]s the view draws later: words,
 //! a command in code, or a link. What the form knows (its method, its typed target, where its own check stands) is given
 //! as a [`Flow`]; the hooks (`useSetup`'s state, its effects, the calls to the host) are the view model's, not here.
-//!
-//! Not ported here: `InstallSteps`, `InstallDone`, `LeftToDo` and `SetupChip`'s drawing (the views), and the effects of
-//! `useSetup` that follow main's setup into the form.
 
 use althar_client::elsewhere::model::{
     CheckedWorkspace, SETUP_STEPS, SetupPhase, SetupTarget, WorkspaceSetup,
