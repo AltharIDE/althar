@@ -14,12 +14,14 @@
 
 use std::{cell::RefCell, collections::HashSet, ops::Range, rc::Rc};
 
+use unicode_segmentation::UnicodeSegmentation as _;
+
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Element, ElementId, Entity,
     FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
     KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Notes,
     Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, SharedString, WeakFocusHandle, Window,
-    point, px,
+    point, px, size,
 };
 
 use super::inline::InlineLayout;
@@ -186,6 +188,10 @@ pub struct Selection {
     anchor: Option<(Place, Place)>,
     /// Where the pointer has it now.
     head: Option<(Place, Place)>,
+    /// Where across the window Shift with ↑ and ↓ started, to go down through a short line and on from there.
+    across: Option<Pixels>,
+    /// Moved by the keys, it is to be brought in sight.
+    shows: bool,
     by: By,
     dragging: bool,
     /// Whether all there is was selected, drawn or not: what is drawn from then on is too.
@@ -243,6 +249,7 @@ impl Selection {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.dragging = false;
         self.all = false;
+        self.across = None;
         if self.anchor.take().is_some() | self.head.take().is_some() {
             self.runs.retain(|run| run.drawn);
             self.mark();
@@ -262,6 +269,7 @@ impl Selection {
         };
         let (from, to) = (place(first, first.range.start), place(last, last.range.end));
         self.by = By::Letter;
+        self.across = None;
         self.all = true;
         self.anchor = Some((from.clone(), from));
         self.head = Some((to.clone(), to));
@@ -340,10 +348,17 @@ impl Selection {
             .reduce(|all, one| all.union(&one))
     }
 
-    /// Puts the words selected on the clipboard; all there is once the next frame has drawn what isn't drawn, which who
-    /// asks has the window draw.
+    /// Puts the words selected on the clipboard; what of them may never have been drawn, once the next frame has drawn it,
+    /// which who asks has the window draw.
     pub fn copy(&mut self, cx: &mut Context<Self>) {
-        if self.all {
+        // Between two ends on the page, all of it is there too.
+        let there = |ends: &(Place, Place)| {
+            (self.runs.iter()).any(|run| run.drawn && run.pick.key == ends.0.run)
+        };
+        let whole = [&self.anchor, &self.head]
+            .iter()
+            .all(|end| end.as_ref().is_some_and(there));
+        if self.all || !(self.is_empty() || whole) {
             self.copying = true;
             cx.notify();
             return;
@@ -364,6 +379,15 @@ impl Selection {
             selection.update(cx, |selection, cx| selection.copy(cx));
         }
         copies
+    }
+
+    /// Extends what is selected where `event` is Shift with a key that does, as a browser does on a page, for whoever
+    /// hears the keys: whether it did.
+    pub fn extended(selection: &Entity<Selection>, event: &KeyDownEvent, cx: &mut App) -> bool {
+        let Some(step) = Step::of(event, cx) else {
+            return false;
+        };
+        selection.update(cx, |selection, cx| selection.step(step, cx))
     }
 
     /// What of the run `key` is selected: where to paint it.
@@ -504,25 +528,28 @@ impl Selection {
         };
     }
 
+    /// Where among `leaves` a place is: which of them it is in, and its index there.
+    fn spot(&self, leaves: &[Leaf], place: &Place) -> Option<(usize, usize)> {
+        let mut found = None;
+        for (number, leaf) in leaves.iter().enumerate() {
+            if self.runs[leaf.run].pick.key == place.run && leaf.range.start <= place.at {
+                found = Some((number, place.at.min(leaf.range.end)));
+            }
+        }
+        // Before its run's first words: at them.
+        found.or_else(|| {
+            (leaves.iter().enumerate())
+                .find(|(_, leaf)| self.runs[leaf.run].pick.key == place.run)
+                .map(|(number, leaf)| (number, leaf.range.start))
+        })
+    }
+
     fn selected(&self) -> Vec<Leaf> {
         let (Some(anchor), Some(head)) = (&self.anchor, &self.head) else {
             return Vec::new();
         };
         let leaves = self.leaves();
-        let spot = |place: &Place| {
-            let mut found = None;
-            for (number, leaf) in leaves.iter().enumerate() {
-                if self.runs[leaf.run].pick.key == place.run && leaf.range.start <= place.at {
-                    found = Some((number, place.at.min(leaf.range.end)));
-                }
-            }
-            // Before its run's first words: at them.
-            found.or_else(|| {
-                (leaves.iter().enumerate())
-                    .find(|(_, leaf)| self.runs[leaf.run].pick.key == place.run)
-                    .map(|(number, leaf)| (number, leaf.range.start))
-            })
-        };
+        let spot = |place: &Place| self.spot(&leaves, place);
         let ends: Vec<(usize, usize)> = [&anchor.0, &anchor.1, &head.0, &head.1]
             .into_iter()
             .filter_map(spot)
@@ -572,6 +599,185 @@ impl Selection {
         })
     }
 
+    /// The end that stays as the keys extend it, and the one they move.
+    fn ends(&self, leaves: &[Leaf]) -> Option<(Place, Place)> {
+        let (anchor, head) = (self.anchor.as_ref()?, self.head.as_ref()?);
+        let at = |place: &Place| self.spot(leaves, place);
+        let mut ends = [&anchor.0, &anchor.1, &head.0, &head.1];
+        ends.sort_by_key(|place| at(place));
+        let on = at(&head.1) >= at(&anchor.1);
+        Some(match on {
+            true => (ends[0].clone(), ends[3].clone()),
+            false => (ends[3].clone(), ends[0].clone()),
+        })
+    }
+
+    /// The runs with words, in the document's order.
+    fn in_order(leaves: &[Leaf]) -> Vec<usize> {
+        let mut order: Vec<usize> = Vec::new();
+        for leaf in leaves {
+            if !order.contains(&leaf.run) {
+                order.push(leaf.run);
+            }
+        }
+        order
+    }
+
+    /// The box of the edge `place` is at, on the page.
+    fn edge(&self, place: &Place) -> Option<Bounds<Pixels>> {
+        let run = (self.runs.iter()).find(|run| run.drawn && run.pick.key == place.run)?;
+        let text = run.layout.text();
+        let (before, after) = (text.get(..place.at)?, text.get(place.at..)?);
+        let next = after.graphemes(true).next().map_or(0, str::len);
+        let thin = |bounds: Bounds<Pixels>, x: Pixels| {
+            Bounds::new(point(x, bounds.top()), size(px(0.), bounds.size.height))
+        };
+        (run.layout.bounds_of(place.at..place.at + next).first())
+            .map(|bounds| thin(*bounds, bounds.left()))
+            .or_else(|| {
+                let last = before.graphemes(true).next_back().map_or(0, str::len);
+                (run.layout.bounds_of(place.at - last..place.at).last())
+                    .map(|bounds| thin(*bounds, bounds.right()))
+            })
+    }
+
+    /// Where a step takes the end the keys move.
+    fn stepped(&self, from: &Place, step: Step, leaves: &[Leaf]) -> Option<Place> {
+        let order = Self::in_order(leaves);
+        let here = (order.iter()).position(|&run| self.runs[run].pick.key == from.run)?;
+        let text = |at: usize| self.runs[order[at]].layout.text();
+        let place = |run: usize, at: usize| Place {
+            run: self.runs[order[run]].pick.key.clone(),
+            at,
+        };
+        let end = |run: usize| place(run, text(run).len());
+        let on = step.on;
+        // Past a run's edge, the next one's.
+        let past = || match on {
+            true => (here + 1 < order.len()).then(|| place(here + 1, 0)),
+            false => here.checked_sub(1).map(end),
+        };
+        Some(match step.by {
+            Far::Letter => {
+                let words = text(here);
+                let (before, after) = words.split_at_checked(from.at)?;
+                let far = match on {
+                    true => after.graphemes(true).next().map(|one| from.at + one.len()),
+                    false => (before.graphemes(true).next_back()).map(|one| from.at - one.len()),
+                };
+                far.map(|at| place(here, at)).or_else(past)?
+            }
+            Far::Word => {
+                let to = |words: &str, at: usize| -> Option<usize> {
+                    let is_word = |word: &(usize, &str)| word.1.chars().any(char::is_alphanumeric);
+                    let mut words = words.split_word_bound_indices().filter(is_word);
+                    match on {
+                        true => (words.map(|(from, word)| from + word.len())).find(|to| *to > at),
+                        false => words.rfind(|(from, _)| *from < at).map(|(from, _)| from),
+                    }
+                };
+                let words = text(here);
+                (to(&words, from.at).map(|at| place(here, at)))
+                    .or_else(|| {
+                        // Into the next run with a word.
+                        let mut runs: Vec<usize> = match on {
+                            true => (here + 1..order.len()).collect(),
+                            false => (0..here).rev().collect(),
+                        };
+                        runs.drain(..).find_map(|run| {
+                            let words = text(run);
+                            let start = if on { 0 } else { words.len() };
+                            to(&words, start).map(|at| place(run, at))
+                        })
+                    })
+                    .unwrap_or_else(|| match on {
+                        true => end(order.len() - 1),
+                        false => place(0, 0),
+                    })
+            }
+            Far::Line => {
+                let edge = self.edge(from)?;
+                let x = self.across.unwrap_or(edge.left());
+                let found = (0..200).find_map(|further| {
+                    let by = px(1. + 4. * further as f32);
+                    let y = if on {
+                        edge.bottom() + by
+                    } else {
+                        edge.top() - by
+                    };
+                    let near = self.nearest(point(x, y))?;
+                    let there = self.edge(&near)?.center().y;
+                    match on {
+                        true => there > edge.bottom(),
+                        false => there < edge.top(),
+                    }
+                    .then_some(near)
+                });
+                // On the last line, or the first: to its end.
+                match found {
+                    Some(near) => near,
+                    None => self.stepped(from, Step { by: Far::Edge, on }, leaves)?,
+                }
+            }
+            Far::Edge => {
+                let y = self.edge(from)?.center().y;
+                let x = if on { px(1e6) } else { px(-1e6) };
+                Place {
+                    run: from.run.clone(),
+                    at: self.runs[order[here]].layout.index_at(point(x, y))?,
+                }
+            }
+            Far::All => match on {
+                true => end(order.len() - 1),
+                false => place(0, 0),
+            },
+        })
+    }
+
+    /// Moves the end the keys move: whether there was a selection for them to.
+    fn step(&mut self, step: Step, cx: &mut Context<Self>) -> bool {
+        // As on a page, whose words aren't written in: only what is selected already is extended.
+        if self.is_empty() || self.dragging {
+            return false;
+        }
+        let leaves = self.leaves();
+        let Some((stays, moves)) = self.ends(&leaves) else {
+            return false;
+        };
+        let across = match step.by {
+            Far::Line => (self.across).or_else(|| Some(self.edge(&moves)?.left())),
+            _ => None,
+        };
+        self.across = across;
+        if let Some(to) = self.stepped(&moves, step, &leaves) {
+            self.by = By::Letter;
+            self.all = false;
+            self.anchor = Some((stays.clone(), stays));
+            self.head = Some((to.clone(), to));
+            self.shows = true;
+            self.mark();
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            if !self.is_empty() {
+                cx.write_to_primary(self.for_the_clipboard());
+            }
+            cx.notify();
+        }
+        true
+    }
+
+    /// How far what `shown` is of has to scroll for the end the keys moved to be in it, where they just did.
+    fn out_of_sight(&mut self, shown: Bounds<Pixels>) -> Option<Pixels> {
+        if !std::mem::take(&mut self.shows) {
+            return None;
+        }
+        let edge = self.edge(&self.head.as_ref()?.0)?;
+        match edge {
+            edge if edge.top() < shown.top() => Some(shown.top() - edge.top()),
+            edge if edge.bottom() > shown.bottom() => Some(shown.bottom() - edge.bottom()),
+            _ => None,
+        }
+    }
+
     /// `place` as far as it selects alone: itself, the word it is in, or its paragraph.
     fn around(&self, place: Place, by: By) -> (Place, Place) {
         let Some(run) = self.runs.iter().find(|run| run.pick.key == place.run) else {
@@ -605,6 +811,7 @@ impl Selection {
             _ => By::Paragraph,
         };
         self.all = false;
+        self.across = None;
         let around = self.around(place, self.by);
         if !(extend && self.anchor.is_some()) {
             self.anchor = Some(around.clone());
@@ -629,10 +836,8 @@ impl Selection {
 
     fn settle(&mut self, cx: &mut Context<Self>) {
         self.dragging = false;
-        if self.is_empty() {
-            (self.anchor, self.head) = (None, None);
-            self.mark();
-        } else {
+        // With nothing selected, where it was pressed stays, for a press with Shift to select from.
+        if !self.is_empty() {
             // The middle button pastes them, on the systems that have it do so.
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             cx.write_to_primary(self.for_the_clipboard());
@@ -668,6 +873,54 @@ impl Selection {
         }
         self.runs = next;
         self.mark();
+    }
+}
+
+/// How far a key moves an end of what is selected.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Far {
+    Letter,
+    Word,
+    Line,
+    /// To the line's start or end.
+    Edge,
+    /// To the start or the end of all there is.
+    All,
+}
+
+/// What Shift with a key does to what is selected: how far, and whether on or back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Step {
+    by: Far,
+    on: bool,
+}
+
+impl Step {
+    fn of(event: &KeyDownEvent, cx: &App) -> Option<Step> {
+        let (key, held) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
+        if !held.shift {
+            return None;
+        }
+        let on = matches!(key, "right" | "down" | "end");
+        // A Mac moves by words with Option, and to an edge with Command; elsewhere Ctrl does the first, and Home and End
+        // the second.
+        let mac = cfg!(target_os = "macos");
+        let (alone, secondary) = (
+            held.number_of_modifiers() == 1,
+            held.number_of_modifiers() == 2 && held.secondary(cx),
+        );
+        let words = held.number_of_modifiers() == 2 && if mac { held.alt } else { secondary };
+        let by = match key {
+            "left" | "right" if alone => Far::Letter,
+            "left" | "right" if words => Far::Word,
+            "left" | "right" if mac && secondary => Far::Edge,
+            "up" | "down" if alone => Far::Line,
+            "up" | "down" if mac && secondary => Far::All,
+            "home" | "end" if alone && !mac => Far::Edge,
+            "home" | "end" if alone || (secondary && !mac) => Far::All,
+            _ => return None,
+        };
+        Some(Step { by, on })
     }
 }
 
@@ -775,8 +1028,8 @@ fn place(selection: &Entity<Selection>, run: Run, cx: &mut App) {
     }
 }
 
-/// Draws all of a conversation drawn in part, by `draw`, where all of it is selected and being copied: its words are read
-/// from what `draw` places, which is shown nowhere. Asked as the conversation is drawn, in its [`selectable`].
+/// Draws all of a conversation drawn in part, by `draw`, where what is selected reaches past what is drawn and is being
+/// copied: its words are read from what `draw` places, which is shown nowhere. Asked as the conversation is drawn, in its [`selectable`].
 pub fn whole(window: &mut Window, cx: &mut App, draw: impl FnOnce(&mut Window, &mut App)) {
     let Some(selection) = within().filter(|selection| selection.read(cx).copying) else {
         return;
@@ -788,12 +1041,31 @@ pub fn whole(window: &mut Window, cx: &mut App, draw: impl FnOnce(&mut Window, &
     WITHIN.with_borrow_mut(|within| within.push(drawn.clone()));
     draw(window, cx);
     WITHIN.with_borrow_mut(|within| within.pop());
+    let ends = {
+        let selection = selection.read(cx);
+        (!selection.all).then(|| (selection.anchor.clone(), selection.head.clone()))
+    };
     let copied = drawn.update(cx, |drawn, cx| {
         drawn.take_frame();
-        drawn.select_all(cx);
-        drawn.for_the_clipboard()
+        match ends {
+            None => drawn.select_all(cx),
+            // From one end to the other, what was never drawn between them too.
+            Some((anchor, head)) => {
+                let there = |end: &Option<(Place, Place)>| {
+                    (end.as_ref())
+                        .is_some_and(|end| (drawn.runs.iter()).any(|run| run.pick.key == end.0.run))
+                };
+                // One gone from the page meanwhile: what was drawn of it is copied.
+                if !(there(&anchor) && there(&head)) {
+                    return None;
+                }
+                (drawn.anchor, drawn.head) = (anchor, head);
+                drawn.mark();
+            }
+        }
+        Some(drawn.for_the_clipboard())
     });
-    selection.update(cx, |selection, _| selection.whole = Some(copied));
+    selection.update(cx, |selection, _| selection.whole = copied);
 }
 
 /// Whether all of what is being drawn is selected and being copied: what draws only what shows of itself draws all of it
@@ -886,6 +1158,33 @@ impl Selectable {
                 modifiers: window.modifiers(),
             };
             window.dispatch_event(PlatformInput::MouseMove(held), cx);
+            cx.notify(view);
+        });
+    }
+}
+
+impl Selectable {
+    /// Scrolls what it is in for the end the keys moved to be in sight, as a browser does.
+    fn follow_the_keys(&self, hitbox: &Hitbox, window: &mut Window, cx: &mut App) {
+        let shown = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+        let past = (self.selection).update(cx, |selection, _| selection.out_of_sight(shown));
+        let Some(by) = past else { return };
+        let view = window.current_view();
+        window.on_next_frame(move |window, cx| {
+            let pointer = window.mouse_position();
+            let scrolled = ScrollEvent {
+                position: shown.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), by)),
+                ..Default::default()
+            };
+            window.dispatch_event(PlatformInput::Scroll(scrolled), cx);
+            // The scroll was said to be inside, which the window then takes for where the pointer is: it is where it was.
+            let still = MouseMoveEvent {
+                position: pointer,
+                pressed_button: None,
+                modifiers: window.modifiers(),
+            };
+            window.dispatch_event(PlatformInput::MouseMove(still), cx);
             cx.notify(view);
         });
     }
@@ -1015,6 +1314,11 @@ impl Element for Selectable {
             }
         });
         self.follow_the_pointer(hitbox, window, cx);
+        self.follow_the_keys(hitbox, window, cx);
         self.within(|child| child.paint(window, cx));
     }
+}
+/// Out of every part being drawn, after a panic in one ([`crate::panicked`]).
+pub(crate) fn forget() {
+    WITHIN.take();
 }

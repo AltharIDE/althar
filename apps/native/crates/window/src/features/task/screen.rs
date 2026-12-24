@@ -48,7 +48,7 @@ use althar_kit_thread::thread::ThreadMeasure;
 use althar_kit_thread::thread_skeleton::ThreadSkeleton;
 use althar_kit_thread::undo_turn::{ErrorKind, UndoTurnDialog};
 use althar_kit_thread::virtual_blocks::{
-    Block as KitBlock, Blocks, DrawnOf, Ending, VirtualBlocks,
+    Block as KitBlock, Blocks, DrawnOf, Ending, SaysItself, VirtualBlocks,
 };
 use althar_store::screens::{Board, Thread};
 use althar_store::wire::CollectionKey;
@@ -72,7 +72,7 @@ use super::graph_view;
 use super::helper_work::HelperWork;
 use super::issues::waiting_issues;
 use super::limits::FreshLimits;
-use super::model::{Heard, Streams as Streaming, TaskModel, ToClose, doing, presses};
+use super::model::{TaskModel, ToClose, doing, presses};
 use super::moving;
 use super::no_outputs::{looked_of, nothing_of};
 use super::opening_view::{file_all, issues, reach};
@@ -81,7 +81,9 @@ use super::outputs::has_outputs;
 use super::outputs_view::{PutOn, Shown, outputs};
 use super::parts_view::{Act, PartsActions, task_parts};
 use super::review_outcomes::ReviewOutcomes;
-use super::rounds_view::{Revealed, Reviewing, Rounds, Started, items_in, reviewing_line};
+use super::rounds_view::{
+    DrawnBlock, Revealed, Reviewing, Rounds, Started, items_in, reviewing_line,
+};
 use super::small_change::{self, Findings};
 use super::small_change_view::{self, planned};
 use super::standing::{
@@ -143,12 +145,13 @@ use crate::shared::thread::artifact_view::newest_in_rounds;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::host_view::{KeptShell, ThreadHost};
 use crate::shared::thread::kit;
-use crate::shared::thread::rounds::RoundBlock;
+use crate::shared::thread::rounds::{RoundAtWork, RoundBlock};
 use crate::shared::thread::rows::RowsOf;
 use crate::shared::thread::view::{
     Answering, DrawSmall, Draws, PartReads, ThreadAct, Trusting, earlier_turns,
 };
 use crate::shared::thread::workbench_view::{Benches, OverBoard};
+use crate::shared::thread::writing::{Heard, Streams as Writing};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::window::read_failed::read_failed;
@@ -224,17 +227,21 @@ impl MadeOf {
 /// What a row of its thread is drawn from.
 struct Row {
     of: Rc<RowsOf<ThreadSnapshot, Vec<ThreadItem>>>,
-    rounds: Rc<Rounds>,
-    at: usize,
+    /// Its own block, and no other of the thread's: a row keeps what it was measured from for as long as the thread is open.
+    block: DrawnBlock,
     /// The review last shown, opened in the thread, and how often one was.
     revealed: Option<(String, usize)>,
 }
 
 impl PartialEq for Row {
     fn eq(&self, other: &Row) -> bool {
-        self.of == other.of
-            && self.revealed == other.revealed
-            && self.rounds.draws_as(self.at, &other.rounds, other.at)
+        self.of == other.of && self.says_the_same(other)
+    }
+}
+
+impl SaysItself for Row {
+    fn says_the_same(&self, other: &Row) -> bool {
+        self.block == other.block && self.revealed == other.revealed
     }
 }
 
@@ -289,7 +296,7 @@ pub struct TaskScreen {
     rounds: Option<Rc<Rounds>>,
     made_of: Option<MadeOf>,
     /// What of them streams, and how many rounds were made again alone as a word came in.
-    streams_in: Option<Streaming>,
+    streams_in: Option<Writing<RoundAtWork>>,
     rounds_made: u64,
     /// Told how often anything it hears moved.
     heard: u64,
@@ -982,6 +989,12 @@ impl TaskScreen {
         screen
     }
 
+    /// The person's own chat on no project (`TaskAside`'s `own`): its composer offers nothing of a board.
+    pub fn own(self, cx: &mut Context<TaskScreen>) -> TaskScreen {
+        (self.composer).update(cx, |composer, _| composer.own = true);
+        self
+    }
+
     /// The workspace it is on, by name, where that is another computer's.
     pub fn away(mut self, name: Option<String>) -> TaskScreen {
         self.away = name;
@@ -1572,10 +1585,10 @@ impl TaskScreen {
         }
         let round = match self.model.hears(self.streams_in.as_mut()?, items, now) {
             Heard::Nothing => return Some(rounds),
-            Heard::Round(round) => round,
-            Heard::More => return None,
+            Heard::More(round) => round,
+            Heard::Else => return None,
         };
-        let (at, rounds) = rounds.with(round)?;
+        let (at, rounds) = rounds.with(Box::new(round))?;
         self.rounds_made += 1;
         // Under what opens the thread. The message before it says how its answer begins.
         for at in at.saturating_sub(1)..=at {
@@ -1938,6 +1951,8 @@ impl TaskScreen {
                 return heads.map(Held::El).into_iter().chain(earlier).collect();
             }
             if at <= count {
+                #[cfg(feature = "test-hooks")]
+                crate::views::breaking::draw();
                 return drawn.draw(at - 1, window, cx);
             }
             let mut held: Vec<Held> = reviewing
@@ -1983,14 +1998,14 @@ impl TaskScreen {
                     let block = rows_drawn.blocks.get(at).map(Rc::as_ref);
                     matches!(block, Some(RoundBlock::Block(Block::You(_))))
                 };
-                ((1..=count).contains(&at) && !moves(at - 1)).then(|| {
-                    DrawnOf::new(Row {
-                        of: rows.clone(),
-                        rounds: rows_drawn.clone(),
-                        at: at - 1,
-                        revealed: revealed.clone(),
-                    })
-                })
+                if !(1..=count).contains(&at) || moves(at - 1) {
+                    return None;
+                }
+                Some(DrawnOf::around(Row {
+                    of: rows.clone(),
+                    block: rows_drawn.block(at - 1)?,
+                    revealed: revealed.clone(),
+                }))
             })
             .ending(ending)
             .roomed(roomed)

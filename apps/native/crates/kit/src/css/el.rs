@@ -54,6 +54,8 @@
 //! of more than one colour, and `calc()` of a percentage and px in a size, a margin or a padding, which isn't read, so
 //! what was declared before it stands (an inset of what is placed absolutely takes it whole). A part that needs one is
 //! written in Rust beside its `El`.
+//! A known difference: under `zoom`, a length in `vw` or `vh` is zoomed with the rest, where Chromium keeps it a share
+//! of the viewport as it is.
 //! What the reader can't read at all is said in [`Css::unread`].
 
 use std::{
@@ -1889,8 +1891,59 @@ impl Build {
                 capped: capped(css),
             }
         });
+        if let Some(held) = build.only_held(root, inherited) {
+            return held;
+        }
         // `display: none`: nothing, not even a gap in the row it is an item of.
         (build.emit(root, inherited, window, cx)).unwrap_or_else(|| build.nothing())
+    }
+
+    /// What the part `at`, at the root, holds, where it makes no box (`display: contents`) and holds one component
+    /// alone: that component is laid out in its place, so an item of a row that may be cut short still is, a tip around
+    /// it or not. A root that holds more, or dresses its words, is a box around them.
+    fn only_held(&mut self, at: usize, inherited: Type) -> Option<AnyElement> {
+        let css = self.styles[at].clone();
+        let part = &mut self.parts[at];
+        if css.display != Some(Display::Contents)
+            || css.colour.is_some()
+            || css.font_size.is_some()
+            || css.weight.is_some()
+            || part.id.is_some()
+            || part.refine.is_some()
+            || part.finish.is_some()
+            || part.around.is_some()
+            || !matches!(part.host, Host::Plain)
+            || !matches!(part.kids[..], [Kid::Any { .. }])
+        {
+            return None;
+        }
+        let Some(Kid::Any {
+            element,
+            slot,
+            named,
+            focus,
+            pointer,
+            ..
+        }) = part.kids.pop()
+        else {
+            return None;
+        };
+        let above = Rc::new(Above {
+            tree: self.tree.clone(),
+            slot,
+            under: false,
+            inherited: self.passed_to(at, inherited).under(&css),
+            named,
+            made: Cell::new(0),
+        });
+        let scoped = Scoped {
+            hears: None,
+            above: Some(above),
+            focus,
+            pointer,
+            child: element,
+        };
+        Some(scoped.into_any_element())
     }
 
     /// The tree, while it is still the part's alone: before what is inside its foreign elements is drawn.
@@ -9358,4 +9411,9 @@ mod tests {
         after(Duration::from_millis(300), cx);
         assert_eq!(corners(cx), [0., 0., 4., 0.]);
     }
+}
+/// Out of every part being drawn, after a panic in one ([`crate::panicked`]).
+pub(crate) fn forget() {
+    ABOVE.take();
+    ROOT.take();
 }

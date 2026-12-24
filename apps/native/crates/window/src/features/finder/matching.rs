@@ -120,7 +120,8 @@ struct Prepared {
 }
 
 thread_local! {
-    /// Each text folded and its words' starts, worked out once: a search reads the same texts on every key.
+    /// Each text folded and its words' starts, worked out once: a search reads the same texts on every key. Forgotten as
+    /// what is searched changes (`clear_prepared`), or every text there ever was would stay.
     static PREPARED: RefCell<HashMap<String, Rc<Prepared>>> = RefCell::new(HashMap::new());
 }
 

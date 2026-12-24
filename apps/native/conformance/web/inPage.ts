@@ -228,12 +228,17 @@ export const loaded = async (timeout: number) => {
     const asked = (window as any).__askedOfWorkers as ReadonlySet<string>
     while (asked.size > 0) await new Promise((resolve) => setTimeout(resolve, 10))
   }
+  // A recording's poster is made of its first frame, and drawn once it is; one still on its way for good is left at that.
+  const posters = async () => {
+    for (let waited = 0; waited < 500 && document.querySelector('span[data-state="loading"]') !== null; waited += 10)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+  }
   // A diagram is drawn in the page by a module fetched for it, and takes the place of its source once it is.
   const drawn = async () => {
     while (document.querySelector('[data-drawing]') !== null) await new Promise((resolve) => setTimeout(resolve, 10))
   }
   await Promise.race([
-    Promise.all([document.fonts.ready, answered(), drawn(), ...pictures]),
+    Promise.all([document.fonts.ready, answered(), drawn(), posters(), ...pictures]),
     new Promise((resolve) => setTimeout(resolve, timeout)),
   ])
   return document.fonts.status === 'loaded' && [...document.images].every((image) => image.complete)
@@ -562,18 +567,20 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     const contained = /\b(paint|content|strict)\b/.test(own.contain)
     if ((clipX || clipY || contained) && own.display !== 'inline') {
       const box = element.getBoundingClientRect()
+      // Its own sizes are said before its `zoom`, and its box after it.
+      const zoom = element.currentCSSZoom ?? 1
       // `clientWidth` and `clientHeight` are whole: where they are the box's own, rounded, it clips at its own edge.
-      const across = box.width - Number.parseFloat(own.borderLeftWidth) - Number.parseFloat(own.borderRightWidth)
-      const down = box.height - Number.parseFloat(own.borderTopWidth) - Number.parseFloat(own.borderBottomWidth)
-      const wide = Math.abs(across - element.clientWidth) < 1 ? across : element.clientWidth
-      const tall = Math.abs(down - element.clientHeight) < 1 ? down : element.clientHeight
+      const across = box.width - (Number.parseFloat(own.borderLeftWidth) + Number.parseFloat(own.borderRightWidth)) * zoom
+      const down = box.height - (Number.parseFloat(own.borderTopWidth) + Number.parseFloat(own.borderBottomWidth)) * zoom
+      const wide = Math.abs(across - element.clientWidth * zoom) < 1 ? across : element.clientWidth * zoom
+      const tall = Math.abs(down - element.clientHeight * zoom) < 1 ? down : element.clientHeight * zoom
       const inner =
         own.transform === 'none'
           ? {
-              left: box.left + element.clientLeft,
-              top: box.top + element.clientTop,
-              right: box.left + element.clientLeft + wide,
-              bottom: box.top + element.clientTop + tall,
+              left: box.left + element.clientLeft * zoom,
+              top: box.top + element.clientTop * zoom,
+              right: box.left + element.clientLeft * zoom + wide,
+              bottom: box.top + element.clientTop * zoom + tall,
             }
           : ltrb(box)
       rect = {
@@ -813,6 +820,20 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     const shown = `${kept.join('')}…`
     return { text: shown, rect: { ...rect, right: rect.left + width(shown) } }
   }
+  // Generated content that is a block is measured as its line; its words are as tall as their font, within it.
+  const wordsOf = (host: Element, pseudo: string, line: Ltrb): Ltrb => {
+    const own = getComputedStyle(host, pseudo)
+    const height = line.bottom - line.top
+    if (Math.abs(height - Number.parseFloat(own.lineHeight)) > 0.05) return line
+    inkContext.font = `${own.fontStyle} ${own.fontWeight} ${own.fontSize} ${own.fontFamily}`
+    const { fontBoundingBoxAscent: over, fontBoundingBoxDescent: under } = inkContext.measureText('x')
+    // To the screen's own pixels, as Chromium has a font's height and what its line leaves over it.
+    const whole = (px: number, to: (one: number) => number) => to(px * devicePixelRatio) / devicePixelRatio
+    const words = whole(over, Math.round) + whole(under, Math.round)
+    if (words >= height) return line
+    const top = line.top + whole((height - words) / 2, Math.floor)
+    return { ...line, top, bottom: top + words }
+  }
   // Generated content sits in its host's block when it's inline; laid out any other way, it's a block of its own.
   const readExtras = (host: Element, where: ExtraPiece['where']) => {
     const mark = host.getAttribute('data-conformance')
@@ -831,7 +852,8 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
       // A field's words in a transparent colour aren't seen (a composer paints its own copy under them): left out
       // as transparent text is, unless a background is clipped to them.
       if (where === 'field' && color === null && !clippedToText(host)) continue
-      for (const rect of extra.rects) {
+      for (const measured of extra.rects) {
+        const rect = where === 'field' || inline ? measured : wordsOf(host, `::${where}`, measured)
         if (gone(intersect(rect, clip))) continue
         if (where === 'field') pieces.push({ block: {}, ...fieldLine(host, extra.text, rect), color })
         else pieces.push({ block, text: extra.text, rect, color })

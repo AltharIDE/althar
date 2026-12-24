@@ -82,6 +82,11 @@ pub(crate) const MAIN: Main = Main {
             repository: "That folder is in a git repository. Choose one outside it.",
             holds_files: crate::generated::en::main::app::task_folders_holds_files,
         },
+        window: MainAppWindow {
+            broke_title: "This screen stopped working",
+            broke: "Althar opened it again, and it failed again. Your work goes on, and what you typed is kept.",
+            home: "Go to Home",
+        },
         save_picture: MainAppSavePicture {
             name: "Picture",
             kind: crate::generated::en::main::app::save_picture_kind,
@@ -360,6 +365,7 @@ pub(crate) const MAIN: Main = Main {
             session_changed: "The graphical session changed.",
             layout_changed: "The screen layout changed.",
             stopped_by_you: "Computer access stopped by you.",
+            stop_key: "Stop computer use",
             opening: crate::generated::en::main::processes::computer_opening,
             opened: crate::generated::en::main::processes::computer_opened,
             observed: crate::generated::en::main::processes::computer_observed,

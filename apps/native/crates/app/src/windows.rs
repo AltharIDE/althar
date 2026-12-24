@@ -11,6 +11,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use althar_client::HERE;
 use althar_client::elsewhere::controller::Opening;
@@ -27,8 +28,8 @@ use althar_window::shared::code::view::set_editors_elsewhere;
 use althar_window::views::{Frame, WindowView};
 use althar_words::words;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, Pixels, WindowBounds, WindowId,
-    WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, Panicked, Pixels, WindowBounds,
+    WindowId, WindowOptions, point, px, size,
 };
 
 use crate::elsewhere_host::ElsewhereHost;
@@ -45,8 +46,11 @@ use althar_shell::runtime::ToRuntime;
 use althar_shell::services::packaged;
 use althar_window::host::Hosted;
 
+/// A window that can't be drawn so soon after it couldn't isn't tried the same way again.
+const BROKE_AGAIN: Duration = Duration::from_secs(60);
+
 /// Tells the specs' driver, which names a window as it was made, that it was made again.
-fn made_again(before: &Entity<WindowView>, since: &Entity<WindowView>) {
+pub(crate) fn made_again(before: &Entity<WindowView>, since: &Entity<WindowView>) {
     #[cfg(feature = "test-hooks")]
     crate::hooks::made_again(before, since);
     #[cfg(not(feature = "test-hooks"))]
@@ -90,6 +94,8 @@ pub(crate) struct Windows {
     places: RefCell<WindowPlaces<String>>,
     /// The OS window in front, while one of Althar's is.
     active: Cell<Option<WindowId>>,
+    /// When a window last couldn't be drawn.
+    broke: Cell<Option<Instant>>,
     /// Workspaces whose OS window is opening: asked for again meanwhile, none opens twice.
     opening: RefCell<Vec<String>>,
     /// What waits for this computer's window to be open.
@@ -190,13 +196,25 @@ impl Shell {
             },
         };
         self.windows.places.borrow_mut().apart(&id.to_owned());
+        let frame = cx.new(|_| Frame::new(id.to_owned(), view));
+        self.open_frame(id, frame, WindowBounds::Windowed(bounds), cx);
+    }
+
+    /// Opens an OS window on the windows `frame` holds, the one on `id` shown.
+    fn open_frame(
+        self: &Rc<Shell>,
+        id: &str,
+        frame: Entity<Frame>,
+        bounds: WindowBounds,
+        cx: &mut App,
+    ) {
         self.windows.opening.borrow_mut().push(id.to_owned());
         let dressed = self.chrome.now();
         let (titlebar, decorations) =
             chrome::dress(&dressed, words().kit.chrome.project_tabs.althar.to_owned());
         let framed = decorations == gpui_kit::WindowDecorations::Server;
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(bounds),
             window_min_size: Some(size(px(SMALLEST.0), px(SMALLEST.1))),
             titlebar: Some(titlebar),
             app_id: Some(althar_shell::desktop_id().into()),
@@ -208,7 +226,6 @@ impl Shell {
             ..Default::default()
         };
         let shell = self.clone();
-        let shows = (id.to_owned(), view);
         let launch = self.services.launch().clone();
         let log = self.services.log().clone();
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
@@ -228,7 +245,7 @@ impl Shell {
             // The OS window draws the window shown among those it holds: a workspace's window parked behind another
             // stays alive in it, as GPUI can't hide or move an OS window once open.
             let activated = shell.clone();
-            let frame = cx.new(|cx| {
+            frame.update(cx, |_, cx| {
                 cx.observe_window_activation(window, move |frame: &mut Frame, window, cx| {
                     let active = window.is_window_active();
                     if active {
@@ -253,7 +270,6 @@ impl Shell {
                     }
                 })
                 .detach();
-                Frame::new(shows.0, shows.1)
             });
             // Zoomed as the person chose for the workspace on show (zoom.rs).
             let zoomed = |frame: &Entity<Frame>, window: &mut gpui_kit::Window, cx: &mut App| {
@@ -299,6 +315,7 @@ impl Shell {
     pub fn set_up_windows(self: &Rc<Shell>, cx: &mut App) {
         dictation::set_up(&Places::here().profile, cx);
         let (opens, asks) = (self.clone(), self.clone());
+        let log = self.services.log().clone();
         computer::set_up(
             move |thread, cx| {
                 let thread = thread.to_owned();
@@ -309,6 +326,12 @@ impl Shell {
                 );
             },
             move |cx| !asks.quitting.get() && asks.view_of(HERE, cx).is_some(),
+            move || {
+                #[cfg(target_os = "linux")]
+                crate::hotkey::ask_the_desktop(&log);
+                #[cfg(not(target_os = "linux"))]
+                let _ = &log;
+            },
             cx,
         );
         let elsewhere = self.elsewhere.clone();
@@ -398,6 +421,7 @@ impl Shell {
             view.set_chrome(bar, cx);
             view.on_workspaces_menu(asked.workspaces_menu());
             view.on_ask(move |ask, cx| asked.ask(ask, cx));
+            view.on_used(freed::once_settled);
             if id == HERE {
                 // The runtime's background work and the first look for updates wait for it.
                 let services = self.services.clone();
@@ -421,13 +445,30 @@ impl Shell {
         Ok(view)
     }
 
-    /// Makes a workspace's window again from what it kept, where it was, as a page's reload does.
+    /// Makes a workspace's window again from what it kept, where it was or at `place`, as a page's reload does.
     pub(crate) fn remake(
         self: &Rc<Shell>,
         id: &str,
+        place: Option<At>,
         cx: &mut App,
     ) -> Result<Entity<WindowView>, String> {
         let window = self.holding(id, cx).ok_or("no window is on it")?;
+        let view = self.window_again(id, &window.frame, place, cx)?;
+        if id == HERE {
+            pages::show_beside(view.clone(), cx);
+            pages::open_from(&view, self.services.preferences().clone(), cx);
+        }
+        Ok(view)
+    }
+
+    /// The window on `id` made again in the `frame` that holds it.
+    fn window_again(
+        self: &Rc<Shell>,
+        id: &str,
+        frame: &Entity<Frame>,
+        place: Option<At>,
+        cx: &mut App,
+    ) -> Result<Entity<WindowView>, String> {
         let workspace = match id {
             HERE => WindowWorkspace::Local,
             _ => {
@@ -437,16 +478,69 @@ impl Shell {
             }
         };
         let view = self.window_on(id, workspace, cx)?;
-        let at = (self.view_of(id, cx)).map(|before| before.read(cx).navigator().asked().clone());
+        let before = frame.read(cx).window(id).cloned();
+        let at = match place {
+            Some(place) => Some(Place::on(id.to_owned(), place)),
+            None => before.map(|before| before.read(cx).navigator().asked().clone()),
+        };
         if let Some(at) = at {
             view.update(cx, |view, cx| view.go(at, cx));
         }
-        (window.frame).update(cx, |frame, cx| frame.replace(id, view.clone(), cx));
-        if id == HERE {
-            pages::show_beside(view.clone(), cx);
-            pages::open_from(&view, self.services.preferences().clone(), cx);
-        }
+        frame.update(cx, |frame, cx| frame.replace(id, view.clone(), cx));
         Ok(view)
+    }
+
+    /// Althar's own code failed in a window. A press that did is over, and the window stands as it left it, as a page does
+    /// after an error in a handler of it. One that couldn't be drawn closes, and opens again where it stood, on what it
+    /// showed; where that can't be drawn either, it says so, and what it was on is left for Home. What the person typed is in
+    /// their drafts, and the runtime and the other windows go on.
+    pub(crate) fn panicked(self: &Rc<Shell>, panicked: Panicked, cx: &mut App) {
+        if !panicked.drawing {
+            return;
+        }
+        althar_kit::panicked::out_of_every_part(cx);
+        let gone = {
+            let mut open = self.windows.open.borrow_mut();
+            let at = open.iter().position(|one| one.handle == panicked.window);
+            at.map(|at| open.remove(at))
+        };
+        let Some(OsWindow { frame, .. }) = gone.filter(|_| !self.quitting.get()) else {
+            return;
+        };
+        let now = cx.background_executor().now();
+        let again = (self.windows.broke.replace(Some(now)))
+            .is_some_and(|last| now.duration_since(last) < BROKE_AGAIN);
+        self.services
+            .log()
+            .error("A window couldn't be drawn", &[("again", again.into())]);
+        let made = panicked.window.window_id().as_u64();
+        self.services.reports().window_gone(made);
+        if self.windows.active.get() == Some(panicked.window.window_id()) {
+            self.windows.active.set(None);
+        }
+        let id = frame.read(cx).shown_id().to_owned();
+        // A dialog over it may be what couldn't be: it goes.
+        frame.update(cx, |frame, cx| frame.show_over(None, cx));
+        let before = frame.read(cx).shown().clone();
+        match self.window_again(&id, &frame, None, cx) {
+            Ok(view) => {
+                made_again(&before, &view);
+                if again {
+                    view.update(cx, |view, cx| view.break_down(cx));
+                }
+            }
+            Err(why) => {
+                let said = [("error", why.into())];
+                (self.services.log()).error("A window wasn't made again", &said);
+            }
+        }
+        self.open_frame(&id, frame, panicked.bounds, cx);
+    }
+
+    /// Whether a window that couldn't be drawn is on its way back.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn opens_again(&self) -> bool {
+        self.windows.broke.get().is_some() && !self.windows.opening.borrow().is_empty()
     }
 
     /// The person's new language, as Settings keeps it: the menu says it at once, the runtime is told, and every window
@@ -459,7 +553,7 @@ impl Shell {
         });
         for window in self.os_windows() {
             for (id, before) in window.views(cx) {
-                match self.remake(&id, cx) {
+                match self.remake(&id, None, cx) {
                     Ok(since) => made_again(&before, &since),
                     Err(why) => eprintln!("a window wasn't made again in the new language: {why}"),
                 }
