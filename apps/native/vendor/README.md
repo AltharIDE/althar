@@ -759,7 +759,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     alone: usvg read a file by the path an `<image>` named, whoever wrote it, and waited on a pipe for ever. A picture that
     says it is larger than 1 GB decoded, one in an SVG and a GIF's frame among them, can't be drawn: its buffer was made by
     its header's word, which ended the app. An SVG packed with gzip is unpacked only where what it makes can be held.
-
+179. **A box scrolls to what a box inside it shows past its own edges** (`taffy`). Patch 85's scroll range counted a
+    box's children alone, so what overflowed a box inside one, visibly, couldn't be scrolled to: a column wider than
+    its side. As CSS's scrollable overflow has it, that counts too; what a box clips still doesn't.
 182. **What is live is said to be, and what can be pressed is out of reach behind a dialog** (`gpui`). A status and an alert
     are live by their role, as ARIA has it, where AccessKit reads out only what a node says is live. Behind a modal
     dialog what is live still speaks (patch 109), and what holds it was kept with it: a Copy button, for the region in it
@@ -794,36 +796,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
   in its turned box. Lines that go left to right (`vertical-lr`) have no turn of their own.
 - The test platform rasterises no glyphs, so `painted_glyph_bounds` is empty there and no test reads it yet: the
   turn of a glyph's sprite is checked by eye, on a real renderer.
-
-### What the patches don't do yet
-
-- **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,
-  `wdth`, `slnt`) stay at the matched instance's.
-- **CoreText is checked by CI alone**: patch 17 is built and tested on macOS runners, not by eye on a Mac.
-- **A Windows window's shadow goes with its frame**: patch 29 turns off the window manager's drawing of the whole
-  non-client area, so the frame's border and Windows 11's rounded corners go with the shadow. A window drawn without
-  DirectComposition (`GPUI_DISABLE_DIRECT_COMPOSITION`) that lets the pointer through is unconfirmed.
-- `line-height: normal` is the first font's: Chromium makes a line as tall as the tallest of the fonts it used, a
-  fallback's too.
-- Layout and snapping follow a Chromium that zooms by the device scale, as on a real display: in device pixels.
-  Under an emulated device scale (Playwright's `deviceScaleFactor`) Chromium lays out and snaps in CSS pixels, so
-  a capture at 2x made that way differs from GPUI's by fractions of a pixel; Chromium run with
-  `--force-device-scale-factor` doesn't.
-- Centred and right-aligned lines still count the spaces that hang at their end.
-- A line clamp still cuts with GPUI's per-character truncation of a wrapped line, not with the shaped line's.
-- Each letter-spacing is a font of its own to the text system, so a glyph drawn at several spacings is rasterised
-  once for each.
-- Under a paint scale, canvas paths and underline exclusions aren't scaled.
-- A corner that is a share of its box is a circle's: a share of the box's shorter side. Of a square box that is
-  CSS's percentage; of another, CSS draws an ellipse's corner, which a quad can't.
-- Under a paint turn, hitboxes aren't turned, so what is turned should hear no pointer (the kit prepaints it under
-  an empty content mask); canvas paths and surfaces aren't turned, and an emoji or an image keeps its own way up
-  in its turned box. Lines that go left to right (`vertical-lr`) have no turn of their own.
-- The test platform rasterises no glyphs, so `painted_glyph_bounds` is empty there and no test reads it yet: the
-  turn of a glyph's sprite is checked by eye, on a real renderer.
-179. **A box scrolls to what a box inside it shows past its own edges** (`taffy`). Patch 85's scroll range counted a
-    box's children alone, so what overflowed a box inside one, visibly, couldn't be scrolled to: a column wider than
-    its side. As CSS's scrollable overflow has it, that counts too; what a box clips still doesn't.
 
 ## What is pruned
 
