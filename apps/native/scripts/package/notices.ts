@@ -479,6 +479,13 @@ export const others = (): readonly Notice[] => [
     source: 'https://github.com/textmate/toml.tmbundle, https://github.com/textmate/yaml.tmbundle',
   },
   {
+    name: 'ICU’s lists of Thai, Lao, Khmer and Burmese words',
+    version: '',
+    license: 'Unicode-3.0 AND BSD-3-Clause',
+    text: text('icu'),
+    source: 'https://github.com/unicode-org/icu',
+  },
+  {
     name: 'Rust’s standard library',
     version: '',
     license: 'Apache-2.0',
