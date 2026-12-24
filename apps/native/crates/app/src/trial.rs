@@ -130,7 +130,7 @@ const UNSANDBOXED: &str = "--no-sandbox";
 
 /// Whether this launch is a trial.
 pub fn asked() -> bool {
-    asked_in(std::env::args().skip(1))
+    asked_in(althar_shell::arguments().into_iter().skip(1))
 }
 
 fn asked_in(mut args: impl Iterator<Item = String>) -> bool {
