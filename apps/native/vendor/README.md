@@ -787,7 +787,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     that says it copied, could still be reached and pressed. What is live in what can be pressed is read alone.
     What had the focus in the dialog gone, the focus is said to be on the dialog, not on the window.
 183. **What has the focus in a window nothing was pressed in shows it** (`gpui`). What takes the focus by itself as a window
-    opens, as the button a question starts on, matches `:focus-visible` in a page until a pointer is pressed in it.
+    opens, as the button a question starts on, matches `:focus-visible` in a page until a pointer is pressed in it. A press puts
+    that away only as it gives something the focus itself, as Chromium's does: one whose default is prevented, or on what has
+    the focus already, keeps it, so a list opened by a press after typing gives the focus back to a button that shows it.
 184. **A frame draws what it changed of the last** (`gpui`, `gpui_renderer_wgpu`), where the processor draws: with a
     graphics card it is drawn whole as ever. The window is cut into squares of 64 device px (`gpui::Squares`), all that is
     drawn in one is folded into a number in the order it is drawn, and those whose number is another are drawn again over
