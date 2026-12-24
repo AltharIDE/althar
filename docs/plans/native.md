@@ -586,6 +586,15 @@ What must be true before a native release is cut, apart from its specs and budge
   to be in the last Electron version, not in every one: `channel.ts`, `runsHere.ts` and `trial.ts`. `storeKnown.ts` refuses a
   native release while that version lacks any of them. `releaseFeeds.test.ts` asks electron-updater's own code which version each
   is told of.
+- **The licences of what it is made with go with it.** `THIRD-PARTY-NOTICES.txt`, beside the runtime in every package, is gathered
+  as it is staged (`scripts/package/notices.ts`): each crate linked in for that system, each npm package beside it and in its
+  bundles, the fonts, the icons, the grammars and what is fetched later; About Althar's Licences opens it. Staging fails on a
+  licence not on its short list, and on none; `bun run notices:check`, among the conformance suite's tests, says so of the locks
+  without building, from `notices/crates.json`, which `bun run notices` writes again when the lock changes. CEF's own licence and
+  Chromium's credits are kept as CEF is unpacked. The GLSL grammar, which C++ alone loads for a shader in a string of its own, is
+  left out (`scripts/syntax.ts`): its project states no licence, and the one published under MIT was made from it. Electron's
+  package carries its npm packages' own files, Electron's licence and Chromium's credits, and none for what is bundled into its
+  window (React, the fonts, the icons), nor for that grammar.
 - **A crash can be named.** The app ships with no symbols, so a panic says each place by how far into the program it is.
   Packaging keeps that build's own symbols in `out/symbols`, in no package, and the release carries them as
   `Althar-<version>-<system>-<processor>-symbols.tar.gz` beside its installers. Unpacked,

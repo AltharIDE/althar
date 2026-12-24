@@ -337,6 +337,41 @@ export const virtualClock = (plan: MotionPlan) => {
   }
   const easesColour = (effect: KeyframeEffect) =>
     effect.getKeyframes().some((keyframe) => 'color' in keyframe || 'backgroundColor' in keyframe)
+  // Whether a rule sizes or places the element by a custom property a script sets on it: a countdown that is drawn by one
+  // (`--left`), in a button whose words change with it, doesn't move the button. One no rule names is taken to.
+  const SIZES =
+    /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|inset.*|top|right|bottom|left|margin.*|padding.*|flex.*|grid.*|gap|(?:row|column)-gap|border.*width|font.*|line-height|zoom)$/
+  const namedBy = new Map<string, { selector: string; sizes: boolean }[]>()
+  const rulesNaming = (property: string) => {
+    const known = namedBy.get(property)
+    if (known) return known
+    const naming: { selector: string; sizes: boolean }[] = []
+    const read = (rules: CSSRuleList) => {
+      for (const rule of rules) {
+        if (rule instanceof CSSStyleRule && rule.cssText.includes(`var(${property}`)) {
+          const uses = [...rule.style].filter((name) => rule.style.getPropertyValue(name).includes(`var(${property}`))
+          // A shorthand with a variable in it says nothing of its longhands, and a property made of it may size by that one.
+          const sizes =
+            uses.length === 0 || uses.some((name) => SIZES.test(name) || name.startsWith('--') || rule.style.getPropertyValue(name) === '')
+          naming.push({ selector: rule.selectorText, sizes })
+        }
+        if ('cssRules' in rule) read(rule.cssRules as CSSRuleList)
+      }
+    }
+    for (const sheet of document.styleSheets) read(sheet.cssRules)
+    namedBy.set(property, naming)
+    return naming
+  }
+  const sizedBy = (element: Element, property: string) => {
+    if (!property.startsWith('--')) return true
+    const naming = rulesNaming(property)
+    // Of the element's own, or of what it holds, which it is sized by.
+    const own = naming.filter(({ selector }) => {
+      const plain = selector.replaceAll(/::[\w-]+/g, '')
+      return selector === plain && (element.matches(plain) || element.querySelector(plain) !== null)
+    })
+    return naming.length === 0 || own.some(({ sizes }) => sizes)
+  }
   const seek = () => {
     // Those of what has left the page too, which the document lists no more: they run on to their end, which Storybook
     // waits for once a play is done.
@@ -431,7 +466,7 @@ export const virtualClock = (plan: MotionPlan) => {
       for (const property of new Set([...before.keys(), ...after.keys()])) {
         if (before.get(property) === after.get(property)) continue
         if (property === 'color' || property === 'background' || property === 'background-color') coloured.add(idOf(record.target))
-        else if (!drawnBy.has(property)) animated.add(idOf(record.target))
+        else if (!drawnBy.has(property) && sizedBy(record.target, property)) animated.add(idOf(record.target))
       }
     }
   })

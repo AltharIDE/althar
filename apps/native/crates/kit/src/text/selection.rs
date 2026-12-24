@@ -1008,6 +1008,10 @@ pub(crate) fn placed(
         drawn: true,
     };
     place(&selection, run.clone(), cx);
+    // What is selected is read for where it is as it scrolls.
+    if !selection.read(cx).is_empty() {
+        window.stands_here();
+    }
     let notes = selection.read(cx).notes.clone();
     window.note(&notes, move |cx| place(&selection, run.clone(), cx));
 }

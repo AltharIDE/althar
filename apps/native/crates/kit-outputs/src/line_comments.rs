@@ -4,24 +4,20 @@
 //! a commit of the lead's changes them, it steps back as addressed. In the thread, the person's message shows each with
 //! its code, and its place opens the diff on it.
 //!
-//! Where it isn't the web's: a place's `title`
-//! (its whole path on hover) and the note's scroll into view when it is the one opened from the thread have no
-//! counterpart here yet. The diff's own line and pick types are the thread's, not ported: the fields this reads are
-//! [`DiffLine`] and [`DiffPick`].
+//! The one opened from the thread is brought into view by the diff it is in (`change_view`).
 
 use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
-    css::{self, El, Module, el},
+    css::{El, Module, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
     primitives::{Button, ButtonSize, ButtonVariant, Field, LinkButton, Pressable},
 };
 use althar_words::{types::LineCommentsText, words};
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use serde::{Deserialize, Serialize};
 
@@ -231,7 +227,7 @@ type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnNote = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// The box a comment is written in, under the lines it is on.
-#[derive(Clone, IntoElement)]
+#[derive(IntoElement)]
 pub struct LineCommentBox {
     id: ElementId,
     lines: SharedString,
@@ -286,13 +282,6 @@ impl LineCommentBox {
     pub fn on_remove(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> LineCommentBox {
         self.on_remove = Some(Rc::new(on));
         self
-    }
-
-    /// The box as a part of its own, in the change of the file at `path`: a letter written in it draws it, and none of the
-    /// thousands of lines around it.
-    pub fn alone(self, path: SharedString) -> AnyElement {
-        let key = (path, self.lines.clone(), self.n, self.existing);
-        css::kept((self.id.clone(), "alone"), key, move |_, _| self.clone()).into_any_element()
     }
 }
 

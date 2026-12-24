@@ -89,7 +89,7 @@ use crate::shared::models::browser::{Browsing as TeamModels, ModelsBrowser};
 use crate::shared::tasks::by_thread::task_of_thread;
 use crate::shared::thread::host_view::{KeptShell, ThreadHost};
 use crate::shared::thread::rounds::RoundAtWork;
-use crate::shared::thread::rows::{MadeOf, RowsOf};
+use crate::shared::thread::rows::{MadeOf, RowsOf, Times};
 use crate::shared::thread::view::{Answering, PartReads, ThreadAct, Trusting};
 use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::thread::writing::Streams as Writing;
@@ -99,7 +99,7 @@ use crate::shared::window::read_failed::read_failed;
 use crate::shared::words::{WorkspaceName, workspace_name};
 use crate::state::Saved;
 use crate::styles;
-use crate::views::live::{Holds, Live, Streams, scope};
+use crate::views::live::{Holds, Live, Streams, clocked, scope};
 use crate::views::parts;
 use crate::views::{Goes, Going, taken, typed};
 
@@ -150,11 +150,12 @@ struct Row {
     block: DrawnBlock,
     /// The review last shown, opened in the thread, and how often one was.
     revealed: Option<(String, usize)>,
+    times: Times,
 }
 
 impl PartialEq for Row {
     fn eq(&self, other: &Row) -> bool {
-        self.of == other.of && self.says_the_same(other)
+        self.of == other.of && self.times == other.times && self.says_the_same(other)
     }
 }
 
@@ -297,6 +298,9 @@ pub struct TaskScreen {
     focus: FocusHandle,
     _observing: [Subscription; 2],
     _telling: Task<()>,
+    _ticking: Task<()>,
+    /// It is told that only the time moved.
+    ticked: bool,
     /// Something of it moves by itself, as it was last drawn: its clock runs each second.
     ticks: Ticks,
     /// Shown inside another screen: its conversation alone, with its composer, and no header, faces or keys of its own.
@@ -370,7 +374,8 @@ impl TaskScreen {
             .watch(&keys::projects(), true, move || told.changed());
         let own_scope = scope.clone();
         let benches = Benches::new(&saved, &scope);
-        let ticks = Ticks::new(&scope);
+        let (clock, ticking) = clocked(&scope, cx, |this: &mut TaskScreen| this.ticked = true);
+        let ticks = Ticks::new(&clock);
         // The screen's own scope hears the task; what is written is told to the composer alone.
         let composer = {
             let (at, id) = (workspace.clone(), thread_id.clone());
@@ -471,7 +476,9 @@ impl TaskScreen {
             }),
             // Its composer moves as what it draws of the task does, and it draws itself.
             cx.observe_self(|this: &mut TaskScreen, cx| {
-                this.heard += 1;
+                if !std::mem::take(&mut this.ticked) {
+                    this.heard += 1;
+                }
                 if this.shown {
                     this.composer.update(cx, |_, cx| cx.notify());
                 }
@@ -577,6 +584,8 @@ impl TaskScreen {
             thread_id,
             _observing: observing,
             _telling: telling,
+            _ticking: ticking,
+            ticked: false,
             ticks,
             within: false,
             pill: 0.,

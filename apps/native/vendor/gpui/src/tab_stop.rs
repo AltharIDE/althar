@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use gpui_util::collections::FxHashMap;
 
 use crate::elements::ScrollArea;
-use crate::{Bounds, FocusHandle, FocusId, Pixels};
+use crate::{Bounds, FocusHandle, FocusId, Pixels, Point};
 
 /// Represents a collection of focus handles using the tab-index APIs.
 ///
@@ -213,11 +213,13 @@ impl TabStopMap {
         self.sorted = true;
     }
 
-    pub fn replay(&mut self, nodes: &[TabStopOperation]) {
+    /// Inserts `nodes` again, `by` from where they were. A box that scrolls says where it was: that is read as a key is
+    /// pressed, before which what moved is drawn where it is.
+    pub fn replay(&mut self, nodes: &[TabStopOperation], by: Point<Pixels>) {
         for node in nodes {
             match node {
                 TabStopOperation::Insert(focus_handle, bounds) => {
-                    self.insert(focus_handle, *bounds)
+                    self.insert(focus_handle, *bounds + by)
                 }
                 TabStopOperation::Group(tab_index) => self.begin_group(*tab_index),
                 TabStopOperation::GroupEnd => self.end_group(),

@@ -209,9 +209,16 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
   }
   const [long = '', other = '', ...unopened] = TALKED_TASKS
   /** Types letters into the field that has the keys, found by its name. */
-  const type = async (field: RegExp | 'combobox', every: number, letters: string) =>
-    act(`type ${every} ${letters} ${(await at(field)).box}`)
   const rest = () => act('wait 1500')
+  /** Where something is, once finding it is over: read by assistive technology, the native app draws whole frames, until a
+   * while after it was last asked. */
+  const found = async (name: RegExp | 'combobox') => {
+    const place = await at(name)
+    await act('wait 3500')
+    return place
+  }
+  const type = async (field: RegExp | 'combobox', every: number, letters: string) =>
+    act(`type ${every} ${letters} ${(await found(field)).box}`)
   const log = join(out, 'feel-native.log')
   /** What is measured begins: what was drawn to come to it isn't its. */
   const begins = () => {
@@ -225,7 +232,7 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     begins()
     const seen: Seen[] = []
     for (let n = 0; n < rounds; n++) {
-      const grip = await at(/^Move Plan the next change, part \d+ in the line$/)
+      const grip = await found(/^Move Plan the next change, part \d+ in the line$/)
       // Down the lane and back, twice.
       const foot = height - 150
       seen.push(await act(`drag ${grip.x} ${grip.y} ${grip.x + 10} ${foot} 1500`))
@@ -300,13 +307,13 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     begins()
     const opened: number[] = []
     const letters: number[] = []
-    const found: number[] = []
+    const listed: number[] = []
     for (let n = 0; n < rounds; n++) {
       opened.push((await act('key ctrl+k')).whole ?? Number.NaN)
       const typed = await type('combobox', 120, ['check', 'refun', 'invoi', 'baske', 'deliv'][n % 5] ?? '')
       letters.push(...typed.letters)
       // From the last letter to the list as it stays.
-      found.push((typed.whole ?? Number.NaN) - 4 * 120)
+      listed.push((typed.whole ?? Number.NaN) - 4 * 120)
       if (n === 0) await shot('finder')
       await act('key Escape')
       await act('key Escape')
@@ -315,7 +322,7 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
       'open and whole, ms': round(median(opened)),
       'letter to frame, ms': round(median(letters)),
       'worst letter, ms': round(worst(letters)),
-      'last letter to its list, ms': round(median(found)),
+      'last letter to its list, ms': round(median(listed)),
     })
   }
 

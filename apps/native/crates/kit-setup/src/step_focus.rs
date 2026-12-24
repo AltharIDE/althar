@@ -1,7 +1,7 @@
 //! The focus of a part that goes step by step: a step that replaces what had the focus gives it to the part, which says
 //! where it is, as the web's effects do (`if (document.activeElement === document.body) ref.current.focus()`).
 
-use althar_kit::dom::takes_lost_focus;
+use althar_kit::dom::{focus_in_view, takes_lost_focus};
 use gpui_kit::{App, ElementId, FocusHandle, Window};
 
 /// What came of the step drawn.
@@ -37,7 +37,7 @@ pub(crate) fn follows_steps<S: PartialEq + 'static>(
     }
     let opens = takes && stepped == Stepped::Opened;
     if opens {
-        to.focus(window, cx);
+        focus_in_view(to, window, cx);
     }
     let moved = stepped != Stepped::Stayed && !opens;
     let opened = stepped == Stepped::Opened;
