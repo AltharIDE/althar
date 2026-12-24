@@ -124,6 +124,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("window/src/features/task/away.rs", "PUT_ASIDE", Event),
     ("window/src/features/task/chosen_faces.rs", "CHOSEN", Event),
     ("window/src/model.rs", "MOVED", Event),
+    ("window/src/model.rs", "TICKED", Event),
     (
         "window/src/shared/computers/worker_updates.rs",
         "SHARED",
