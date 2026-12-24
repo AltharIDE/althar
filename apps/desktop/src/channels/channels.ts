@@ -151,6 +151,8 @@ export interface Asks {
   'althar:show-backup': () => void
   'althar:storage-places': () => Record<StoragePlace, string>
   'althar:storage-show': (place: StoragePlace) => void
+  /** Opens the licences of what Althar is made with, in a package, which carries them (places/licences.ts). */
+  'althar:licences': () => void
   'althar:task-folders': () => TaskFolders
   'althar:choose-task-folders': () => TaskFolders | TaskFoldersRefusal | null
   'althar:default-task-folders': () => TaskFolders
