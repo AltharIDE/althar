@@ -603,7 +603,7 @@ impl CodeBeside {
             found.clone(),
             move |name, _, _| goes.open_by_name(name, false),
         )
-        .place(panel.where_from(Timestamp::now()).map(place_of));
+        .place(panel.where_from(althar_words::clock::now()).map(place_of));
         peek = match panel.read() {
             CodeReading::Reading => peek,
             CodeReading::Failed => peek.read(None),

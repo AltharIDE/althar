@@ -29,6 +29,19 @@
     "by": "native-p3-engine-paint"
   },
   {
+    "case": "busy--computers/*+w1280",
+    "component": "ComputerOverview",
+    "threshold": 1,
+    "area": {
+      "x": 90,
+      "y": 245,
+      "width": 530,
+      "height": 30
+    },
+    "reason": "The line of the last minutes is as long as the app has run",
+    "by": "native-p3-engine-paint"
+  },
+  {
     "case": "dialogs--connect-a-workspace/*",
     "component": "ConnectWorkspace",
     "rules": ["pixels"],
@@ -66,6 +79,19 @@
       "x": 225,
       "y": 270,
       "width": 350,
+      "height": 35
+    },
+    "reason": "The line of the last minutes is as long as the app has run",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "busy--computers/*+w880",
+    "component": "ComputerOverview",
+    "threshold": 1,
+    "area": {
+      "x": 225,
+      "y": 270,
+      "width": 475,
       "height": 35
     },
     "reason": "The line of the last minutes is as long as the app has run",
@@ -210,6 +236,14 @@
     "rules": ["boxes"],
     "saying": ["radio \"*\"*"],
     "reason": "An answer's radio is a pixel no one sees, placed absolutely in an answer that places nothing, so on the web it stays where the page had it as the thread scrolls away from it; native keeps it with its answer, where a screen reader looks for it",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "busy--scrolled-up/*+w880",
+    "component": "ThreadNavigator",
+    "rules": ["boxes"],
+    "saying": ["button \"Go to message *"],
+    "reason": "The marks beside a talk scroll no further than the one being read needs, so where they stand says what was read on the way there, as the talk was laid out at each width it had",
     "by": "native-p3-engine-paint"
   }
 ]

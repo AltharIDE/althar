@@ -576,7 +576,12 @@ pub(super) fn detail(
         .child(
             el(&CONTROL, "detailHead")
                 .tag("header")
-                .on(div().id(sub(id, "head")).role(Role::Banner))
+                .on(div()
+                    .id(sub(id, "head"))
+                    // A header in a section, as a page of the settings is, is the section's and no banner.
+                    .when(!crate::setting_parts::in_section(), |head| {
+                        head.role(Role::Banner)
+                    }))
                 .observed()
                 .child(el(&CONTROL, "back").styling(button))
                 .child(
