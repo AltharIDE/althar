@@ -320,6 +320,9 @@ mod der {
     /// A UTCTime or a GeneralizedTime, in UTC, in seconds since the epoch.
     fn time(tag: u8, bytes: &[u8]) -> Option<i64> {
         let text = std::str::from_utf8(bytes).ok()?.strip_suffix('Z')?;
+        if !text.bytes().all(|one| one.is_ascii_digit()) {
+            return None;
+        }
         let (year, rest) = match tag {
             0x17 if text.len() == 12 => {
                 let year: i64 = text[..2].parse().ok()?;
@@ -349,7 +352,14 @@ mod der {
 
     #[cfg(test)]
     mod tests {
-        use super::days_from_civil;
+        use super::{days_from_civil, time};
+
+        #[test]
+        fn reads_no_date_of_what_isnt_digits() {
+            assert_eq!(time(0x17, b"260101000000Z"), Some(1_767_225_600));
+            assert_eq!(time(0x17, "2é101000000Z".as_bytes()), None);
+            assert_eq!(time(0x18, "202é101000000Z".as_bytes()), None);
+        }
 
         #[test]
         fn counts_days_as_the_calendar_does() {
