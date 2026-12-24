@@ -20,6 +20,7 @@ use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -123,6 +124,7 @@ pub struct Stuck {
     output: Option<StuckOutput>,
     hand_on: Option<StuckHandOn>,
     on_tell: Option<OnTell>,
+    unsent: Option<SharedString>,
     on_again: Option<Then>,
     primary: Option<StuckWay>,
     fix: Option<(SharedString, Then)>,
@@ -153,6 +155,7 @@ impl Stuck {
             output: None,
             hand_on: None,
             on_tell: None,
+            unsent: None,
             on_again: None,
             primary: None,
             fix: None,
@@ -202,6 +205,12 @@ impl Stuck {
 
     pub fn on_tell(mut self, on: impl Fn(SharedString, &mut Window, &mut App) + 'static) -> Stuck {
         self.on_tell = Some(Rc::new(on));
+        self
+    }
+
+    /// What the person told the agent, where it didn't go through: there again, to be sent.
+    pub fn unsent(mut self, note: Option<SharedString>) -> Stuck {
+        self.unsent = note;
         self
     }
 
@@ -319,9 +328,10 @@ impl RenderOnce for Stuck {
         let kit = words().kit.thread.stuck;
         let id = self.id.clone();
         let default_result = self.default_result.clone();
+        let telling = self.unsent.is_some();
         let kept = window.use_keyed_state((id.clone(), "stuck"), cx, move |_, _| Kept {
             result: default_result,
-            telling: false,
+            telling,
             answered_here: false,
         });
         let controlled = self.result.is_some();
@@ -584,6 +594,7 @@ impl RenderOnce for Stuck {
                                 window.refresh();
                             },
                         )
+                        .when_some(self.unsent, |form, note| form.unsent(note))
                         .text(NoteFormText {
                             placeholder: Some(say(&text.tell_placeholder, kit.tell_placeholder)),
                             submit: Some(say(&text.send, kit.send)),
@@ -740,6 +751,30 @@ mod window_tests {
         assert!(named(Role::Heading, "WHAT IT TRIED", cx).is_some());
         assert_eq!(names(Role::ListItem, cx).len(), 1);
         assert_eq!(names(Role::Button, cx), ["Try again", "Abandon this step"]);
+    }
+
+    #[test]
+    fn what_was_told_and_did_not_go_through_is_there_again() {
+        use std::{cell::RefCell, rc::Rc};
+        let told: Rc<RefCell<Vec<String>>> = Rc::default();
+        let mut app = app();
+        let cx = open(&mut app, {
+            let told = told.clone();
+            move |_, _| {
+                let told = told.clone();
+                div()
+                    .w(px(700.))
+                    .child(
+                        Stuck::new("stuck", "Verify", "The checkout tests keep failing.")
+                            .on_tell(move |note, _, _| told.borrow_mut().push(note.to_string()))
+                            .unsent(Some("Keep the old cache".into())),
+                    )
+                    .into_any_element()
+            }
+        });
+        let send = althar_words::words().kit.thread.stuck.send;
+        press(Role::Button, send, cx);
+        assert_eq!(*told.borrow(), ["Keep the old cache"]);
     }
 
     #[test]
