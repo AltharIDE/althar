@@ -107,8 +107,8 @@ const pages = pagesWith((message) => parent.post(message))
 const computer = computerWith((message) => parent.post(message))
 
 /**
- * Code hosts and trackers are called over the network the parent gives: Chromium's under Electron (appFetch.ts), Node's
- * under the native app (parent/pipeParent.ts).
+ * Code hosts and trackers are called over the network the parent gives: Chromium's under Electron (appFetch.ts), the
+ * native app's own client under it (parent/pipeFetch.ts).
  */
 const firstScreen = Deferred.makeUnsafe<void>()
 const opened = Effect.runPromise(Deferred.await(firstScreen))
