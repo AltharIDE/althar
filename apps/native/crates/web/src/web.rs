@@ -122,6 +122,8 @@ struct Inner {
     cef: Mutex<Option<PathBuf>>,
     installing: Mutex<Option<Vec<Told>>>,
     process: Mutex<Option<Arc<Process>>>,
+    /// Held while a helper is started, so pages opened at once have one between them.
+    starting: Mutex<()>,
     life: Mutex<Lifetime>,
     pages: Mutex<HashMap<PageId, Page>>,
     next: AtomicU32,
@@ -183,6 +185,7 @@ impl Web {
                 pages: Mutex::new(HashMap::new()),
                 next: AtomicU32::new(1),
                 opened: Mutex::default(),
+                starting: Mutex::default(),
                 started: AtomicU64::new(0),
                 ready: AtomicBool::new(false),
                 dark: AtomicBool::new(false),
@@ -395,10 +398,11 @@ impl Web {
                 held: Vec::new(),
             },
         );
-        let act = locked(&self.inner.life).opened();
-        let process = match (act, self.process()) {
-            (_, Some(process)) => process,
-            (_, None) => match self.start() {
+        locked(&self.inner.life).opened();
+        let starting = locked(&self.inner.starting);
+        let process = match self.process() {
+            Some(process) => process,
+            None => match self.start() {
                 Ok(process) => process,
                 Err(why) => {
                     locked(&self.inner.pages).remove(&page);
@@ -407,6 +411,7 @@ impl Web {
                 }
             },
         };
+        drop(starting);
         let fresh = profile
             .as_ref()
             .is_some_and(|one| locked(&self.inner.opened).insert(one.clone()));

@@ -247,6 +247,21 @@ jobs:
           esac
       - if: ${{ always() && inputs.electron && matrix.part == 1 && runner.os == 'macOS' }}
         run: security delete-keychain "$RUNNER_TEMP/althar-native.keychain-db" || true
+      # The system's own file picker, by a real desktop portal: apart from the rest, whose bus must have none, as it would say
+      # the desktop's colours to each app that asks.
+      - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        run: sudo apt-get install -y --no-install-recommends xdg-desktop-portal xdg-desktop-portal-gtk
+      - name: The file picker, by the desktop's portal
+        if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        working-directory: apps/desktop
+        timeout-minutes: 6
+        env:
+          ALTHAR_E2E_PORTAL: 1
+          XDG_CURRENT_DESKTOP: GNOME
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session -- bash -c \
+            'dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP && exec "$@"' portal \
+            bunx playwright test e2e/filePortal.spec.ts --trace off --reporter=list,github --output test-results/portal
       # The pictures the specs take, passed or not: what stands for a look at the app on a system no one here has.
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
