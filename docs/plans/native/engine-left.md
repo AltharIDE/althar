@@ -9,15 +9,14 @@ All 3,030 stories, from c4d1775b4 on 24 December, native and web in both themes 
 
 51 stories fail somewhere. 9 are mended since, and are left out here. For each of the rest: where it fails, its first difference, and whether a person could see it.
 
-## Seen by a person (3)
+## Seen by a person (1)
 
-- `primitives-hovercard--citation` (light@1, light@2, dark@1, dark@2): the card over a citation stands 2 px higher.
 - `screens-newproject--long` (light@1, light@2, dark@1, dark@2): the web scrolls a page too wide for its window sideways to the field it focuses, 127 px; native leaves it.
-- `setup-repositoryclone--changing-where` (light@1, light@2, dark@1, dark@2): the button that opened the list has the focus back, on native alone.
 
-## Not seen (39)
+## Not seen (41)
 
-Faint spots of a few parts in 255, a frame early or late, how a play is scripted, or what each side lists as moving.
+Faint spots of a few parts in 255, a frame early or late, how a play is scripted, or what each side lists as moving. Most are judged by their numbers, not
+by eye; least sure are the three `screens-welcome` scenes and `setup-phones-phonelist--approval-on`, whose button starts to fade a frame early.
 
 - `browser-pagepanel--in-a-tab` (light@1, dark@1): pixels: a spot at 40, 145, 10×10, is #d2d2cf on the web and #c8c7c5 on native (10 of 255 apart)
 - `coordinator-presetoffer--nearly` (light@1, light@2, dark@1, dark@2): pixels: a spot at 105, 445, 110×35, is #fcfbf8 on the web and #ebe3f7 on native (24 of 255 apart)
@@ -27,6 +26,7 @@ Faint spots of a few parts in 255, a frame early or late, how a play is scripted
 - `outputs-shipbutton--guide-no-reviewer` (light@1, light@2, dark@1, dark@2): motion: at 16 ms, part "option": dx -6.18 → -10.05 (±0.062), scale 1.049 → 1.042 (±0.001), width 90.78 → 83.17 (±0.042)
 - `outputs-whatitmade--amended-feature` (light@1, light@2, dark@1, dark@2): motion: at 16 ms, native draws img "The refunds page with a generic error: Something went wrong." [26], which the web doesn't
 - `primitives-dialog--stepping-back` (light@1, light@2, dark@1, dark@2): play: native's play stopped at step 4: {"find":{"walk":"previous","of":{"ref":"shown"}},"as":"shade","optional":true}: native can't walk the document from it: the CSS engine didn't draw it
+- `primitives-hovercard--citation` (light@1, light@2, dark@1, dark@2): a link the story puts in a line by hand is a box of the line's height natively, so its card stands 2 px higher; the app's own citation (`thread-inline`) agrees.
 - `primitives-iconbutton--all-states` (light@1): pixels: a spot at 220, 330, 10×10, is #cfced6 on the web and #c6c7d7 on native (9 of 255 apart)
 - `primitives-segmented--choosing-by-keyboard` (light@1, light@2, dark@1, dark@2): motion: at 33 ms, part "indicator": dx 149.08 → 153.52 (±1.503)
 - `primitives-switch--turning` (light@1, dark@1): pixels: 0.70% of the pixels judged differ (4 of 570; under 0.50% may)
@@ -54,6 +54,7 @@ Faint spots of a few parts in 255, a frame early or late, how a play is scripted
 - `setup-plansandreviews--changed` (light@1, dark@1): motion: at 16 ms, part "content": dy 1 → 0 (±0.034)
 - `setup-preferences--nothing-to-choose` (light@1, dark@1): pixels: a spot at 405, 480, 10×10, is #babbc5 on the web and #c5c7d1 on native (10 of 255 apart)
 - `setup-projectpulse--rolling` (light@1, light@2, dark@1, dark@2): motion: at 0 ms, part "notch" is drawn on the web and not on native
+- `setup-repositoryclone--changing-where` (light@1, light@2, dark@1, dark@2): the button that opened the menu has the focus back on native, and in the web's capture lost it as the play ended; in a browser it has it too.
 - `setup-taskfolders--remove-asks-first` (light@1, light@2, dark@1, dark@2): motion: at 75 ms, native draws part "act", which the web doesn't
 - `setup-trackerbinding--choosing` (light@1, light@2, dark@1, dark@2): motion: at 200 ms, part "content#2": opacity 0.538 → 1 (±0.02), dx -1.2 → 0 (±0.02), dy -0.87 → 0 (±0.02), scale 0.982 → 1 (±0.001), width 127.14 → 129.53 (±0.028), height 92.26 → 94 (±0.02)
 - `thread-question--sent-then-answered` (light@1, light@2, dark@1, dark@2): motion: at 0 ms, part "option" is drawn on the web and not on native
