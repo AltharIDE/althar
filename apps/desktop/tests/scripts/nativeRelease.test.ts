@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
 
 import { entriesOf, withNeeds } from '../../scripts/feed'
+import { ASKED } from '../../src/main/updates/trial'
 import { developerIdIn } from '../../../native/scripts/package/mac'
 import { glibcIn, needsOn } from '../../../native/scripts/package/needs'
 import { EVERY, filesFor, updaterTakes, wrongIn } from '../../../native/scripts/package/releaseFiles'
@@ -64,10 +65,10 @@ test('a release is every system’s files and nothing else, each feed saying wha
 test('a feed says what its version needs of a computer, and is read as before', () => {
   const feed = `version: ${version}\nfiles:\n  - url: a.AppImage\n    sha512: abc\n    size: 3\npath: a.AppImage\nsha512: abc\n`
   const said = withNeeds(feed, needsOn('linux'))
-  expect(said).toBe(`${feed}minimumGlibc: '2.34'\n`)
+  expect(said).toBe(`${feed}minimumGlibc: '2.34'\ntrial: '1'\n`)
   expect(entriesOf(said)).toEqual(entriesOf(feed))
   expect(withNeeds(feed, needsOn('darwin'))).toContain("minimumSystemVersion: '22.6.0'")
-  expect(withNeeds(feed, needsOn('win32'))).toBe(feed)
+  expect(withNeeds(feed, needsOn('win32'))).toBe(`${feed}trial: '1'\n`)
 })
 
 test('a program needs the newest glibc it asks for, but for what it can do without', () => {
@@ -114,4 +115,13 @@ test('the web engine each system is pinned to is read from the app’s own sourc
     expect(size).toBeGreaterThan(100_000_000)
     expect(sha256).toHaveLength(64)
   }
+})
+
+test('the native app and its Windows installer are tried by the flag the Electron app asks by, and leave word where it looks', () => {
+  const [app, installer] = ['crates/app/src/trial.rs', 'scripts/package/installer.nsh'].map((file) =>
+    readFileSync(join(root, 'apps/native', file), 'utf8'),
+  )
+  expect(app).toContain(`"${ASKED}"`)
+  expect(installer).toContain(`" ${ASKED}'`)
+  expect(installer).toContain(String.raw`$LOCALAPPDATA\althar-updater\cant-open-`)
 })
