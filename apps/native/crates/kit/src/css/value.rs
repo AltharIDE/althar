@@ -1648,9 +1648,10 @@ impl Css {
         if let Some(position) = self.position {
             style.position = Some(position);
         }
-        // Of a box that sticks, they say how far it is kept in, not where it is laid out.
-        let [top, right, bottom, left] = match self.extra.sticky {
-            Some(true) => [None; 4],
+        // Of a box that sticks, they say how far it is kept in, not where it is laid out; of one said to be in its place
+        // (`position: static`, where a wider layout has it stick), nothing.
+        let [top, right, bottom, left] = match (self.extra.sticky, self.extra.positioned) {
+            (Some(true), _) | (_, Some(false)) => [None; 4],
             _ => self.inset,
         };
         let inset = &mut style.inset;
@@ -3043,6 +3044,23 @@ mod tests {
         let css = read(&[("z-index", "calc(var(--z-float) + 1)")]);
         assert_eq!(css.unread, [""; 0]);
         assert_eq!(css.extra.z_index, Some(Some(31)));
+    }
+
+    /// What a wide layout keeps in sight and a narrow one lays out in its place (`position: static`) isn't moved by the
+    /// `top` it stuck at: a task's outputs stood 20 px low in a narrow window.
+    #[test]
+    fn what_is_laid_out_in_its_place_is_not_moved_by_where_it_stuck() {
+        let top = |position: &str| {
+            let css = read(&[
+                ("position", "sticky"),
+                ("top", "20px"),
+                ("position", position),
+            ]);
+            css.apply_box(gpui_kit::div(), 13.).style().inset.top
+        };
+        assert_eq!(top("static"), None);
+        assert_eq!(top("sticky"), None);
+        assert_eq!(top("relative"), Some(gpui_kit::px(20.).into()));
     }
 
     /// An inset, a size and a margin of `calc()` of a share and px hold both, and a size may be its content's.
