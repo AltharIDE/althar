@@ -1059,7 +1059,8 @@ impl Element for WithOverlay {
                 .use_passing_state((self.id.clone(), "overlay"), cx, |_, cx| cx.focus_handle())
                 .read(cx)
                 .clone();
-            let mut overlay = Layered(overlay, within).into_any_element();
+            let mut overlay =
+                Layered(overlay, within, crate::observe::Layer::over()).into_any_element();
             // Laid out in the window, as a portal's content is laid out in the page's body.
             let viewport = window.viewport_size();
             // Outside the story's root, as a portal is: no state forced on it reaches what it holds, nor does what the
@@ -1919,9 +1920,9 @@ pub(crate) fn focus_within(around: &FocusHandle, window: &Window, cx: &App) -> b
         })
 }
 
-/// An overlay as it is drawn over the page: what it holds is recorded in a layer of its own (`observe::in_layer`), as
+/// An overlay as it is drawn over the page: what it holds is recorded in a layer of its own (`observe::Layer`), as
 /// the web's portals are.
-struct Layered(AnyElement, FocusHandle);
+struct Layered(AnyElement, FocusHandle, crate::observe::Layer);
 
 impl Element for Layered {
     type RequestLayoutState = ();
@@ -1942,7 +1943,8 @@ impl Element for Layered {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        (self.0.request_layout(window, cx), ())
+        // What is kept in it is drawn alone in its layer too: known of from its layout on.
+        (self.2.within(|| self.0.request_layout(window, cx)), ())
     }
 
     fn prepaint(
@@ -1966,7 +1968,7 @@ impl Element for Layered {
             *overlay != within && (at > past || overlay.is_rendered(window))
         });
         overlays.push(within);
-        crate::observe::in_layer(|| self.0.prepaint(window, cx));
+        self.2.within(|| self.0.prepaint(window, cx));
     }
 
     fn paint(
