@@ -115,7 +115,7 @@ impl Family {
         FontFallbacks::from_fonts(
             self.stack()[1..]
                 .iter()
-                .map(|name| crate::css::generic(name).to_string())
+                .map(|name| crate::css::stacked(name).to_string())
                 .collect(),
         )
     }

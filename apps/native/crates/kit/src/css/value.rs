@@ -2390,8 +2390,18 @@ fn weight(term: &Term) -> Option<f32> {
     }
 }
 
+/// A name in one of the tokens' stacks, `monospace` by the font it is here: no font has that name, and what the stack's own
+/// lack would come from another. Its other generic names are left out as fonts nobody has, as what Inter lacks is the
+/// system's to find.
+pub fn stacked(name: &'static str) -> &'static str {
+    match name {
+        "monospace" => MONOSPACE,
+        own => own,
+    }
+}
+
 /// The font a browser takes here for a generic family a stack names, or the name as it is.
-pub fn generic(name: &str) -> &str {
+fn generic(name: &str) -> &str {
     match name {
         "sans-serif" => SANS_SERIF,
         "system-ui" | "-apple-system" => "Inter",
@@ -2425,7 +2435,7 @@ fn families(terms: &[Term]) -> Option<Rc<[SharedString]>> {
         return Some(
             stack
                 .iter()
-                .map(|name| SharedString::new_static(generic(name)))
+                .map(|name| SharedString::new_static(stacked(name)))
                 .collect(),
         );
     }
@@ -2449,7 +2459,7 @@ fn families(terms: &[Term]) -> Option<Rc<[SharedString]>> {
             Term::Token(Token::Fonts(stack)) => names.extend(
                 stack
                     .iter()
-                    .map(|name| SharedString::new_static(generic(name))),
+                    .map(|name| SharedString::new_static(stacked(name))),
             ),
             _ => return None,
         }

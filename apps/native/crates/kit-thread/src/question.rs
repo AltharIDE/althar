@@ -23,7 +23,6 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::IconName,
     observe::Observe as _,
-    observe::ObservePart as _,
     primitives::{
         AskAnswered, AskCard, AskFoot, Button, ButtonVariant, Field, FieldError, FieldProps, Form,
         Problem, ProblemSize, Provide, VisuallyHidden,
