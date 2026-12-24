@@ -355,9 +355,10 @@ impl Shell {
             }
         };
         althar_kit::links::opened_by(opens, cx);
-        // What a page's pane sends out has been judged there, a page of the network's or a workspace's own among it.
+        // What a page's pane sends out has been judged there, a page of the network's or a workspace's own among it; and is
+        // here again, as what says it is a page's process: a web page's address, and nothing else, whoever says it.
         let outside = |address: &str, _: &mut App| {
-            crate::window_host::browse(Some(address.to_owned()));
+            crate::window_host::browse(althar_web::addresses::outside_of(address));
         };
         althar_kit::links::outside_by(outside, cx);
         let elsewhere = self.elsewhere.clone();

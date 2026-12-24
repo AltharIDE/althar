@@ -229,7 +229,7 @@ pub fn run(sandbox: *mut c_void) -> i32 {
     let cache = std::env::var_os("ALTHAR_WEB_CACHE")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("althar-web-cache"));
-    let _ = std::fs::create_dir_all(&cache);
+    let _ = althar_web::frames::private_folder(&cache);
     // Held until this process is gone, whichever way it goes.
     std::mem::forget(own(&cache, OWNED_WITHIN));
     #[cfg(not(windows))]
