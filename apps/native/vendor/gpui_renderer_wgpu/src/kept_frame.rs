@@ -71,8 +71,8 @@ impl KeptFrame {
             && self.texture.format() == format
     }
 
-    /// Moves a part of it.
-    pub(crate) fn moves(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, moved: Moved) {
+    /// Has what a part this large goes through.
+    pub(crate) fn make_way(&mut self, device: &wgpu::Device, moved: &Moved) {
         let [width, height] = moved.size;
         let through = self
             .through
@@ -95,6 +95,13 @@ impl KeptFrame {
                     texture_binding_view_dimension: None,
                 })
             });
+        self.through = Some(through);
+    }
+
+    /// Moves a part of it, which has its way made.
+    pub(crate) fn moves(&self, moved: Moved, encoder: &mut wgpu::CommandEncoder) {
+        let Some(through) = &self.through else { return };
+        let [width, height] = moved.size;
         let size = wgpu::Extent3d {
             width,
             height,
@@ -104,13 +111,17 @@ impl KeptFrame {
             origin: wgpu::Origin3d { x, y, z: 0 },
             ..self.texture.as_image_copy()
         };
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("kept_frame_moves"),
-        });
         encoder.copy_texture_to_texture(part(moved.from), through.as_image_copy(), size);
         encoder.copy_texture_to_texture(through.as_image_copy(), part(moved.to), size);
-        queue.submit(std::iter::once(encoder.finish()));
-        self.through = Some(through);
+    }
+
+    /// Copies it to the window's own.
+    pub(crate) fn copy_to(&self, window: &wgpu::Texture, encoder: &mut wgpu::CommandEncoder) {
+        encoder.copy_texture_to_texture(
+            self.texture.as_image_copy(),
+            window.as_image_copy(),
+            window.size(),
+        );
     }
 
     pub(crate) fn emptying(&self) -> &wgpu::RenderPipeline {
@@ -180,4 +191,19 @@ pub(crate) fn keeps(adapter: &wgpu::AdapterInfo) -> bool {
         Ok("0") => false,
         _ => adapter.device_type == wgpu::DeviceType::Cpu,
     }
+}
+
+/// How frames go to the screen: as the window asks, or one after another as it takes them. Where the processor draws, not
+/// even so where the system can do without: a frame given to it would be waited for on the thread that lays out the next,
+/// until the screen's own beat, so one that is late by a little is late by all of it.
+pub(crate) fn present_mode(
+    adapter: &wgpu::Adapter,
+    surface: &wgpu::SurfaceCapabilities,
+    config: &crate::WgpuSurfaceConfig,
+) -> wgpu::PresentMode {
+    let drawn_by_the_processor = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+    (config.preferred_present_mode)
+        .or(drawn_by_the_processor.then_some(wgpu::PresentMode::Mailbox))
+        .filter(|mode| surface.present_modes.contains(mode))
+        .unwrap_or(wgpu::PresentMode::Fifo)
 }
