@@ -3711,6 +3711,14 @@ impl Window {
             .or_else(|| gone?.iter().copied().find(here))
     }
 
+    /// Scrolls what is around what has the focus until it shows, as a browser does as a page focuses something itself:
+    /// where the last frame drew it.
+    pub fn reveal_focus(&mut self, cx: &mut App) {
+        if let Some(id) = self.focus {
+            self.reveal(id, cx);
+        }
+    }
+
     /// Scrolls what is around the element of a focus handle until it shows.
     fn reveal(&mut self, id: FocusId, cx: &mut App) {
         let Some((mut bounds, areas)) = self.rendered_frame.tab_stops.place_of(id) else {
@@ -13152,6 +13160,30 @@ mod tests {
         })
         .unwrap();
         assert_eq!(scroll.offset().y, px(0.));
+    }
+
+    #[gpui::test]
+    fn what_is_focused_by_the_app_scrolls_into_view_when_asked(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_scrollbars(Some(crate::Scrollbars {
+                look: Some(crate::ScrollbarLook::Hidden),
+                size: crate::ScrollbarSize::Thin,
+                color: crate::ScrollbarColor {
+                    thumb: crate::black(),
+                    track: crate::transparent_black(),
+                },
+            }));
+        });
+        let (window, handles, scroll) = rows(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.focus(&handles[3], cx);
+            assert_eq!(scroll.offset().y, px(0.));
+            window.reveal_focus(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        // As Tab does: one out of view comes to the middle.
+        assert_eq!(scroll.offset().y, px(-90.));
     }
 
     #[gpui::test]

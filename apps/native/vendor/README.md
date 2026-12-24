@@ -808,6 +808,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     dropped as the process ends, and may ask for work or a timer as it goes. The thread pool raises an exception at that
     (0xC000000D), by which an app that quit as it was asked to had crashed: Windows reported it, and Althar's next launch
     said so.
+192. **What the app gives the focus can be scrolled to** (`gpui`). A browser scrolls to what a page focuses itself, and only
+    what Tab reached was (`Window::reveal_focus`).
 
 ### What the patches don't do yet
 
