@@ -34,7 +34,7 @@ const toAnotherApp = async (app: App, home: string) => {
 
 test('the system shows a finished task, and a press on it brings Althar to that task', async () => {
   const home = madeHome()
-  const build = await asAnApp(home)
+  const build = await asAnApp()
   const app = await launch(home, {}, build === undefined ? {} : { build })
   const { window } = app
   try {
