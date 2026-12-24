@@ -401,6 +401,7 @@ impl TalkScreen {
             thread_id,
             Rc::new(EditorKept(PreferencesModel::new(preferences, &scope))),
             &scope,
+            cx,
         );
         let opened = ThreadHost::new(workspace.clone(), thread_id, code, parts.clone(), &scope);
         let (mut benches, board_place) = (Benches::new(&kept, &scope), OverBoard::default());

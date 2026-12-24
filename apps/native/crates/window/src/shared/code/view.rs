@@ -16,8 +16,8 @@ use althar_kit_reads::shell::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, Bounds, ElementId, IntoElement, KeyDownEvent, Keystroke, ParentElement as _,
-    Pixels, RenderOnce, SharedString, Window, div,
+    AnyElement, App, Bounds, ElementId, Entity, IntoElement, KeyDownEvent, Keystroke,
+    ParentElement as _, Pixels, RenderOnce, SharedString, Window, div,
 };
 use indexmap::IndexMap;
 use jiff::Timestamp;
@@ -32,6 +32,7 @@ use super::picture_view::pictures;
 use crate::model::Scope;
 use crate::shared::code::kept_lines::lines_of;
 use crate::shared::files::viewing::{Versions, file_viewer, shows};
+use crate::views::live::Streams;
 
 /// The item a message is, around what it says: its names are read as they were when it was said.
 pub struct SaidIn(pub String);
@@ -142,6 +143,7 @@ struct Asked {
 fn panel_keys(
     panel: &Rc<CodePanel>,
     shown: &kit::FoundCode,
+    read: &Entity<Streams>,
 ) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
     let ways: Vec<kit::CodeMode> = if kit::is_markdown(shown) || kit::is_written(shown) {
         let words = words().kit.thread.code_view;
@@ -151,13 +153,14 @@ fn panel_keys(
         Vec::new()
     };
     let file = !matches!(shown, kit::FoundCode::Several { .. });
-    let panel = panel.clone();
-    move |event, window, _| {
+    let (panel, read) = (panel.clone(), read.clone());
+    move |event, window, cx| {
         let (key, held) = (&event.keystroke.key, &event.keystroke.modifiers);
         if key == "m" && !held.platform && !held.control && !held.alt && !ways.is_empty() {
             let now = kit_mode(panel.mode());
             let at = ways.iter().position(|way| *way == now);
             panel.choose_mode(own_mode(ways[at.map_or(0, |at| (at + 1) % ways.len())]));
+            read.update(cx, |_, cx| cx.notify());
             window.prevent_default();
         } else if key == "enter" && (held.platform || held.control) && file {
             panel.open_in_editor();
@@ -257,6 +260,10 @@ struct Beside {
     peeked: RefCell<Option<(SharedString, Rc<CodePanel>)>>,
     task_id: RefCell<Option<String>>,
     scope: Scope,
+    /// What the file open reads is told here, which its panel alone reads as it draws: the conversation beside it is drawn
+    /// again as a file opens and closes, and not as it is read.
+    read_on: Scope,
+    read: Entity<Streams>,
 }
 
 /// A thread's code: what its names name, and the file open beside it.
@@ -271,7 +278,9 @@ impl CodeBeside {
         thread_id: &str,
         choice: Rc<dyn EditorChoice>,
         scope: &Scope,
+        cx: &mut App,
     ) -> CodeBeside {
+        let (read_on, read) = Streams::part_of(scope, cx);
         let away = workspace.id != HERE;
         CodeBeside(Rc::new(Beside {
             workspace: workspace.clone(),
@@ -295,6 +304,8 @@ impl CodeBeside {
             peeked: RefCell::default(),
             task_id: RefCell::default(),
             scope: scope.clone(),
+            read_on,
+            read,
         }))
     }
 
@@ -353,7 +364,7 @@ impl CodeBeside {
 
     /// `on_top`: opened from what is beside the thread, over it; from the thread, in its place.
     fn open(&self, found: CodeFound, on_top: bool) {
-        let panel = self.reads(found, on_top);
+        let panel = self.reads(found, on_top, &self.0.read_on);
         if !on_top {
             self.clears_under();
         }
@@ -362,8 +373,9 @@ impl CodeBeside {
         self.0.scope.changed();
     }
 
-    fn reads(&self, found: CodeFound, on_top: bool) -> CodePanel {
-        self.0.host.panel(
+    fn reads(&self, found: CodeFound, on_top: bool, scope: &Scope) -> CodePanel {
+        self.0.host.panel_on(
+            scope,
             CodeOpen { found, on_top },
             self.0.task_id.borrow().as_deref(),
             self.0.choice.clone(),
@@ -579,7 +591,7 @@ impl CodeBeside {
             Some((_, panel)) => panel,
             None => {
                 let mode = first_mode(&wire);
-                let panel = Rc::new(self.reads(wire, on_top));
+                let panel = Rc::new(self.reads(wire, on_top, &self.0.scope));
                 panel.choose_mode(mode);
                 *self.0.peeked.borrow_mut() = Some((key.clone(), panel.clone()));
                 panel
@@ -633,15 +645,20 @@ impl CodeBeside {
         cx: &mut App,
     ) -> Option<AnyElement> {
         let panel = self.0.open.borrow().clone()?;
+        self.0.read.read(cx);
+        let read = self.0.read.clone();
         let shown: kit::FoundCode = as_kit(panel.found())?;
         let (modes, goes, closes) = (panel.clone(), self.clone(), self.clone());
         let (on_top, backs) = (panel.on_top(), self.clone());
-        let on_key = panel_keys(&panel, &shown);
+        let on_key = panel_keys(&panel, &shown, &read);
         let mut drawn = kit::CodePanel::new(
             SharedString::from(format!("code:{}", kit::code_key(&shown))),
             shown,
             kit_mode(panel.mode()),
-            move |mode, _, _| modes.choose_mode(own_mode(mode)),
+            move |mode, _, cx| {
+                modes.choose_mode(own_mode(mode));
+                read.update(cx, |_, cx| cx.notify());
+            },
             move |name, _, _| goes.open_by_name(name, on_top),
             move |_, _| {
                 closes.close();

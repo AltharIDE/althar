@@ -429,9 +429,10 @@ impl CodeHost {
         });
     }
 
-    /// The panel beside the thread for a file open.
-    pub fn panel(
+    /// The panel beside the thread for a file open, telling `scope` what it reads.
+    pub fn panel_on(
         &self,
+        scope: &Scope,
         open: CodeOpen,
         task_id: Option<&str>,
         choice: Rc<dyn EditorChoice>,
@@ -445,8 +446,19 @@ impl CodeHost {
             task_id,
             self.away,
             open,
-            &self.scope,
+            scope,
         )
+    }
+
+    /// [`CodeHost::panel_on`] what the names are on.
+    pub fn panel(
+        &self,
+        open: CodeOpen,
+        task_id: Option<&str>,
+        choice: Rc<dyn EditorChoice>,
+        host: Option<Rc<dyn WorkspaceEditors>>,
+    ) -> CodePanel {
+        self.panel_on(&self.scope, open, task_id, choice, host)
     }
 }
 
