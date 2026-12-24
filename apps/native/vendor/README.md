@@ -704,6 +704,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
      (`ExternalDragPayload::Item`): a file, a web address as a link, words with their HTML. X11 is spoken to as XDND's
      source has it (`x11/drag_out.rs`), the window with the button down telling each it goes over; Windows drags with the
      shell's own object and loop. A payload an element already gave by `external_drag_payload` goes out there too.
+161. **What a paint paints is traced** (`gpui`). Between `Window::start_trace` and `end_trace`, the boxes painted with a fill, a
+   border or a shadow, and each row of each line, where they were laid out, whatever mask or opacity kept them from
+   showing: what the welcome's scenes are traced in pencil from, as the web's are from their elements' boxes.
 
 ### What the patches don't do yet
 
