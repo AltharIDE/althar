@@ -87,7 +87,12 @@ impl<H: Host> Driver<'_, H> {
             }
             Assert::Visible => {
                 let element = self.one(&target()?)?;
-                holds(visible(self.page()?, &element), "it isn't visible")
+                let begun = self.begun;
+                let page = self.page()?;
+                holds(
+                    visible(page, &element) || !begun && coming_in(page, &element),
+                    "it isn't visible",
+                )
             }
             Assert::Focused => {
                 let element = self.one(&target()?)?;
@@ -658,6 +663,23 @@ pub(super) fn side_of(bounds: Bounds<Pixels>, side: &str) -> Run<f64> {
         other => return fails(format!("a box has no {other}")),
     };
     Ok(f32::from(value) as f64)
+}
+
+/// Whether it is in a popover open from the story's start, as the play finds it before it does anything: Radix holds
+/// back the animation of what it has yet to place (`animation: none`), so it isn't transparent then. A dialog, which
+/// has no place to find, comes in at once.
+fn coming_in(page: &Page, element: &Element) -> bool {
+    let layer = match element {
+        Element::Node(id) => page.node(*id).map(|node| node.layer),
+        _ => targets::dom_of(page, element).map(|at| page.dom[at].layer),
+    };
+    layer.is_some_and(|layer| {
+        layer > 0
+            && !page
+                .nodes
+                .iter()
+                .any(|node| node.layer == layer && node.modal)
+    })
 }
 
 /// Whether an element shows, as jest-dom's `toBeVisible` reads it: there, and neither it nor anything it stands in
