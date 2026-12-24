@@ -5,6 +5,7 @@ import { products } from '@althar/connectors'
 import { Option, Schema } from 'effect'
 
 import { redacted } from '../git/gitSaid'
+import { saysFull } from './diskFull'
 
 /*
  * The code of an error the runtime tells a client of (docs/plans/refactor.md, 3.6): its stable name and the facts
@@ -130,6 +131,9 @@ const made = (error: unknown): unknown => {
   const tag = fieldOf(error, '_tag')
   if ((BARE as ReadonlyArray<unknown>).includes(tag)) return { _tag: tag }
   switch (tag) {
+    // The store's own failures say nothing to a person, but for the one they can put right.
+    case 'SqlError':
+      return saysFull(error) ? { _tag: 'DiskFull' } : undefined
     case 'NotFound': {
       const kind = text(error, 'kind')
       const what = Object.hasOwn(gone, kind) ? gone[kind] : undefined

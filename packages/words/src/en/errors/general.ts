@@ -117,6 +117,8 @@ export const general = {
     turnInProgress: 'The lead is still on its last turn.',
     coordinatorUnavailable: (name: string) => `${name} isn't signed in. Sign it in, or pick another agent for the coordinator.`,
     databaseInUse: 'Another copy of Althar is using this profile.',
+    /** The disk its record is on has no room left: nothing of what was asked is kept. */
+    diskFull: 'The disk Althar keeps its data on is full, so it couldn’t save that. Free some space, then try again.',
     requestFailed: 'Althar could not complete this action.',
     connectionClosed: 'The Althar connection closed.',
     /** `tool` is Claude Code or Codex. */
