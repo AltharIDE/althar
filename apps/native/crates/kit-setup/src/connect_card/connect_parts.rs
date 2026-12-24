@@ -797,6 +797,7 @@ impl RenderOnce for ConnectField {
         .collect::<Vec<_>>()
         .join(" ");
         let mut field = Field::new(field_id)
+            .spell_check(false)
             .aria_label(name)
             .masked(self.kind == ConnectFieldType::Password)
             .default_value(self.value.to_string())

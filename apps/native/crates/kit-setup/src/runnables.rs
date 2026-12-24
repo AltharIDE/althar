@@ -528,6 +528,7 @@ impl RenderOnce for AddRunnable {
         match now.way {
             AddWay::Type => {
                 let command = Field::new(sub(&id, "command"))
+                    .spell_check(false)
                     .default_value(now.command.to_string())
                     .placeholder(t.command_placeholder)
                     .on_change({
@@ -833,6 +834,7 @@ impl RenderOnce for EditRunnable {
                 }
             });
         let command = Field::new(sub(&id, "command"))
+            .spell_check(false)
             .default_value(now.command.to_string())
             .on_change({
                 let state = state.clone();

@@ -68,6 +68,7 @@ pub fn connection(edit: &Rc<Edit>, changed: Changed, done: Done) -> El {
                 .child(El::new().tag("span").text(text.ssh_host))
                 .element(
                     Field::new(format!("edit-host-{}-{}", workspace.id, edit.resets()))
+                        .spell_check(false)
                         .default_value(target.clone())
                         .aria_label(text.ssh_host)
                         .invalid(refused.is_some())

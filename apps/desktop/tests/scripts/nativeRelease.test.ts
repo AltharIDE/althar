@@ -80,6 +80,9 @@ test('a program needs the newest glibc it asks for, but for what it can do witho
   ].join('\n')
   expect(glibcIn(said)).toBe('2.34')
   expect(glibcIn('')).toBe('0')
+  // What it names otherwise counts too: the packed addresses, which nothing before 2.36 can read, and any name not known here.
+  expect(glibcIn(`${said}\n  0x0080:   Name: GLIBC_ABI_DT_RELR  Flags: none  Version: 35`)).toBe('2.36')
+  expect(glibcIn(`${said}\n  0x0080:   Name: GLIBC_ABI_NEWER  Flags: none  Version: 35`)).toBe('99')
 })
 
 test('electron-updater takes each system’s package from its feed, and the site’s Download none of the symbols', () => {
