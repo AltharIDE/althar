@@ -97,9 +97,9 @@ fn picture_file(shared: &Shared, data: &DragData) -> Option<PathBuf> {
     // The name is the page's word: no more of it than a name.
     let said = CefString::from(&data.file_name()).to_string();
     let name = Path::new(&said).file_name()?.to_owned();
-    let folder = std::env::temp_dir()
-        .join(format!("althar-dragged-{}", std::process::id()))
-        .join(shared.page.to_string());
+    let own = std::env::temp_dir().join(format!("althar-dragged-{}", std::process::id()));
+    althar_web::frames::own_folder(&own).ok()?;
+    let folder = own.join(shared.page.to_string());
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).ok()?;
     let path = folder.join(name);

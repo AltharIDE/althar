@@ -20,7 +20,11 @@ pub mod quote;
 #[path = "tests.rs"]
 mod web_tests;
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+};
 
 use crate::commands::{CommandPanel, CommandState, ComposerCommand, PickSource};
 use crate::comments::CommentChip;
@@ -1549,6 +1553,21 @@ impl RenderOnce for Composer {
             .as_ref()
             .map(|_| focus_handle(&(id.clone(), "form").into(), window, cx));
         // What is attached grows in, and fades once taken off, the rest sliding to where that leaves them.
+        // What comes over them moves them too, and nothing else: not a word typed.
+        let over_them = {
+            let note =
+                on.on_add_files.is_some() && p.file_note.as_ref().is_some_and(|it| !it.is_empty());
+            let arrived = p
+                .dictation
+                .as_ref()
+                .is_some_and(|dictation| dictation.arrived);
+            let mut hasher = DefaultHasher::new();
+            for queued in &p.queued {
+                queued.id.hash(&mut hasher);
+            }
+            (note, arrived, not_sent).hash(&mut hasher);
+            hasher.finish()
+        };
         let lists = list_motion(
             (id.clone(), "attached-motion"),
             vec![(
@@ -1561,6 +1580,7 @@ impl RenderOnce for Composer {
             )],
             MotionOptions {
                 enter: Enter::Grow,
+                revision: over_them,
                 ..MotionOptions::default()
             },
             window,

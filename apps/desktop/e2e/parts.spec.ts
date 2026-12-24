@@ -286,3 +286,17 @@ test('the menu’s Make it a change makes a prototype a change in one press', as
     await app.close()
   }
 })
+
+test('an issue’s link the person pastes reads as its key among their words, and opens it', async () => {
+  const { app, page } = await setup()
+  try {
+    await say(page, 'Read the issue. https://github.test/kestrel/api/issues/12 has it [coordinator:plan-no-review] [lead:finish]')
+    const said = page.getByRole('article', { name: /^You/ }).last()
+    await expect(said.getByRole('link', { name: /#12/ }).first()).toBeVisible()
+    await expect(said.getByText(/https:/)).toHaveCount(0)
+    await page.still()
+    await shoot(page, said, 'pasted')
+  } finally {
+    await app.close()
+  }
+})
