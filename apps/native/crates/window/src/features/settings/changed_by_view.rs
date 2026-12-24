@@ -6,7 +6,6 @@ use std::rc::Rc;
 use althar_kit::css::{El, Module, el};
 use althar_kit::primitives::LinkButton;
 use gpui_kit::{AnyElement, ElementId, IntoElement, SharedString};
-use jiff::Timestamp;
 
 use super::changed_by::ChangedBy;
 
@@ -14,7 +13,7 @@ static STYLES: Module = Module::new("renderer/features/settings/setting/ChangedB
 
 /// None where no agent changed the section, by its address.
 pub fn changed_by(model: &Rc<ChangedBy>, section: &str) -> Option<AnyElement> {
-    let changes = model.shown(section, Timestamp::now());
+    let changes = model.shown(section, althar_words::clock::now());
     if changes.is_empty() {
         return None;
     }

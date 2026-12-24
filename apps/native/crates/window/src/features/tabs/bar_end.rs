@@ -12,7 +12,6 @@ use althar_client::{HERE, Workspace};
 use althar_contract::{ErrorCode, Status, WorkspaceWorkers};
 use althar_kit_chrome::offline::Offline;
 use gpui_kit::{AnyElement, Context, Entity, IntoElement, Subscription, Task};
-use jiff::Timestamp;
 
 use crate::features::settings::choices::Choices;
 use crate::features::settings::quick_view::{QuickSettings, quick_settings};
@@ -158,7 +157,7 @@ impl BarEnd {
         }
         if !shown {
             self.load.set_shown(false);
-            self.plan.set_open(false, Timestamp::now());
+            self.plan.set_open(false, althar_words::clock::now());
             self.quick.open.update_if(std::mem::take);
             self.workers.set_shown(false);
         }
@@ -178,12 +177,12 @@ impl BarEnd {
 
     /// The plans' peek, opened, or closed where it is open.
     pub fn toggle_usage(&self) {
-        let now = Timestamp::now();
+        let now = althar_words::clock::now();
         self.plan.set_open(!self.plan.open(now), now);
     }
 
     pub fn open_usage(&self) {
-        self.plan.set_open(true, Timestamp::now());
+        self.plan.set_open(true, althar_words::clock::now());
     }
 
     /// The load meter's peek, opened from what else says how this computer's agents stand.
@@ -214,7 +213,7 @@ impl BarEnd {
     /// Its parts, in the bar's order; `projects`, whether the workspace has any, or one being made in its tab: how its
     /// computer stands is read and said only once it has.
     pub fn parts(&self, projects: bool) -> Vec<AnyElement> {
-        let now = Timestamp::now();
+        let now = althar_words::clock::now();
         // Read only while the panel shows them.
         self.quick.places.set_shown(*self.quick.open.get());
         let version = match &self.status {

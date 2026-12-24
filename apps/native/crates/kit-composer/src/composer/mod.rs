@@ -8,174 +8,77 @@
 //! The field is gpui-base's `Textarea`, which edits, selects, scrolls and takes an input method's marked text as a
 //! browser's textarea does; the frame round it carries the textbox's role, name and value.
 
+mod added;
+mod arriving;
+mod attached;
 mod commanding;
+mod dictating;
+mod field;
+mod floats;
 pub mod history;
+mod queue;
 pub mod quote;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod web_tests;
 
 use std::{
-    cell::RefCell,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
 };
 
-use crate::commands::{CommandPanel, CommandState, ComposerCommand, PickSource};
-use crate::comments::CommentChip;
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _},
     control::{focus_as_drawn, focus_handle},
     css::{El, Module, el},
-    dom::{floats::telling_floats, refocus},
+    dom::refocus,
     forced::{self, Forced, Kind},
     foundations::{
         Icon, IconName,
         keys::{self, keys, mod_key},
     },
-    motion::{
-        edge_morph::{Edge, edge_held},
-        list_motion::{Enter, Options as MotionOptions, list_motion},
-        message_motion::message,
-    },
     observe::{Observe as _, ObservePart as _},
     primitives::provide::Provide,
-    primitives::{
-        Align, IconButton, IconButtonSize, IconButtonTone, Kbd, LinkButton, Menu, MenuRadioGroup,
-        MenuRadioItem, OpenWith, Placement, Pressable, Problem, ProblemSize, Spinner, SpinnerSize,
-        Tooltip,
-    },
+    primitives::{IconButton, IconButtonSize, IconButtonTone, Kbd, Problem, ProblemSize, Tooltip},
     theme::colour,
 };
 use althar_words::{args::KitComposerComposerKeys, types::ComposerText, words};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardEntry, Div, ElementId, Entity, ExternalPaths,
-    Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    RenderOnce, Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, Window,
+    AnyElement, App, ElementId, ExternalPaths, Focusable as _, InteractiveElement as _,
+    IntoElement, KeyDownEvent, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Window,
     base::input::{
         Cut, DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd,
-        DeleteToPreviousWordStart, Escape, IndentInline, InputEditorStyle, InputEvent, MoveDown,
-        MoveUp, OutdentInline, Paste, Redo, Textarea, TextareaState, Undo,
+        DeleteToPreviousWordStart, Escape, IndentInline, InputEditorStyle, MoveDown, MoveUp,
+        OutdentInline, Paste, Redo, Textarea, Undo,
     },
-    canvas, div, point,
+    div,
     prelude::FluentBuilder as _,
-    px,
 };
 use serde::Deserialize;
 
-type NoticeCopy = Rc<dyn Fn() -> AnyElement>;
+use crate::{
+    commands::{CommandPanel, CommandState, ComposerCommand, PickSource},
+    comments::CommentChip,
+};
 
-/// What a notice of its own leaves as what floats changes shape: the whole notice, its line in it, fading where it
-/// was (`data-m-ghost="parent"`). A line says it leaves one as it is drawn.
-#[derive(Default)]
-pub(crate) struct NoticeLeft(RefCell<Option<NoticeCopy>>);
-
-impl NoticeLeft {
-    /// The line being drawn leaves `copy` of itself.
-    pub(crate) fn leave(&self, copy: impl Fn() -> AnyElement + 'static) {
-        *self.0.borrow_mut() = Some(Rc::new(copy));
-    }
-
-    fn leaves(self: Rc<Self>, edge: &Edge, notice: AnyElement) -> AnyElement {
-        edge.ghost(
-            "notice",
-            move |_, _, _| match self.0.borrow().as_ref() {
-                Some(line) => el(&STYLES, "notice")
-                    .on(div().id("notice-left"))
-                    .finish(|notice| notice.part("notice").into_any_element())
-                    .child(El::new().element(line()))
-                    .into_any_element(),
-                None => div().into_any_element(),
-            },
-            notice,
-        )
-        .into_any_element()
-    }
-}
-
-/// What of the last line of the words arriving is under its letters: the web scrolls to the letters' own end
-/// (`offsetHeight` of the words), not the line's.
-const UNDER_LAST: f32 = 3.;
+pub use added::{AddedBy, AddedFile, OnAddFiles};
+use added::{pasted, read_paths};
+use arriving::arriving;
+use attached::{Attached, attachments};
+pub use attached::{ComposerFile, ComposerImage};
+use commanding::command_words;
+pub use dictating::{Dictation, DictationInput, FailedRecording};
+use dictating::{inputs, mic, recording};
+pub use field::{ComposerField, TakesFocus};
+use field::{Field, history_key, put_words, step_history, whole_step};
+pub(crate) use floats::NoticeLeft;
+use floats::{Floating, floats};
+pub use queue::QueuedMessage;
+use queue::queue;
 
 static STYLES: Module = Module::new("composer/Composer/Composer.module.css");
-
-/// How tall the field grows, in lines, before it scrolls: `max-height: 200px` at its line of 13.5 × 1.55.
-const MAX_ROWS: usize = 9;
-
-/// A microphone to hear from.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-pub struct DictationInput {
-    pub id: SharedString,
-    pub label: SharedString,
-}
-
-/// A recording that couldn't be written down, by a number each has its own of: what is sent while dictating is held back
-/// where a new one fails, and goes where the one kept is from before.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FailedRecording(pub u64);
-
-impl<'de> Deserialize<'de> for FailedRecording {
-    /// Whatever a story keeps as its recording.
-    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<FailedRecording, D::Error> {
-        serde::de::IgnoredAny::deserialize(from).map(|_| FailedRecording(0))
-    }
-}
-
-/// Dictation, as the consumer has it: idle, getting ready, or hearing you.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Dictation {
-    /// How long it has been hearing you (0:12), or none while idle.
-    pub elapsed: Option<SharedString>,
-    pub levels: Option<Vec<f32>>,
-    /// The words still arriving, drawn faint where they will land.
-    pub interim: Option<SharedString>,
-    /// Where in what is written they land, in characters; at its end where none.
-    pub at: Option<usize>,
-    pub kbd: Option<SharedString>,
-    pub busy: bool,
-    pub arrived: bool,
-    pub progress: Option<f32>,
-    /// The recording that couldn't be written down, where one is kept: which it is, never what it holds.
-    pub failed: Option<FailedRecording>,
-    pub expanded: Option<bool>,
-    pub inputs: Option<Vec<DictationInput>>,
-    pub input: Option<SharedString>,
-}
-
-/// What was sent while the agent worked.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct QueuedMessage {
-    pub id: SharedString,
-    /// What it moves by, the same once it is in the thread.
-    pub r#move: Option<SharedString>,
-    pub text: SharedString,
-    pub attached: Option<SharedString>,
-}
-
-/// An image to send with what is written.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct ComposerImage {
-    pub id: SharedString,
-    pub name: SharedString,
-    pub src: Option<SharedString>,
-    pub reading: bool,
-}
-
-/// A file or folder to send with what is written.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct ComposerFile {
-    pub id: SharedString,
-    pub name: SharedString,
-    pub meta: Option<SharedString>,
-    pub folder: bool,
-    pub reading: bool,
-}
 
 /// What a story's JSON gives a composer, beside its slots and handlers.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -207,85 +110,6 @@ type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type SharedHistory = Rc<std::cell::RefCell<history::ComposerHistory>>;
 type On<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 
-/// How a file came to the composer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AddedBy {
-    Drop,
-    Paste,
-    Pick,
-}
-
-/// A file or folder added to the composer, as read from where it is: the web's `File`, which a browser reads for the
-/// page, is here its path, its name and size as the file system says them, and, pasted as a picture with no file
-/// behind it, the picture itself.
-#[derive(Clone, Debug)]
-pub struct AddedFile {
-    pub path: Option<std::path::PathBuf>,
-    pub name: SharedString,
-    pub size: u64,
-    pub folder: bool,
-    /// A picture pasted with no file behind it.
-    pub image: Option<std::sync::Arc<gpui_kit::Image>>,
-}
-
-impl AddedFile {
-    /// Whether the host would draw it as an image: by its extension, as a drop's type says it on the web.
-    pub fn is_picture(&self) -> bool {
-        self.image.is_some()
-            || self
-                .path
-                .as_ref()
-                .and_then(|path| path.extension())
-                .is_some_and(|ext| {
-                    matches!(
-                        ext.to_string_lossy().to_lowercase().as_str(),
-                        "png" | "jpg" | "jpeg" | "gif" | "webp"
-                    )
-                })
-    }
-}
-
-/// What takes the files added: dropped, pasted or picked.
-pub type OnAddFiles = Rc<dyn Fn(Vec<AddedFile>, AddedBy, &mut Window, &mut App)>;
-
-/// Reads each path's name, size and kind off the thread that answers the person, then hands them to `on`.
-fn read_paths(
-    paths: Vec<std::path::PathBuf>,
-    by: AddedBy,
-    on: OnAddFiles,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if paths.is_empty() {
-        return;
-    }
-    let read = cx.background_executor().spawn(async move {
-        paths
-            .into_iter()
-            .map(|path| {
-                let meta = std::fs::metadata(&path).ok();
-                AddedFile {
-                    name: path
-                        .file_name()
-                        .map(|name| name.to_string_lossy().to_string())
-                        .unwrap_or_default()
-                        .into(),
-                    size: meta.as_ref().map_or(0, |meta| meta.len()),
-                    folder: meta.as_ref().is_some_and(|meta| meta.is_dir()),
-                    path: Some(path),
-                    image: None,
-                }
-            })
-            .collect::<Vec<_>>()
-    });
-    window
-        .spawn(cx, async move |cx| {
-            let added = read.await;
-            cx.update(|window, cx| on(added, by, window, cx)).ok();
-        })
-        .detach();
-}
-
 /// The composer's handlers, each optional as on the web.
 #[derive(Clone, Default)]
 pub struct ComposerHandlers {
@@ -306,31 +130,6 @@ pub struct ComposerHandlers {
     /// The menu of microphones opened, or closed: what there is to choose is read as it opens.
     pub on_open_inputs: Option<On<bool>>,
 }
-
-/// Where a composer's caret is and whether its field has the focus, as it was last drawn: for what is said to land there,
-/// and for the shortcut that dictates where the person is. Clones are the same.
-#[derive(Clone, Default)]
-pub struct ComposerField(Rc<std::cell::Cell<Option<(usize, bool)>>>);
-
-impl ComposerField {
-    /// Where the caret is, a byte of the words; none before it was drawn.
-    pub fn caret(&self) -> Option<usize> {
-        self.0.get().map(|(caret, _)| caret)
-    }
-
-    pub fn focused(&self) -> bool {
-        self.0.get().is_some_and(|(_, focused)| focused)
-    }
-
-    /// Says where it is, as the composer does as it is drawn.
-    pub fn set(&self, caret: usize, focused: bool) {
-        self.0.set(Some((caret, focused)));
-    }
-}
-
-/// An ask for the focus, taken as the composer is drawn: none where none was asked, else where the caret goes in its words
-/// (a byte), none for after them.
-pub type TakesFocus = Rc<dyn Fn() -> Option<Option<usize>>>;
 
 /// The one composer ([module docs](self)).
 #[derive(IntoElement)]
@@ -481,23 +280,6 @@ pub fn text() -> ComposerText {
     })
 }
 
-/// What the field keeps across frames: its input, the value the consumer last gave, and the subscription that hears it.
-struct Field {
-    state: Entity<TextareaState>,
-    given: SharedString,
-    placeholder: SharedString,
-    on_change: Option<On<SharedString>>,
-    /// What Enter does, told whether ⌘ (Ctrl) was down: sends, now or queued.
-    on_enter: Option<On<bool>>,
-    _subscription: Option<Subscription>,
-    /// The consumer's history of the words and attachments, where it keeps one.
-    history: Option<SharedHistory>,
-    /// The words and caret as last seen, for the history's step from them.
-    last: history::ComposerWords,
-    /// The change on its way isn't typing (pasted, cut, a word taken off whole): a step of its own.
-    whole: bool,
-}
-
 impl RenderOnce for Composer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = text();
@@ -518,29 +300,15 @@ impl RenderOnce for Composer {
                 _ => p.placeholder.clone(),
             }
         };
-        let field = window.use_keyed_state((id.clone(), "field"), cx, |window, cx| {
-            let state = cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .auto_grow(1, MAX_ROWS)
-                    .submit_on_enter(true)
-                    .placeholder(placeholder_now.clone())
-                    .default_value(p.value.clone())
-            });
-            // A draft taken back up: the caret after what is there, to carry on from it.
-            let end = p.value.len();
-            state.update(cx, |input, cx| input.set_selected_range(end..end, cx));
-            Field {
-                state,
-                given: p.value.clone(),
-                placeholder: placeholder_now.clone(),
-                on_change: None,
-                on_enter: None,
-                _subscription: None,
-                history: None,
-                last: history::ComposerWords::caret_at_end(p.value.to_string()),
-                whole: false,
-            }
-        });
+        let field = Field::of(
+            &id,
+            &p.value,
+            &placeholder_now,
+            on.on_change.clone(),
+            self.history.as_ref(),
+            window,
+            cx,
+        );
         let state = field.read(cx).state.clone();
         // The words still arriving while dictating: drawn over the field, faint where they will land, with what is
         // written around them, while the field's own text goes clear under them (`.under`).
@@ -550,124 +318,25 @@ impl RenderOnce for Composer {
             .as_ref()
             .and_then(|d| d.interim.clone())
             .filter(|interim| !interim.is_empty());
-        // Words the consumer puts in from outside the field (dictated, a message given back): a step of their own.
-        let from_outside = {
-            let kept = field.read(cx);
-            (kept.given != p.value && kept.state.read(cx).value() != p.value)
-                .then(|| p.value.clone())
-        };
-        {
-            let shown = field.read(cx).placeholder.clone();
-            let placeholder = placeholder_now.clone();
-            state.update(cx, |input, cx| {
-                input.set_editor_style(InputEditorStyle {
-                    foreground: if interim.is_some() {
-                        gpui_kit::transparent_black()
-                    } else {
-                        colour(theme.t_1)
-                    },
-                    // `.recording textarea::placeholder`: Listening… in the second ink; clear under the words arriving.
-                    muted_foreground: if interim.is_some() {
-                        gpui_kit::transparent_black()
-                    } else {
-                        colour(if recording_now { theme.t_2 } else { theme.t_3 })
-                    },
-                    caret: colour(theme.t_1),
-                    selection: colour(theme.selection),
-                    diagnostics: althar_kit::spelling::marks(),
-                    ..InputEditorStyle::default()
-                });
-                if shown != placeholder {
-                    input.set_placeholder(placeholder, window, cx);
-                }
+        state.update(cx, |input, _| {
+            input.set_editor_style(InputEditorStyle {
+                foreground: if interim.is_some() {
+                    gpui_kit::transparent_black()
+                } else {
+                    colour(theme.t_1)
+                },
+                // `.recording textarea::placeholder`: Listening… in the second ink; clear under the words arriving.
+                muted_foreground: if interim.is_some() {
+                    gpui_kit::transparent_black()
+                } else {
+                    colour(if recording_now { theme.t_2 } else { theme.t_3 })
+                },
+                caret: colour(theme.t_1),
+                selection: colour(theme.selection),
+                diagnostics: althar_kit::spelling::marks(),
+                ..InputEditorStyle::default()
             });
-        }
-        if field.read(cx)._subscription.is_none() {
-            let kept = field.downgrade();
-            let subscription = window.subscribe(&state, cx, move |state, event, window, cx| {
-                if let InputEvent::PressEnter {
-                    secondary,
-                    shift: false,
-                } = event
-                {
-                    let secondary = *secondary;
-                    let on = kept
-                        .upgrade()
-                        .and_then(|kept| kept.read(cx).on_enter.clone());
-                    if let Some(on) = on {
-                        on(secondary, window, cx);
-                    }
-                    return;
-                }
-                if matches!(event, InputEvent::Change) {
-                    let value = state.read(cx).value();
-                    let Some(kept) = kept.upgrade() else { return };
-                    // The step, from the words as they were: typing on in one run joins the last.
-                    let now = {
-                        let input = state.read(cx);
-                        let range = input.selected_range();
-                        history::ComposerWords {
-                            text: value.to_string(),
-                            start: range.start,
-                            end: range.end,
-                        }
-                    };
-                    kept.update(cx, |kept, _| {
-                        let before = std::mem::replace(&mut kept.last, now.clone());
-                        let whole = std::mem::take(&mut kept.whole);
-                        if let Some(history) = &kept.history {
-                            let typing = match now.text.len().cmp(&before.text.len()) {
-                                _ if whole => None,
-                                std::cmp::Ordering::Greater => {
-                                    Some(history::ComposerTyping::Insert)
-                                }
-                                std::cmp::Ordering::Less => Some(history::ComposerTyping::Delete),
-                                std::cmp::Ordering::Equal => None,
-                            };
-                            history.borrow_mut().wrote(before, now, typing);
-                        }
-                    });
-                    kept.update(cx, |kept, _| kept.given = value.clone());
-                    if let Some(on) = kept.read(cx).on_change.clone() {
-                        on(value, window, cx);
-                    }
-                }
-            });
-            field.update(cx, |kept, _| kept._subscription = Some(subscription));
-        }
-        field.update(cx, |kept, _| {
-            kept.given = p.value.clone();
-            kept.placeholder = placeholder_now.clone();
-            kept.on_change = on.on_change.clone();
-            kept.history = self.history.clone();
         });
-        if let Some(value) = from_outside {
-            put_words(
-                &field,
-                history::ComposerWords::caret_at_end(value.to_string()),
-                true,
-                window,
-                cx,
-            );
-        } else if let Some(history) = &self.history {
-            // Where the caret is in the words, for what is put in from outside the field to go there, as the web
-            // keeps it as the field is left.
-            let input = state.read(cx);
-            let range = input.selected_range();
-            let now = history::ComposerWords {
-                text: input.value().to_string(),
-                start: range.start,
-                end: range.end,
-            };
-            if history
-                .borrow()
-                .known()
-                .is_none_or(|known| known.text == now.text)
-            {
-                history.borrow_mut().wrote(now.clone(), now, None);
-            }
-        }
-
         // The caret first, then the focus: the words it goes among are the field's by now.
         if let Some(at) = self.takes_focus.as_ref().and_then(|take| take()) {
             state.update(cx, |input, cx| {
@@ -721,8 +390,10 @@ impl RenderOnce for Composer {
             (focused && input.selected_range().is_empty()).then(|| input.cursor())
         };
         let put: commanding::Put = {
-            let field = field.clone();
+            // The field keeps what its Enter does, which comes to this: held, it would keep itself.
+            let field = field.downgrade();
             Rc::new(move |text, caret, window, cx| {
+                let Some(field) = field.upgrade() else { return };
                 put_words(
                     &field,
                     history::ComposerWords::at(text, caret),
@@ -871,40 +542,7 @@ impl RenderOnce for Composer {
                     host.aria_placeholder(placeholder_now.clone())
                 })
                 .when_some(on.on_add_files.clone(), |host, add| {
-                    host.capture_action(move |_: &Paste, window, cx| {
-                        // What is pasted as files or a picture is added; words are the field's to paste.
-                        let Some(clipboard) = cx.read_from_clipboard() else {
-                            cx.propagate();
-                            return;
-                        };
-                        let mut paths = Vec::new();
-                        let mut pictures = Vec::new();
-                        for entry in clipboard.entries() {
-                            match entry {
-                                ClipboardEntry::ExternalPaths(external) => {
-                                    paths.extend(external.paths().iter().cloned())
-                                }
-                                ClipboardEntry::Image(image) => pictures.push(AddedFile {
-                                    path: None,
-                                    name: "image.png".into(),
-                                    size: image.bytes().len() as u64,
-                                    folder: false,
-                                    image: Some(std::sync::Arc::new(image.clone())),
-                                }),
-                                _ => {}
-                            }
-                        }
-                        if paths.is_empty() && pictures.is_empty() {
-                            cx.propagate();
-                            return;
-                        }
-                        // An action heard on its way down goes on to the field unless it is stopped.
-                        cx.stop_propagation();
-                        if !pictures.is_empty() {
-                            add(pictures, AddedBy::Paste, window, cx);
-                        }
-                        read_paths(paths, AddedBy::Paste, add.clone(), window, cx);
-                    })
+                    host.capture_action(move |_: &Paste, window, cx| pasted(&add, window, cx))
                 })
                 .when_some(self.history.clone(), |host, history| {
                     let (redo_history, undo_field, redo_field) =
@@ -1051,120 +689,20 @@ impl RenderOnce for Composer {
             })
             .element(Textarea::new(&state));
 
-        // The words arriving are what shows while they do: the newest stay in sight, until the person scrolls up to read
-        // earlier ones, and again from when they come back to the end.
-        let arriving = window
-            .use_keyed_state((id.clone(), "arriving"), cx, |_, _| ScrollHandle::new())
-            .read(cx)
-            .clone();
-        let newest = window.use_keyed_state((id.clone(), "newest"), cx, |_, _| 0f32);
-        // How far it goes is known once it is laid out: read after it, and followed on the frame after.
-        let following = interim.is_some().then(|| {
-            let (arriving, newest) = (arriving.clone(), newest.clone());
-            canvas(
-                move |_, window, cx| {
-                    let next = (f32::from(arriving.max_offset().y) - UNDER_LAST).max(0.);
-                    let was = *newest.read(cx);
-                    // At the newest as it was, give or take 4 px: following still.
-                    let follows = (f32::from(-arriving.offset().y) - was).abs() <= 4.;
-                    if follows && next != was {
-                        arriving.set_offset(point(px(0.), px(-next)));
-                        newest.update(cx, |newest, _| *newest = next);
-                        window.refresh_before_shown();
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size(px(0.))
-        });
-        if interim.is_none() && *newest.read(cx) != 0. {
-            newest.update(cx, |newest, _| *newest = 0.);
-        }
-        let overlay = interim.map(|interim| {
-            let value: Vec<char> = p.value.chars().collect();
-            let at = p
-                .dictation
-                .as_ref()
-                .and_then(|d| d.at)
-                .unwrap_or(value.len())
-                .min(value.len());
-            let before: String = value[..at].iter().collect();
-            let after: String = value[at..].iter().collect();
-            let gap_before = !before.is_empty() && !before.ends_with(char::is_whitespace);
-            let gap_after = !after.is_empty() && !after.starts_with(char::is_whitespace);
-            el(&STYLES, "interim")
-                .attr("aria-hidden", "true")
-                .on(div()
-                    .id((id.clone(), "interim"))
-                    .overflow_y_scroll()
-                    .track_scroll(&arriving))
-                // The words in a box of their own, as long as they are, in the one that scrolls.
-                .child(
-                    El::new()
-                        .child(el(&STYLES, "written").tag("span").text(before))
-                        .when(gap_before, |words| words.text(" "))
-                        .child(El::new().tag("span").text(interim))
-                        .when(gap_after, |words| words.text(" "))
-                        .child(el(&STYLES, "written").tag("span").text(after)),
-                )
-        });
-        // A command picked reads as one, in cobalt, and what it takes is written ahead of the caret in grey.
-        let command_words = picked_command.as_ref().map(|picked| {
-            let value = typed.as_ref();
-            let head = value.len() - picked.words.len();
-            let said = picked.exact.as_ref().map_or(0, |exact| {
-                picked.words.len() - picked.words.trim_start().len() + exact.name.len()
-            });
-            let (command, rest) = value.split_at((head + said).min(value.len()));
-            let ahead = picked
-                .words
-                .trim()
-                .is_empty()
-                .then(|| picked.command.takes.clone())
-                .flatten();
-            el(&STYLES, "commandWords")
-                .attr("aria-hidden", "true")
-                .child(
-                    el(&STYLES, "commandName")
-                        .tag("span")
-                        .text(command.to_string()),
-                )
-                .text(rest.to_string())
-                .when_some(ahead, |words, ahead| {
-                    words.child(el(&STYLES, "ahead").tag("span").text(ahead))
-                })
-        });
+        let arriving = arriving(&id, interim, &p, window, cx);
+        let command_words = picked_command
+            .as_ref()
+            .map(|picked| command_words(&typed, picked));
         // The picks in the words, each a chip, drawn over the field's own letters, which go clear under them.
         let picked_words = (!machine.picked.is_empty()).then(|| {
             crate::picked_words::PickedWords::new(typed.clone(), machine.picked.clone())
                 .class(&STYLES, "pickedWords")
                 .el()
         });
-        // The wheel over the field turns the words arriving, which take no pointer of their own. Where it leaves them
-        // says whether the newest are followed from there: at their end, give or take 4 px, and nowhere else.
-        // The field stands on it whether words arrive or not: what it holds is known by it, and stays what it was.
-        let arrives = overlay.is_some();
-        let read_earlier = div()
-            .id((id.clone(), "read-earlier"))
-            .when(arrives, |field| {
-                field.on_scroll(move |event, window, cx| {
-                    let turned = f32::from(event.delta.pixel_delta(px(20.)).y);
-                    let most = f32::from(arriving.max_offset().y);
-                    let far = (turned - f32::from(-arriving.offset().y)).clamp(-most, 0.);
-                    arriving.set_offset(point(px(0.), px(far)));
-                    let at_end = (-far - (most - UNDER_LAST).max(0.)).abs() <= 4.;
-                    newest.update(cx, |newest, _| {
-                        *newest = if at_end { -far } else { f32::NAN };
-                    });
-                    window.refresh();
-                    cx.stop_propagation();
-                })
-            });
         let field_el = el(&STYLES, "field")
-            .on(read_earlier)
-            .when_some(overlay, |field, overlay| field.child(overlay))
-            .when_some(following, El::element)
+            .on(arriving.under)
+            .when_some(arriving.words, |field, words| field.child(words))
+            .when_some(arriving.following, El::element)
             .when_some(command_words, |field, words| field.child(words))
             .when_some(picked_words, |field, words| field.child(words))
             .child(textarea)
@@ -1239,43 +777,14 @@ impl RenderOnce for Composer {
             })
         };
 
-        // Hearing you: the recording button, your voice drawn as bars, how long, and the stop.
-        let recording: Option<El> = p.dictation.as_ref().and_then(|d| {
-            let elapsed = d.elapsed.clone()?;
-            let stop = on.on_stop_dictation.clone();
-            let levels = d.levels.clone().unwrap_or_else(|| vec![0.; 12]);
-            Some(
-                RecButton {
-                    id: (id.clone(), "recording").into(),
-                    label: t.stop_dictating(&elapsed).into(),
-                    forced: self.rec_forced,
-                    on_click: stop,
-                }
-                .make(window, cx)
-                .child(
-                    el(&STYLES, "wave")
-                        .tag("span")
-                        .attr("aria-hidden", "true")
-                        // Each bar grows and brightens with its level: named for the motion capture as the web
-                        // names an element with no class of its own, its tag under its parent's class.
-                        // Its opacity is set here: the engine reads no `calc()` of plain numbers, so the module's
-                        // `opacity: calc(0.35 + var(--l, 0) * 0.65)` would stand at its first term.
-                        .children(levels.into_iter().enumerate().map(|(at, level)| {
-                            let level = level.clamp(0., 1.);
-                            El::new()
-                                .tag("i")
-                                .style("--l", format!("{level}"))
-                                .style("opacity", format!("{}", 0.35 + level * 0.65))
-                                .on(div().id(("level", at)))
-                                .finish(|bar| bar.part("wave i").into_any_element())
-                        })),
-                )
-                .text(elapsed)
-                .child(
-                    El::new()
-                        .tag("svg")
-                        .styling(Icon::new(IconName::Square).size(11.)),
-                ),
+        let recording = p.dictation.as_ref().and_then(|d| {
+            recording(
+                &id,
+                d,
+                on.on_stop_dictation.clone(),
+                self.rec_forced,
+                window,
+                cx,
             )
         });
         // The microphone's focus, which its tray takes as it opens to ask something.
@@ -1288,91 +797,24 @@ impl RenderOnce for Composer {
             window,
             cx,
         );
-        let mic: Option<AnyElement> =
-            p.dictation
-                .as_ref()
-                .filter(|d| d.elapsed.is_none())
-                .map(|d| {
-                    let label = if d.busy {
-                        t.dictate_busy.clone()
-                    } else if let Some(progress) = d.progress {
-                        t.dictate_progress((progress.clamp(0., 1.) * 100.).round() as f64)
-                    } else {
-                        t.dictate.clone()
-                    };
-                    let mut mic = IconButton::new((id.clone(), "mic"), IconName::Mic, label)
-                        .busy(d.busy)
-                        .track_focus(&mic_focus);
-                    if let Some(kbd) = &d.kbd {
-                        mic = mic.kbd(kbd.clone());
-                    }
-                    if let (false, Some(progress)) = (d.busy, d.progress) {
-                        mic = mic.progress(progress);
-                    }
-                    if let Some(expanded) = d.expanded {
-                        mic = mic.expanded(expanded);
-                    }
-                    match (
-                        d.elapsed.is_some(),
-                        &on.on_stop_dictation,
-                        &on.on_start_dictation,
-                    ) {
-                        (true, Some(stop), _) => {
-                            let stop = stop.clone();
-                            mic = mic.on_click(move |_, window, cx| stop(window, cx));
-                        }
-                        (false, _, Some(start)) => {
-                            let start = start.clone();
-                            mic = mic.on_click(move |_, window, cx| start(window, cx));
-                        }
-                        _ => {}
-                    }
-                    mic.into_any_element()
-                });
+        let mic = p
+            .dictation
+            .as_ref()
+            .filter(|d| d.elapsed.is_none())
+            .map(|d| mic(&id, d, &on, &mic_focus));
 
         let inputs = p
             .dictation
             .as_ref()
             .zip(on.on_choose_input.clone())
             .map(|(d, choose)| {
-                let forced = self.inputs_forced;
-                let label: SharedString = t.choose_input.clone().into();
-                let trigger_id: ElementId = (id.clone(), "inputs").into();
-                let trigger = OpenWith(Box::new(move |opening| {
-                    (
-                        InputsButton {
-                            id: trigger_id,
-                            label,
-                            expanded: opening.expanded.unwrap_or(false),
-                            focus: opening.focus,
-                            forced,
-                        }
-                        .into_any_element(),
-                        true,
-                    )
-                }));
-                let listed = d.inputs.clone().unwrap_or_default();
-                let chosen = d.input.clone().unwrap_or_default();
-                let group =
-                    MenuRadioGroup::new(t.inputs.clone(), chosen)
-                        .on_change(move |id, window, cx| {
-                            choose((!id.is_empty()).then_some(id), window, cx)
-                        })
-                        .child(MenuRadioItem::new("", t.system_default.clone()))
-                        .children(listed.iter().map(|input| {
-                            MenuRadioItem::new(input.id.clone(), input.label.clone())
-                        }));
-                let mut menu = Menu::new((id.clone(), "inputs-menu"), trigger, t.inputs.clone())
-                    .placement(Placement::Above)
-                    .align(Align::End)
-                    .width(260.);
-                if listed.is_empty() {
-                    menu = menu.note(t.inputs_note.clone());
-                }
-                if let Some(on) = on.on_open_inputs.clone() {
-                    menu = menu.on_open_change(move |open, window, cx| on(open, window, cx));
-                }
-                menu.child(group).into_any_element()
+                inputs(
+                    &id,
+                    d,
+                    choose,
+                    on.on_open_inputs.clone(),
+                    self.inputs_forced,
+                )
             });
 
         let send_now = can_send_now.then(|| {
@@ -1441,117 +883,7 @@ impl RenderOnce for Composer {
                     .when_some(action, |right, action| right.element(action)),
             );
 
-        // What was sent while the agent worked.
-        let queue = (!p.queued.is_empty()).then(|| {
-            let count = p.queued.len() as f64;
-            el(&STYLES, "queue")
-                .tag("section")
-                .on(div()
-                    .id((id.clone(), "queue"))
-                    .role(Role::Region)
-                    .aria_label(SharedString::from(t.queued(count))))
-                .observed()
-                .child(
-                    el(&STYLES, "queueHead")
-                        .tag("span")
-                        .child(
-                            El::new()
-                                .tag("svg")
-                                .styling(Icon::new(IconName::Clock).size(11.)),
-                        )
-                        .text(t.queued(count)),
-                )
-                .child(
-                    el(&STYLES, "queueList")
-                        .tag("ol")
-                        .on(div().id((id.clone(), "queue-list")).role(Role::List))
-                        .observed()
-                        .children(p.queued.iter().map(|q| {
-                            let item: ElementId = (id.clone(), format!("queued-{}", q.id)).into();
-                            let li = el(&STYLES, "queued")
-                                .tag("li")
-                                .attr("data-item", q.id.clone())
-                                .on(div().id(item.clone()).role(Role::ListItem));
-                            let li = match q.r#move.clone() {
-                                Some(key) => {
-                                    let still = q.text.clone();
-                                    (li.attr("data-move", key.clone())).finish(move |li| {
-                                        message(&key, li, |item| {
-                                            item.copy(move |_, _| {
-                                                el(&STYLES, "queued")
-                                                    .child(
-                                                        el(&STYLES, "queuedText")
-                                                            .tag("span")
-                                                            .text(still.clone()),
-                                                    )
-                                                    .into_any_element()
-                                            })
-                                        })
-                                    })
-                                }
-                                None => li.observed(),
-                            };
-                            li.child(
-                                el(&STYLES, "queuedText")
-                                    .tag("span")
-                                    .text(q.text.clone())
-                                    .when_some(q.attached.clone(), |words, attached| {
-                                        words.child(el(&STYLES, "queuedAttached").tag("span").text(
-                                            format!(
-                                                "{}{attached}",
-                                                if q.text.is_empty() { "" } else { " · " }
-                                            ),
-                                        ))
-                                    }),
-                            )
-                            .when_some(on.on_edit_queued.clone(), |li, edit| {
-                                let qid = q.id.clone();
-                                li.child(
-                                    el(&STYLES, "queuedEdit").element(
-                                        LinkButton::new(
-                                            (item.clone(), "edit"),
-                                            t.edit_queued.clone(),
-                                        )
-                                        .on_click(
-                                            move |_, window, cx| edit(qid.clone(), window, cx),
-                                        ),
-                                    ),
-                                )
-                            })
-                            .when_some(on.on_send_queued_now.clone(), |li, now| {
-                                let qid = q.id.clone();
-                                li.child(
-                                    el(&STYLES, "queuedEdit").element(
-                                        LinkButton::new(
-                                            (item.clone(), "now"),
-                                            t.send_queued_now.clone(),
-                                        )
-                                        .on_click(
-                                            move |_, window, cx| now(qid.clone(), window, cx),
-                                        ),
-                                    ),
-                                )
-                            })
-                            .when_some(
-                                on.on_unqueue.clone(),
-                                |li, unqueue| {
-                                    let qid = q.id.clone();
-                                    li.element(
-                                        IconButton::new(
-                                            (item.clone(), "unqueue"),
-                                            IconName::Close,
-                                            t.unqueue(&q.text),
-                                        )
-                                        .size(IconButtonSize::Small)
-                                        .on_click(
-                                            move |_, window, cx| unqueue(qid.clone(), window, cx),
-                                        ),
-                                    )
-                                },
-                            )
-                        })),
-                )
-        });
+        let queue = queue(&id, &p.queued, &on);
 
         // What is attached: comments, images, then files.
         // An attachment taken off: the composer takes the focus its button had, so Undo is a key away, without going
@@ -1576,184 +908,19 @@ impl RenderOnce for Composer {
             (note, arrived, not_sent).hash(&mut hasher);
             hasher.finish()
         };
-        let lists = list_motion(
-            (id.clone(), "attached-motion"),
-            vec![(
-                SharedString::from("attached"),
-                (self.comments.iter())
-                    .map(CommentChip::key)
-                    .chain(p.images.iter().map(|image| image.id.clone()))
-                    .chain(p.files.iter().map(|file| file.id.clone()))
-                    .collect(),
-            )],
-            MotionOptions {
-                enter: Enter::Grow,
-                revision: over_them,
-                ..MotionOptions::default()
+        let attachments = attachments(
+            &id,
+            Attached {
+                comments: self.comments,
+                images: &p.images,
+                files: &p.files,
             },
+            &on,
+            form_focus.as_ref(),
+            over_them,
             window,
             cx,
         );
-        let attachments = (attached > 0).then(|| {
-            let list = el(&STYLES, "images")
-                .tag("ul")
-                .on(div()
-                    .id((id.clone(), "attached"))
-                    .role(Role::List)
-                    .aria_label(SharedString::from(t.attachments(attached as f64))))
-                .finish({
-                    let lists = lists.clone();
-                    move |host| lists.root(host.observe()).into_any_element()
-                })
-                .children(self.comments.into_iter().map(|comment| {
-                    let (lists, key, still) = (lists.clone(), comment.key(), comment.still());
-                    let form_focus = form_focus.clone();
-                    // Its button's focus goes to the composer, as the other attachments' does.
-                    let comment = comment.then_removed(move |window, cx| {
-                        if let Some(form) = &form_focus {
-                            form.focus(window, cx);
-                        }
-                    });
-                    El::new()
-                        .tag("li")
-                        .on(div()
-                            .id((id.clone(), format!("comment-{key}")))
-                            .role(Role::ListItem))
-                        .finish(move |host| {
-                            lists
-                                .item(key, div().child(host.observe()))
-                                .copy(still)
-                                .into_any_element()
-                        })
-                        .element(comment)
-                }));
-            let list = list.children(p.images.iter().map(|image| {
-                let item: ElementId = (id.clone(), format!("image-{}", image.id)).into();
-                let shown = if image.reading {
-                    El::new().element(
-                        Spinner::new((item.clone(), "reading"))
-                            .size(SpinnerSize::Small)
-                            .label(t.reading_image(&image.name)),
-                    )
-                } else {
-                    picture(image, &item, true)
-                };
-                el(&STYLES, "image")
-                    .tag("li")
-                    .on(div().id(item.clone()).role(Role::ListItem))
-                    .finish({
-                        let (lists, key) = (lists.clone(), image.id.clone());
-                        let still = image_still(
-                            image.clone(),
-                            item.clone(),
-                            on.on_remove_image
-                                .is_some()
-                                .then(|| t.remove_image(&image.name).into()),
-                        );
-                        // Moved as a whole, which its own box is not a part of.
-                        move |host| {
-                            lists
-                                .item(key, div().child(host.observe()))
-                                .copy(still)
-                                .into_any_element()
-                        }
-                    })
-                    .child(shown)
-                    .when_some(on.on_remove_image.clone(), |li, remove| {
-                        let image_id = image.id.clone();
-                        li.element(
-                            IconButton::new(
-                                (item.clone(), "remove"),
-                                IconName::Close,
-                                t.remove_image(&image.name),
-                            )
-                            .dressed(|button| button.class(&STYLES, "imageRemove"))
-                            .size(IconButtonSize::Small)
-                            .on_click({
-                                let form_focus = form_focus.clone();
-                                move |_, window, cx| {
-                                    remove(image_id.clone(), window, cx);
-                                    if let Some(form) = &form_focus {
-                                        form.focus(window, cx);
-                                    }
-                                }
-                            }),
-                        )
-                    })
-            }));
-            list.children(p.files.iter().map(|file| {
-                let item: ElementId = (id.clone(), format!("file-{}", file.id)).into();
-                el(&STYLES, "file")
-                    .tag("li")
-                    .on(div().id(item.clone()).role(Role::ListItem))
-                    .finish({
-                        let (lists, key) = (lists.clone(), file.id.clone());
-                        let still = file_still(
-                            file.clone(),
-                            item.clone(),
-                            on.on_remove_file
-                                .is_some()
-                                .then(|| t.remove_image(&file.name).into()),
-                        );
-                        move |host| {
-                            lists
-                                .item(key, div().child(host.observe()))
-                                .copy(still)
-                                .into_any_element()
-                        }
-                    })
-                    .child(el(&STYLES, "fileIcon").tag("span").map(|icon| {
-                        if file.reading {
-                            icon.element(
-                                Spinner::new((item.clone(), "reading"))
-                                    .size(SpinnerSize::Small)
-                                    .label(t.reading_image(&file.name)),
-                            )
-                        } else {
-                            icon.child(
-                                El::new().tag("svg").styling(
-                                    Icon::new(if file.folder {
-                                        IconName::Folder
-                                    } else {
-                                        IconName::File
-                                    })
-                                    .size(13.),
-                                ),
-                            )
-                        }
-                    }))
-                    .child(
-                        el(&STYLES, "fileMain")
-                            .tag("span")
-                            .child(el(&STYLES, "fileName").tag("span").text(file.name.clone()))
-                            .when_some(file.meta.clone(), |main, meta| {
-                                main.child(el(&STYLES, "fileMeta").tag("span").text(meta))
-                            }),
-                    )
-                    .when_some(on.on_remove_file.clone(), |li, remove| {
-                        let file_id = file.id.clone();
-                        li.child(
-                            el(&STYLES, "fileRemove").element(
-                                IconButton::new(
-                                    (item.clone(), "remove"),
-                                    IconName::Close,
-                                    t.remove_image(&file.name),
-                                )
-                                .size(IconButtonSize::Small)
-                                .on_click({
-                                    let form_focus = form_focus.clone();
-                                    move |_, window, cx| {
-                                        remove(file_id.clone(), window, cx);
-                                        if let Some(form) = &form_focus {
-                                            form.focus(window, cx);
-                                        }
-                                    }
-                                }),
-                            ),
-                        )
-                    })
-            }))
-        });
 
         let problem = on
             .on_add_files
@@ -1861,50 +1028,16 @@ impl RenderOnce for Composer {
             .child(field_el)
             .child(bar);
 
-        let floats = (self.carried.is_some() || !self.above.is_empty() || !self.notice.is_empty())
-            .then(|| {
-                // What stays on the edge glides to where another's change of shape put it (`othersIn`). Told by its
-                // place among as many: with one more or fewer, which is which can't be told, and nothing glides.
-                let edge = edge_held((id.clone(), "floats"), window, cx);
-                let held = |slot: &'static str, all: Vec<AnyElement>| {
-                    let (edge, count) = (edge.clone(), all.len());
-                    all.into_iter().enumerate().map(move |(at, one)| {
-                        edge.held(format!("{slot}-{at}-{count}"), one)
-                            .into_any_element()
-                    })
-                };
-                let floats = el(&STYLES, "floats")
-                    .attr("data-composer-floats", "")
-                    .when_some(self.carried, |floats, carried| {
-                        let carried = held("carried", vec![carried]);
-                        floats.child(carried.fold(el(&STYLES, "carried"), El::element))
-                    })
-                    .when(!self.above.is_empty(), |floats| {
-                        let above = held("above", self.above);
-                        floats.child(above.fold(el(&STYLES, "above"), El::element))
-                    })
-                    .when(!self.notice.is_empty(), |floats| {
-                        // Each in a box of its own, which `.notice > * + *` sets apart from the one above it.
-                        let alone = self.notice.len() == 1;
-                        let left = Rc::new(NoticeLeft::default());
-                        let notice = held("notice", self.notice).fold(
-                            el(&STYLES, "notice"),
-                            |box_, line| {
-                                let line = Provide::new(left.clone(), line);
-                                box_.child(El::new().element(line))
-                            },
-                        );
-                        let edge = edge.clone();
-                        floats.child(notice.when(alone, |notice| {
-                            notice.around(move |notice| left.leaves(&edge, notice))
-                        }))
-                    })
-                    .when_some(
-                        telling_floats((id.clone(), "telling-floats"), window, cx),
-                        El::element,
-                    );
-                floats.around(move |floats| edge.scope(floats).into_any_element())
-            });
+        let floats = floats(
+            &id,
+            Floating {
+                carried: self.carried,
+                above: self.above,
+                notice: self.notice,
+            },
+            window,
+            cx,
+        );
 
         el(&STYLES, "stack")
             .attr("data-tray-host", "")
@@ -1976,327 +1109,9 @@ struct Finish {
     not_sent: bool,
 }
 
-/// Beside the microphone: which microphone it hears.
-#[derive(IntoElement)]
-struct InputsButton {
-    id: ElementId,
-    label: SharedString,
-    expanded: bool,
-    focus: gpui_kit::FocusHandle,
-    forced: Forced,
-}
-
-impl RenderOnce for InputsButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (root, pointer) = Pressable {
-            focus: Some(self.focus),
-            expanded: Some(self.expanded),
-            ..Pressable::new(self.id.clone(), self.label, self.forced)
-        }
-        .build(window, cx);
-        el(&STYLES, "inputs")
-            .tag("button")
-            .attr(
-                "aria-expanded",
-                if self.expanded { "true" } else { "false" },
-            )
-            .id(self.id)
-            .pointer(pointer)
-            .on(root)
-            .finish(|button| {
-                button
-                    .aria(Aria {
-                        has_popup: Some(althar_kit::aria::HasPopup::Menu),
-                        ..Aria::default()
-                    })
-                    .observe()
-                    .into_any_element()
-            })
-            .child(
-                El::new()
-                    .tag("svg")
-                    .styling(Icon::new(IconName::ChevronD).size(10.)),
-            )
-    }
-}
-
-/// The recording button: pressed, dictation stops.
-struct RecButton {
-    id: ElementId,
-    label: SharedString,
-    forced: Forced,
-    on_click: Option<Then>,
-}
-
-impl RecButton {
-    fn make(self, window: &mut Window, cx: &mut App) -> El {
-        let on = self.on_click;
-        let (root, pointer) = Pressable {
-            on_click: on.map(|on| {
-                Rc::new(
-                    move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
-                        on(window, cx)
-                    },
-                ) as althar_kit::primitives::ClickHandler
-            }),
-            ..Pressable::new(self.id.clone(), self.label, self.forced)
-        }
-        .build(window, cx);
-        el(&STYLES, "recButton")
-            .tag("button")
-            .attr("type", "button")
-            .id(self.id)
-            .pointer(pointer)
-            .on(root)
-            .observed()
-    }
-}
-
-/// A picture as the composer draws it: an address the app serves, or a story's.
-fn drawn(src: &str) -> Option<gpui_kit::Img> {
-    althar_kit::foundations::picture::addressed(src).or_else(|| svg_data(src).map(gpui_kit::img))
-}
-
-/// An image a `data:` URL holds in SVG, as the stories give one: its bytes, drawn as GPUI draws an SVG. Another kind of
-/// source (a file, a remote URL) is the consumer's to read and give as one of these until the app hands images over.
-fn svg_data(src: &str) -> Option<std::sync::Arc<gpui_kit::Image>> {
-    let rest = src.strip_prefix("data:image/svg+xml")?;
-    let (head, body) = rest.split_once(',')?;
-    let bytes = if head.ends_with(";base64") {
-        return None;
-    } else {
-        percent_decoded(body)
-    };
-    Some(std::sync::Arc::new(gpui_kit::Image::from_bytes(
-        gpui_kit::ImageFormat::Svg,
-        bytes,
-    )))
-}
-
-/// `%XX` escapes undone, as a URL's text is read.
-fn percent_decoded(text: &str) -> Vec<u8> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        let hex = |b: u8| (b as char).to_digit(16);
-        match (
-            bytes[at],
-            bytes.get(at + 1).copied().and_then(hex),
-            bytes.get(at + 2).copied().and_then(hex),
-        ) {
-            (b'%', Some(high), Some(low)) => {
-                out.push((high * 16 + low) as u8);
-                at += 3;
-            }
-            (byte, _, _) => {
-                out.push(byte);
-                at += 1;
-            }
-        }
-    }
-    out
-}
-
-/// An image attached, as it shows: itself, or a mark in its place where its source isn't one drawn here. `named`, a
-/// screen reader reads it; the copy of one that goes is only seen.
-fn picture(image: &ComposerImage, item: &ElementId, named: bool) -> El {
-    let host = |own: &'static str| {
-        div().id((item.clone(), own)).when(named, |host| {
-            host.role(Role::Image).aria_label(image.name.clone())
-        })
-    };
-    let shown = match image.src.as_deref().and_then(drawn) {
-        Some(picture) => el(&STYLES, "imageThumb")
-            .tag("img")
-            .attr("src", image.src.clone().unwrap_or_default())
-            .attr("alt", image.name.clone())
-            .on(host("thumb"))
-            .element(
-                // Out of flow, so its own size takes no part in the box's: the box is `.imageThumb`'s.
-                picture
-                    .absolute()
-                    .size_full()
-                    .object_fit(gpui_kit::ObjectFit::Cover),
-            ),
-        None => el(&STYLES, "imagePlaceholder")
-            .tag("span")
-            .on(host("placeholder"))
-            .child(
-                El::new()
-                    .tag("svg")
-                    .styling(Icon::new(IconName::Image).size(14.)),
-            ),
-    };
-    if named { shown.observed() } else { shown }
-}
-
-/// An image taken off, as it stood, for the list to fade.
-fn image_still(
-    image: ComposerImage,
-    id: ElementId,
-    remove: Option<SharedString>,
-) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
-    move |_, _| {
-        let still: ElementId = (id.clone(), "still").into();
-        el(&STYLES, "image")
-            .tag("li")
-            .id(still.clone())
-            .on(div().id(still.clone()))
-            .finish(|host| host.part("image").into_any_element())
-            .child(picture(&image, &still, false))
-            .when_some(remove.clone(), |li, label| {
-                li.child(
-                    el(&STYLES, "imageRemove").element(
-                        IconButton::new((still.clone(), "remove"), IconName::Close, label)
-                            .size(IconButtonSize::Small),
-                    ),
-                )
-            })
-            .into_any_element()
-    }
-}
-
-/// A file's chip as it stood, to fade where it was once it is taken off: nothing in it answers.
-fn file_still(
-    file: ComposerFile,
-    id: ElementId,
-    remove: Option<SharedString>,
-) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
-    move |_, _| {
-        el(&STYLES, "file")
-            .tag("li")
-            .id((id.clone(), "still"))
-            .on(div().id((id.clone(), "still")))
-            // As it goes it is the part the web's motion names by its class.
-            .finish(|host| host.part("file").into_any_element())
-            .child(
-                el(&STYLES, "fileIcon").tag("span").child(
-                    El::new().tag("svg").styling(
-                        Icon::new(if file.folder {
-                            IconName::Folder
-                        } else {
-                            IconName::File
-                        })
-                        .size(13.),
-                    ),
-                ),
-            )
-            .child(
-                el(&STYLES, "fileMain")
-                    .tag("span")
-                    .child(el(&STYLES, "fileName").tag("span").text(file.name.clone()))
-                    .when_some(file.meta.clone(), |main, meta| {
-                        main.child(el(&STYLES, "fileMeta").tag("span").text(meta))
-                    }),
-            )
-            .when_some(remove.clone(), |li, label| {
-                li.child(
-                    el(&STYLES, "fileRemove").element(
-                        IconButton::new((id.clone(), "still-remove"), IconName::Close, label)
-                            .size(IconButtonSize::Small),
-                    ),
-                )
-            })
-            .into_any_element()
-    }
-}
-
-/// Whether a key is Undo (`Some(true)`) or Redo (`Some(false)`), as the web's `historyKey` reads one: ⌘Z and ⇧⌘Z,
-/// or Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y.
-fn history_key(event: &KeyDownEvent) -> Option<bool> {
-    let pressed = &event.keystroke;
-    if !keys::command_down(&event.keystroke.modifiers) || pressed.modifiers.alt {
-        return None;
-    }
-    match pressed.key.as_str() {
-        "z" => Some(!pressed.modifiers.shift),
-        "y" if !cfg!(target_os = "macos") && !pressed.modifiers.shift => Some(false),
-        _ => None,
-    }
-}
-
-/// Undo or Redo, as the composer's history has them: the words put back in the field, the caret where it was, and the
-/// consumer told; an attachment's step is the consumer's own to put back.
-fn step_history(
-    history: &SharedHistory,
-    field: &Entity<Field>,
-    back: bool,
-    dictating: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let mut put = None;
-    {
-        let mut history = history.borrow_mut();
-        let mut take = |words: &history::ComposerWords| put = Some(words.clone());
-        // While dictation writes into the field its words stay as they are, for what is said to land where it was
-        // meant to: an attachment alone is put back.
-        let put: Option<&mut dyn FnMut(&history::ComposerWords)> =
-            if dictating { None } else { Some(&mut take) };
-        if back {
-            history.undo(put, cx);
-        } else {
-            history.redo(put, cx);
-        }
-    }
-    if let Some(words) = put {
-        put_words(field, words, false, window, cx);
-    }
-    window.refresh();
-}
-
-/// What `A` changes in the field is a step of its own, never joined to the typing before it, as a paste is on the web.
-fn whole_step<A: gpui_kit::Action>(host: Stateful<Div>, field: &Entity<Field>) -> Stateful<Div> {
-    let field = field.clone();
-    host.capture_action(move |_: &A, window, cx| {
-        field.update(cx, |kept, _| kept.whole = true);
-        // Where it changed nothing, what is typed next is typing all the same.
-        let field = field.clone();
-        window.on_next_frame(move |_, cx| field.update(cx, |kept, _| kept.whole = false));
-        cx.propagate();
-    })
-}
-
-/// Puts words in the field from outside its typing (a command, a pick, Undo), the caret or selection where they say,
-/// and tells the consumer; `record`, as a step of the history of their own, which typing on doesn't join.
-fn put_words(
-    field: &Entity<Field>,
-    words: history::ComposerWords,
-    record: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let (state, on_change) = {
-        let kept = field.read(cx);
-        (kept.state.clone(), kept.on_change.clone())
-    };
-    field.update(cx, |kept, _| {
-        let before = std::mem::replace(&mut kept.last, words.clone());
-        if let (true, Some(history)) = (record, &kept.history) {
-            history.borrow_mut().wrote(before, words.clone(), None);
-        }
-    });
-    state.update(cx, |input, cx| {
-        input.set_value(words.text.clone(), window, cx);
-        input.set_selected_range(words.start..words.end, cx);
-    });
-    if let Some(on) = on_change {
-        on(words.text.into(), window, cx);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_data_url_is_read_back_to_its_bytes() {
-        assert_eq!(percent_decoded("%3Csvg%20x%3D%221%22%3E"), b"<svg x=\"1\">");
-        assert_eq!(percent_decoded("100%"), b"100%");
-        assert!(svg_data("data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E").is_some());
-        assert!(svg_data("data:image/png;base64,AAAA").is_none());
-    }
 
     #[test]
     fn the_keys_are_the_systems() {

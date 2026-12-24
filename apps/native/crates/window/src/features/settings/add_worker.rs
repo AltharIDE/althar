@@ -310,7 +310,7 @@ pub fn connect_of(setup: &WorkerSetup, joins: Joins, overdue: bool) -> Option<Wo
         ..AwayFacts::default()
     };
     says(
-        Some(away_view_of(named, &facts, jiff::Timestamp::now())),
+        Some(away_view_of(named, &facts, althar_words::clock::now())),
         Some(match found {
             WorkerReachFound::Off => t.no_ssh.to_owned(),
             WorkerReachFound::Elsewhere => t.elsewhere.to_owned(),
@@ -477,7 +477,7 @@ fn said_or(said: String, else_: &str) -> String {
 
 /// Now, in milliseconds since the epoch, as a workspace says when a code runs out.
 fn epoch() -> f64 {
-    jiff::Timestamp::now().as_millisecond() as f64
+    althar_words::clock::now().as_millisecond() as f64
 }
 
 impl AddWorker {

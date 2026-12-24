@@ -5,34 +5,29 @@
 //! through, and where an agent runs it its own way, its own lines beside the others'. Each file's foot says whose it
 //! is, what can be done there, and its sign-in. Its tool count sits at the head's end, where it is known; Remove…,
 //! quiet in the danger colour, under everything, asks first.
-//!
-//! The file actions (Take it out, Put it back, Use this way) are drawn here from `LinkButton`'s module, since the kit's
-//! `LinkButton` has no `aria-label` of its own to name them by (`Take linear out of Codex`).
 
 use std::rc::Rc;
 
 use althar_kit::{
     aria::AriaExt as _,
-    css::{El, Module, el},
-    forced::{self, Kind},
+    css::{El, el},
     foundations::{BrandMark, Icon, IconName},
     observe::Observe as _,
     primitives::{
-        Button, ButtonSize, ButtonVariant, Dialog, HeadingLevel, Path, Pressable, Problem,
-        Skeleton, SkeletonShape, Tooltip, VisuallyHidden, provided,
+        Button, ButtonSize, ButtonVariant, HeadingLevel, LinkButton, Path, Problem, ProblemSize,
+        Skeleton, SkeletonShape, Tooltip, VisuallyHidden,
     },
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use super::{
     STYLES,
-    server_tiles::escape_back,
-    tool_parts::{ProjectPicks, RemoveAction, RoleSwitches, TilesFailed, under},
+    sheet::{Asking, Do, OnProject, OnRoles, Question, which_projects, who_gets},
+    tool_parts::{RemoveAction, TilesFailed, under},
     tools::{
         ServerTileModel, ToolAgentView, ToolFileState, ToolFileView, ToolHereState,
         ToolProjectView, ToolRoleId, ToolSignInState,
@@ -44,12 +39,6 @@ use crate::{
     setting_parts::SettingDrill,
 };
 
-/// `LinkButton.module.css`, which the file actions are drawn from.
-static LINK: Module = Module::new("primitives/LinkButton/LinkButton.module.css");
-
-type Do = Rc<dyn Fn(&mut Window, &mut App)>;
-type OnRoles = Rc<dyn Fn(Vec<ToolRoleId>, &mut Window, &mut App)>;
-type OnProject = Rc<dyn Fn(&SharedString, bool, &mut Window, &mut App)>;
 type OnAgentOut = Rc<dyn Fn(&SharedString, bool, &mut Window, &mut App)>;
 type OnAgent = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
@@ -59,10 +48,6 @@ fn has(state: ToolFileState) -> bool {
         ToolFileState::Yours | ToolFileState::Copied | ToolFileState::Differs
     )
 }
-
-/// Given to a sheet its tiles no longer show: it draws only its dialog, closed, so that one taken away as it asked
-/// leaves its copy fading, as the web's `Dialog` does as it unmounts.
-pub(super) struct SheetGone;
 
 /// A server opened out: what it runs, who gets it, which projects, each agent's own file, and removing it.
 #[derive(IntoElement)]
@@ -221,16 +206,9 @@ impl RenderOnce for ServerSheet {
             &words().kit.setup.tool_words,
         );
         let id = self.id.clone();
-        // Whether it asks to remove it; nothing until it has, so that there is no dialog to leave.
-        let asking = window.use_keyed_state((id.clone(), "asking"), cx, |_, _| None::<bool>);
-        let gone = provided::<SheetGone>().is_some();
-        if gone {
-            asking.update(cx, |asked, _| *asked = asked.map(|_| false));
-        }
-        let asked = *asking.read(cx);
-        if gone && asked.is_none() {
+        let Some(asking) = Asking::of(&id, window, cx) else {
             return div().absolute().into_any_element();
-        }
+        };
         let server = self.server;
         let agents = self.agents;
         let name_of = |agent: &str| -> SharedString {
@@ -286,8 +264,7 @@ impl RenderOnce for ServerSheet {
                     div().into_any_element()
                 })
                 .note(Said::element(
-                    Problem::new((id.clone(), "failed"), why.clone())
-                        .size(althar_kit::primitives::ProblemSize::Small),
+                    Problem::new((id.clone(), "failed"), why.clone()).size(ProblemSize::Small),
                 ))
                 .described(why),
             );
@@ -303,49 +280,22 @@ impl RenderOnce for ServerSheet {
                     .into_any_element()
             },
         ));
-        {
-            let (name, roles, on_roles) = (
-                server.name.clone(),
-                server.roles.clone(),
-                self.on_roles.clone(),
-            );
-            let switches_id = (id.clone(), "roles");
-            list = list.rows(SettingRow::new(
-                (id.clone(), "who-gets"),
-                tw.who_gets_label,
-                move |_, _, _| {
-                    let mut switches = RoleSwitches::new(switches_id, name, roles, tw);
-                    if let Some(on_roles) = on_roles {
-                        switches = switches
-                            .on_change(move |roles, window, cx| on_roles(roles, window, cx));
-                    }
-                    switches.into_any_element()
-                },
-            ));
+        list = list.rows(who_gets(
+            &id,
+            &server.name,
+            &server.roles,
+            self.on_roles.clone(),
+        ));
+        let on_project = self.on_project.filter(|_| server.repository.is_none());
+        if let Some(row) = which_projects(
+            &id,
+            &server.name,
+            &self.projects,
+            &server.off_in,
+            on_project,
+        ) {
+            list = list.rows(row);
         }
-        if server.repository.is_none() && self.projects.len() > 1 && self.on_project.is_some() {
-            let (name, projects, off_in, on_project) = (
-                server.name.clone(),
-                self.projects.clone(),
-                server.off_in.clone(),
-                self.on_project.clone(),
-            );
-            let picks_id = (id.clone(), "projects");
-            list = list.rows(SettingRow::new(
-                (id.clone(), "projects-row"),
-                tw.projects_label,
-                move |_, _, _| {
-                    let mut picks = ProjectPicks::new(picks_id, name, projects, off_in, tw);
-                    if let Some(on_project) = on_project {
-                        picks = picks.on_change(move |project, on, window, cx| {
-                            on_project(project, on, window, cx)
-                        });
-                    }
-                    picks.into_any_element()
-                },
-            ));
-        }
-
         // Each agent's own file.
         let mut parts: Vec<AnyElement> = vec![list.into_any_element()];
         if self.files_error.is_some()
@@ -409,15 +359,10 @@ impl RenderOnce for ServerSheet {
             parts.push(group.into_any_element());
         }
         if server.repository.is_none() && self.on_remove.is_some() {
-            let asking = asking.clone();
+            let ask = asking.ask();
             parts.push(
                 RemoveAction::new((id.clone(), "remove"), t.remove)
-                    .on_click(move |_, cx| {
-                        asking.update(cx, |asking, cx| {
-                            *asking = Some(true);
-                            cx.notify();
-                        })
-                    })
+                    .on_click(move |_, cx| ask(cx))
                     .into_any_element(),
             );
         }
@@ -441,97 +386,17 @@ impl RenderOnce for ServerSheet {
         if let Some(on_back) = on_back.clone() {
             drill = drill.on_back(move |window, cx| on_back(window, cx));
         }
-        let mut opened = el(&STYLES, "opened").on(match on_back {
-            Some(on_back) => div()
-                .id((id.clone(), "opened"))
-                .on_key_down(escape_back(on_back)),
-            None => div().id((id.clone(), "opened")),
+        let names: Vec<&str> = holders.iter().map(|one| one.as_ref()).collect();
+        let question = self.on_remove.map(|on_remove| Question {
+            title: t.remove_title(&server.name),
+            what: (!names.is_empty()).then(|| t.remove_from(&tw.and(&names)).into()),
+            cancel: t.cancel,
+            confirm: t.remove_confirm,
+            removing: self.removing,
+            error: self.remove_error,
+            on_remove,
         });
-        opened = opened.element(drill);
-        if let Some(open) = asked
-            && let Some(on_remove) = self.on_remove.clone()
-        {
-            let close = {
-                let asking = asking.clone();
-                move |cx: &mut App| {
-                    asking.update(cx, |asking, cx| {
-                        *asking = Some(false);
-                        cx.notify();
-                    })
-                }
-            };
-            let cancel = {
-                let close = close.clone();
-                Button::new((id.clone(), "cancel"), t.cancel)
-                    .variant(ButtonVariant::Quiet)
-                    .on_click(move |_, _, cx| close(cx))
-            };
-            let confirm = Button::new((id.clone(), "confirm"), t.remove_confirm)
-                .variant(ButtonVariant::Danger)
-                .busy(self.removing)
-                .on_click(move |_, window, cx| on_remove(window, cx));
-            let names: Vec<&str> = holders.iter().map(|one| one.as_ref()).collect();
-            let mut dialog = Dialog::new(
-                (id.clone(), "remove-dialog"),
-                t.remove_title(&server.name),
-                move |_, cx| close(cx),
-            )
-            .open(open)
-            .holding(self.removing)
-            .actions([cancel.into_any_element(), confirm.into_any_element()]);
-            if !names.is_empty() {
-                dialog =
-                    dialog.description(t.remove_from(&words().kit.setup.tool_words.and(&names)));
-            }
-            // The dialog keeps its body's place where there is nothing to say in it, as the web's does.
-            dialog = match self.remove_error.clone() {
-                Some(error) => dialog.child(Problem::new((id.clone(), "remove-error"), error)),
-                None => dialog.child(div()),
-            };
-            if gone {
-                // Under the ids it was drawn under, so that it is the same dialog.
-                return El::new()
-                    .style("position", "absolute")
-                    .on(div().id((id.clone(), "opened")))
-                    .element(dialog)
-                    .into_any_element();
-            }
-            opened = opened.element(dialog);
-        }
-        opened.into_any_element()
-    }
-}
-
-/// A `<button class="link">` named apart from its words: the file actions' `LinkButton`.
-#[derive(IntoElement)]
-struct NamedLink {
-    id: ElementId,
-    name: SharedString,
-    words: SharedString,
-    on_click: Do,
-}
-
-impl RenderOnce for NamedLink {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let on_click = self.on_click;
-        let (root, pointer) = Pressable {
-            on_click: Some(Rc::new(
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| on_click(window, cx),
-            )),
-            ..Pressable::new(
-                self.id.clone(),
-                self.name,
-                forced::take(Kind::new("button")),
-            )
-        }
-        .build(window, cx);
-        el(&LINK, "link")
-            .tag("button")
-            .id(self.id)
-            .pointer(pointer)
-            .on(root)
-            .finish(|link| link.observe().into_any_element())
-            .text(self.words)
+        asking.opened(&id, drill, on_back, question, cx)
     }
 }
 
@@ -564,13 +429,10 @@ fn file_card(
     {
         let agent_id = file.agent.clone();
         action = Some(
-            NamedLink {
-                id: part("take-out"),
-                name: t.take_out_of(server, name).into(),
-                words: t.take_out.into(),
-                on_click: Rc::new(move |window, cx| on(&agent_id, true, window, cx)),
-            }
-            .into_any_element(),
+            LinkButton::new(part("take-out"), t.take_out)
+                .aria_label(t.take_out_of(server, name))
+                .on_click(move |_, window, cx| on(&agent_id, true, window, cx))
+                .into_any_element(),
         );
     } else if acts
         && file.state == ToolFileState::Out
@@ -578,13 +440,10 @@ fn file_card(
     {
         let agent_id = file.agent.clone();
         action = Some(
-            NamedLink {
-                id: part("put-back"),
-                name: t.put_back_in(server, name).into(),
-                words: t.put_back.into(),
-                on_click: Rc::new(move |window, cx| on(&agent_id, false, window, cx)),
-            }
-            .into_any_element(),
+            LinkButton::new(part("put-back"), t.put_back)
+                .aria_label(t.put_back_in(server, name))
+                .on_click(move |_, window, cx| on(&agent_id, false, window, cx))
+                .into_any_element(),
         );
     } else if acts
         && two_ways
@@ -593,13 +452,10 @@ fn file_card(
     {
         let agent_id = file.agent.clone();
         action = Some(
-            NamedLink {
-                id: part("use-way"),
-                name: t.use_this_way_of(name).into(),
-                words: t.use_this_way.into(),
-                on_click: Rc::new(move |window, cx| on(&agent_id, window, cx)),
-            }
-            .into_any_element(),
+            LinkButton::new(part("use-way"), t.use_this_way)
+                .aria_label(t.use_this_way_of(name))
+                .on_click(move |_, window, cx| on(&agent_id, window, cx))
+                .into_any_element(),
         );
     }
     let mut sign_in: Option<AnyElement> = None;

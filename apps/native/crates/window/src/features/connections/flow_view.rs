@@ -21,7 +21,6 @@ use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, Role, SharedString,
     StatefulInteractiveElement as _, Window, div,
 };
-use jiff::Timestamp;
 
 use super::card::{
     Can, FixPress, answers_as, check_lines, first_no, fix_of, for_line, last, long_date,
@@ -429,7 +428,7 @@ impl Making<'_> {
             .split_once("://")
             .map_or(sign_in.url.as_str(), |(_, page)| page);
         let page = page.split('?').next().unwrap_or(page);
-        let left = minutes_left(sign_in.expires_at.as_deref(), Timestamp::now());
+        let left = minutes_left(sign_in.expires_at.as_deref(), althar_words::clock::now());
         let url = sign_in.url.clone();
         let mut on = vec![self.link(
             "open-again",
