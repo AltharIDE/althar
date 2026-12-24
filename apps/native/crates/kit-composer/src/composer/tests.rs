@@ -589,7 +589,10 @@ mod dictation {
         let field = with_role(Role::MultilineTextInput, cx).remove(0).bounds;
         cx.simulate_event(gpui_kit::ScrollEvent {
             position: field.center(),
-            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-down))),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                gpui_kit::px(0.),
+                gpui_kit::px(-down),
+            )),
             ..Default::default()
         });
         (0..3).for_each(|_| frame(cx));
