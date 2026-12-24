@@ -20,6 +20,7 @@ use jiff::Timestamp;
 
 use super::changes::{Changes, Reading, ran_last};
 use super::model::TaskModel;
+use crate::shared::code::kept_lines::lines_of;
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::kit::commented_lines;
 use crate::shared::files::address::FileAsked;
@@ -273,7 +274,7 @@ pub fn changes(
                 message: Some(message.into()),
             },
             Reading::Ready(diff) => FileView::Ready {
-                lines: diff.lines.iter().map(line_of).collect(),
+                lines: lines_of(&diff, |diff| diff.lines.iter().map(line_of).collect()),
                 truncated: diff.truncated,
                 whole: diff.whole == Some(true),
             },

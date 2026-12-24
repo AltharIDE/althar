@@ -239,9 +239,19 @@ impl TaskScreen {
         let page = beside.is_some() || opened.is_page();
         let versions = rounds_drawn.versions.clone();
         let ran = ran_last(items);
-        let face = (self.benches).lay(face, page, window, cx, |width, window, cx| match beside {
+        let me = cx.entity();
+        let face = (self.benches).lay(face, page, window, cx, |width, _, _| match beside {
             Some(beside) => Some(opened.code().over(div().size_full().child(beside))),
-            None => opened.panel(width, now, &ran, &*versions, window, cx),
+            None => opened.is_open().then(|| {
+                let key = (width.to_bits(), ran.clone());
+                let draw =
+                    move |this: &mut TaskScreen, window: &mut Window, cx: &mut Context<_>| {
+                        this.opened
+                            .panel(width, Timestamp::now(), &ran, &*versions, window, cx)
+                            .unwrap_or_else(|| div().into_any_element())
+                    };
+                parts::part_of("beside", key, &me, draw).into_any_element()
+            }),
         });
         // What the lead names opens beside the thread, from any part of it.
         let canvas = match &self.room {
