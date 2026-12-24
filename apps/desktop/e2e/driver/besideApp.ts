@@ -38,9 +38,9 @@ PARTS = '''
       repeat with aWindow in windows
         repeat with part in (entire contents of aWindow)
           try
-            set does to ""
+            set mayDo to ""
             repeat with anAction in actions of part
-              set does to does & (description of anAction) & "|"
+              set mayDo to mayDo & (description of anAction) & "|"
               if wanted is not "" and (description of anAction) is wanted then
                 perform anAction
                 return "done"
@@ -48,7 +48,7 @@ PARTS = '''
             end repeat
             set {x, y} to position of part
             set {w, h} to size of part
-            set end of saying to (role of part as text) & tab & (subrole of part as text) & tab & (name of part as text) & tab & (value of part as text) & tab & (description of part as text) & tab & does & tab & x & tab & y & tab & w & tab & h
+            set end of saying to (role of part as text) & tab & (subrole of part as text) & tab & (name of part as text) & tab & (value of part as text) & tab & (description of part as text) & tab & mayDo & tab & x & tab & y & tab & w & tab & h
           end try
         end repeat
       end repeat
@@ -79,15 +79,20 @@ if ask['does'] == 'notice':
         subprocess.run(['screencapture', '-x', ask['picture']], check=True)
         raise SystemExit('No notification said it. The last the centre showed: ' + seen)
 elif ask['does'] == 'mark':
-    # Its own item's window, on the menu bar's layer.
-    x, y, w, h = json.loads(script('JavaScript', '''
-      ObjC.import('CoreGraphics')
-      function run([pid]) {
-        const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID)))
-        const [at] = all.filter((one) => one.kCGWindowOwnerPID === Number(pid) && one.kCGWindowLayer === 25).map((one) => one.kCGWindowBounds)
-        if (at === undefined) throw new Error('No mark of its own in the menu bar: ' + JSON.stringify(all.filter((one) => one.kCGWindowLayer >= 24)))
-        return JSON.stringify([at.X, at.Y, at.Width, at.Height])
-      }''', str(ask['pid'])))
+    # Its own item's window, on the menu bar's layer, once it has gone back there: it steps aside while Althar is in front.
+    for _ in range(30):
+        at = json.loads(script('JavaScript', '''
+          ObjC.import('CoreGraphics')
+          function run([pid]) {
+            const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID)))
+            const own = all.filter((one) => one.kCGWindowOwnerPID === Number(pid) && one.kCGWindowLayer === 25).map((one) => one.kCGWindowBounds)
+            return JSON.stringify(own.map((at) => [at.X, at.Y, at.Width, at.Height]))
+          }''', str(ask['pid'])))
+        if at: break
+        time.sleep(0.5)
+    subprocess.run(['screencapture', '-x', ask['picture']], check=True)
+    if not at: raise SystemExit('No mark of its own in the menu bar')
+    x, y, w, h = at[0]
     press(x + w / 2, y + h / 2)
     print('null')
 elif ask['does'] == 'press':
@@ -144,7 +149,12 @@ switch ($ask.does) {
     }
     if (-not $found) {
       Picture $ask.picture
-      throw ('No notification said it. On the screen: ' + ((Tops | ForEach-Object { $_.Current.ClassName + ' ' + $_.Current.Name }) -join '; '))
+      # What Windows itself says of the app's: whether it may show any, and those it took.
+      $asks = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+      $setting = try { "$($asks::CreateToastNotifier($ask.app).Setting)" } catch { "$_" }
+      $kept = try { @($asks::History.GetHistory($ask.app) | ForEach-Object { $_.Content.GetXml() }) -join ' ' } catch { "$_" }
+      $quiet = Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications, HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings, HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer -ErrorAction SilentlyContinue | Out-String
+      throw ("No notification said it. May show: $setting. Kept: $kept. Settings: $quiet On the screen: " + ((Tops | ForEach-Object { $_.Current.ClassName + ' ' + $_.Current.Name }) -join '; '))
     }
     # Its banner slides in, and is pressed where it comes to rest.
     Start-Sleep -Milliseconds 1000
@@ -214,7 +224,8 @@ const pidOf = (app: App) => {
 }
 
 /** Waits for the notification headed `title`, and presses it: asked for before what it tells of, as it goes by itself. */
-export const pressNotice = (title: string, picture: string): Promise<void> => ask({ does: 'notice', title, picture, seconds: 90 })
+export const pressNotice = (title: string, picture: string): Promise<void> =>
+  ask({ does: 'notice', title, picture, seconds: 90, app: 'dev.althar.app' })
 
 /** Presses Althar's mark, in the menu bar or the tray. */
 export const pressMark = (app: App, picture: string): Promise<void> => ask({ does: 'mark', pid: pidOf(app), picture })
