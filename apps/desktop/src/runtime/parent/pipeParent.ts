@@ -3,6 +3,7 @@ import { Socket } from 'node:net'
 
 import { type Channels, channelsOver } from './channels'
 import type { Hearing, Parent, ParentClient } from './parent'
+import { pipeFetch } from './pipeFetch'
 
 /*
  * The native app, as the runtime's parent (docs/plans/native.md, "Processes"). It starts the runtime on the Node it ships
@@ -20,12 +21,11 @@ import type { Hearing, Parent, ParentClient } from './parent'
  * The pipe closing is the app gone, crashed or not, and the runtime shuts down as if asked: nothing of Althar's runs on
  * with no app to answer for it.
  *
- * Code hosts and trackers are called over Node's own fetch here, not Chromium's (electronParent.ts). The app starts
- * Node with `--use-system-ca`, so the certificates the system trusts, a company's own among them, are trusted here too,
- * and with the proxy the system is set to use, as Chromium's network found it, in the variables Node follows
- * (`--use-env-proxy`). What Chromium did beyond that isn't here: a proxy chosen by a script (PAC, WPAD), a SOCKS
- * proxy, a proxy's sign-in by the system's own account (NTLM, Kerberos), a client certificate, and Chromium's
- * revocation checks.
+ * Code hosts and trackers are called by the app for the runtime (pipeFetch.ts), as Chromium's network called them under
+ * Electron (electronParent.ts): by the system's proxies and its certificates. What else the runtime asks of the network
+ * goes over Node's own, as there. The app starts Node with `--use-system-ca`, so the certificates the system trusts, a
+ * company's own among them, are trusted there too, and with a proxy it found in the variables Node follows
+ * (`--use-env-proxy`). What Chromium did beyond that isn't here: a client certificate, and its revocation checks.
  */
 
 /**
@@ -39,13 +39,16 @@ const MOST_CONNECTIONS = 64
 
 /**
  * What the app set in the runtime's environment for the runtime's own process alone, given back as the person had it, so
- * what the runtime starts inherits what it did under Electron: `NODE_EXTRA_CA_CERTS`, which agents' Node reads and the
- * runtime's doesn't (it trusts the system's), the proxy the app found in the system's settings, and on Linux glibc's
+ * what the runtime starts inherits what it did under Electron: Node's own variables, as `NODE_EXTRA_CA_CERTS`, which agents' Node reads and the
+ * runtime's doesn't (it trusts the system's), and a registry's `NODE_AUTH_TOKEN`, the proxy the app found in the system's settings, and on Linux glibc's
  * tunables, which the app sets so the runtime's allocator gives freed memory back (glibc read them as the runtime
  * started). Node read the proxy as it started, but for `NO_PROXY`, which its fetch reads again on each call, so that one
  * stays as the app set it.
  */
-const GIVEN_BACK = new Set(['NODE_EXTRA_CA_CERTS', 'HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'GLIBC_TUNABLES'])
+const GIVEN_BACK = new Set(['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'GLIBC_TUNABLES'])
+/** Of Node's own, those that steer the runtime's Node, or that it reads again on each call, are never given back. */
+const NODES = new Set(['NODE_OPTIONS', 'NODE_CHANNEL_FD', 'NODE_UNIQUE_ID', 'NODE_TLS_REJECT_UNAUTHORIZED'])
+const givenBack = (name: string) => GIVEN_BACK.has(name) || (/^NODE_/i.test(name) && !NODES.has(name.toUpperCase()))
 
 /** Each variable `given` names as the person had it: its value, or gone where they had none (null). */
 const giveBack = (env: NodeJS.ProcessEnv, given: string | undefined) => {
@@ -57,7 +60,7 @@ const giveBack = (env: NodeJS.ProcessEnv, given: string | undefined) => {
   }
   if (typeof was !== 'object' || was === null || Array.isArray(was)) return
   for (const [name, value] of Object.entries(was)) {
-    if (!GIVEN_BACK.has(name)) continue
+    if (!givenBack(name)) continue
     if (value === null) delete env[name]
     else if (typeof value === 'string') env[name] = value
   }
@@ -110,6 +113,7 @@ const connectionSaid = (said: unknown) => {
  */
 export const pipeParent = (channels: Channels): Parent => {
   const { control } = channels
+  const calls = pipeFetch((message) => control.post(message))
   let hearing: Hearing | undefined
   const said: Array<unknown> = []
   const clients: Array<ParentClient> = []
@@ -117,6 +121,7 @@ export const pipeParent = (channels: Channels): Parent => {
   const hand = (client: ParentClient) => (hearing === undefined ? void clients.push(client) : hearing.client(client))
 
   control.listen((message) => {
+    if (calls.heard(message)) return
     const connection = connectionSaid(message)
     if (connection === undefined) return say(message)
     if (connection.type === 'close-window') return channels.shut(connection.c)
@@ -128,7 +133,10 @@ export const pipeParent = (channels: Channels): Parent => {
     }
     hand({ port, role: connection.role })
   })
-  control.closed(() => say({ type: 'shutdown' }))
+  control.closed(() => {
+    calls.closed()
+    say({ type: 'shutdown' })
+  })
 
   return {
     post: (message) => control.post(message),
@@ -137,6 +145,6 @@ export const pipeParent = (channels: Channels): Parent => {
       for (const message of said.splice(0)) given.said(message)
       for (const client of clients.splice(0)) given.client(client)
     },
-    fetch: (input, init) => fetch(input, init),
+    fetch: calls.fetch,
   }
 }

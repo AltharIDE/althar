@@ -64,6 +64,7 @@ mod stills;
 mod task_folders;
 mod tools_here;
 mod tray;
+mod trial;
 mod tunnels;
 mod unopened;
 mod unstarted;
@@ -138,6 +139,10 @@ fn main() {
     };
     #[cfg(feature = "test-hooks")]
     hooks::fix_clock();
+    // Before anything of the person's is read, or an Althar that is open hears of it.
+    if trial::asked() {
+        trial::run();
+    }
     let places = Places::here();
     // One Althar for each profile: a second launch hands its arguments to the first, which comes forward, and goes.
     let launches = match instance::claim(
@@ -507,6 +512,8 @@ fn main() {
         // Opened by the system at login, Althar starts in the background with no window: the runtime and its
         // automations run, and a window opens as the person asks (Electron's `startedAtLogin`).
         if background {
+            // An agent may ask for a picture of a page meanwhile, and the runtime says once which ports no canvas may reach.
+            shell.set_up_windows(cx);
             shell.services.launch().first_screen();
             let held = shell.links.borrow_mut().windows_open();
             for does in held {
@@ -590,8 +597,8 @@ fn main() {
         if let Some(launches) = launches {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
-                while let Ok(arguments) = launches.recv().await {
-                    cx.update(|cx| shell.launched_again(arguments, cx));
+                while let Ok(launched) = launches.recv().await {
+                    cx.update(|cx| shell.launched_again(launched.heard(), cx));
                 }
             })
             .detach();

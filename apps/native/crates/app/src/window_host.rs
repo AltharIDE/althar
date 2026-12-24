@@ -281,8 +281,7 @@ impl AppHost {
 
 /// The person's own home, whatever folder a spec has code looked for in.
 fn home() -> PathBuf {
-    let set = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    set.map(PathBuf::from).unwrap_or_default()
+    std::env::home_dir().unwrap_or_default()
 }
 
 /// The system's picker for one folder, saying nothing of its own yet: what `picking` opens.
@@ -303,11 +302,12 @@ pub fn picking(options: PathPromptOptions, cx: &AsyncApp) -> BoxedLocal<Vec<Path
     asked_for(options, cx)
 }
 
-/// What the system's picker gives for `options`: none where the person cancels.
+/// What the system's picker gives for `options`: none where the person cancels. It opens once it's waited for: a press asks
+/// while it holds the app, which can't be taken again until it's done.
 fn asked_for(options: PathPromptOptions, cx: &AsyncApp) -> BoxedLocal<Vec<PathBuf>> {
-    let picked = cx.update(|cx| cx.prompt_for_paths(options));
     let mut cx = cx.clone();
     async move {
+        let picked = cx.update(|cx| cx.prompt_for_paths(options));
         match picked.await {
             Ok(Ok(paths)) => paths.unwrap_or_default(),
             Ok(Err(error)) => {

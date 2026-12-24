@@ -21,9 +21,9 @@ use althar_kit::{
     foundations::{Icon, IconName},
     observe::Observe as _,
     primitives::{
-        Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, LinkButton, Menu,
-        MenuRadioGroup, MenuRadioItem, OpenWith, Opening, Placement, Popover, Tipped, Tooltip,
-        after_frame,
+        Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, LineInput,
+        LinkButton, Menu, MenuRadioGroup, MenuRadioItem, OpenWith, Opening, Placement, Popover,
+        Tipped, Tooltip, after_frame,
     },
 };
 use althar_words::words;
@@ -32,7 +32,7 @@ use gpui_kit::{
     KeyDownEvent, ParentElement as _, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, WeakFocusHandle,
     Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
 };
@@ -582,7 +582,7 @@ impl RenderOnce for PagePanel {
                 div()
                     .size_full()
                     .when(rests, |input| input.opacity(0.))
-                    .child(Input::new(&input)),
+                    .child(LineInput::new(&input)),
             )
             .when(rests, |field| {
                 let words = El::new()

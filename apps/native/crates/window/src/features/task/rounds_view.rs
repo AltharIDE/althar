@@ -25,6 +25,7 @@ use althar_kit_thread::relayed::Relayed;
 use althar_kit_thread::review_line::{ReviewLine, ReviewLineProps};
 use althar_kit_thread::reviewer::{Reviewer, ReviewerFinding, ReviewerProps};
 use althar_kit_thread::round::Round as KitRound;
+use althar_kit_thread::started_task::StartedTask;
 use althar_kit_thread::virtual_blocks::{Block as KitBlock, Ending};
 use althar_kit_thread::work_line::{WorkLine, WorkNote, WorkSaid, WorkShots};
 use althar_kit_thread::work_step::{Tone, WorkStep as StepRow};
@@ -32,6 +33,7 @@ use althar_words::{Part as WordPart, words};
 use gpui_kit::{App, IntoElement, SharedString, Window};
 
 use super::helper_work::{HelperWork, LineKind, Shows};
+use super::outcome::Outcome;
 use super::review_outcomes::ReviewOutcomes;
 use crate::shared::cards::issue_view::change_card;
 use crate::shared::code::view::{NamedIn, SaidIn};
@@ -43,7 +45,8 @@ use crate::shared::thread::kit;
 use crate::shared::thread::lines::fold_lines::Foldable;
 use crate::shared::thread::parts::Part;
 use crate::shared::thread::rounds::{
-    AltharLine as Said1, Report, Round, RoundBlock, Said, Verdict, WorkStep, without_shot_list,
+    AltharLine as Said1, Report, Round, RoundBlock, Said, Verdict, WorkStep, with_at_work,
+    without_shot_list,
 };
 use crate::shared::thread::turn_time::{duration, line_of};
 use crate::shared::thread::view::{Draws, OnAct, ThreadAct, UNDER_ARTIFACT, ending_of, id_of};
@@ -68,12 +71,14 @@ pub struct Reviewing {
 pub type Revealed = Rc<RefCell<Option<(String, usize)>>>;
 
 /// A task's rounds, and what is read once through all of them, drawn or not.
+#[derive(Clone)]
 pub struct Rounds {
-    pub blocks: Vec<RoundBlock>,
+    /// Each held by all that were made with it, so a word that comes in makes one again.
+    pub blocks: Vec<Rc<RoundBlock>>,
     pub draws: Rc<Draws>,
     /// Steps of the work kept together or dropped since, and changes with a pull request: neither offers its way.
-    pub settled_steps: HashSet<String>,
-    pub shipped: HashSet<String>,
+    pub settled_steps: Rc<HashSet<String>>,
+    pub shipped: Rc<HashSet<String>>,
     /// The task is settled: no step of its work offers anything.
     pub over: bool,
     /// The helpers whose work is open under their rows.
@@ -82,12 +87,20 @@ pub struct Rounds {
     outcomes: ReviewOutcomes,
     revealed: Revealed,
     /// The names of its pictures an earlier round showed already, by round: a later report's retakes are shown small.
-    retakes: HashMap<String, HashSet<String>>,
+    retakes: Rc<HashMap<String, HashSet<String>>>,
     /// The thread's last round, turn or wait.
     last: Option<String>,
     /// What the person said that the failed last round took and holds for them.
-    on_failed: HashSet<String>,
+    on_failed: Rc<HashSet<String>>,
+    /// A task its lead started, by its thread and title, as the board stands; none before the board is read.
+    started: Option<Started>,
+    /// The latest handoff's report, by its id, and every picture as it stands now, which its round shows in place of its
+    /// own; the rounds before keep theirs.
+    gallery: Option<Rc<(String, Vec<GalleryShot>)>>,
 }
+
+/// Draws a task the lead started, by its thread and title.
+pub type Started = Rc<dyn Fn(&str, &str) -> StartedTask>;
 
 /// What a report showed, as pictures to see large, and runs and notes as what it checked.
 struct ShownBy {
@@ -187,17 +200,30 @@ impl Rounds {
         }
         Rounds {
             last: last_at.map(|at| blocks[at].id().to_owned()),
-            blocks,
+            blocks: blocks.into_iter().map(Rc::new).collect(),
             draws,
-            settled_steps,
-            shipped,
+            settled_steps: Rc::new(settled_steps),
+            shipped: Rc::new(shipped),
             over,
+            started: None,
+            gallery: None,
             helpers,
             outcomes,
             revealed: Revealed::default(),
-            retakes,
-            on_failed,
+            retakes: Rc::new(retakes),
+            on_failed: Rc::new(on_failed),
         }
+    }
+
+    /// The same with the round at work as it is now, which only its words tell from how it was, and where it stands; none
+    /// where it isn't one of them. What is read once through them all reads no words.
+    pub fn with(&self, round: Box<Round>) -> Option<(usize, Rounds)> {
+        let (at, blocks) = with_at_work(&self.blocks, round)?;
+        let next = Rounds {
+            blocks,
+            ..self.clone()
+        };
+        Some((at, next))
     }
 
     /// The review whose line opens, as the person is taken to it.
@@ -208,24 +234,26 @@ impl Rounds {
 
     /// Each block to the rest of the window: its key, the navigator's stop where the person said it, and its items.
     pub fn keys(&self) -> Vec<KitBlock> {
-        self.blocks
-            .iter()
-            .enumerate()
-            .map(|(at, block)| KitBlock {
-                key: block.id().to_owned().into(),
-                stop: match block {
-                    RoundBlock::Block(block) => stop_in(block, || self.reply_at(at + 1))
-                        .map(|stop| (stop.prompt.into(), stop.reply.into())),
-                    _ => None,
-                },
-                items: items_in(block).into_iter().map(Into::into).collect(),
-            })
-            .collect()
+        (0..self.blocks.len()).map(|at| self.key(at)).collect()
+    }
+
+    /// The block at `at` to the rest of the window.
+    pub fn key(&self, at: usize) -> KitBlock {
+        let block = &self.blocks[at];
+        KitBlock {
+            key: block.id().to_owned().into(),
+            stop: match &**block {
+                RoundBlock::Block(block) => stop_in(block, || self.reply_at(at + 1))
+                    .map(|stop| (stop.prompt.into(), stop.reply.into())),
+                _ => None,
+            },
+            items: items_in(block).into_iter().map(Into::into).collect(),
+        }
     }
 
     /// The start of what the block at `at` answered a message with: a turn's words, or a round's result or acknowledgement.
     fn reply_at(&self, at: usize) -> String {
-        match self.blocks.get(at) {
+        match self.blocks.get(at).map(Rc::as_ref) {
             Some(RoundBlock::Block(block)) => said_in(block),
             Some(other) => (other.as_round())
                 .and_then(|round| {
@@ -241,8 +269,12 @@ impl Rounds {
 
     /// Whether the block `at` is drawn as `other`'s `there` was, all else that they are drawn from being the same.
     pub fn draws_as(&self, at: usize, other: &Rounds, there: usize) -> bool {
-        self.blocks.get(at) == other.blocks.get(there)
-            && self.last == other.last
+        let same = match (self.blocks.get(at), other.blocks.get(there)) {
+            (Some(one), Some(other)) => Rc::ptr_eq(one, other) || one == other,
+            (None, None) => true,
+            _ => false,
+        };
+        same && self.last == other.last
             && self.on_failed == other.on_failed
             && self.retakes == other.retakes
             && self.settled_steps == other.settled_steps
@@ -252,7 +284,7 @@ impl Rounds {
 
     /// How the block at `at` ends, which the next is spaced against.
     pub fn ending(&self, at: usize) -> Ending {
-        match self.blocks.get(at) {
+        match self.blocks.get(at).map(Rc::as_ref) {
             Some(RoundBlock::Block(block)) => ending_of(block),
             Some(RoundBlock::Round(round)) => {
                 let actions = !round.live && round.result.as_ref().or(round.ack.as_ref()).is_some();
@@ -296,7 +328,7 @@ impl Rounds {
             return Vec::new();
         };
         let draws = &self.draws;
-        match block {
+        match &**block {
             RoundBlock::Block(Block::Waiting(waiting)) => {
                 let agent = draws
                     .session
@@ -351,7 +383,24 @@ impl Rounds {
         }
     }
 
-    /// Something Althar says; a task its lead started, by its title, which opens it.
+    /// The latest handoff shows all of the task's pictures as they stand.
+    pub fn collected(mut self, made: Outcome) -> Rounds {
+        let shots = made.shots.into_iter().map(|shot| GalleryShot {
+            shot: shot.shot,
+            id: shot.id,
+            caption: shot.caption,
+        });
+        self.gallery = (made.latest).map(|report| Rc::new((report, shots.collect())));
+        self
+    }
+
+    /// Shows the tasks its lead started as the board stands.
+    pub fn starting(mut self, started: Option<Started>) -> Rounds {
+        self.started = started;
+        self
+    }
+
+    /// Something Althar says; a task its lead started, as it stands, or by its title until that is read, which opens it.
     fn althar(&self, line: &Said1, window: &mut Window, cx: &mut App) -> Held {
         let Some((thread_id, title)) = &line.task else {
             return self.draws.notice_line(
@@ -365,6 +414,9 @@ impl Rounds {
                 cx,
             );
         };
+        if let Some(started) = &self.started {
+            return Held::part(started(thread_id, title), window, cx);
+        }
         let press = self.draws.act(ThreadAct::OpenTask(thread_id.clone()));
         let open = LinkButton::new(id_of("started", &line.id), title.clone())
             .on_click(move |_, window, cx| press(window, cx));
@@ -509,10 +561,14 @@ impl Rounds {
         let shown = block.report.as_ref().map(shown_by);
         let nothing = HashSet::new();
         let before = self.retakes.get(&block.id).unwrap_or(&nothing);
-        let (retaken, fresh): (Vec<GalleryShot>, Vec<GalleryShot>) = shown
-            .iter()
-            .flat_map(|shown| shown.shots.iter().cloned())
-            .partition(|shot| before.contains(&name_of(shot)));
+        let collected = (self.gallery.as_ref())
+            .filter(|made| (block.report.as_ref()).is_some_and(|own| own.id == made.0));
+        let (retaken, fresh): (Vec<GalleryShot>, Vec<GalleryShot>) = match collected {
+            Some(made) => (Vec::new(), made.1.clone()),
+            None => (shown.iter())
+                .flat_map(|shown| shown.shots.iter().cloned())
+                .partition(|shot| before.contains(&name_of(shot))),
+        };
         let names: HashSet<String> = fresh
             .iter()
             .filter_map(|shot| shot_name(&shot.caption))
@@ -772,15 +828,15 @@ impl Rounds {
             _ => 0,
         };
         let mut within = vec![
-            lazy(move |window, cx| apart(review_report(&id, &result, &on, window, cx)))
+            lazy(move |window, cx| apart(review_report(&id, &result, false, &on, window, cx)))
                 .into_any_element(),
         ];
         if let Some(settle) = &block.settle {
             let me = Rounds {
                 blocks: Vec::new(),
                 draws: self.draws.clone(),
-                settled_steps: HashSet::new(),
-                shipped: HashSet::new(),
+                settled_steps: Rc::default(),
+                shipped: Rc::default(),
                 over: true,
                 helpers: self.helpers.clone(),
                 outcomes: self.outcomes.clone(),
@@ -789,9 +845,12 @@ impl Rounds {
                     .retakes
                     .get(&settle.id)
                     .map(|again| HashMap::from([(settle.id.clone(), again.clone())]))
-                    .unwrap_or_default(),
+                    .unwrap_or_default()
+                    .into(),
                 last: self.last.clone(),
-                on_failed: HashSet::new(),
+                started: self.started.clone(),
+                gallery: self.gallery.clone(),
+                on_failed: Rc::default(),
             };
             let settle = settle.clone();
             within.push(
@@ -879,10 +938,12 @@ pub(super) fn published(
     published
 }
 
-/// A review's report under its line, which says its verdict already: each finding in a line, then what the reviewer said.
+/// A review's report: its verdict in words where `said`, as under its own line it isn't, each finding in a line, then what
+/// the reviewer said.
 pub(super) fn review_report(
     id: &str,
     result: &HomeEventStepResult,
+    said: bool,
     on: &OnAct,
     window: &mut Window,
     cx: &mut App,
@@ -928,7 +989,7 @@ pub(super) fn review_report(
                 KitVerdict::Changes
             },
             findings,
-            said: false,
+            said,
         },
     )
     .on_open(move |index, window, cx| {

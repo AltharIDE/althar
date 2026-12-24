@@ -144,8 +144,12 @@ windows-sys = { version = "=0.61.2", features = [
   "Win32_Graphics_Gdi",
   "Win32_Networking_WinHttp",
   "Win32_Security",
+  # Signing in to a proxy as the account Windows is signed in to (net_sign_in/windows.rs).
+  "Win32_Security_Authentication_Identity",
+  "Win32_Security_Credentials",
   "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
+  "Win32_System_Com",
   "Win32_System_Diagnostics_Debug",
   "Win32_System_IO",
   "Win32_System_Kernel",

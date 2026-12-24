@@ -20,8 +20,8 @@ use althar_kit::{
     motion::typed_title::typed_title,
     observe::Observe as _,
     primitives::{
-        Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, Kbd, LiveDot,
-        Popover, Pressable, Reveal, Revealed,
+        Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, Kbd, LineInput,
+        LiveDot, Popover, Pressable, Reveal, Revealed,
     },
 };
 use althar_words::words;
@@ -29,7 +29,7 @@ use gpui_kit::{
     AnyElement, App, Bounds, ElementId, Focusable as _, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    base::input::{InputEditorStyle, InputEvent, InputState},
     canvas, div,
     prelude::FluentBuilder as _,
 };
@@ -904,7 +904,7 @@ impl RenderOnce for Search {
                             .observe()
                             .into_any_element()
                     })
-                    .element(Input::new(&field)),
+                    .element(LineInput::new(&field)),
             );
         if let Some(kbd) = self.kbd.clone() {
             line = line.element(Kbd::new(kbd));

@@ -1,15 +1,22 @@
 //! The app's own HTTPS, as Chromium's network was Electron main's: what updates, crash reports, usage data and a
 //! report's delivery send and fetch. Through the proxy the person's system says for each address, as pages go
 //! (`system/proxies`), and trusting the system's own certificates, as Chromium
-//! did. Blocking: each caller is a thread of the shell's own, never one that answers the person.
+//! did; signed in to a proxy that asks as the system's own account ([`crate::net_sign_in`]). Blocking: each caller is a thread of the shell's own, never one that answers the person.
 
+use std::collections::HashMap;
 use std::io;
-use std::net::TcpStream;
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs as _};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
+use ureq::config::ConfigBuilder;
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
-use ureq::{Agent, Proxy};
+use ureq::typestate::AgentScope;
+use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{Connector as _, NextTimeout, RustlsConnector};
+use ureq::{Agent, Proxy, ProxyProtocol};
+
+use crate::net_sign_in::ThroughProxy;
 
 #[cfg(not(target_os = "linux"))]
 use crate::runtime::proxy;
@@ -126,16 +133,73 @@ pub fn ways_for(url: &str) -> Vec<String> {
     proxy_for(url, found()).into_iter().collect()
 }
 
-/// The proxy a request takes of those said: the first it can go through; none where the first of those is no proxy.
-fn taken(ways: &[String]) -> Option<Proxy> {
-    ways.iter()
-        .find_map(|way| {
-            if way == crate::system::proxies::DIRECT {
-                return Some(None);
+/// How long an answer may bring nothing before it is taken to have stopped, as after the computer slept.
+const STALLED: Duration = Duration::from_secs(60);
+/// How long a connection may take to be made.
+const CONNECTS: Duration = Duration::from_secs(15);
+/// How long a proxy has to answer before the next said is tried.
+const ANSWERS: Duration = Duration::from_secs(5);
+/// How long one that didn't answer is tried last, as Chromium had it.
+const LAST_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// The proxies that didn't answer, and when.
+#[derive(Default)]
+struct Silent(Mutex<HashMap<String, Instant>>);
+
+impl Silent {
+    /// The ways said, those silent lately after the others.
+    fn last<'a>(&self, ways: &'a [String], now: Instant) -> Vec<&'a String> {
+        let mut silent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        silent.retain(|_, at| now.saturating_duration_since(*at) < LAST_FOR);
+        let (after, first): (Vec<_>, Vec<_>) =
+            ways.iter().partition(|way| silent.contains_key(*way));
+        first.into_iter().chain(after).collect()
+    }
+
+    fn was(&self, way: &str, now: Instant) {
+        let mut silent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        silent.insert(way.to_owned(), now);
+    }
+}
+
+/// Whether a proxy can be connected to.
+fn answers(way: &str) -> bool {
+    let port = |scheme: &str| match scheme {
+        "https" => 443,
+        "http" => 80,
+        _ => 1080,
+    };
+    let Some(at) = url::Url::parse(way)
+        .ok()
+        .and_then(|way| way.socket_addrs(|| Some(port(way.scheme()))).ok())
+    else {
+        return false;
+    };
+    at.iter()
+        .any(|at| TcpStream::connect_timeout(at, ANSWERS).is_ok())
+}
+
+/// The proxy a request takes of those said: the first that answers, or none where that is no proxy; where none does, the
+/// first it can go through, whose refusal is then said.
+fn taken(ways: &[String], silent: &Silent, answers: impl Fn(&str) -> bool) -> Option<String> {
+    let now = Instant::now();
+    let direct = |way: &String| way == crate::system::proxies::DIRECT;
+    let usable: Vec<&String> = (silent.last(ways, now).into_iter())
+        .filter(|way| direct(way) || Proxy::new(way).is_ok())
+        .collect();
+    // One alone isn't asked first: the request finds out.
+    if usable.len() > 1 {
+        for way in &usable {
+            if direct(way) || answers(way) {
+                return Some((*way).clone()).filter(|way| !direct(way));
             }
-            Proxy::new(way).ok().map(Some)
-        })
-        .flatten()
+            silent.was(way, now);
+        }
+    }
+    usable
+        .first()
+        .map(|way| (*way).clone())
+        .filter(|way| !direct(way))
 }
 
 /// rustls on ring, which has no post-quantum key exchange (aws-lc has, at the cost of a C build): the classical ones,
@@ -145,24 +209,154 @@ fn ring() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
+/// The proxy a request to `url` goes through now; none for direct.
+fn way_now(url: &str) -> Option<Proxy> {
+    way_for(url).and_then(|way| Proxy::new(&way).ok())
+}
+
+fn way_for(url: &str) -> Option<String> {
+    static SILENT: OnceLock<Silent> = OnceLock::new();
+    taken(&ways_for(url), SILENT.get_or_init(Silent::default), answers)
+}
+
 /// An agent for a request to `url`, waiting at most `timeout` for it whole; none for no limit.
 pub fn agent_for(url: &str, timeout: Option<Duration>) -> Agent {
-    agent_by(taken(&ways_for(url)), timeout)
+    agent_by(way_now(url), timeout)
+}
+
+/// Agents that answer as `fetch` does, for the runtime's calls ([`crate::runtime`]): any status is an answer, and a
+/// redirect the caller's to follow. One for each proxy, so calls to a host share its connections.
+pub(crate) struct Agents(Mutex<Pool>);
+
+struct Pool {
+    agents: Vec<(Option<String>, Agent)>,
+    /// When one was last asked for, by the clock that stops as the computer sleeps, where it does, and by the one that
+    /// doesn't.
+    asked: Option<(Instant, SystemTime)>,
+}
+
+/// Whether the computer slept between two moments, by how much further its clock went than the time it was awake. A clock
+/// set forward reads the same, and costs a connection made anew.
+fn slept(awake: Duration, clock: Duration) -> bool {
+    clock > awake + Duration::from_secs(5)
+}
+
+impl Agents {
+    pub(crate) const fn new() -> Agents {
+        Agents(Mutex::new(Pool {
+            agents: Vec::new(),
+            asked: None,
+        }))
+    }
+
+    /// The agent for a request to `url`, by the way the system says now.
+    pub(crate) fn for_url(&self, url: &str) -> Agent {
+        let way = way_for(url);
+        let mut pool = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (now, clock) = (Instant::now(), SystemTime::now());
+        if let Some((was, clock_was)) = pool.asked.replace((now, clock))
+            && slept(
+                now - was,
+                clock.duration_since(clock_was).unwrap_or_default(),
+            )
+        {
+            // The connections kept have gone meanwhile, though nothing has said so.
+            pool.agents.clear();
+        }
+        if let Some((_, agent)) = pool.agents.iter().find(|(by, _)| *by == way) {
+            return agent.clone();
+        }
+        let proxy = way.as_ref().and_then(|way| Proxy::new(way).ok());
+        let config = |config: ConfigBuilder<AgentScope>| {
+            config
+                .http_status_as_error(false)
+                .max_redirects(0)
+                .max_redirects_will_error(false)
+                .allow_non_standard_methods(true)
+        };
+        let agent = agent_with(proxy, None, config);
+        pool.agents.push((way, agent.clone()));
+        agent
+    }
 }
 
 fn agent_by(proxy: Option<Proxy>, timeout: Option<Duration>) -> Agent {
+    // A download takes as long as it takes, but for one whose other end has gone: nothing else would say so.
+    agent_with(proxy, timeout, |config| {
+        config.timeout_per_read(Some(STALLED))
+    })
+}
+
+fn agent_with(
+    proxy: Option<Proxy>,
+    timeout: Option<Duration>,
+    more: impl FnOnce(ConfigBuilder<AgentScope>) -> ConfigBuilder<AgentScope>,
+) -> Agent {
     let tls = TlsConfig::builder()
         .root_certs(roots())
         .unversioned_rustls_crypto_provider(ring())
         .build();
-    Agent::config_builder()
+    // A proxy with no name or password of its own may ask for the system's account, which ureq can't give.
+    let signs = proxy.as_ref().filter(|proxy| {
+        let tunnels = matches!(proxy.protocol(), ProxyProtocol::Http | ProxyProtocol::Https);
+        tunnels && proxy.username().is_none()
+    });
+    let through = signs.map(through);
+    let config = more(Agent::config_builder())
         .tls_config(tls)
-        .proxy(proxy)
+        .proxy(proxy.filter(|_| through.is_none()))
         .timeout_global(timeout)
-        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_connect(Some(CONNECTS))
         .user_agent(format!("Althar/{}", crate::VERSION))
-        .build()
-        .new_agent()
+        .build();
+    match through {
+        // The proxy finds where it goes: a name only it knows isn't looked up here.
+        Some(through) => Agent::with_parts(
+            config,
+            through.chain(RustlsConnector::default()),
+            LeftToTheProxy,
+        ),
+        None => config.new_agent(),
+    }
+}
+
+/// The way through `proxy`, signed in to as the system's account where it asks.
+fn through(proxy: &Proxy) -> ThroughProxy {
+    let (host, port) = (proxy.host().to_owned(), proxy.port());
+    let sealed = proxy.protocol() == ProxyProtocol::Https;
+    let name = host.clone();
+    ThroughProxy {
+        host,
+        connect: Box::new(move || {
+            let bare = name.trim_start_matches('[').trim_end_matches(']');
+            let mut why = io::Error::other("the proxy has no address");
+            for at in (bare, port).to_socket_addrs()? {
+                match TcpStream::connect_timeout(&at, CONNECTS) {
+                    Ok(there) if sealed => return over_tls(there, &name),
+                    Ok(there) => return Ok(there),
+                    Err(error) => why = error,
+                }
+            }
+            Err(why)
+        }),
+    }
+}
+
+/// Names looked up by the proxy a request goes through: ureq is given an address that stands for none.
+#[derive(Debug)]
+struct LeftToTheProxy;
+
+impl Resolver for LeftToTheProxy {
+    fn resolve(
+        &self,
+        _: &ureq::http::Uri,
+        _: &ureq::config::Config,
+        _: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let mut none = self.empty();
+        none.push(SocketAddr::from(([0, 0, 0, 0], 0)));
+        Ok(none)
+    }
 }
 
 /// Speaks TLS on a connection to a proxy, trusting what the system trusts: [`crate::net_tls::over_tls`].
@@ -197,7 +391,9 @@ mod tests {
     fn takes_the_first_way_it_can_go_and_none_to_this_computer() {
         let taken = |ways: &[&str]| {
             let ways: Vec<String> = ways.iter().map(|way| (*way).to_owned()).collect();
-            taken(&ways).map(|proxy| format!("{} {}", proxy.host(), proxy.port()))
+            taken(&ways, &Silent::default(), |_| true)
+                .map(|way| Proxy::new(&way).unwrap())
+                .map(|proxy| format!("{} {}", proxy.host(), proxy.port()))
         };
         assert_eq!(
             taken(&["http://proxy:3128", "direct://"]).as_deref(),
@@ -213,6 +409,42 @@ mod tests {
         ] {
             assert!(ways_for(here).is_empty(), "{here}");
         }
+    }
+
+    #[test]
+    fn a_connection_kept_through_sleep_isnt_used_again() {
+        let secs = Duration::from_secs;
+        assert!(slept(secs(3), secs(3_600)));
+        assert!(!slept(secs(14), secs(14)) && !slept(secs(14), secs(0)));
+    }
+
+    #[test]
+    fn goes_on_to_the_next_where_one_doesnt_answer_and_tries_that_last_for_a_while() {
+        let ways = ["http://gone:1", "http://there:2", "direct://"].map(str::to_owned);
+        let silent = Silent::default();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let take = |ways: &[String], up: &str| {
+            taken(ways, &silent, |way| {
+                asked.borrow_mut().push(way.to_owned());
+                way.contains(up)
+            })
+            .map(|way| Proxy::new(&way).unwrap().host().to_owned())
+        };
+        assert_eq!(take(&ways, "there").as_deref(), Some("there"));
+        assert_eq!(take(&ways, "there").as_deref(), Some("there"));
+        // The one gone isn't waited for again.
+        assert_eq!(
+            asked.take(),
+            ["http://gone:1", "http://there:2", "http://there:2"]
+        );
+        // None answers: as the system says, none is needed.
+        assert_eq!(take(&ways, "nothing"), None);
+        // Nor is there a way without one: the first is taken, whose refusal is said.
+        assert_eq!(take(&ways[..2], "nothing").as_deref(), Some("gone"));
+        // One alone is asked by the request itself.
+        asked.take();
+        assert_eq!(take(&ways[..1], "nothing").as_deref(), Some("gone"));
+        assert!(asked.take().is_empty());
     }
 
     #[test]

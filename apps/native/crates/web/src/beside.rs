@@ -456,10 +456,13 @@ impl Beside {
             return;
         }
         for owner in owners {
-            locked(&self.asleep).remove(owner);
+            let slept = locked(&self.asleep).remove(owner);
             let held = locked(&self.pages).remove(owner);
-            if let Some(held) = held {
+            if let Some(held) = &held {
                 self.web.close(held.page);
+            }
+            // One asleep has a tab too, which would open on nothing.
+            if held.is_some() || slept.is_some() {
                 self.tell(owner, None);
             }
             if let Some(tunnels) = self.tunnels.get() {
@@ -1029,6 +1032,19 @@ impl Beside {
                 self.web.close(held.page);
             }
             self.tell(owner, None);
+        } else if clears_at(self.keeps(), Moment::Closed)
+            && let Some(folder) = self.folder_of(owner)
+        {
+            // Asleep, or stopped with the helper: what it kept goes all the same, unless it is opened again meanwhile.
+            let (beside, owner) = (self.clone(), owner.to_owned());
+            let opened = locked(&self.opens).get(&owner).copied();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(2));
+                let opens = locked(&beside.opens);
+                if opens.get(&owner).copied() == opened {
+                    let _ = std::fs::remove_dir_all(folder);
+                }
+            });
         }
         if let Some(tunnels) = self.tunnels.get() {
             tunnels.release(owner);

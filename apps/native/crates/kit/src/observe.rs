@@ -72,6 +72,8 @@ pub struct Moves {
     pub sized: bool,
     /// Whether a script's animation plays on it: the web lists it for that, though it stand still all the while.
     pub plays: bool,
+    /// Whether it is an item its list has on its way ([`sliding`]).
+    pub slides: bool,
 }
 
 impl Default for Moves {
@@ -85,6 +87,7 @@ impl Default for Moves {
             ran: false,
             sized: false,
             plays: false,
+            slides: false,
         }
     }
 }
@@ -547,6 +550,26 @@ pub fn gliding<R>(
     }
 }
 
+/// [`gliding`], for a list's item on its way to its place: the web's list sets its style for as long.
+pub fn sliding<R>(
+    by: gpui_kit::Point<gpui_kit::Pixels>,
+    scale: f32,
+    behind: Option<gpui_kit::Hsla>,
+    draw: impl FnOnce() -> R,
+) -> R {
+    #[cfg(feature = "test-support")]
+    {
+        let around = recording::SLIDES.replace(by != gpui_kit::Point::default());
+        let drawn = gliding(by, scale, behind, draw);
+        recording::SLIDES.set(around);
+        drawn
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        gliding(by, scale, behind, draw)
+    }
+}
+
 /// A still copy of what has gone, fading: hidden from assistive technology, as the web's clone is, so nothing in it is a
 /// node of the tree. Itself, unless the gallery is reading.
 pub fn still_copy(element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
@@ -715,6 +738,25 @@ pub trait ObservePart: gpui_kit::Element + Sized {
         }
         #[cfg(not(feature = "test-support"))]
         {
+            self.part(name)
+        }
+    }
+
+    /// A part a script's animation plays on now and then (`element.animate`), told whether one does now: the web lists
+    /// it for that alone, and not for a size of its own that changes.
+    fn played_part(self, name: &'static str, plays: bool) -> NamedPart<Self> {
+        #[cfg(feature = "test-support")]
+        {
+            let mut part = self.part(name);
+            part.own = Some(Moves {
+                plays,
+                ..part.own.unwrap_or_default()
+            });
+            part
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            let _ = plays;
             self.part(name)
         }
     }
@@ -970,6 +1012,8 @@ mod recording {
         /// The engine's elements being prepainted now, the innermost last: what a new one stands in.
         static DOM_STACK: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
         /// How the component around what is prepainted now moves it, until an element takes it ([`super::gliding`]).
+        /// Whether that is its list's doing ([`super::sliding`]).
+        pub(super) static SLIDES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub(super) static GLIDE: std::cell::Cell<Option<Glide>> =
             const { std::cell::Cell::new(None) };
         /// Whether what is prepainted now is in a still copy ([`super::still_copy`]).
@@ -1557,6 +1601,7 @@ mod recording {
             if self.dom.is_none()
                 && let Some((by, scale, behind)) = GLIDE.take()
             {
+                let slides = SLIDES.take();
                 let moved = |own: Option<super::Moves>| {
                     let own = own.unwrap_or_default();
                     let [x, y, wide, tall] = own.shift;
@@ -1564,6 +1609,7 @@ mod recording {
                         shift: [x + f32::from(by.x), y + f32::from(by.y), wide, tall],
                         scale: own.scale * scale,
                         ran: true,
+                        slides,
                         ..own
                     })
                 };
