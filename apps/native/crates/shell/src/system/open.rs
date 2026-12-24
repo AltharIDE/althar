@@ -253,7 +253,7 @@ mod tests {
         let command = user.create(format!(r"{class}\shell\open\command")).unwrap();
         let runs = format!("cmd.exe /d /c \"\"{}\" \"%1\"\"", script.display());
         command.set_string("", &runs).unwrap();
-        let link = format!("{scheme}://open?of=kestrel");
+        let link = format!("{scheme}://open/?of=kestrel");
         open_external(&link).unwrap();
         let mut said = String::new();
         for _ in 0..200 {
