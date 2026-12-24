@@ -299,6 +299,8 @@ export interface Tells {
   'althar:update': (glance: UpdateGlance) => void
   /** Whether the system refused to keep this computer awake, as that changes. */
   'althar:awake-refused': (refused: boolean) => void
+  /** The app's own preferences, as a change to one was kept, made in any window (preferences/heldPreferences.ts). */
+  'althar:preferences-kept': (now: AppPreferences) => void
   /** The feature flags, as one changed in any window (featureFlags.ts): a build from source's only. */
   'althar:feature-flags': (flags: FeatureFlags) => void
   /** How the speech model's download goes, as the speech process says it. */

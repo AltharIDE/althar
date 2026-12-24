@@ -104,7 +104,7 @@ impl ServicesOptions {
             packaged: packaged(),
             test_hooks,
             started,
-            argv: std::env::args().collect(),
+            argv: crate::arguments(),
             hooks: None,
             update_changed: None,
             online_changed: None,

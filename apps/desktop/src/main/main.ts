@@ -238,6 +238,8 @@ const preferences = holdPreferences({
     if (key === 'showLoad') runtime.meter()
     if (key === 'commandLine') runtime.commandLine()
     attention.count(now)
+    // Every window shows it, whichever it was changed in: Settings open in another says what holds.
+    for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:preferences-kept', now)
   },
 })
 

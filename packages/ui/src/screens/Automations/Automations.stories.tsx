@@ -78,6 +78,18 @@ export const ItsRuns: Story = {
 }
 
 /** A few runs leave the rest of the strip empty, the newest on the right. */
+/** One named and asked in Hebrew and Arabic: each line reads from its right. */
+export const FromTheRight: Story = {
+  args: {
+    automations: [
+      { ...NIGHTLY_BUMP, name: 'הערות גרסה 2.4 לצוות', prompt: 'اكتب ملاحظات الإصدار، ثم أرسلها إلى فريق Kestrel قبل الساعة 9:00.' },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('button', { name: 'הערות גרסה 2.4 לצוות' })).toHaveAttribute('dir', 'auto')
+  },
+}
+
 export const AFewRuns: Story = { args: { automations: [NIGHTLY_BUMP] } }
 
 /** Pause them all from the menu; once paused, a band under the head says so, with Resume all, and every card goes quiet. */

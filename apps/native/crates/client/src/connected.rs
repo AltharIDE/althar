@@ -35,6 +35,16 @@ struct Link {
     full: Option<DiskFull>,
 }
 
+impl Link {
+    /// Lets the client held go, its connection closed: a watch under way holds the connection too, and would keep it, its
+    /// `ssh` or a relay among what it goes through, for as long as the workspace answers.
+    fn let_go(&mut self) {
+        if let Some((_, client)) = self.client.take() {
+            client.connection().close();
+        }
+    }
+}
+
 impl Connected {
     /// The client of the connection open, while one is.
     pub fn client(&self) -> Option<Client> {
@@ -84,9 +94,7 @@ impl Connected {
     pub fn launched(&self, launch: u32) {
         let mut link = self.0.borrow_mut();
         link.launch = Some(launch);
-        if link.client.is_some() {
-            link.client = None;
-        }
+        link.let_go();
     }
 
     /// A launch ended: its client goes with it.
@@ -94,7 +102,7 @@ impl Connected {
         let mut link = self.0.borrow_mut();
         if link.launch == Some(launch) {
             link.launch = None;
-            link.client = None;
+            link.let_go();
         }
     }
 
@@ -102,7 +110,7 @@ impl Connected {
     pub fn close(&self) {
         let mut link = self.0.borrow_mut();
         link.launch = None;
-        link.client = None;
+        link.let_go();
     }
 
     /// A client opened on `launch`: taken where that launch is still the one running, with the number it is held by;

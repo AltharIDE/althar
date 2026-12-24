@@ -270,6 +270,8 @@ impl Agents {
         let config = |config: ConfigBuilder<AgentScope>| {
             config
                 .http_status_as_error(false)
+                // One called off waits no longer than this for a server that says nothing.
+                .timeout_per_read(Some(STALLED))
                 .max_redirects(0)
                 .max_redirects_will_error(false)
                 .allow_non_standard_methods(true)
@@ -386,6 +388,12 @@ pub fn why(error: &ureq::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waits_no_longer_than_a_moment_for_a_server_that_says_nothing() {
+        let agent = Agents::new().for_url("http://127.0.0.1:9");
+        assert_eq!(agent.config().timeout_per_read(), Some(STALLED));
+    }
 
     #[test]
     fn takes_the_first_way_it_can_go_and_none_to_this_computer() {

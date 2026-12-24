@@ -11,6 +11,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
+use althar_client::elsewhere::attention::{
+    AttentionPort, Heard, HeardWhileConnected, HomeAttentionEvents, WorkspaceAttention,
+};
 use althar_client::elsewhere::cancel::Cancel;
 use althar_client::elsewhere::connections::{Connections, Options};
 use althar_client::elsewhere::controller::{self, Controller};
@@ -31,8 +34,8 @@ use althar_contract::transport::device::Sign;
 use althar_contract::transport::https::HttpsTarget;
 use althar_contract::transport::pairing::PairingCode;
 use althar_contract::{
-    AnswerPayload, ApiError, Client, ClientIdentity, ClientRole, Handshake, NewServer, SyncedAgent,
-    wire,
+    AnswerPayload, ApiError, Client, ClientIdentity, ClientRole, Handshake, HeardAttention,
+    NewServer, SyncedAgent, wire,
 };
 use althar_store::sync::Options as StoreOptions;
 use althar_store::testing::TestRuntime;
@@ -95,6 +98,27 @@ struct PipeState {
     ready: VecDeque<u8>,
     ended: bool,
     waker: Option<Waker>,
+    /// Whether this end has closed the connection.
+    closed: bool,
+}
+
+/// This end's hold on it, let go as its connection ends.
+struct HeldPipe(Pipe);
+
+impl Drop for HeldPipe {
+    fn drop(&mut self) {
+        self.0.0.lock().unwrap().closed = true;
+    }
+}
+
+impl AsyncRead for HeldPipe {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        into: &mut [u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.0).poll_read(context, into)
+    }
 }
 
 impl Pipe {
@@ -106,6 +130,7 @@ impl Pipe {
             ready: frame.into(),
             ended: false,
             waker: None,
+            closed: false,
         })))
     }
 
@@ -217,7 +242,8 @@ impl Transports for FakeTransports {
                 }
             };
             let (connection, driver, _) =
-                Connection::open(pipe, futures_lite::io::sink(), Handshake::Trusted).await?;
+                Connection::open(HeldPipe(pipe), futures_lite::io::sink(), Handshake::Trusted)
+                    .await?;
             let ended = Cancel::new();
             let ending = ended.clone();
             runtime.start(async move {
@@ -628,6 +654,9 @@ fn closes_its_connection_with_the_last_window_that_follows_it() {
     assert!(at.workspaces.connected(&over_ssh().id).unwrap().is_open());
     at.connections.closed(3);
     assert!(!at.workspaces.connected(&over_ssh().id).unwrap().is_open());
+    // Its store watches what happens there still, which held it open.
+    at.runtime.run();
+    assert!(at.transports.last_pipe().0.lock().unwrap().closed);
     // Followed again, it connects again.
     at.connections
         .follow(4, WindowWorkspace::of(over_ssh()))
@@ -635,6 +664,54 @@ fn closes_its_connection_with_the_last_window_that_follows_it() {
     at.runtime.run();
     assert_eq!(at.connection(4), ConnectionState::Connected);
     assert_eq!(at.transports.opened(), 2);
+}
+
+/// Counts each time a workspace is heard anew.
+#[derive(Default)]
+struct Listens(RefCell<Vec<String>>);
+
+impl AttentionPort for Listens {
+    fn open(&self, id: &str, _cancel: Cancel) -> BoxedLocal<Result<Heard, String>> {
+        self.0.borrow_mut().push(id.to_owned());
+        Box::pin(async { Ok(Box::pin(futures_lite::stream::pending()) as Heard) })
+    }
+}
+
+impl HomeAttentionEvents for Listens {
+    fn heard(&self, _: &str, _: &HeardAttention) {}
+    fn gone(&self, _: &str) {}
+    fn failed(&self, _: &str, _: &str) {}
+}
+
+#[test]
+fn hears_what_needs_the_person_on_each_connection_made() {
+    let at = fixture();
+    let listens = Rc::new(Listens::default());
+    let hears = HeardWhileConnected::new(
+        WorkspaceAttention::new(listens.clone(), listens.clone(), at.runtime.runtime()),
+        &at.workspaces,
+    );
+    let heard = || listens.0.borrow().len();
+    let follow = |owner| {
+        at.connections
+            .follow(owner, WindowWorkspace::of(over_ssh()))
+            .unwrap();
+        at.runtime.run();
+    };
+    follow(2);
+    assert_eq!(heard(), 1);
+    // Its last window closed: not heard, though it stands as it stood.
+    at.connections.closed(2);
+    hears.closed(&over_ssh().id);
+    at.runtime.run();
+    assert_eq!(heard(), 1);
+    // Its window opened again.
+    follow(3);
+    assert_eq!(heard(), 2);
+    // Connected again over the connection there was, as the account going off does.
+    at.connections.reconnect(&over_ssh().id);
+    at.runtime.run();
+    assert_eq!(heard(), 3);
 }
 
 #[test]
@@ -703,6 +780,9 @@ fn dials_a_paired_workspace_through_the_relay_only_while_the_account_is_on_and_a
     at.runtime.run();
     assert_eq!(at.transports.opened(), 2);
     assert_eq!(relays_of(&at.transports.dials.borrow()[1]), None);
+    // Nothing goes through the relay any more, what was watched before among it.
+    assert!(at.transports.pipes.borrow()[0].0.lock().unwrap().closed);
+    assert!(!at.transports.pipes.borrow()[1].0.lock().unwrap().closed);
     // Dialed at its own address now, it isn't dialed again as the account goes off again.
     at.connections.relays_off();
     assert_eq!(at.transports.opened(), 2);

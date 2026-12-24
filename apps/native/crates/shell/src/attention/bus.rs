@@ -91,7 +91,8 @@ impl Desktop for BusDesktop {
 /// The session's bus as the notifications thread holds it: what the server can do, and its ids for Althar's.
 struct Server {
     bus: Connection,
-    capabilities: Vec<String>,
+    /// None where nothing answered yet, as before a desktop's own notification server is up: asked again as one shows.
+    capabilities: Option<Vec<String>>,
     ids: Arc<Mutex<HashMap<u32, u64>>>,
 }
 
@@ -102,7 +103,7 @@ fn serve(commands: Receiver<Command>, heard: Arc<dyn Fn(NoticeEvent) + Send + Sy
             server = zbus::block_on(connect(heard.clone())).ok();
         }
         match command {
-            Command::Show(id, notice) => match server.as_ref() {
+            Command::Show(id, notice) => match server.as_mut() {
                 Some(server) => match zbus::block_on(notify(server, &notice)) {
                     Ok(at) => {
                         lock(&server.ids).insert(at, id);
@@ -147,10 +148,9 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Connects, asks the server what it can do, and listens for what the person does with Althar's notifications.
-async fn connect(heard: Arc<dyn Fn(NoticeEvent) + Send + Sync>) -> zbus::Result<Server> {
-    let bus = Connection::session().await?;
-    let capabilities = match bus
+/// What the server says it can do; none where none answers.
+async fn capabilities(bus: &Connection) -> Option<Vec<String>> {
+    let answer = bus
         .call_method(
             Some(NOTIFICATIONS),
             NOTIFICATIONS_PATH,
@@ -159,13 +159,14 @@ async fn connect(heard: Arc<dyn Fn(NoticeEvent) + Send + Sync>) -> zbus::Result<
             &(),
         )
         .await
-    {
-        Ok(answer) => answer
-            .body()
-            .deserialize::<Vec<String>>()
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    };
+        .ok()?;
+    Some(answer.body().deserialize().unwrap_or_default())
+}
+
+/// Connects, asks the server what it can do, and listens for what the person does with Althar's notifications.
+async fn connect(heard: Arc<dyn Fn(NoticeEvent) + Send + Sync>) -> zbus::Result<Server> {
+    let bus = Connection::session().await?;
+    let capabilities = capabilities(&bus).await;
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
         .interface(NOTIFICATIONS)
@@ -232,11 +233,16 @@ fn escaped(body: &str) -> String {
 
 /// Asks the server to show one, as Electron's libnotify does: the app's name, its desktop entry, a default action
 /// where the server has actions, and silent where it should be. Its id on the server.
-async fn notify(server: &Server, notice: &Notice) -> Result<u32, String> {
+async fn notify(server: &mut Server, notice: &Notice) -> Result<u32, String> {
+    if server.capabilities.is_none() {
+        server.capabilities = capabilities(&server.bus).await;
+    }
+    let server = &*server;
     let can = |what: &str| {
         server
             .capabilities
             .iter()
+            .flatten()
             .any(|capability| capability == what)
     };
     let body = if can("body-markup") {
@@ -641,10 +647,17 @@ mod tests {
         let (click, clicks) = mpsc::channel::<()>();
         thread::spawn(move || {
             zbus::block_on(async {
+                let mut up = false;
                 while let Some(Ok(call)) = calls.next().await {
                     let header = call.header();
                     let member = header.member().map(|name| name.to_string());
                     match member.as_deref() {
+                        // As where nothing serves it yet, the first time.
+                        Some("GetCapabilities") if !up => {
+                            up = true;
+                            let none = "org.freedesktop.DBus.Error.ServiceUnknown";
+                            server.reply_error(&header, none, &("none",)).await.unwrap();
+                        }
                         Some("GetCapabilities") => {
                             let can = vec!["actions", "body", "body-markup"];
                             server.reply(&header, &can).await.unwrap();

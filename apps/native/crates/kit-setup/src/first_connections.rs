@@ -230,7 +230,11 @@ fn behind(
         .observed()
         .child(marks)
         .child(el(&STYLES, "name").tag("span").text(name))
-        .child(el(&STYLES, "note").tag("span").text(t.either(&names)))
+        .child(
+            el(&STYLES, "note")
+                .tag("span")
+                .child(el(&STYLES, "names").tag("span").text(t.either(&names))),
+        )
         .child(el(&STYLES, "end").tag("span").element(menu))
 }
 

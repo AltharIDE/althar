@@ -5,12 +5,6 @@ host member, kit prop and view model of Electron's. A line is one thing a person
 Whoever closes one takes its line out, with the comment in the code that said it. "To check" is one read in the code but
 not yet seen to happen. Automations are left out, as they are being moved to main's newer ones.
 
-## The conversation
-
-- A panel the coordinator's conversation opens over the board is read, and reached by Tab, after the board it covers;
-  in Electron, after the conversation. [talk]
-- A table written as HTML, as a README's is, is read as its cells alone, without its rows. [talk]
-
 ## Home, the board, the edge and the finder
 
 - The words of the idea over Home's composer fade as they change; Electron's blur too, which GPUI has none of for a part. [window-home]
@@ -20,6 +14,8 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 ## What a browser gives by itself
 
+- Ctrl+Backspace, Ctrl and an arrow and a double press take one character of Chinese or Japanese, where Chromium takes a word
+  (だけ): ICU's list of them is 2 MB, 1.3 MB in the download. No line breaks by it. [the person's to decide]
 - H.264 and AAC, so most .mp4 and .m4a files don't play ([shell.md](shell.md)): a licence. [the person's to decide]
 - On Linux, an Arabic name set semibold is drawn in the system font's bold, where Electron's is lighter. [engine]
 
@@ -33,13 +29,6 @@ Found on 24 December by reading Electron's main process, its preload and the run
   the Debian computers that say what they have (popcon, December 2026), 92 have a portal for every 100 with an X server. GTK's
   would be a process of its own that loads GTK. [the person's to decide]
 - A link with a name in it (`https://me@host`) isn't opened, on purpose; Electron opened it. [the person's to decide]
-
-## The web's own, the same in both
-
-Faults native has because it does what the web does, left so in both until the web's is mended.
-
-- With two windows open, a setting of this computer's (light or dark, a notification) changed in one holds in both, but the other's
-  Settings, open, still show the old choice, and pressing that one there does nothing. [settings]
 
 ## Once the branches rest
 

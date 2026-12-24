@@ -527,10 +527,14 @@ wrap_request_handler! {
                 if main && is_redirect == 0 {
                     // An address asked for or typed, or a move of the bar's; what a document starts itself never goes
                     // as Althar's.
-                    let sent = source == TransitionType::EXPLICIT.get_raw()
-                        || self.shared.moved.swap(false, Ordering::SeqCst)
-                            && (source == TransitionType::RELOAD.get_raw()
-                                || transition & TransitionType::FORWARD_BACK_FLAG.get_raw() != 0);
+                    let popped = self.shared.popped.swap(false, Ordering::SeqCst);
+                    // Back to an address that was typed is said as typed too.
+                    let again = source == TransitionType::RELOAD.get_raw()
+                        || transition & TransitionType::FORWARD_BACK_FLAG.get_raw() != 0;
+                    let sent = match again {
+                        true => self.shared.moved.swap(false, Ordering::SeqCst),
+                        false => source == TransitionType::EXPLICIT.get_raw() && !popped,
+                    };
                     self.shared.send_to(sent.then(|| tunnels::host_of(&url)).flatten());
                     *self.shared.setting_out.lock().unwrap_or_else(|poison| poison.into_inner()) = url.clone();
                 }
