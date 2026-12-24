@@ -256,6 +256,7 @@ pub fn drawing(
         calls: CallLog::default(),
         pseudo: Pseudo::of(&story.parameters),
         counts: Rc::new(RefCell::new(Counts::default())),
+        fields: RefCell::default(),
     })
 }
 

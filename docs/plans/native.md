@@ -143,10 +143,13 @@ flowchart LR
   control messages are the ones main and the runtime say today (sealing,
   folder grants, screenshots, pages, computer use, state, shutdown), typed
   once in the contract so both ends are generated.
-- **The runtime's own requests leave through Node**, not Electron's `net`:
-  the shell resolves the system's proxies and certificate store and passes
-  them in (`--use-system-ca`, proxy settings), so a company proxy or a
-  private root still works.
+- **The runtime's calls to code hosts and trackers leave through the
+  shell's client**, as they left through Electron's `net`: over the control
+  channel, so with no port and no secret, by the proxies the system says for
+  each address, a script's among them, signed in to as the system's account
+  (`runtime/fetching.rs`, `pipeFetch.ts`). What else it asks leaves through
+  Node, which trusts the system's certificates (`--use-system-ca`) and
+  follows the proxy found as it starts.
 - **Secrets stay sealed with the device.** Today Electron's `safeStorage`
   seals them; the shell seals with the platform keychain (Keychain, DPAPI,
   libsecret) and the last Electron release hands them over (wave 6).
@@ -466,9 +469,13 @@ The functions the app runs from its start are laid side by side in the
 program, by a list recorded from its own runs
 (`apps/native/scripts/order/functions.txt`): what is written after it was
 recorded is strewn through the program, and 171 changes to the app's crates
-held 23 MB more on Linux with ten tasks open. So **`bun run order` is run in
-`apps/native` before each release**, on Linux, and what it writes committed;
-a package says so where the list is more than 50 changes old.
+held 23 MB more on Linux with ten tasks open. So `native-package.yml` records
+it anew from the very commit it packages (`bun run order`), for Linux's package
+and the Mac's, and a release takes the list its commit's packages were tried
+with. The one in the repository is what other builds take, the memory budget's
+among them, and what a package falls back to where none was recorded: it says so
+where that one is more than 50 changes old, and `bun run order`, on Linux,
+brings it up to date.
 
 Memory is a gate; times are reported nightly, as the repository keeps
 durations out of tests.

@@ -38,12 +38,10 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 ## Settings and setting up
 
-- The welcome's scenes are uncovered without the pencil sketch traced under them first. [setup]
 - Tab after Open on the welcome's last step starts at the window's bar, where Electron's goes on into the project. [setup]
 - "Find a repository on this computer" stands a pixel higher in its field than Electron's. [setup]
 
 ## What a browser gives by itself
 
 - H.264 and AAC, so most .mp4 and .m4a files don't play ([shell.md](shell.md)): a licence. [the person's to decide]
-- A proxy that signs in with the system's account (NTLM, Kerberos): reports, usage and updates don't go through it. [window-computers]
 - Spelling, underlined and corrected. [engine]

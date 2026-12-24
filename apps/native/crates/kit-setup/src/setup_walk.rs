@@ -7,6 +7,9 @@
 //! `<svg>`'s lines. What travels along the line stands still, as an
 //! infinite animation does where it starts.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use althar_kit::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, Live},
@@ -133,6 +136,18 @@ struct Shows {
     here: f32,
     there: f32,
     wire: f32,
+    /// How tall the second card is on its way, once both boards' have been laid out.
+    tall: Option<f32>,
+}
+
+/// How tall the second card was and is to be, as each board lays its own out in the first frame of a turn, where
+/// neither is given a height and the new one isn't seen yet.
+#[derive(Default)]
+struct Heights {
+    /// How far the turn they are of was, as last drawn: less again is another.
+    elapsed: std::time::Duration,
+    was: Rc<Cell<Option<f32>>>,
+    is: Rc<Cell<Option<f32>>>,
 }
 
 impl SetupBoard {
@@ -217,10 +232,21 @@ fn wire(id: &ElementId, stage: SetupStage, how: SharedString, cx: &App) -> El {
 }
 
 impl RenderOnce for SetupBoard {
-    fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let heights =
+            window.use_keyed_state(sub(&self.id, "heights"), cx, |_, _| Heights::default());
         let Some((turn, was)) = self.turning.take() else {
+            heights.update(cx, |heights, _| *heights = Heights::default());
             return self.drawn(None, cx).into_any_element();
         };
+        let (from, to) = heights.update(cx, |heights, _| {
+            if turn.elapsed() < heights.elapsed {
+                *heights = Heights::default();
+            }
+            heights.elapsed = turn.elapsed();
+            (heights.was.clone(), heights.is.clone())
+        });
+        let tall = (from.get().zip(to.get())).map(|(from, to)| turn.moves(from, to));
         let words = turn.words();
         let old = Shows {
             here: 1.,
@@ -230,15 +256,17 @@ impl RenderOnce for SetupBoard {
                 false => 1. - turn.over(),
             },
             wire: words.0,
+            tall,
         };
         let new = Shows {
             here: turn.over(),
             there: turn.over(),
             wire: words.1,
+            tall,
         };
         // The paper both stand on, then what was on it, then what is.
         let ground = el(&STYLES, "board").style("height", "100%");
-        let was = div().id("was").child(was.drawn(Some(old), cx));
+        let was = div().id("was").child(was.drawn(Some((old, from)), cx));
         div()
             .relative()
             .child(div().absolute().inset_0().child(ground))
@@ -250,14 +278,16 @@ impl RenderOnce for SetupBoard {
                     .w_full()
                     .child(still_copy(was.into_any_element())),
             )
-            .child(self.drawn(Some(new), cx))
+            .child(self.drawn(Some((new, to)), cx))
             .into_any_element()
     }
 }
 
 impl SetupBoard {
     /// The board; with `shows`, without its paper, so what is under it is seen through what hasn't come yet.
-    fn drawn(self, shows: Option<Shows>, cx: &App) -> El {
+    /// Where the second card has no height given it, what it is laid out at is kept in `shows`' cell.
+    fn drawn(self, shows: Option<(Shows, Rc<Cell<Option<f32>>>)>, cx: &App) -> El {
+        let (shows, laid) = shows.unzip();
         let (here, there) = (self.here, self.there);
         let faded = |part: El, shows: Option<f32>| match shows {
             Some(shows) => part.style("opacity", shows.to_string()),
@@ -295,6 +325,25 @@ impl SetupBoard {
             .child(
                 faded(el(&STYLES, "card"), shows.map(|shows| shows.there))
                     .attr("data-part", "there")
+                    .when_some(shows.and_then(|shows| shows.tall), |card, tall| {
+                        card.style("height", format!("{tall}px"))
+                            .style("overflow", "hidden")
+                    })
+                    .when_some(
+                        laid.filter(|_| shows.is_some_and(|shows| shows.tall.is_none())),
+                        |card, laid| {
+                            card.element(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        laid.set(Some(f32::from(bounds.size.height)));
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .size_full(),
+                            )
+                        },
+                    )
                     // Found, it has no outline (`outline-style` is `none` but for the pencilled card), which the
                     // engine draws all the same once the refused stage gives it a colour: said here as it is.
                     .when(there.found, |card| {

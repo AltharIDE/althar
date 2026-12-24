@@ -28,7 +28,7 @@ pub fn millis(iso: &str) -> f64 {
 }
 
 /// A string's length as JavaScript counts it.
-fn length(text: &str) -> usize {
+pub(super) fn length(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
