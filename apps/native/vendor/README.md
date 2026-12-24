@@ -698,6 +698,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 159. **A Mac's pickers are sheets of the window they are asked from** (`gpui_platform_macos`), as Electron has them: the
      app's main window, where it has no sheet over it already, else by themselves as they were. What an alias stands for is
      picked, not the alias. `tests/panel.rs` holds the sheet, on a real window.
+161. **A fallback family named is drawn at its nearest weight** (`cosmic-text`, tested in `gpui_renderer_wgpu`). A family
+    of the words' list with no face at exactly their weight was passed over for the font the system finds for the
+    character: Inter's files at 500 and 600 drew no arrow among words at 550, and another font's stood there. Its nearest face is
+    taken, as a browser takes it.
 
 ### What the patches don't do yet
 

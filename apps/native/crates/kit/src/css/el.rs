@@ -3677,6 +3677,7 @@ impl Build {
                     ("padding-bottom".into(), padding(2)),
                     ("padding-left".into(), padding(3)),
                     ("overflow".into(), overflow.into()),
+                    ("opacity".into(), format!("{}", look.opacity).into()),
                     ("overflow-x".into(), word(across).into()),
                     ("overflow-y".into(), word(down).into()),
                     (
