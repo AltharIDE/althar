@@ -83,12 +83,13 @@ test('a report with nowhere to go is saved in Downloads, and shown there chosen'
     const dialog = page.getByRole('dialog', { name: 'Report a problem' })
     await dialog.getByRole('textbox', { name: 'What happened?' }).fill('The project opened, then nothing moved')
     await dialog.getByRole('button', { name: /^Send/ }).click()
-    const saved = () => inFileManager().chosen.filter((one) => one.endsWith('.zip'))
+    let shown = inFileManager()
+    // All it shows, for a failure to say.
     await expect
-      .poll(() => saved().length)
-      .toBe(1)
+      .poll(() => (shown = inFileManager()))
+      .toMatchObject({ chosen: [expect.stringMatching(/\.zip$/)] })
       .finally(() => pictureScreen('test-results/real-outside-report.png'))
-    const [at = ''] = saved()
+    const [at = ''] = shown.chosen
     expect(basename(dirname(at))).toBe('Downloads')
     expect(readFileSync(at).subarray(0, 2).toString()).toBe('PK')
   } finally {
