@@ -40,8 +40,8 @@ or Windows unless said:
 
 ## What a computer goes through while Althar is open
 
-Both apps side by side on Linux, 24 December, each brought about for real but where said. A spec named here runs on macOS and Windows
-too; nothing else of it was tried there.
+Both apps side by side on Linux, 24 December, each brought about for real but where said. `thisComputer.spec` runs on macOS and Windows
+too, with the native app alone. Not tried there: sleep, a second monitor, the graphics device, text size, the clock and the network.
 
 | What happens | How it was tried | What a person sees |
 | --- | --- | --- |
@@ -49,7 +49,8 @@ too; nothing else of it was tried there.
 | A monitor unplugged with the window on it, plugged in at another scale, all of them gone | Sway's outputs, native alone | The window goes to the screen left and is as sharp at each scale |
 | The same on X11 | Two outputs of an Xorg server, under openbox | The same in both: unplugged under it, a window is left with an edge on the screen, by the window manager, and stays there when the monitor is back; a smaller screen leaves it its size; one scale for all monitors, which is X11's. Native opens 13 px higher there, first shown with a title bar and then without: left so |
 | The graphics device lost | A Vulkan layer that loses it when told, native alone | Mended (patch 189): where only software was left the last frame stayed for good. Windows' TDR and a Mac's GPUs: read, not tried |
-| Light or dark | The portal's setting | The same in both, at once |
+| Light or dark | The portal's setting; on macOS and Windows the system's own, native alone, by `thisComputer.spec` | The same in both, at once |
+| A smaller screen, and the larger one again | `thisComputer.spec`, on macOS and Windows, native alone | The window goes on, drawn and answering |
 | Text size and scale | `Xft.dpi` and XSETTINGS on X11 | Mended (patch 190): native kept the size it started with. On Wayland by the screen's scale. By the resource alone, which Electron doesn't hear, native follows too |
 | Language, how dates and numbers are written, the week's first day | Read | The same in both: the language and its dates are read once, at the start. Numbers and the first day never come from the system |
 | Another time zone | `thisComputer.spec` | Mended: times are said anew within 2 s, where they took minutes. Electron's stay as they were until something else draws them |
