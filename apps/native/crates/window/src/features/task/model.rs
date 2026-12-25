@@ -988,7 +988,12 @@ impl TaskModel {
     }
 
     pub fn skip_review(&self) {
-        self.told::<calls::SkipReview>(json!({}));
+        self.go(self.skips_review());
+    }
+
+    /// Goes on without its review: whether it went through.
+    pub fn skips_review(&self) -> BoxedLocal<bool> {
+        self.on_task::<calls::SkipReview>(presses::ACT, None, json!({}))
     }
 
     /// Makes it a change in one move: a reviewer on, and its pull request ending.
@@ -1225,16 +1230,23 @@ impl TaskModel {
         self.press(presses::ACT, None, call)
     }
 
-    /// The person's answer to what Althar asked before a Local task takes their checkout.
-    pub fn answer_checkout(&self, attention_id: &str, answer: &str) {
+    /// The person's answer to what Althar asked before a Local task takes their checkout: whether it went
+    /// through.
+    pub fn answer_checkout(&self, attention_id: &str, answer: &str) -> BoxedLocal<bool> {
         let call = self.conversation.call::<calls::AnswerCheckout>(
             json!({ "attentionId": attention_id, "answer": answer }),
         );
-        self.go(self.press(presses::ACT, None, call));
+        self.press(presses::ACT, None, call)
     }
 
-    /// Hands its step held for a usage limit to another agent, rather than waiting for the reset.
-    pub fn hand_over_held(&self, agent_id: &str, account_id: Option<&str>, model: Option<&str>) {
+    /// Hands its step held for a usage limit to another agent, rather than waiting for the reset: whether
+    /// it went through.
+    pub fn hand_over_held(
+        &self,
+        agent_id: &str,
+        account_id: Option<&str>,
+        model: Option<&str>,
+    ) -> BoxedLocal<bool> {
         let mut to = json!({ "agentId": agent_id });
         if let Some(account) = account_id {
             to["accountId"] = json!(account);
@@ -1242,7 +1254,7 @@ impl TaskModel {
         if let Some(model) = model {
             to["model"] = json!(model);
         }
-        self.told::<calls::HandOverHeld>(to);
+        self.on_task::<calls::HandOverHeld>(presses::ACT, None, to)
     }
 
     /// Settles it, or keeps it for later, shown at once as its card will be; one the runtime answered without moving says

@@ -470,11 +470,17 @@ fn limited(by: &StuckBy, agent_id: Option<&str>, limit: &LimitCall) -> String {
     limited_of(&by.agents, named, limit.account_id.as_deref())
 }
 
+/// What a step held is known by, among the calls answered.
+pub fn held_as(waits: &HeldForLimit) -> String {
+    format!("{}:{}", waits.agent_id, waits.until)
+}
+
 /// A step held for a usage limit, waiting for the reset on its own: the models that could carry it on now, keeping it
 /// waiting, and, for a review, skipping it.
 pub fn held_card(
     waits: &HeldForLimit,
     step: Step,
+    round: usize,
     by: &StuckBy,
     now: Timestamp,
     on: &OnCall,
@@ -483,7 +489,7 @@ pub fn held_card(
     let at = clock(&waits.until, now);
     let runtime = limited(by, Some(&waits.agent_id), &limit);
     let options = limit_options(&limit.choices, &by.agents, &by.names, now);
-    let id = id_of("held", &format!("{}:{}", waits.agent_id, waits.until));
+    let id = id_of("held", &format!("{}:{round}", held_as(waits)));
     let swap = on.clone();
     let shown = kit_options(&options);
     let card = RateLimit::new(id, runtime.clone(), Some(at.clone().into()))

@@ -328,3 +328,29 @@ fn a_title_that_didnt_hold_is_there_again_to_send() {
     let unsent = view.model.title_unsent();
     assert_eq!(unsent.as_deref(), Some("Add a retry to checkout"));
 }
+
+/// Its card is folded as pressed: it starts afresh where the answer says it didn't go through.
+#[test]
+fn an_answer_to_a_checkout_or_a_step_held_says_whether_it_went_through() {
+    use std::cell::Cell;
+
+    let view = view(json!({}));
+    let refused = || ErrorCode::NotFound(ErrorCodeNotFound::default());
+    let calls = &view.opened.calls;
+    calls.refuse("AnswerCheckout", refused());
+    calls.refuse("HandOverHeld", refused());
+    calls.accept("SkipReview");
+    let went = |answering: futures_lite::future::BoxedLocal<bool>| {
+        let heard = Rc::new(Cell::new(None));
+        let hears = heard.clone();
+        view.opened
+            .scope
+            .detach(async move { hears.set(Some(answering.await)) });
+        view.opened.runtime.run();
+        heard.get()
+    };
+    assert_eq!(went(view.model.answer_checkout("a1", "stash")), Some(false));
+    let handing = view.model.hand_over_held("codex", None, None);
+    assert_eq!(went(handing), Some(false));
+    assert_eq!(went(view.model.skips_review()), Some(true));
+}
