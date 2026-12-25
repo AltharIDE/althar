@@ -22,6 +22,7 @@ use gpui_kit::{
 };
 
 use super::kept::{Pictures, most};
+use crate::noted::noted;
 
 /// How many addressed pictures are kept, however long ago each was drawn, and for how long more are.
 const READ: usize = 64;
@@ -683,6 +684,34 @@ impl Picture {
         let _ = window.paint_image(bounds, bounds, self.corners, picture, 0, false);
     }
 
+    /// Whether the scale it is under isn't the one it was under as it was last drawn there.
+    fn passes(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> bool {
+        const MOST: usize = 256;
+        let mut hasher = DefaultHasher::new();
+        document(&self.svg).hash(&mut hasher);
+        window
+            .window_handle()
+            .window_id()
+            .as_u64()
+            .hash(&mut hasher);
+        [bounds.origin.x, bounds.origin.y, bounds.size.width]
+            .map(|at| f32::from(at).to_bits())
+            .hash(&mut hasher);
+        let (which, scale) = (hasher.finish(), window.paint_scale().scale.to_bits());
+        let was = noted::<Scales, _>(cx, |scales| {
+            if scales.0.len() >= MOST {
+                scales.0.clear();
+            }
+            scales.0.insert(which, scale)
+        });
+        let passes = was != Some(scale);
+        if passes {
+            // Drawn once more, to find it stays.
+            window.request_animation_frame();
+        }
+        passes
+    }
+
     /// The place of an `<svg>` laid out over `laid` device pixels in the whole ones its box is snapped to, where it isn't
     /// as large as they are: at their corner, its own size. `None` for one that fills them, and for an `<img>`.
     fn own_size(&self, laid: Size<f32>, whole: (i32, i32)) -> Option<Bounds<f32>> {
@@ -711,7 +740,9 @@ impl Picture {
         let (left, top) = (eighth(shown.left().0), eighth(shown.top().0));
         let (right, bottom) = (eighth(shown.right().0), eighth(shown.bottom().0));
         let near = (0.9..=1.1).contains(&scaled.scale);
-        if near && (right - left) * (bottom - top) > LARGE {
+        // One that a scale goes through, as a dialog that opens has it, is stretched: drawn at each, a few cost the frame.
+        // Where the scale is as it was, it stays, and it is drawn there.
+        if near && ((right - left) * (bottom - top) > LARGE || self.passes(bounds, window, cx)) {
             return false;
         }
         if right <= left || bottom <= top {
@@ -798,6 +829,10 @@ impl Picture {
         Some(picture)
     }
 }
+
+/// The scale each picture was under as it was last drawn, by the picture and its place.
+#[derive(Default)]
+struct Scales(HashMap<u64, u32>);
 
 /// The largest square in the middle of `bounds`.
 fn squared(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
