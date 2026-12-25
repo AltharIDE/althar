@@ -1,17 +1,17 @@
-import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, realpathSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, realpathSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 
 import { Schema } from 'effect'
-import { ClientDeviceId, WorkspaceId } from '@althar/contracts'
-import { ownPort } from '@althar/testing'
+import { WorkspaceId } from '@althar/contracts'
 import { budget } from '@althar/testing/budget'
 import { test } from '@playwright/test'
 
 import { type App, appKind, expect, launch } from './driver/driver'
 import { terminalKeys } from './driver/edges'
 import { ELECTRON, launchElectron } from './driver/electron'
+import { pairedHost } from './driver/pairedHost'
 import { openFirstProject } from './driver/flows'
 
 const progress = (message: string) => process.stdout.write(`${message}\n`)
@@ -86,55 +86,12 @@ const pairs = async (first: typeof launchElectron) => {
   const root = mkdtempSync(join(tmpdir(), 'althar-pairing-e2e-'))
   chmodSync(root, 0o700)
   repo(root, 'remote-project')
-  const certificate = join(root, 'certificate.pem')
-  const key = join(root, 'key.pem')
-  copyFileSync(resolve('../../packages/transport-node/tests/fixtures/tls/certificate.pem'), certificate)
-  copyFileSync(resolve('../../packages/transport-node/tests/fixtures/tls/key.pem'), key)
-  chmodSync(certificate, 0o600)
-  chmodSync(key, 0o600)
-  const entry = resolve('test-results/network-host/network-host.js')
-  execFileSync(process.execPath, [resolve('node_modules/vite-plus/bin/vp'), 'build', '--config', 'e2e/networkHost.config.ts'], {
-    stdio: 'pipe',
-  })
-  // Named before the host starts, as its pairing code carries it, and the same after a restart, as the paired desktop
-  // knows the workspace by it: one the system never hands out by itself, so nothing else takes it meanwhile (`ownPort`).
-  const port = await ownPort()
-  const readySchema = Schema.Struct({
-    workspaceId: WorkspaceId,
-    hostDeviceId: ClientDeviceId,
-    projectId: Schema.String,
-    taskId: Schema.String,
-  })
+  const { port, start, invite, revoke } = await pairedHost(root)
   const savedSchema = Schema.Struct({
     homes: Schema.Array(
       Schema.Struct({ id: Schema.String, https: Schema.optional(Schema.Struct({ deviceId: Schema.optional(Schema.String) })) }),
     ),
   })
-  const start = async () => {
-    let output = ''
-    const child = spawn(process.execPath, [entry, 'serve', root, String(port)], { stdio: ['ignore', 'pipe', 'pipe'] })
-    let diagnostics = ''
-    child.stdout.on('data', (chunk: Buffer) => {
-      output = (output + chunk.toString('utf8')).slice(-16_384)
-    })
-    child.stderr.on('data', (chunk: Buffer) => {
-      diagnostics = (diagnostics + chunk.toString('utf8')).slice(-16_384)
-    })
-    const closed = new Promise<void>((resolve) => child.once('close', () => resolve()))
-    try {
-      await expect
-        .poll(() => {
-          if (child.exitCode !== null) throw new Error(diagnostics || 'Host fixture stopped')
-          return output.includes('\n')
-        })
-        .toBe(true)
-      return { child, closed, ready: Schema.decodeUnknownSync(readySchema)(JSON.parse(output.trim())) }
-    } catch (error) {
-      child.kill('SIGTERM')
-      await closed
-      throw error
-    }
-  }
   let host = await start()
   progress('Native pairing: standalone host ready')
   const clientRoot = mkdtempSync(join(tmpdir(), 'althar-pairing-client-'))
@@ -147,8 +104,7 @@ const pairs = async (first: typeof launchElectron) => {
       : {}),
   }
   let app = await first(clientRoot, clientEnvironment, {}).catch(async (error: unknown) => {
-    host.child.kill('SIGTERM')
-    await host.closed
+    await host.stop()
     throw error
   })
   let page = app.window
@@ -174,9 +130,7 @@ const pairs = async (first: typeof launchElectron) => {
       expect(storage.passwordStore).not.toBe('basic')
     }
     progress('Native pairing: real OS keyring available')
-    const invitation = Schema.decodeUnknownSync(Schema.Struct({ code: Schema.String }))(
-      JSON.parse(execFileSync(process.execPath, [entry, 'pair', root], { encoding: 'utf8' })),
-    )
+    const code = invite()
     await page.getByRole('button', { name: 'Computers', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Connect a workspace…', exact: true }).click()
     // A first workspace opens on what a workspace is, then how to set one up; one set up already pairs, or is checked over SSH.
@@ -185,7 +139,7 @@ const pairs = async (first: typeof launchElectron) => {
     await page.getByRole('button', { name: 'Paste its code', exact: true }).click()
     await page.still()
     await page.screenshot({ path: 'test-results/pairing-flow-01-entry.png' })
-    await page.getByLabel('Pairing code', { exact: true }).fill(invitation.code)
+    await page.getByLabel('Pairing code', { exact: true }).fill(code)
     await expect(page.getByText(`https://127.0.0.1:${port}`, { exact: true })).toBeVisible()
     await page.getByLabel('Name', { exact: true }).fill('My VPS')
     await page.still()
@@ -246,8 +200,7 @@ const pairs = async (first: typeof launchElectron) => {
     expect(local.homeId).not.toBe(host.ready.workspaceId)
     await remote.still()
     await remote.screenshot({ path: 'test-results/pairing-flow-03-remote.png' })
-    host.child.kill('SIGTERM')
-    await host.closed
+    await host.stop()
     await expect(remote.getByRole('button', { name: 'My VPS, disconnected. Computers', exact: true })).toBeVisible()
     const before = host.ready
     host = await start()
@@ -291,15 +244,14 @@ const pairs = async (first: typeof launchElectron) => {
     progress('Native pairing: restored workspace connected with its saved device')
     const deviceId = saved.https.deviceId
     if (deviceId === undefined) throw new Error('No saved paired device')
-    execFileSync(process.execPath, [entry, 'revoke', root, deviceId])
+    revoke(deviceId)
     await expect(remote.getByRole('button', { name: 'My VPS, disconnected. Computers', exact: true })).toBeVisible()
     progress('Native pairing: revocation disconnected the client')
-    expect(readFileSync(join(clientRoot, 'profile/homes.json'), 'utf8')).not.toContain(invitation.code)
+    expect(readFileSync(join(clientRoot, 'profile/homes.json'), 'utf8')).not.toContain(code)
   } finally {
     await page.screenshot({ path: 'test-results/pairing-flow-outcome.png' }).catch(() => undefined)
     await closeDesktop(app)
-    host.child.kill('SIGTERM')
-    await host.closed
+    await host.stop()
     rmSync(root, { recursive: true, force: true })
     rmSync(clientRoot, { recursive: true, force: true })
   }

@@ -33,6 +33,7 @@
   width: 100%;
   max-width: 380px;
   margin-top: -60px;
+  min-width: 0;
 }
 .mark,
 .blank {
@@ -93,6 +94,7 @@
   line-height: 1.45;
 }
 .made {
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

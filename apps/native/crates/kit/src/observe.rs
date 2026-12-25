@@ -294,6 +294,24 @@ pub struct Looped {
 /// Whether what is drawn is recorded for the gallery to read: what only it reads isn't worked out otherwise.
 pub const READS: bool = cfg!(feature = "test-support");
 
+thread_local! {
+    /// How far what is laid out now is moved to from the whole pixel it is drawn on ([`snapped`]).
+    static SNAPPED: std::cell::Cell<gpui_kit::Point<gpui_kit::Pixels>> = Default::default();
+}
+
+/// Lays out, by `draw`, what is drawn on the whole pixel nearest where it is moved to, `short` of that: it is recorded
+/// where it is moved to.
+pub(crate) fn snapped<R>(short: gpui_kit::Point<gpui_kit::Pixels>, draw: impl FnOnce() -> R) -> R {
+    if !READS {
+        return draw();
+    }
+    let outer = SNAPPED.get();
+    SNAPPED.set(outer + short);
+    let drawn = draw();
+    SNAPPED.set(outer);
+    drawn
+}
+
 /// Where an element of the kit's CSS engine is in the tree it was drawn from: the tree, and its node there.
 pub type Place = (usize, u32);
 
@@ -1671,7 +1689,9 @@ mod recording {
             // Recorded before the part's children prepaint, so a parent comes before what it holds.
             // Where it's drawn: a part scaled as it's painted (a button pressed, an overlay popping open) has its
             // box scaled, as a browser's box is under `transform: scale()`.
-            let drawn = window.paint_scale().map_bounds(bounds);
+            let mut drawn = window.paint_scale().map_bounds(bounds);
+            // What is put on whole pixels as it moves is where it moves to, as a browser's box is, not on the pixel.
+            drawn.origin += super::SNAPPED.get();
             if let Some(said) = &self.dom {
                 let index = FRAMES.with(|frames| {
                     let mut frames = frames.borrow_mut();
