@@ -21,7 +21,7 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::IconName,
     primitives::{
-        Align, Button, ButtonSize, ButtonVariant, Dialog, Heading, HeadingLevel, Menu,
+        Align, Button, ButtonSize, ButtonVariant, Dialog, Heading, HeadingLevel, KeptRow, Menu,
         MenuCheckboxItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, OptionTip, Pressable,
         Segmented, SegmentedOption, Skeleton, SkeletonShape, after_frame,
     },
@@ -84,9 +84,7 @@ struct State {
     typed: SharedString,
     /// The matches under the field are put away, and which is lit.
     away: bool,
-    lit: usize,
-    /// That one, once moved to: it stays lit where the matches change under it.
-    lit_on: Option<SharedString>,
+    lit: KeptRow<SharedString>,
     sort: Sort,
     /// While something is typed, the cards put the best match first, until another order is picked in View.
     best_first: bool,
@@ -260,8 +258,7 @@ impl RenderOnce for Artifacts {
             kind: None,
             typed: SharedString::default(),
             away: false,
-            lit: 0,
-            lit_on: None,
+            lit: KeptRow::default(),
             sort: Sort {
                 key: SortKey::Updated,
                 descending: true,
