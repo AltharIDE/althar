@@ -36,9 +36,11 @@ export interface ThinkingProps {
 export function Thinking({ children, took, slow = false, text }: ThinkingProps) {
   const t = { ...reasoningText, ...text }
   const doing = children ?? t.thinking
+  // The words it first said stand; each that replaces them comes in by a fade, in the same place and as tall as before.
+  const [first] = useState(doing)
   return (
     <div className={s.thinking} role="status">
-      <span className={s.shimmer}>
+      <span key={typeof doing === 'string' ? doing : undefined} className={cx(s.shimmer, doing !== first && s.relabelled)}>
         {doing}
         {typeof doing === 'string' && <Sheen words={doing} />}
       </span>

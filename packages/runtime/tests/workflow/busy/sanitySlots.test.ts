@@ -312,7 +312,7 @@ describe('a model the person switched off', () => {
         (all) => all.some((one) => one.includes('switched off')),
       )
       assert.deepStrictEqual(said, [
-        'Small is switched off for Fake codex, and it has no other model on. Switch one on in Settings, or pick another agent.',
+        'It failed while setting the model and effort. Small is switched off for Fake codex, and it has no other model on. Switch one on in Settings, or pick another agent.',
       ])
       const ran = yield* sql<{ model: string | null }>`
         SELECT model FROM provider_sessions WHERE thread_id = ${task?.threadId ?? ''} AND state != 'failed'`

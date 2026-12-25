@@ -18,7 +18,7 @@ import { SessionFailed } from '../../../src/kit/errors/errors'
 import { logLine } from '../../../src/kit/files/logFile'
 import { Sessions } from '../../../src/sessions/sessions'
 import { startsAgain } from '../../../src/agents/installs/startAgain'
-import { noReasonWords, signedOutWords } from '../../../src/store/words/words'
+import { noReasonWords, signedOutWords, stuckWhyOf } from '../../../src/store/words/words'
 import { fakeAgents, items, runtime, task, until } from '../../support/support'
 
 /*
@@ -59,6 +59,9 @@ const starting = (agentId: string, throws: ReadonlyArray<string>) => {
   }).pipe(Effect.provide(app))
 }
 
+/** Where a start that failed in `session/new` says it stopped, ahead of its cause where the thread shows it (DEV-288). */
+const opening = 'It failed while opening the session. '
+
 const summaryOf = (exit: Exit.Exit<unknown, unknown>) => {
   if (Exit.isSuccess(exit)) throw new Error('The start should have failed.')
   const failure = exit.cause.reasons.find(Cause.isFailReason)
@@ -83,7 +86,7 @@ describe('an agent whose start fails', () => {
       assert.strictEqual(asked(), 2)
       assert.strictEqual(summaryOf(exit), noReasonWords)
       assert.strictEqual(notices.at(-1)?.content.title, "Fake opencode couldn't start.")
-      assert.strictEqual(notices.at(-1)?.content.description, noReasonWords)
+      assert.strictEqual(notices.at(-1)?.content.description, opening + noReasonWords)
     }),
   )
 
@@ -129,6 +132,8 @@ describe('an agent whose start fails', () => {
       const { exit, asked } = yield* starting('claude-code', ['Not logged in · Please run /login'])
       assert.strictEqual(asked(), 1)
       assert.strictEqual(summaryOf(exit), signedOutWords)
+      // Its recovery reads the cause as it was, whatever is said ahead of it.
+      assert.strictEqual(stuckWhyOf(summaryOf(exit)), 'signed_out')
     }),
   )
 })
