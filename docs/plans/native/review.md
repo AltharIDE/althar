@@ -101,3 +101,20 @@ The rest are native's alone. The window's state is Chromium's to keep, and so ar
 - **Two profiles share the updater's folder**: one's download can take away the other's.
 - **An AppImage's install as Althar quits** is waited for with no limit.
 - **A call called off as its request goes out** is sent: nothing can call back what has left. One called off before is never sent, though its connection was made.
+
+## The window and the kits
+
+`window` and the `kit` crates, read the same day by a session that wrote part of the window and none of what it mended: by kind of fault, not whole. Each mend has a test that fails without it, but an aside's, whose words go through a function that has its own.
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| Selecting words with the pointer held past a conversation that had gone out of sight, squeezed by the window or a panel, looked for a place in it to scroll. | Althar ended. | It scrolls nothing. |
+| An answer that didn't go through made its card afresh, without the words sent with it: what to do instead of what was denied, and what a stuck step's lead was told. | What they wrote gone. Electron does the same: not changed. | The card has them again to send, and takes focus only where nothing has it. |
+| Home's composer, and a project's for an aside, took back words that didn't go only where nothing had been written since. | The message gone, once another was begun. Home's is the same in Electron: not changed. | Both are there, the one that came back after. |
+| Instructions whose save was refused went back over what had been written since. | The later words gone. Electron does the same: not changed. | The later ones stay, with why the save failed. |
+| A project's run dragged in the list kept its place, not which it was. | One added or dropped meanwhile, another run moved, and was kept so. Electron does the same: not changed. | It goes back, and nothing moves. |
+
+Left:
+
+- **A project's note** changed and refused goes back as it was, with why, and without what was written.
+- **Searching a PDF's pages** in the kit takes its places from the words in lower case, which a letter such as İ makes longer, and would end the app. Only the gallery draws those pages.

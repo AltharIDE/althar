@@ -250,6 +250,8 @@ struct Drew {
 pub struct Morph {
     /// Brings the row the keys moved to into sight.
     pub reveal: Reveal,
+    /// Where the field's caret is, for →.
+    pub ended: super::view::Ended,
     pub places: Rc<Places>,
     drew: Option<Drew>,
     flight: Option<Flight>,
@@ -376,7 +378,7 @@ impl Morph {
             carried.to = Some((at.origin, now));
         }
         let over = match carried.to {
-            Some((_, since)) => SLIDE.done(now.saturating_duration_since(since)),
+            Some((_, since)) => carried_opacity(since, now) == 0.,
             None => now.saturating_duration_since(carried.closed) > NAMED_WITHIN,
         };
         if over {
@@ -479,7 +481,7 @@ impl Morph {
         let copy = words(&carried.title, carried.from.size);
         let child = gpui_kit::div()
             .w(carried.from.bounds.size.width)
-            .opacity(mix(0.7, 0., progress).clamp(0., 1.));
+            .opacity(carried_opacity(since, now(cx)));
         Some(Flying {
             child: gpui_kit::ParentElement::child(child, copy).into_any_element(),
             goes: Goes::Words(carried.from.bounds.origin, to),
@@ -489,6 +491,13 @@ impl Morph {
             drawn: None,
         })
     }
+}
+
+/// How the words carried into the page show: they fade along a spring, which comes to its end and past it well before it rests.
+/// From then on there is nothing of them to draw.
+fn carried_opacity(since: Instant, now: Instant) -> f32 {
+    let progress = SLIDE.progress(now.saturating_duration_since(since));
+    mix(0.7, 0., progress).clamp(0., 1.)
 }
 
 /// How what a copy flew to is seen landing on: never less than half there.
@@ -839,5 +848,22 @@ mod tests {
         assert_eq!(lit.opacity(midway + tokens::FAST), 0.);
         lit.sees(Some((60., 38.)), false, midway);
         assert_eq!((lit.at(midway), lit.opacity(midway)), ((60., 38.), 1.));
+    }
+
+    /// The words carried into the page are let go of as they are gone, and not as their spring rests: every frame between
+    /// would show nothing new.
+    #[test]
+    fn the_words_carried_into_the_page_are_gone_before_their_spring_rests() {
+        let since = Instant::now();
+        let shows = |ms| carried_opacity(since, since + Duration::from_millis(ms));
+        assert_eq!(shows(0), 0.7);
+        let gone = (0..).find(|ms| shows(*ms) == 0.).expect("they go");
+        assert!((0..gone).all(|ms| shows(ms) > 0.));
+        assert!(
+            u128::from(gone) < SLIDE.duration.as_millis() * 6 / 10,
+            "{gone} ms"
+        );
+        // Nor do they come back.
+        assert!((gone..400).all(|ms| shows(ms) == 0.));
     }
 }

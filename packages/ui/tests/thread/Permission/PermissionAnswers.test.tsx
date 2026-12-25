@@ -44,4 +44,16 @@ describe('PermissionAnswers', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeInTheDocument()
   })
+
+  it('has the words of a no that didn’t go through there again, until they are put away', async () => {
+    const onAnswer = vi.fn()
+    render(<PermissionAnswers request={{ ...STAGING, unsent: 'Use the snapshot' }} project="Kestrel" onAnswer={onAnswer} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    expect(onAnswer).toHaveBeenCalledWith({ decision: Decision.Deny, cmd: STAGING.cmd, note: 'Use the snapshot' })
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(screen.getByRole('button', { name: 'More answers' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Deny, and say what to do instead' }))
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    expect(screen.getByRole('textbox')).toHaveFocus()
+  })
 })
