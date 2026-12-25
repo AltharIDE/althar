@@ -708,6 +708,7 @@ pub struct WindowTextSystem {
     line_layout_cache: LineLayoutCache,
     font_runs_buffer: Cell<Vec<FontRun>>,
     font_cache: RefCell<WindowFontCache>,
+    scale_factor: Cell<f32>,
     #[deref]
     text_system: Arc<TextSystem>,
 }
@@ -727,8 +728,43 @@ impl WindowTextSystem {
                 font_ids_by_font: FxHashMap::default(),
                 font_metrics: Vec::new(),
             }),
+            scale_factor: Cell::new(1.),
             text_system,
         }
+    }
+
+    /// Tells the scale the window draws at, which says the size its fonts are set at.
+    pub(crate) fn set_scale_factor(&self, scale_factor: f32) {
+        self.scale_factor.set(scale_factor);
+    }
+
+    /// The size a font of `font_size` is set and drawn at on this window's display, as Chromium sets it and then as the
+    /// platform scales it ([`PlatformTextSystem::scaled_font_size`]).
+    fn drawn_font_size(&self, font_size: Pixels) -> Pixels {
+        let scale_factor = self.scale_factor.get();
+        let device_size = chromium_font_size(f32::from(font_size) * scale_factor);
+        px(self
+            .text_system
+            .platform_text_system
+            .scaled_font_size(device_size)
+            / scale_factor)
+    }
+
+    /// See [`TextSystem::line_wrapper`]: it measures at the size the window's lines are set at.
+    pub fn line_wrapper(&self, font: Font, font_size: Pixels) -> LineWrapperHandle {
+        let font_size = self.drawn_font_size(font_size);
+        self.text_system.line_wrapper(font, font_size)
+    }
+
+    /// See [`TextSystem::advance`]: of the character as the window's lines set it.
+    pub fn advance(&self, font_id: FontId, font_size: Pixels, ch: char) -> Result<Size<Pixels>> {
+        self.text_system
+            .advance(font_id, self.drawn_font_size(font_size), ch)
+    }
+
+    /// See [`TextSystem::ch_advance`]: what CSS's `ch` is where the window's lines are set at this size.
+    pub fn ch_advance(&self, font_id: FontId, font_size: Pixels) -> Result<Pixels> {
+        Ok(self.advance(font_id, font_size, '0')?.width)
     }
 
     /// See [`TextSystem::resolve_font`].
@@ -910,6 +946,7 @@ impl WindowTextSystem {
         overflow_wrap: OverflowWrap,
         line_clamp: Option<usize>,
     ) -> Result<SmallVec<[WrappedLine; 1]>> {
+        let font_size = self.drawn_font_size(font_size);
         let mut runs = runs.iter().filter(|run| run.len > 0).cloned().peekable();
         let mut font_runs = self.font_runs_buffer.take();
 
@@ -1050,6 +1087,7 @@ impl WindowTextSystem {
         Text: AsRef<str>,
         SharedString: From<Text>,
     {
+        let font_size = self.drawn_font_size(font_size);
         let font_runs = self.font_runs(runs);
         let layout = self
             .line_layout_cache
@@ -1098,6 +1136,7 @@ impl WindowTextSystem {
     pub fn layout_width(&self, font_id: FontId, font_size: Pixels, ch: char) -> Pixels {
         let mut buffer = [0; 4];
         let buffer: &_ = ch.encode_utf8(&mut buffer);
+        let font_size = self.drawn_font_size(font_size);
         self.line_layout_cache
             .layout_line(
                 buffer,
@@ -1471,6 +1510,15 @@ pub fn baseline_in_line(line_height: Pixels, ascent: Pixels, descent: Pixels) ->
     ((line_height - ascent - descent) / 2.).floor() + ascent
 }
 
+/// The size Chromium sets a font at that is asked for at `device_size` device pixels: cut, not rounded, to hundredths of
+/// one, the precision its font cache tells sizes apart by (`FontDescription::EffectiveFontSize`), and cut again as the
+/// cache makes the font (`FontCacheKey::PrecisionMultiplier`), which takes a hundredth more where a 32-bit float falls just
+/// short of one. On a display whose scale isn't whole a line of words is up to 0.2% narrower for it, and wraps elsewhere.
+pub fn chromium_font_size(device_size: f32) -> f32 {
+    let cut = |size: f32| (size * 100.).trunc() / 100.;
+    cut(cut(device_size))
+}
+
 /// Whether a font's descent rounded down takes a pixel of its ascent ([`keep_descenders`]).
 static KEEPS_DESCENDERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1646,12 +1694,61 @@ pub(crate) mod font_resolution_tests {
         fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
             NoopTextSystem::new().layout_line(text, font_size, runs)
         }
+        fn scaled_font_size(&self, device_size: f32) -> f32 {
+            device_size.trunc()
+        }
         fn recommended_rendering_mode(
             &self,
             font_id: FontId,
             font_size: Pixels,
         ) -> TextRenderingMode {
             NoopTextSystem::new().recommended_rendering_mode(font_id, font_size)
+        }
+    }
+
+    /// Read from Chromium on Linux: the 64ths of a pixel by which it scales a font asked for at each size.
+    #[test]
+    fn a_font_is_set_at_the_size_chromium_sets_it() {
+        for (asked, sixty_fourths) in [
+            (8.15, 520.),
+            (9.4, 600.),
+            (9.41, 602.),
+            (11., 704.),
+            (11.5, 736.),
+            (13.2, 844.),
+            (14.375, 919.),
+            (16.25, 1040.),
+            (19.96, 1276.),
+            (21.62, 1383.),
+            (39.1, 2501.),
+        ] {
+            assert_eq!(
+                (chromium_font_size(asked) * 64.).trunc(),
+                sixty_fourths,
+                "asked for {asked}"
+            );
+        }
+    }
+
+    /// Every way a window sets a line asks once for the size it is drawn at, by the pixels of the window's display.
+    #[test]
+    fn a_window_sets_its_lines_at_the_size_they_are_drawn_at() {
+        let text_system = Arc::new(TextSystem::new(Arc::new(CountingTextSystem::new(3))));
+        let window = WindowTextSystem::new(text_system);
+        let run = TextRun {
+            len: 2,
+            font: font("Test Mono"),
+            ..Default::default()
+        };
+        for (scale_factor, drawn) in [(1., 11.), (2., 11.5), (1.25, 11.2)] {
+            window.set_scale_factor(scale_factor);
+            let runs = std::slice::from_ref(&run);
+            let line = window.shape_line("ab".into(), px(11.5), runs, None);
+            assert_eq!(line.layout.font_size, px(drawn), "at {scale_factor}");
+            let lines = window
+                .shape_text("ab".into(), px(11.5), runs, Some(px(500.)), None)
+                .unwrap();
+            assert_eq!(lines[0].unwrapped_layout.font_size, px(drawn));
         }
     }
 

@@ -12,6 +12,7 @@ use std::{cell::Cell, rc::Rc};
 use althar_kit::{
     aria::{Aria, AriaExt as _},
     css::{El, Module, el},
+    fonts::{Family, input_width},
     forced::{self, Forced, Kind},
     foundations::{CommandMatch, Icon, IconName},
     observe::Observe as _,
@@ -783,10 +784,10 @@ pub fn new_command_size(value: &str) -> usize {
     (value.chars().count() + 1).max(8)
 }
 
-/// How wide Chromium makes that box: `size` letters of the mono type's average advance, four more for what its
-/// widest letter adds, and its padding (measured from the web's, 120px for `size` 8).
-pub fn new_command_width(value: &str) -> f32 {
-    (new_command_size(value) as f32 + 4.) * 9. + 12.
+/// How wide Chromium makes that box on a display of this scale ([`input_width`]): `size` letters of its 15px mono type,
+/// and its padding.
+fn new_command_width(value: &str, scale: f32) -> f32 {
+    input_width(Family::Mono, new_command_size(value), 15., scale) + 12.
 }
 
 /// What a story's JSON gives the command being added.
@@ -846,7 +847,7 @@ impl NewCommand {
 }
 
 impl RenderOnce for NewCommand {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let props = self.props;
         let width_of = props.value.clone();
         let mut field = Field::new(self.id.clone())
@@ -869,7 +870,10 @@ impl RenderOnce for NewCommand {
             .tag("input")
             .attr("type", "text")
             .attr("size", new_command_size(&width_of).to_string())
-            .style("width", format!("{}px", new_command_width(&width_of)))
+            .style(
+                "width",
+                format!("{}px", new_command_width(&width_of, window.scale_factor())),
+            )
             .style("height", "auto")
             .when(props.invalid, |input| input.class(&STYLES, "invalid"))
             .styling(field)

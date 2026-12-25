@@ -1313,7 +1313,12 @@ impl Core {
                 stops: Vec::new(),
                 align: inline.align.unwrap_or(root.text_align),
                 left: inline.left,
-                indent: inline.indent,
+                // As its padding is, to the 64th of a pixel under it, so one undoes the other (`padding-left: 2ch;
+                // text-indent: -2ch`).
+                indent: {
+                    let units = 64. * window.scale_factor();
+                    px((f32::from(inline.indent) * units).trunc() / units)
+                },
                 bidi: None,
                 tab_size: inline.tab_size,
                 wrap: inline.wrap,
