@@ -1687,13 +1687,12 @@ impl WgpuRendererCore {
         let mut backdrops = self.backdrops_for(scene);
         let window_view = frame_view;
         // Copies are made of what the window's own texture holds, where it can be copied from; a blur samples one, so a
-        // frame that has one is drawn into a texture of its own.
-        let direct = window_view
-            .texture()
-            .usage()
-            .contains(wgpu::TextureUsages::COPY_SRC)
-            && (scene.backdrops.iter())
-                .all(|backdrop| !matches!(backdrop.kind, gpui::BackdropKind::Blur));
+        // frame that has one is drawn into a texture of its own, but where the last frame is kept in one that can be.
+        let has = |usage| window_view.texture().usage().contains(usage);
+        let direct = has(wgpu::TextureUsages::COPY_SRC)
+            && (has(wgpu::TextureUsages::TEXTURE_BINDING)
+                || (scene.backdrops.iter())
+                    .all(|backdrop| !matches!(backdrop.kind, gpui::BackdropKind::Blur)));
         let own_view = backdrops.as_mut().and_then(|backdrops| {
             backdrops.begin(
                 &self.resources().device,
@@ -1914,7 +1913,8 @@ impl WgpuRendererCore {
             let backdrop = &scene.backdrops[index];
             blurred = match backdrop.kind {
                 gpui::BackdropKind::Blur => {
-                    backdrops.blur(device, queue, &mut encoder, index, backdrop, size)
+                    let from = window_view;
+                    backdrops.blur(device, queue, &mut encoder, from, index, backdrop, size)
                 }
                 gpui::BackdropKind::Keep(group) => {
                     let window = window_view.texture();
@@ -3888,7 +3888,9 @@ mod tests {
             renderer.render_scene_to_image(&scene, device_size(64, 64))?;
             let rests = (renderer.core.backdrops.as_mut()).and_then(|kept| kept.rests.as_mut());
             let rests = rests.context("kept for the next")?;
-            *rests = rests.checked_sub(crate::backdrop::KEPT_FOR).context("a while ago")?;
+            *rests = rests
+                .checked_sub(crate::backdrop::KEPT_FOR)
+                .context("a while ago")?;
             renderer.render_scene_to_image(&scene, device_size(64, 64))?;
             assert!(renderer.core.backdrops.is_none());
         }
@@ -4167,7 +4169,8 @@ mod tests {
         let mut shares = Vec::new();
         let mut scrolled = 0.;
         let mut moves = 0;
-        for frame in 0..240 {
+        // The last of them with a blurred box over some of it.
+        for frame in 0..320 {
             match any(8) {
                 0 if things.len() > 3 => {
                     things.remove(any(things.len() as u64) as usize);
@@ -4230,6 +4233,13 @@ mod tests {
                     _ => scene.insert_primitive(*quad),
                 }
             }
+            if frame >= 240 {
+                // Moved now and then.
+                let at = 60. + (frame / 16 % 4) as f32 * 11.5;
+                let mut blurred = backdrop(at, 60., 230., 150., 6.);
+                blurred.corner_radii = Corners::all(12f32.into());
+                scene.insert_primitive(blurred);
+            }
             let pane = solid_quad(200., 80., 330., 390., gpui::white());
             scene.insert_primitive(pane);
             for line in 0..70 {
@@ -4254,6 +4264,9 @@ mod tests {
             ));
         }
         assert_eq!(shares[0], 1., "the first is drawn whole");
+        let blurred = shares.split_off(240);
+        let whole = blurred.iter().filter(|share| **share == 1.).count();
+        assert!(whole < 8, "a blur has little drawn too: {blurred:?}");
         shares.sort_by(f32::total_cmp);
         assert!(shares[120] < 0.35, "half of them draw little: {shares:?}");
         assert!(moves > 30, "{moves} of them moved what scrolled");
