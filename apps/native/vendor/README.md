@@ -882,6 +882,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 208. **A key takes as long as its letter takes to show, on a Mac too** (`gpui`). AppKit gives a field its letter once the key's
     own event is over, so `Window::on_took` said each letter had shown at once, and the log of slow presses never had one. A
     key that leaves nothing to draw is said a turn of the main thread later, by when its letter has asked for its frame.
+210. **A Mac's window is created where it opens** (`gpui_platform_macos`). Its top edge was given as its bottom one, and put right a
+    moment later. But AppKit puts a window back where it was created whenever a screen comes or goes, so there it went up under
+    the menu bar, wherever the person had it.
 
 ### What the patches don't do yet
 

@@ -224,6 +224,7 @@ test('goes to a second screen, as sharp as that is, and back to the first as it 
   const app = await opened()
   const of = processOf(app)
   const where = () => macWindow(of).split(', ').map(Number)
+  const opens = where()
   try {
     const second = await secondScreen()
     try {
@@ -235,8 +236,8 @@ test('goes to a second screen, as sharp as that is, and back to the first as it 
     } finally {
       second.unplug()
     }
-    // Whole on the screen left, under its menu bar.
-    await expect.poll(() => where().every((part, index) => part >= [0, 24, 1280, 840][index]!)).toBe(true)
+    // As AppKit does with a window whose screen goes: where it first opened.
+    await expect.poll(where).toEqual(opens)
     await shot(app.window, 'second-screen-gone')
     await goesOn(app)
   } finally {
