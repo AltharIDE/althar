@@ -376,6 +376,9 @@ function PageNumber({
     if (Number.isInteger(page) && page >= 1) onGo(Math.min(page, total) - 1)
     setTyped(null)
   }
+  // Heard as input, not only as a change: the number it shows typed over it is no change to React, yet the person's all
+  // the same, kept while a move that lands before their Enter changes the page under it (#1569).
+  const typedIn = (event: { readonly currentTarget: HTMLInputElement }) => setTyped(event.currentTarget.value)
   return (
     <span className={s.number}>
       <input
@@ -384,7 +387,8 @@ function PageNumber({
         inputMode="numeric"
         aria-label={t.page}
         onFocus={(event) => event.target.select()}
-        onChange={(event) => setTyped(event.target.value)}
+        onInput={typedIn}
+        onChange={typedIn}
         onBlur={() => setTyped(null)}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {

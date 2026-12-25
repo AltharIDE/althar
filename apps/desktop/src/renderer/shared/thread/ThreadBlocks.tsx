@@ -51,6 +51,7 @@ import { HandedBack } from './HandedBack'
 import { documentVersions } from '../items/handed'
 import { fileAttachments, sentFile } from '../items/files'
 import { sentAttachments } from '../items/images'
+import { isSending } from '../items/items'
 import { useModelNames } from '../models/modelNames'
 import { FailedTurn } from './WayOut'
 import { serverBrand } from '../calls/mcpServers'
@@ -764,7 +765,7 @@ export function ThreadBlocks({
             {...(block.pictures.length + block.files.length === 0
               ? {}
               : {
-                  attach: [...sentAttachments(block.pictures), ...fileAttachments(block.files)],
+                  attach: [...sentAttachments(block.pictures), ...fileAttachments(block.files, isSending(block.id))],
                   ...(beside === undefined ? {} : { onOpenAttachment: (one) => beside(sentFile(one.id, one.name)) }),
                 })}
             // The links in it that unfurled, in the bubble under the words, so they read as part of what the person said.

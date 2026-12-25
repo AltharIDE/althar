@@ -53,14 +53,18 @@ export const refusedText = (attached: Extract<Attached, { ok: false }>) =>
 export const metaOf = (file: { readonly kind: 'file' | 'folder'; readonly bytes: number; readonly entries: number | null }) =>
   file.kind === 'folder' && file.entries !== null ? `${text.entries(file.entries)} · ${bytesText(file.bytes)}` : bytesText(file.bytes)
 
-/** The files and folders a message was sent with, as the kit's You draws them: a chip each, which opens one Althar shows. */
-export const fileAttachments = (files: ReadonlyArray<AttachedFile>): ReadonlyArray<MessageAttachment> =>
+/**
+ * The files and folders a message was sent with, as the kit's You draws them: a chip each, which opens one Althar shows.
+ * While the message is on its way its chips are still: a file is read by the copy its message keeps, which the runtime
+ * has once it has the message, and until then the window names it by what main granted, which reads nothing (#1569).
+ */
+export const fileAttachments = (files: ReadonlyArray<AttachedFile>, sending = false): ReadonlyArray<MessageAttachment> =>
   files.map((file, index) => ({
     id: `${file.id}:${index}`,
     kind: file.kind === 'folder' ? AttachmentKind.Folder : AttachmentKind.File,
     name: file.name,
     meta: metaOf(file),
-    opens: file.kind === 'file' && showsFile(file.name),
+    opens: !sending && file.kind === 'file' && showsFile(file.name),
   }))
 
 /** A file sent with a message, as the thread's host opens it: by its copy, which its chip's id names. */

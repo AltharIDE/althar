@@ -103,4 +103,18 @@ describe('a file or folder on a message, as the window shows it', () => {
       { id: 'input_1:2:1', kind: 'folder', name: 'logs', meta: '1 file · 3 B', opens: false },
     ])
   })
+
+  it('opens none while its message is on its way, named by what main granted rather than its copy', () => {
+    const file = {
+      id: 'grant_1',
+      name: 'spec.pdf',
+      kind: 'file' as const,
+      mediaType: 'application/pdf',
+      bytes: 3,
+      entries: null,
+      path: '/t/spec.pdf',
+    }
+    expect(fileAttachments([file], true)).toEqual([{ id: 'grant_1:0', kind: 'file', name: 'spec.pdf', meta: '3 B', opens: false }])
+    expect(fileAttachments([file], false)).toEqual([{ id: 'grant_1:0', kind: 'file', name: 'spec.pdf', meta: '3 B', opens: true }])
+  })
 })
