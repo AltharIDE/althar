@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 19:07:53 +0000
+Subject: [PATCH 226/226] What draws a blur is kept for a minute
+
+Made again, its passes cost the frame that needs them some 70 ms with a
+software driver, and it was let go of ten seconds after the last box went.
+---
+ gpui_renderer_wgpu/src/backdrop.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/gpui_renderer_wgpu/src/backdrop.rs b/gpui_renderer_wgpu/src/backdrop.rs
+index 09387f8..c256dac 100644
+--- a/gpui_renderer_wgpu/src/backdrop.rs
++++ b/gpui_renderer_wgpu/src/backdrop.rs
+@@ -17,7 +17,7 @@ pub(crate) const SHADERS: &str = include_str!("shaders_backdrop.wgsl");
+ /// How long after the last box its passes are kept for the next: made, they are some 2 MB with a software driver, and
+ /// making them costs the frame that needs them.
+ #[cfg(not(target_family = "wasm"))]
+-pub(crate) const KEPT_FOR: Duration = Duration::from_secs(10);
++pub(crate) const KEPT_FOR: Duration = Duration::from_secs(60);
+ 
+ struct Target {
+     texture: wgpu::Texture,
