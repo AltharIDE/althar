@@ -54,6 +54,10 @@ Found on 24 December by reading Electron's main process, its preload and the run
 
 ## Once the branches rest
 
+66 of the kit's classes are drawn in a state no story or spec shows: `conformance/ledger/unseen.ts`, under `unshown`. Each is
+owed a story in `packages/ui`, compared as the others are; most seen first: finding in a terminal, a task's parts, saving an
+artifact to a repository, a notebook's outputs. Thirteen written on 25 December found one difference, a name's space. [to do]
+
 Files of over 2,000 lines, to split by what each part does, as the composer's, the tabs', what a project runs and the pages beside
 were. Not while others work on them: every branch would merge each move.
 
