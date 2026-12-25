@@ -31,11 +31,12 @@ import { homePictures } from './workspaces/pictures'
 import { PICTURE_SCHEME } from './places/pictureAddress'
 import { answerPlaces, taskFoldersAtStart } from './places/places'
 import { askingToQuit } from './quit/quit'
+import { holdsProfile, quits } from './quit/takingOver'
 import { startReports } from './report/reports'
 import { runtimeProcess } from './runtimeProcess/runtimeProcess'
 import { answerSeals } from './system/sealing'
 import { answerSystem } from './system/system'
-import { leavesTheFiles } from './system/unpacked'
+import { leavesTheFiles, startsOver } from './system/unpacked'
 import { holdLinks } from './windows/appLinks'
 import { holdUpdates } from './updates/updater'
 import type { UpdateGlance } from './updates/updates'
@@ -149,7 +150,13 @@ crashReporter.start({ uploadToServer: false })
  * profile: Althars on profiles of their own, as the end-to-end tests give,
  * run side by side.
  */
-const primary = app.requestSingleInstanceLock()
+const holds = holdsProfile(() => app.requestSingleInstanceLock(), app.getPath('userData'), SHUTDOWN_GRACE + 10_000)
+if (holds === 'after' && startsOver()) {
+  // The one it started waits for this one to go.
+  quits(app.getPath('userData'))
+  app.exit(0)
+}
+const primary = holds !== false
 if (!primary) {
   leavesTheFiles()
   app.quit()
@@ -166,8 +173,9 @@ const ready = primary ? app.whenReady() : new Promise<void>(() => {})
 const links = holdLinks(
   app,
   { argv: primary ? process.argv : [], platform: process.platform },
-  (link) => windows.openDraft(link),
-  () => void windows.bringForward(),
+  // Quitting, it opens nothing: the launch that asks waits for it to go (quit/takingOver.ts).
+  (link) => (quitting ? undefined : windows.openDraft(link)),
+  () => (quitting ? undefined : void windows.bringForward()),
 )
 
 /*
@@ -524,6 +532,7 @@ app.on('before-quit', (event) => {
   if (child === undefined) {
     event.preventDefault()
     quitting = true
+    quits(app.getPath('userData'))
     void Promise.all([workspaces.stopAll(), sendersStopped()]).finally(() => app.exit(0))
     return
   }
@@ -534,13 +543,16 @@ app.on('before-quit', (event) => {
   }
   event.preventDefault()
   quitting = true
+  quits(app.getPath('userData'))
   computers.stop(words.main.processes.computer.quitting)
   dictation?.stop()
   // Pages whose cookies are kept only until Althar quits clear them as it goes, a few seconds at most.
   const cleared = Promise.race([browser.quit(), new Promise((resolve) => setTimeout(resolve, 4_000))]).catch(() => undefined)
   const remoteStopped = workspaces.stopAll()
   const timer = setTimeout(() => {
-    child.kill()
+    // Not asked to again: one that hangs may not hear that either, and would hold the profile with nobody left to end it.
+    if (child.pid === undefined) child.kill()
+    else process.kill(child.pid, 'SIGKILL')
     app.exit(0)
   }, SHUTDOWN_GRACE)
   child.once('exit', () => {
