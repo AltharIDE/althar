@@ -330,9 +330,6 @@ pub(crate) fn append_tail(tail: &mut Vec<u8>, data: &[u8]) {
     tail.extend_from_slice(data);
 }
 
-/// Installs the tools a run needs with the release's own installer (`althar-host worker tools`), into the worker's
-/// folder, without root: each folder it says (`path\t<folder>`) goes first on the run's PATH; what else it says is kept
-/// as the setup's output, so a failure reaches the home with its words.
 /// The tools a unit is given (`TOOLS_VARIABLE`), where it runs no setup: installed already by its run's setup, they are only
 /// found, quickly, and put first on its PATH; one that can't be is said on its output, and it runs without it.
 pub(crate) async fn install_given_tools() {
@@ -392,6 +389,11 @@ fn setup_command() -> io::Result<Command> {
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| io::Error::other("Althar could not find its own release"))?;
+    Ok(setup_command_of(&program))
+}
+
+/// [`setup_command`], from the release in `program`.
+fn setup_command_of(program: &Path) -> Command {
     let worker = program.join("dist/althar-worker.js");
     let mut command = Command::new(program.join("node/bin/node"));
     worker_environment(&mut command);
@@ -402,7 +404,7 @@ fn setup_command() -> io::Result<Command> {
             .arg(program.join("dist/althar-host.js"))
             .arg("worker");
     }
-    Ok(command)
+    command
 }
 
 /// Install the home's known agent programs and run the same readiness check as Settings.
@@ -450,12 +452,15 @@ pub(crate) async fn check_programs(programs: &[String]) -> io::Result<bool> {
     Ok(status.success())
 }
 
+/// Installs the tools a run needs with the release's own installer (`althar-worker.js tools`, see [`setup_command`]),
+/// into the worker's folder, without root: each folder it says (`path\t<folder>`) goes first on the run's PATH; what else
+/// it says is kept as the setup's output, so a failure reaches the home with its words.
 async fn install_tools(tools: &[&str], duration: Duration) -> AgentWorkspaceSetupResult {
-    let mut output_tail = Vec::with_capacity(OUTPUT_BYTES);
     let Some(program) = env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
     else {
+        let mut output_tail = Vec::with_capacity(OUTPUT_BYTES);
         append_tail(
             &mut output_tail,
             b"Althar could not find its own release.\n",
@@ -466,9 +471,22 @@ async fn install_tools(tools: &[&str], duration: Duration) -> AgentWorkspaceSetu
             ..Default::default()
         };
     };
-    let node = program.join("node/bin/node");
-    let host = program.join("dist/althar-host.js");
-    if !node.is_file() || !host.is_file() {
+    install_tools_of(&program, tools, duration).await
+}
+
+/// [`install_tools`], from the release in `program`.
+async fn install_tools_of(
+    program: &Path,
+    tools: &[&str],
+    duration: Duration,
+) -> AgentWorkspaceSetupResult {
+    let mut output_tail = Vec::with_capacity(OUTPUT_BYTES);
+    let mut installer = setup_command_of(program);
+    let command = installer.as_std();
+    let script = command.get_args().next();
+    if !Path::new(command.get_program()).is_file()
+        || !script.is_some_and(|script| Path::new(script).is_file())
+    {
         append_tail(
             &mut output_tail,
             b"This worker wasn't installed from a release, so it can't install tools.\n",
@@ -481,10 +499,8 @@ async fn install_tools(tools: &[&str], duration: Duration) -> AgentWorkspaceSetu
     }
     let mut folders = Vec::new();
     let finished = timeout(duration, async {
-        let mut installer = Command::new(&node);
-        let output = worker_environment(&mut installer)
-            .arg(&host)
-            .args(["worker", "tools"])
+        let output = installer
+            .arg("tools")
             .args(tools)
             .current_dir(env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from))
             .stdin(Stdio::null())
@@ -748,6 +764,57 @@ mod tests {
         assert_eq!(fs::read_to_string(project.join("marker"))?, "staged");
         assert!(!root.join("marker").exists());
         assert!(!project.join("unexpected").exists());
+        Ok(())
+    }
+
+    /// A release folder with these scripts, its Node a shell, which says what it was run with.
+    fn release(node: bool, scripts: &[&str]) -> io::Result<tempfile::TempDir> {
+        let release = tempfile::tempdir()?;
+        fs::create_dir_all(release.path().join("node/bin"))?;
+        fs::create_dir(release.path().join("dist"))?;
+        if node {
+            symlink("/bin/sh", release.path().join("node/bin/node"))?;
+        }
+        for script in scripts {
+            fs::write(
+                release.path().join("dist").join(script),
+                "echo \"${0##*/} $*\"",
+            )?;
+        }
+        Ok(release)
+    }
+
+    #[tokio::test]
+    async fn tools_are_installed_by_the_release_s_own_setup_commands() -> io::Result<()> {
+        for (scripts, ran) in [
+            (
+                &["althar-worker.js"][..],
+                "althar-worker.js tools bun@latest\n",
+            ),
+            (
+                &["althar-host.js"],
+                "althar-host.js worker tools bun@latest\n",
+            ),
+        ] {
+            let release = release(true, scripts)?;
+            let result = install_tools_of(release.path(), &["bun@latest"], LIMIT).await;
+            assert_eq!(String::from_utf8_lossy(&result.output_tail), ran);
+            assert_eq!(result.exit_code, 0);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn tools_aren_t_installed_without_a_release_s_setup_commands_and_node() -> io::Result<()>
+    {
+        for (node, scripts) in [(true, &[][..]), (false, &["althar-worker.js"])] {
+            let release = release(node, scripts)?;
+            let result = install_tools_of(release.path(), &["bun@latest"], LIMIT).await;
+            assert_eq!(result.exit_code, 1);
+            assert!(
+                String::from_utf8_lossy(&result.output_tail).contains("installed from a release")
+            );
+        }
         Ok(())
     }
 
