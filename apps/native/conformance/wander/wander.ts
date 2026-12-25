@@ -16,7 +16,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -53,8 +53,10 @@ const [IDLE, FRAMES] = [2000, 6]
 /** How often, in steps, the walk comes back to Home, for what the app holds there. */
 const HOMES = 250
 
-const HOME = join(tmpdir(), 'althar-wander', values.quiet ? 'quiet' : 'busy')
-const KEPT = `${HOME}.tar`
+/** This run's own, so several walk at once; gone as it ends. */
+const PLACE = mkdtempSync(join(tmpdir(), 'althar-wander-'))
+const HOME = join(PLACE, 'home')
+const KEPT = join(PLACE, 'kept')
 const REMOTE = join(HOME, 'api.git')
 const env = {
   ALTHAR_STALE: '1',
@@ -90,13 +92,14 @@ const seeded = async (kind: string) => {
   } finally {
     await app.close()
   }
-  execFileSync('tar', ['-cf', KEPT, '--exclude=./.e2e-path', '--exclude=*.sock', '-C', HOME, '.'])
+  // Not the links to git, Node and Bun each launch makes in its home, nor what it answers on.
+  const kept = (path: string) => !/(\.e2e-path|\.sock)$/.test(path)
+  cpSync(HOME, KEPT, { recursive: true, verbatimSymlinks: true, filter: kept })
 }
 
 const putBack = () => {
   rmSync(HOME, { recursive: true, force: true })
-  mkdirSync(HOME, { recursive: true })
-  execFileSync('tar', ['-xf', KEPT, '-C', HOME])
+  cpSync(KEPT, HOME, { recursive: true, verbatimSymlinks: true })
 }
 
 /** What went wrong, and after which step. */
@@ -118,9 +121,10 @@ const kindOf = (what: string) =>
     .replace(/"(?:[^"\\]|\\.)*"/g, '…')
     .slice(0, 160)
 
-/** What a line of a log that says something went wrong has in it; and those of others: the sound library's, where there is no sound. */
+/** What a line of a log that says something went wrong has in it; and those that say so of what the walk
+ * asked for: the sound library's, where there is no sound, and a worker added that isn't there. */
 const WRONG = /panicked|\bpanic\b|stale in the window|\berror\b/i
-const OTHERS = /^ALSA lib /
+const OTHERS = /^ALSA lib |Adding a worker stopped|find out whether a release can add a worker/
 
 /** Panics, errors and what was drawn stale, of what was logged since it was last asked. */
 const logs = () => {
@@ -179,6 +183,13 @@ const native = async (
       if (took > ANSWERS && !gone) found(`slow to answer ${command.split(' ')[0]}: ${Math.round(took)} ms`)
     }
   }
+  let shot = 0
+  /** A picture of the window as a fault is found in it. */
+  const pictured = async () => {
+    if (faults.length === shot || stops !== undefined || gone) return
+    shot = faults.length
+    await app.window.screenshot({ path: join(out, `${values.quiet ? 'quiet-' : ''}${name}-${shot}.png`) }).catch(() => {})
+  }
   const tree = async () => (await asked('tree')) as unknown as Tree | undefined
   const resting = async () => {
     for (let time = 0; time < 8; time++) await asked('key escape')
@@ -194,7 +205,11 @@ const native = async (
       if (idle === undefined || Number(idle.shown) <= FRAMES) return
     }
     const place = await asked('state')
-    found(`at rest it asks for frames: ${String(idle?.shown)} in ${IDLE} ms, on ${String(place?.asked)}`)
+    const size = await asked('window')
+    const moves = await asked(`moving 0 0 ${String(size?.width)} ${String(size?.height)} 600`)
+    found(
+      `at rest it asks for frames: ${String(idle?.shown)} in ${IDLE} ms, on ${String(place?.asked)}: ${JSON.stringify(moves).slice(0, 1500)}`,
+    )
   }
   const held = async () => {
     await asked('go #/')
@@ -221,16 +236,14 @@ const native = async (
       // A moment, as a person takes; now and then long enough for the window to be drawn whole (settling.rs).
       await wait(steps.length % 5 === 0 ? 600 : 40)
       now = await tree()
-      const before = faults.length
       if (now !== undefined) for (const what of wrongIn(now)) found(what)
-      if (faults.length > before && stops === undefined)
-        await app.window.screenshot({ path: join(out, `${values.quiet ? 'quiet-' : ''}${name}-${faults.length}.png`) }).catch(() => {})
       for (const line of heard()) found(line.trim())
       if (steps.length % RESTS === 0 && !gone && !stopped) {
         await resting()
         if (steps.length % HOMES === 0) memory.push(await held())
         now = await tree()
       }
+      await pictured()
     }
   } finally {
     if (!gone) await app.window.screenshot({ path: join(out, 'last.png') }).catch(() => {})
@@ -367,4 +380,5 @@ if (values.take !== undefined) {
   while (Date.now() < until && until !== Infinity)
   if (faults > 0) process.exitCode = 1
 }
+rmSync(PLACE, { recursive: true, force: true })
 process.exit()
