@@ -44,8 +44,8 @@ describe('a folder chosen on a computer with no git', () => {
       const projects = yield* Projects
       const [code, notes] = [repository(), mkdtempSync(join(tmpdir(), 'althar-plain-'))]
       assert.lengthOf((yield* projects.read(notes)).repositories, 0)
-      vi.stubEnv('PATH', join(notes, 'nothing'))
-      vi.stubEnv('Path', join(notes, 'nothing'))
+      // By the one name it has here: on Windows, Path is PATH, and stubbed by both it would be put back as the stub.
+      vi.stubEnv(Object.keys(process.env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH', join(notes, 'nothing'))
       for (const folder of [code, notes])
         assert.isDefined(((yield* Effect.flip(projects.read(folder))) as { readonly missing?: string }).missing)
     }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(runtime())),

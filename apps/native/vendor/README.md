@@ -916,6 +916,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     both hold was in the tab order twice, under one handle: Tab came round some of the window's stops for ever and never to
     the rest, and in a dialog, which looks for its own until it is back at the first it saw, the window froze (New project,
     Althar settings, Shift-Tab). Each handle is a stop once, where it was painted last.
+218. **A sign drawn before its letters is where they start, on a Mac too** (`gpui`, `gpui_platform_apple`). CoreText names the
+    vowel sign of क्षि by its own place and draws it first, so words selected from their line's left edge were copied
+    without its letters. Each glyph of what reads from the left is now at no later a place than those drawn after it, as
+    HarfBuzz has it.
 
 ### What the patches don't do yet
 
