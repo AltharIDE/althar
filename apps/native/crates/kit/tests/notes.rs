@@ -62,6 +62,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/motion/mod.rs", "SHUT_HEARD", Observed),
     ("kit/src/observe.rs", "ABOVE", Observed),
     ("kit/src/observe.rs", "AMONG", Observed),
+    ("kit/src/observe.rs", "AWAITED", Observed),
     ("kit/src/observe.rs", "BY_SCRIPT", Observed),
     ("kit/src/observe.rs", "COPY", Observed),
     ("kit/src/observe.rs", "DOM_STACK", Observed),

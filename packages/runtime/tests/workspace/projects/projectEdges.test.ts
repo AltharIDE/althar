@@ -1,8 +1,12 @@
 import { execFileSync } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { vi } from 'vitest'
 
 import { NotFound, ProjectRefused } from '../../../src/kit/errors/errors'
 import { Instance } from '../../../src/store/instance/instance'
@@ -31,6 +35,20 @@ describe('a folder read before it is opened', () => {
       assert.strictEqual(read.kind, 'repository')
       assert.deepInclude(read.repositories[0], { branch: null, remote: null, folder: null })
     }),
+  )
+})
+
+describe('a folder chosen on a computer with no git', () => {
+  it.live('is refused as wanting git, not said to be one git starts in, a repository or not', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const [code, notes] = [repository(), mkdtempSync(join(tmpdir(), 'althar-plain-'))]
+      assert.lengthOf((yield* projects.read(notes)).repositories, 0)
+      vi.stubEnv('PATH', join(notes, 'nothing'))
+      vi.stubEnv('Path', join(notes, 'nothing'))
+      for (const folder of [code, notes])
+        assert.isDefined(((yield* Effect.flip(projects.read(folder))) as { readonly missing?: string }).missing)
+    }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())), Effect.provide(runtime())),
   )
 })
 
