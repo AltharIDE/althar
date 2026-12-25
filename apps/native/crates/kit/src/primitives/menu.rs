@@ -1249,7 +1249,20 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> AnyElement {
                     .child(hint),
             )
         })
-        .when_some(props.kbd.clone(), |item, kbd| item.child(Kbd::new(kbd)))
+        .when_some(props.kbd.clone(), |item, kbd| {
+            // A letter alone is in most names, and what is in the name isn't read again: the key says itself.
+            let unread = (row.label_text.to_lowercase()).contains(&kbd.to_lowercase());
+            item.child(Kbd::new(kbd.clone())).when(unread, |item| {
+                item.child(
+                    div()
+                        .id("key")
+                        .absolute()
+                        .size_0()
+                        .role(Role::Label)
+                        .aria_value(kbd),
+                )
+            })
+        })
         .when(checked.is_some(), |item| {
             item.child(
                 div()
@@ -1605,12 +1618,13 @@ impl RenderOnce for MenuSegments {
             .px(px(9.))
             .pt(px(6.))
             .pb(px(7.))
-            .child(
+            // The group's name, which is read with it.
+            .child(Unsaid::new(
                 div()
                     .text_size(px(12.5))
                     .text_color(colour(theme.t_1))
                     .child(self.label.clone()),
-            )
+            ))
             .child(
                 div()
                     .id(group_id)
@@ -2043,6 +2057,59 @@ mod plays {
         keys("escape", cx);
         after(Duration::from_secs(1), cx);
         assert!(!has(accesskit::Role::Dialog, cx));
+    }
+
+    /// An item's key is read though its letter is in the item's name, a setting's name once, and the button's own tip shows as
+    /// the focus comes back to it: the press that opened the menu isn't what brought that.
+    #[test]
+    fn its_keys_are_read_and_its_buttons_tip_shows_once_it_has_gone() {
+        use crate::{
+            foundations::IconName,
+            primitives::{IconButton, MenuSegment, MenuSegments},
+        };
+
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, |_, _| {
+            let trigger = IconButton::new("trigger", IconName::Sort, "Other");
+            Menu::new("more", trigger, "Other")
+                .child(MenuItem::new("Conversation").kbd("c"))
+                .child(MenuItem::new("Board").kbd("x"))
+                .child(MenuSegments::new(
+                    "Resolve conflicts",
+                    "on",
+                    vec![MenuSegment {
+                        value: "on".into(),
+                        label: "Always".into(),
+                        description: None,
+                    }],
+                ))
+                .into_any_element()
+        });
+        let button = named(accesskit::Role::Button, "Other", cx).bounds.center();
+        click(button, cx);
+        after(Duration::from_millis(300), cx);
+        let read = |cx: &mut gpui_kit::VisualTestContext| -> Vec<String> {
+            let tree = cx.update(|window, cx| window.read_accessibility_tree(cx));
+            (tree.expect("a tree").nodes.iter())
+                .filter_map(|(_, node)| node.value().map(str::to_owned))
+                .collect()
+        };
+        let said = read(cx);
+        for key in ["c", "x"] {
+            assert_eq!(said.iter().filter(|one| *one == key).count(), 1, "{said:?}");
+        }
+        assert!(
+            !said
+                .iter()
+                .any(|one| one.eq_ignore_ascii_case("resolve conflicts")),
+            "{said:?}"
+        );
+        assert!(!has(accesskit::Role::Tooltip, cx));
+        keys("down", cx);
+        keys("enter", cx);
+        after(Duration::from_secs(1), cx);
+        assert!(!has(accesskit::Role::Menu, cx));
+        assert!(has(accesskit::Role::Tooltip, cx));
     }
 
     /// Going, a menu has no focus, nor what is around it, as `inert` has it on the web: its button takes it once the menu

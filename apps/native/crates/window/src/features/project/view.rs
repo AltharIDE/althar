@@ -206,18 +206,13 @@ fn header(shown: &mut ProjectShown<'_>, on: &On) -> ProjectHeader {
             })
             .collect(),
     );
-    if let Some(thread_id) = shown.first_need {
-        let (tell, thread_id) = (on.clone(), thread_id.to_owned());
-        header = header.on_yours(move |window, cx| {
-            tell(
-                ProjectIntent::OpenNeed {
-                    thread_id: thread_id.clone(),
-                },
-                window,
-                cx,
-            )
-        });
-    }
+    // A button whatever waits, which lists it: only a press on it goes to the first, where that has a thread.
+    let (tell_need, first) = (on.clone(), shown.first_need.map(str::to_owned));
+    header = header.on_yours(move |window, cx| {
+        if let Some(thread_id) = first.clone() {
+            tell_need(ProjectIntent::OpenNeed { thread_id }, window, cx);
+        }
+    });
     let tell = on.clone();
     header = header.on_room(move |room, window, cx| {
         let asks = match room_from(room) {
