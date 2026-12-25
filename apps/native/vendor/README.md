@@ -898,6 +898,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    own now, by the order they are painted in, as a browser's `:hover` is the element's and not its name's. Its test
    (`elements::div`) puts the pointer on one, the other and neither, and draws on: each hears of it once. What else is kept
    by an id, such as the focus and a press, two still share.
+207. **An emoji is as faint as its text** (`gpui`). Its colours are its own, but Chromium draws it by its text's alpha; GPUI drew
+    it whole. In the composer, whose field goes clear under the words being heard, an emoji after the caret stayed under them.
+
+208. **A row that wraps is no wider than what there is** (`taffy`). Patch 33 had a row sized to its content take what there
+    is; one that wraps still took its longest line, though a line's one item may be wider than that. New project's column
+    was pushed out of its page by a repository's long name.
 213. **A Mac's window is created where it opens** (`gpui_platform_macos`). Its top edge was given as its bottom one, and put right a
     moment later. But AppKit puts a window back where it was created whenever a screen comes or goes, so there it went up under
     the menu bar, wherever the person had it.
