@@ -60,7 +60,7 @@ fn listed_of(one: &Runnable) -> ListedRunnable {
 impl RunDialogs {
     pub fn show(&self, next: Option<RunDialog>) {
         self.opened.set(self.opened.get() + 1);
-        self.model.dismiss_error();
+        self.model.leave();
         if matches!(next, Some(RunDialog::Add(_))) {
             self.model.read_scripts();
         }

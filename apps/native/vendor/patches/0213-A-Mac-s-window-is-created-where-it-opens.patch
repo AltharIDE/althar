@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 05:14:39 +0000
+Subject: [PATCH] A Mac's window is created where it opens
+
+---
+ gpui_platform_macos/src/window.rs | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
+index 0919496..5283811 100644
+--- a/gpui_platform_macos/src/window.rs
++++ b/gpui_platform_macos/src/window.rs
+@@ -1134,8 +1134,11 @@ impl MacWindow {
+             let window_rect = NSRect::new(
+                 NSPoint::new(
+                     screen_frame.origin.x + bounds.origin.x.as_f32() as f64,
++                    // AppKit's origin is the bottom left. What it is created at matters after too: a
++                    // window is put back there whenever a display is added or goes away.
+                     screen_frame.origin.y
+-                        + (display.bounds().size.height - bounds.origin.y).as_f32() as f64,
++                        + (display.bounds().size.height - bounds.origin.y - bounds.size.height)
++                            .as_f32() as f64,
+                 ),
+                 NSSize::new(
+                     bounds.size.width.as_f32() as f64,
+@@ -1424,7 +1427,11 @@ impl MacWindow {
+             // Although we already specified the position using `initWithContentRect_styleMask_backing_defer_screen_`,
+             // the window position might be incorrect if the main screen (the screen that contains the window that has focus)
+             //  is different from the primary screen.
+-            let _: () = msg_send![native_window, setFrameTopLeftPoint: window_rect.origin];
++            let top_left = NSPoint::new(
++                window_rect.origin.x,
++                window_rect.origin.y + window_rect.size.height,
++            );
++            let _: () = msg_send![native_window, setFrameTopLeftPoint: top_left];
+             {
+                 let mut window_state = window.0.lock();
+                 window_state.move_traffic_light();

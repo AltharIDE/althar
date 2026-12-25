@@ -446,6 +446,8 @@ impl Running {
                 }
                 mine
             });
+            // What rested while the remotes were asked is searched now they said there is more.
+            me.searches(opening).await;
         });
     }
 
@@ -475,23 +477,31 @@ impl Running {
             if !rests || me.0.asked.read(|asked| asked.words == words) {
                 return;
             }
-            let more = me.0.asked.update(|asked| {
-                asked.words = words.clone();
+            me.0.asked.update(|asked| {
+                asked.words = words;
                 asked.found = None;
-                asked.more()
             });
-            if !more || !searchable(&words) {
-                return;
+            me.searches(opening).await;
+        });
+    }
+
+    /// Searches the host for the words that rested, where it has more than it listed.
+    async fn searches(&self, opening: u64) {
+        let words = self.0.asked.read(|asked| {
+            let searched = asked.opening == opening && asked.more() && searchable(&asked.words);
+            searched.then(|| asked.words.clone())
+        });
+        let Some(words) = words else {
+            return;
+        };
+        // Not found says nothing: the list is what it was.
+        let found = self.ask(Some(words.clone())).await.unwrap_or_default();
+        self.0.asked.update_if(|asked| {
+            let mine = asked.opening == opening && asked.words == words;
+            if mine {
+                asked.found = Some(found);
             }
-            // Not found says nothing: the list is what it was.
-            let found = me.ask(Some(words.clone())).await.unwrap_or_default();
-            me.0.asked.update_if(|asked| {
-                let mine = asked.opening == opening && asked.words == words;
-                if mine {
-                    asked.found = Some(found);
-                }
-                mine
-            });
+            mine
         });
     }
 

@@ -6,7 +6,7 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
 
 import { platform } from '../../foundations/device'
-import { bounded } from './bounded'
+import { bounded, LONGEST_STRING, pieces, STRINGS } from './bounded'
 
 /*
  * One terminal as the window draws it: xterm.js, the terminal an editor
@@ -195,6 +195,8 @@ export class TerminalSession {
         if (this.primary(event)) this.options.onLink?.(url)
       }),
     )
+    // One longer than a program means is let go by: read, a list of colours holds the window by its length.
+    for (const kind of STRINGS) this.term.parser.registerOscHandler(kind, (said) => said.length > LONGEST_STRING)
     this.term.onData((data) => this.options.onData(data))
     this.term.onResize(({ cols, rows }) => this.resized(cols, rows))
     this.search.onDidChangeResults(({ resultIndex, resultCount }) => this.onFindResults?.({ index: resultIndex, count: resultCount }))
@@ -365,7 +367,8 @@ export class TerminalSession {
   }
 
   write(data: string) {
-    if (!this.disposed) this.term.write(this.bounded(data, this.term.cols))
+    if (this.disposed) return
+    for (const piece of pieces(this.bounded(data, this.term.cols, this.term.rows))) this.term.write(piece)
   }
 
   /** Takes the keys, once it is drawn. */

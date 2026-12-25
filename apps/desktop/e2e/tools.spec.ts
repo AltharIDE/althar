@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -117,6 +117,45 @@ test('shows an agent’s own server as a module, its switch giving it to every r
       .getByRole('button', { name: /^MCP servers/ })
       .click()
     await expect(main.getByRole('switch', { name: 'context7' })).not.toBeChecked()
+  } finally {
+    await app.close()
+  }
+})
+
+test('gives the agents the same servers after saying what each gets, and takes them back out of each', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  seedOpenCode(home, { context7: { type: 'local', command: ['npx', '-y', '@upstash/context7-mcp'] } })
+  const app = await launch(home)
+  const page = app.window
+  const claudes = join(agentHomeIn(home), '.claude.json')
+  const has = () => existsSync(claudes) && readFileSync(claudes, 'utf8').includes('context7')
+  try {
+    await openFirstProject(app, repository(home))
+    await toSettings(page, 'MCP servers')
+    const same = page.getByRole('main').getByRole('switch', { name: 'Same servers everywhere' })
+    await expect(same).not.toBeChecked()
+
+    // It says first, and nothing is written yet: what each agent gets, where, and what it leaves alone.
+    await same.click()
+    const asking = page.getByRole('dialog', { name: 'Give your agents the same servers?' })
+    const claude = asking.getByRole('listitem').filter({ hasText: 'Claude Code' })
+    await expect(claude.getByText('~/.claude.json')).toBeVisible()
+    await expect(claude.getByText('Adds context7')).toBeVisible()
+    await expect(asking.getByRole('listitem').filter({ hasText: 'OpenCode' }).getByText('Nothing to add')).toBeVisible()
+    await expect(asking.getByText('A server already in an agent, set up as you set it, on or off.')).toBeVisible()
+    await page.still()
+    await page.screenshot({ path: 'test-results/tools-mcp-same.png', animations: 'disabled' })
+    expect(has()).toBe(false)
+    await asking.getByRole('button', { name: 'Turn on' }).click()
+    await expect(same).toBeChecked()
+    await expect.poll(has).toBe(true)
+
+    // Off again, what it added taken back out of the agent it went to.
+    await same.click()
+    const stopping = page.getByRole('dialog', { name: 'Stop giving them the same servers?' })
+    await stopping.getByRole('button', { name: 'Take them out' }).click()
+    await expect(same).not.toBeChecked()
+    await expect.poll(has).toBe(false)
   } finally {
     await app.close()
   }

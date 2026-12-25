@@ -304,6 +304,8 @@ interface DiagramText {
   bigger: string
   /** Said over mermaid's own error, where the source isn't a diagram it can draw. */
   failed: string
+  /** Said under that, in place of mermaid's own error, where its source is longer than any that is drawn. */
+  tooLong: (lines: number, most: number) => string
 }
 
 const diagram: DiagramText = {
@@ -312,6 +314,7 @@ const diagram: DiagramText = {
   diagram: 'Diagram',
   bigger: 'Open bigger',
   failed: 'Couldn’t draw this diagram',
+  tooLong: (lines, most) => `It has ${number(lines)} lines. The most drawn is ${number(most)}.`,
 }
 
 /** A small table the agent wrote. */

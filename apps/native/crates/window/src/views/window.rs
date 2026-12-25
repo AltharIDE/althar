@@ -621,7 +621,14 @@ impl WindowView {
             let (host, goes) = (self.host.clone(), self.goes.clone());
             let (preferences, saved) = (self.preferences.clone(), self.saved.clone());
             let end = cx.new(|cx| BarEnd::new(&live, host, goes, &preferences, saved, cx));
-            let hearing = cx.observe(&end, |_: &mut WindowView, _, cx| cx.notify());
+            // The bar draws it, and is drawn again as it moves; the window's own draw goes by its versions alone.
+            let mut apart = end.read(cx).versions_apart();
+            let hearing = cx.observe(&end, move |_: &mut WindowView, end, cx| {
+                let now = end.read(cx).versions_apart();
+                if std::mem::replace(&mut apart, now) != now {
+                    cx.notify();
+                }
+            });
             self.bar_ends.insert(id.to_owned(), (end, hearing));
             self.lives.insert(id.to_owned(), (live, observing));
             self.sync(cx);
