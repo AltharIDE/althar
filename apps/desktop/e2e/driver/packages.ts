@@ -37,6 +37,8 @@ export const NATIVES = process.env.ALTHAR_NATIVE_PACKAGES ?? join(apps, 'native'
 export const BACK = process.env.ALTHAR_BACK_PACKAGES ?? ELECTRONS
 /** The Electron version most people have, as published, where the way from it is tried too. */
 export const PUBLISHED = process.env.ALTHAR_PUBLISHED_PACKAGES
+/** And the one before it, as published, which some have still. */
+export const OLDER = process.env.ALTHAR_OLDER_PACKAGES
 /** The native packages built to fail their trial (ALTHAR_TRIAL_FAILS=1), for a Mac and Windows. */
 export const FAILING = process.env.ALTHAR_FAILING_PACKAGES
 
@@ -169,8 +171,8 @@ const digest = (file: string) => createHash('sha256').update(readFileSync(file))
 
 /** Electron's code by its files' names, each of which says what is in it. */
 const codeIn = (electrons: string) => readdirSync(join(electrons, 'dist'), { recursive: true, encoding: 'utf8' }).toSorted().join()
-/** The published version's, once it is installed. */
-let published: string | undefined
+/** The published version put there: its package, and its code once it is installed. */
+let published: { readonly file: string; readonly code?: string } | undefined
 
 /** Which app is in the app's place. */
 export const inPlace = (home: string): 'published' | 'electron' | 'native' | 'neither' => {
@@ -178,10 +180,10 @@ export const inPlace = (home: string): 'published' | 'electron' | 'native' | 'ne
   if (!existsSync(program)) return 'neither'
   if (windows || mac) {
     if (!existsSync(electrons)) return 'native'
-    return published !== undefined && codeIn(electrons) === published ? 'published' : 'electron'
+    return published?.code !== undefined && codeIn(electrons) === published.code ? 'published' : 'electron'
   }
   const has = digest(folder)
-  if (PUBLISHED !== undefined && has === digest(packageIn(PUBLISHED))) return 'published'
+  if (published !== undefined && has === digest(published.file)) return 'published'
   return has === digest(packageIn(ELECTRONS)) ? 'electron' : has === digest(packageIn(NATIVES)) ? 'native' : 'neither'
 }
 
@@ -192,9 +194,10 @@ export const macSigner = (home: string): string | undefined => {
   return requirement === undefined || requirement.includes('cdhash') ? undefined : requirement
 }
 
-/** Puts an Electron version in the app's place, by hand: this one, or the one published. */
-export const installElectron = async (home: string, from: 'electron' | 'published' = 'electron') => {
-  const file = packageIn(from === 'electron' ? ELECTRONS : (PUBLISHED ?? ''))
+/** Puts an Electron version in the app's place, by hand: this one, or a published one, by its folder. */
+export const installElectron = async (home: string, from?: string) => {
+  const file = packageIn(from ?? ELECTRONS)
+  published = from === undefined ? undefined : { file }
   const { folder, electrons } = placeIn(home)
   if (windows) execFileSync(file, ['/S'], { stdio: 'inherit' })
   else if (mac) {
@@ -206,12 +209,18 @@ export const installElectron = async (home: string, from: 'electron' | 'publishe
     cpSync(file, folder)
     chmodSync(folder, 0o755)
   }
-  if (from === 'published' && (windows || mac)) {
+  if (from !== undefined && (windows || mac)) {
     await expect.poll(() => existsSync(electrons)).toBe(true)
-    published = codeIn(electrons)
+    published = { file, code: codeIn(electrons) }
   }
-  await expect.poll(() => inPlace(home)).toBe(from)
+  await expect.poll(() => inPlace(home)).toBe(from === undefined ? 'electron' : 'published')
 }
+
+/** Waits until Windows' installer has ended, which goes on a little after the app is in its place. */
+export const installerGone = () =>
+  expect
+    .poll(() => windows && spawnSync('tasklist', { encoding: 'utf8' }).stdout.toLowerCase().includes('-setup'), { timeout: budget.large })
+    .toBe(false)
 
 /** Every launch's log of the main process, whichever app's. */
 export const logOf = (home: string) => {
