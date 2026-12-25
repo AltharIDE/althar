@@ -162,13 +162,13 @@ Not read closely: the window's own views past what they send and what they index
 | Two settled tasks' pull requests closed at once shared one mark. | The first's row free to press again, and only the last's failure said. | Each row has its own. |
 | Abandon, asked of a plan that hadn't begun, stayed open as it began. | Work abandoned by a question that doesn't say there is any. | The question goes. Its rule has a test, the screen's use of it none. |
 | A row of Up next that left with its menu open or the pointer on it kept both. | Back in the line, its menu opened by itself. | It is a row like any other. |
-| A change in two repositories of one name (`acme/api`, `other/api`) told them apart by it. | The second's files never shown alone; in the native app, a core at work for as long as the change showed. | Each is told by its pull request too. |
+| A change in two repositories of one name (`acme/api`, `other/api`) told them apart by it. | The second's files never shown alone; in the native app, a core at work while the pointer was on either. | Each is told by its pull request too. |
 | An error dismissed over a project stayed so after it was mended. | The same failure later not said. | It is said again. |
 
 The chat that doesn't start, the retried aside, the two closings, Abandon's question and the two repositories were Electron's too, and are mended in both.
 
 `change_track`, `merge_needs`, `what_it_made` and `kit-board`'s cards were read whole after.
 
-Left: two options of one value in a segmented control draw it for good. What gives it them is mended, not the control, and which part of it does isn't found.
+The core was GPUI's: two elements of one id shared what they were last told of the pointer, so with it over one each frame drew the next. Each has its own since patch 212, so no list keyed by a value does it; and what the segmented control, the select, the choices and the file chips draw has an id of its own though a value comes twice. Left: a path that shortens keeps its room by its id, so two of one id and of different rooms would still draw each other's; nothing is known to give it that.
 
 Left, the same in Electron: closing the changes while a comment is being written, by its close or a press outside, loses the words.

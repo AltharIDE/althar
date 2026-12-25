@@ -874,6 +874,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     the window's size, which, let go of, stood in blocks of up to 64 MB among what stays: their pages were kept until
     Althar quit. Blocks are 4 MB, the least wgpu makes, and go back whole; the glyphs' first texture is made with the atlas;
     and what draws a blur goes once none has shown for ten seconds. The launch had cost 5.1 MB for good, and costs 2.1.
+212. **Each element of one id is told of the pointer by itself** (`gpui`). What an element was last told of the pointer is
+   kept by its id, and two of one id in a frame shared it: with the pointer over one, each frame found that wrong for one
+   of them and told it (`on_hover`), which drew the next, a core at work for as long as the pointer stayed. Each has its
+   own now, by the order they are painted in, as a browser's `:hover` is the element's and not its name's. Its test
+   (`elements::div`) puts the pointer on one, the other and neither, and draws on: each hears of it once. What else is kept
+   by an id, such as the focus and a press, two still share.
 
 ### What the patches don't do yet
 
