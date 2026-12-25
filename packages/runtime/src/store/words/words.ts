@@ -371,6 +371,8 @@ export const words = (
         return `${agentName(text(error, 'agentId'))}’s model didn't change.${summary === '' ? '' : ` ${summary}`}`
       }
       case 'GitFailed': {
+        // A repository moved or deleted since, which git says as if it weren't there itself.
+        if (fieldOf(error, 'gone') === true) return `${text(error, 'cwd')} isn’t there any more. Put it back, then try again.`
         const args = fieldOf(error, 'args')
         const command = `git ${Array.isArray(args) ? subcommandOf(args.map(String)) : ''}`
         const said = gitLine(text(error, 'stderr'))
