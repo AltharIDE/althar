@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import type { Element, Line, Tree } from '../../../desktop/e2e/driver/nativeTree'
-import { chanceOf, chosen, partsOf, shortest, wrongIn } from './steps'
+import { chanceOf, chosen, partsOf, shortest, whereStale, wrongIn } from './steps'
 
 const part = (role: string, label: string, more: Partial<Element> = {}): Element => ({
   path: [label],
@@ -87,4 +87,12 @@ test('cuts a walk down to the steps that matter', async () => {
   expect(await shortest(walk, fails)).toEqual([13, 80])
   expect(tried).toBeLessThan(100)
   expect(await shortest(walk, fails, () => true)).toEqual(walk)
+})
+
+test('says what stands where something was drawn stale', () => {
+  const box = (x: number) => `bounds: Bounds { origin: Point { x: ${x}px (scaled), y: 12px (scaled) }, size: Size { 5px (scaled) } }`
+  const window = tree([part('button', 'Send')], [line('Send it', 200, 60)])
+  expect(whereStale(`glyph 1 of 2 is Some("${box(20)}"), and drawn whole, of 2, Some("${box(210)}")`, window, window)).toBe(
+    'it was at 21, 13: button "Send"; whole at 211, 13: "Send it"',
+  )
 })
