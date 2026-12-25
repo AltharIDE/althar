@@ -879,6 +879,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     the window's size, which, let go of, stood in blocks of up to 64 MB among what stays: their pages were kept until
     Althar quit. Blocks are 4 MB, the least wgpu makes, and go back whole; the glyphs' first texture is made with the atlas;
     and what draws a blur goes once none has shown for ten seconds. The launch had cost 5.1 MB for good, and costs 2.1.
+208. **A key takes as long as its letter takes to show, on a Mac too** (`gpui`). AppKit gives a field its letter once the key's
+    own event is over, so `Window::on_took` said each letter had shown at once, and the log of slow presses never had one. A
+    key that leaves nothing to draw is said a turn of the main thread later, by when its letter has asked for its frame.
 
 ### What the patches don't do yet
 
