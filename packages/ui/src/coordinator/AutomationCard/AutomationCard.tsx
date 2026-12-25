@@ -7,6 +7,7 @@ import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { halfWritten, useHalfWritten } from '../../lib/dom/halfWritten'
 import type { RootProps } from '../../lib/dom/props'
+import { useUnsent, type Went } from '../../lib/dom/unsent'
 import { Rhythm } from '../../lib/dom/rhythm'
 import { AskAnswered, AskCard, AskFoot, AskNote } from '../../primitives/Ask/Ask'
 import { Button } from '../../primitives/Button/Button'
@@ -87,7 +88,7 @@ export type AutomationCardProps = RootProps<
     /** Changed, and still on: the change holds from its next run (`next`). Otherwise a changed one waits to be turned on again. */
     holds?: boolean
     /** A new prompt, from Edit and Done on its page. Without it, there is no Edit. */
-    onPromptChange?: (prompt: string) => void
+    onPromptChange?: (prompt: string) => Went
     /** The prompt is a field from the start, ready to type, each change said at once: a new automation's. */
     writing?: boolean
     /** The prompt being written says nothing, and must: said under its field, which is marked invalid. */
@@ -158,13 +159,15 @@ function Prompt({
   kept: boolean
   writing: boolean
   missing: boolean
-  onPromptChange?: (prompt: string) => void
+  onPromptChange?: (prompt: string) => Went
   t: AutomationCardText
 }) {
   const [again] = useState(() => halfWritten<string>(memory))
   const [editing, setEditing] = useState(again !== undefined)
   const [draft, setDraft] = useState(again ?? prompt)
   useHalfWritten(memory, editing && draft !== prompt ? draft : undefined)
+  // One that didn't go through is there again to edit.
+  const [unsent, follow] = useUnsent()
   // Done on a blank prompt keeps it open, saying why.
   const [blank, setBlank] = useState(false)
   const field = useRef<HTMLTextAreaElement>(null)
@@ -192,7 +195,7 @@ function Prompt({
           value={prompt}
           invalid={missing}
           aria-describedby={missing ? errorId : undefined}
-          onChange={(event) => onPromptChange(event.target.value)}
+          onChange={(event) => void onPromptChange(event.target.value)}
         />
         {missing && <FieldError id={errorId}>{t.promptMissing}</FieldError>}
       </div>
@@ -232,7 +235,7 @@ function Prompt({
                 field.current?.focus()
                 return
               }
-              if (draft.trim() !== prompt.trim()) onPromptChange(draft.trim())
+              if (draft.trim() !== prompt.trim()) follow(draft.trim(), onPromptChange(draft.trim()))
               setEditing(false)
             }}
           >
@@ -250,7 +253,7 @@ function Prompt({
           <LinkButton
             ref={edit}
             onClick={() => {
-              setDraft(prompt)
+              setDraft(unsent ?? prompt)
               setEditing(true)
             }}
           >

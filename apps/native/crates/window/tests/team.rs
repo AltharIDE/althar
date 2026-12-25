@@ -260,6 +260,25 @@ fn a_plan_on_its_countdown_is_held_as_it_opens_and_starts_with_its_new_team_once
 }
 
 #[test]
+fn what_was_saved_goes_though_the_screen_is_left_before_its_hold_answers() {
+    let d = dialog(planned(json!({ "phase": "planned" }), json!({})));
+    for call in ["ChangePlan", "StartPlan"] {
+        d.opened.calls.accept(call);
+    }
+    d.opened.calls.hold("HoldPlan");
+    d.opened.runtime.run();
+    d.team.skip(true);
+    d.save(true);
+    let Dialog { opened, team, .. } = d;
+    drop(team);
+    opened.calls.answer("HoldPlan", |_| Ok(json!(true)));
+    assert!(opened.calls.let_go("HoldPlan"));
+    opened.runtime.run();
+    assert_eq!(opened.calls.made_of("ChangePlan").len(), 1);
+    assert_eq!(opened.calls.made_of("StartPlan").len(), 1);
+}
+
+#[test]
 fn one_begun_before_its_hold_reached_it_changes_as_a_running_task_does() {
     let d = dialog(planned(json!({ "phase": "planned" }), json!({})));
     d.opened.calls.answer("HoldPlan", |_| Ok(json!(false)));

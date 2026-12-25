@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import type { Theme } from '../../lib/dom/theme'
 import type { DiagramColours, Drawn } from './drawDiagram'
 
@@ -58,10 +60,27 @@ export function diagram(source: string, theme: Theme): Promise<Drawn> {
     kept.set(key, had)
     return had
   }
-  const drawn = load().then((m) => m.drawDiagram(source, colours(theme)))
+  const over = tooLong(source)
+  const drawn =
+    over === null
+      ? load().then((m) => m.drawDiagram(source, colours(theme)))
+      : Promise.reject(new Error(words.kit.thread.diagram.tooLong(over.lines, over.most)))
   kept.set(key, drawn)
   if (kept.size > KEPT) kept.delete(kept.keys().next().value as string)
   return drawn
+}
+
+/**
+ * How many lines a diagram has at most: mermaid draws on the window's own thread, and sets out a mind map by a time that grows
+ * with its square. Nobody reads one as long; a thousand branches held the window for most of a minute.
+ */
+const LONGEST = { mindmap: 300, any: 1_500 }
+
+/** The lines a source has that say something, and the most there may be, where it has more. */
+const tooLong = (source: string): { readonly lines: number; readonly most: number } | null => {
+  const lines = source.split('\n').filter((line) => /\S/.test(line) && !/^\s*%%/.test(line))
+  const most = lines.some((line) => /^\s*mindmap\b/.test(line)) ? LONGEST.mindmap : LONGEST.any
+  return lines.length > most ? { lines: lines.length, most } : null
 }
 
 /** Whether a fenced block names mermaid as its language. */

@@ -957,6 +957,11 @@ fn a_read_tells_only_of_an_answer_that_says_something_else() {
     bed.reads.refetch(&read.key, Lane::Background);
     bed.settle();
     assert_eq!((told.get(), watch.data().as_deref()), (1, Some(&2)));
+    // Put there by a press, or by a read made apart, as a task's files are read again as it opens.
+    bed.reads.set::<i32>(&read.key, |_| Some(2));
+    assert_eq!(told.get(), 1);
+    bed.reads.set::<i32>(&read.key, |_| Some(3));
+    assert_eq!((told.get(), watch.data().as_deref()), (2, Some(&3)));
 }
 
 #[test]
