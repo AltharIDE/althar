@@ -11,6 +11,8 @@ import type {
   AgentWorkerPool,
   WorkerAgentProcess,
   WorkerBranchPush,
+  WorkerTeardown,
+  WorkerTorn,
   WorkerTerminalRequest,
 } from '@althar/worker-protocol/agent-runs'
 import { execFileSync } from 'node:child_process'
@@ -22,7 +24,9 @@ import { Duration, Effect, Exit, Fiber, Scope } from 'effect'
 
 import { mirrorCanvases, readHomeCanvases } from '../../../src/api/workerWorkspace/canvasMirror'
 import { workerExecution, type WorkerLedger } from '../../../src/api/workerWorkspace/execution'
+import { heldCommits } from '../../../src/api/workerWorkspace/workerFolder'
 import { type WorkerOpening, WorkerPushFailed, type WorkerSetAside } from '../../../src/store/plans/workerExecution'
+import { holdOn } from '../../../src/store/plans/workerWait'
 import { repository, until } from '../../support/support'
 
 /*
@@ -41,7 +45,7 @@ const waitFor = (check: () => boolean) => until(Effect.sync(check), (holds) => h
 /** A newer worker: each start a run of its own, side by side, the task's own folder where it keeps them; what the workspace asks of it, recorded. */
 const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
   const asked = {
-    runs: [] as Array<{ providerId: string; folderId: string; keep: boolean; taskFolder: boolean }>,
+    runs: [] as Array<{ providerId: string; folderId: string; keep: boolean; taskFolder: boolean; teardown?: WorkerTeardown }>,
     /** Each time the workspace told it which task folders to keep. */
     keeps: [] as Array<{ projectIds: ReadonlyArray<string>; folders: ReadonlyArray<{ projectId: string; folderId: string }> }>,
     stopped: [] as Array<string>,
@@ -71,6 +75,8 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
   let counter = 0
   /** A canvas file it lists, it can't send; what runs in a folder it can't confirm stopped; repositories with work not committed. */
   const failing = { reads: new Set<string>(), stops: false, dirtyIn: new Set<string>(), push: undefined as string | undefined }
+  /** How the teardowns it runs as it next lets task folders go go. */
+  const tearing: WorkerTorn[] = []
   /** The worker's canvases above a set's repositories, by path. */
   const rootFiles = new Map<string, string>()
   /** How each run ends without its workspace asking, as when the worker drops out. */
@@ -110,6 +116,7 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
         return stopped
       },
       ownsRun: () => owns && !away.has(runId),
+      release: () => void away.add(runId),
       away: () => away.has(runId),
       // Its task's own folder, kept there: the workspace brings refs into it, and the task's branch goes up from it.
       ...(options.keepsFolders === true
@@ -220,6 +227,8 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
     connect: () => assert.fail('No transport fixture needed'),
     connectPreview: () => assert.fail('No transport fixture needed'),
     wantAgents: () => {},
+    wantServerPrograms: () => {},
+    serverPrograms: () => undefined,
     relayNames: () => {},
     homeAddresses: () => {},
     keepRuns: (handlers) => {
@@ -239,7 +248,7 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
     history: () => undefined,
     keepFolders: async (_worker, projectIds, folders) => {
       asked.keeps.push({ projectIds, folders })
-      return []
+      return { dropped: [], torn: tearing.splice(0) }
     },
     checkRepository: () => Promise.reject(new Error('Not asked here.')),
     remove: () => false,
@@ -266,6 +275,7 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
         folderId: placement.folderId,
         keep: start?.keep === true,
         taskFolder: start?.taskFolder === true,
+        ...(start?.teardown === undefined ? {} : { teardown: start.teardown }),
       })
       counter += 1
       asked.known.push(start?.checkout?.known ?? [])
@@ -285,7 +295,7 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
       return listed.length === 0 ? agent : { ...agent, setAside: listed }
     },
   }
-  return { pool, asked, rootFiles, agentOf, failing, ends, away, helpersLost, aside, kept: () => kept }
+  return { pool, asked, rootFiles, agentOf, failing, ends, away, helpersLost, aside, tearing, kept: () => kept }
 }
 
 /** The workspace's ledger as the worker port keeps it, the folders it keeps of each run included. */
@@ -318,13 +328,19 @@ const ledgerOf = (outstanding: Array<{ runId: string; folderId: string }> = []) 
   return { ledger, folders, lost }
 }
 
-const openingOf = (worktree: string, folderId: string, repositories?: WorkerOpening['repositories']): Effect.Effect<WorkerOpening> =>
+const openingOf = (
+  worktree: string,
+  folderId: string,
+  repositories?: WorkerOpening['repositories'],
+  teardown?: WorkerTeardown,
+): Effect.Effect<WorkerOpening> =>
   Effect.succeed({
     folderId,
     worktree,
     providerId: 'codex',
     toolPort: 3200,
     ...(repositories === undefined ? {} : { repositories }),
+    ...(teardown === undefined ? {} : { teardown }),
   })
 /** The task's branch pushed from its folder on the worker, as the workspace asks before it ships, merges or moves it. */
 const push = (worktree: string) => ({
@@ -429,6 +445,38 @@ it.live('opens a task’s own folder on a worker that keeps them, and tells it w
     service.settleFolders!([worktree])
     yield* waitFor(() => worker.asked.stopped.length === 1 && worker.asked.keeps.length === 2)
     assert.deepStrictEqual(worker.asked.keeps[1], { projectIds: [projectId], folders: elsewhere })
+  }),
+)
+
+it.live('sends a task’s folder its teardown as it opens, and hears how it went as the worker lets the folder go', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker({ keepsFolders: true })
+    const { ledger } = ledgerOf()
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    service.ownedOn!(async () => ({ projectIds: [projectId], folders: [] }))
+    const said: Array<{ workerId: string; torn: ReadonlyArray<WorkerTorn> }> = []
+    service.tornOn!(async (from, torn) => void said.push({ workerId: from, torn }))
+    const worktree = repository()
+    const folderId = 'ws_' + 'd'.repeat(32)
+    const teardown = { directory: '', commands: ['docker compose down --volumes'] }
+    yield* Effect.scoped(
+      service.startCommand!({
+        ...run(worktree, folderId, 'proc_' + '1'.repeat(32)),
+        opening: openingOf(worktree, folderId, undefined, teardown),
+      }),
+    )
+    // The teardown recorded now goes with the folder: the worker keeps the latest it is sent.
+    assert.deepStrictEqual(worker.asked.runs[0]?.teardown, teardown)
+    yield* waitFor(() => worker.asked.keeps.length === 1)
+    // Settled, the worker lets it go, torn down first: the runtime hears how it went.
+    const torn = { projectId, folderId, repositories: [{ folderId, code: 1, timedOut: false, printed: 'no such service' }] }
+    worker.tearing.push(torn)
+    service.settleFolders!([worktree])
+    yield* waitFor(() => said.length === 1)
+    assert.deepStrictEqual(said, [{ workerId, torn: [torn] }])
   }),
 )
 
@@ -716,7 +764,9 @@ it.live(
       service.kept!.lost(workerId, runId!)
       assert.strictEqual(lost.size, 0)
       const bringing = yield* Effect.promise(() => Promise.resolve(pending))
-      assert.deepStrictEqual(bringing?.asked, [{ folderId: '', directory: '', baseTree: change.base.tree, baseHead: change.base.head }])
+      assert.deepStrictEqual(bringing?.asked, [
+        { folderId: '', directory: '', baseTree: change.base.tree, baseHead: change.base.head, holds: yield* heldCommits(worktree) },
+      ])
       assert.isUndefined(bringing?.canvases)
       // The task opening there again meanwhile waits for them: its lead starts from all its work.
       const runs = worker.asked.runs.length
@@ -772,7 +822,9 @@ it.live('keeps a task’s last changes on its worker where they don’t all come
     // Asked for again, as the worker comes back: this time they come.
     const change = changeOf(worktree, '# Meridian\nAt last.\n')
     const again = yield* Effect.promise(() => Promise.resolve(service.kept!.bringBack!(workerId, runId)))
-    assert.deepStrictEqual(again?.asked, [{ folderId: '', directory: '', baseTree: base.tree, baseHead: base.head }])
+    assert.deepStrictEqual(again?.asked, [
+      { folderId: '', directory: '', baseTree: base.tree, baseHead: base.head, holds: yield* heldCommits(worktree) },
+    ])
     assert.isTrue(yield* Effect.promise(() => again!.take({ kind: 'whole', checkouts: [broughtOf(change)] })))
     assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\nAt last.\n')
     assert.isUndefined(service.behind!(worktree))
@@ -825,7 +877,9 @@ it.live('asks from where a sync the workspace was taking in as it went got to', 
       () => ledger,
     )
     const bringing = yield* Effect.promise(() => Promise.resolve(service.kept!.bringBack!(workerId, runId)))
-    assert.deepStrictEqual(bringing?.asked, [{ folderId: '', directory: '', baseTree: synced.tree, baseHead: base.head }])
+    assert.deepStrictEqual(bringing?.asked, [
+      { folderId: '', directory: '', baseTree: synced.tree, baseHead: base.head, holds: yield* heldCommits(worktree) },
+    ])
     // What the worker did after that comes back on it.
     const change = changeOf(worktree, '# Meridian\nSynced, then more.\n', synced.tree)
     assert.isTrue(yield* Effect.promise(() => bringing!.take({ kind: 'whole', checkouts: [broughtOf(change)] })))
@@ -850,7 +904,9 @@ it.live('doesn’t take a sync refused before it wrote, or an edit here since, f
     )
     const bringing = yield* Effect.promise(() => Promise.resolve(service.kept!.bringBack!(workerId, runId)))
     // Asked from what the workspace last took: the worker's changes since then all come.
-    assert.deepStrictEqual(bringing?.asked, [{ folderId: '', directory: '', baseTree: base.tree, baseHead: base.head }])
+    assert.deepStrictEqual(bringing?.asked, [
+      { folderId: '', directory: '', baseTree: base.tree, baseHead: base.head, holds: yield* heldCommits(worktree) },
+    ])
     const change = changeOf(worktree, '# Meridian\nSynced, then more.\n')
     assert.isTrue(yield* Effect.promise(() => bringing!.take({ kind: 'whole', checkouts: [broughtOf(change)] })))
     // Not over the person's edit: beside it, whole.
@@ -885,7 +941,9 @@ it.live('keeps a task’s last changes on its worker, not beside its checkout, w
     assert.throws(() => execFileSync('git', ['rev-parse', '--verify', `refs/althar/kept/${runId}`], { cwd: worktree, stdio: 'pipe' }))
     // Not settled: asked for again, from where it was.
     const again = yield* Effect.promise(() => Promise.resolve(service.kept!.bringBack!(workerId, runId)))
-    assert.deepStrictEqual(again?.asked, [{ folderId: '', directory: '', baseTree: base.tree, baseHead: base.head }])
+    assert.deepStrictEqual(again?.asked, [
+      { folderId: '', directory: '', baseTree: base.tree, baseHead: base.head, holds: yield* heldCommits(worktree) },
+    ])
     assert.isTrue(yield* Effect.promise(() => again!.take({ kind: 'whole', checkouts: [broughtOf(change)] })))
     assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\nEdited on the worker.\n')
   }),
@@ -1218,6 +1276,67 @@ it.live('says the workspace’s copy is behind where its worker stopped keeping 
     )
     service.kept!.lost(workerId, runId)
     assert.include(service.behind!(worktree), 'stopped keeping the task’s folder')
+  }),
+)
+
+it.live('reopens a retired lead beside another task’s terminal and releases both idle streams together for the update', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker({ keepsFolders: true })
+    const { ledger } = ledgerOf()
+    let update: 'waiting' | 'started' | 'current' | undefined
+    const pool: AgentWorkerPool = {
+      ...worker.pool,
+      update: () => {
+        update = 'waiting'
+        return true
+      },
+      updateOf: () => (update === undefined ? undefined : { state: update }),
+      list: (project) => worker.pool.list(project).map((one) => ({ ...one, busy: update === 'waiting' || update === 'started' })),
+      ranHere: (id, folder) => id === workerId && worker.asked.runs.some((run) => run.folderId === folder),
+    }
+    const service = workerExecution(
+      () => pool,
+      () => ledger,
+    )
+    const one = 'ws_' + 'a'.repeat(32)
+    const two = 'ws_' + 'b'.repeat(32)
+    const lead = { workerId, projectId, folderId: one, providerId: 'codex', worktree: repository(), toolPort: 3200 }
+    yield* Effect.scoped(service.open(lead))
+    yield* service.pushFrom!(push(lead.worktree))
+    yield* waitFor(() => worker.asked.stopped.length === 1)
+    const other = repository()
+    const terminal = yield* Scope.make()
+    yield* service.openTerminal!({
+      workerId,
+      projectId,
+      worktree: other,
+      directory: '',
+      cols: 80,
+      rows: 24,
+      output: () => undefined,
+      front: () => undefined,
+      opening: openingOf(other, two),
+    }).pipe(Scope.provide(terminal))
+    yield* service.update!(workerId)
+    assert.deepStrictEqual(holdOn(service, projectId, workerId, 'new'), { kind: 'updating' })
+    assert.isUndefined(holdOn(service, projectId, workerId, one))
+    yield* Effect.scoped(service.open(lead))
+    assert.deepStrictEqual(
+      worker.asked.runs.map((run) => run.folderId),
+      [one, two, one],
+    )
+    assert.strictEqual(worker.away.size, 0)
+    assert.isUndefined(holdOn(service, projectId, workerId, one))
+    assert.isTrue((yield* Effect.scoped(service.open(lead))).joined)
+    yield* Scope.close(terminal, Exit.void)
+    assert.strictEqual(worker.away.size, 2)
+    assert.lengthOf(worker.asked.stopped, 1)
+    update = 'started'
+    assert.deepStrictEqual(holdOn(service, projectId, workerId, one), { kind: 'updating' })
+    update = 'current'
+    assert.deepStrictEqual(holdOn(service, projectId, workerId, one), { kind: 'away' })
+    worker.away.clear()
+    assert.isUndefined(holdOn(service, projectId, workerId, one))
   }),
 )
 

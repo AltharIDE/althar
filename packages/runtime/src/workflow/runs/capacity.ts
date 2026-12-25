@@ -67,6 +67,7 @@ export interface RunCapacityDependencies {
     by?: Order,
     sender?: MessageSender,
     about?: 'limit' | 'stall',
+    missed?: Readonly<Record<string, unknown>>,
   ) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger | Artifacts>
   readonly connectivity: Connectivity['Service']
   readonly going: (run: RunRow) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>

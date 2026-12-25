@@ -359,9 +359,62 @@ dependency bump.
   of the limits kept by name in
   [what-agents-may-do.md](what-agents-may-do.md).
 
-Not built yet: events as triggers (a review asked for, checks failing on main,
-a label), a run that carries on its open pull request instead of opening
-another, and runs in the cloud.
+- **On an event.** An automation can run when something happens, not at a
+  time, found within a few minutes while Althar runs. The events: a pull
+  request opens, asks the person's review, gets new commits, has its checks
+  fail, comes to conflict, is approved, has changes asked for, is commented
+  on, mentions the person, merges, or closes unmerged; the default branch
+  gets new commits, or its checks fail; an issue opens, is assigned to the
+  person, or is labelled with a label it names. Each is a kind of schedule on
+  the wire (`{ every: 'checksFailed' }`, `{ every: 'issueLabeled', label }`),
+  so an older client says a newer one as a newer kind. It looks every five
+  minutes, reading the project's repositories on their hosts or its trackers
+  as they are now (`workflow/tasks/automationEvents.ts`), each thing an event
+  is so of a sighting keyed by what it happened to and, where it can happen
+  to it again, its version: a pull request at its head, a branch's head, a
+  comment. What was so when it was turned on, or turned back on, is kept as
+  seen (`automation_seen`), and each it runs on after; one that no longer
+  holds, where a look read everything, is let go, so it runs again once it
+  holds again. Each look that finds some is a run of its own, a task or a
+  review of each, a few a run, the rest waiting for the next; Run now takes
+  the latest it hasn't run on. A task's brief says what happened, its
+  author's words quoted as theirs. A review follows only a pull request's
+  event; an open pull request Althar's own task opened is that task's to
+  watch. A listing the network stopped waits for the next look, saying
+  nothing; one the host refused is said once an hour, and three such hours
+  pause it. Reviewing pull requests as they open reads them as a review at a
+  time does.
+- **An event is narrowed by filters, not by more events.** Each event's
+  schedule may hold filters (`only`), all of which must hold: a field of what
+  it happened to, how it is compared, and with what
+  (`packages/contracts/src/automations/filters.ts`). What they leave out
+  isn't sighted, so a pull request retitled to pass is one the event comes to
+  be so of. One the person writes as a regular expression is matched in a
+  script of its own, stopped after a moment: anyone can write the title it
+  reads, so a careless pattern could otherwise hold the runtime for hours. A
+  look with such a pattern fails, saying which. Changing the event or its
+  filters while it is on starts it over as turning it on does: what is so by
+  then is seen, and only what comes after runs.
+- **When is two short picks, not one long menu.** What starts it (a schedule,
+  a pull request, the default branch, an issue), then which of its times or
+  events, read as a sentence, with a label beside the event that asks for one
+  and each filter a line under it. The picks say what was picked last, though
+  a label not named yet isn't kept, and picking anything else drops it.
+- **New pushes.** A review automation can review a pull request again once
+  commits are pushed to it (`newPushes`), at a time or as pull requests open. Each
+  review keeps the head it saw (`automation_occurrences.head`). A pull
+  request it reviewed is reviewed again at another head only once that
+  review is over, its run ended and its task settled, and nothing else is
+  reviewing it, so there is one review of a pull request at a time. The new
+  review is told the head the last one saw and asked for what changed since.
+  One it never reviewed (open before, or reviewed by hand) it leaves alone,
+  as it does Althar's own. The reviews it starts from takes only pull
+  requests that ask for the person's review.
+
+Not built yet: Althar's own record as a trigger (a task finished), a label's
+timeline (who put it on, and when), a run that carries on its open pull
+request instead of opening another, runs in the cloud, and webhooks in place
+of looking once a workspace in the cloud takes them.
 
 ## Althar's share of the load
 

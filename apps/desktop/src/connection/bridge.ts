@@ -34,8 +34,19 @@ export const problemOf = (error: TransportError, distro?: string) => {
   return said === undefined || distro === undefined ? error.message : said(distro)
 }
 
-/** Runs in a utility process: decoding and copying remote RPC frames never occupies the desktop's main thread. */
-export const bridgeWorkspace = (workspace: RemoteWorkspace, front: PortLike, ready: (identity: ClientIdentity) => void, key?: DeviceKey) =>
+/**
+ * Runs in a utility process: decoding and copying remote RPC frames never occupies the desktop's main thread. Over SSH,
+ * given the window's device and key as its workspace's owner, it signs in through the bridge as the person; where the
+ * workspace refuses them (another owner now, its store restored, a release from before owners), as the SSH account's
+ * socket, as before (docs/decisions/foundations.md, "A paired window is the person on its workspace").
+ */
+export const bridgeWorkspace = (
+  workspace: RemoteWorkspace,
+  front: PortLike,
+  ready: (identity: ClientIdentity) => void,
+  key?: DeviceKey,
+  owner?: { readonly deviceId: string; readonly key: DeviceKey },
+) =>
   Effect.scoped(
     Effect.gen(function* () {
       if (workspace.https !== undefined && key === undefined)
@@ -44,7 +55,13 @@ export const bridgeWorkspace = (workspace: RemoteWorkspace, front: PortLike, rea
         workspace.wsl !== undefined
           ? yield* openWslConnection({ ...workspace.wsl, workspaceId: workspace.workspaceId })
           : workspace.https === undefined
-            ? yield* openSshConnection({ ...workspace.ssh, workspaceId: workspace.workspaceId }, sshRuntime())
+            ? yield* openSshConnection(
+                { ...workspace.ssh, workspaceId: workspace.workspaceId },
+                sshRuntime(),
+                owner === undefined
+                  ? undefined
+                  : { deviceId: owner.deviceId, sign: (message) => signDeviceMessage(owner.key.privateKey, message) },
+              )
             : yield* openWorkspaceConnection(workspace.https, (message) => signDeviceMessage(key?.privateKey ?? '', message))
       const done = yield* Deferred.make<void>()
       const end = () => {

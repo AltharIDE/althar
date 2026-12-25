@@ -1,11 +1,11 @@
 import { deepEqual, equal, match, ok, rejects } from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { connect as connectTcp, createServer as createTcpServer, type Socket } from 'node:net'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -236,6 +236,8 @@ const hello = (
     connectionId: '',
     fetchesFromCodeHost: false,
     keepsTaskFolders: false,
+    tearsDown: false,
+    runsMcpServers: false,
     journalId: journal,
     capabilities: [
       {
@@ -1053,6 +1055,7 @@ void test('managed output and stop stay attached to the selected task lease', { 
       wantedAgents: [],
       relayNames: [],
       homeAddresses: [],
+      wantedServerPrograms: [],
       reportsSignIn: false,
       signedIn: [],
       sequence: 1,
@@ -1114,6 +1117,7 @@ void test('revocation withdraws the lease and leaves the in-flight stop unconfir
       wantedAgents: [],
       relayNames: [],
       homeAddresses: [],
+      wantedServerPrograms: [],
       reportsSignIn: false,
       signedIn: [],
       sequence: 1,
@@ -1182,6 +1186,7 @@ void test('withdrawing one project grant rejects new work and lets the enrolled 
       wantedAgents: [],
       relayNames: [],
       homeAddresses: [],
+      wantedServerPrograms: [],
       reportsSignIn: false,
       signedIn: [],
       sequence: 1,
@@ -2185,7 +2190,7 @@ void test(
       pool.connected().some((one) => one.workerId === workerId && one.keepsTaskFolders === true),
       stderr,
     )
-    deepEqual(await pool.keepFolders(workerId, [projectId], [{ projectId, folderId }]), [])
+    deepEqual(await pool.keepFolders(workerId, [projectId], [{ projectId, folderId }]), { dropped: [], torn: [] })
     const fromHost = {
       size: 0,
       head,
@@ -2195,12 +2200,16 @@ void test(
     }
     // Its setup passes only the second time it runs.
     const setup = { directory: '', commands: ['echo ran >> setup.log; [ "$(wc -l < setup.log)" -ge 2 ]'] }
+    // Its teardown says, outside the folder, where it ran and with which stack: the third start's, the latest, is the one kept.
+    const torn = join(root, 'torn')
+    const teardownOf = (said: string) => ({ directory: '', commands: [`echo "${said} $PWD $COMPOSE_PROJECT_NAME" > ${torn}`] })
     const open = (known?: string[]) =>
       pool.start(workerId, folderOnly, {
         checkout: { ...fromHost, ...(known === undefined ? {} : { known }) },
         keep: true,
         taskFolder: true,
         setup,
+        teardown: teardownOf('earlier'),
       })
     let commands = 0
     const run = async (folder: Awaited<ReturnType<typeof open>>, command: string) => {
@@ -2276,13 +2285,33 @@ void test(
       keep: true,
       taskFolder: true,
       setup,
+      teardown: teardownOf('latest'),
     })
     third.output.resume()
     equal(third.kept, true)
     equal(third.setup, undefined)
     deepEqual(third.setAside ?? [], [])
     equal(await run(third, 'wc -l < setup.log; cat pushed.txt'), ['2', 'pushed'].join('\n'))
+    // What runs there has the folder's own Compose stack, named for it.
+    equal(await run(third, 'echo "$COMPOSE_PROJECT_NAME"'), folderId)
+    // Its teardown is kept beside it, never in it, where its agents reach.
+    equal(await run(third, 'ls -A .. | grep teardown'), `.${folderId}.teardown`)
+    const folder = realpathSync(third.workspacePath)
     equal((await third.stop()).outcome, AgentRunOutcome.STOPPED)
+    ok(!existsSync(torn))
+
+    // Let go, it is torn down first, with the teardown the latest start sent, in its folder with its stack, and says so.
+    const letGo = await pool.keepFolders(workerId, [projectId], [])
+    deepEqual(letGo.dropped, [{ projectId, folderId }])
+    deepEqual(
+      letGo.torn.map(({ folderId: folder, repositories }) => ({
+        folder,
+        codes: repositories.map(({ code, timedOut }) => [code, timedOut]),
+      })),
+      [{ folder: folderId, codes: [[0, false]] }],
+    )
+    equal(readFileSync(torn, 'utf8').trim(), `latest ${folder} ${folderId}`)
+    ok(!existsSync(folder))
   },
 )
 
@@ -2312,6 +2341,109 @@ const snapshotCheckout = (root: string) => {
     },
   }
 }
+
+void test(
+  'the native worker keeps an idle task’s unpushed edit through an update and the next prompt',
+  { timeout: 45_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
+  async (t) => {
+    const { root, pool, home, path } = await fixture(t, workspaceId, { many: true })
+    const folders = join(root, 'workspaces')
+    mkdirSync(folders, { mode: 0o700 })
+    const config = join(root, 'agent-config')
+    // /tmp may be mounted noexec. Check the stand-in can run before putting it first on PATH.
+    const bin = mkdtempSync(join(homedir(), '.althar-test-update-'))
+    t.after(() => rmSync(bin, { recursive: true, force: true }))
+    const agent = join(bin, 'agent')
+    writeFileSync(agent, '#!/bin/sh\nread -r prompt\necho "$prompt"\npwd\ncat README.md\n', { mode: 0o755 })
+    writeFileSync(config, [folders, [projectId, providerId, agent].join('\t'), ''].join('\n'), { mode: 0o600 })
+    // Let the real worker ask its updater, without touching an installed service or downloading a release.
+    const units = join(root, '.config/systemd/user')
+    mkdirSync(units, { recursive: true })
+    writeFileSync(join(units, 'althar-worker-update.service'), '')
+    writeFileSync(
+      join(bin, 'systemctl'),
+      `#!/bin/sh
+case "$*" in
+  *althar-worker-update.service*) ;;
+  *) exec /usr/bin/systemctl "$@" ;;
+esac
+case "$2" in
+  start) cat /proc/sys/kernel/random/uuid > "$HOME/checked" ;;
+  show) echo ActiveState=inactive; echo Result=success
+        if test -f "$HOME/checked"; then echo InvocationID="$(cat "$HOME/checked")"; fi ;;
+esac
+`,
+      { mode: 0o755 },
+    )
+    execFileSync(join(bin, 'systemctl'), ['--user', 'show', 'althar-worker-update.service'], { env: { HOME: root } })
+    writeFileSync(
+      join(bin, 'journalctl'),
+      `#!/bin/sh
+echo '{"step":"update","state":"current","version":"1.0.0"}'
+`,
+      { mode: 0o755 },
+    )
+    const child = spawn(
+      native,
+      [
+        'https://localhost:' + home.port,
+        workspaceId,
+        workerId,
+        path('home-ca.pem'),
+        path('enrolled.pem'),
+        path('enrolled.key'),
+        join(root, 'journal'),
+        '--agent-config',
+        config,
+        '--watch',
+      ],
+      {
+        env: { ...process.env, HOME: root, XDG_CONFIG_HOME: join(root, '.config'), PATH: bin + ':' + process.env.PATH },
+        stdio: ['ignore', 'ignore', 'pipe'],
+      },
+    )
+    let stderr = ''
+    child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-4096)))
+    t.after(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      const done = once(child, 'exit')
+      child.kill('SIGTERM')
+      await done
+    })
+    const until = async (done: () => boolean) => {
+      for (const by = Date.now() + 10_000; Date.now() < by; await delay(30)) {
+        if (done()) return
+      }
+      throw new Error(`Worker update ${JSON.stringify(pool.updateOf(workerId))}\n${stderr}`)
+    }
+    await until(() => pool.list(projectId).some((slot) => !slot.busy))
+    const folder = await pool.start(workerId, folderOnly, { checkout: snapshotCheckout(root), keep: true, taskFolder: true })
+    folder.output.resume()
+    const edit = await folder.startCommand({
+      id: 'proc_' + '1'.repeat(32),
+      directory: '',
+      command: 'echo unpushed > README.md',
+      output: () => undefined,
+    })
+    equal((await edit.exit).exitCode, 0)
+    ok(pool.update(workerId))
+    equal(pool.updateOf(workerId)?.state, 'waiting')
+    folder.release!()
+    ok(folder.away!())
+    await until(() => pool.updateOf(workerId)?.state === 'current' && folder.ownsRun())
+    let heard = ''
+    const next = await folder.startHelper!({
+      id: 'proc_' + '2'.repeat(32),
+      directory: '',
+      providerId,
+      output: (bytes) => void (heard += Buffer.from(bytes).toString()),
+    })
+    await next.write!(Buffer.from('Read the edit\n'))
+    equal((await next.exit).exitCode, 0)
+    equal(heard, `Read the edit\n${folder.workspacePath}\nunpushed\n`)
+    equal((await folder.stop()).outcome, AgentRunOutcome.STOPPED)
+  },
+)
 
 void test(
   'the native worker takes up a folder with more commands and terminals than frames name, each where it was',
@@ -3083,13 +3215,17 @@ void test(
       ok(reconcile?.case === 'reconcile')
       return { again, file: reconcile.value.canvases }
     }
-    for (const answer of answers) {
+    for (const [at, answer] of answers.entries()) {
       const { again, file } = await reconciled()
       for (const frame of answer(file)) again.send(frame)
       again.send({ case: 'exit', value: create(AgentRunExitSchema, { runId, outcome: AgentRunOutcome.STOPPED }) })
       // The stream ends without recording it: the worker keeps the folder, and is asked again as it comes back.
       await rejects(again.read(), { code: status.UNAVAILABLE })
       ok(runs.has(runId))
+      // What came is handed over as its stream ends, which may be after the worker hears it end: a stream closed first hands
+      // it over once what was mid-way is let go.
+      for (const by = Date.now() + 8000; taken.length <= at; await delay(20))
+        if (Date.now() > by) throw new Error(`What came of answer ${at} was never handed over: ${JSON.stringify(taken)}`)
     }
     equal(taken.length, 5)
     match(taken[0]!, /checkout is gone/)

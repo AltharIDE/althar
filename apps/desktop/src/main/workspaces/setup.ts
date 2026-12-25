@@ -74,6 +74,11 @@ export interface SetupSystem {
   readonly keep?: (distro: string) => void
   /** Lets a distro go, its keeper stopped: before Althar stops the distro itself, so the next keep starts a new one. */
   readonly letGo?: (distro: string) => void
+  /**
+   * Makes the person's window the owner of the workspace set up over SSH, once it answers and before the window connects
+   * (owner.ts): its service stops a moment for it. It never throws.
+   */
+  readonly claim?: (target: SshWorkspaceTarget, workspaceId: string, signal: AbortSignal) => Promise<unknown>
 }
 
 /** What a setup keeps across a restart of Althar: where, how far, and what it learnt on the way. */
@@ -151,9 +156,17 @@ const lastWords = (stderr: string) =>
     ?.slice(0, 300)
 
 /** Codes no Try again can help with: the server itself can't run a workspace. */
-export const FINAL = new Set(['UnsupportedOS', 'UnsupportedArchitecture', 'NoSystemd', 'AccountConflict', 'NoRelease'])
+export const FINAL = new Set(['UnsupportedOS', 'UnsupportedArchitecture', 'NoSystemd', 'AccountConflict', 'NoRelease', 'NeedsNewerApp'])
 /** In a distro, systemd off is Althar's to turn on (`systemd`), and a distro gone or WSL not there no Try again helps. */
-const FINAL_IN_WSL = new Set(['UnsupportedArchitecture', 'NoSystemd', 'SystemdPending', 'AccountConflict', 'NoRelease', 'WslNotInstalled'])
+const FINAL_IN_WSL = new Set([
+  'UnsupportedArchitecture',
+  'NoSystemd',
+  'SystemdPending',
+  'AccountConflict',
+  'NoRelease',
+  'NeedsNewerApp',
+  'WslNotInstalled',
+])
 /** Whether no Try again can help with what stopped a setup on `target`. */
 export const isFinal = (target: SetupTarget, problem: string | undefined) => (isWslTarget(target) ? FINAL_IN_WSL : FINAL).has(problem ?? '')
 
@@ -664,6 +677,8 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
             // The workspace it made, as it says: the one the window connects to must be it.
             const identity = now.events.find((one) => one.step === 'identity' && one.state === 'done')
             if (typeof identity?.homeId !== 'string' || typeof identity.hostDeviceId !== 'string') throw new Stopped('IdentityMismatch', 5)
+            const target = setup!.target
+            if (!isWslTarget(target)) await system.claim?.(target, identity.homeId, signal)
             say(words.main.app.setup.statusReady(identity.homeId))
             set({
               phase: 'done',

@@ -139,6 +139,67 @@ export const RunOnAWorkerStopped: Story = {
 }
 export const RunOnAWorkerStoppedDark: Story = { ...RunOnAWorkerStopped, globals: { theme: 'dark' } }
 
+/** A task's run on this computer, a prototype's, once it stopped, as every run does when Althar restarts: said under the bar, with Run again. */
+export const RunStopped: Story = {
+  args: {
+    address: 'localhost:5173/lab?direction=b',
+    full: 'http://localhost:5173/lab?direction=b',
+    line: (
+      <PageLine icon="stop" action={{ label: 'Run again', onAction: fn() }}>
+        This run has stopped, so localhost:5173 doesn’t answer.
+      </PageLine>
+    ),
+  },
+  decorators: [beside],
+}
+export const RunStoppedDark: Story = { ...RunStopped, globals: { theme: 'dark' } }
+
+/** Run again pressed, or the lead's link to it: said at once, until the run answers and the page goes on to it, where it was. */
+export const RunStarting: Story = {
+  args: {
+    ...RunStopped.args,
+    line: <PageLine icon="reload">Starting the run again…</PageLine>,
+  },
+  decorators: [beside],
+}
+export const RunStartingDark: Story = { ...RunStarting, globals: { theme: 'dark' } }
+
+/** It ended before it answered, or was refused: Althar can't bring it back alone, so the lead is asked to, in the person's words. */
+export const RunNotStarted: Story = {
+  args: {
+    ...RunStopped.args,
+    line: (
+      <PageLine icon="stop" action={{ label: 'Ask the lead to start it', onAction: fn() }} onDismiss={fn()}>
+        The run didn’t start again.
+      </PageLine>
+    ),
+  },
+  decorators: [beside],
+}
+export const RunNotStartedDark: Story = { ...RunNotStarted, globals: { theme: 'dark' } }
+
+/** A page on this computer that no run of the task answered at, as one its lead served itself: Reload, or ask the lead to start it. */
+export const LocalNotAnswering: Story = {
+  args: {
+    address: 'localhost:3000',
+    full: 'http://localhost:3000/',
+    line: (
+      <PageLine
+        icon="offline"
+        action={[
+          { label: 'Reload', onAction: fn() },
+          { label: 'Ask the lead to start it', onAction: fn() },
+        ]}
+        onDismiss={fn()}
+      >
+        localhost:3000 didn’t answer.
+      </PageLine>
+    ),
+  },
+  decorators: [beside],
+}
+export const LocalNotAnsweringDark: Story = { ...LocalNotAnswering, globals: { theme: 'dark' } }
+
 /** The lead acting on the page: who, and that the person's own press in the page stops it. No way to dismiss it: it goes when the lead is done. */
 export const LeadAtWork: Story = {
   args: {

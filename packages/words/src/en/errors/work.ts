@@ -499,6 +499,54 @@ export const work = {
     everyHourAt: (minute: string) => `Every hour at :${minute}`,
     /** `when` is one of the above, `time` a time of day: Every weekday at 9:00. */
     at: (when: string, time: string) => `${when} at ${time}`,
+    /** Not at a time: as something happens, each event by its kind (`AutomationEvent`). */
+    on: {
+      pullRequestOpened: 'When a pull request opens',
+      reviewRequested: 'When someone asks for my review',
+      pullRequestPushed: 'When a pull request gets new commits',
+      checksFailed: 'When a pull request’s checks fail',
+      pullRequestConflicted: 'When a pull request has conflicts',
+      pullRequestApproved: 'When a pull request is approved',
+      changesRequested: 'When a reviewer asks for changes',
+      pullRequestCommented: 'When someone comments on a pull request',
+      mentioned: 'When someone mentions me',
+      pullRequestMerged: 'When a pull request merges',
+      pullRequestClosed: 'When a pull request closes unmerged',
+      branchPushed: 'When the default branch gets new commits',
+      branchChecksFailed: 'When the default branch’s checks fail',
+      issueOpened: 'When an issue opens',
+      issueAssigned: 'When an issue is assigned to me',
+    },
+    /** An issue comes to have the label named, or one that contains it, or matches it as a pattern. */
+    issueLabeled: (label: string, match: 'is' | 'contains' | 'matches') =>
+      match === 'is'
+        ? `When an issue is labelled “${label}”`
+        : match === 'contains'
+          ? `When an issue gets a label that contains “${label}”`
+          : `When an issue gets a label that matches /${label}/`,
+    /** An event and what narrows it, each a filter in words: When a pull request opens, if its title contains “fix”. */
+    only: (event: string, filters: ReadonlyArray<string>) => `${event}, if ${list(filters)}`,
+    /** A filter: what it reads, then how it compares. */
+    filter: (field: string, compared: string) => `${field} ${compared}`,
+    /** What a filter reads, by its field (`FilterField`). */
+    fields: {
+      title: 'its title',
+      author: 'its author',
+      source: 'its branch',
+      target: 'the branch it goes into',
+      check: 'a failed check',
+      comment: 'the comment',
+      commenter: 'who commented',
+      label: 'its label',
+    },
+    /** How it compares, by its match (`FilterMatch`). */
+    matches: {
+      contains: (value: string) => `contains “${value}”`,
+      excludes: (value: string) => `doesn’t contain “${value}”`,
+      is: (value: string) => `is “${value}”`,
+      isNot: (value: string) => `isn’t “${value}”`,
+      matches: (value: string) => `matches /${value}/`,
+    },
     /** The schedule inside a sentence, after “runs”: every weekday at 9:00. */
     inLine: (said: string) => `${said.charAt(0).toLowerCase()}${said.slice(1)}`,
   },

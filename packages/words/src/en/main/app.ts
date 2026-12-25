@@ -241,6 +241,7 @@ const workspaceStore = {
 const release = {
   none: 'No althar-host release is published to set a workspace up from.',
   rejected: 'The althar-host release failed its check.',
+  needsNewerApp: 'The newest althar-host release needs a newer Althar app.',
 }
 
 /** Setting a workspace up over SSH: the lines of What it ran. */

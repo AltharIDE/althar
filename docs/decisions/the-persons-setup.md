@@ -87,6 +87,28 @@ start or needs signing in. A call to it that then fails says so under the
 call, such as "Claude Code isn't signed in to Linear, so this didn't go
 through.", with Sign in.
 
+**A task on a worker gets the same servers.** One at an address is reached
+through the workspace, which keeps its credential and gives the worker a key
+for that session alone. One that starts as a command is given with its
+arguments and environment, its secrets among them, on the agent's own input,
+which reaches the worker only over its authenticated connection: no file of
+the worker's, its log, the protocol's trace or the thread holds them. As the
+workspace asks with its heartbeats, naming only the programs, the worker
+finds the program each starts (by name on its PATH, and a path of the
+person's computer by its name), installs a package runner it lacks (`npx`,
+`uvx`, `bunx`, `pnpx`, with Node, uv, Bun or pnpm) into its own folder
+without root, and says where each is with its check (`checkPrograms`). A
+server whose program isn't there is left out, and the task's thread says so
+once, with why, such as "playwright starts docker, which isn't installed on
+hermes-box." Its lead may install it into its own folders, and the worker
+looks again within minutes, for the next start; what needs `sudo` asks the
+person first, as on a worker it always does, and nothing of Althar's runs
+`sudo` for it. A server the worker's operator registered there by name runs
+as they set it up, with none of the home's; a worker set up by hand is given
+each as it is, its programs its operator's; and a release from before this is
+given only those registered ("Update hermes-box to give its leads
+playwright.").
+
 ## Keeping the agents' servers the same
 
 One switch in Settings keeps the person's agents' servers the same across
@@ -437,3 +459,4 @@ goes on is open.
 - 8 Nov 2026: where the build of direction A went another way than the prototype's README. Dictation, which had a section of its own for a day, is part of This Mac, and its old address opens there. The servers in a repository's own `.mcp.json` start off in every role and go only to that project's own sessions, never to the review of an outside author's pull request, whose repository never loads its MCP config. How a server stands is read from each agent's own list command and kept, with what a Claude Code session says of one as it starts, rather than asked of every server one by one; a tool count is read only where Althar's own check can start the server and sign in, and is left out where it can't. A skill's one on-off switch is gone: each role's switch takes its place, and the person's skills are held back per agent only where that agent has a way to hold one back. A project's Finished sentence stays one sentence in its Tasks, not a row of its own.
 - 7 Dec 2026: when part of the person's own setup doesn't load (DEV-269, first made as #1092). Claude Code and Codex are asked what they load, in the copies their sessions run, without a turn, a hook or a server, and only as Settings opens, and Althar reads the rest itself. Settings marks each part under its agent's accounts, and a skill on its tile.
 - 7 Dec 2026: the person's instructions (DEV-271): a set for every project and one for each, in the coordinator's and every lead's brief, every project's first, and from their next turn once changed; not a reviewer's or a helper's, and changed by the person alone, from the workspace's own window (a window on another computer shows them, held). Kept by scope, so a preset's set can be added later without moving them.
+- 19 Dec 2026: the person's MCP servers run on a worker (DEV-294). One that starts as a command goes with its arguments and environment on the agent's own input, the worker finds its program or installs a package runner into its own folder without root, and the thread names each server left out, with why ([MCP servers](#mcp-servers)).

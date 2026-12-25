@@ -362,9 +362,10 @@ export const connect = async (
       connection = await settle(rawApi.GetConnectionInfo({}).pipe(Effect.timeout('10 seconds')))
       // A workspace of another major version: which of the two to update, in words, with both versions.
       if (connection.apiVersion !== API_VERSION) throw workspaceVersionRefusal(connection.apiVersion)
+      // The SSH account's socket, or, on a workspace that took this window as its owner, the person's device: as main saw it.
       if (
-        expected.role !== 'socket' ||
-        connection.identity.role !== 'socket' ||
+        (expected.role !== 'socket' && expected.role !== 'paired_device') ||
+        connection.identity.role !== expected.role ||
         connection.identity.workspaceId !== expected.workspaceId ||
         connection.identity.actorId !== expected.actorId ||
         connection.identity.deviceId !== expected.deviceId
@@ -543,10 +544,11 @@ export const setsGoals = (client: Pick<Client, 'connection'>) =>
 
 /**
  * Who a goal is set by once this window sets or changes it, as its home keeps it: the person, on this computer's own
- * runtime; another connection, on another computer's workspace, which this window reaches through the workspace's socket.
+ * runtime and on a workspace that took this window as its owner; another connection, on another computer's workspace this
+ * window reaches through the workspace's socket.
  */
 export const goalsSetBy = (client: Pick<Client, 'connection'>): GoalSetBy =>
-  client.connection === undefined ? 'person' : 'anotherConnection'
+  client.connection === undefined || client.connection.identity.role !== 'socket' ? 'person' : 'anotherConnection'
 
 /**
  * Whether this window's workspace doesn't have a call it could make there, being of an older release: updating it there

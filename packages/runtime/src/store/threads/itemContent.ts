@@ -252,9 +252,11 @@ const Arrival = Schema.Struct({
   passed: kept(Schema.NullOr(Schema.Number)),
   failed: kept(Schema.NullOr(Schema.Number)),
   failing: kept(Schema.Array(Schema.Unknown)),
+  optional: kept(Schema.Array(Schema.Unknown)),
   logs: kept(Schema.Array(Schema.Unknown)),
   url: Words,
   outsider: Flag,
+  bot: kept(Kept({ login: Text, name: Text, trusted: Flag })),
 })
 
 /** A question an agent asked, by its call (`attention_requests`), where its answer is kept. */
@@ -290,6 +292,9 @@ const Setup = Schema.Struct({
   command: Text,
   kept: Flag,
   startedAt: Text,
+  /** What it cloned from the person's checkout before it ran, and what it copied byte by byte (DEV-349). */
+  cloned: kept(Each(Schema.String)),
+  copied: kept(Each(Schema.String)),
   ended: kept(Schema.NullOr(Kept({ ...Ended, timedOut: Flag, missing: kept(Each(Schema.String)) }))),
 })
 

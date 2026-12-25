@@ -768,6 +768,31 @@ describe('the Settings tab', () => {
     expect(await sections().findByRole('button', { name: 'Code hosts and trackers, needs you' })).toBeTruthy()
   })
 
+  it('says where the system won’t keep this computer awake, in the note’s place while it is on, as main says it changes', async () => {
+    let tell = (_refused: boolean) => undefined as void
+    const host = fakeHost({
+      awake: {
+        refused: vi.fn(async () => true),
+        onRefused: (listener) => {
+          tell = listener
+          return () => undefined
+        },
+      },
+    })
+    withServices(<Settings at="this-mac" />, fakeClient().client, host)
+    const page = screen.getByRole('main')
+    const awake = await within(page).findByRole('switch', { name: 'Keep this Mac awake while work runs' })
+    const note = () => document.getElementById(awake.getAttribute('aria-describedby') ?? '')?.textContent
+    await waitFor(() => expect(note()).toBe('Can’t keep this Mac awake here.'))
+    act(() => tell(false))
+    await waitFor(() => expect(note()).toBe('The display can still sleep.'))
+    act(() => tell(true))
+    await waitFor(() => expect(note()).toBe('Can’t keep this Mac awake here.'))
+    // Turned off, there is nothing it fails to do.
+    await userEvent.click(awake)
+    await waitFor(() => expect(note()).toBe('The display can still sleep.'))
+  })
+
   it('keeps the Mac awake, on battery too, takes another number of agents at once and says why, and shows the load in the bar', async () => {
     const host = fakeHost({ preferences: vi.fn(async () => ({ ...DEFAULT_PREFERENCES, keepAwake: false })) })
     const { client } = fakeClient()
@@ -2136,6 +2161,17 @@ describe('the Settings tab', () => {
     expect(href(/What’s new/)).toBe('https://althar.ai/changelog')
     expect(href(/Website/)).toBe('https://althar.ai/')
     expect(href(/Discord/)).toBe('https://discord.gg/QA2g8MwKda')
+  })
+
+  it('opens the licences of what Althar is made with from About Althar, only where the app carries them', async () => {
+    const licences = vi.fn(() => Promise.resolve())
+    const view = withServices(<Settings at="about" />, fakeClient().client, fakeHost({ licences }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Licences' }))
+    expect(licences).toHaveBeenCalledOnce()
+    view.unmount()
+    withServices(<Settings at="about" />, fakeClient().client, fakeHost())
+    await screen.findByRole('heading', { name: 'About Althar', level: 1 })
+    expect(screen.queryByRole('button', { name: 'Licences' })).toBeNull()
   })
 
   it('reports a problem from About Althar, only where the app can report', async () => {

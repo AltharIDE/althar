@@ -36,6 +36,7 @@ import { IssueDrafts } from './coordinator/issueDrafts'
 import { Issues } from './connections/issues/issues'
 import { IntegrationTools } from './coordinator/tools/integrationTools'
 import { Fetches } from './connections/codeHosts/fetches'
+import { Reserve } from './store/instance/reserve'
 import { FollowUps } from './store/records/followUps'
 import { Launches } from './workspace/launches/launches'
 import { PtySpawner, Terminals } from './workspace/launches/terminals'
@@ -90,6 +91,9 @@ import { WorkerSnapshots } from './api/workerWorkspace/workerSnapshots'
 import { WorkerFetches } from './workspace/workers/workerFetch'
 import { ApiCommands } from './api/clients/apiCommands'
 import { ClientIdentities } from './api/clients/identities'
+import { ApprovalChallenges } from './api/clients/approvalChallenges'
+import { Approvers } from './api/clients/approvers'
+import { type AttestationOptions, AttestationVerifier } from './api/clients/attestation'
 import { RefuseForbidden } from './store/records/records'
 
 export interface RuntimeLayerOptions extends RuntimeOptions {
@@ -107,6 +111,13 @@ export interface RuntimeLayerOptions extends RuntimeOptions {
   readonly secrets?: Layer.Layer<Secrets>
   /** The code hosts and trackers it connects to: theirs, over the network, unless a test gives fakes. */
   readonly connectors?: Layer.Layer<Connectors>
+  /**
+   * What a phone's approval key is taken with as it is enrolled (ADR-119): Althar's app, as each platform's attestation
+   * names it, development builds only where the workspace runs as development, and how Google's revocation list is read.
+   */
+  readonly approvals?: AttestationOptions
+  /** What checks a phone's approval key as it is enrolled: Android's and Apple's attestations, unless a test gives its own. */
+  readonly attestation?: Layer.Layer<AttestationVerifier>
   /**
    * Where the person's own agents are looked for: their PATH and the usual places, unless a test gives its own, as the
    * end-to-end tests do, so that what this computer has installed isn't what they find (`agents/installs/installs.ts`).
@@ -170,7 +181,14 @@ export const layer = (options: RuntimeLayerOptions) => {
       Layer.provideMerge(
         Errands.layer.pipe(
           Layer.provideMerge(
-            Layer.mergeAll(DevicePairings.layer, RelayReaches.layer).pipe(
+            Layer.mergeAll(
+              DevicePairings.layer,
+              RelayReaches.layer,
+              ApprovalChallenges.layer.pipe(
+                Layer.provideMerge(Approvers.layer),
+                Layer.provideMerge(options.attestation ?? AttestationVerifier.phones(options.approvals)),
+              ),
+            ).pipe(
               Layer.provideMerge(Layer.mergeAll(ApiCommands.layer, ClientIdentities.layer)),
               Layer.provideMerge(startupLayer('instance', Instance.layer)),
             ),
@@ -228,7 +246,8 @@ export const layer = (options: RuntimeLayerOptions) => {
   const judging = startupLayer('permissionjudge', PermissionJudge.layer).pipe(Layer.provideMerge(able))
   // What follows from a turn's or a session's end, or a call set aside that the person answered, owed as it is made and done
   // by name, after a restart too (store/records/followUps.ts).
-  const owing = FollowUps.layer.pipe(Layer.provideMerge(judging))
+  // Beside it, the room kept for saying that the disk has none (store/instance/reserve.ts).
+  const owing = Layer.mergeAll(FollowUps.layer, Reserve.layer(options.database)).pipe(Layer.provideMerge(judging))
   // A task's worktrees are set up as they are made, and its lead's first turn waits for them.
   // Runs fetch the branch or pull request they run through the person's connections to code hosts, as leads ask Althar to (ADR-066).
   const core = Layer.mergeAll(

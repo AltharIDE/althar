@@ -4,6 +4,7 @@ import {
   isWorkspacesOverview,
   NO_SETUP_ARG,
   appVersionFromArgs,
+  LICENCES_ARG,
   isWorkspaceState,
   type WorkspaceProject,
   type WorkspaceSetup,
@@ -19,10 +20,12 @@ import { isWorkerSetup, type WorkerSetup, type WorkerSetupAction, type WorkerSig
 import type { AppLink, CanvasDownload, CanvasDownloaded, LinkHunt, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
-import { type AppPreferences, doNotTrack, type PreferenceKey } from '../main/preferences/appPreferences'
+import type { AppPreferences, PreferenceKey } from '../main/preferences/appPreferences'
+import { doNotTrack } from '../main/preferences/crashConsent'
 import type { Viewport } from '../main/browser/devices'
 import { chromeFromArgs, type DesktopChrome, isDesktopChrome } from '../main/windows/desktop'
 import { type FeatureFlag, type FeatureFlags, featuresIn, flagsIn } from '../main/preferences/featureFlags'
+import type { NotificationsState } from '../main/attention/notify'
 import type { QuitAnswer } from '../main/quit/quitWork'
 import type { ReportChoices, ReportContext } from '../main/report/bundle'
 import type { Host, ProblemAbout, StoragePlace, StoreFailure, WelcomeMilestone, WindowAction } from '../renderer/data/Services'
@@ -36,7 +39,8 @@ import { ask, askNow, hear, say } from './ipc'
  * The window's bridge to the main process, and nothing more: the port to the
  * runtime, handed on to the page, folders the person chose, by the picker or
  * a drop or among the repositories main found, each as a grant, and files and folders added to a message, each
- * as a grant with its name and size, the thread a notification they clicked opens,
+ * as a grant with its name and size, the thread a notification they clicked opens, whether the system shows Althar's
+ * notifications at all, with a test and the system's settings for them,
  * the icon they gave the app, the app's own preferences, where Althar
  * shows at the edge of the screen, which platform the window runs on, and the window's own buttons
  * (close, minimize, maximize), with the desktop they're drawn for. The edge's own pages say through it where they draw, and what to
@@ -44,7 +48,8 @@ import { ask, askNow, hear, say } from './ipc'
  * dictation: where the speech model and the microphone stand, the model's
  * download, and what was said, sent to be written down. A token on the
  * clipboard, while connecting a service asks for one. An update ready to
- * install, and restarting into it. An update that couldn't move the
+ * install, and restarting into it. Whether the system refused to keep the
+ * computer awake. An update that couldn't move the
  * store, with where its copy is as the person knows the place, which main
  * shows in the file manager when asked. Quit with work under way, asking what to do. Whether DO_NOT_TRACK is set, which
  * keeps usage data off. And reporting a problem, and the page's own errors
@@ -117,6 +122,12 @@ hear('althar:feature-flags', (_event, next: unknown) => {
   for (const listener of featureListeners) listener(featureFlags)
 })
 
+/* The app's own preferences, as main says a change to one was kept, made in this window or another. */
+const preferencesKept = new Set<(now: AppPreferences) => void>()
+hear('althar:preferences-kept', (_event, now) => {
+  for (const listener of preferencesKept) listener(now)
+})
+
 /* A thread to open, because the person clicked its notification or because it raised a prompt itself (`asked`): held until the page listens, as a window that just opened doesn't yet. */
 let pending: { threadId: string; asked: boolean } | undefined
 const opening = new Set<(threadId: string, asked: boolean) => void>()
@@ -166,10 +177,22 @@ hear('althar:dictation', (_event, message: unknown) => {
   for (const listener of dictating) listener(message)
 })
 
+/* Whether the system shows Althar's notifications, as the main process says it changes. */
+const notifying = new Set<(state: NotificationsState) => void>()
+hear('althar:notifications', (_event, state) => {
+  for (const listener of notifying) listener(state)
+})
+
 /* An update ready to install, as the main process says it changes. */
 const updating = new Set<(glance: unknown) => void>()
 hear('althar:update', (_event, glance: unknown) => {
   for (const listener of updating) listener(glance)
+})
+
+/* Whether the system refused to keep this computer awake, as the main process says it changes. */
+const awakeRefused = new Set<(refused: boolean) => void>()
+hear('althar:awake-refused', (_event, refused) => {
+  for (const listener of awakeRefused) listener(refused)
 })
 
 /* Quit with work under way asks the person what to do (DEV-118): held for a page that listens later, and cleared when main says it is answered. */
@@ -367,6 +390,7 @@ contextBridge.exposeInMainWorld('althar', {
   platform: process.platform,
   // This app's version, as main handed it: what the window says of Althar itself, whichever workspace it's on.
   appVersion: appVersionFromArgs(process.argv),
+  ...(process.argv.includes(LICENCES_ARG) ? { licences: (): Promise<void> => ask('althar:licences') } : {}),
   language: () => String(askNow('althar:language-now')),
   languages: (): ReadonlyArray<string> => {
     const offered = askNow('althar:languages-now')
@@ -433,6 +457,11 @@ contextBridge.exposeInMainWorld('althar', {
   preferences: () => ask('althar:preferences'),
   setPreference: <K extends PreferenceKey>(key: K, value: AppPreferences[K]): Promise<AppPreferences> =>
     ask('althar:set-preference', key, value),
+  // Told of every change kept, whichever window made it.
+  onPreferences: (listener: (now: AppPreferences) => void): (() => void) => {
+    preferencesKept.add(listener)
+    return () => void preferencesKept.delete(listener)
+  },
   // Workspaces are still experimental: true for the one dialog in the profile that says it first.
   claimHomesExperimental: (): Promise<boolean> => ask('althar:claim-homes-experimental'),
   sounds: (): Promise<ReadonlyArray<string>> => ask('althar:sounds'),
@@ -457,6 +486,15 @@ contextBridge.exposeInMainWorld('althar', {
   openInWindow: (threadId?: string): void => say('althar:edge-open', threadId ?? null),
   // Only text that looks like a token; anything else the person copied never reaches the page.
   clipboardToken: (): Promise<string | null> => ask('althar:clipboard-token'),
+  notifications: {
+    state: () => ask('althar:notifications-state'),
+    test: (): Promise<void> => ask('althar:notifications-test'),
+    openSettings: (): Promise<boolean> => ask('althar:notifications-settings'),
+    onChange: (listener: (state: NotificationsState) => void): (() => void) => {
+      notifying.add(listener)
+      return () => void notifying.delete(listener)
+    },
+  },
   update: {
     glance: () => ask('althar:update'),
     restart: (): Promise<boolean> => ask('althar:update-restart'),
@@ -464,6 +502,13 @@ contextBridge.exposeInMainWorld('althar', {
     onChange: (listener: (glance: unknown) => void): (() => void) => {
       updating.add(listener)
       return () => void updating.delete(listener)
+    },
+  },
+  awake: {
+    refused: () => ask('althar:awake-refused'),
+    onRefused: (listener: (refused: boolean) => void): (() => void) => {
+      awakeRefused.add(listener)
+      return () => void awakeRefused.delete(listener)
     },
   },
   ...(SPEECH.has(`${process.platform}-${process.arch}`)

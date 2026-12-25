@@ -176,6 +176,7 @@ export const workspaceUpdates = ({
   latest,
   signal,
   log,
+  claim,
   apiVersion = API_VERSION,
 }: {
   /** Runs a program by its path. */
@@ -189,6 +190,11 @@ export const workspaceUpdates = ({
   readonly signal: AbortSignal
   /** The app's log: what the workspace's updater said, in full, where it didn't update. */
   readonly log?: (line: string) => void
+  /**
+   * Makes the person's window the owner of a workspace it updated over SSH, where it isn't yet (owner.ts): its service
+   * stops once more for it, and the window reconnects as the person. It never throws.
+   */
+  readonly claim?: (workspace: SshRemoteWorkspace, signal: AbortSignal) => Promise<unknown>
   /** The API version this app speaks. */
   readonly apiVersion?: number
 }) => {
@@ -261,7 +267,9 @@ export const workspaceUpdates = ({
         const check = looked?.check
         if (looked !== undefined && check?.change === 'api') throw new Error(apiLine(looked.check, looked.api, workspace.name, apiVersion))
         if (check?.change === 'data' && accept !== check.to) return { state: 'confirm', check }
-        return attempt(way.update(check?.change === 'data'), 1)
+        const updated = await attempt(way.update(check?.change === 'data'), 1)
+        if (updated.state === 'applied' && workspace.ssh !== undefined) await claim?.(workspace, signal)
+        return updated
       })().finally(() => running.delete(workspace.workspaceId))
       running.set(workspace.workspaceId, one)
       return one

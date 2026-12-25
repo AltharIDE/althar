@@ -36,7 +36,7 @@ export const text = {
  * A task's plan before and as it starts: starting, holding, changing it, and a draft the coordinator holds.
  * Issues: the drafts and changes the coordinator makes to them, the issues on trackers, and which part of one a task does.
  */
-export const plansHandlers = ({ sender, actorId, api, envelope, issueFor }: ApiKit) =>
+export const plansHandlers = ({ callSender, actorId, api, envelope, issueFor }: ApiKit) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<Instance | SecureRandom.SecureRandom>()
     const projects = yield* Projects
@@ -183,7 +183,7 @@ export const plansHandlers = ({ sender, actorId, api, envelope, issueFor }: ApiK
               threadId: home.id,
               body,
               disposition: 'after_current',
-              sender,
+              sender: yield* callSender,
             })
             // A task's lead, where it was said on its card, hears it now: its brief had the notes as they were.
             if (thread.kind === 'task' && thread.taskId !== null) {

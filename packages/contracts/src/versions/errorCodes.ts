@@ -106,8 +106,11 @@ const Gone = OpenLiterals(
 /** Why a folder won't be a project's repository as it is, as the runtime's FolderRefused says each. */
 const FolderRefusal = OpenLiterals(['unreadable', 'too_wide', 'too_many', 'broken_repository', 'repositories_inside', 'taken'], 'unknown')
 
-/** Why a repository couldn't be cloned: single sign-on first, not there for the sign-in, or git failed otherwise. */
-const CloneRefusal = OpenLiterals(['sso', 'not_found', 'failed'], 'unknown')
+/** Why a repository couldn't be cloned: single sign-on first, not there for the sign-in, its host not reached, or git failed otherwise. */
+const CloneRefusal = OpenLiterals(['sso', 'not_found', 'unreachable', 'failed'], 'unknown')
+
+/** The system a workspace's computer runs, by which it gets git. */
+const GitSystem = OpenLiterals(['macos', 'windows', 'linux'], 'unknown')
 
 /** Why a project's repository couldn't be put on a host: it has a remote, the name is taken there, or pushing to it failed. */
 const PublishRefusal = OpenLiterals(['has_remote', 'taken', 'push_failed'], 'unknown')
@@ -189,7 +192,10 @@ export const ErrorCode = OpenUnion(
     }),
     /** A call the client's workspace doesn't have, being of an older release: refused by the client before it went. */
     Schema.Struct({ _tag: Schema.Literal('WorkspaceLacks'), call: Schema.String }),
-    /** A call a window on another computer doesn't make on its workspace: refused by the window before it went. */
+    /**
+     * A call a window on another computer doesn't make on its workspace: refused by the window before it went, or, where
+     * the window is the person's paired one, by the workspace, for a call that is its computer's own (`here`).
+     */
     Schema.Struct({ _tag: Schema.Literal('WorkspaceKeeps'), call: Schema.String }),
     /**
      * A call that needs the person's own window: one a socket may not make (`socket`), or a tracker a socket set up,
@@ -379,6 +385,8 @@ export const ErrorCode = OpenUnion(
     }),
     /** A git command that failed: what git said only the workspace has, which its message says. */
     bare('GitFailed'),
+    /** The workspace's computer has no git to run, and the system it runs (`on`), by which it gets one. */
+    Schema.Struct({ _tag: Schema.Literal('GitMissing'), on: GitSystem }),
     /**
      * An account not signed out: still there (`staying`), with the command that signs it out (`line`); or about to be
      * removed, which its workspace says, naming its computer.
@@ -423,6 +431,8 @@ export const ErrorCode = OpenUnion(
     Schema.Struct({ _tag: Schema.Literal('CoordinatorUnavailable'), name: Schema.String }),
     /** The workspace's profile, in use by another copy of Althar. */
     bare('DatabaseInUse'),
+    /** Not saved: the disk the workspace keeps its record on has no room left. */
+    bare('DiskFull'),
 
     /**
      * A saved place in the workspace's history a client can't go on from: unconfirmed, the history moved while it was read,
@@ -481,8 +491,37 @@ export const ErrorCode = OpenUnion(
     Schema.Struct({ _tag: Schema.Literal('RelayRefused'), why: OpenLiterals(['unsaved', 'key'], 'unknown') }),
     /** A pairing code that won't do: invalid, expired or used; too many active; or phones can't reach the workspace yet. */
     Schema.Struct({ _tag: Schema.Literal('PairingRefused'), why: OpenLiterals(['code', 'too_many', 'unreachable'], 'unknown') }),
-    /** An approval the workspace couldn't verify, one not there any more, or a security key it couldn't register (`key_refused`). */
-    Schema.Struct({ _tag: Schema.Literal('ApprovalRefused'), why: OpenLiterals(['unverified', 'unavailable', 'key_refused'], 'unknown') }),
+    /**
+     * An approval the workspace couldn't verify, as a phone's signature that fails; one not there any more; a security key
+     * it couldn't register (`key_refused`); a challenge asked for another call, command or payload than the one sent
+     * with it, or another device's (`mismatch`); or one asked for a call the device makes without one (`not_needed`).
+     */
+    Schema.Struct({
+      _tag: Schema.Literal('ApprovalRefused'),
+      why: OpenLiterals(['unverified', 'unavailable', 'key_refused', 'mismatch', 'not_needed'], 'unknown'),
+    }),
+    /** A call sent with an approval the workspace can't read: the phone asks for a challenge, and signs it (ADR-119). */
+    Schema.Struct({ _tag: Schema.Literal('ApprovalRequired') }),
+    /** A challenge expired, used already, or unknown, as after the workspace restarted: the phone asks for another. */
+    Schema.Struct({ _tag: Schema.Literal('ApprovalExpired') }),
+    /** What the call acts on changed since its challenge was made: the phone shows it as it is now and asks again. */
+    Schema.Struct({ _tag: Schema.Literal('ApprovalStale'), revision: Schema.String }),
+    /** The device has no approver the owner let approve, or it was revoked: approvals need turning on again. */
+    Schema.Struct({ _tag: Schema.Literal('ApprovalNotEnrolled') }),
+    /**
+     * An approval key not enrolled, or an approver not changed: the enrollment expired, used or unknown (`enrollment`),
+     * another device's (`other_device`); a device not paired with the workspace any more (`device`); a key that isn't
+     * P-256 or a signature with it that fails (`proof`); a key another approver has (`key_taken`); an attestation that
+     * doesn't verify or shows a key weaker than the workspace takes (`attestation`), or one the workspace can't verify
+     * yet (`attestation_unavailable`); an approver not there (`not_found`) or revoked (`revoked`).
+     */
+    Schema.Struct({
+      _tag: Schema.Literal('ApproverRefused'),
+      why: OpenLiterals(
+        ['enrollment', 'other_device', 'device', 'proof', 'key_taken', 'attestation', 'attestation_unavailable', 'not_found', 'revoked'],
+        'unknown',
+      ),
+    }),
     /** A message refused while another tool has its conversation open: which, by the agent it is. */
     Schema.Struct({ _tag: Schema.Literal('OpenElsewhere'), agent: OpenLiterals(['claude_code', 'codex'], 'unknown') }),
     /** A workspace that takes no workers, takes them only by its operator's certificates, or whose workers' projects its operator sets. */

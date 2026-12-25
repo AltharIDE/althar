@@ -56,7 +56,7 @@ import { UnsentBringIn } from '../elsewhere/UnsentBringIn'
 import { BoardWorkbench, ConversationFace, useThreadHost } from '../../shared/thread/ThreadHost'
 import { takesImages, useAttachments } from '../../shared/composer/useAttachments'
 import type { PageRun } from '../../../main/browser/page'
-import { PageOpenerProvider, useOpener } from '../browser/opener'
+import { PageOpenerProvider, runCardsOf, useOpener } from '../browser/opener'
 import { Foot } from '../foot/Foot'
 import { useFootShown } from '../foot/shown'
 import { pages, usePage } from '../browser/pages'
@@ -65,7 +65,7 @@ import { useCanvasArrivals } from '../canvases/arrivals'
 import { ArtifactsView } from '../canvases/ArtifactsView'
 import { isNew } from '../canvases/seen'
 import { composerComment, takeOff, useComments } from '../../shared/composer/comments'
-import { useComposer } from '../../shared/conversation/useComposer'
+import { takeMessage, useComposer } from '../../shared/conversation/useComposer'
 import { QuoteSelected } from '../../shared/conversation/QuoteSelected'
 import { useLead } from '../../shared/conversation/useLead'
 import { AutomationInThread } from '../automations/AutomationInThread'
@@ -437,10 +437,22 @@ export function ProjectView({
   })
   // A run's page beside the coordinator's conversation says whether its run stopped, and runs it again where it ran.
   const runProject = model.runProject
-  const runAgain = useCallback((run: PageRun) => void runProject(run.taskId, run.runnableId) === undefined, [runProject])
+  const runAgain = useCallback((run: PageRun) => runProject(run.taskId, run.runnableId), [runProject])
+  // A link to one of its runs that stopped brings the run back, as a task's does (DEV-190).
+  const talkItems = model.coordinator?.items
+  const talkLaunches = model.coordinator?.launches
+  const runCards = useMemo(() => (talkItems === undefined ? undefined : runCardsOf(talkItems)), [talkItems])
   const pageRuns = useMemo(
-    () => (model.coordinator?.launches === undefined ? undefined : { launches: model.coordinator.launches, again: runAgain }),
-    [model.coordinator?.launches, runAgain],
+    () =>
+      talkLaunches === undefined
+        ? undefined
+        : {
+            launches: talkLaunches,
+            again: runAgain,
+            ...(about === null ? {} : { projectId: about }),
+            ...(runCards === undefined ? {} : { cards: runCards }),
+          },
+    [talkLaunches, runAgain, about, runCards],
   )
   const opener = useOpener(about, showTalkForPage, pageRuns)
   const { where: pageWhere } = usePage(about, useServices().host.pages)
@@ -702,7 +714,7 @@ export function ProjectView({
   }
   const draftActions: DraftActions = {
     onFile: (draftId, revision, atOnce) => void model.fileIssueDraft(draftId, revision, atOnce),
-    onChange: (draftId, edit) => model.changeIssueDraft(draftId, edit),
+    onChange: model.changeIssueDraft,
     onDiscard: (draftId) => void model.discardIssueDraft(draftId),
     onPrefer: (atOnce) => void model.preferIssueCards(atOnce),
   }
@@ -715,21 +727,29 @@ export function ProjectView({
   // The agent what the person says goes to, and whether it takes images.
   const receiver = { name: agentName(picking?.agentId ?? null), takes: takesImages(models, picking?.agentId ?? null) }
   const clearing = useClearChat(model)
-  /** The person's first words in a new aside, sent to it, which opens; the words come back where they couldn't go. */
-  const startAside = (body: string) => {
-    if (body.trim() === '') return
-    draftSent(draftOf)
+  /**
+   * The person's first words in a new aside, sent to it with the images, files and comments waiting beside them, and it opens.
+   * All of it comes back where it couldn't go, the words after any written since. False where an image or file can't go yet,
+   * when the composer says why and keeps it all.
+   */
+  const startAside = (body: string): boolean => {
     // Its picks as the aside's agent names them; what comes back is as the person wrote it.
-    void asides.say(composing.saidAs(body)).then(
-      (went) => {
-        if (!went) setDraft((current) => (current === '' ? body : current))
-      },
+    const message = takeMessage(draftOf, images, receiver, composing.saidAs(body))
+    if (message === null) return false
+    draftSent(draftOf)
+    const restore = () => {
+      setDraft((current) => withQueued(current, body))
+      message.back()
+    }
+    void asides.say(message.words, { outgoing: message.outgoing, titled: body }).then(
+      (went) => (went ? message.kept() : restore()),
       (error: unknown) => {
-        // The words come back, and the line over the composer says why.
-        setDraft((current) => (current === '' ? body : current))
+        restore()
+        // The line over the composer says why.
         asideMoves.startFailed(error)
       },
     )
+    return true
   }
   /*
    * /aside with words from the coordinator's composer: a new aside opens, and the words are its first, as + and then typing
@@ -745,7 +765,8 @@ export function ProjectView({
     const words = asideFirst.current
     if (opened !== 'new' || words === null) return
     asideFirst.current = null
-    startAside(words)
+    // What can't go yet waits with the words, in the new aside's composer.
+    if (!startAside(words)) setDraft(() => words)
   })
   const send = (body: string, now: boolean) => {
     // Asking to clear the chat is not said to the coordinator.

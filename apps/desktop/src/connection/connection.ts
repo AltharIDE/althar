@@ -1,6 +1,6 @@
 import { setLocale, words } from '@althar/words'
 import { Schema } from 'effect'
-import { ClientPublicKey } from '@althar/contracts'
+import { ClientDeviceId, ClientPublicKey } from '@althar/contracts'
 import { emitterPort } from '@althar/contracts'
 import {
   inspectSshHost,
@@ -101,6 +101,7 @@ parent.on('message', ({ data, ports }) => {
           emitterPort(port),
           (identity) => parent.postMessage({ type: 'connected', identity }),
           'key' in data ? Schema.decodeUnknownSync(Key)(data.key) : undefined,
+          'owner' in data ? Schema.decodeUnknownSync(Schema.Struct({ deviceId: ClientDeviceId, key: Key }))(data.owner) : undefined,
         ).pipe(Effect.provide(Logger.layer([]))),
         { signal: stop.signal },
       )

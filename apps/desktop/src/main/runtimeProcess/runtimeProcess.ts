@@ -15,7 +15,7 @@ import { answerLocal, handPort, tell } from '../ipc/ipc'
 import type { Logs } from '../diagnostics/logs'
 import { watchOnline } from './online'
 import { factsAsker } from '../report/reports'
-import { afterExit } from './restarts'
+import { afterExit, tryingAgain } from './restarts'
 import { watchRuntimeAttention } from './runtimeAttention'
 import { failureForWindow, type StoreFailure, storeFailureOf } from './storeFailure'
 import { compiledIn } from '../places/windowFolder'
@@ -160,6 +160,8 @@ export const runtimeProcess = (options: RuntimeOptions) => {
         // The runtime says in its log when its thread ran late, and which calls took long (`kit/background/lag.ts` in the runtime): packaged or not, so a
         // slowness a person reports has its evidence in the logs on their computer.
         ALTHAR_LAG_LOG: '1',
+        // A development build of the app, unpackaged: its workspace takes a development build of the phone's app (ADR-119). Said either way.
+        ALTHAR_DEVELOPMENT: app.isPackaged ? '0' : '1',
         // The person's Althar account, on only where its feature flag is: said either way, so nothing inherited turns it on.
         ALTHAR_ACCOUNTS: options.accounts() ? '1' : '0',
         // The Node the agent adapters run on (ADR-033): the packaged app's own, as its binary doesn't run as Node; in dev, Electron's.
@@ -256,13 +258,7 @@ export const runtimeProcess = (options: RuntimeOptions) => {
       const after = afterExit({ quitting: options.quitting(), stopped: storeFailure !== undefined, retrying, restarts, now: Date.now() })
       restarts = after.restarts
       if (after.next === 'stay') return
-      if (after.next === 'start') {
-        retrying = false
-        storeFailure = undefined
-        start()
-        for (const window of localWindows()) window.webContents.reload()
-        return
-      }
+      if (after.next === 'start') return startAgain()
       logs.error('Runtime keeps stopping; quitting', { restarts: restarts.length })
       options.crashed((sender) => sender.keepsStopping(restarts.length, code))
       dialog.showErrorBox(words.main.app.runtime.stoppedTitle, words.main.app.runtime.stopped(code))
@@ -279,6 +275,14 @@ export const runtimeProcess = (options: RuntimeOptions) => {
     if (options.firstScreenDrawn()) child.postMessage({ type: 'first-screen' })
   }
 
+  /** Starts a runtime in place of one that has gone, and has each window connect to it. */
+  const startAgain = () => {
+    retrying = false
+    storeFailure = undefined
+    start()
+    for (const window of localWindows()) window.webContents.reload()
+  }
+
   /** Gives a window a port to the runtime: once per page load, so a reload gets a fresh connection. */
   const connect = (window: BrowserWindow) => {
     if (options.connectWorkspace(window)) return
@@ -293,7 +297,9 @@ export const runtimeProcess = (options: RuntimeOptions) => {
 
   // The person closed whatever had the profile open and asks Althar to try it again: the runtime that found it held stops, and a new one starts.
   answerLocal(options.onThisComputer, 'althar:try-again', () => {
-    if (storeFailure?.stopped !== 'held' || retrying) return
+    const does = tryingAgain({ held: storeFailure?.stopped === 'held', retrying, running: runtime !== undefined })
+    if (does === 'start') return startAgain()
+    if (does === 'nothing') return
     retrying = true
     runtime?.postMessage({ type: 'shutdown' })
   })
@@ -308,6 +314,8 @@ export const runtimeProcess = (options: RuntimeOptions) => {
     start,
     /** The runtime's process, while one runs. */
     current: () => runtime,
+    /** Whether it couldn't open the store: it runs, and nothing of the person's runs in it, nor will. */
+    unopened: () => storeFailure !== undefined,
     /** Tells the runtime something, while one runs. */
     post: (message: unknown) => runtime?.postMessage(message),
     /** Has `listener` hear each message of the runtime's of `type`, after main's own reading of it. */

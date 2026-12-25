@@ -15,6 +15,7 @@ import { useServices } from '../../data/Services'
 import { settledCard } from '../../data/synced'
 import { useAgentRenames } from '../../data/agentRenames'
 import { keys, reads } from '../../data/reads'
+import { type Outgoing, sentWith } from '../../shared/composer/useAttachments'
 import { mergeItems, sending, unsent } from '../../shared/items/items'
 import { asideTitle } from '../../shared/tasks/asideTitle'
 import { coordinatorSigned } from '../../shared/thread/signed'
@@ -337,9 +338,15 @@ export function useAsides({
     )
   }
 
-  /** Words to a thread whose lead was `was`, on `lead`, picked now: another agent takes the thread, another model or effort it. */
-  const sendOn = async (threadId: string, body: string, was: PlanStep | undefined, lead: PlanStep) => {
-    if (was === undefined || sameLead(was, lead)) return await client.send({ threadId, body, disposition: 'after_current' })
+  /** Words, with what they carry, to a thread whose lead was `was`, on `lead`, picked now: another agent takes the thread, another model or effort it. */
+  const sendOn = async (
+    threadId: string,
+    body: string,
+    was: PlanStep | undefined,
+    lead: PlanStep,
+    carried: ReturnType<typeof sentWith>,
+  ) => {
+    if (was === undefined || sameLead(was, lead)) return await client.send({ threadId, body, disposition: 'after_current', ...carried })
     if (was.agentId !== lead.agentId)
       return void (await client.switchAgent({
         threadId,
@@ -347,33 +354,66 @@ export function useAsides({
         ...(lead.model === null ? {} : { model: lead.model }),
         ...(lead.effort == null ? {} : { effort: lead.effort }),
         body,
+        ...carried,
       }))
     if (lead.model !== null && lead.model !== was.model) await client.setModel({ threadId, model: lead.model })
     if (lead.effort != null && lead.effort !== was.effort) await client.setEffort({ threadId, effort: lead.effort })
-    await client.send({ threadId, body, disposition: 'after_current' })
+    await client.send({ threadId, body, disposition: 'after_current', ...carried })
   }
 
-  /** The person's first words in the new aside: to its thread, under what it quotes, naming it; it opens. False for no words. */
-  const say = async (body: string) => {
+  /**
+   * The person's first words in the new aside, with what goes with them (`outgoing`): to its thread, under what it quotes, naming
+   * it by what they wrote themselves (`titled`); it opens. False where there is nothing to say.
+   */
+  const say = async (body: string, { outgoing, titled = body }: { outgoing?: Outgoing; titled?: string } = {}) => {
     const lead = own
     if (open.kind !== 'new' || projectId === null || lead === null) return false
     const words = body.trim()
-    if (words === '') return false
-    const { taskId, quote } = open
-    if (saying.current.has(taskId)) return false
+    const carried = sentWith(outgoing)
+    const plain = Object.keys(carried).length === 0
+    if (words === '' && plain) return false
+    const { quote } = open
+    let { taskId } = open
+    const began = taskId
+    if (saying.current.has(began)) return false
     const said = asideWords(words, quote)
-    const optimistic = sending([], { text: said, queued: false, interrupting: false })
-    saying.current.add(taskId)
-    setSaid({ taskId, title: asideTitle(words), items: optimistic.items })
+    // Named by the first of what goes, where nothing is written.
+    const title = asideTitle(titled) || asideTitle(words) || (outgoing?.pictures[0]?.name ?? outgoing?.attached[0]?.name ?? '')
+    const optimistic = sending([], {
+      text: said,
+      queued: false,
+      interrupting: false,
+      ...(outgoing === undefined ? {} : { pictures: outgoing.pictures, files: outgoing.attached }),
+      ...(outgoing?.comments === undefined ? {} : { comments: outgoing.comments }),
+      ...(outgoing?.dictated === true ? { dictated: true } : {}),
+    })
+    saying.current.add(began)
+    setSaid({ taskId, title, items: optimistic.items })
     let sentTo: string | null = null
     try {
-      const threadId = open.threadId ?? (await starts.current.get(taskId)) ?? null
+      let threadId = open.threadId ?? (await starts.current.get(taskId)) ?? null
+      if (threadId === null && !plain) {
+        // It couldn't start as + was pressed: once more, now, and what a start can't carry goes to it after, as it would have.
+        const again = await client.startTask({ projectId, title, steps: [lead], chat: true })
+        const { id, threadId: thread } = again
+        threadId = thread
+        leads.current.set(id, lead)
+        starts.current.set(id, Promise.resolve(thread))
+        setSaid((current) => (current?.taskId === began ? { ...current, taskId: id } : current))
+        setOpened((current) =>
+          current.kind === 'new' && current.taskId === began ? { ...current, taskId: id, threadId: thread } : current,
+        )
+        taskId = id
+      }
       if (threadId === null) {
-        // It couldn't start as + was pressed: once more, now, started with the words themselves.
-        const again = await client.startTask({ projectId, title: asideTitle(words), description: said, steps: [lead], chat: true })
+        // The same, started with the words themselves.
+        const again = await client.startTask({ projectId, title, description: said, steps: [lead], chat: true })
         await cache.ensureQueryData(reads(client).thread(again.threadId))
         setSent(again.id)
-        setOpened({ kind: 'aside', taskId: again.id, threadId: again.threadId })
+        // Where they are still on it: they may have gone to another meanwhile.
+        setOpened((current) =>
+          current.kind === 'new' && current.taskId === taskId ? { kind: 'aside', taskId: again.id, threadId: again.threadId } : current,
+        )
         return true
       }
       // On the lead the composer has picked now: where it changed since +, the words go to that one, as a task's composer hands over.
@@ -385,13 +425,14 @@ export function useAsides({
       cache.setQueryData<ThreadSnapshot>(keys.thread(threadId), (current) =>
         current === undefined ? current : { ...current, items: mergeItems(current.items, optimistic.items) },
       )
-      const titled = asideTitle(words)
-      await Promise.all([client.renameTask({ taskId, title: titled }).catch(() => undefined), sendOn(threadId, said, was, lead)])
+      await Promise.all([client.renameTask({ taskId, title }).catch(() => undefined), sendOn(threadId, said, was, lead, carried)])
+      outgoing?.onAccepted?.()
       // Keep the person's message on screen until its stored copy arrives. A failed refresh never sends it twice.
       await cache.fetchQuery({ ...reads(client).thread(threadId), staleTime: 0 }).catch(() => undefined)
       leads.current.set(taskId, lead)
       setSent(taskId)
-      setOpened((current) => (current.kind === 'new' && current.taskId === taskId ? { kind: 'aside', taskId, threadId } : current))
+      const to = { kind: 'aside' as const, taskId, threadId }
+      setOpened((current) => (current.kind === 'new' && current.taskId === taskId ? to : current))
       return true
     } catch (error) {
       setSaid((current) => (current?.taskId === taskId ? null : current))
@@ -401,7 +442,7 @@ export function useAsides({
         )
       throw error
     } finally {
-      saying.current.delete(taskId)
+      saying.current.delete(began)
     }
   }
 

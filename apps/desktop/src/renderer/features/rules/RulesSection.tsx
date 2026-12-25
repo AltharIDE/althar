@@ -32,7 +32,7 @@ import {
   withDecision,
 } from './ruleLists'
 import s from './Rules.module.css'
-import { countOf, type SandboxKind, SandboxList } from './SandboxList'
+import { type Adding, countOf, NOTHING_ADDING, notKept, type SandboxKind, SandboxList } from './SandboxList'
 import type { RulesModel } from './useRules'
 
 /*
@@ -137,6 +137,11 @@ export function RulesSection({ model }: { model: RulesModel }) {
   const [open, setOpen] = useState<Opened | null>(null)
   // The command just added, lit a moment where it landed.
   const [fresh, setFresh] = useState<string | null>(null)
+  // A command added that wasn't kept: adding one again starts from it.
+  const [unkept, setUnkept] = useState<CommandAdded | null>(null)
+  // What is being added to each sandbox list, with what wasn't kept: there however long the runtime took to say so.
+  const [adding, setAdding] = useState<Readonly<Record<SandboxKind, Adding>>>({ commands: NOTHING_ADDING, hosts: NOTHING_ADDING })
+  const addingTo = (list: SandboxKind) => (change: (now: Adding) => Adding) => setAdding((now) => ({ ...now, [list]: change(now[list]) }))
   // Back on the page, the focus goes to what opened what was open.
   const openers = useRef<Partial<Record<Opened, HTMLButtonElement | null>>>({})
   const closed = useRef<Opened | null>(null)
@@ -163,17 +168,21 @@ export function RulesSection({ model }: { model: RulesModel }) {
     )
   const problem = model.error !== null && <Problem className={s.error}>{model.error}</Problem>
 
-  const sandboxChange = (list: SandboxKind, value: string, to: 'add' | 'remove') =>
-    model.change((now) => ({ sandbox: { [list]: sandboxEdited(now.sandbox.edits[list], value, to) } }))
+  const sandboxChange = (list: SandboxKind, value: string, to: 'add' | 'remove', unkept?: () => void) =>
+    model.change((now) => ({ sandbox: { [list]: sandboxEdited(now.sandbox.edits[list], value, to) } }), unkept)
   const addCommand = ({ place, typed, match }: CommandAdded) => {
     // Said at once against the rules shown; kept against the rules as they are when it is saved.
     const added = withCommand(rules, place, typed, match)
     close()
+    setUnkept(null)
     if (added === null || 'problem' in added) return
-    model.change((now) => {
-      const again = withCommand(now, place, typed, match)
-      return again === null || 'problem' in again ? null : { commands: again.commands }
-    })
+    model.change(
+      (now) => {
+        const again = withCommand(now, place, typed, match)
+        return again === null || 'problem' in again ? null : { commands: again.commands }
+      },
+      () => setUnkept({ place, typed, match }),
+    )
     const rule = added.commands.at(-1)
     if (rule !== undefined) setFresh(commandId(rule))
   }
@@ -183,7 +192,7 @@ export function RulesSection({ model }: { model: RulesModel }) {
       <>
         {problem}
         <SettingDrill title={text.commands.composer} back={text.back} onBack={close} headingLevel={HEADING.part}>
-          <CommandComposer rules={rules} onAdd={addCommand} onCancel={close} />
+          <CommandComposer rules={rules} starts={unkept} onAdd={addCommand} onCancel={close} />
         </SettingDrill>
       </>
     )
@@ -202,7 +211,9 @@ export function RulesSection({ model }: { model: RulesModel }) {
             <SandboxList
               list={open}
               values={rules.sandbox[open]}
-              onAdd={(value) => sandboxChange(open, value, 'add')}
+              adding={adding[open]}
+              onAdding={addingTo(open)}
+              onAdd={(value) => sandboxChange(open, value, 'add', () => addingTo(open)((now) => notKept(now, value)))}
               onRemove={(value) => sandboxChange(open, value, 'remove')}
             />
           </div>

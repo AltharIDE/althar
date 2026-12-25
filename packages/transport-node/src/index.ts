@@ -21,11 +21,20 @@ export {
   type WslTarget,
 } from './wsl/wslArguments'
 export { LocalApiEndpoint, readLocalEndpoint } from './client/endpoint'
-export { openLocalConnection, apiClient, type ApiConnection } from './client/client'
-export { BridgeRejected, receiveBridgeIdentity, socketReady } from './ssh/bridgeProtocol'
+export { openLocalConnection, openLocalSocket, apiClient, type ApiConnection } from './client/client'
+export {
+  BridgeOpened,
+  BridgeRejected,
+  bridgeOpened,
+  receiveBridgeIdentity,
+  receiveOwnerIdentity,
+  socketReady,
+  type SshOwner,
+} from './ssh/bridgeProtocol'
 export { TransportError, TransportReason, transportError } from './stream/errors'
 export {
   sshArguments,
+  sshClaimArguments,
   sshEnvironment,
   sshReleaseInfoArguments,
   sshUpdateArguments,

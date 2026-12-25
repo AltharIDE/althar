@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { EdgeState } from '../../../src/main/edge/edgeWindows'
 import { type AppPreferences, DEFAULT_PREFERENCES } from '../../../src/main/preferences/appPreferences'
-import { askingToQuit, inTrayText } from '../../../src/main/quit/quit'
+import { askingToQuit, inTrayText, type QuitOptions } from '../../../src/main/quit/quit'
 
 /*
  * Closing Althar's last window (DEV-122): off a Mac, where the system shows a
@@ -59,7 +59,7 @@ afterEach(() => {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 /** The quit module, on a system that shows a tray or not, with Althar's windows as `open` counts them. */
-const quitOn = (tray: boolean, kept: Partial<AppPreferences> = {}) => {
+const quitOn = (tray: boolean, kept: Partial<AppPreferences> = {}, runtime?: QuitOptions['runtime']) => {
   let preferences: AppPreferences = { ...DEFAULT_PREFERENCES, ...kept }
   const state = { open: 0, quitting: false, edgeAsked: 0 }
   const bringForward = vi.fn()
@@ -68,7 +68,7 @@ const quitOn = (tray: boolean, kept: Partial<AppPreferences> = {}) => {
     return Promise.resolve({ place: 'menu', notch: false, platform: process.platform, tray })
   }
   const quit = askingToQuit({
-    runtime: { current: () => undefined, ask: () => Promise.resolve(null) },
+    runtime: runtime ?? { current: () => undefined, ask: () => Promise.resolve(null), unopened: () => false },
     windows: { all: () => new Set(), count: () => state.open, bringForward },
     edge,
     update: () => null,
@@ -160,5 +160,60 @@ describe('closing the last window', () => {
     await settle()
     expect(electron.quits).toBe(0)
     expect(state.edgeAsked).toBe(0)
+  })
+})
+
+describe('quitting as the session ends, which ends the runtime too', () => {
+  const IDLE = { leads: 0, reviews: 0, runs: 0, left: 0, terminals: 0 }
+  type Current = ReturnType<QuitOptions['runtime']['current']>
+  const processes = [{}, {}] as unknown as readonly [Current, Current]
+  afterEach(() => void vi.useRealTimers())
+
+  it('asks the runtime after the one that went as it was asked, and quits where nothing is at work', async () => {
+    vi.useFakeTimers()
+    let now = processes[0]
+    const { quit, bringForward } = quitOn(
+      false,
+      {},
+      {
+        unopened: () => false,
+        current: () => now,
+        ask: () => {
+          if (now === processes[1]) return Promise.resolve(IDLE)
+          now = processes[1]
+          return new Promise(() => undefined)
+        },
+      },
+    )
+    const asked = quit.ask()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await asked
+    expect(electron.quits).toBe(1)
+    expect(bringForward).not.toHaveBeenCalled()
+  })
+
+  it('asks one that has only just started again, once it can tell', async () => {
+    vi.useFakeTimers()
+    let asks = 0
+    const { quit } = quitOn(
+      false,
+      {},
+      { current: () => processes[1], ask: () => Promise.resolve(++asks < 5 ? null : IDLE), unopened: () => false },
+    )
+    const asked = quit.ask()
+    await vi.advanceTimersByTimeAsync(1_000)
+    await asked
+    expect(electron.quits).toBe(1)
+    expect(asks).toBe(5)
+  })
+})
+
+describe('quitting where the store couldn’t be opened, as with one a newer Althar moved on', () => {
+  it('quits at once: nothing runs in it, and its page has no place for a question', async () => {
+    const running = {} as unknown as ReturnType<QuitOptions['runtime']['current']>
+    const { quit, bringForward } = quitOn(false, {}, { current: () => running, ask: () => Promise.resolve(null), unopened: () => true })
+    await quit.ask()
+    expect(electron.quits).toBe(1)
+    expect(bringForward).not.toHaveBeenCalled()
   })
 })

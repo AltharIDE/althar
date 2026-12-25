@@ -50,6 +50,12 @@ export type Act =
   | { readonly commit: string; readonly message?: string }
   /** Merges this ref into its branch, keeping both sides of each conflict, and commits the merge, as a lead brings it up to date. */
   | { readonly merge: string }
+  /**
+   * Waits for words steered into its turn (`FakeAgentOptions.steers`), as the person sends them now while it works:
+   * `takes` them and goes on, kept with what it was given as steered; `refuses` them as an adapter does whose turn ended
+   * as they came (`promptRequired`), and goes on. Stopped as it waits, its turn ends so.
+   */
+  | { readonly steered: 'takes' | 'refuses' }
   /** Ends the turn so; a turn with no end ends as done. */
   | { readonly end: 'cancelled' | 'refusal' | 'max_tokens' }
   /**
@@ -75,7 +81,8 @@ const ROLES: ReadonlyArray<Role> = ['coordinator', 'lead', 'reviewer', 'helper']
  * Althar answered each call, in order; and what went otherwise than written.
  */
 export type Script = { readonly [R in Role]: Array<Turn> } & {
-  readonly given: Array<{ readonly role: Role; readonly prompt: string }>
+  /** What each scripted turn was given: its prompt, and the words steered into it after (`steered`). */
+  readonly given: Array<{ readonly role: Role; readonly prompt: string; readonly steered?: true }>
   readonly answered: Array<Answered>
   /** A call refused, or not, unlike its act says; a prompt to a role after its last scripted turn, played from its markers. */
   readonly wrong: Array<string>

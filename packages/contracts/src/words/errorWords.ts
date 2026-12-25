@@ -174,6 +174,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
     // What git said, which only the workspace has.
     case 'GitFailed':
       return undefined
+    case 'GitMissing':
+      return project.gitMissing[code.on]
     // One about to be removed names the workspace's computer, where its sign-in may stay.
     case 'SignOutFailed':
       return code.staying && code.line !== undefined ? said.signOutFailed(code.line) : undefined
@@ -203,6 +205,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return said.coordinatorUnavailable(code.name)
     case 'DatabaseInUse':
       return said.databaseInUse
+    case 'DiskFull':
+      return said.diskFull
     case 'SnapshotRequired':
       return workspace.snapshotRequired[code.why]
     case 'RequestFailed':
@@ -219,6 +223,16 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return workspace.pairingRefused[code.why]
     case 'ApprovalRefused':
       return workspace.approvalRefused[code.why]
+    case 'ApprovalRequired':
+      return workspace.approvalRequired
+    case 'ApprovalExpired':
+      return workspace.approvalExpired
+    case 'ApprovalStale':
+      return workspace.approvalStale
+    case 'ApprovalNotEnrolled':
+      return workspace.approvalNotEnrolled
+    case 'ApproverRefused':
+      return workspace.approverRefused[code.why]
     case 'OpenElsewhere':
       return code.agent === 'unknown' ? undefined : said.openElsewhere(elsewhere[code.agent])
     case 'PhonesRefused':

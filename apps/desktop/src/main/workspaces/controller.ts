@@ -357,15 +357,22 @@ export const workspaceController = ({
       update(owner, { current: previous.state.current, connection: 'connecting' }, generation)
       return { workspace: previous.state.current.workspace, generation }
     },
-    connected: (owner: number, generation: number, value: unknown): boolean => {
+    /**
+     * The window's connection is made, as who its workspace says: the socket it reaches it by, or, over SSH, the person's
+     * device it signed in as, given as the workspace's owner (`ownerDevice`), and no other.
+     */
+    connected: (owner: number, generation: number, value: unknown, ownerDevice?: string): boolean => {
       const previous = windows.get(owner)
       if (!accepting || previous === undefined || previous.generation !== generation || previous.state.current.kind === 'local')
         return false
       const identity = Schema.decodeUnknownSync(ClientIdentity)(value)
+      const { workspace } = previous.state.current
       if (
-        identity.workspaceId !== previous.state.current.workspace.workspaceId ||
-        identity.role !== 'socket' ||
-        (previous.state.current.workspace.https !== undefined && identity.deviceId !== previous.state.current.workspace.https.deviceId)
+        identity.workspaceId !== workspace.workspaceId ||
+        (identity.role === 'paired_device'
+          ? workspace.ssh === undefined || ownerDevice === undefined || identity.deviceId !== ownerDevice
+          : identity.role !== 'socket') ||
+        (workspace.https !== undefined && identity.deviceId !== workspace.https.deviceId)
       )
         throw new Error(words.main.app.workspaces.unexpectedIdentity)
       update(owner, { current: previous.state.current, connection: 'connected', identity }, generation)

@@ -49,6 +49,10 @@ Proposals waiting now:
   and worker-language choices are in [Foundations](foundations.md#remote-connections-and-native-workers); the wider design remains proposed.
 - [ADR-104](proposed/104-a-project-keeps-canvases-its-agents-draw-and-the-person-comments-on.md):
   canvases the project's agents draw, version and hear comments on; the first slice is built.
+- [ADR-119](proposed/119-a-phone-answers-and-approves-by-signing-one-use-challenges.md):
+  a phone with an approver does anything the person's window can but the
+  workspace's computer's own, each act approved by signing a one-use challenge
+  with a key the owner let it enroll; built, still to be proved on phones.
 
 ## The old ADRs
 
@@ -181,3 +185,5 @@ one.
 | [106](proposed/106-builds-and-tests-share-a-host-resource-budget.md) | Agent process families share CPU where supported, with background priority and pressure-aware admission everywhere and no per-language setup | [scheduling § Process families](scheduling.md#how-agent-process-families-share-the-machine) |
 | 107 | Migrations keep their numbers, and `numbers` refuses a migration or ADR number main or a pull request ahead in the merge queue already has, with an open pull request's same number a warning | [foundations § Numbers that can't collide](foundations.md#numbers-that-cant-collide) |
 | 108 | Files are camelCase and a component's PascalCase, no package is flat, each has a structure table, a folder holds at most twenty files unless its table says why, and files move by a script run again on a newer main | [foundations § How the code is laid out](foundations.md#how-the-code-is-laid-out) |
+| [119](proposed/119-a-phone-answers-and-approves-by-signing-one-use-challenges.md) | A phone with an approver can do anything the person's window can but the workspace's computer's own, each act approved by signing a fresh one-use challenge bound to the call and the state it acts on, with a P-256 approval key in its secure hardware that the workspace's owner (ADR-120) confirms and can revoke | Proposed; would fold into [foundations § Where the runtime runs, and who may reach it](foundations.md#where-the-runtime-runs-and-who-may-reach-it) and [what-agents-may-do § What asks](what-agents-may-do.md#what-asks) |
+| 120 | The person's window is the person on its workspace once enrolled as its owner, which it is over SSH as it sets the workspace up or updates it, with the workspace's service stopped so no agent can claim it first; it makes every call but the workspace's computer's own, each call's authority said once in the contract and held only in the runtime | [foundations § Where the runtime runs, and who may reach it](foundations.md#where-the-runtime-runs-and-who-may-reach-it) |
