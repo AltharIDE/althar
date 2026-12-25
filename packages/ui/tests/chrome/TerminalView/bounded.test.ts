@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { bounded } from '../../../src/chrome/TerminalView/bounded'
+import { bounded, pieces } from '../../../src/chrome/TerminalView/bounded'
 
 /* What a terminal is given: a letter repeated to a row at most, however it is asked, and everything else as it came. */
 
 const ESC = '\x1b'
 const given = (...pieces: Array<string>) => {
   const keep = bounded()
-  return pieces.map((piece) => keep(piece, 80)).join('')
+  return pieces.map((piece) => keep(piece, 80, 24)).join('')
 }
 
 describe('a letter repeated', () => {
@@ -34,6 +34,25 @@ describe('a letter repeated', () => {
   it('is thrown away where its sequence never ends', () => {
     expect(given(`a${ESC}[${'9;'.repeat(4_000)}`, 'b')).toBe('ab')
   })
+})
+
+describe('what is asked for many times', () => {
+  it('is done as often as there is room for: along the row, or down the screen', () => {
+    for (const does of ['I', 'Z']) expect(given(`x${ESC}[2147483647${does}y`)).toBe(`x${ESC}[80${does}y`)
+    for (const does of ['L', 'M', 'S', 'T']) {
+      expect(given(`x${ESC}[2147483647${does}y`)).toBe(`x${ESC}[24${does}y`)
+      expect(given(`x${ESC}[21474`, `83647${does}y`)).toBe(`x${ESC}[24${does}y`)
+      expect(given(`x${ESC}[24${does}y`)).toBe(`x${ESC}[24${does}y`)
+    }
+  })
+})
+
+it('is given a piece at a time, all of it in order', () => {
+  const printed = Array.from({ length: 3_000 }, (_, at) => `line ${at}\r\n`).join('')
+  const given = pieces(printed)
+  expect(Math.max(...given.map((piece) => piece.length))).toBeLessThanOrEqual(4_096)
+  expect(given.join('')).toBe(printed)
+  expect(pieces('')).toEqual([''])
 })
 
 it('gives a letter as many marks as any has, not a million', () => {
