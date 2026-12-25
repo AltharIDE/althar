@@ -11,7 +11,7 @@ pub use emoji::emoji_clusters;
 pub use bidi::{Bidi, has_right_to_left, reading_levels, starts_at_right};
 pub use font_fallbacks::*;
 pub use font_features::*;
-pub use letter_spacing::{letter_start, letters_join};
+pub use letter_spacing::{letter_start, letters_join, places_as_drawn};
 pub use line::*;
 pub use line_layout::*;
 pub use line_wrapper::*;
