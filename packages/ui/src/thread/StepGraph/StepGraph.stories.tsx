@@ -275,9 +275,10 @@ export const DrawnSmaller: Story = {
   args: { rounds: [{ ...ASKED, after: '17h later' }] },
   decorators: [(Story) => <div style={{ height: '100%', scale: '0.6' }}>{Story()}</div>],
   play: async ({ canvasElement }) => {
-    const by = await within(canvasElement).findByText('You asked')
+    const asked = await within(canvasElement).findByRole('button', { name: 'You asked 17h later' })
+    const by = within(asked).getByText('You asked')
     await expect(by.scrollWidth).toBeLessThanOrEqual(by.clientWidth)
-    await expect(within(canvasElement).getByText('17h later')).toBeVisible()
+    await expect(within(asked).getByText('17h later')).toBeVisible()
   },
 }
 
