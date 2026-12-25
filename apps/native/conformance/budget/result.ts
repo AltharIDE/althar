@@ -101,7 +101,7 @@ const stat = (values: ReadonlyArray<number>): Stat => ({
   max: tenth(Math.max(...values)),
 })
 
-const ONCE_PARTS = ['total', 'anon', 'file', 'shmem', 'driver', 'held'] as const
+const ONCE_PARTS = ['total', 'anon', 'file', 'shmem', 'driver', 'filesOut', 'idle', 'held'] as const
 
 /** Each part of what the samples hold counted once, where every sample says; else undefined. */
 const onceStat = (each: ReadonlyArray<Once | undefined>): OnceStat | undefined => {
@@ -221,7 +221,7 @@ export const table = (result: Result): string => {
     a === undefined || b === undefined ? undefined : { median: a.median + b.median, min: a.min + b.min, max: a.max + b.max }
   const alone = has((phase) => phase.alone?.total)
   return [
-    `${result.scenario} on ${result.app}: in MiB, the window side, ${alone ? 'held to each page once, without the software graphics driver’s files' : `as ${result.measure}`}; a phase is ${result.sampling.samples} samples ${result.sampling.everySeconds} s apart, after ${result.sampling.settleSeconds} s to settle`,
+    `${result.scenario} on ${result.app}: in MiB, the window side, ${alone ? 'held to each page once, without the software graphics driver' : `as ${result.measure}`}; a phase is ${result.sampling.samples} samples ${result.sampling.everySeconds} s apart, after ${result.sampling.settleSeconds} s to settle`,
     ...columns([
       head,
       ...roles.map((role) => row(role, most(role), (phase) => phase.roles[role])),
@@ -237,7 +237,9 @@ export const table = (result: Result): string => {
             row('alone: each page once', '', (phase) => phase.alone?.total),
             ...PARTS.map((part) => row(`  ${part}`, '', (phase) => phase.alone?.[part as 'anon'])),
             row('of these, the software driver’s files', '', (phase) => phase.alone?.driver),
-            row('held to: without them', '', (phase) => phase.alone?.held),
+            row('without them', '', (phase) => phase.alone?.filesOut),
+            row('what the driver holds with nothing asked of it', '', (phase) => phase.alone?.idle),
+            row('held to: without either', '', (phase) => phase.alone?.held),
           ]
         : []),
       row('the runtime, left out (PSS)', '', (phase) => phase.runtime),
@@ -282,6 +284,8 @@ export const VERDICT_HEAD = [
   'native',
   '',
   'budget',
+  'without its files alone: electron',
+  'native',
   'with the software driver: electron',
   'native',
   'with runtime too: electron',
@@ -293,11 +297,14 @@ export const VERDICT_WORDS = [0, 1, 4, 5]
 
 /**
  * What a phase is held to: the window side alone (each page once among its processes), less the software graphics driver's
- * files, where measured; else as the platform counts it.
+ * files and what it holds with nothing asked of it, where measured; else as the platform counts it.
  */
 const held = (phase: Phase, fair: boolean): Stat => (fair && phase.alone !== undefined ? phase.alone.held : phase.total)
 
-/** The same in full, the driver's files counted. */
+/** The same with only the driver's files left out, as the budget was held to until 25 December. */
+const filesOut = (phase: Phase, fair: boolean): Stat => (fair && phase.alone !== undefined ? phase.alone.filesOut : phase.total)
+
+/** The same in full, the driver counted. */
 const full = (phase: Phase, fair: boolean): Stat => (fair && phase.alone !== undefined ? phase.alone.total : phase.total)
 
 /** The window and the runtime together, as `full` counts the window. */
@@ -354,6 +361,8 @@ export const compare = (scenario: string, electron: Result | undefined, native: 
         mb(held(theirs, fair).median),
         passed ? 'pass' : 'FAIL',
         why,
+        mb(filesOut(phase, fair).median),
+        mb(filesOut(theirs, fair).median),
         mb(full(phase, fair).median),
         mb(full(theirs, fair).median),
         mb(heldWhole(phase, fair)?.median),
