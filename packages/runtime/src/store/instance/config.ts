@@ -336,6 +336,8 @@ export interface WorkflowConfig {
    * (workspace/worktrees/room.ts): the system's own figure unless a test says; null where unreadable.
    */
   readonly room?: (path: string) => Effect.Effect<number | null>
+  /** How often what the store had no room for is tried again (store/instance/reserve.ts): every second unless a test says. */
+  readonly reserve?: { readonly every?: Duration.Duration }
   /** Which device a path is on, so a clean-up for one disk takes only folders on it: the system's own unless a test says; null where unreadable. */
   readonly device?: (path: string) => Effect.Effect<number | null>
   /** How many tasks are at work at once here, and how what waits for a place is looked at (`workflow/busy/busy.ts`). */

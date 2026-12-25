@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { useUnsent, type Went } from '../../lib/dom/unsent'
 import { Icon } from '../../foundations/Icon/Icon'
 import { AutomationRunState } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -79,12 +80,13 @@ export type AutomationPageProps = RootProps<
     onSave?: () => void
     onTurnOn?: () => void
     /**
-     * Whether the rest of a new one is ready to be made, beside its name: where
-     * it isn't, the consumer marks what is missing under its own field, and the
-     * page takes focus to the first field marked invalid.
+     * Whether the rest of a new one is ready to be made, beside its name, or one
+     * made to be run or turned on as its card shows it: where it isn't, the
+     * consumer marks what is missing under its own field, and the page takes
+     * focus to the first field marked invalid.
      */
     check?: () => boolean
-    onRename?: (name: string) => void
+    onRename?: (name: string) => Went
     onDelete?: () => void
     onBack: () => void
     /** Why it paused itself, in a sentence: a violet band under its head, with what to do. */
@@ -174,8 +176,18 @@ function Limit({ limit }: { limit: AutomationLimit }) {
 }
 
 /** Its name being changed: Enter keeps it, Escape leaves it, and leaving the field keeps it too; it ends once. */
-function Rename({ name, onRenamed, t }: { name: string; onRenamed: (name: string | null) => void; t: AutomationPageText }) {
-  const [draft, setDraft] = useState(name)
+function Rename({
+  name,
+  starts,
+  onRenamed,
+  t,
+}: {
+  name: string
+  starts: string
+  onRenamed: (name: string | null) => void
+  t: AutomationPageText
+}) {
+  const [draft, setDraft] = useState(starts)
   const field = useRef<HTMLInputElement>(null)
   const ended = useRef(false)
   useEffect(() => {
@@ -222,6 +234,7 @@ function Name({
   name,
   making,
   renaming,
+  unsent,
   missing,
   onNameChange,
   onRenamed,
@@ -231,6 +244,8 @@ function Name({
   name: string
   making: boolean
   renaming: boolean
+  /** The name that didn't go through: what the next rename opens on. */
+  unsent: string | undefined
   missing: boolean
   onNameChange?: (name: string) => void
   onRenamed: (name: string | null) => void
@@ -261,7 +276,7 @@ function Name({
         {missing && <FieldError id={errorId}>{t.nameMissing}</FieldError>}
       </>
     )
-  if (renaming) return <Rename name={name} onRenamed={onRenamed} t={t} />
+  if (renaming) return <Rename name={name} starts={unsent ?? name} onRenamed={onRenamed} t={t} />
   return (
     <Heading level={level} className={p.title} ref={title} tabIndex={-1}>
       {name}
@@ -304,6 +319,7 @@ export function AutomationPage({
 }: AutomationPageProps) {
   const t = { ...automationPageText, ...text }
   const [renaming, setRenaming] = useState(false)
+  const [unsent, follow] = useUnsent()
   const [deleting, setDeleting] = useState(false)
   const [missing, setMissing] = useState(false)
   // Which of a new one's actions was asked, so only it shows it is on its way.
@@ -335,6 +351,11 @@ export function AutomationPage({
     setAsked(action)
     then()
   }
+  /** One made is run or turned on only once what its card shows is what is kept. */
+  const once = (then: () => void) => () => {
+    if (check?.() ?? true) then()
+    else setRefused((n) => n + 1)
+  }
   const actions = making ? (
     <>
       {onSave !== undefined && (
@@ -351,12 +372,12 @@ export function AutomationPage({
   ) : proposed ? (
     <>
       {onTryOnce !== undefined && (
-        <Button variant="quiet" icon="play" onClick={onTryOnce} disabled={busy}>
+        <Button variant="quiet" icon="play" onClick={once(onTryOnce)} disabled={busy}>
           {t.tryOnce}
         </Button>
       )}
       {onTurnOn !== undefined && (
-        <Button onClick={onTurnOn} busy={busy}>
+        <Button onClick={once(onTurnOn)} busy={busy}>
           {t.turnOn}
         </Button>
       )}
@@ -369,14 +390,14 @@ export function AutomationPage({
         </Button>
       ) : (
         onRunNow !== undefined && (
-          <Button variant="quiet" icon="play" onClick={onRunNow} disabled={busy}>
+          <Button variant="quiet" icon="play" onClick={once(onRunNow)} disabled={busy}>
             {t.runNow}
           </Button>
         )
       )}
       {onSwitch !== undefined && (
         <span className={p.switch}>
-          <Switch checked={on} onChange={onSwitch} label={t.on} />
+          <Switch checked={on} onChange={(next) => (next ? once(() => onSwitch(true))() : onSwitch(false))} label={t.on} />
         </span>
       )}
     </>
@@ -431,13 +452,14 @@ export function AutomationPage({
               name={name}
               making={making}
               renaming={renaming}
+              unsent={unsent}
               missing={missing}
               level={headingLevel}
               t={t}
               {...(onNameChange === undefined ? {} : { onNameChange })}
               onRenamed={(renamed) => {
                 setRenaming(false)
-                if (renamed !== null) onRename?.(renamed)
+                if (renamed !== null && onRename !== undefined) follow(renamed, onRename(renamed))
               }}
             />
             <p className={p.status}>
@@ -454,12 +476,12 @@ export function AutomationPage({
               <span className={p.needsNote}>{pausedItself}</span>
             </div>
             {onRunNow !== undefined && (
-              <Button variant="quiet" onClick={onRunNow} disabled={busy}>
+              <Button variant="quiet" onClick={once(onRunNow)} disabled={busy}>
                 {t.runItNow}
               </Button>
             )}
             {onSwitch !== undefined && (
-              <Button variant="signal" onClick={() => onSwitch(true)} disabled={busy}>
+              <Button variant="signal" onClick={once(() => onSwitch(true))} disabled={busy}>
                 {t.turnBackOn}
               </Button>
             )}

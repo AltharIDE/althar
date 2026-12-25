@@ -89,10 +89,10 @@ import {
 } from '../../shared/tasks/standing'
 import { afterSteps, isAutomatedStep, isFolded, stepNow, stepText, stoppedWords } from '../../shared/tasks/steps'
 import { useTaskTitle } from '../../shared/tasks/taskTitle'
-import { ago, clock, runningCalmly } from '../../shared/words/time'
+import { ago, clock } from '../../shared/words/time'
 import { runsOnOf, useWorkers } from '../../shared/computers/useWorkers'
 import { text as stuckText } from '../task/calls/StuckCall'
-import { canHold, teamChangeOf, TeamMenu } from '../team/Team'
+import { canHold, teamChangeOf, TeamMenu, yetToBegin } from '../team/Team'
 import { ArtifactAsk, ArtifactOnBoard, askedIn, StandaloneAsk } from '../canvases/ArtifactOnBoard'
 import { arrivesQuietly, markArrived, watch } from './arrived'
 import s from './Board.module.css'
@@ -125,10 +125,10 @@ export const text = {
   stoppedBy: stepText.stoppedBy,
 }
 
-/** Closing settled tasks' pull requests from their rows: the one closing now, the last that failed and why, and how to close one. */
+/** Closing settled tasks' pull requests from their rows: the tasks whose one closes now, those whose last close failed and why, and how to close one. */
 export interface ClosingPullRequests {
-  readonly busy: string | null
-  readonly failed: { readonly taskId: string; readonly message: string } | null
+  readonly busy: ReadonlySet<string>
+  readonly failed: ReadonlyMap<string, string>
   readonly close: (taskId: string, url: string) => void
 }
 
@@ -395,8 +395,8 @@ const parentOf = (work: BoardTask, open: (threadId: string) => void): Pick<Board
 }
 
 /** A running task's card: its step and its track, or Working; its branch or pull request; and why it stands still, where it does. */
-export const runningCardOf = (work: BoardTask, now: string, name: (id: string | null) => string, actions?: CardActions): Card => {
-  const base = withHanded(work, runningCard(work, now, name))
+export const runningCardOf = (work: BoardTask, name: (id: string | null) => string, actions?: CardActions): Card => {
+  const base = withHanded(work, runningCard(work, name))
   // Merge pressed on its strip in Needs you, it is here at once, merging: it answers that press as it comes (MergeFeel), and goes
   // on into its merge queue just after, the ring it came with still spreading.
   const pressed = actions?.merging.has(work.taskId) === true
@@ -451,7 +451,7 @@ const runningWhy = (work: BoardTask, status: TaskStatus, name: (id: string | nul
   return status === TaskStatus.Stopped ? whyStopped(work) : {}
 }
 
-const runningCard = (work: BoardTask, now: string, name: (id: string | null) => string): Card => {
+const runningCard = (work: BoardTask, name: (id: string | null) => string): Card => {
   const said = { ...runningSaid(work), ...runningWhy(work, taskStatusOf(work), name) }
   const beforeWork = work.queued !== null && work.inLine === true
   const base = {
@@ -460,8 +460,6 @@ const runningCard = (work: BoardTask, now: string, name: (id: string | null) => 
     ...towardOf(work),
     title: work.title,
     ...fromOf(work),
-    // Waiting before its first step has had an agent, nothing has run: no clock.
-    ...(work.startedAt === null || beforeWork || work.externalWait !== undefined ? {} : { at: runningCalmly(work.startedAt, now) }),
   }
   switch (work.kind) {
     case 'plain':
@@ -594,13 +592,12 @@ function Folded({
 export const stoppedCardOf = (work: BoardTask, now: string, actions?: CardActions): Card => {
   const card = withHanded(
     work,
-    runningCard(work, '', () => ''),
+    runningCard(work, () => ''),
   )
   const sendBack = actions?.sendBack
   const merges = work.mergeable === true && work.change?.state === 'open' && actions !== undefined
-  const { at: _, ...rest } = card
   return {
-    ...rest,
+    ...card,
     status: TaskStatus.Stopped,
     // A draft whose plan never came didn't stop: it has no plan, and nothing stopped it.
     word: work.unplanned === true ? text.unplanned : text.status[TaskStatus.Stopped],
@@ -1241,6 +1238,8 @@ export function BoardView({
   const [starting, setStarting] = useState<ReadonlySet<string>>(new Set())
   // The row whose Abandon is being asked about, and the last one the runtime wouldn't abandon, which says why over the line.
   const [asking, setAsking] = useState<string | null>(null)
+  // One that has begun since it was asked has work to lose, which its own screen says as it asks: the question goes.
+  if (asking !== null && ![...lanes.next, ...lanes.abandoned].some((work) => work.taskId === asking && yetToBegin(work))) setAsking(null)
   const [unabandoned, setUnabandoned] = useState<string | null>(null)
   const abandonFailed = unabandoned === null ? undefined : actions?.failed[unabandoned]?.message
   const { continuing, free, paused } = lanes
@@ -1546,7 +1545,7 @@ export function BoardView({
                 workerId={work.workerId}
                 key={work.taskId}
                 data-move={work.taskId}
-                {...runningCardOf(work, now, name, actions)}
+                {...runningCardOf(work, name, actions)}
                 {...parentOf(work, onOpen)}
                 {...opens(work.threadId)}
                 onOpen={() => onOpen(work.threadId)}
@@ -1726,9 +1725,9 @@ export function BoardView({
                             action: {
                               label: text.closeChange(named),
                               onAction: () => closing.close(work.taskId, change.url),
-                              busy: closing.busy === work.taskId,
+                              busy: closing.busy.has(work.taskId),
                             },
-                            ...(closing.failed?.taskId === work.taskId ? { error: closing.failed.message } : {}),
+                            ...(closing.failed.has(work.taskId) ? { error: closing.failed.get(work.taskId)! } : {}),
                           }
                         : {})}
                       at={work.settledAt === null ? '' : ago(work.settledAt, new Date(now))}

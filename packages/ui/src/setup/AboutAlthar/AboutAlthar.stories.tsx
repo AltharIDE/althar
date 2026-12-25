@@ -53,6 +53,15 @@ export const WhatsNewInTheWindow: Story = {
   },
 }
 
+/** Where the app carries the licences of what it is made with, Licences opens them. */
+export const LicencesToRead: Story = {
+  args: { onLicences: fn() },
+  play: async ({ canvasElement, args }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Licences' }))
+    await expect(args.onLicences).toHaveBeenCalledOnce()
+  },
+}
+
 /** No update ready: Check for updates at the head's end, and Checking… while it looks. */
 export const CheckForUpdates: Story = {
   args: { onCheck: fn() },

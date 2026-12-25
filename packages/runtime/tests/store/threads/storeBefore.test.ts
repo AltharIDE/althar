@@ -31,6 +31,8 @@ import { repository, runtime, tick } from '../../support/support'
  */
 const BEFORE_0110 = [
   'DROP TABLE sandbox_places',
+  'DELETE FROM schema_migrations WHERE migration_id = 131',
+  'DROP TABLE board_cards_as_of',
   'DELETE FROM schema_migrations WHERE migration_id = 130',
   'DROP INDEX record_events_no_report',
   'DROP INDEX thread_items_pictures',

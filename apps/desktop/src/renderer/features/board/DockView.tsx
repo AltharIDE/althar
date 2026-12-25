@@ -130,7 +130,7 @@ export function DockView({
             stuck={stuck}
             agents={agents}
             agentName={name}
-            onAnswer={(id, answer) => void model.answerStuck(id, answer)}
+            onAnswer={model.answerStuck}
             onFixWithCoordinator={model.fixWithCoordinator}
           />
         )}
