@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use althar_kit::{
     aria::{Aria, AriaExt as _},
-    control::{FOCUS_OFFSET, focus_ring_in},
+    control::{FOCUS_OFFSET, FOCUS_WIDTH, outline, round_what_holds_it},
     css::{ListType, Marker},
     forced::{self, Kind},
     observe::{DomSaid, Observe as _},
@@ -285,11 +285,14 @@ pub fn draw(
     if focusable(element) && forced::take(Kind::new(tag)).focus_visible {
         let radius = css.radius[0].and_then(|radius| radius.px(em)).unwrap_or(0.);
         let ink = colour(at.drawing().appearance.tokens().signal);
-        let ring = focus_ring_in(radius, FOCUS_OFFSET, ink);
-        part = part.relative().child(match radius {
+        let ring = outline(radius, FOCUS_OFFSET, FOCUS_WIDTH, ink);
+        let ring = match radius {
             0. => ring.rounded_none(),
             _ => ring,
-        });
+        };
+        part = part
+            .relative()
+            .child(round_what_holds_it(ring, FOCUS_OFFSET + FOCUS_WIDTH));
     }
 
     let field = (element.props.get("aria-label").and_then(Value::str))
