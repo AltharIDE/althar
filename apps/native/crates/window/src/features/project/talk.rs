@@ -326,14 +326,19 @@ impl TalkModel {
         let Some(head) = self.conversation.head() else {
             return;
         };
+        // One pressed before has taken its own already, and may not have answered: both stay gone.
+        let version = head.view.version;
+        let before = self.rewriting.get().clone();
+        let before = before.filter(|before| before.version == version);
         let gone = self
             .items()
             .iter()
             .filter(|item| !may_stay(item))
             .map(|item| id_of(item).to_owned())
+            .chain(before.iter().flat_map(|one| one.gone.iter().cloned()))
             .collect();
         self.rewriting.set(Some(Rewriting {
-            version: head.view.version,
+            version,
             gone: Rc::new(gone),
         }));
         let payload = json!({ "threadId": self.thread_id });
