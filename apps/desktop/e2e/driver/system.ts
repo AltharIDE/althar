@@ -91,15 +91,17 @@ export const networkGoes = (): (() => void) => {
   return () => void asRoot('sh', '-c', each('on'))
 }
 
-/** Tells every window of the app's process, and those under it, that Windows goes to sleep, or woke, as it tells them. */
+/** Tells the app that Windows goes to sleep, or woke, as Windows tells its windows; gives which heard it. */
 export const windowsSleeps = (process: number, sleeps: boolean): string =>
   windows(`
     $family = @(${process}); do { $before = $family.Count; $family += @(Get-CimInstance Win32_Process | Where-Object { $family -contains $_.ParentProcessId -and $family -notcontains $_.ProcessId } | ForEach-Object ProcessId) } while ($family.Count -ne $before)
     $told = @()
     $tell = { param($window)
       $of = 0; [void][Althar]::GetWindowThreadProcessId($window, [ref]$of)
-      if ($family -contains $of) {
-        $name = New-Object Text.StringBuilder 200; [void][Althar]::GetClassName($window, $name, 200); $script:told += "$name"
+      $name = New-Object Text.StringBuilder 200; [void][Althar]::GetClassName($window, $name, 200)
+      # The windows each app hears it by: the others of Electron's take no such message made by another's hand.
+      if ($family -contains $of -and 'Zed::PlatformWindow', 'Base_PowerMessageWindow' -contains "$name") {
+        $script:told += "$name"
         [void][Althar]::PostMessage($window, 0x218, [IntPtr]${sleeps ? 4 : 18}, [IntPtr]::Zero)
       }
     }
@@ -230,8 +232,11 @@ export const windowsWindow = (process: number): string =>
   windows(`
     Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Where { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, int[] r); [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr w); [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c); }'
     [void][Where]::SetProcessDpiAwarenessContext([IntPtr](-4))
-    $window = (Get-Process -Id ${process}).MainWindowHandle; $at = New-Object int[] 4; [void][Where]::GetWindowRect($window, $at)
-    "$at $([Where]::GetDpiForWindow($window))"`)
+    $script:window = [IntPtr]::Zero; $script:most = 0; $script:found = $null
+    [void][Althar]::EnumWindows({ param($one, $with)
+      $of = 0; [void][Althar]::GetWindowThreadProcessId($one, [ref]$of); $at = New-Object int[] 4; [void][Where]::GetWindowRect($one, $at)
+      $size = ($at[2] - $at[0]) * ($at[3] - $at[1]); if ($of -eq ${process} -and $size -gt $script:most) { $script:most = $size; $script:window = $one; $script:found = $at }; $true }, [IntPtr]::Zero)
+    "$script:found $([Where]::GetDpiForWindow($script:window))"`)
 
 /** Keeps a Mac's clock so many hours on until it is told to stop: a runner's own host puts it right within the minute. */
 export const clockHeld = (hours: number): (() => void) => {
