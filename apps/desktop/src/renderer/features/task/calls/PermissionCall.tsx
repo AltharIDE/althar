@@ -62,6 +62,7 @@ interface Refused {
 /** A call as its card shows it, saying why it has no "always allow" where the project always asks about it, with what the person wrote where their no didn't go through. */
 const cardOf = (request: AttentionRequest, project: string, wayOut: WayOut, refused: Refused | undefined) => ({
   ...permissionOf(request),
+  memory: `permission:${request.id}`,
   ...(refused === undefined ? {} : { refused: refused.times, ...(refused.note === undefined ? {} : { unsent: refused.note }) }),
   ...(waitedWords(request, Date.now()) === undefined ? {} : { waited: waitedWords(request, Date.now()) }),
   ...(request.held === true ? { held: <Held project={project} wayOut={wayOut} /> } : {}),

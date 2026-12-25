@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { type Words, words } from '@althar/words'
 
 import { cx } from '../../lib/dom/cx'
+import { forgetHalfWritten, halfWritten, useHalfWritten } from '../../lib/dom/halfWritten'
 import { focusIsIdle } from '../../lib/dom/focusQuietly'
 import { Button } from '../Button/Button'
 import { Field, FieldError } from '../Field/Field'
@@ -27,19 +28,30 @@ export interface NoteFormProps {
   defaultValue?: string
   /** What was written and didn't go through: there again to send, taking no focus from where the person went on to. */
   unsent?: string
+  /** What is half written in it is kept under this name while it isn't drawn, its own among every card's. */
+  memory?: string
   /** Sending: the button says so and ignores presses. */
   pending?: boolean
   className?: string
   text?: Partial<NoteFormText>
 }
 
-export function NoteForm({ onSubmit, onCancel, defaultValue = '', unsent, pending = false, className, text }: NoteFormProps) {
+export function NoteForm({ onSubmit, onCancel, defaultValue = '', unsent, memory, pending = false, className, text }: NoteFormProps) {
   const t = { ...noteFormText, ...text }
-  const [draft, setDraft] = useState(unsent ?? defaultValue)
+  const [again] = useState(() => unsent ?? halfWritten<string>(memory))
+  const [draft, setDraft] = useState(again ?? defaultValue)
   const [missing, setMissing] = useState(false)
   const field = useRef<HTMLInputElement>(null)
   const errorId = useId()
-  const givenBack = useRef(unsent !== undefined)
+  /* sent or put away, it is over: the form goes, and what was in it isn't kept */
+  const [over, setOver] = useState(false)
+  useHalfWritten(memory, over || draft.trim() === '' ? undefined : draft)
+  const cancel = () => {
+    forgetHalfWritten(memory)
+    setOver(true)
+    onCancel()
+  }
+  const givenBack = useRef(again !== undefined)
   useEffect(() => {
     if (!givenBack.current || focusIsIdle()) field.current?.focus()
   }, [])
@@ -49,8 +61,11 @@ export function NoteForm({ onSubmit, onCancel, defaultValue = '', unsent, pendin
       onSubmit={(e) => {
         e.preventDefault()
         const said = draft.trim()
-        if (said) onSubmit(said)
-        else {
+        if (said) {
+          forgetHalfWritten(memory)
+          setOver(true)
+          onSubmit(said)
+        } else {
           setMissing(true)
           field.current?.focus()
         }
@@ -60,7 +75,7 @@ export function NoteForm({ onSubmit, onCancel, defaultValue = '', unsent, pendin
         /* the form's Escape, not the panel's around it */
         e.preventDefault()
         e.stopPropagation()
-        onCancel()
+        cancel()
       }}
     >
       {/* what is missing says so under the field, so the buttons beside it stay put */}
@@ -81,7 +96,7 @@ export function NoteForm({ onSubmit, onCancel, defaultValue = '', unsent, pendin
       </span>
       {/* the two buttons go together: where the line is short they move under the field as a pair, at its end */}
       <span className={s.actions}>
-        <Button variant="quiet" onClick={onCancel}>
+        <Button variant="quiet" onClick={cancel}>
           {t.cancel}
         </Button>
         <Button type="submit" busy={pending}>
