@@ -177,6 +177,8 @@ not it changed anything, so a time to the whole is to the last of its fades and 
 it, not with Linux's from outside; and neither says when the screen showed it. A letter is timed in both to
 the frame it is in, which Chromium's trace follows it to, not to the next of something that moves already. It says what drew, and whether the native
 window was the active one: one that isn't draws 30 frames a second at most. Written to `out/budget/feel-inside.json`.
+The bar's CPU and memory meter is off in both apps: it fades for a third of a second every few, which by chance fell in
+what is timed.
 `native-budget`, run by hand with `feel` ticked, takes it on a Mac's runner, whose card is a virtual machine's share of one
 (Metal through its paravirtual device), and on Windows', which has none.
 
