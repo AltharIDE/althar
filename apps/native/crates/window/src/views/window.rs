@@ -670,7 +670,7 @@ impl WindowView {
             _ => None,
         };
         let open = key_of(&from).and_then(|key| match self.screens.get(&key) {
-            Some(Screen::Board(project)) => project.read(cx).automation(cx),
+            Some(Screen::Board(project)) => project.read(cx).automations().read(cx).asked(),
             _ => None,
         });
         let from = on_view(&from, room, open);
