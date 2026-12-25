@@ -7,6 +7,7 @@ use althar_kit::{
     control,
     css::{self, El, Module, State, el, kept::Latest},
     forced::{self, Kind},
+    motion::Transform,
     observe::ObservePart as _,
     primitives::{ActionButton, CopyButton, CopyText, Model, ModelInfo},
 };
@@ -19,7 +20,7 @@ use gpui_kit::{
 
 use althar_kit::foundations::IconName;
 
-use crate::part::{Held, IntoEl, holding, lazy};
+use crate::part::{Held, IntoEl, Landing, holding, lazy, rising};
 
 static STYLES: Module = Module::new("thread/Turn/Turn.module.css");
 
@@ -42,6 +43,7 @@ pub struct Turn {
     speaker: Speaker,
     at: Option<SharedString>,
     children: Vec<Held>,
+    landing: Landing,
     meta: Option<AnyElement>,
     copy: Option<SharedString>,
     on_quote: Option<OnQuote>,
@@ -63,6 +65,7 @@ impl Turn {
             speaker,
             at: None,
             children: Vec::new(),
+            landing: Landing::default(),
             meta: None,
             copy: None,
             on_quote: None,
@@ -138,6 +141,12 @@ impl Turn {
     /// A part of the flow it holds, which its spacing reads.
     pub fn part(mut self, part: El) -> Turn {
         self.children.push(Held::El(part));
+        self
+    }
+
+    /// What it holds, each part of which rises into its place where it comes in later.
+    pub fn landing(mut self, landing: Landing) -> Turn {
+        self.landing = landing;
         self
     }
 
@@ -256,7 +265,14 @@ impl IntoEl for Turn {
             turn = turn.child(head);
         }
         turn = holding(turn, self.children);
-        if self.copy.is_some() || self.on_quote.is_some() || self.meta.is_some() {
+        let acts = self.copy.is_some() || self.on_quote.is_some() || self.meta.is_some();
+        let mut rise = Transform::NONE;
+        if !self.landing.is_empty() {
+            let landed;
+            (landed, rise) = self.landing.landed(&id, acts, window, cx);
+            turn = holding(turn, landed);
+        }
+        if acts {
             let quotes = self.on_quote.is_some();
             let quote = Latest::of((id.clone(), "on-quote"), self.on_quote, window, cx);
             let actions = {
@@ -264,7 +280,8 @@ impl IntoEl for Turn {
                 move |meta| actions_of(&id, copy.clone(), quotes, &quote, meta)
             };
             turn = match self.meta {
-                Some(meta) => turn.child(actions(Some(meta))),
+                Some(meta) => turn.child(rising(actions(Some(meta)), rise)),
+                None if !rise.is_none() => turn.child(rising(actions(None), rise)),
                 // Drawn alone as they come and go with the pointer over the turn, and not all it says with them.
                 None => turn.element_like(
                     el(&STYLES, "actions").attr("data-turn-actions", ""),

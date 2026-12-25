@@ -6,6 +6,7 @@
 use althar_kit::{
     css::{self, El, Module, State, el},
     forced::{self, Kind},
+    motion::Transform,
     primitives::{CopyButton, CopyText, Model, ModelInfo},
 };
 use gpui_kit::{
@@ -13,7 +14,7 @@ use gpui_kit::{
     Role, SharedString, StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use crate::part::{Held, IntoEl, holding};
+use crate::part::{Held, IntoEl, Landing, holding, rising};
 
 static STYLES: Module = Module::new("thread/Round/Round.module.css");
 
@@ -32,6 +33,7 @@ pub struct Round {
     at: Option<SharedString>,
     part: Option<SharedString>,
     children: Vec<Held>,
+    landing: Landing,
     copy: Option<SharedString>,
 }
 
@@ -45,6 +47,7 @@ impl Round {
             at: None,
             part: None,
             children: Vec::new(),
+            landing: Landing::default(),
             copy: None,
         }
     }
@@ -76,6 +79,12 @@ impl Round {
         self
     }
 
+    /// What it holds, each part of which rises into its place where it comes in later.
+    pub fn landing(mut self, landing: Landing) -> Round {
+        self.landing = landing;
+        self
+    }
+
     /// Its acknowledgement, its work in one line, and its result, as they apply: each a part of the flow.
     pub fn held(mut self, held: impl IntoIterator<Item = Held>) -> Round {
         self.children.extend(held);
@@ -96,7 +105,7 @@ impl RenderOnce for Round {
 }
 
 impl IntoEl for Round {
-    fn into_el(self, _: &mut Window, _: &mut App) -> El {
+    fn into_el(self, window: &mut Window, cx: &mut App) -> El {
         let id = self.id.clone();
         let name: SharedString = match &self.signed {
             Some(signed) => signed.voice.clone(),
@@ -129,19 +138,33 @@ impl IntoEl for Round {
             head = head.child(el(&STYLES, "at").tag("span").text(at));
         }
         let mut round = holding(round.child(head), self.children);
-        if let Some(copy) = self.copy.filter(|copy| !copy.is_empty()) {
+        let copy = self.copy.filter(|copy| !copy.is_empty());
+        let mut rise = Transform::NONE;
+        if !self.landing.is_empty() {
+            let landed;
+            (landed, rise) = self.landing.landed(&id, copy.is_some(), window, cx);
+            round = holding(round, landed);
+        }
+        if let Some(copy) = copy {
             // Copy, and beside it the live region the web says its result through: empty, and an item of the row.
             // Drawn alone as they come and go with the pointer over the round, and not all it says with them.
             let actions = || el(&STYLES, "actions").attr("data-turn-actions", "");
-            round = round.element_like(
-                actions(),
-                css::kept((id.clone(), "actions-kept"), copy.clone(), move |_, _| {
+            let row = {
+                let (id, copy) = (id.clone(), copy.clone());
+                move || {
                     let copy = CopyButton::new((id.clone(), "copy"), copy.clone());
                     actions()
                         .element(copy.text(CopyText::default()))
                         .child(El::new().tag("span"))
-                }),
-            );
+                }
+            };
+            round = match rise.is_none() {
+                true => round.element_like(
+                    actions(),
+                    css::kept((id, "actions-kept"), copy, move |_, _| row()),
+                ),
+                false => round.child(rising(row(), rise)),
+            };
         }
         round
     }

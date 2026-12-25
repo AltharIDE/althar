@@ -4,8 +4,17 @@
 //! (`El::element`), so a part of the flow is made as an element of the kit's CSS ([`IntoEl`]) and given to what holds
 //! it as one ([`Held::El`]): a child of its tree, which every selector reads. Anything else is held as GPUI draws it.
 
-use althar_kit::css::El;
-use gpui_kit::{AnyElement, App, IntoElement, Window};
+use althar_kit::{
+    css::El,
+    motion::{
+        Transform,
+        arrivals::{Place, arrivals},
+        moved,
+    },
+};
+use gpui_kit::{
+    AnyElement, App, ElementId, IntoElement, ParentElement as _, SharedString, Window, div,
+};
 
 /// A part made as an element of the kit's CSS, its root the element selectors read.
 pub trait IntoEl {
@@ -50,6 +59,72 @@ impl Held {
 /// `el` holding each of `held`, in order.
 pub fn holding(el: El, held: impl IntoIterator<Item = Held>) -> El {
     held.into_iter().fold(el, |el, held| held.into(el))
+}
+
+/// What a turn or a round holds, each part named by what it is, so one that comes in after is told from those there before
+/// (`useArrivals`, which sees each element added).
+#[derive(Default)]
+pub struct Landing {
+    held: Vec<Held>,
+    names: Vec<SharedString>,
+}
+
+impl Landing {
+    /// Adds the parts of `name`, in their order.
+    pub fn add(&mut self, name: &str, held: impl IntoIterator<Item = Held>) {
+        for (nth, held) in held.into_iter().enumerate() {
+            self.held.push(held);
+            self.names.push(format!("{name}/{nth}").into());
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+
+    /// What it holds, each part rising into its place where it has just come in, and how the row of actions after them is
+    /// drawn, where there is one, which comes in as they do.
+    pub(crate) fn landed(
+        self,
+        id: &ElementId,
+        actions: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Vec<Held>, Transform) {
+        const ACTIONS: &str = "actions";
+        let mut place = self
+            .names
+            .iter()
+            .fold(Place::new("held"), |place, name| place.item(name.clone()));
+        if actions {
+            place = place.item(ACTIONS);
+        }
+        let arriving = arrivals((id.clone(), "arrivals"), &[place], true, window, cx);
+        let held = (self.held.into_iter().zip(&self.names))
+            .map(|(held, name)| risen(held, arriving.of(name)))
+            .collect();
+        (held, arriving.of(ACTIONS))
+    }
+}
+
+/// A part of the flow as it rises into its place.
+fn risen(held: Held, rise: Transform) -> Held {
+    match held {
+        held if rise.is_none() => held,
+        Held::El(part) => Held::El(rising(part, rise)),
+        Held::Any(element) => Held::Any(moved(div().child(element), rise).into_any_element()),
+    }
+}
+
+/// `part` drawn as an arrival has it, at once in each frame, whatever transition it has of its own.
+pub(crate) fn rising(part: El, rise: Transform) -> El {
+    match rise.is_none() {
+        true => part,
+        false => part
+            .style("transition", "none")
+            .style("opacity", rise.opacity.to_string())
+            .style("translate", format!("0 {}px", rise.dy)),
+    }
 }
 
 /// An element made when it is laid out, in its place in the tree, rather than when what holds it is made: so a part

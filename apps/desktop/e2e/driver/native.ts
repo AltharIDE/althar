@@ -23,6 +23,7 @@ import { appEnv, failRefused, ownEnv, refusedLog } from '../support'
 import { aloudInNative } from './aloud'
 import { endedBy, panicsIn } from './broke'
 import { endOf } from './electron'
+import type { Moved } from './moved'
 import { step } from './steps'
 import { onWayland, swayMove, swayShot, swayTouched } from './sway'
 import type {
@@ -580,7 +581,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
 
     /** The window kept as it is before `what` (steps.ts). */
     const before = (what: string) =>
-      step(what, { still: () => ask('still'), screenshot: (path) => shoot(path), aloud: () => aloudInNative(ask, true) })
+      step(what, {
+        still: () => ask('still'),
+        screenshot: (path) => shoot(path),
+        aloud: () => aloudInNative(ask, true),
+        moved: async (most) => ((await ask(`moved ${most}`)) as unknown as { moved: ReadonlyArray<Moved> }).moved,
+      })
 
     const shoot = async (path: string, box?: Box) => {
       mkdirSync(dirname(path), { recursive: true })
