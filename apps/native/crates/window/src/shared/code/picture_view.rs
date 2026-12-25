@@ -167,7 +167,11 @@ fn drawn(kept: &Rc<Kept>, scope: &Scope, image: &FileImage, cx: &mut App) -> Any
         .tag("img")
         .attr("src", decoded.src.clone())
         .attr("alt", image.alt.clone())
-        .on(div().id(id).role(Role::Image).aria_label(image.alt.clone()))
+        .on(match image.alt.is_empty() {
+            // `alt=""`: a picture that only adorns is nothing to read.
+            true => div().id(id),
+            false => div().id(id).role(Role::Image).aria_label(image.alt.clone()),
+        })
         .observed();
     let share = match wide {
         Some(Wide::Share(share)) => share.min(1.),

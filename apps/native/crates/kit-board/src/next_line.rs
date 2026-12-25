@@ -839,10 +839,13 @@ impl NextLine {
             let drawn = css::kept(ElementId::from(kept_as), says, move |window, cx| {
                 of.drawn(window, cx)
             });
+            // The first gives up the room of the rule it has none of (`.item:first-child`): drawn on its own, a row's
+            // stylesheet can't tell which it is.
+            let own = div().relative().when(index == 0, |row| row.mt(px(-1.)));
             // Moved as a whole, which its own box, the row's, is not a part of.
             rows.push(
                 lists
-                    .item(row_id.clone(), div().relative().child(drawn).child(place))
+                    .item(row_id.clone(), own.child(drawn).child(place))
                     .held(held)
                     .backdrop(paper),
             );

@@ -110,7 +110,11 @@ impl SkillsModel {
     }
 
     pub fn start_adding(&self) {
-        self.inner.update(|inner| inner.adding = true);
+        // What went wrong of another on the page isn't this one's.
+        self.inner.update(|inner| {
+            inner.adding = true;
+            inner.error = None;
+        });
     }
 
     /// From the review back to the folders found.

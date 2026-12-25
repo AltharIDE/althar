@@ -326,6 +326,12 @@ fn renames_the_chat_open_in_its_row_too_at_once_and_takes_it_back_with_why_where
         home.model.opened(),
         Some(OpenChat::Chat { title, .. }) if title == "Why is my Mac slow?"
     ));
+    let unsent = home.model.title_unsent("c1");
+    assert_eq!(
+        unsent.as_deref(),
+        Some("Spotlight indexing"),
+        "to rename it from"
+    );
 }
 
 #[test]

@@ -139,6 +139,42 @@ fn draws_a_table_of_html_cells_with_headings_and_pictures_sized_as_the_file_says
     assert_eq!(asked.drawn.borrow()[0].width.as_deref(), Some("48px"));
 }
 
+/// A link round a picture is read before it, as what holds it; and a title that says what the link does is no more said.
+#[test]
+fn reads_a_link_before_the_picture_in_it() {
+    let mut app = app();
+    let source = "Free [![Banner](a.svg)](https://althar.test) [notes.md](notes.md)";
+    let cx = drawn(
+        &mut app,
+        source,
+        Some(MarkdownFile {
+            image: Some(Rc::new(|image: &FileImage, _, _| {
+                (div()
+                    .id("picture")
+                    .role(Role::Image)
+                    .aria_label(image.alt.clone()))
+                .size(px(20.))
+                .into_any_element()
+            })),
+            ..file(&Asked::default())
+        }),
+    );
+    let tree = cx.update(|window, cx| window.read_accessibility_tree(cx));
+    let tree: std::collections::HashMap<_, _> = tree.expect("the tree").nodes.into_iter().collect();
+    let line = (tree.values())
+        .find(|node| {
+            node.children()
+                .iter()
+                .any(|id| tree[id].role() == Role::Link)
+        })
+        .expect("the line");
+    let read: Vec<Role> = line.children().iter().map(|id| tree[id].role()).collect();
+    let at = |role: Role| read.iter().position(|one| *one == role).expect("read");
+    assert!(at(Role::Link) < at(Role::Image), "{read:?}");
+    let notes = tree.values().find(|node| node.role() == Role::Button);
+    assert_eq!(notes.expect("the file").description(), None);
+}
+
 /// As Chromium reads it: its caption names it, each row holds the cells that start in it, a header is of its row beside a
 /// cell with something in it and else of its column, and a cell says how far it goes.
 #[test]
