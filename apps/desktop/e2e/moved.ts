@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 import { repository } from '../tests/repository'
 import { type App, expect } from './driver/driver'
@@ -85,4 +86,44 @@ export const isThere = async (app: App, home: string) => {
   await expect(page.getByRole('region', { name: 'GitHub' }).getByRole('button', { name: 'Connect GitHub' })).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'GitHub' })).toContainText('Connected as you')
   await page.screenshot({ path: 'test-results/moves-native-code.png' })
+}
+
+/**
+ * What an app is launched with to seal by the system's own keyring, as a package does, which has no stand-in for it. Electron asks a
+ * Linux desktop it knows for one, and a Mac's is found by the person's home. And Windows' installer, which the app starts, finds the
+ * folder it leaves word in by the person's own (`wordOfInstaller`).
+ */
+export const ownKeyring = (): Record<string, string> => ({
+  ALTHAR_NATIVE_KEYRING: '1',
+  ...(process.platform === 'linux' ? { XDG_CURRENT_DESKTOP: 'GNOME' } : {}),
+  ...(process.platform === 'darwin' && process.env.HOME !== undefined ? { HOME: process.env.HOME } : {}),
+  ...(process.platform === 'win32' && process.env.USERPROFILE !== undefined ? { USERPROFILE: process.env.USERPROFILE } : {}),
+})
+
+/**
+ * The sign-in's token, sealed by the system's keyring as Electron's main seals one for its runtime, whose stand-in for GitHub keeps
+ * it in memory alone.
+ */
+export const sealToken = async (app: App, home: string) => {
+  const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
+  const { ref } = store.prepare('select credential_ref as ref from connections').get() as { readonly ref: string }
+  store.close()
+  const token = JSON.stringify({ kind: 'token', token: 'github_pat_e2e', user: null })
+  const sealed = await ELECTRON.get(app)?.electronApp.evaluate(
+    ({ safeStorage }, value) => safeStorage.encryptString(value).toString('base64'),
+    token,
+  )
+  if (sealed === undefined) throw new Error('Not Electron')
+  // By a key the keyring holds: Chromium's own fixed one, where there is no keyring, says v10.
+  if (process.platform === 'linux') expect(Buffer.from(sealed, 'base64').subarray(0, 3).toString()).toBe('v11')
+  mkdirSync(join(home, 'profile', 'secrets'), { recursive: true, mode: 0o700 })
+  writeFileSync(join(home, 'profile', 'secrets', ref), sealed, { mode: 0o600 })
+}
+
+/** Whether every app that asked for the token had it: one that hasn't, or can't open it, has the person sign in again. */
+export const signedIn = (home: string) => {
+  expect(readFileSync(join(home, 'profile', 'logs', 'runtime.log'), 'utf8')).not.toContain('needs signing in again')
+  const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
+  expect(store.prepare('select state from connections').all()).toEqual([{ state: 'ready' }])
+  store.close()
 }
