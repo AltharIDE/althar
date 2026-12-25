@@ -2654,6 +2654,8 @@ impl App {
     }
 
     fn apply_defer_effect(&mut self, callback: Box<dyn FnOnce(&mut Self) + 'static>) {
+        // A handler of its own: what put it off told of isn't all that it changes.
+        crate::touched::begin();
         callback(self);
     }
 
