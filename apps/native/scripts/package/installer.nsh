@@ -11,8 +11,7 @@
 ; the same: nothing is left, and it is tried again the next time. An installer the person opens themselves installs, as they
 ; asked it to.
 ;
-; Both updaters start it silent. Where the person asked for Althar again (Restart), it shows its window all the same, from the
-; moment the old one's is gone until the new one opens: with nothing on the screen they would think Althar gone.
+; At a Restart its window is on the screen all through, as the Electron app's is (its customInit).
 
 !include "${__FILEDIR__}\..\..\..\desktop\resources\installer.nsh"
 
@@ -86,12 +85,5 @@ Var pid
       SetErrorLevel 0
       Quit
     ${endIf}
-  ${endIf}
-!macroend
-
-!macro customInit
-  ${if} ${isUpdated}
-  ${andIf} ${isForceRun}
-    SetSilent normal
   ${endIf}
 !macroend
