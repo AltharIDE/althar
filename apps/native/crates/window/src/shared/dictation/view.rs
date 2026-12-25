@@ -381,8 +381,8 @@ mod tests {
         cx.run_until_parked();
         let corners = cx.update(|window, _| {
             let quads = window.painted_quads().into_iter();
-            (quads.filter(|quad| f32::from(quad.bounds.size.width) >= 430.))
-                .map(|quad| f32::from(quad.corner_radii.bottom_left))
+            (quads.filter(|quad| quad.bounds.size.width.as_f32() >= 430.))
+                .map(|quad| quad.corner_radii.bottom_left.as_f32())
                 .collect::<Vec<_>>()
         });
         assert!(

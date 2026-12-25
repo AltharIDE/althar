@@ -97,7 +97,8 @@ test('cuts a walk down to the steps that matter', async () => {
 test('says what stands where something was drawn stale', () => {
   const box = (x: number) => `bounds: Bounds { origin: Point { x: ${x}px (scaled), y: 12px (scaled) }, size: Size { 5px (scaled) } }`
   const window = tree([part('button', 'Send')], [line('Send it', 200, 60)])
-  expect(whereStale(`glyph 1 of 2 is Some("${box(20)}"), and drawn whole, of 2, Some("${box(210)}")`, window, window)).toBe(
+  equal(
+    whereStale(`glyph 1 of 2 is Some("${box(20)}"), and drawn whole, of 2, Some("${box(210)}")`, window, window),
     'it was at 21, 13: button "Send"; whole at 211, 13: "Send it"',
   )
 })
