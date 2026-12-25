@@ -2,10 +2,12 @@ import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_pr
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
+  closeSync,
   cpSync,
   createReadStream,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -238,6 +240,9 @@ export const logOf = (home: string) => {
   return existsSync(file) ? readFileSync(file, 'utf8') : ''
 }
 
+/** The app that last said it started in this log: its own process, not one a later line names, such as its runtime's. */
+const lastStarted = (log: string) => /.*message="Althar started"[^\n]* pid=(\d+)/s.exec(log)?.[1]
+
 const envOf = (home: string, feed: string, more: Record<string, string>) => {
   const env = appEnv(home, {
     ALTHAR_UPDATE_FEED: feed,
@@ -274,7 +279,15 @@ export const openElectron = async (home: string, feed: string, more: Record<stri
   rmSync(port, { force: true })
   // A runner lets no program but a system's own have Chromium's sandbox.
   const sandbox = process.platform === 'linux' ? ['--no-sandbox'] : []
-  const child = spawn(placeIn(home).program, ['--remote-debugging-port=0', ...sandbox], { env: envOf(home, feed, more), stdio: 'ignore' })
+  // What it says is kept beside its logs, for one that never opens.
+  const logs = join(home, 'profile', 'logs')
+  mkdirSync(logs, { recursive: true })
+  const says = openSync(join(logs, 'opened.log'), 'a')
+  const child = spawn(placeIn(home).program, ['--remote-debugging-port=0', ...sandbox], {
+    env: envOf(home, feed, more),
+    stdio: ['ignore', 'ignore', says],
+  })
+  closeSync(says)
   await expect.poll(() => existsSync(port) && /^\d+\n/.test(readFileSync(port, 'utf8'))).toBe(true)
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${readFileSync(port, 'utf8').split('\n')[0]}`)
   const windowOf = () =>
@@ -295,7 +308,7 @@ export const openElectron = async (home: string, feed: string, more: Record<stri
     },
     quit: async () => {
       if (windows) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'])
-      else process.kill(Number(/.*message="Althar started".* pid=(\d+)/s.exec(logOf(home))?.[1] ?? child.pid), 'SIGTERM')
+      else process.kill(Number(lastStarted(logOf(home)) ?? child.pid), 'SIGTERM')
       await expect.poll(() => ended(child), { timeout: budget.medium }).toBe(true)
       // Not waited for: it takes half a minute to let go of an app that has gone.
       void browser.close().catch(() => undefined)
@@ -314,7 +327,7 @@ export const endOpened = async (home: string, from = 0) => {
     return
   }
   if (!windows && !mac) {
-    const started = () => /.*message="Althar started".* pid=(\d+)/s.exec(logOf(home).slice(from))?.[1]
+    const started = () => lastStarted(logOf(home).slice(from))
     await expect.poll(started, { timeout: budget.medium }).toBeDefined()
     const pid = Number(started())
     // Once it has drawn, so nothing it is still at stops halfway.
@@ -323,6 +336,8 @@ export const endOpened = async (home: string, from = 0) => {
     await expect
       .poll(() => /^(Z.*)?$/.test(spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim()))
       .toBe(true)
+    // And what unpacked it: it empties the folder the next one opened unpacks into too.
+    await expect.poll(() => spawnSync('pgrep', ['-f', placeIn(home).program]).status, { timeout: budget.medium }).toBe(1)
     return
   }
   const running = () =>
