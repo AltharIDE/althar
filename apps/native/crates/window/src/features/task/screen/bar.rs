@@ -95,6 +95,7 @@ impl TaskScreen {
                 scope,
             ),
             dialogs: RunDialogs {
+                opened: Rc::default(),
                 model: RunsModel::new(workspace, &project_id, scope),
                 showing: State::new(None, scope),
                 // The coordinator's conversation, the ask in its composer unsent, after what was written there.
