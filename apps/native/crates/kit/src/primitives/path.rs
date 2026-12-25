@@ -169,9 +169,12 @@ impl RenderOnce for Path {
 
         // The room as it was last laid out: shortened again on the next frame where it changed, as an observer of its
         // size would.
+        // One drawn before starts with the room it had.
+        let kept = crate::css::Room::of((self.id.clone(), "room"), window);
+        let was = kept.was(cx).map(|(width, _)| width);
         let room = window
             .use_keyed_state((self.id.clone(), "room"), cx, |_, _| {
-                Rc::new(Cell::new(None::<f32>))
+                Rc::new(Cell::new(was))
             })
             .read(cx)
             .clone();
@@ -269,10 +272,11 @@ impl RenderOnce for Path {
         }
         path.element(
             canvas(
-                move |bounds, window, _| {
+                move |bounds, window, cx| {
                     let now = f32::from(bounds.size.width);
                     let was = room.replace(Some(now));
                     if was != Some(now) {
+                        kept.tell((now, 0.), cx);
                         crate::css::measured_anew(was, now, window);
                     }
                 },

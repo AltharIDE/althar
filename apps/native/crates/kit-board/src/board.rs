@@ -16,7 +16,7 @@ use std::{rc::Rc, time::Instant};
 
 use althar_kit::{
     control::focus_handle,
-    css::{self, El, el},
+    css::{self, El, Room, el},
     forced::{self, Kind},
     foundations::{Icon, IconName, board_lane_text, vocabulary::BoardLane},
     motion::{
@@ -302,9 +302,12 @@ impl Board {
 impl RenderOnce for Board {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let defaults = self.default_folds.clone();
+        // As wide as it was when it last showed, where it did: come back to, its rails are there from its first frame.
+        let room = Room::of((self.id.clone(), "width"), window);
+        let was = room.was(cx).map_or(0., |(width, _)| width);
         let kept = window.use_keyed_state((self.id.clone(), "board"), cx, move |_, _| Kept {
             folds: defaults,
-            width: 0.,
+            width: was,
             rails: None,
             ease: None,
             pointed: None,
@@ -418,6 +421,7 @@ impl RenderOnce for Board {
                     let width = f32::from(bounds.size.width);
                     let was = kept.read(cx).width;
                     if (was - width).abs() > 0.5 {
+                        room.tell((width, 0.), cx);
                         kept.update(cx, |kept, _| {
                             kept.width = width;
                             // The rails its first measure makes are where it starts: its columns don't ease to them.

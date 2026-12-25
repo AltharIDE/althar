@@ -9,7 +9,7 @@ use std::rc::Rc;
 use althar_client::Workspace;
 use althar_store::wire::CollectionKey;
 
-use crate::data::boards::board_snapshot_of;
+use crate::data::boards::board_read;
 use crate::data::held::Holds;
 use crate::data::merges::{Merges, ShownTask};
 use crate::features::board::lanes::{lanes_of, yours_of};
@@ -57,7 +57,7 @@ impl Yours {
         let mut counts = HashMap::new();
         for id in within {
             let stored = synced.store().screens().board(id).read(&snapshot);
-            let Some(board) = board_snapshot_of(&stored) else {
+            let Some(board) = board_read(&stored) else {
                 held.push(CollectionKey::open(id));
                 continue;
             };
