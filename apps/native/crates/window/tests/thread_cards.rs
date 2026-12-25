@@ -105,3 +105,26 @@ fn a_model_kept_shows_from_the_press_and_goes_back_with_why_where_it_wasnt_taken
     assert_eq!((back.kept, back.busy), (Some(false), false));
     assert!(back.error.is_some());
 }
+
+#[test]
+fn an_earlier_answer_on_a_review_never_takes_back_a_later_choice() {
+    let opened = opened();
+    let cards = cards(&opened);
+    opened.calls.accept("ChangeReviewDraft");
+    opened.calls.hold("ChangeReviewDraft");
+    cards.choose_verdict("rvd1", ReviewVerdict::Approve);
+    cards.keep_comment("rvd1", "c1", false);
+    cards.choose_verdict("rvd1", ReviewVerdict::Comment);
+    cards.keep_comment("rvd1", "c1", true);
+    opened.runtime.run();
+    assert!(opened.calls.let_go("ChangeReviewDraft"));
+    assert!(opened.calls.let_go("ChangeReviewDraft"));
+    opened.runtime.run();
+    let shown = cards.reviewing("rvd1");
+    assert_eq!(shown.verdict, Some(ReviewVerdict::Comment));
+    assert_eq!(shown.kept.get("c1"), Some(&true));
+    assert!(opened.calls.let_go("ChangeReviewDraft"));
+    assert!(opened.calls.let_go("ChangeReviewDraft"));
+    opened.runtime.run();
+    assert_eq!(cards.reviewing("rvd1"), Reviewing::default());
+}
