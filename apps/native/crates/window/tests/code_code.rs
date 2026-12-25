@@ -15,6 +15,7 @@ use althar_window::shared::code::code_host::{
     CodeHost, CodeMode, CodeOpen, CodeReading, first_mode, mark_of, where_of,
 };
 use althar_window::shared::code::file_picture::{FilePicture, Pictured};
+use althar_window::shared::code::finds::CodeAsks;
 use althar_window::state::Saved;
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -50,6 +51,38 @@ fn reading() -> impl Fn(&Value) -> Result<Value, althar_client::Failed> {
             "from": 1, "total": 3, "cut": false,
         }))
     }
+}
+
+#[test]
+fn what_messages_name_is_asked_before_their_thread_shows_in_one_question_and_not_again_as_it_does()
+{
+    let opened = opened();
+    opened.calls.answer("FindCode", |payload| {
+        let asked = payload["messages"].as_array().unwrap().len();
+        let messages = vec![json!({ "found": [retry()] }); asked];
+        Ok(json!({ "place": task_place(), "messages": messages }))
+    });
+    let named = names(&["src/retry.ts:2"]);
+    let asks = CodeAsks::new(
+        opened.workspace.calls(),
+        opened.workspace.reads(),
+        opened.workspace.runtime(),
+    );
+    asks.ahead(
+        "th1",
+        &[("i1".into(), named.clone()), ("i2".into(), named.clone())],
+    );
+    opened.runtime.run();
+    let host = host(&opened, &Rc::new(Choice::default()), "th1");
+    let said = host.use_found(Some("i2"), &named);
+    assert!(
+        said.data()
+            .is_some_and(|found| found.contains_key("src/retry.ts:2"))
+    );
+    opened.runtime.run();
+    let made = opened.calls.made_of("FindCode");
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0]["messages"].as_array().unwrap().len(), 2);
 }
 
 #[test]
