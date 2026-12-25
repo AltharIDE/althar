@@ -142,6 +142,7 @@ mod said;
 mod served;
 mod size;
 mod timed;
+mod timely;
 mod watch;
 
 use std::cell::RefCell;
