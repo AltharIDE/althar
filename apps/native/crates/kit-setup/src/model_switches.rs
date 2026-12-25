@@ -157,6 +157,7 @@ impl RenderOnce for ModelSwitches {
             }
             panel = panel.child(
                 el(&STYLES, "list")
+                    .holding()
                     .styling(list)
                     .refine(&StyleRefinement::default().flex().flex_col().gap(px(2.))),
             );

@@ -9,7 +9,7 @@ interface Place {
   readonly element: HTMLElement
   readonly top: number
   readonly box: HTMLElement
-  readonly at: number
+  at: number
 }
 
 /**
@@ -19,6 +19,8 @@ interface Place {
 const restore = (place: Place | null) => {
   if (!place?.element.isConnected || Math.abs(place.box.scrollTop - place.at) >= 1) return
   place.box.scrollTop += place.element.getBoundingClientRect().top - place.top
+  // Moved here, not by the reader: what came may still be taking its height, which moves it again before this is heard.
+  place.at = place.box.scrollTop
 }
 
 /** Fetch near the top; preserve a visible item rather than the total height,

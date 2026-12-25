@@ -16,7 +16,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -422,23 +422,12 @@ fn put(profile: &Path, contents: &str) -> std::io::Result<()> {
     std::os::unix::fs::DirBuilderExt::mode(&mut directory, 0o700);
     directory.create(profile)?;
     let temporary = profile.join(format!("workspace-glances-{}.tmp", uuid::Uuid::new_v4()));
-    let done = write_new(&temporary, contents.as_bytes())
+    let done = crate::kept::write_new(&temporary, contents.as_bytes())
         .and_then(|()| fs::rename(&temporary, profile.join(FILE)));
     if done.is_err() {
         let _ = fs::remove_file(&temporary);
     }
     done
-}
-
-/// A file made new, only its owner's, its bytes on the disk before it is closed.
-fn write_new(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path)?;
-    file.write_all(contents)?;
-    file.sync_all()
 }
 
 impl Glances for WorkspaceGlances {

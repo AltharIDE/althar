@@ -212,7 +212,7 @@ pub fn show_in_folder(path: &Path) {
         show_selected(path)
     } else {
         #[cfg(target_os = "linux")]
-        if shown_by_file_manager(path) {
+        if shown_by_file_manager(path, SHOWS_WITHIN) {
             return;
         }
         let mut open = Command::new("xdg-open");
@@ -224,11 +224,17 @@ pub fn show_in_folder(path: &Path) {
     }
 }
 
+/// How long the desktop's file manager may take, started for it among that: one that hangs, as on a share that has gone, is
+/// as none.
 #[cfg(target_os = "linux")]
-fn shown_by_file_manager(path: &Path) -> bool {
+const SHOWS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+#[cfg(target_os = "linux")]
+fn shown_by_file_manager(path: &Path, within: std::time::Duration) -> bool {
     let uri = file_uri(path);
     zbus::block_on(async {
-        let Ok(connection) = zbus::Connection::session().await else {
+        let session = zbus::connection::Builder::session().method_timeout(within);
+        let Ok(connection) = session.build().await else {
             return false;
         };
         connection
@@ -434,5 +440,26 @@ mod tests {
                 "{said}"
             );
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs a session bus of its own, whose file manager it is"]
+    fn without_the_portal_a_file_manager_that_hangs_isnt_waited_for() {
+        // It has the name, and answers nothing.
+        let _silent = zbus::block_on(async {
+            let bus = zbus::Connection::session().await.unwrap();
+            bus.request_name("org.freedesktop.FileManager1")
+                .await
+                .unwrap();
+            bus
+        });
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let within = std::time::Duration::from_millis(200);
+            tell.send(shown_by_file_manager(Path::new("/tmp"), within))
+        });
+        let within = std::time::Duration::from_secs(10);
+        assert_eq!(told.recv_timeout(within), Ok(false));
     }
 }

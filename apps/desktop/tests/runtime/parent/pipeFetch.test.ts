@@ -83,6 +83,15 @@ describe('a call made by the native app', () => {
     expect((await answering).body).toBeNull()
   })
 
+  it('fails alone where a Response can’t be made of its answer', async () => {
+    const { fetch, heard, next } = pipe()
+    const answering = fetch('https://api.github.com/user')
+    const { requestId } = await next('fetch')
+    expect(heard({ type: 'fetch-head', requestId, status: 999, statusText: 'No', headers: [] })).toBe(true)
+    await expect(answering).rejects.toThrow(RangeError)
+    expect((await next('fetch-cancel')).requestId).toBe(requestId)
+  })
+
   it('takes a large answer a piece at a time, saying so of each', async () => {
     const { fetch, heard, next, said } = pipe()
     const answering = fetch('https://api.github.com/log')

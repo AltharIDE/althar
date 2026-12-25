@@ -132,13 +132,19 @@ impl Previews {
         });
         let (this, workspace) = (Rc::downgrade(self), workspace.to_owned());
         self.coming.borrow_mut().push(coming.clone());
-        cx.spawn(async move |_| {
+        cx.spawn(async move |cx| {
             let opened = opening.await;
             let this = this.upgrade();
-            if let Some(this) = &this {
-                this.coming.borrow_mut().retain(|one| *one != coming);
-            }
+            // Its workspace's window closed meanwhile, where it isn't awaited any more.
+            let awaited = this.as_ref().is_some_and(|this| {
+                let mut all = this.coming.borrow_mut();
+                let at = all.iter().position(|one| *one == coming);
+                at.map(|at| all.remove(at)).is_some()
+            });
             match opened {
+                Ok((window, _)) if !awaited => {
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                }
                 Ok((window, _)) => {
                     if let Some(this) = this {
                         this.open.borrow_mut().push(Open {
@@ -157,6 +163,7 @@ impl Previews {
 
     /// A workspace's window has gone, and its previews with it.
     pub fn closed(&self, workspace: &str, cx: &mut App) {
+        (self.coming.borrow_mut()).retain(|(one, _)| one != workspace);
         let gone: Vec<Open> = {
             let mut open = self.open.borrow_mut();
             let (gone, kept) = (open.drain(..)).partition(|one| one.workspace == workspace);

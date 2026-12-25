@@ -310,7 +310,7 @@ impl Canvases {
                 1.0,
                 move |event| {
                     if !web.dismisses(&event) {
-                        let _ = tell.send(event);
+                        event.but_frames(&tell);
                     }
                 },
                 |_| {},
@@ -404,7 +404,10 @@ fn loaded(heard: &mpsc::Receiver<PageEvent>, by: Instant) -> Result<(), String> 
     loop {
         match heard.recv_timeout(by.saturating_duration_since(Instant::now())) {
             Ok(PageEvent::Said(FromHelper::Address { loading: false, .. })) => return Ok(()),
-            Ok(PageEvent::Said(FromHelper::Failed { .. }) | PageEvent::Gone)
+            Ok(
+                PageEvent::Said(FromHelper::Failed { .. } | FromHelper::Crashed { .. })
+                | PageEvent::Gone,
+            )
             | Err(RecvTimeoutError::Disconnected) => return Err(said.draw_failed.to_owned()),
             Err(RecvTimeoutError::Timeout) => return Err(too_slow("its load")),
             Ok(_) => {}

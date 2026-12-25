@@ -8,6 +8,7 @@ use std::ffi::OsString;
 use std::io;
 use std::mem::discriminant;
 use std::net::Shutdown;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -85,6 +86,9 @@ struct State {
     retrying: bool,
     /// No runtime will run again.
     over: bool,
+    /// Until when a profile in use is taken to be so by the runtime of an Althar that crashed or was killed, which is still
+    /// stopping: none where there is none.
+    left_until: Option<Instant>,
 }
 
 /// One launch of the runtime, as the threads that speak to it share it.
@@ -159,6 +163,7 @@ impl Runtime {
                 stopped: false,
                 retrying: false,
                 over: false,
+                left_until: None,
             }),
             changed: Condvar::new(),
         });
@@ -561,6 +566,8 @@ fn supervise(
     let mut restarts = Restarts::default();
     let mut number = 0;
     loop {
+        // What was asked of the launch before is no word to the next.
+        while commands.try_recv().is_ok() {}
         if shared.state().quitting {
             return finish(shared, None);
         }
@@ -599,12 +606,79 @@ fn supervise(
             code: stopped.code,
             next,
         });
-        if next != AfterExit::Restart {
+        if next != AfterExit::Restart && (exited.quitting || !exited.stopped) {
             return finish(shared, Some(stopped));
+        }
+        // One that stopped on its store and has gone by itself leaves the person's Try again to start another.
+        if next != AfterExit::Restart && !tries_again(shared, commands) {
+            return finish(shared, Some(stopped));
+        }
+        if shared.state().left_until.is_some() {
+            std::thread::sleep(LOOK);
         }
         let mut state = shared.state();
         state.retrying = false;
         state.stopped = false;
+    }
+}
+
+/// Waits for the person to try again: false where the app quits instead.
+fn tries_again(shared: &Shared, commands: &Receiver<Command>) -> bool {
+    // Either asks for a stop, though nothing runs.
+    while let Ok(asked) = commands.recv() {
+        if matches!(asked, Command::Shutdown) {
+            return !shared.state().quitting;
+        }
+    }
+    false
+}
+
+/// The file the runtime's process is named in, beside the store it has open: a launch after a crash reads whose it was.
+const PROCESS: &str = "runtime.pid";
+
+/// Whether a process runs.
+fn runs(process: u32) -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: signal 0 sends nothing: it only asks whether the process is there.
+        libc::pid_t::try_from(process)
+            .is_ok_and(|process| process > 1 && unsafe { libc::kill(process, 0) } == 0)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+        };
+        // SAFETY: the handle is this call's own, asked once and closed.
+        unsafe {
+            let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, process);
+            if process.is_null() {
+                return false;
+            }
+            let running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+            CloseHandle(process);
+            running
+        }
+    }
+}
+
+/// Keeps the runtime's process in the profile; as the app starts, whether the one kept by an Althar before it runs still. That
+/// Althar has gone, as this one holds the profile, so its runtime is stopping.
+fn keeps_process(shared: &Shared, number: u32, profile: &Path, process: u32) {
+    let file = profile.join(PROCESS);
+    if number == 1 {
+        let before = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|kept| kept.trim().parse().ok());
+        if before.is_some_and(runs) {
+            shared.state().left_until = Some(Instant::now() + SHUTDOWN_GRACE + LOOK * 4);
+        }
+    }
+    let kept =
+        std::fs::create_dir_all(profile).and_then(|()| std::fs::write(&file, process.to_string()));
+    if let Err(error) = kept {
+        shared.say(&format!("The runtime's process isn't kept: {error}"));
     }
 }
 
@@ -633,6 +707,7 @@ fn start(
         &node,
         launching(options, &node, &bundle, &inherited, system),
     )?;
+    keeps_process(shared, number, &options.profile, process.pid());
     let (stdout, stderr) = process.outputs();
     for (output, tag, name) in [
         (stdout, None, "althar-runtime-stdout"),
@@ -744,6 +819,17 @@ fn watch(
     }
 }
 
+/// Whether a profile in use is to be tried again by itself; it is then, as if the person asked.
+fn waits_for_the_last(shared: &Shared) -> bool {
+    let mut state = shared.state();
+    if state.quitting || !state.left_until.is_some_and(|until| Instant::now() < until) {
+        state.left_until = None;
+        return false;
+    }
+    (state.stopped, state.retrying) = (true, true);
+    true
+}
+
 /// What the runtime said on the control channel: kept where the app's own state hangs on it, and handed to the app.
 /// What the shell doesn't know goes in the log by its type alone, never its contents, which may hold a secret.
 fn hear(shared: &Shared, launch: &Launch, message: Value) {
@@ -767,6 +853,14 @@ fn hear(shared: &Shared, launch: &Launch, message: Value) {
     match &message {
         FromRuntime::CloseWindow { c } => {
             launch.forget(*c);
+        }
+        // The runtime an Althar before this one left is stopping still: tried again until it has had its time to, and not
+        // said, as there is no other Althar for the person to close.
+        FromRuntime::ProfileInUse { .. } if waits_for_the_last(shared) => {
+            shared.say("The profile is held by the runtime of an Althar that ended: tried again");
+            launch.stopping();
+            launch.say(&Said::Shutdown.to_json());
+            return;
         }
         said if said.stops_the_store() => shared.state().stopped = true,
         said => {
@@ -798,6 +892,7 @@ mod tests {
                 stopped: false,
                 retrying: false,
                 over: false,
+                left_until: None,
             }),
             changed: Condvar::new(),
         });
