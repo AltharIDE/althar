@@ -3502,6 +3502,25 @@ describe('a task', () => {
     expect(await screen.findByRole('button', { name: 'Allow all 2' })).toBeTruthy()
   })
 
+  it('has what the person wrote with a no that didn’t go through in its card again', async () => {
+    const call = {
+      id: 'a1',
+      kind: 'permission' as const,
+      stuck: null,
+      title: 'Run a1',
+      reason: 'It asks.',
+      command: 'a1',
+      createdAt: '2026-09-29T12:00:00.000Z',
+    }
+    const { client } = fakeClient({ getThread: vi.fn(async () => thread({ attention: [call] })) })
+    vi.mocked(client.answer).mockRejectedValueOnce(new ApiError({ reason: 'SqlError', message: 'Althar couldn’t record that.' }))
+    withServices(<Task />, client)
+    await userEvent.click(await screen.findByRole('radio', { name: /No, and say/ }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'What to do instead' }), 'Use the snapshot{Enter}')
+    expect(await screen.findByText('Althar couldn’t record that.')).toBeTruthy()
+    expect(await screen.findByRole('textbox', { name: 'What to do instead' })).toHaveProperty('value', 'Use the snapshot')
+  })
+
   it('says in a line under a turn what the project’s rules let through, and which rule', async () => {
     const { client } = fakeClient({
       getThread: vi.fn(async () =>
