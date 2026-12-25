@@ -31,7 +31,8 @@ use althar_kit_setup::{
 use althar_words::dates::{self, Day};
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, FocusHandle, IntoElement, ParentElement, SharedString, Window,
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement,
+    Role, SharedString, StatefulInteractiveElement as _, Window, div,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -1081,7 +1082,10 @@ impl ToolsSection {
         let t = &words().kit.setup.server_tiles;
         let mut asked = el(&STYLES, "asked");
         if !sync.targets.is_empty() {
-            let mut targets = el(&STYLES, "targets").tag("ul");
+            let mut targets = el(&STYLES, "targets")
+                .tag("ul")
+                .on(div().id("sync-targets").role(Role::List))
+                .observed();
             for target in &sync.targets {
                 let agent = agents.iter().find(|one| one.id == target.agent);
                 let mark = match agent.and_then(|agent| agent.brand) {
@@ -1092,6 +1096,10 @@ impl ToolsSection {
                 targets = targets.child(
                     el(&STYLES, "target")
                         .tag("li")
+                        .on(div()
+                            .id(SharedString::from(format!("sync-target-{}", target.agent)))
+                            .role(Role::ListItem))
+                        .observed()
                         .child(el(&STYLES, "targetMark").tag("span").element(mark))
                         .child(el(&STYLES, "targetName").tag("span").text(
                             agent.map_or_else(|| target.agent.clone(), |agent| agent.name.clone()),
@@ -1119,7 +1127,15 @@ impl ToolsSection {
                 .child(
                     el(&STYLES, "leaveList")
                         .tag("ul")
-                        .children(t.leave.iter().map(|line| El::new().tag("li").text(*line))),
+                        .on(div().id("sync-leaves").role(Role::List))
+                        .observed()
+                        .children(t.leave.iter().enumerate().map(|(at, line)| {
+                            El::new()
+                                .tag("li")
+                                .on(div().id(("sync-leave", at)).role(Role::ListItem))
+                                .observed()
+                                .text(*line)
+                        })),
                 )
                 .child(el(&STYLES, "quiet").tag("p").text(t.copy)),
         );

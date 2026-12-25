@@ -198,6 +198,8 @@ const decodeModelMove = Schema.decodeUnknownOption(ModelMoveItem.fields.content)
 const decodeMergeLine = Schema.decodeUnknownOption(MergeLineItem.fields.content)
 /** What a notice offers: parts kept as a preset, or a review a lead or the coordinator offered a task, which its buttons answer. */
 const decodeNoticeOffer = Schema.decodeUnknownOption(NoticeItem.fields.content.fields.offer)
+/** The step of the work a notice marks, which draws it as a row of its own; one kept short of what the row says is a plain line. */
+const decodeNoticeStep = Schema.decodeUnknownOption(NoticeItem.fields.content.fields.step)
 
 /**
  * A stored item as the contract has it: each kind with its own content. A
@@ -337,6 +339,10 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
             : {
                 task: { taskId: content.task.taskId, slug: content.task.slug, title: content.task.title, threadId: content.task.threadId },
               }),
+          ...Option.match(decodeNoticeStep(content.step), {
+            onNone: () => ({}),
+            onSome: (step) => (step === undefined ? {} : { step }),
+          }),
           ...Option.match(decodeNoticeOffer(content.offer), {
             onNone: () => ({}),
             onSome: (offer) => (offer === undefined ? {} : { offer }),
