@@ -812,7 +812,7 @@ impl WindowView {
         super::keep_host(self.host.clone(), cx);
     }
 
-    /// Nothing moves: no place opening, the store reading nothing, and the conversation on show reading no earlier
+    /// Nothing moves: no light and mark over it, no place opening, the store reading nothing, and the conversation on show reading no earlier
     /// page. What a test waits for before it measures.
     pub fn still(&self, cx: &App) -> bool {
         let Some(live) = self.live() else {
@@ -826,7 +826,8 @@ impl WindowView {
             );
         };
         let busy = live.read(cx).workspace().synced().busy();
-        !self.navigator.opening()
+        !self.opening.under()
+            && !self.navigator.opening()
             && !busy.gathering
             && !busy.reading
             && self
@@ -2267,7 +2268,8 @@ impl WindowView {
         let projects = self.projects_of(&workspace);
         let comes_back = projects.is_some_and(|projects| !projects.is_empty());
         let (ready, quick) = self.opening.now(opens, workspace == HERE, comes_back)?;
-        Some(Launch::new("launch").ready(ready).quick(quick))
+        let launch = Launch::new("launch").ready(ready).quick(quick);
+        Some(launch.on_over(self.opening.over()))
     }
 
     /// Whether it is known what a window with no project comes to first: the welcome, once it is made, or the home, which

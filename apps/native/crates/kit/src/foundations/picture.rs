@@ -305,6 +305,7 @@ pub struct Picture {
     /// Its own size in CSS px, where that is what lays it out ([`Picture::contained`]).
     natural: Option<(f32, f32)>,
     intrinsic: Option<(f32, f32)>,
+    image: bool,
     /// Laid to cover its box, rather than fit inside it.
     cover: Option<Kept>,
     /// Kept a square in the middle of its box.
@@ -369,6 +370,7 @@ impl Picture {
             pixels: None,
             natural: None,
             intrinsic: None,
+            image: false,
             cover: None,
             square: false,
             corners: Corners::default(),
@@ -384,10 +386,17 @@ impl Picture {
             pixels: None,
             natural: None,
             intrinsic: None,
+            image: false,
             cover: None,
             square: false,
             corners: Corners::default(),
         }
+    }
+
+    /// As an `<img>`: it fills its box as that is snapped to pixels, where an `<svg>` stays as large as it is laid out.
+    pub fn image(mut self) -> Picture {
+        self.image = true;
+        self
     }
 
     /// As an `<img>` with `object-fit: cover`, at the `object-position` `kept` says.
@@ -432,6 +441,7 @@ impl Picture {
             pixels: Some((width, height)),
             natural: None,
             intrinsic: None,
+            image: false,
             cover: None,
             square: false,
             corners: Corners::default(),
@@ -676,7 +686,8 @@ impl Picture {
     /// The place of an `<svg>` laid out over `laid` device pixels in the whole ones its box is snapped to, where it isn't
     /// as large as they are: at their corner, its own size. `None` for one that fills them, and for an `<img>`.
     fn own_size(&self, laid: Size<f32>, whole: (i32, i32)) -> Option<Bounds<f32>> {
-        let fills = self.pixels.is_some()
+        let fills = self.image
+            || self.pixels.is_some()
             || self.natural.is_some()
             || self.intrinsic.is_some()
             || self.cover.is_some();
@@ -857,6 +868,7 @@ mod square_tests {
         assert_eq!(Picture::new(SVG).own_size(size(18., 18.), (18, 18)), None);
         let image = Picture::new(SVG).contained();
         assert_eq!(image.own_size(laid, (18, 18)), None);
+        assert_eq!(Picture::new(SVG).image().own_size(laid, (18, 18)), None);
     }
 
     #[test]

@@ -12,11 +12,11 @@ Subject: [PATCH] Scrollbars and a growing field are measured in the display's
  gpui/src/elements/list.rs           |  2 +-
  gpui/src/elements/mod.rs            |  5 +-
  gpui/src/elements/scrollbars.rs     | 74 +++++++++++++++++++++++++----
- gpui/src/window.rs                  | 10 +++-
- 8 files changed, 168 insertions(+), 29 deletions(-)
+ gpui/src/window.rs                  | 44 ++++++++++++++---
+ 8 files changed, 197 insertions(+), 34 deletions(-)
 
 diff --git a/gpui-base/src/input/base/element.rs b/gpui-base/src/input/base/element.rs
-index 215b524..57979d2 100644
+index 94746f9..69bfa3b 100644
 --- a/gpui-base/src/input/base/element.rs
 +++ b/gpui-base/src/input/base/element.rs
 @@ -1126,6 +1126,12 @@ fn ceil_to_device_pixel(height: Pixels, scale_factor: f32) -> Pixels {
@@ -213,7 +213,7 @@ index e132194..6414982 100644
      fn test_auto_grow() {
          let mut mode = LayoutMode::auto_grow(2, 5);
 diff --git a/gpui-base/src/input/base/state.rs b/gpui-base/src/input/base/state.rs
-index a334a06..9d77b76 100644
+index 666bf34..afde706 100644
 --- a/gpui-base/src/input/base/state.rs
 +++ b/gpui-base/src/input/base/state.rs
 @@ -34,7 +34,7 @@ use super::{
@@ -225,7 +225,7 @@ index a334a06..9d77b76 100644
      selection::SelectionUnit,
      undo_manager::{EditIntent, UndoManager},
  };
-@@ -16614,6 +16614,15 @@ impl InputBaseState<crate::input::TextareaMode> {
+@@ -16639,6 +16639,15 @@ impl InputBaseState<crate::input::TextareaMode> {
          self.mode = LayoutMode::auto_grow(min_rows, max_rows);
          self
      }
@@ -242,10 +242,10 @@ index a334a06..9d77b76 100644
  
  /// Methods that only a source-code editor offers.
 diff --git a/gpui/src/app.rs b/gpui/src/app.rs
-index 85dc38f..f3ec646 100644
+index 0620093..64c6fd6 100644
 --- a/gpui/src/app.rs
 +++ b/gpui/src/app.rs
-@@ -2398,8 +2398,9 @@ impl App {
+@@ -2404,8 +2404,9 @@ impl App {
  
      /// How wide a scrollbar beside content is, for what lays out its own: nothing where none is drawn, or over it.
      /// In a window that is zoomed, that many of the screen's px ([`Window::page_zoom`]).
@@ -435,10 +435,113 @@ index 0d2a50e..1b5845e 100644
      fn the_pointer_meets_the_part_under_it() {
          let bar = bar(ScrollbarLook::Classic, true, 300., 800.);
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 44908cc..4e78d0b 100644
+index efc2289..0e2a0c9 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -8156,7 +8156,7 @@ impl Window {
+@@ -1764,6 +1764,8 @@ pub struct Window {
+     /// How far what is scaled or moved is drawn from there, its corner on a whole pixel
+     /// ([`Self::with_paint_corner`]); none in what isn't transformed, or is zoomed.
+     paint_shift: Option<Point<Pixels>>,
++    /// Whether what is painted is put by it where nothing scales it, too ([`Self::with_paint_on_pixel`]).
++    paint_on_pixel: bool,
+     /// How the glyphs and SVGs painted now are rotated ([`Self::with_paint_rotation`]).
+     sprite_rotation: TransformationMatrix,
+     /// The first baseline the leaf being measured reported ([`Window::report_first_baseline`]),
+@@ -3271,6 +3273,7 @@ impl Window {
+             painted_opacity: 1.0,
+             paint_scale: PaintScale::default(),
+             paint_shift: None,
++            paint_on_pixel: false,
+             sprite_rotation: TransformationMatrix::unit(),
+             reported_first_baseline: None,
+             #[cfg(any(test, feature = "test-support"))]
+@@ -6312,7 +6315,7 @@ impl Window {
+         corner: Point<Pixels>,
+         f: impl FnOnce(&mut Self) -> R,
+     ) -> R {
+-        let previous = self.paint_shift;
++        let previous = (self.paint_shift, std::mem::take(&mut self.paint_on_pixel));
+         if self.paint_scale.is_identity() {
+             let scale_factor = self.scale_factor();
+             let whole = corner.map(|c| {
+@@ -6321,10 +6324,23 @@ impl Window {
+             self.paint_shift = Some(whole - corner);
+         }
+         let result = f(self);
+-        self.paint_shift = previous;
++        (self.paint_shift, self.paint_on_pixel) = previous;
+         result
+     }
+ 
++    /// As [`Self::with_paint_corner`], where nothing scales it or moves it by part of a pixel, too: each box in what `f`
++    /// paints is as wide wherever `corner` is, as Chromium draws what is under `will-change: transform`.
++    pub fn with_paint_on_pixel<R>(
++        &mut self,
++        corner: Point<Pixels>,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        self.with_paint_corner(corner, |window| {
++            window.paint_on_pixel = window.paint_shift.is_some();
++            f(window)
++        })
++    }
++
+     /// Draws what `f` paints as under CSS's `zoom`, which lays its boxes out at the size they are drawn: none is put
+     /// on a whole pixel before it is scaled, whatever is transformed round it, and each is where it is drawn, its
+     /// borders whole too, but in what a transform draws.
+@@ -6335,6 +6351,7 @@ impl Window {
+         f: impl FnOnce(&mut Self) -> R,
+     ) -> R {
+         let shift = self.painted_shift();
++        let on_pixel = std::mem::take(&mut self.paint_on_pixel);
+         let (previous, scale) = (self.paint_shift.take(), self.paint_scale);
+         self.paint_scale.offset += shift;
+         self.paint_scale = self.paint_scale.then(PaintScale {
+@@ -6343,6 +6360,7 @@ impl Window {
+         });
+         let result = f(self);
+         (self.paint_shift, self.paint_scale) = (previous, scale);
++        self.paint_on_pixel = on_pixel;
+         result
+     }
+ 
+@@ -6572,7 +6590,8 @@ impl Window {
+     #[inline]
+     fn painted_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
+         if self.paint_scale.is_identity() {
+-            self.snap_bounds(bounds)
++            // Put on a pixel, it is snapped from there.
++            self.snap_bounds(Bounds::new(bounds.origin + self.painted_shift(), bounds.size))
+         } else {
+             let whole = 1. / self.scale_factor();
+             if self.paint_scale.zoomed {
+@@ -6590,10 +6609,15 @@ impl Window {
+         }
+     }
+ 
++    /// Whether what is painted is drawn where it is laid out, neither scaled nor put on a pixel.
++    fn paints_in_place(&self) -> bool {
++        self.paint_scale.is_identity() && !self.paint_on_pixel
++    }
++
+     /// How far what is painted now is put from where it is laid out, for the corner of what is scaled round it to be on
+     /// a whole pixel ([`Self::with_paint_corner`]): what is rounded to a pixel is rounded from there.
+     pub(crate) fn painted_shift(&self) -> Point<Pixels> {
+-        match self.paint_scale.is_identity() {
++        match self.paints_in_place() {
+             true => Point::default(),
+             false => self.paint_shift.unwrap_or_default(),
+         }
+@@ -6603,7 +6627,7 @@ impl Window {
+     /// pixel its corner is put on.
+     #[inline]
+     fn drawn_scale(&self) -> PaintScale {
+-        match self.paint_scale.is_identity() {
++        match self.paints_in_place() {
+             true => self.paint_scale,
+             false => PaintScale {
+                 offset: self.paint_scale.offset + self.painted_shift(),
+@@ -8180,7 +8204,7 @@ impl Window {
          cx: &mut App,
      ) -> LayoutId {
          self.invalidator.debug_assert_prepaint();
@@ -447,7 +550,7 @@ index 44908cc..4e78d0b 100644
  
          cx.layout_id_buffer.clear();
          cx.layout_id_buffer.extend(children);
-@@ -8181,6 +8181,14 @@ impl Window {
+@@ -8205,6 +8229,14 @@ impl Window {
          })
      }
  

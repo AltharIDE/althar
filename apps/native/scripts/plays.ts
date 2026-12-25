@@ -1159,6 +1159,8 @@ const expected = (node: TS.Expression, env: Env, run: Run, out: Step[]): Json =>
 /** The name a storybook/test import goes by in this file (`expect`, or what it was imported as). */
 const libName = (name: string, run: Run, wanted: string) => {
   const imported = run.story.file.imports.get(name)
+  // Neither the file's import nor its own: a shared check's, whose module imports it (`declaredIn`).
+  if (!imported && !run.story.file.declarations.has(name)) return name === wanted ? name : undefined
   return imported && TESTING.has(imported.from) && imported.name === wanted ? name : undefined
 }
 
@@ -2136,18 +2138,21 @@ const byFunction = (method: string, matcher: TS.ArrowFunction, scope: 'story' | 
   return method.includes('All') ? all : { one: all }
 }
 
-/** A function of a module the stories file imports, from its source: what it reads must be its own. */
-const importedOf = (name: string, run: Run): Json => {
+/** A function of a module the stories file imports, as its source declares it; nothing where it is no such function's name. */
+const declaredIn = (name: string, run: Run): TS.FunctionDeclaration | undefined => {
   const imported = run.story.file.imports.get(name)
-  if (!imported?.from.startsWith('.')) return unported(`calling ${name}`)
+  if (!imported?.from.startsWith('.')) return undefined
   const path = [imported.from, `${imported.from}.tsx`, `${imported.from}.ts`, join(imported.from, 'index.ts')]
     .map((one) => join(kit, dirname(run.story.file.file), one))
     .find((one) => /\.tsx?$/.test(one) && existsSync(one))
-  if (!path) return unported(`calling ${name}`)
+  if (!path) return undefined
   const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-  const declared = source.statements.find(
-    (one): one is TS.FunctionDeclaration => ts.isFunctionDeclaration(one) && one.name?.text === imported.name,
-  )
+  return source.statements.find((one): one is TS.FunctionDeclaration => ts.isFunctionDeclaration(one) && one.name?.text === imported.name)
+}
+
+/** One the page works out: what it reads must be its own. */
+const importedOf = (name: string, run: Run): Json => {
+  const declared = declaredIn(name, run)
   return declared ? functionOf(declared, new Env(null), run) : unported(`calling ${name}`)
 }
 
@@ -2409,6 +2414,12 @@ const call = (node: TS.CallExpression, env: Env, run: Run, out: Step[]): V => {
   if (fn.k === 'fn') {
     const given = args.map((arg) => (ts.isSpreadElement(arg) ? unported('spread arguments') : evaluate(arg, env, run, out)))
     return callFunction(fn, given, run, out)
+  }
+  // A check several stories share, from a module of its own (`keepsIn`): said as if the play said it itself.
+  const shared = ts.isIdentifier(callee) ? declaredIn(callee.text, run) : undefined
+  if (shared) {
+    const given = args.map((arg) => evaluate(arg, env, run, out))
+    return callFunction({ k: 'fn', node: shared, env: new Env(null) }, given, run, out)
   }
   return unported(`calling ${callee.getText()}`)
 }

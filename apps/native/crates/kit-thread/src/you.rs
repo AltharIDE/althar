@@ -535,7 +535,7 @@ fn thumb(a: &MessageAttachment) -> El {
                         .top(px((tall - down) / 2.))
                         .w(px(across))
                         .h(px(down))
-                        .child(Picture::new(svg).corners(gpui_kit::Corners {
+                        .child(Picture::new(svg).image().corners(gpui_kit::Corners {
                             top_left: px(round),
                             top_right: px(round),
                             ..Default::default()
