@@ -286,6 +286,10 @@ impl AccountSection {
                 picture: problems.picture.map(Into::into),
             },
         )
+        .unsent(
+            self.model.profile_unsent("name").map(Into::into),
+            self.model.profile_unsent("handle").map(Into::into),
+        )
         .on_name(move |name, _, _| names.set_name(&name))
         .on_handle(move |handle, _, _| handles.set_handle(&handle))
         .on_choose_picture(move |_, _| chooses.take_picture(chooses.host.pick_portrait()))

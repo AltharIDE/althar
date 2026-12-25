@@ -566,3 +566,14 @@ fn names_a_place_by_what_it_is_where_its_device_isnt_said_and_how_it_signed_in_o
 fn says_no_day_for_one_it_cant_read() {
     assert_eq!(day_of("not a day", false, now()), "");
 }
+
+#[test]
+fn a_name_and_a_handle_refused_are_there_again_to_send() {
+    let m = mount(|opened| refuse_with(opened, "ChangeCloudProfile", "unreachable"));
+    m.model.set_name("Mara O.");
+    m.run();
+    m.model.set_handle("taken");
+    m.run();
+    assert_eq!(m.model.profile_unsent("name").as_deref(), Some("Mara O."));
+    assert_eq!(m.model.profile_unsent("handle").as_deref(), Some("taken"));
+}

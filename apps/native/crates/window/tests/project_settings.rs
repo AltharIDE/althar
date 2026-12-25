@@ -407,3 +407,22 @@ fn what_runs_is_read_again_once_scripts_are_kept() {
         "a project's settings show no conversation to read it for them"
     );
 }
+
+#[test]
+fn a_name_that_didnt_hold_is_there_again_to_send() {
+    let opened = opened();
+    opened.calls.refuse(
+        "RenameProject",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    let model = ProjectSettingsModel::new(opened.workspace.clone(), "p1", &opened.scope);
+    model.rename("Merlin");
+    assert_eq!(model.name_unsent(), None, "on its way");
+    opened.runtime.run();
+    assert!(model.failed().is_some());
+    assert_eq!(model.name_unsent().as_deref(), Some("Merlin"));
+    opened.calls.accept("RenameProject");
+    model.rename("Kite");
+    opened.runtime.run();
+    assert_eq!(model.name_unsent(), None);
+}
