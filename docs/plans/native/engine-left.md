@@ -1,12 +1,12 @@
 # Stories that differ from the web
 
-All 3,050 stories in light and dark at 1x, on 25 December, native at b9b4b34b8. The web was taken whole at 20780bac4, and the stories of each component
+All 3,063 stories in light and dark at 1x, on 25 December, native at 45b19c4c0. The web was taken whole at 20780bac4, and the stories of each component
 changed since once more. 2x was last counted whole at 34647db2d.
 
 | | pass | accepted | fail |
 | --- | --- | --- | --- |
-| light | 2,987 | 40 | 23 |
-| dark | 2,988 | 41 | 21 |
+| light | 2,999 | 41 | 23 |
+| dark | 3,002 | 40 | 21 |
 
 23 stories fail somewhere, all but two of them in both themes. What is accepted is in `conformance/accepted.json`, 56 entries, each with its reason; an
 entry that only raises a threshold leaves its story counted as passing, so it isn't unused for that.
