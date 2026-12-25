@@ -24,7 +24,7 @@ use gpui_kit::{
 use super::header_reads::{HeaderReads, made_of};
 use super::model::ProjectModel;
 use super::room::ProjectRoom;
-use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
+use super::rooms::{HomeRoom, Pane, Room, home_of, is_home, shown_of, toggled};
 use super::runs::{RunsLead, have_of, runs_of};
 use super::talk_view::{Said, ShowsTalk, TalkScreen, move_failed};
 use super::view::{On, ProjectIntent, ProjectShown, project};
@@ -143,6 +143,8 @@ pub struct ProjectScreen {
     width: BenchWidth,
     dismissed: Dismissed,
     shown: bool,
+    /// The project's name as the store last had it, for what is drawn of the store itself.
+    named: Option<String>,
     _saying: Option<[Subscription; 3]>,
     _telling: Task<()>,
     _observing: [Subscription; 7],
@@ -215,7 +217,13 @@ impl ProjectScreen {
             cx.observe(&live, |this: &mut ProjectScreen, _, cx| {
                 if this.shown {
                     this.follow(cx);
-                    cx.notify();
+                    // Of the store its own draw has the project's name, and what stands in a home's place or over it. The
+                    // board and the conversation each say as they move.
+                    let name = this.model.name();
+                    if this.named != name || !is_home(this.room) || this.team.is_some() {
+                        this.named = name;
+                        cx.notify();
+                    }
                 }
             }),
             // The board moves: the header's counts follow, and the window hears the screen is ready.
@@ -286,6 +294,7 @@ impl ProjectScreen {
             width: BenchWidth::unmeasured(saved.clone(), TALK_BENCH, &scope),
             dismissed: Dismissed::default(),
             shown: false,
+            named: None,
             saved,
             _saying: None,
             _telling: telling,
