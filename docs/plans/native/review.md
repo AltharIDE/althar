@@ -157,6 +157,19 @@ Read since, for the same faults: the kit's composer, outputs, chrome and screens
 
 The task's views and the project's conversation's were read after, whole, for the same faults.
 
+Rules, automations, runs, a task's team, the pages beside a conversation and phones, their models read whole and their views where they ask or keep something:
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| Words typed in Run's branch picker before the remotes had answered were never searched. | "Searching" for ever, and an older pull request not found. Only the native app. | They are searched once the host says it has more than it listed. |
+| A team saved while its plan was still being held went with the screen, where that was left before the hold answered. | What they picked never kept, and the task not started. Only the native app. | It goes whether or not the screen stays. |
+| An automation's Turn on, Pause or Run now refused was said only where nothing of it was changed since, and a change's own answer let its buttons go meanwhile. | It showed as on or off, and wasn't. | It says why, and its buttons wait for its own answer. |
+| An automation's prompt that was refused went back as it was. | What they wrote gone. | Edit begins from it. |
+| Something to run being kept, its dialog closed, kept the next one busy, and its refusal was said there. | Another's refusal under what they were writing. | Its answer is the dialog's that asked alone. |
+| The phones paired weren't read again where the workspace says to read all of it afresh, as after a long while away. | One paired or taken off elsewhere missing, or still there. | They are. |
+
+All but the first two were Electron's too, and are mended in both. The pages and the rules' lists had none more.
+
 Left:
 
 - **A host or command for the sandbox's lists** refused late loses its words. Electron does the same.
