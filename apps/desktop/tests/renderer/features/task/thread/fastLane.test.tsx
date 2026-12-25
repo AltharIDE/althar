@@ -280,10 +280,10 @@ describe("a small change's card in the coordinator's thread", () => {
 })
 
 describe('a small change before the runtime knows its final route', () => {
-  const show = (over: Partial<SmallChangeContent>) => {
+  const show = (over: Partial<SmallChangeContent>, answers: Parameters<typeof fakeClient>[0] = {}) => {
     const item = smallChange(over)
     if (item.kind !== 'small_change') throw new Error('Expected a small change')
-    const { client } = fakeClient()
+    const { client } = fakeClient(answers)
     const onMerge = vi.fn()
     withServices(
       <SmallChangeOf
@@ -326,6 +326,23 @@ describe('a small change before the runtime knows its final route', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Review' }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /After it merges/ }))
     expect(client.setReviewAfterMerge).toHaveBeenCalledWith({ taskId: 't1', review: 'review' })
+  })
+
+  it('leaves its review where the person put it since, as an earlier choice is refused late', async () => {
+    let refuse: (why: Error) => void = () => {}
+    const { client } = show({}, { setReviewAfterMerge: vi.fn(() => new Promise<never>((_, reject) => (refuse = reject))) })
+    const choose = async (name: RegExp) => {
+      await userEvent.click(screen.getByRole('button', { name: 'Review' }))
+      await userEvent.click(await screen.findByRole('menuitemradio', { name }))
+    }
+    await choose(/No review/)
+    await choose(/Before it merges/)
+    await waitFor(() => expect(client.makeItAFullTask).toHaveBeenCalledWith({ taskId: 't1' }))
+    expect(screen.getByText('Before merge')).toBeTruthy()
+    await act(async () => refuse(new ApiError({ reason: 'Busy', message: 'Not now.' })))
+    // Why is said, and what they chose since stays.
+    expect(await screen.findByText(/Not now/)).toBeTruthy()
+    expect(screen.getByText('Before merge')).toBeTruthy()
   })
 
   it('holds a full task while its review is being read, even when no navigation to it was supplied', () => {
