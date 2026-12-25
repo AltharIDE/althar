@@ -12,6 +12,8 @@ use std::cell::{Cell, RefCell};
 thread_local! {
     static ENTITIES: RefCell<FxHashSet<EntityId>> = RefCell::default();
     static GLOBALS: Cell<bool> = const { Cell::new(false) };
+    /// The handler has asked already, and what it had changed by then was told.
+    static TOLD: Cell<bool> = const { Cell::new(false) };
     /// While a window is drawn, views and states are updated to be drawn, not changed.
     static DRAWING: Cell<bool> = const { Cell::new(false) };
 }
@@ -34,12 +36,19 @@ pub(crate) fn global() {
 pub(crate) fn begin() {
     ENTITIES.with_borrow_mut(FxHashSet::clear);
     GLOBALS.set(false);
+    TOLD.set(false);
 }
 
-/// The entities changed since the handler began or last asked; none where that isn't all that may have changed.
+/// The entities changed since the handler began or last asked; none where that isn't all that may have changed. One that
+/// asks again having changed nothing since, as what shuts a menu does after what the menu tells of it, asks for what it
+/// told the first time: an empty set.
 pub(crate) fn take() -> Option<FxHashSet<EntityId>> {
     let entities = ENTITIES.with_borrow_mut(std::mem::take);
-    (!GLOBALS.replace(false) && !entities.is_empty()).then_some(entities)
+    let known = !GLOBALS.replace(false) && (!entities.is_empty() || TOLD.get());
+    if known {
+        TOLD.set(true);
+    }
+    known.then_some(entities)
 }
 
 /// Runs `draw`, in which nothing is changed.
