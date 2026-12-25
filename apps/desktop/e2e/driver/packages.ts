@@ -219,6 +219,13 @@ export const installElectron = async (home: string, from?: string) => {
   await expect.poll(() => inPlace(home)).toBe(from === undefined ? 'electron' : 'published')
 }
 
+/** Puts the native app in the app's place on Windows, by hand. */
+export const installNative = async (home: string) => {
+  execFileSync(packageIn(NATIVES), ['/S'], { stdio: 'inherit' })
+  await installerGone()
+  expect(inPlace(home)).toBe('native')
+}
+
 /** Waits until Windows' installer has ended, which goes on a little after the app is in its place. */
 export const installerGone = () =>
   expect
@@ -253,6 +260,12 @@ const ended = (child: ChildProcess) => child.exitCode !== null || child.signalCo
 interface Glance {
   readonly ready: string | null
   readonly working: boolean
+}
+
+/** Opens Althar where it is installed, whichever it is, as a press on its icon does, and leaves it to itself. */
+export const pressIcon = (home: string, feed: string, more: Record<string, string> = {}) => {
+  // Nothing is there for the moment the one takes the other's place.
+  spawn(placeIn(home).program, [], { env: envOf(home, feed, more), stdio: 'ignore' }).on('error', () => undefined)
 }
 
 /** Opens the installed Electron app on the home's profile, its window to use. */

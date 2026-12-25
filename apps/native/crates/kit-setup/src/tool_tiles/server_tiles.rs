@@ -971,7 +971,7 @@ mod tests {
 
     use super::{ServerTileModel, ServerTiles, ToolSyncModel};
     use crate::{
-        harness::{after, app, frame, named, open, painted, press},
+        harness::{after, app, frame, named, open, press},
         tool_tiles::ServerSheet,
     };
 
@@ -1014,17 +1014,20 @@ mod tests {
             .into_any_element()
         });
         let button = gpui_kit::Role::Button;
+        let left = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| window.left_behind().len())
+        };
         press("Remove…", cx);
         after(Duration::from_millis(400), cx);
         press("Remove", cx);
         after(Duration::from_millis(40), cx);
-        assert!(painted(cx).contains("Remove figma?"));
+        assert_eq!(left(cx), 2, "its scrim and its box fade");
         assert!(
             named(cx, button, "Remove").is_none(),
             "the copy answers nothing"
         );
         after(Duration::from_millis(200), cx);
         frame(cx);
-        assert!(!painted(cx).contains("Remove figma?"));
+        assert_eq!(left(cx), 0);
     }
 }

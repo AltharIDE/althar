@@ -11,6 +11,7 @@
 //! one batch of changes.
 
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
@@ -22,7 +23,7 @@ use super::{ENTER, FADE, Timing, Transform};
 /// What is drawn as it opens is the thread, not an arrival.
 const OPENING: Duration = Duration::from_millis(400);
 /// More than this many at once is the thread drawn afresh.
-const FRESH: usize = 6;
+pub const FRESH: usize = 6;
 /// How far below its place an arrival starts, in px.
 const RISE: f32 = 6.;
 
@@ -61,6 +62,25 @@ struct Watching {
     opened: Instant,
     places: HashMap<SharedString, HashSet<SharedString>>,
     arriving: HashMap<SharedString, (Instant, bool)>,
+}
+
+thread_local! {
+    /// When the thread whose blocks are being made was opened, for the places within them.
+    static OPENED: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Makes what is in a thread opened at `opened`: a place in it, made as its turn came, brings in what lands there from then
+/// on, and one that was there as it opened from its first moments on, as the web has one clock for all of a thread.
+pub fn within<R>(opened: Option<Instant>, make: impl FnOnce() -> R) -> R {
+    let was = OPENED.replace(opened);
+    let made = make();
+    OPENED.set(was);
+    made
+}
+
+/// Whether a thread opened at `opened` still opens: what it is drawn with then doesn't arrive.
+pub fn opening(opened: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(opened) < OPENING
 }
 
 /// This frame's arrivals in a thread: how each item is drawn.
@@ -108,8 +128,9 @@ pub fn arrivals(
 ) -> Arriving {
     let now = cx.background_executor().now();
     let reduced = cx.reduce_motion();
+    let opened = OPENED.get().unwrap_or(now);
     let state = window.use_keyed_state(id.into(), cx, |_, _| Watching {
-        opened: now,
+        opened,
         places: HashMap::new(),
         arriving: HashMap::new(),
     });
@@ -128,8 +149,7 @@ pub fn arrivals(
                 }
             }
         }
-        let opening = now.saturating_duration_since(it.opened) < OPENING;
-        if !opening && shown && added.len() <= FRESH {
+        if !opening(it.opened, now) && shown && added.len() <= FRESH {
             for (key, quiet) in added {
                 if !quiet {
                     it.arriving.insert(key, (now, reduced));

@@ -2,7 +2,7 @@ import { deepEqual, equal, notDeepEqual, ok } from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { Element, Line, Tree } from '../../../desktop/e2e/driver/nativeTree'
-import { chanceOf, chosen, partsOf, shortest, whereStale, wrongIn } from './steps'
+import { chanceOf, chosen, onlyLater, partsOf, shortest, whereStale, wrongIn } from './steps'
 
 const part = (role: string, label: string, more: Partial<Element> = {}): Element => ({
   path: [label],
@@ -101,4 +101,10 @@ test('says what stands where something was drawn stale', () => {
     whereStale(`glyph 1 of 2 is Some("${box(20)}"), and drawn whole, of 2, Some("${box(210)}")`, window, window),
     'it was at 21, 13: button "Send"; whole at 211, 13: "Send it"',
   )
+})
+
+test('lets pass what is stale only of a clock that turned', () => {
+  equal(onlyLater('it was at 5, 7: button "Plan, 1m ago"; whole at 5, 7: button "Plan, 2m ago"'), true)
+  equal(onlyLater('it was at 5, 7: button "Plan, 2m ago"; whole at 5, 8: button "Plan, 2m ago"'), false)
+  equal(onlyLater('it was at 5, 7: button "Latest"; whole at 9, 9: "Reply"'), false)
 })

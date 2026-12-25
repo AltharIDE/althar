@@ -32,6 +32,10 @@ on:
         description: For the move, the run whose packages to take instead of making them.
         type: string
         default: ''
+      walks:
+        description: For the move, the specs it is tried by.
+        type: string
+        default: updatesToNative theSwitch switchOnWindows
       installer:
         description: Only Windows' installer cut short (apps/native/scripts/package/cutShort.ts).
         type: boolean
@@ -499,7 +503,10 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: The move
         working-directory: apps/desktop
+        env:
+          WALKS: ${{ inputs.walks }}
         run: |
+          walks=(); for walk in $WALKS; do walks+=("e2e/$walk.spec.ts"); done
           export ALTHAR_NATIVE_WEB="${GITHUB_WORKSPACE//\\//}/native-web"
           on=()
           if [ "$RUNNER_OS" = Windows ]; then on=(env PATH="/c/Program Files/Git/cmd:$PATH"); fi
@@ -507,7 +514,7 @@ jobs:
             on=(xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session -- bash -c
               'printf pw | gnome-keyring-daemon --unlock --components=secrets > /dev/null && exec "$@"' move)
           fi
-          ${on[@]+"${on[@]}"} bunx playwright test e2e/{updatesToNative,theSwitch}.spec.ts --trace off --reporter=list,github
+          ${on[@]+"${on[@]}"} bunx playwright test "${walks[@]}" --trace off --reporter=list,github
       # The system opens the app an update put in place on the runner's own profile: its logs, and what macOS' updater wrote of it.
       - if: ${{ !cancelled() }}
         run: |
