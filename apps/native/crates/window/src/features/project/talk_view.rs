@@ -1,7 +1,7 @@
 //! The coordinator's conversation as the project's screen shows it (the renderer's `ProjectView`'s talk column): its
 //! thread, drawn in part, with the plans it proposed as cards, over the composer that tells it something.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -1946,7 +1946,7 @@ impl TalkComposer {
 
     /// What the composer sends: asking to clear the chat is not said to the coordinator; anything else goes with its
     /// images and comments, unless they can't go yet, when the composer says why and keeps it all.
-    fn submit(&mut self, body: &str, now: bool, cx: &mut Context<TalkComposer>) {
+    pub fn submit(&mut self, body: &str, now: bool, cx: &mut Context<TalkComposer>) {
         let Some(head) = self.model.head() else {
             return;
         };
@@ -1964,6 +1964,9 @@ impl TalkComposer {
             cx.notify();
             return;
         }
+        // Heard once it is taken: what can't go yet stays, and so does where the person is.
+        let taken = Rc::new(Cell::new(false));
+        let takes = taken.clone();
         let model = self.model.clone();
         self.model.composer().submit(
             body,
@@ -1972,11 +1975,13 @@ impl TalkComposer {
                 receiver: self.receiver(&head),
                 after: self.model.last_sequence(),
                 deliver: Box::new(move |words, now, outgoing| model.say(&words, now, &outgoing)),
-                taken: None,
+                taken: Some(Box::new(move || takes.set(true))),
                 lines_kept: None,
             },
         );
-        (self.sent)(cx);
+        if taken.get() {
+            (self.sent)(cx);
+        }
         cx.notify();
     }
 
