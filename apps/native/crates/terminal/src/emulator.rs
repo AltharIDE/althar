@@ -38,12 +38,16 @@ static LINK: LazyLock<Option<Regex>> = LazyLock::new(|| {
 
 /// A sequence longer than any a program means is passed over whole.
 const LONGEST_SEQUENCE: usize = 1_024;
+/// And a title, a link or a list of colours (OSC) longer than this, which the parser keeps as it comes: one never ended would
+/// take memory for as long as a program prints.
+const LONGEST_STRING: usize = 4_096;
 
 /// Keeps a letter's repeat (REP, `CSI n b`) to a row, as tmux does: a program asks for a run of blanks or a line drawn, and eight
-/// bytes asking for 65,535 letters, over and over, would hold the window's thread for seconds.
+/// bytes asking for 65,535 letters, over and over, would hold the window's thread for seconds. And a string (OSC) to what one
+/// means, passed over whole where it is longer.
 #[derive(Default)]
 struct Repeats {
-    /// A sequence begun and not ended yet, which may be a repeat.
+    /// A sequence begun and not ended yet, which may be a repeat, or a string too long.
     begun: Vec<u8>,
     within: Within,
 }
@@ -58,6 +62,8 @@ enum Within {
     Numbers,
     /// The same, too long to be kept.
     TooLong,
+    /// In a string's words, as many bytes as they are.
+    String(usize),
 }
 
 impl Repeats {
@@ -81,9 +87,22 @@ impl Repeats {
                     self.begun.push(byte);
                     match byte {
                         b'[' => self.within = Within::Numbers,
+                        b']' => self.within = Within::String(0),
                         // What a control does within a sequence it does at once, and the sequence goes on.
                         0..=0x17 | 0x19 | 0x1c..=0x1f => {}
                         _ => self.ends(&mut out),
+                    }
+                }
+                // Ended by a bell, or called off; and by an ESC, which is above.
+                Within::String(long) => {
+                    if long < LONGEST_STRING {
+                        self.begun.push(byte);
+                    } else {
+                        self.begun.clear();
+                    }
+                    match byte {
+                        0x07 | 0x18 | 0x1a => self.ends(&mut out),
+                        _ => self.within = Within::String((long + 1).min(LONGEST_STRING)),
                     }
                 }
                 Within::Numbers | Within::TooLong => match byte {
@@ -821,6 +840,37 @@ mod tests {
         assert_eq!(rows(&made)[0], "xx!xxyz");
         let long = format!("a\x1b[{}b", "9;".repeat(4_000));
         assert_eq!(rows(&printed(20, 3, &(long + "c")))[0], "ac");
+    }
+
+    #[test]
+    fn a_title_or_a_link_longer_than_one_means_is_passed_over_and_never_kept() {
+        let palette = Palette::of(Theme::light());
+        let mut made = Emulator::new(Size { cols: 20, rows: 3 });
+        // One never ended keeps nothing of what comes.
+        made.feed("a\x1b]0;", &palette);
+        for _ in 0..100 {
+            made.feed(&"t".repeat(10_000), &palette);
+            assert!(made.repeats.begun.len() <= LONGEST_STRING + 2);
+        }
+        made.feed("\x07b", &palette);
+        assert_eq!(rows(&made)[0], "ab");
+        // Nor does a link too long link what it is over; one a program means does, wherever it is cut.
+        for (url, links) in [
+            (format!("http://a/{}", "u".repeat(5_000)), false),
+            (format!("http://a/{}", "u".repeat(2_000)), true),
+        ] {
+            for end in ["\x07", "\x1b\\"] {
+                let said = format!("\x1b]8;;{url}{end}x\x1b]8;;{end}y");
+                for at in [1, 2, 9, said.len() - 4] {
+                    let mut made = Emulator::new(Size { cols: 20, rows: 3 });
+                    made.feed(&said[..at], &palette);
+                    made.feed(&said[at..], &palette);
+                    assert_eq!(rows(&made)[0], "xy");
+                    let link = made.link_at(Point::new(Line(0), Column(0)));
+                    assert_eq!(link.map(|link| link.url), links.then(|| url.clone()));
+                }
+            }
+        }
     }
 
     #[test]

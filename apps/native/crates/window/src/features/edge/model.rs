@@ -9,10 +9,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use althar_client::Workspace;
 use althar_client::reads::{Watch, keys};
 use althar_contract::{Machine, ProjectList, ProjectSummary, Status};
+use althar_store::screens::HomeScreen;
 use althar_store::wire::CollectionKey;
 
 use crate::data::Holds;
@@ -98,6 +100,8 @@ pub struct EdgeModel {
     /// Whether it is followed: held of the store, and read.
     followed: bool,
     answered: Vec<AnsweredCall>,
+    /// The store's cards as they last were, which another project's thread leaves as they are.
+    stood: Option<Arc<HomeScreen>>,
     /// What waited the last time it was looked at.
     seen: Option<HashSet<String>>,
     saying: Option<Saying>,
@@ -126,6 +130,7 @@ impl EdgeModel {
             scope: scope.clone(),
             followed: false,
             answered: Vec::new(),
+            stood: None,
             seen: None,
             saying: None,
             until: 0,
@@ -156,8 +161,8 @@ impl EdgeModel {
         }
     }
 
-    /// Follows what was read and what the store holds, as either moves. Whether something just came in, which is
-    /// said for [`SAY_FOR`].
+    /// Follows what was read and what the store holds, as either moves: what just came in is said for [`SAY_FOR`]. Whether
+    /// the edge has something else to show: a move of a thread, or of a project's settled work, leaves it as it is.
     pub fn refresh(&mut self) -> bool {
         if !self.followed {
             return false;
@@ -169,8 +174,11 @@ impl EdgeModel {
                 .map(|project| CollectionKey::open(project.id.clone())),
         );
         self.holds.set(wanted);
+        let stands = self.stands();
+        let moved = !(self.stood.as_ref()).is_some_and(|was| Arc::ptr_eq(was, &stands));
+        self.stood = Some(stands);
         let Some(home) = self.home() else {
-            return false;
+            return moved;
         };
         let came = came_in(&home, self.seen.as_ref());
         self.seen = Some(sayable(&home).into_iter().map(|(id, ..)| id).collect());
@@ -184,7 +192,7 @@ impl EdgeModel {
                 scope.changed();
             }));
         }
-        news
+        moved || news
     }
 
     fn listed(&self) -> Vec<ProjectSummary> {
@@ -194,13 +202,17 @@ impl EdgeModel {
             .unwrap_or_default()
     }
 
+    /// The store's cards, the same while none of them moved.
+    fn stands(&self) -> Arc<HomeScreen> {
+        let synced = self.workspace.synced();
+        let snapshot = synced.snapshot();
+        synced.store().screens().home().read(&snapshot)
+    }
+
     /// Every project with its open cards and calls, once both are here: nothing shows before then.
     pub fn home(&self) -> Option<HomeCards> {
         self.projects.data()?;
-        let synced = self.workspace.synced();
-        let snapshot = synced.snapshot();
-        let stored = synced.store().screens().home().read(&snapshot);
-        let (tasks, calls) = home_board_of(&stored)?;
+        let (tasks, calls) = home_board_of(&self.stands())?;
         Some(HomeCards {
             projects: self.listed(),
             tasks,

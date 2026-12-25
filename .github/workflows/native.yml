@@ -33,6 +33,10 @@ on:
         description: Instead of the specs named, both apps' windows beside each other with what is hard to draw in them, as a JSON list of long, asian, right and marks.
         type: string
         default: ''
+      wander:
+        description: Instead of the specs named, an hour of the app used at random (apps/native/conformance/wander), as a JSON list of the seeds to start from, a job each.
+        type: string
+        default: ''
       tests:
         description: What `cargo test --release` is given in apps/native, to run alone.
         type: string
@@ -504,7 +508,7 @@ jobs:
         systemReads lessMotion fromOtherApps middleScroll dragOut realDrags realBoxes realOutside realEdge contrast firstMinutes sticks headerWhole artifactKept otherWords hardWords abandon abandonMerged abandonUpNext about account accounts afterMergeQuiet afterMergeReview agents
         allowAlways allowEverything artifactThreads asideCard asideLeaves asides asidesInPlace automations barShadow behind
         blockers boardDownload bringIn canvasArrives canvases changeTeam clearChat cloneInto commentAsItChanges compaction conflicts connection
-        crashes diffColours effort externalWait featureFlags finder folders forkOffer goals graph hardWords
+        crashes diffColours effort externalWait featureFlags finder folders forkOffer goals graph
         heldBack keptHeld kinds leadDrivesPage leadPicker leadSwitch limits line local looseDictation mergeQueue merging movedByOthers
         modelBrowser newRepository news nothingBuilt opening opens optionalChecks outputs pageLink pagePrompt pageSettled
         parts phoneApprovals places planUsage presetTuning project projectKept push pushFails questions relay rename
@@ -514,11 +518,12 @@ jobs:
         usage waiting waitingForPerson webReach welcome workspaceSetup workspaceTerminal workspaceTools workspaceWork
         workspaces
         thisComputer systemChanges graphicsReset
-        readAhead threadPlace zoom readAloud copiedWords conversationDay documentBeside threadStreams
+        readAhead threadPlace zoom readAloud copiedWords conversationDay documentBeside threadStreams workSteps issueDrafts
         ' }}
       # Windows takes longest, and a spec that fails there waits four minutes, twice.
       words: ${{ inputs.words || '' }}
-      parts: ${{ inputs.words || inputs.specs && '[1]' || matrix.os == 'windows-2025' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' }}
+      wander: ${{ inputs.wander != '' && inputs.wander != null }}
+      parts: ${{ inputs.words || inputs.wander || inputs.specs && '[1]' || matrix.os == 'windows-2025' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]' }}
       web: true
       electron: ${{ !inputs.specs || contains(inputs.specs, 'computerUse') || contains(inputs.specs, 'realEdge') || inputs.beside || inputs.words != '' }}
       beside: ${{ inputs.beside || false }}

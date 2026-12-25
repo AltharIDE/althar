@@ -48,7 +48,8 @@
 
 use std::{
     borrow::Cow,
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
+    collections::HashMap,
     ops::Range,
     rc::Rc,
 };
@@ -631,6 +632,29 @@ struct Piece {
 struct Stretch {
     range: Range<usize>,
     line: ShapedLine,
+    /// Where each of its letters stands, by its place in the words, once asked for: found in a long one without going over
+    /// all that is before it.
+    letters: OnceCell<Vec<(usize, Pixels)>>,
+}
+
+impl Stretch {
+    /// How long one is before its letters are looked up.
+    const LONG: usize = 256;
+
+    /// The advance of all that is before a place in its words.
+    fn before(&self, at: usize) -> Pixels {
+        if self.line.len() < Self::LONG || self.line.bidi.is_some() {
+            return self.line.advance_before(at);
+        }
+        let letters = self.letters.get_or_init(|| {
+            (self.line.runs.iter())
+                .flat_map(|run| &run.glyphs)
+                .map(|glyph| (glyph.index, glyph.position.x))
+                .collect()
+        });
+        let from = letters.partition_point(|(index, _)| *index < at);
+        letters.get(from).map_or(self.line.width, |(_, x)| *x)
+    }
 }
 
 /// A place a line may end: before the piece `piece`, at `at` in the text.
@@ -1542,7 +1566,11 @@ impl Core {
             for piece in &mut self.pieces[first..=last] {
                 piece.stretch = self.stretches.len();
             }
-            self.stretches.push(Stretch { range, line });
+            self.stretches.push(Stretch {
+                range,
+                line,
+                letters: OnceCell::new(),
+            });
             at = last + 1;
         }
     }
@@ -1660,9 +1688,18 @@ impl Core {
     }
 
     /// How far into the line `at` is, by the shaping of the whole stretch.
+    /// The piece of words a place in the text is in, the pieces standing in its order.
+    fn words_at(&self, at: usize) -> usize {
+        let from = self.pieces.partition_point(|piece| piece.end <= at);
+        (self.pieces[from..].iter())
+            .position(|piece| piece.kind == Kind::Text)
+            .map(|index| from + index)
+            .expect("the words have a piece")
+    }
+
     fn across(&self, piece: &Piece, at: usize) -> Pixels {
         let stretch = &self.stretches[piece.stretch];
-        stretch.line.advance_before(at - stretch.range.start)
+        stretch.before(at - stretch.range.start)
     }
 
     /// A text's width as layout takes it: its glyphs' advances rounded up to a LayoutUnit, a 64th of a device
@@ -1999,7 +2036,9 @@ impl Core {
                 },
             };
             let (short, end) = (start_of(last), ends[last]);
-            let one_word = !(self.stops.iter()).any(|stop| stop.at > short.at && stop.at < end.at);
+            // They are in their order.
+            let after = self.stops.partition_point(|stop| stop.at <= short.at);
+            let one_word = (self.stops.get(after)).is_none_or(|stop| stop.at >= end.at);
             let width = self.width_between(short, end, cloned);
             if !one_word || width >= self.room(last, wrap) / 3. {
                 continue;
@@ -2141,9 +2180,7 @@ impl Core {
             match (cut, &frag.part) {
                 (Some(range), Part::Text { style, .. }) => {
                     let style = *style;
-                    let first_piece = (self.pieces.iter())
-                        .position(|piece| piece.kind == Kind::Text && piece.end > range.start)
-                        .expect("the words have a piece");
+                    let first_piece = self.words_at(range.start);
                     let words = self.shape_words(first_piece, range.clone(), window);
                     let frag = &mut line.frags[index];
                     frag.width = words.width;
@@ -2179,7 +2216,9 @@ impl Core {
 
     /// Breaks the context into lines no wider than `wrap`, as its `text-wrap` asks, and places what each holds; a
     /// line clamp keeps the first few, and an ellipsis cuts short a line that overflows.
-    fn lay_out(&self, wrap: Option<Pixels>, window: &Window) -> Laid {
+    /// `whole`, with all of its lines; else with its first alone, where only its size is asked: at the least width of a long
+    /// text each letter may be a line, and a million of them take gigabytes.
+    fn lay_out(&self, wrap: Option<Pixels>, whole: bool, window: &Window) -> Laid {
         // A line fits where it is up to a LayoutUnit, a 64th of a device pixel, over its room, as Chromium's
         // line breaker has it (`LineBreaker::AvailableWidthToFit` adds an epsilon to the width it has).
         let slack = px(1. / 64. / self.scale);
@@ -2202,6 +2241,8 @@ impl Core {
         let ends = breaks.ends;
         let shown = self.clamp.map_or(ends.len(), |lines| lines.min(ends.len()));
         let mut lines: Vec<LineBox> = Vec::new();
+        // How far down they reach, how wide the widest is, and whether one ends where none is forced.
+        let (mut bottom, mut widest, mut unforced) = (px(0.), px(0.), false);
         let mut open: Vec<usize> = Vec::new();
         let mut carried: Vec<usize> = Vec::new();
         let mut start = Stop {
@@ -2211,9 +2252,8 @@ impl Core {
         };
         for (index, &end) in ends[..shown].iter().enumerate() {
             let indent = if index == 0 { self.indent } else { px(0.) };
-            let top = lines.last().map_or(px(0.), |line| line.top + line.height);
             let mut line = self.line(start, end, indent, &mut open, &mut carried, window);
-            line.top = top;
+            line.top = bottom;
             if let Some(wrap) = wrap {
                 let room = wrap - indent;
                 let clamped = index + 1 == shown && shown < ends.len();
@@ -2223,16 +2263,18 @@ impl Core {
                 }
             }
             self.seen(&mut line, start, end);
-            lines.push(line);
+            bottom = line.top + line.height;
+            widest = widest.max(line.indent + line.width);
+            unforced |= !self.forced_at(line.range.end);
+            if whole || lines.is_empty() {
+                lines.push(line);
+            }
             start = Stop {
                 forced: false,
                 ..end
             };
         }
-        let widest = (lines.iter())
-            .map(|line| line.indent + line.width)
-            .fold(px(0.), Pixels::max);
-        let wrapped = lines.len() > 1 && lines.iter().any(|line| !self.forced_at(line.range.end));
+        let wrapped = shown > 1 && unforced;
         Laid {
             wrap,
             least: self.least,
@@ -2244,7 +2286,7 @@ impl Core {
                     Some(wrap) if wrapped => widest.max(wrap),
                     _ => widest,
                 },
-                lines.last().map_or(px(0.), |line| line.top + line.height),
+                bottom,
             ),
             lines,
         }
@@ -2909,9 +2951,7 @@ impl Core {
             } = &frag.part
             {
                 let style = &self.styles[*style];
-                let piece = (self.pieces.iter())
-                    .find(|piece| piece.kind == Kind::Text && piece.end > range.start)
-                    .expect("the words have a piece");
+                let piece = &self.pieces[self.words_at(range.start)];
                 // Where GPUI draws a line's baseline in a box as tall as its line height.
                 let above = baseline_in_line(
                     style.line_height * scale,
@@ -2933,16 +2973,25 @@ impl Core {
     fn reading(&self, hosts: &[usize]) -> Vec<Read> {
         let unsaid = |at: usize| self.unsaid.iter().any(|range| range.contains(&at));
         // The outermost span around `span` with a part over it: the words in it are read before it.
+        let mut hosted = vec![false; self.spans.len().max(1)];
+        hosts.iter().for_each(|span| hosted[*span] = true);
         let around = |mut span: usize| {
             let mut found = None;
             while span != ROOT {
-                if hosts.contains(&span) {
+                if hosted[span] {
                     found = Some(span);
                 }
                 span = self.spans[span].parent;
             }
             found
         };
+        // The parts read with each such span: its own, and those over spans within it.
+        let mut over: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (at, span) in hosts.iter().enumerate() {
+            if let Some(around) = around(*span) {
+                over.entry(around).or_default().push(at);
+            }
+        }
         let mut read = Vec::new();
         // Where the boxes in the span with a part over it begin: a link's picture is read after the link.
         let mut held = None;
@@ -2960,10 +3009,9 @@ impl Core {
                     parted |= self.spans[piece.span].margin.1 > Pixels::ZERO;
                     if around(piece.span) == Some(piece.span) {
                         flush(&mut words, &mut read);
-                        let over =
-                            (0..hosts.len()).filter(|at| around(hosts[*at]) == Some(piece.span));
+                        let over = over.remove(&piece.span).unwrap_or_default();
                         let at = held.take().unwrap_or(read.len());
-                        read.splice(at..at, over.map(Read::Host));
+                        read.splice(at..at, over.into_iter().map(Read::Host));
                     }
                 }
                 Kind::Atom(atom) => {
@@ -2997,15 +3045,20 @@ impl Core {
         let found =
             (self.laid.iter()).position(|laid| laid.wrap == wrap && laid.least == self.least);
         let index = found.unwrap_or_else(|| {
-            let whole = self.fit(wrap);
-            let laid = self.lay_out(wrap, window);
-            for (index, size, baseline) in whole {
-                (self.atoms[index].size, self.atoms[index].baseline) = (size, baseline);
-            }
+            let laid = self.laid_at(wrap, true, window);
             self.laid.push(laid);
             self.laid.len() - 1
         });
         &self.laid[index]
+    }
+
+    fn laid_at(&mut self, wrap: Option<Pixels>, whole: bool, window: &Window) -> Laid {
+        let fitted = self.fit(wrap);
+        let laid = self.lay_out(wrap, whole, window);
+        for (index, size, baseline) in fitted {
+            (self.atoms[index].size, self.atoms[index].baseline) = (size, baseline);
+        }
+        laid
     }
 
     /// How large it is at a width, and where its first line's baseline is. Its lines are kept only where they may be the
@@ -3015,17 +3068,18 @@ impl Core {
         if let Some(known) = known {
             return (known.size, known.baseline);
         }
-        let laid = self.at_width(wrap, window);
-        let (size, baseline) = (laid.size, laid.lines.first().map(|line| line.baseline));
+        // Those at its widest and its least are drawn nowhere.
+        let of = |laid: &Laid| (laid.size, laid.lines.first().map(|line| line.baseline));
+        let (size, baseline) = match wrap.is_none_or(|wrap| wrap <= px(0.)) {
+            true => of(&self.laid_at(wrap, false, window)),
+            false => of(self.at_width(wrap, window)),
+        };
         self.measured.push(Tried {
             wrap,
             least: self.least,
             size,
             baseline,
         });
-        if wrap.is_none_or(|wrap| wrap <= px(0.)) {
-            self.laid.retain(|laid| laid.wrap != wrap);
-        }
         (size, baseline)
     }
 
@@ -3270,18 +3324,21 @@ impl Element for Inline {
         // its first line's top to its last's bottom, as wide as the widest reach of its lines.
         let boxes: Vec<Option<Bounds<Pixels>>> = {
             let core = self.layout.0.borrow();
-            let laid = core.as_ref().and_then(|core| Some((core, core.drawn()?)));
+            let mut reach: HashMap<usize, Bounds<Pixels>> = HashMap::new();
+            if let Some((core, laid)) = core.as_ref().and_then(|core| Some((core, core.drawn()?)))
+                && !self.hosts.is_empty()
+            {
+                for line in &laid.lines {
+                    for held in &line.boxes {
+                        let one = core.box_bounds(line, held);
+                        (reach.entry(held.span))
+                            .and_modify(|all| *all = all.union(&one))
+                            .or_insert(one);
+                    }
+                }
+            }
             (self.hosts.iter())
-                .map(|(span, ..)| {
-                    let (core, laid) = laid?;
-                    (laid.lines.iter())
-                        .flat_map(|line| {
-                            (line.boxes.iter())
-                                .filter(|held| held.span == *span)
-                                .map(move |held| core.box_bounds(line, held))
-                        })
-                        .reduce(|all, one| all.union(&one))
-                })
+                .map(|(span, ..)| reach.get(span).copied())
                 .collect()
         };
         self.hosted = vec![false; self.hosts.len()];

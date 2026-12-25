@@ -612,6 +612,34 @@ fn keeps_the_tab_with_the_window_in_sight() {
     assert!(kestrel.left() >= shown.left() && kestrel.right() <= shown.right());
 }
 
+/// Every tab closed where more were open than fit: no menu of them is offered.
+#[test]
+fn offers_no_menu_of_the_tabs_once_all_are_closed() {
+    let mut app = harness::app();
+    let open = Rc::new(RefCell::new(four()));
+    let tabs = open.clone();
+    let cx = harness::open(&mut app, move |_, _| {
+        let props = ProjectTabsProps {
+            tabs: tabs.borrow().clone(),
+            lights: Lights::None,
+            ..ProjectTabsProps::default()
+        };
+        div()
+            .w(px(200.))
+            .child(ProjectTabs::new("tabs", props).on_select(|_, _, _| {}))
+            .into_any_element()
+    });
+    harness::frame(cx);
+    let offered = |cx: &mut VisualTestContext| {
+        (harness::nodes(cx).iter()).any(|node| node.node.label() == Some("All open projects"))
+    };
+    assert!(offered(cx));
+    open.borrow_mut().clear();
+    harness::after(std::time::Duration::from_secs(1), cx);
+    harness::frame(cx);
+    assert!(!offered(cx));
+}
+
 /// Tabs give way by how wide their names are, not by how wide they may be: one whose name is cut at the most a tab
 /// takes keeps that while the others shrink, as CSS shrinks a flex item from its unclamped base size.
 #[test]

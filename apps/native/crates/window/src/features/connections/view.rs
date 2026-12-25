@@ -159,6 +159,7 @@ pub fn connections(
                         }))
                         .role(Role::Region)
                         .aria_label(title))
+                    .observed()
                     .child(el(&STYLES, "columnTitle").styling(Heading::new(
                         sub(match kind {
                             ServiceKind::Hosts => "hosts-title",
