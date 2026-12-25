@@ -936,6 +936,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 220. **What is under a group that fades is seen through what it holds** (`gpui`). A renderer that keeps its last frame (184)
     draws again the squares whose drawing changed, and what is under an opaque box is left out, as hidden. In a group that
     fades as one it shows through all of it, so a change there was never drawn. An opaque box hides nothing in one.
+221. **A window that can't be drawn from its first frame is given up too** (`gpui`). A window is drawn once as it opens,
+    outside the update that hears of a panic. One there ended the opening: what opened it waited for ever, and an app that
+    goes on after panics was never told. It is caught as any other is: the app is told, the window closes, and what opened
+    it goes on.
 
 ### What the patches don't do yet
 
