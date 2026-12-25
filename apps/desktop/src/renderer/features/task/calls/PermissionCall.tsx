@@ -1,11 +1,10 @@
-import { useState } from 'react'
-
 import type { AttentionRequest } from '@althar/contracts'
 import { LinkButton } from '@althar/ui/primitives'
 import { Permission, type PermissionFocus, Permissions } from '@althar/ui/thread'
 import { words } from '@althar/words'
 
 import { permissionOf, type Reply, replyOf, waitedWords } from '../../../shared/calls/permissions'
+import { type Refused, useAfresh } from './useAfresh'
 
 /*
  * What the rules keep for the person: an agent's action that waits for them
@@ -53,15 +52,10 @@ function Held({ project, wayOut }: { project: string; wayOut: WayOut }) {
   )
 }
 
-/** The answers to a call that didn't go through: how many, and what the person wrote with the last. */
-interface Refused {
-  readonly times: number
-  readonly note?: string
-}
-
 /** A call as its card shows it, saying why it has no "always allow" where the project always asks about it, with what the person wrote where their no didn't go through. */
 const cardOf = (request: AttentionRequest, project: string, wayOut: WayOut, refused: Refused | undefined) => ({
   ...permissionOf(request),
+  memory: `permission:${request.id}`,
   ...(refused === undefined ? {} : { refused: refused.times, ...(refused.note === undefined ? {} : { unsent: refused.note }) }),
   ...(waitedWords(request, Date.now()) === undefined ? {} : { waited: waitedWords(request, Date.now()) }),
   ...(request.held === true ? { held: <Held project={project} wayOut={wayOut} /> } : {}),
@@ -75,22 +69,11 @@ export type AnswerCall = (
   always?: Reply['always'],
 ) => void | Promise<unknown>
 
-/**
- * Sends answers, and counts those that don't go through, by call, so it can
- * be answered again: the kit's card keeps an answer once given, the runtime
- * only once it took it. What the person wrote with it is there again to send.
- */
+/** Sends answers, and has the cards of those that don't go through start afresh. */
 const useAnswers = (onAnswer: AnswerCall) => {
-  const [refused, setRefused] = useState<ReadonlyMap<string, Refused>>(new Map())
+  const { refused, follow } = useAfresh()
   const send = (attentionId: string, reply: Reply) =>
-    void Promise.resolve(onAnswer(attentionId, reply.decision, reply.reason, reply.always)).then((through) => {
-      if (through !== false) return
-      const { reason } = reply
-      setRefused((now) =>
-        new Map(now).set(attentionId, { times: (now.get(attentionId)?.times ?? 0) + 1, ...(reason ? { note: reason } : {}) }),
-      )
-    })
-  // oxlint-disable-next-line althar/press-at-once -- The kit's card shows the answer from the press; this only counts one that didn't go through.
+    follow(attentionId, onAnswer(attentionId, reply.decision, reply.reason, reply.always), reply.reason)
   return { refused, send }
 }
 

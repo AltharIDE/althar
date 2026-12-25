@@ -408,3 +408,20 @@ fn brings_the_home_back_with_the_words_in_its_composer_and_says_why_where_a_chat
     home.model.dismiss_start();
     assert_eq!(home.model.start_failed(), None);
 }
+
+#[test]
+fn what_is_written_in_a_chat_that_does_not_start_comes_back_after_the_words_it_began_with() {
+    let home = home();
+    home.opened.calls.refuse("StartTask", refused());
+    home.model.start("Which file is biggest?", lead());
+    let id = home.opens.borrow()[0].clone();
+    let meanwhile = draft_key::chat(&id);
+    home.drafts
+        .set_text(&meanwhile, |_| "And which is oldest?".into());
+    home.settle();
+    assert_eq!(
+        home.drafts.text(draft_key::HOME),
+        "Which file is biggest?\n\nAnd which is oldest?"
+    );
+    assert_eq!(home.drafts.text(&meanwhile), "");
+}

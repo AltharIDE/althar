@@ -10,6 +10,7 @@ import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { AllowedBy, Decision, PermissionScope, unreachable } from '../../foundations/vocabulary'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
+import { halfWritten, useHalfWritten } from '../../lib/dom/halfWritten'
 import { Button } from '../../primitives/Button/Button'
 import { Code } from '../../primitives/Code/Code'
 import { Field } from '../../primitives/Field/Field'
@@ -102,6 +103,8 @@ export interface PermissionRequest {
   irreversible?: IrreversibleWords
   /** What the person wrote with a no that didn't go through: the no picked again, the words there to send. */
   unsent?: string
+  /** What the person is writing with a no is kept under this name while it isn't drawn, its own among every card's. */
+  memory?: string
   /** How many of the person's answers to it didn't go through: one more, and it waits in its stack again. */
   refused?: number
 }
@@ -220,6 +223,7 @@ function Card({
   scopes: allowed,
   irreversible,
   unsent,
+  memory,
   project,
   defaultDecision,
   defaultScope = PermissionScope.Exact,
@@ -232,19 +236,21 @@ function Card({
   t,
 }: CardProps) {
   const offers = offersFor({ prefix, kind, ...(asked ? { offers: asked } : {}), ...(allowed ? { scopes: allowed } : {}) })
-  const starts = unsent === undefined ? defaultDecision : Decision.Deny
+  const [again] = useState(() => unsent ?? halfWritten<string>(memory))
+  const starts = again === undefined ? defaultDecision : Decision.Deny
   const [pick, setPick] = useState<Decision>(starts !== undefined && offers.includes(starts) ? starts : (offers[0] ?? Decision.AllowOnce))
   const [scope, setScope] = useState(defaultScope)
-  const [note, setNote] = useState(unsent ?? '')
+  const [note, setNote] = useState(again ?? '')
   const name = useId()
   const title = useId()
   const noteField = useRef<HTMLInputElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const denying = pick === Decision.Deny
+  useHalfWritten(memory, !denying || phase || note.trim() === '' ? undefined : note)
   const no = refuses(pick)
 
   // Its field takes focus as the no is picked; with the words given back, only while nothing else has it.
-  const givenBack = useRef(unsent !== undefined)
+  const givenBack = useRef(again !== undefined)
   useEffect(() => {
     if (!denying) givenBack.current = false
     else if (!givenBack.current || focusIsIdle()) focusQuietly(noteField.current)

@@ -1860,6 +1860,7 @@ impl Draws {
         let mut props = QuestionProps {
             title: (question.fields.len() > 1).then(|| question.message.clone().into()),
             parts: asked,
+            memory: Some(format!("question:{}", question.attention_id).into()),
             ..QuestionProps::default()
         };
         let id = id_of("question", &question.attention_id);

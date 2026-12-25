@@ -346,7 +346,8 @@ impl RenderOnce for Storage {
                             .default_value(place.path.to_string())
                             .aria_label(t.path_of(&title))
                             .read_only(true)
-                            .focus_when(asked);
+                            .focus_when(asked)
+                            .selects_on_focus();
                         // The web's is a bare `<input readOnly>` under `.path`, not the kit's field: no frame but
                         // the class's border, and as tall as its line, Chromium's for the mono face at the
                         // class's 11px, with the class's padding and border.
