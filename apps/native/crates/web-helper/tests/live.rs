@@ -1940,7 +1940,8 @@ fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
     evaluate(&format!(
         "fetch('{tunnel}/read',{{mode:'no-cors'}}).catch(()=>0)"
     ));
-    evaluate("document.getElementById('in').click()");
+    // Pressed once this is answered: the page it goes from may be gone before it answers.
+    evaluate("void setTimeout(() => document.getElementById('in').click())");
     until("refused", &|address, _| address.ends_with("/linked"));
     assert_eq!(asked.lock().unwrap()[before..], [] as [String; 0]);
 
