@@ -40,8 +40,11 @@
     ; electron-builder's own window, which says "Installing, please wait".
     FindWindow $0 "#32770" "" $hwndparent
     FindWindow $0 "#32770" "" $hwndparent $0
-    GetDlgItem $0 $0 1000
-    SendMessage $0 ${WM_SETTEXT} 0 "STR:Updating ${PRODUCT_NAME}. It opens by itself."
+    GetDlgItem $1 $0 1000
+    SendMessage $1 ${WM_SETTEXT} 0 "STR:Updating ${PRODUCT_NAME}. It opens by itself."
+    ; And under it which folder it is at.
+    GetDlgItem $1 $0 1003
+    ShowWindow $1 ${SW_HIDE}
   ${endIf}
 
   ; A folder a process works in can't be renamed, and this one's was $INSTDIR.
