@@ -276,6 +276,20 @@ jobs:
           for name in TEMP TMP; do echo "$name=$(cygpath -w "$LOCALAPPDATA/Temp")" >> "$GITHUB_ENV"; done
       - run: bun run cut-short
         working-directory: apps/native
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          df -h; mkdir -p "$LOCALAPPDATA/tt"; cd "$LOCALAPPDATA/tt"
+          gh run download 51761929250 -R "$GITHUB_REPOSITORY" -n native-moving-windows-2025 -D p; ls -R p | head -40
+          setup="$(find p -name '*-setup.exe' | grep -i native | grep -vi fail | head -1)"; echo "$setup"
+          7z e "$setup" '$PLUGINSDIR/app*.7z' -oa > /dev/null; ls -la a; mv a/*.7z app.7z; 7z l app.7z | tail -3; 7z l -slt app.7z | grep -m3 -E 'Method|Solid'
+          cp "$GITHUB_WORKSPACE/apps/native/scripts/tmpTimes/t.nsi" .
+          nsis="$(find "$LOCALAPPDATA/electron-builder" -iname makensis.exe | grep -i bin | head -1)"; plug="$(dirname "$(find "$LOCALAPPDATA/electron-builder" -iname nsis7z.dll | grep x86-unicode | head -1)")"
+          export MSYS_NO_PATHCONV=1; plug="$(cygpath -w "$plug")"; sed -i "2i !addplugindir /x86-unicode \"${plug//\\/\\\\}\"" t.nsi
+          "$nsis" t.nsi | tail -4; here="$(cygpath -w "$PWD")"
+          for round in 1 2; do for how in init silent shown; do for on in "$here\\o" 'D:\a\_temp\o'; do
+            ./t.exe "/how=$how" "/to=$on-$how-$round" || true; done; done; done
+          cat said.txt; for on in "$LOCALAPPDATA/tt/z" /d/a/_temp/z; do time 7z x app.7z -o"$on" > /dev/null; done
 
   # Whether a run was all of it, and passed: what release.yml asks for by this job's name, as a run of the move alone passes too.
   whole:

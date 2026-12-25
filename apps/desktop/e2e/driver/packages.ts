@@ -219,6 +219,13 @@ export const installElectron = async (home: string, from?: string) => {
   await expect.poll(() => inPlace(home)).toBe(from === undefined ? 'electron' : 'published')
 }
 
+/** Puts the native app in the app's place on Windows, by hand. */
+export const installNative = async (home: string) => {
+  execFileSync(packageIn(NATIVES), ['/S'], { stdio: 'inherit' })
+  await installerGone()
+  expect(inPlace(home)).toBe('native')
+}
+
 /** Waits until Windows' installer has ended, which goes on a little after the app is in its place. */
 export const installerGone = () =>
   expect

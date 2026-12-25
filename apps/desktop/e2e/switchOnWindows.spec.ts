@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -13,11 +13,14 @@ import {
   inPlace,
   installElectron,
   installerGone,
+  installNative,
+  logOf,
   NATIVES,
   NEWER,
   openElectron,
   pressIcon,
   serveRelease,
+  throughNative,
 } from './driver/packages'
 import { ownKeyring } from './moved'
 
@@ -132,24 +135,33 @@ test('Althar opened over and over while it is updating, the update still goes in
 })
 
 test('quit and opened again while the update goes in, Althar stays open, and the update goes in the next time', async () => {
-  const { home, open, end } = await updating('quit-and-opened')
-  let from = 0
+  const home = mkdtempSync(join(tmpdir(), 'althar-updates-'))
+  await installNative(home)
+  const place = join(process.env.LOCALAPPDATA ?? '', 'Programs', 'althar')
+  // A folder of its own for each time it goes in.
+  const put = () => statSync(place).birthtimeMs
+  const before = put()
+  const release = await serveRelease(NATIVES)
+  const watcher = watchGap('quit-and-opened')
+  const from = Date.now()
+  const open = async () => {
+    const at = logOf(home).length
+    const app = await throughNative(home, release.url, at, ownKeyring(), false)
+    await expect.poll(() => logOf(home).slice(at), { timeout: budget.large }).toContain('message="Update ready"')
+    return app
+  }
   try {
-    const first = await open()
-    from = Date.now()
-    await first.page.evaluate('window.close()').catch(() => undefined)
-    await first.gone()
+    await (await open()).quit(true)
     await expect.poll(installing).toBe(true)
     const again = await open()
     await installerGone()
-    expect([inPlace(home), ...beside()]).toEqual(['electron'])
-    expect((await again.update())?.ready).toBe(NEWER)
-    await again.page.evaluate('window.close()').catch(() => undefined)
-    await again.gone()
-    await expect.poll(() => inPlace(home), { timeout: budget.large }).toBe('native')
+    expect([inPlace(home), put(), ...beside()]).toEqual(['native', before])
+    await again.quit(true)
+    await expect.poll(put, { timeout: budget.large }).not.toBe(before)
     await installerGone()
   } finally {
-    await end(from)
+    release.close()
+    for (const line of phases(await watcher.saw(), from)) console.warn('GAP quit-and-opened', line)
   }
   expect(beside()).toEqual([])
 })
