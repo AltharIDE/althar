@@ -8,11 +8,10 @@ draws a picture, once more with the mends that came with this page. 2x was last 
 | light | 2,984 | 38 | 28 |
 | dark | 2,985 | 39 | 26 |
 
-28 stories fail somewhere, all but two of them in both themes. What is accepted is in `conformance/accepted.json`, 51 entries, each with its reason.
+28 stories fail somewhere, all but two of them in both themes; `screens-newproject--long`, one of them, is mended since and left out below. What is accepted is in `conformance/accepted.json`, 51 entries, each with its reason.
 
-## Seen by a person (3)
+## Seen by a person (2)
 
-- `screens-newproject--long`: the web scrolls a page too wide for its window sideways to the field it focuses, 127 px; native leaves it where it is.
 - `setup-connectcard--long-name`, `thread-question--long-words`: a word of 200 letters breaks one letter sooner or later than Chromium breaks it, so
   the lines after it hold other letters. In the first, a line that a word too long for it follows is also centred 2 px to the left. Only a word longer
   than its line does this.

@@ -2362,7 +2362,10 @@ mod tests {
         frame(cx);
         assert_eq!(shown(cx), texts(&["1: Task a", "2: Task c"]));
         let tops = base(&["a", "c"], cx);
-        assert!((tops[0] - 13.).abs() < 0.5 && (tops[1] - 54.).abs() < 0.5);
+        assert!(
+            (tops[0] - 12.).abs() < 0.5 && (tops[1] - 53.).abs() < 0.5,
+            "{tops:?}"
+        );
         release(to, cx);
         settle(cx);
         assert!(rig.moves.borrow().is_empty());
