@@ -867,6 +867,8 @@ mod tests {
         StatefulInteractiveElement as _, Styled as _, Window, div, point, px, size,
     };
 
+    use althar_kit_reads::markdown::Markdown;
+
     use super::{AROUND, Block, Blocks, DrawnOf, Ending, NameAt, SaysItself, VirtualBlocks};
     use crate::{
         flow_test::{app, frame, keys, nodes, open, opus},
@@ -1552,6 +1554,51 @@ mod tests {
         assert!((1..200).all(|block| at(block - 1) < at(block)));
         // Drawn where it isn't seen: the thread is where it was, at its bottom.
         assert!(thread.follows());
+    }
+
+    /// A message long enough to be drawn in part itself, and a list, code and a table in one that are.
+    #[test]
+    fn all_of_a_long_message_is_copied_what_isnt_drawn_too() {
+        let lines = |each: &dyn Fn(usize) -> String, count: usize| -> String {
+            (0..count).map(each).collect::<Vec<_>>().join("\n")
+        };
+        let code = lines(&|at| format!("let a = ({at});"), 2_000);
+        let rows = lines(&|at| format!("| why | ({at}) |"), 400);
+        for (what, said, count) in [
+            ("blocks", lines(&|at| format!("Said ({at}).\n"), 400), 400),
+            ("a list", lines(&|at| format!("- item ({at})"), 700), 700),
+            ("code", format!("```\n{code}\n```"), 2_000),
+            ("a table", format!("| a | b |\n| - | - |\n{rows}"), 400),
+        ] {
+            let mut app = app();
+            let (thread, _) = long_thread(1);
+            let selection = app.update(|cx| cx.new(|_| Selection::new()));
+            let (shown, over, said) = (thread.clone(), selection.clone(), said.clone());
+            let cx = open(&mut app, move |_, _| {
+                let said = said.clone();
+                let draw = move |_: usize, window: &mut Window, cx: &mut App| {
+                    let text = Markdown::new("said", said.clone());
+                    let turn = Turn::model("turn", ModelInfo::default());
+                    vec![Held::part(turn.part(El::new().element(text)), window, cx)]
+                };
+                let list = VirtualBlocks::new(&shown, draw).ending(ending);
+                let face = TaskFace::new("face")
+                    .blocks(&shown, list)
+                    .selecting(Selecting::new(&over));
+                div().w(px(900.)).h(px(800.)).child(face).into_any_element()
+            });
+            (0..3).for_each(|_| frame(cx));
+            cx.simulate_click(point(px(60.), px(400.)), Modifiers::none());
+            frame(cx);
+            keys(&mod_key("a"), cx);
+            frame(cx);
+            keys(&mod_key("c"), cx);
+            frame(cx);
+            let copied = cx.update(|_, cx| cx.read_from_clipboard()).expect("a copy");
+            let copied = copied.text().expect("its words");
+            let missing = (0..count).filter(|at| !copied.contains(&format!("({at})")));
+            assert_eq!(missing.count(), 0, "{what}, of {count}");
+        }
     }
 
     fn mod_key(key: &str) -> String {
