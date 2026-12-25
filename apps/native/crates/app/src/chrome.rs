@@ -201,6 +201,30 @@ pub fn without_frame(window: &Window) {
 #[cfg(not(target_os = "linux"))]
 pub fn without_frame(_window: &Window) {}
 
+/// Puts a window where AppKit centres one, a little above the middle, as Electron asks it to: GPUI centres by the middle.
+#[cfg(target_os = "macos")]
+pub fn centre(window: &Window) {
+    use objc2::{msg_send, runtime::AnyObject};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(RawWindowHandle::AppKit(handle)) =
+        HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
+    else {
+        return;
+    };
+    let view = handle.ns_view.as_ptr().cast::<AnyObject>();
+    // SAFETY: the view of a window that is open, asked on the main thread, where GPUI's windows live.
+    unsafe {
+        let window: *mut AnyObject = msg_send![view, window];
+        if !window.is_null() {
+            let _: () = msg_send![window, center];
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn centre(_window: &Window) {}
+
 /// The edge or corner `at` is on, in a window of `size`; none inside it.
 fn edge_at(at: Point<Pixels>, size: Size<Pixels>) -> Option<ResizeEdge> {
     let (left, top) = (at.x < EDGE, at.y < EDGE);

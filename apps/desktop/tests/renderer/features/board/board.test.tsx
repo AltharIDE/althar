@@ -1995,6 +1995,35 @@ describe('every state the board shows', () => {
     expect(running('2026-09-25T06:56:00.000Z', NOW)).toBe('6d 3h')
   })
 
+  it('has a stuck call answerable again where its answer didn’t go through', async () => {
+    const stuckOn = task({ taskId: 't3', threadId: 'th3', title: 'Ship it', slug: 'ship-it', phase: 'running', step: 'implement' })
+    const answerStuck = vi.fn(async () => Promise.reject(new ApiError({ reason: 'SqlError', message: 'Althar couldn’t record that.' })))
+    const { client } = fakeClient({ answerStuck, getBoard: vi.fn(async () => ({ ...all, tasks: [...all.tasks, stuckOn] })) })
+    const Dock = () => {
+      const model = useBoard('p1')
+      return (
+        <>
+          <DockView
+            target={{ kind: 'call', id: 's-implement-session_ended' }}
+            model={model}
+            agents={agents}
+            project="kestrel"
+            now={NOW}
+            onClose={vi.fn()}
+            onTask={vi.fn()}
+            onChanges={vi.fn()}
+          />
+          <p>{model.error}</p>
+        </>
+      )
+    }
+    withServices(<Dock />, client)
+    const dock = await screen.findByRole('complementary', { name: 'Beside the board' })
+    await userEvent.click(within(dock).getByRole('button', { name: /^Abandon/ }))
+    expect(await screen.findByText('Althar couldn’t record that.')).toBeTruthy()
+    expect(await within(dock).findByRole('button', { name: /^Abandon/ })).toBeTruthy()
+  })
+
   it('holds a stuck call, waiting plans, settled work, and says why an answer didn’t go through', async () => {
     const answerStuck = vi.fn(async () => {})
     // A stuck call waits on its task, which its board shows: a call on a task no board shows is on none.

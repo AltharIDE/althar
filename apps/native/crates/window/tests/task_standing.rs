@@ -153,3 +153,31 @@ fn opens_with_what_was_asked_once_the_threads_start_is_held() {
     assert!(opening_of(&asked, true, now).is_none());
     assert!(opening_of(&snapshot(json!({}), json!({})), false, now).is_none());
 }
+
+#[test]
+fn a_reviews_thread_opens_with_the_pull_request_it_reviews() {
+    let now = "2026-10-07T09:12:00Z".parse().unwrap();
+    let opened = |product: &str| {
+        let review = json!({
+            "additions": 3, "author": "mira", "blocking": 0, "deletions": 1, "findings": 0, "number": 12,
+            "outside": false, "posted": null, "product": product, "repository": "kestrel/api",
+            "title": "Retry the refunds", "url": "https://code.test/12", "verdict": null,
+        });
+        let asked = snapshot(
+            json!({ "request": "Review it", "review": review }),
+            json!({}),
+        );
+        let Some(RoundBlock::Block(Block::You(you))) = opening_of(&asked, false, now) else {
+            panic!("it opens with nothing");
+        };
+        serde_json::to_value(you.links).unwrap()
+    };
+    assert_eq!(
+        opened("github"),
+        json!([{
+            "kind": "change", "product": "github", "key": "PR #12", "title": "Retry the refunds",
+            "url": "https://code.test/12", "state": "open", "repository": "kestrel/api",
+        }])
+    );
+    assert_eq!(opened("gitlab")[0]["key"], "PR !12");
+}

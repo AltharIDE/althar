@@ -3,14 +3,16 @@
 
 use std::rc::Rc;
 
+use althar_client::{HERE, Workspace};
 use althar_kit_setup::task_folders::{
     Disk, FinishedFolder, HeldFolder, TaskFolders, TaskFoldersProps,
 };
+use althar_words::words;
 
 use super::choices::alike;
 use super::task_folders::TaskFoldersModel;
 use crate::navigation::Place;
-use crate::shared::words::ago;
+use crate::shared::words::{ago, name_of};
 use crate::views::Goes;
 
 /// The row; none until it is read. `workspace` is whose tasks they are, by its id, for opening one.
@@ -18,7 +20,7 @@ pub fn task_folders(
     model: &Rc<TaskFoldersModel>,
     lit: bool,
     goes: &Goes,
-    workspace: &str,
+    workspace: &Workspace,
 ) -> Option<TaskFolders> {
     let wait = model.wait()?;
     let read = model.folders();
@@ -72,13 +74,18 @@ pub fn task_folders(
             waits.set_wait(wait);
         }
     });
+    // A workspace's finished tasks keep their commits there.
+    if workspace.id != HERE {
+        let home = name_of(workspace).name;
+        row = row.kept_on(move |count| words().app.settings.setting.kept_on(&home, count));
+    }
     if model.removes() {
         let (cleans, removes) = (model.clone(), model.clone());
         row = row
             .on_clean_up(move |_, _| cleans.clean_up())
             .on_remove(move |id, _, _| removes.remove(id));
     }
-    let (opens, goes, on) = (model.clone(), goes.clone(), workspace.to_owned());
+    let (opens, goes, on) = (model.clone(), goes.clone(), workspace.id.clone());
     Some(row.on_open(move |id, _, cx| {
         if let Some(thread) = opens.thread_of(id) {
             goes.go(Place::thread(thread).in_workspace(on.clone()), cx);
