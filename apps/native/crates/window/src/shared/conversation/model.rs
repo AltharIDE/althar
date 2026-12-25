@@ -569,20 +569,13 @@ impl<S: Head> Conversation<S> {
         self.inner.talking.update(|talking| {
             talking.sending.insert(sending.clone());
         });
-        let pressed = self.inner.workspace.press(press);
+        let pressed = self.inner.workspace.press_after(first, press);
         let conversation = self.clone();
         let has = Rc::new(Cell::new(false));
         let taken = has.clone();
         let accepted = outgoing.on_accepted.clone();
         let acting = self.act(SEND, async move {
-            let sent = match first {
-                Some(first) => first.await,
-                None => Ok(()),
-            };
-            let sent = match sent {
-                Ok(()) => pressed.await,
-                Err(failed) => Err(failed),
-            };
+            let sent = pressed.await;
             conversation.inner.talking.update(|talking| {
                 talking.sending.remove(&sending);
             });

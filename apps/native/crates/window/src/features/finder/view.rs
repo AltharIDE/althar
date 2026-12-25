@@ -231,6 +231,7 @@ fn row_of(index: usize, row: &Row, on: &On, morph: &Morph, cx: &App) -> El {
             })
             .collect();
         el(&PARTS, "passage")
+            .attr("dir", "auto")
             .tag("span")
             .element(marked(&pieces, cx))
     });
@@ -280,6 +281,7 @@ fn row_of(index: usize, row: &Row, on: &On, morph: &Morph, cx: &App) -> El {
             .tag("span")
             .child(
                 el(&PARTS, "title")
+                    .attr("dir", "auto")
                     .tag("span")
                     .when(row.top, |title| {
                         title.style("font-size", "14px").style("font-weight", "500")

@@ -253,7 +253,8 @@ jobs:
     name: Native kit by area
     if: ${{ !inputs.specs && !inputs.tests && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Twelve minutes from a cache; from none, a slow runner takes the better part of an hour to build it.
+    timeout-minutes: 100
     defaults:
       run:
         working-directory: apps/native
