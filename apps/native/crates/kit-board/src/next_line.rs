@@ -778,9 +778,15 @@ impl NextLine {
         let view = f32::from(window.viewport_size().height);
         // Apart from what else the line keeps, which its rows may read: more coming in has those there stay as they are. Gone
         // with the lane, so one come back to starts with its first again.
-        let coming_in = window.use_passing_state((id.clone(), "came"), cx, |_, _| 0usize);
-        let came = coming(shown.len(), *coming_in.read(cx), whole, view);
-        coming_in.update(cx, |kept, _| *kept = came);
+        // Drawn larger or smaller, it is all drawn anew, and has its first rows first too.
+        let large = (window.scale_factor(), window.rem_size());
+        let coming_in = window.use_passing_state((id.clone(), "came"), cx, |_, _| (0usize, large));
+        let had = match *coming_in.read(cx) {
+            (came, was) if was == large => came,
+            _ => 0,
+        };
+        let came = coming(shown.len(), had, whole, view);
+        coming_in.update(cx, |kept, _| *kept = (came, large));
         state.update(cx, |kept, _| kept.came = came);
         if came < shown.len() {
             window.on_next_frame(move |_, cx| coming_in.update(cx, |_, cx| cx.notify()));

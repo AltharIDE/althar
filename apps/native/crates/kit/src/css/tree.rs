@@ -71,6 +71,31 @@ pub struct Node {
     pub worn: OnceCell<Rc<Worn>>,
 }
 
+/// The properties of an inline style that say where a box is, how large, and how it fades: its own, inherited by nothing.
+const OWN: [&str; 21] = [
+    "bottom",
+    "flex",
+    "flex-basis",
+    "grid-template-columns",
+    "grid-template-rows",
+    "height",
+    "inset",
+    "left",
+    "margin",
+    "margin-bottom",
+    "margin-left",
+    "margin-top",
+    "max-height",
+    "max-width",
+    "min-height",
+    "min-width",
+    "opacity",
+    "right",
+    "top",
+    "transform",
+    "width",
+];
+
 /// What the first element of a component is, as it is drawn in a foreign element's place ([`Tree::stand`]).
 #[derive(Hash)]
 pub struct Worn {
@@ -87,9 +112,10 @@ impl Node {
             class.hash(hasher);
         }
         self.attrs.hash(hasher);
-        // How it is moved or fades is its own box's: nothing under it or beside it reads it, and it may change each frame.
+        // Where it is and how large, and how it fades, are its own box's: nothing under it or beside it reads them but as it is
+        // laid out, and they may change each frame.
         for (name, value) in &self.inline {
-            if !matches!(&**name, "transform" | "opacity") {
+            if !OWN.contains(&&**name) {
                 (name, value).hash(hasher);
             }
         }
@@ -103,8 +129,9 @@ impl Node {
             self.container_block,
         )
             .hash(hasher);
-        if let Some((name, (width, height))) = &self.container {
-            (name, width.to_bits(), height.to_bits()).hash(hasher);
+        if let Some((name, size)) = &self.container {
+            name.hash(hasher);
+            super::resolve::as_container(&self.classes, (name.as_deref(), *size), hasher);
         }
     }
 

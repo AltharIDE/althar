@@ -17,6 +17,7 @@
 
 use std::{
     cell::RefCell,
+    collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
 };
@@ -123,6 +124,65 @@ pub struct Applied {
     pub rule: u32,
 }
 
+fn compare(cmp: Cmp, value: f32, to: f32) -> bool {
+    match cmp {
+        Cmp::Less => value < to,
+        Cmp::AtMost => value <= to,
+        Cmp::More => value > to,
+        Cmp::AtLeast => value >= to,
+    }
+}
+
+type Classes = Vec<(u16, &'static str)>;
+/// The container a `@container` asks, where it names one, and one thing it asks of it.
+type Query = (Option<&'static str>, Term);
+
+thread_local! {
+    /// What the sheets' `@container`s ask, of as many sheets.
+    static QUERIES: RefCell<(usize, Rc<[Query]>)> = RefCell::new((0, Rc::new([])));
+    /// The containers, by their classes, whose size itself something in them has read (`cqw`).
+    static MEASURED: RefCell<HashSet<Classes>> = RefCell::default();
+}
+
+/// What the size of a container of the `classes` is to what is in it, for a part there to be told it changed: what each
+/// query answers, and the size itself only where something in one of its classes reads it. One a few pixels wider is mostly
+/// the same to all it holds.
+pub fn as_container(
+    classes: &[(u16, &'static str)],
+    (name, size): (Option<&str>, (f32, f32)),
+    hasher: &mut impl Hasher,
+) {
+    let queries = QUERIES.with_borrow_mut(|(sheets, queries)| {
+        let count = sheet::count();
+        if *sheets != count {
+            (*sheets, *queries) = (count, sheet::container_queries().into());
+        }
+        queries.clone()
+    });
+    for (asked, term) in &*queries {
+        if asked.is_some_and(|asked| name != Some(asked)) {
+            continue;
+        }
+        match *term {
+            Term::Width(cmp, to) => compare(cmp, size.0, to).hash(hasher),
+            Term::Height(cmp, to) => compare(cmp, size.1, to).hash(hasher),
+            _ => {}
+        }
+    }
+    if MEASURED.with_borrow(|all| all.contains(classes)) {
+        size_key(size).hash(hasher);
+    }
+}
+
+/// Says that the size itself of a container of the `classes` is read, not only what its queries answer.
+pub fn reads_size(classes: &[(u16, &'static str)]) {
+    MEASURED.with_borrow_mut(|all| {
+        if !all.contains(classes) {
+            all.insert(classes.to_vec());
+        }
+    });
+}
+
 fn holds(
     sheet: &Sheet,
     conditions: &[u16],
@@ -131,12 +191,6 @@ fn holds(
     media: &Media,
     starting: bool,
 ) -> bool {
-    let compare = |cmp: Cmp, value: f32, to: f32| match cmp {
-        Cmp::Less => value < to,
-        Cmp::AtMost => value <= to,
-        Cmp::More => value > to,
-        Cmp::AtLeast => value >= to,
-    };
     let term = |term: &Term, size: &dyn Fn() -> (f32, f32)| match *term {
         Term::Width(cmp, to) => compare(cmp, size().0, to),
         Term::Height(cmp, to) => compare(cmp, size().1, to),
@@ -268,6 +322,9 @@ fn container_size(tree: &Tree, node: u32, pseudo: bool, media: &Media) -> (f32, 
     while let Some(at) = above {
         let at = tree.node(at);
         if let Some((_, (width, height))) = at.container {
+            if across.is_none() || (at.container_block && down.is_none()) {
+                reads_size(&at.classes);
+            }
             across = across.or(Some(width));
             if at.container_block {
                 down = down.or(Some(height));
