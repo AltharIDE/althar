@@ -1724,6 +1724,25 @@ describe('a task', () => {
     )
   })
 
+  it('has what the person changed a goal to there again where that didn’t hold', async () => {
+    const goal = nextGoal(null, { action: 'set', objective: 'Verify staging' })
+    const now = { ...thread(), task: { ...thread().task, goal } }
+    const setThreadGoal = vi.fn<Client['setThreadGoal']>(async () => {
+      throw new ApiError({ reason: 'SqlError', message: 'Althar couldn’t record that.' })
+    })
+    const { client } = fakeClient({ getThread: vi.fn(async () => now), setThreadGoal })
+    withServices(<Task />, client)
+    const line = within(await screen.findByRole('region', { name: 'Goal' }))
+    await userEvent.click(line.getByRole('button', { expanded: false }))
+    await userEvent.click(line.getByRole('button', { name: 'Edit' }))
+    await userEvent.type(line.getByRole('textbox', { name: 'Objective' }), ' and production')
+    await userEvent.click(line.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Althar couldn’t record that.')).toBeTruthy()
+    expect(line.getByRole('textbox', { name: 'Objective' })).toHaveProperty('value', 'Verify staging and production')
+    await userEvent.click(line.getByRole('button', { name: 'Cancel' }))
+    expect(line.getByText('Verify staging')).toBeTruthy()
+  })
+
   it('keeps the goal visible across a stale read and routes its controls through the goal command', async () => {
     let now = thread()
     let accept: () => void = () => undefined
