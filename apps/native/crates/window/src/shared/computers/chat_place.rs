@@ -9,7 +9,7 @@ use althar_client::reads::cache::Watch;
 use althar_client::reads::keys;
 use althar_contract::{BoardTask, Machine, ProjectInk};
 
-use crate::data::boards::board_snapshot_of;
+use crate::data::boards::board_read;
 use crate::features::home::ask::ChatPlace;
 use crate::features::home::needs::ProjectRef;
 use crate::shared::words::name_of;
@@ -59,6 +59,6 @@ pub fn chats_in(tasks: &[BoardTask]) -> bool {
 pub fn chats_kept(workspace: &Workspace, place: &ChatPlace) -> Option<bool> {
     let synced = workspace.synced();
     let board = synced.store().screens().board(&place.project_id);
-    let board = board_snapshot_of(&board.read(&synced.snapshot()))?;
+    let board = board_read(&board.read(&synced.snapshot()))?;
     Some(chats_in(&board.tasks))
 }

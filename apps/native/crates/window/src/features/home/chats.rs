@@ -24,6 +24,7 @@ use althar_contract::{
     BoardTask, Lane, MarkTaskDonePayload, PinTaskPayload, PlanStep, RenameTaskPayload, SendPayload,
     StartTaskPayload, ThreadItem, ThreadSnapshot, calls,
 };
+use althar_store::screens::Board;
 use althar_store::wire::CollectionKey;
 use althar_words::{types::AppProjectsChats, words};
 use jiff::Timestamp;
@@ -183,6 +184,10 @@ impl ChatsModel {
     ) -> ChatsModel {
         let store = workspace.clone();
         let id = place.clone();
+        // The place's chats as last read, for as long as the store's board of it is the same: hundreds, asked for several
+        // times each time the home is drawn.
+        type Read = (Arc<Board>, Vec<Arc<BoardTask>>);
+        let read: RefCell<Option<Read>> = RefCell::default();
         let source: Source = Rc::new(move || {
             let Some(id) = &id else {
                 return Vec::new();
@@ -190,9 +195,19 @@ impl ChatsModel {
             let synced = store.synced();
             let snapshot = synced.snapshot();
             let board = synced.store().screens().board(id).read(&snapshot);
-            board_snapshot_of(&board)
-                .map(|board| board.tasks.into_iter().map(Arc::new).collect())
-                .unwrap_or_default()
+            let mut read = read.borrow_mut();
+            if let Some((was, chats)) = read.as_ref()
+                && Arc::ptr_eq(was, &board)
+            {
+                return chats.clone();
+            }
+            let chats: Vec<_> = (board_snapshot_of(&board).into_iter())
+                .flat_map(|board| board.tasks)
+                .filter(|task| task.scratch == Some(true))
+                .map(Arc::new)
+                .collect();
+            *read = Some((board, chats.clone()));
+            chats
         });
         ChatsModel::from_source(workspace, drafts, coordinators, place, ways, scope, source)
     }
