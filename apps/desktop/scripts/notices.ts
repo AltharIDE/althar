@@ -301,9 +301,11 @@ export const bundled = (folders: readonly string[]) => {
   const found = new Set<string>()
   const copied = new Set<string>()
   for (const folder of folders) {
-    const scripts = globSync('**/*.js', { cwd: folder }).filter((script) => !script.startsWith('node_modules'))
+    const scripts = globSync('**/*.js', { cwd: folder })
+      .map((script) => script.replaceAll('\\', '/'))
+      .filter((script) => !script.startsWith('node_modules'))
     for (const script of scripts) {
-      const whole = COPIED.find(([at]) => at.test(dirname(script).replaceAll('\\', '/')))?.[1]
+      const whole = COPIED.find(([at]) => at.test(dirname(script)))?.[1]
       if (whole !== undefined) {
         copied.add(whole)
         continue
