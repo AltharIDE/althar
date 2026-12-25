@@ -14,7 +14,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { testAgentWorker } from '../../../../packages/worker-protocol/integration/workerAgentClient'
@@ -115,6 +115,13 @@ const shop = (home: string, remote: string) => {
   return repo
 }
 
+/** What the window shows as its seeding fails, kept beside what is written: a runner's is gone with it. */
+const failed = async (window: { screenshot(options: { path: string }): Promise<unknown> }) => {
+  const out = resolve(import.meta.dir, '../out/windows')
+  mkdirSync(out, { recursive: true })
+  await window.screenshot({ path: join(out, 'seeding-failed.png') }).catch(() => undefined)
+}
+
 const seed = async () => {
   const repo = shop(HOME, REMOTE)
   const app = await launchElectron(HOME, ENV, {})
@@ -168,6 +175,9 @@ const seed = async () => {
     await views.getByRole('radio', { name: 'Tasks' }).click()
 
     await showPanes(window, { conversation: true, board: true })
+  } catch (error) {
+    await failed(window)
+    throw error
   } finally {
     await app.close()
   }
@@ -218,6 +228,9 @@ const seedWaiting = async () => {
     await expect(window.getByRole('region', { name: 'Its folders' }).getByText(PLAIN.unused, { exact: true })).toBeVisible()
     await window.getByRole('button', { name: new RegExp(`^Create ${PLAIN.unused}`) }).click()
     await expect(window.getByRole('heading', { name: PLAIN.unused, level: 1 })).toBeVisible()
+  } catch (error) {
+    await failed(window)
+    throw error
   } finally {
     await app.close()
   }
@@ -279,6 +292,9 @@ const seedBusy = async () => {
         .getByText(/Offline/)
         .first(),
     ).toBeVisible({ timeout: 60_000 })
+  } catch (error) {
+    await failed(window)
+    throw error
   } finally {
     await app.close()
   }
