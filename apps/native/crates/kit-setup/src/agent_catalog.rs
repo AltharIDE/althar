@@ -816,7 +816,18 @@ fn connection_form(form: Form, window: &mut Window, cx: &mut App) -> Option<Dial
                         cx.notify();
                     });
                     if let Some(on_save) = &on_save {
-                        on_save(&draft, on_close.clone(), window, cx);
+                        // Closed since, or written in, it isn't this save's to close: another may be open, and what
+                        // was written is to be saved too.
+                        let (form, close) = (filled.downgrade(), on_close.clone());
+                        let closes: Saved = Rc::new(move |cx| {
+                            let as_saved = form
+                                .upgrade()
+                                .is_some_and(|filled| filled.read(cx).typed == typed);
+                            if as_saved {
+                                close(cx);
+                            }
+                        });
+                        on_save(&draft, closes, window, cx);
                     }
                 }
                 Err((key, message)) => filled.update(cx, |filled, cx| {
@@ -1342,6 +1353,76 @@ mod tests {
         let add = named(cx, Role::Button, said.add_command).expect("add");
         assert_eq!(browse.bounds.center().y, add.bounds.center().y);
         assert_eq!(add.bounds.left() - browse.bounds.right(), px(8.));
+    }
+
+    /// As a save goes through, it closes its own form as it was saved, never one opened or written in since.
+    #[test]
+    fn a_save_closes_the_form_it_saved_alone() {
+        use std::cell::RefCell;
+
+        use crate::harness::{app, click, frame, named, of_role, open, press};
+        use gpui_kit::{Role, VisualTestContext, prelude::*};
+
+        let saves: Rc<RefCell<Vec<Saved>>> = Rc::default();
+        let held = saves.clone();
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            let held = held.clone();
+            let props = AgentCatalogProps {
+                active: true,
+                ..AgentCatalogProps::default()
+            };
+            AgentCatalog::new("more", props)
+                .on_save(move |_, saved, _, _| held.borrow_mut().push(saved))
+                .into_any_element()
+        });
+        let said = &words().kit.setup.agent_catalog;
+        let write = |label: &str, words: &str, cx: &mut VisualTestContext| {
+            let field = named(cx, Role::TextInput, label).expect(label);
+            click(field.bounds.center(), cx);
+            cx.simulate_input(words);
+            frame(cx);
+        };
+        let name = |cx: &mut VisualTestContext| {
+            named(cx, Role::TextInput, said.name)
+                .and_then(|field| field.node.value().map(str::to_owned))
+        };
+        let through = |cx: &mut VisualTestContext| {
+            let saved = saves.borrow_mut().remove(0);
+            cx.update(|_, cx| saved(cx));
+            frame(cx);
+            frame(cx);
+        };
+        press(said.add_command, cx);
+        frame(cx);
+        write(said.name, "First", cx);
+        write(said.executable, "agent", cx);
+        press(said.save, cx);
+        assert_eq!(saves.borrow().len(), 1);
+        press(said.close, cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        frame(cx);
+        frame(cx);
+        assert!(of_role(cx, Role::Dialog).is_empty());
+        press(said.add_command, cx);
+        frame(cx);
+        write(said.name, "Second", cx);
+        write(said.executable, "agent", cx);
+        through(cx);
+        assert_eq!(name(cx).as_deref(), Some("Second"));
+        press(said.save, cx);
+        write(said.name, "2", cx);
+        let written = name(cx);
+        through(cx);
+        assert_eq!(name(cx), written);
+        press(said.save, cx);
+        through(cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        frame(cx);
+        frame(cx);
+        assert_eq!(name(cx), None);
     }
 
     fn goose() -> CatalogAgent {
