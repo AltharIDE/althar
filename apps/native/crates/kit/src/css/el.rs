@@ -1281,7 +1281,7 @@ struct Look {
     turns: f32,
     /// Whether what is snapped to a pixel in it is snapped from the whole pixel it stands nearest, at rest too, as what
     /// a transform draws is: Chromium lets go of the fraction of a pixel its box stands at under `will-change:
-    /// transform`, and once an animation that holds its last frame has scaled it.
+    /// transform`, and where an animation that holds its last frame scales it.
     whole: bool,
     /// The lengths of its box a transition moves now ([`SPANS`]), `None` where they are as its style has them.
     spans: Option<Box<Spans>>,
@@ -2693,7 +2693,8 @@ impl Build {
         };
         let mut now = at(progress);
         let scales = |(_, look): &(f32, Look)| look.scale != 1. || look.across != 1.;
-        now.whole |= !live && looks.iter().any(scales);
+        // From its start, as it stands on one while it is scaled.
+        now.whole |= animation.forwards && looks.iter().any(scales);
         now.inks =
             look.inks || declared.background.contains(&true) || declared.colour.contains(&true);
         // `scale` scales what is under it, the element's own `transform` too: one it moves is that much less far.
