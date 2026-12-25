@@ -1415,6 +1415,10 @@ describe('a task', () => {
       }),
     )
     withServices(<Task />, client)
+    // A message half written meanwhile is the person's, and stays.
+    await userEvent.click(await screen.findByRole('radio', { name: /Conversation/ }))
+    await userEvent.type(await screen.findByRole('textbox', { name: /^Tell / }), 'And then')
+    await userEvent.click(screen.getByRole('radio', { name: /Outputs/ }))
     const outputs = within(await screen.findByRole('article', { name: 'Add a retry' }))
     await userEvent.click(outputs.getByRole('button', { name: 'Merge into main on this Mac' }))
     expect(await outputs.findByText(/It conflicts with main in README\.md\./)).toBeTruthy()
@@ -1427,6 +1431,8 @@ describe('a task', () => {
       ),
     )
     expect(outputs.queryByRole('button', { name: 'Ask the lead to resolve it' })).toBeNull()
+    await userEvent.click(screen.getByRole('radio', { name: /Conversation/ }))
+    expect(await screen.findByRole('textbox', { name: /^Tell / })).toHaveProperty('value', 'And then')
   })
 
   it('says what merged in each of several repositories, pushes them all, and names the branch a conflict is with', async () => {
