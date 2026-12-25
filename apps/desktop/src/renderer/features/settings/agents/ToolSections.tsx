@@ -481,7 +481,16 @@ export function SkillsSection({ start, workspace }: { start: StartModel; workspa
           title={toolText.skills.title}
           headingLevel={2}
           action={
-            <Button variant="quiet" size="small" icon="plus" onClick={() => setAdding(true)}>
+            <Button
+              variant="quiet"
+              size="small"
+              icon="plus"
+              onClick={() => {
+                // What went wrong of another, said on the page, isn't this one's.
+                skills.cancel()
+                setAdding(true)
+              }}
+            >
               {toolText.skills.add}
             </Button>
           }
