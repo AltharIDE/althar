@@ -883,9 +883,16 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     the window's size, which, let go of, stood in blocks of up to 64 MB among what stays: their pages were kept until
     Althar quit. Blocks are 4 MB, the least wgpu makes, and go back whole; the glyphs' first texture is made with the atlas;
     and what draws a blur goes once none has shown for ten seconds. The launch had cost 5.1 MB for good, and costs 2.1.
+207. **An emoji is as faint as its text** (`gpui`). Its colours are its own, but Chromium draws it by its text's alpha; GPUI drew
+    it whole. In the composer, whose field goes clear under the words being heard, an emoji after the caret stayed under them.
 208. **A key takes as long as its letter takes to show, on a Mac too** (`gpui`). AppKit gives a field its letter once the key's
     own event is over, so `Window::on_took` said each letter had shown at once, and the log of slow presses never had one. A
     key that leaves nothing to draw is said a turn of the main thread later, by when its letter has asked for its frame.
+207. **An emoji is as faint as its text** (`gpui`). Its colours are its own, but Chromium draws it by its text's alpha; GPUI drew
+    it whole. In the composer, whose field goes clear under the words being heard, an emoji after the caret stayed under them.
+
+208. **A row that wraps is no wider than what there is** (`taffy`). Patch 33 had a row sized to its content take what there
+209. **A row that wraps is no wider than what there is** (`taffy`). Patch 33 had a row sized to its content take what there
 212. **Each element of one id is told of the pointer by itself** (`gpui`). What an element was last told of the pointer is
    kept by its id, and two of one id in a frame shared it: with the pointer over one, each frame found that wrong for one
    of them and told it (`on_hover`), which drew the next, a core at work for as long as the pointer stayed. Each has its
@@ -893,10 +900,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    (`elements::div`) puts the pointer on one, the other and neither, and draws on: each hears of it once. What else is kept
    by an id, such as the focus and a press, two still share.
 
-207. **An emoji is as faint as its text** (`gpui`). Its colours are its own, but Chromium draws it by its text's alpha; GPUI drew
-    it whole. In the composer, whose field goes clear under the words being heard, an emoji after the caret stayed under them.
-
-208. **A row that wraps is no wider than what there is** (`taffy`). Patch 33 had a row sized to its content take what there
     is; one that wraps still took its longest line, though a line's one item may be wider than that. New project's column
     was pushed out of its page by a repository's long name.
 
