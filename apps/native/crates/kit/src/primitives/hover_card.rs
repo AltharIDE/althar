@@ -23,6 +23,7 @@ use crate::{
     ActiveTheme,
     control::{focus_handle, shadows},
     motion::Pop,
+    noted::noted,
     observe::Observe,
     primitives::{
         IconButton, IconButtonProps, Kbd,
@@ -53,8 +54,6 @@ struct Skipping {
 #[derive(Default)]
 struct Showing(Option<(ElementId, Shutter)>);
 
-impl gpui_kit::Global for Showing {}
-
 /// What shuts a card that shows: its [`Changer`], with its state held weakly.
 struct Shutter {
     kept: gpui_kit::WeakEntity<Kept>,
@@ -84,10 +83,8 @@ impl Shutter {
 impl Showing {
     /// `id` opened: the one that showed before it shuts, if it is still there.
     fn open(id: &ElementId, changer: &Changer, window: &mut Window, cx: &mut App) {
-        let before = cx
-            .default_global::<Showing>()
-            .0
-            .replace((id.clone(), Shutter::of(changer)));
+        let now = (id.clone(), Shutter::of(changer));
+        let before = noted::<Showing, _>(cx, |showing| showing.0.replace(now));
         if let Some(changer) = before
             .filter(|(before, _)| before != id)
             .and_then(|(_, shutter)| shutter.changer())
@@ -98,10 +95,11 @@ impl Showing {
 
     /// `id` shut: nothing shows, unless another opened since.
     fn shut(id: &ElementId, cx: &mut App) {
-        let showing = cx.default_global::<Showing>();
-        if showing.0.as_ref().is_some_and(|(open, _)| open == id) {
-            showing.0 = None;
-        }
+        noted::<Showing, _>(cx, |showing| {
+            if showing.0.as_ref().is_some_and(|(open, _)| open == id) {
+                showing.0 = None;
+            }
+        });
     }
 }
 
@@ -219,13 +217,11 @@ impl Default for HoverCardProps {
 #[derive(Default)]
 struct PressedFocus(Option<FocusHandle>);
 
-impl gpui_kit::Global for PressedFocus {}
-
 /// A press brings focus to `focus` that no pointer's press on it says: an arrow's choice in a radio group (which clicks
 /// what it moves to), or a scripted click on what no pointer reaches. A card or tip round it takes that focus for a
 /// press's own, and doesn't open on it.
 pub fn press_brings_focus(focus: &FocusHandle, cx: &mut App) {
-    cx.set_global(PressedFocus(Some(focus.clone())));
+    noted::<PressedFocus, _>(cx, |pressed| pressed.0 = Some(focus.clone()));
 }
 
 /// Detail shown while you point at `trigger` or focus it: `HoverCard::new("context", trigger, card, words)`, where
@@ -484,9 +480,10 @@ impl RenderOnce for HoverCard {
         }
         if focused
             && !was_focused
-            && cx.default_global::<PressedFocus>().0.as_ref() == Some(&trigger_focus)
+            && noted::<PressedFocus, _>(cx, |pressed| {
+                pressed.0.take_if(|focus| *focus == trigger_focus).is_some()
+            })
         {
-            cx.set_global(PressedFocus(None));
             pressed = true;
         }
         if focused != was_focused {

@@ -122,6 +122,18 @@ export const SwitchingOff: Story = {
   },
 }
 
+/** Closed once it is all there, it fades. */
+export const Closing: Story = {
+  render: () => <Example />,
+  play: async () => {
+    const page = within(document.body)
+    await page.findByRole('dialog')
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    await userEvent.keyboard('{Escape}')
+    await expect(page.queryByRole('dialog')).toBeNull()
+  },
+}
+
 /** A change that didn't go through is taken back and said in the foot, in the room its hint keeps, with Try again. */
 export const NotSwitched: Story = {
   args: {

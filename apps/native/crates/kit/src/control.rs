@@ -513,7 +513,7 @@ pub fn faded(list: &[tokens::Shadow], share: f32) -> Vec<BoxShadow> {
 /// where it was, on what may be there no longer. What the focus changes of what was drawn before it is drawn after.
 pub fn focus_as_drawn(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
     focus.focus(window, cx);
-    window.defer(cx, |window, _| window.refresh());
+    window.defer(cx, |window, _| window.draw_what_changed());
 }
 
 /// A control's own `FocusHandle`, kept with it across frames, for as long as it is drawn: hidden with its screen, it has no
