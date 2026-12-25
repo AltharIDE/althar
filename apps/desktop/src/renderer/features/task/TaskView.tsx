@@ -1099,10 +1099,10 @@ export function TaskView({
     if (waiting !== null) return model.handOver(waiting, body, outgoing)
     return now ? model.sendNow(body, outgoing) : model.send(body, undefined, outgoing)
   }
-  const send = (body: string, now: boolean) => {
-    setDraft('')
+  /** Said for the person, apart from the composer, where they may be writing. */
+  const say = (body: string) => {
     if (waiting !== null) who.keep()
-    return deliver(body, now)
+    return deliver(body, false)
   }
   /**
    * A goal command, typed whole or done from the composer's /goal: set, changed, paused, resumed or cleared at once, never
@@ -2088,7 +2088,7 @@ export function TaskView({
                   // oxlint-disable-next-line althar/press-at-once -- What the note says is what the fetch found; the card is busy from the press.
                   onBringIn={(url) =>
                     void model.mergeNote(url).then((note) => {
-                      if (note !== null) void send(note, false)
+                      if (note !== null) void say(note)
                     })
                   }
                   onMarkReady={(url) => void model.markReady(url)}
@@ -2117,7 +2117,7 @@ export function TaskView({
                   // So is a conflict to settle, in words the lead acts on.
                   onResolve={() => {
                     model.dismissConflict()
-                    void send(text.resolve(conflictsOf(model.conflict ?? '', snapshot.task.here)), false)
+                    void say(text.resolve(conflictsOf(model.conflict ?? '', snapshot.task.here)))
                   }}
                 />
               </ThreadShellProvider>
