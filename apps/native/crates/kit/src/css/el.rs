@@ -216,6 +216,8 @@ impl El {
         let sheet = module.sheet();
         for name in class.split_ascii_whitespace() {
             if sheet.has_class(name) {
+                #[cfg(feature = "test-support")]
+                super::reached::drawn(sheet.path, name);
                 self.node.class(sheet, name);
             }
         }
