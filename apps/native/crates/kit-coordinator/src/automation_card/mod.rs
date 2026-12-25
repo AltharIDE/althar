@@ -102,6 +102,8 @@ pub struct AutomationCardProps {
     /// The prompt is a field from the start, ready to type.
     pub writing: bool,
     pub prompt_missing: bool,
+    /// What is half written in it is kept under this name while it isn't drawn, its own among every card's.
+    pub memory: Option<SharedString>,
     /// What can start it, with the choices of each.
     pub when: Vec<AutomationStart>,
     /// The choice it is on.
@@ -418,6 +420,7 @@ impl RenderOnce for AutomationCard {
                 kept,
                 writing: props.writing,
                 missing: props.prompt_missing,
+                memory: props.memory.clone(),
                 on_change: self.on_prompt_change.clone(),
                 text: t,
             }
