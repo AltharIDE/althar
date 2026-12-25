@@ -245,3 +245,20 @@ The renderer's kept frame, GPUI's and the kit's kept parts, the overlays, the co
 | In a group that fades as one, an opaque box was taken to hide what is under it. | Nobody was seen to meet it: a change behind the box stayed undrawn. | It hides nothing in one (vendor patch 220). |
 
 All are native's alone: by reading, not run, Electron's page draws and keeps these itself, and its composer has the rule.
+
+## The board, a project, a task and what it made, beside Electron's
+
+Their models, and the views where they ask or keep something, read handler by handler beside the renderer's on 25 December 2026 by a session that wrote none of it. Each mend has a test that failed before it, but where it says none.
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| Of several pull requests merged in turn, whether the first had landed couldn't be read, and it was never let go of. | Merging for ever, though nothing was. | The press is over, and why is said. |
+| Bringing a branch's work in, or settling a conflict, was asked from the outputs of a lead that had gone, and started none. | The message waited in the queue for nobody. | The lead chosen is started with it, and one picked to take over waits no more. |
+| Once a task was abandoned, its dialog offered every open pull request again; and it opened again where it had been closed meanwhile. | Those left open on purpose offered beside the one its host wouldn't close, and a dialog with nothing to do where only a branch was kept. | It offers those that wouldn't close, and ends where none is left. Which are left has a test; the dialog's use of it, and its staying closed, have none. |
+| An issue's part in the task switched twice, the second answered first, showed the first again. | The switch back where they had moved it from. | The later stands. |
+| Forgetting the conversation, pressed before a clear had answered, took the place of what the clear took. | What was cleared back in the thread meanwhile. | Both stay gone. |
+| A merge its queue took out again kept Merge busy until the press answered. | Nothing to press, though the pull request was theirs to merge. | Merge can be pressed. |
+| A comment waiting in the composer, on a file the change no longer has, opened that file. | A file that isn't there, in place of the one they were on. | It stays on a file the change has. |
+| An earlier answer on a review's verdict or comments, or an earlier refusal of when a small change is reviewed, let go of whatever was chosen since. | The choice they had moved off, shown again. | Each lets go of its own. |
+
+The last is Electron's too, by reading (`ReviewCard.tsx`, `SmallChangeOf.tsx`), and isn't mended there; the rest are native's alone. Not read: most of the conversation's view in a project, a task's rounds and graph views, most of the board's cards, `kit-outputs` and `kit-thread`'s own cards.
