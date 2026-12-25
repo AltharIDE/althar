@@ -9,13 +9,44 @@ use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "linux", test))]
 const FOLDER: &str = "appimage_extracted_";
 
-/// Whether a program is in a folder an AppImage was unpacked in.
+/// The folder an AppImage was unpacked in, of a program in one.
 #[cfg(any(target_os = "linux", test))]
-fn unpacked(program: &Path) -> bool {
-    program.components().any(|part| {
-        let name = part.as_os_str().to_string_lossy();
+fn unpacked_in(program: &Path) -> Option<&Path> {
+    program.ancestors().skip(1).find(|folder| {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
         name.starts_with(FOLDER)
     })
+}
+
+/// A start that waited for the Althar quitting to go is left without its files, which went with that one: once they have gone
+/// it has the AppImage unpack them again and start in its place, as this one ends. Whether it did.
+#[cfg(target_os = "linux")]
+pub fn starts_over() -> bool {
+    use std::time::{Duration, Instant};
+    let (Ok(program), Some(image)) = (std::env::current_exe(), std::env::var_os("APPIMAGE")) else {
+        return false;
+    };
+    let Some(folder) = unpacked_in(&program) else {
+        return false;
+    };
+    // They go a moment after it does; ones that stay are another start's, and this one's.
+    let by = Instant::now() + Duration::from_secs(5);
+    while folder.exists() {
+        if Instant::now() > by {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let started = std::process::Command::new(image)
+        .args(std::env::args_os().skip(1))
+        .stdin(std::process::Stdio::null())
+        .spawn();
+    started.is_ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn starts_over() -> bool {
+    false
 }
 
 /// The process that unpacked this one and waits for its end to clear up: among those that started it, the one that runs the
@@ -50,7 +81,7 @@ fn of(process: u32) -> Option<(PathBuf, u32)> {
 /// Leaves the folder to the Althar that is open: what would clear it up as this start ends is ended first.
 #[cfg(target_os = "linux")]
 pub fn leaves_the_files() {
-    let here = std::env::current_exe().is_ok_and(|program| unpacked(&program));
+    let here = std::env::current_exe().is_ok_and(|program| unpacked_in(&program).is_some());
     let image = std::env::var_os("APPIMAGE").and_then(|image| std::fs::canonicalize(image).ok());
     if let (true, Some(image)) = (here, image)
         && let Some(process) = unpacker(&image, std::os::unix::process::parent_id(), of)
@@ -82,7 +113,7 @@ mod tests {
         assert_eq!(unpacker(image, 20, about), Some(20));
         // Started another way: nothing of the person's is ended.
         assert_eq!(unpacker(image, 10, about), None);
-        assert!(unpacked(Path::new("/tmp/appimage_extracted_b1eb/althar")));
-        assert!(!unpacked(Path::new("/tmp/.mount_Althar/althar")));
+        assert!(unpacked_in(Path::new("/tmp/appimage_extracted_b1eb/althar")).is_some());
+        assert!(unpacked_in(Path::new("/tmp/.mount_Althar/althar")).is_none());
     }
 }

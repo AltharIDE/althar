@@ -37,6 +37,14 @@ pub fn quits() {
     QUITTING.store(true, Ordering::SeqCst);
 }
 
+/// Whether this launch waited for another to go.
+static WAITED: AtomicBool = AtomicBool::new(false);
+
+/// Whether this launch took the place of one that was quitting.
+pub fn took_over() -> bool {
+    WAITED.load(Ordering::SeqCst)
+}
+
 /// The longest path a Unix socket's address holds.
 #[cfg(unix)]
 const MOST_SOCKET_PATH: usize = 100;
@@ -95,6 +103,7 @@ fn claim_within(
             Ok(Handed::Heard) => return Ok(Claimed::Second),
             // It is quitting, for as long as its runtime takes to stop or an update to go in: its lock is about to go.
             Ok(Handed::Went) if began.elapsed() < quits_within => {
+                WAITED.store(true, Ordering::SeqCst);
                 since = Instant::now();
                 std::thread::sleep(Duration::from_millis(50));
             }

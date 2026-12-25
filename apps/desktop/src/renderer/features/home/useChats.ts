@@ -357,7 +357,11 @@ export function useChats({
           next.delete(taskId)
           return next
         })
-        setDraftText(draftKey.home, (now) => withQueued(now, words))
+        // What the person wrote in it meanwhile comes back with the words it began with, after them: its own composer goes with it.
+        const written = draftOf(draftKey.chat(taskId)).text
+        const all = written.trim() === '' ? words : withQueued(words, written)
+        draftSent(draftKey.chat(taskId))
+        setDraftText(draftKey.home, (now) => withQueued(now, all))
         setStartFailed(chatsText.startFailed(messageOf(error)))
         if (openNow.current === taskId) onBack()
       },

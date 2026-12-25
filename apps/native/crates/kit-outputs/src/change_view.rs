@@ -27,6 +27,7 @@ use std::{
     rc::Rc,
 };
 
+use althar_kit::half_written::{half_written, keep_half_written};
 use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
     css::{self, El, Latest, Module, el},
@@ -217,6 +218,8 @@ pub struct ChangeViewProps {
     pub next_comment_number: Option<u32>,
     /// The comments are on their way.
     pub sending_comments: bool,
+    /// What is being written on its lines is kept under this name while it is closed, its own among every view's.
+    pub memory: Option<SharedString>,
     pub lights: Lights,
 }
 
@@ -495,7 +498,8 @@ struct Written {
     pressed: bool,
 }
 
-/// A comment half written on a file's lines, as it was left for another file.
+/// A comment half written on a file's lines, as it was left for another file, or as the view was closed.
+#[derive(Clone)]
 struct Left {
     picking: Option<Picking>,
     editing: Option<SharedString>,
@@ -523,12 +527,30 @@ struct Kept {
     written: HashMap<SharedString, Written>,
     /// What is being written on the lines of the files not on show, by their paths.
     elsewhere: HashMap<SharedString, Left>,
+    memory: Option<SharedString>,
     opener: Option<WeakFocusHandle>,
     /// The note last brought into view, and in which body.
     brought: Option<(SharedString, usize)>,
 }
 
+/// Closed, what is being written on its files' lines waits for it to be opened again.
+impl Drop for Kept {
+    fn drop(&mut self) {
+        self.turn_to(None);
+        let left = std::mem::take(&mut self.elsewhere);
+        keep_half_written(self.memory.as_ref(), (!left.is_empty()).then_some(left));
+    }
+}
+
 impl Kept {
+    /// As it was closed.
+    fn left(memory: Option<&SharedString>) -> Kept {
+        let mut kept = Kept::default();
+        kept.elsewhere = half_written(memory).unwrap_or_default();
+        kept.memory = memory.cloned();
+        kept
+    }
+
     /// Shows another file: what is being written on this one's lines waits for it to be shown again.
     fn turn_to(&mut self, path: Option<SharedString>) {
         let mut left = Left {
@@ -604,7 +626,8 @@ impl ChangeView {
         let child = |what: &str| {
             ElementId::NamedChild(std::sync::Arc::new(id.clone()), what.to_owned().into())
         };
-        let kept = window.use_keyed_state(child("kept"), cx, |_, _| Kept::default());
+        let kept =
+            window.use_keyed_state(child("kept"), cx, |_, _| Kept::left(props.memory.as_ref()));
         let scroll = window
             .use_keyed_state(child("scroll"), cx, |_, _| ScrollHandle::new())
             .read(cx)
@@ -2221,6 +2244,9 @@ mod tests {
         let (data, heard) = (Rc::new(RefCell::new(data)), Heard::default());
         let (read, told) = (data.clone(), heard.clone());
         let cx = open(app, move |_, _| {
+            if read.borrow()["closed"] == true {
+                return div().into_any_element();
+            }
             let props: ChangeViewProps =
                 serde_json::from_value(read.borrow().clone()).expect("props");
             let (select, close) = (told.clone(), told.clone());
@@ -2743,6 +2769,26 @@ mod tests {
         shown.press(R::Button, "line 3");
         to(&mut shown, limit);
         to(&mut shown, router);
+        assert!(!shown.has(R::Form, "Comment on"));
+    }
+
+    #[test]
+    fn a_comment_half_written_is_there_on_opening_what_changed_again() {
+        let mut shown =
+            commenting(json!({ "view": added(&["a", "b", "c"]), "memory": "changes:1" }));
+        let again = |shown: &mut Shown| {
+            shown.set("closed", json!(true));
+            assert!(!shown.has(R::Button, "Comment on"));
+            shown.set("closed", json!(false));
+        };
+        shown.press(R::Button, "line 2");
+        shown.type_("Rename it");
+        again(&mut shown);
+        assert!(shown.has(R::Form, "Comment on line 2"));
+        shown.press(R::MultilineTextInput, "Comment on");
+        shown.keys("enter");
+        assert_eq!(shown.heard.last(), "2–2 b: Rename it");
+        again(&mut shown);
         assert!(!shown.has(R::Form, "Comment on"));
     }
 
