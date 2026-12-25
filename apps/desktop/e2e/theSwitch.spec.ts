@@ -28,7 +28,7 @@ import {
   throughNative,
 } from './driver/packages'
 import { pairedHost } from './driver/pairedHost'
-import { DRAFT, fillElectron, movingEnv, ownKeyring, sealToken, signedIn, written } from './moved'
+import { fillElectron, movingEnv, ownKeyring, sealToken, signedIn, written } from './moved'
 
 /*
  * The switch as one person lives it (docs/plans/native/switch.md): a profile used in the version most people have, 0.13.0 as it was
@@ -62,6 +62,8 @@ const during = async <A>(app: App, act: () => Promise<A>) => {
     await app.close()
   }
 }
+/** Another than moved.ts's, whose words on the disk would be found for it. */
+const WORDS = 'Look at the receipts first'
 const LATER = 'And the receipts after'
 const MADE = 'Made in the native app'
 const box = (app: App) => app.window.getByRole('textbox', { name: /^Tell .* something/ })
@@ -103,7 +105,7 @@ const fillMore = async (app: App, code: string) => {
   await page.getByLabel('Name', { exact: true }).fill('My VPS')
   const remote = await app.opening(() => page.getByRole('button', { name: 'Pair and open', exact: true }).click())
   await expect(remote.getByRole('button', { name: 'My VPS, connected. Computers', exact: true })).toBeVisible()
-  await box(app).fill(DRAFT)
+  await box(app).fill(WORDS)
 }
 
 /** What of it is there, as a person comes back to it: each looked for, none asked for, so what is lost is said rather than fails. */
@@ -136,6 +138,7 @@ const has = async (app: App, tasks: ReadonlyArray<string>) => {
   )
   await sections.getByRole('button', { name: 'Computers' }).click()
   await is('phone let in', () => expect(page.getByRole('main').getByText('iPhone', { exact: true }).first()).toBeVisible())
+  // Last: its window takes this one's place.
   await is('paired computer, connected with no code', async () => {
     await page.getByRole('button', { name: /^This (Mac|PC|computer)\. Computers$/ }).click()
     await page.getByRole('menuitem', { name: 'Manage workspaces…', exact: true }).click()
@@ -154,7 +157,12 @@ test('0.13.0 as published, the last Electron version, the native app, a while in
     steps.push({ step, seconds: Math.round((performance.now() - began) / 100) / 10 })
     return made
   }
-  const saw = (step: string, there: Record<string, unknown>) => void steps.push({ step, there })
+  /** Says what is there, and holds it to all of it, with these words in the composer. */
+  const saw = (step: string, there: Record<string, unknown>, words: string) => {
+    steps.push({ step, there })
+    expect(Object.keys(there).filter((what) => there[what] === false)).toEqual([])
+    expect(there['draft']).toBe(words)
+  }
 
   const root = mkdtempSync(join(tmpdir(), 'althar-switch-host-'))
   chmodSync(root, 0o700)
@@ -172,7 +180,7 @@ test('0.13.0 as published, the last Electron version, the native app, a while in
     await fillElectron(old, home)
     await fillMore(old, paired.invite())
     await sealToken(old, home)
-    await expect.poll(() => written(home, DRAFT)).toBe(true)
+    await expect.poll(() => written(home, WORDS)).toBe(true)
   })
 
   await installElectron(home, 'published')
@@ -192,17 +200,17 @@ test('0.13.0 as published, the last Electron version, the native app, a while in
     if (theirs === undefined) {
       await timed('0.14.0 dragged over 0.13.0', () => installElectron(home))
     } else {
-      const first = await timed('0.13.0 opens', async () => {
+      const leaves = await timed('0.13.0 opens', async () => {
         const app = await openElectron(home, theirs.url, env)
         await projects(app.page)
         return app
       })
       await timed('0.13.0 finds 0.14.0 and brings it down', () =>
-        expect.poll(async () => (await first.update())?.ready, { timeout: budget.large }).toBe(NEWER),
+        expect.poll(async () => (await leaves.update())?.ready, { timeout: budget.large }).toBe(NEWER),
       )
       await timed('Restart, until 0.14.0 is in its place', async () => {
-        await restarts(first)
-        await first.gone()
+        await restarts(leaves)
+        await leaves.gone()
         await expect.poll(() => inPlace(home), { timeout: budget.large }).toBe('electron')
       })
       await endOpened(home)
@@ -228,9 +236,11 @@ test('0.13.0 as published, the last Electron version, the native app, a while in
     await native.quit()
 
     // Used for a while: what is there, then a task run and other words half written.
+    const first = await launchNative(home, env, { scheme: 'system' })
+    await during(first, async () => saw('in the native app', await has(first, ['Read my planner']), WORDS))
     const used = await launchNative(home, env, { scheme: 'system' })
     await during(used, async () => {
-      saw('in the native app', await has(used, ['Read my planner']))
+      await used.window.still()
       await toKestrel(used)
       await box(used).fill('')
       await startTask(used.window, MADE)
@@ -239,7 +249,7 @@ test('0.13.0 as published, the last Electron version, the native app, a while in
       await used.window.still()
     })
     const again = await launchNative(home, env, { scheme: 'system' })
-    await during(again, async () => saw('in the native app, opened again', await has(again, ['Read my planner', MADE])))
+    await during(again, async () => saw('in the native app, opened again', await has(again, ['Read my planner', MADE]), LATER))
 
     // And back, as whoever takes the switch back sends everyone: by the native app's own updater.
     const before = logOf(home).length
@@ -259,7 +269,8 @@ test('0.13.0 as published, the last Electron version, the native app, a while in
     await returned.quit()
     signedIn(home)
     const back = await launchElectron(home, env, { scheme: 'system' })
-    await during(back, async () => saw('back in 0.14.0', await has(back, ['Read my planner', MADE])))
+    // All but what was half written in the native app: each app's window keeps its own.
+    await during(back, async () => saw('back in 0.14.0', await has(back, ['Read my planner', MADE]), WORDS))
   } finally {
     writeFileSync('test-results/the-switch.json', JSON.stringify(steps, null, 1))
     for (const { step, seconds, there } of steps)
