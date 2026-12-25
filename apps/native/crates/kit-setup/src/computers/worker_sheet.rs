@@ -831,6 +831,8 @@ fn sign_in_step(
                                     .aria_label(steps.paste)
                                     .placeholder(steps.paste_hint)
                                     .default_value(kept.clone())
+                                    // Sent, the code goes from it.
+                                    .given_again_on(kept.clone())
                                     .on_change(move |value, window, cx| {
                                         typed.update(cx, |typed, _| *typed = value.to_string());
                                         window.refresh();
@@ -1203,6 +1205,10 @@ mod tests {
         frame(cx);
         press("Continue", cx);
         assert_eq!(*heard.pasted.borrow(), ["abc123"]);
+        // The code is let go of as it is sent, on the page as in what is kept.
+        frame(cx);
+        let field = named(cx, Role::TextInput, "Code from the page").expect("the code's field");
+        assert_eq!(field.node.value().unwrap_or_default(), "");
         press("Cancel", cx);
         assert_eq!(*heard.cancelled.borrow(), 1);
         at(

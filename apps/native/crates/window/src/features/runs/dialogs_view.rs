@@ -1,6 +1,7 @@
 //! The dialogs for what a project runs (the renderer's `RunDialogs`): adding one, three ways, and changing one. Each says
 //! only what went wrong in it, and adding reads the repositories' scripts.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_contract::Runnable;
@@ -35,6 +36,8 @@ pub struct RunDialogs {
     /// Where changing one goes back to once kept, removed or closed: the list it was opened from, or nothing where the
     /// list is on the page.
     pub after_edit: Option<RunDialog>,
+    /// How many have been opened or closed: one kept once it is gone closes none opened since.
+    pub opened: Rc<Cell<u64>>,
 }
 
 /// One of what the project runs, as the list shows it: where it runs, and who said how.
@@ -56,6 +59,7 @@ fn listed_of(one: &Runnable) -> ListedRunnable {
 
 impl RunDialogs {
     pub fn show(&self, next: Option<RunDialog>) {
+        self.opened.set(self.opened.get() + 1);
         self.model.dismiss_error();
         if matches!(next, Some(RunDialog::Add(_))) {
             self.model.read_scripts();
@@ -75,14 +79,22 @@ impl RunDialogs {
         }
     }
 
-    fn closes(&self) -> impl Fn() + Clone + 'static {
-        let me = self.clone();
-        move || me.show(None)
+    /// Closes the one open now, and never one opened after it.
+    pub fn closes(&self) -> impl Fn() + Clone + 'static {
+        self.gives_way(None)
     }
 
     fn goes_back(&self) -> impl Fn() + Clone + 'static {
-        let me = self.clone();
-        move || me.show(me.after_edit.clone())
+        self.gives_way(self.after_edit.clone())
+    }
+
+    fn gives_way(&self, to: Option<RunDialog>) -> impl Fn() + Clone + 'static {
+        let (me, this) = (self.clone(), self.opened.get());
+        move || {
+            if me.opened.get() == this {
+                me.show(to.clone());
+            }
+        }
     }
 
     fn listing(&self, project: &str) -> AnyElement {

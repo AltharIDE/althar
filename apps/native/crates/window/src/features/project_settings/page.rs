@@ -273,6 +273,7 @@ impl ProjectSettingsScreen {
             ruling: State::new(RulesLook::default(), &scope),
             running: State::new(RunningLook::default(), &scope),
             runs: RunDialogs {
+                opened: Rc::default(),
                 model: RunsModel::new(workspace.clone(), project_id, &scope),
                 showing: State::new(None, &scope),
                 on_ask: {

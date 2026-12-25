@@ -121,6 +121,9 @@ struct Showing {
     show: Change,
 }
 
+/// A head as read, the presses shown of it, and the head with them.
+type Showed = (Rc<ThreadSnapshot>, Vec<u64>, Rc<ThreadSnapshot>);
+
 /// What git said of a push that failed, or of its own failure (the renderer's `ErrorMore`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GitSaid {
@@ -160,6 +163,8 @@ pub struct TaskModel {
     /// The workers of its project, once its head says which.
     workers: RefCell<Option<ProjectWorkers>>,
     shows: State<Vec<Showing>>,
+    /// The head as they last showed it, and of what: the same while neither moves, as what is drawn from it is.
+    showing: RefCell<Option<Showed>>,
     pressed: Cell<u64>,
     ship_pressed: State<Option<ShipUnderWay>>,
     /// What the person changed the goal to, where that didn't hold: there again to save.
@@ -252,6 +257,7 @@ impl TaskModel {
             watching: RefCell::default(),
             live: LiveThread::new(workspace.clone(), thread_id, scope),
             shows: State::new(Vec::new(), scope),
+            showing: RefCell::default(),
             pressed: Cell::new(0),
             ship_pressed: State::new(None, scope),
             goal_unsent: State::new(None, scope),
@@ -393,13 +399,24 @@ impl TaskModel {
         let head = self.conversation.head()?;
         self.shows.read(|shows| {
             if shows.is_empty() {
+                self.showing.take();
                 return Some(head.clone());
+            }
+            let ids: Vec<u64> = shows.iter().map(|one| one.id).collect();
+            let mut showing = self.showing.borrow_mut();
+            if let Some((of, by, shown)) = showing.as_ref()
+                && Rc::ptr_eq(of, &head)
+                && *by == ids
+            {
+                return Some(shown.clone());
             }
             let mut shown = (*head).clone();
             for one in shows {
                 (one.show)(&mut shown.task);
             }
-            Some(Rc::new(shown))
+            let shown = Rc::new(shown);
+            *showing = Some((head.clone(), ids, shown.clone()));
+            Some(shown)
         })
     }
 

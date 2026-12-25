@@ -671,7 +671,7 @@ impl IssueDraft {
 #[cfg(test)]
 mod tests {
     use althar_kit::harness;
-    use gpui_kit::{IntoElement as _, VisualTestContext};
+    use gpui_kit::VisualTestContext;
     use serde_json::json;
 
     use super::*;

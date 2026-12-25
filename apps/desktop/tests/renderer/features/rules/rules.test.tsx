@@ -442,6 +442,18 @@ describe('a project’s rules', () => {
     )
   })
 
+  it('starts again from a command that wasn’t kept', async () => {
+    const setProjectRules = vi.fn(async () => Promise.reject(new ApiError({ reason: 'SqlError', message: 'The disk is full.' })))
+    const { client } = fakeClient({ setProjectRules })
+    withServices(<Rules />, client)
+    await compose('terraform apply', 'Never')
+    await userEvent.keyboard('{Enter}')
+    expect(await screen.findByText('The disk is full.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Add a command' }))
+    expect(screen.getByRole('textbox', { name: 'The command' })).toHaveProperty('value', 'terraform apply')
+    expect(screen.getByRole('radio', { name: /^Never/ })).toHaveProperty('checked', true)
+  })
+
   it('leaves a command being added on Escape or Cancel, keeping nothing, with the focus back on Add a command', async () => {
     const { client } = fakeClient()
     withServices(<Rules />, client)

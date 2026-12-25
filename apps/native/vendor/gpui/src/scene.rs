@@ -127,6 +127,26 @@ pub(crate) struct PaintedThrough {
     clip: Option<RoundedClip>,
 }
 
+impl PaintedThrough {
+    /// Whether what is in `bounds` is painted the same through both: one's round corners can be elsewhere far from it.
+    pub(crate) fn same_in(&self, other: &Self, bounds: Bounds<ScaledPixels>) -> bool {
+        self.turn == other.turn
+            && self.fades == other.fades
+            && self.ink == other.ink
+            && self.drained == other.drained
+            && match (&self.clip, &other.clip) {
+                (Some(one), Some(other)) => {
+                    let near = |clip: &RoundedClip| clip.rounding.corners_in(bounds);
+                    one == other
+                        || self.turn.is_none()
+                            && one.depth == other.depth
+                            && near(one) == near(other)
+                }
+                (one, other) => one == other,
+            }
+    }
+}
+
 /// What fades as one, as CSS's `opacity` and `mask-image` have it: as opaque as `opacity`, and along `fade`.
 #[derive(Clone, Debug)]
 pub(crate) struct FadedGroup {
@@ -2321,6 +2341,25 @@ pub struct Rounding {
 }
 
 impl Rounding {
+    /// Its round corners that come into `bounds`: another with the same ones there cuts what is in it the same.
+    pub(crate) fn corners_in(
+        &self,
+        bounds: Bounds<ScaledPixels>,
+    ) -> [Option<(Point<ScaledPixels>, ScaledPixels)>; 4] {
+        let radii = &self.corner_radii;
+        [
+            (self.bounds.origin, radii.top_left, (0., 0.)),
+            (self.bounds.top_right(), radii.top_right, (1., 0.)),
+            (self.bounds.bottom_right(), radii.bottom_right, (1., 1.)),
+            (self.bounds.bottom_left(), radii.bottom_left, (0., 1.)),
+        ]
+        .map(|(corner, radius, (left, up))| {
+            let from = point(corner.x - radius * left, corner.y - radius * up);
+            let square = Bounds::new(from, size(radius, radius));
+            (radius.0 > 0. && !square.intersect(&bounds).is_empty()).then_some((corner, radius))
+        })
+    }
+
     /// Whether some of `bounds` is past one of the corners, or on its edge: what isn't is drawn as if there were none.
     pub(crate) fn cuts(&self, bounds: Bounds<ScaledPixels>) -> bool {
         let (left, top) = (self.bounds.left().0, self.bounds.top().0);

@@ -133,8 +133,15 @@ test('a workspace’s MCP servers name this computer’s it hasn’t, and add th
     const launcher = join(root, 'launcher')
     writeFileSync(launcher, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(bridge)} "$@"\n`, { mode: 0o700 })
 
+    // This computer's Settings stay open on the theme in its window, which the workspace's takes the place of.
+    await page.keyboard.press('ControlOrMeta+Shift+Comma')
+    await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Appearance' }).click()
+    const here = page.getByRole('radiogroup', { name: 'Light or dark' })
+    await expect(here.getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'false')
+
     // The workspace, over SSH, in its window.
-    await page.getByRole('button', { name: 'Computers', exact: true }).click()
+    // The bar's, before the settings' own section of the name.
+    await page.getByRole('button', { name: 'Computers', exact: true }).first().click()
     await page.getByRole('menuitem', { name: 'Connect a workspace…', exact: true }).click()
     await page.getByRole('dialog', { name: 'Your first workspace' }).getByRole('button', { name: 'Set one up' }).click()
     await page.getByRole('radio', { name: /^With a pairing code/ }).click()
@@ -186,6 +193,15 @@ test('a workspace’s MCP servers name this computer’s it hasn’t, and add th
     expect(existsSync(join(root, 'profile', 'agent-home', '.config', 'opencode', 'opencode.json'))).toBe(false)
     await remote.still()
     await main.screenshot({ path: 'test-results/home-tools-added.png' })
+
+    // The app's own preferences are every window's: changed in the workspace's Settings, this computer's, open too, say it.
+    await remote.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Appearance' }).click()
+    const elsewhere = main.getByRole('radiogroup', { name: 'Light or dark' })
+    for (const scheme of ['Dark', 'Light']) {
+      await elsewhere.getByRole('radio', { name: scheme }).click()
+      await expect(elsewhere.getByRole('radio', { name: scheme })).toHaveAttribute('aria-checked', 'true')
+      await expect(here.getByRole('radio', { name: scheme })).toHaveAttribute('aria-checked', 'true')
+    }
   } finally {
     await app.close()
     await stopFixtures()

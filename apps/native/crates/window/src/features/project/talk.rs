@@ -29,7 +29,9 @@ use crate::shared::composer::steers::Steers;
 use crate::shared::conversation::composer::{Composer, Queued as QueuedMessage};
 use crate::shared::conversation::lead::{Choose, Lead};
 use crate::shared::conversation::picks::Picks;
-use crate::shared::conversation::{Composing, Conversation, LiveThread, session_of, start_of};
+use crate::shared::conversation::{
+    Composing, Conversation, LiveThread, SameItems, session_of, start_of,
+};
 use crate::shared::items::model::{
     Accepting, id_of, in_view, reading_locally_of, reading_now, sequence_of, with_queued,
 };
@@ -71,6 +73,9 @@ pub struct TalkModel {
     rewriting: State<Option<Rewriting>>,
     /// The view as it was cut, by its version.
     cut: RefCell<Option<(i64, Watch<CoordinatorSnapshot>)>>,
+    /// The items of the cut view, and those a clear leaves, as last worked out.
+    in_cut: SameItems,
+    left: SameItems,
     scope: Scope,
 }
 
@@ -154,6 +159,8 @@ impl TalkModel {
             shown: Cell::new(false),
             rewriting: State::new(None, scope),
             cut: RefCell::default(),
+            in_cut: SameItems::default(),
+            left: SameItems::default(),
             scope: scope.clone(),
             workspace,
         }
@@ -265,7 +272,7 @@ impl TalkModel {
         else {
             return items;
         };
-        Rc::new(
+        self.left.items(
             items
                 .iter()
                 .filter(|item| !rewriting.gone.contains(id_of(item)))
@@ -310,7 +317,7 @@ impl TalkModel {
                 .cloned(),
         );
         shown.sort_by(|a, b| sequence_of(a).total_cmp(&sequence_of(b)));
-        Rc::new(shown)
+        self.in_cut.items(shown)
     }
 
     /// Clears the thread's view, or has the coordinator forget the conversation too: gone at once, but what may still be
