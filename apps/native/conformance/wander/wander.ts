@@ -130,9 +130,9 @@ const kindOf = (what: string) =>
     .slice(0, 160)
 
 /** What a line of a log that says something went wrong has in it; and those that say so of what the walk
- * asked for: the sound library's, where there is no sound, and a worker added that isn't there. */
+ * asked for: the sound library's, where there is no sound, a worker added that isn’t there, the speech model removed. */
 const WRONG = /panicked|\bpanic\b|stale in the window|\berror\b/i
-const OTHERS = /^ALSA lib |Adding a worker stopped|find out whether a release can add a worker/
+const OTHERS = /^ALSA lib |name="Althar speech" reason=killed|Adding a worker stopped|find out whether a release can add a worker/
 
 /** Panics, errors and what was drawn stale, of what was logged since it was last asked. */
 const logs = () => {
