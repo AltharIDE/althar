@@ -1197,6 +1197,27 @@ mod history_in_the_composer {
         assert_eq!(value(&log), "Look, pasted");
     }
 
+    /// Sent, its consumer empties it and its history: Undo has nothing to bring back, or it would go twice.
+    #[test]
+    fn a_message_sent_isnt_brought_back() {
+        let (log, mut app) = with_images("Look");
+        let history = log.borrow().history.clone().unwrap();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        into_field(cx);
+        type_(" here", cx);
+        keys("enter", cx);
+        assert_eq!(log.borrow().submitted, ["Look here"]);
+        history.borrow_mut().clear();
+        give(&log, "", cx);
+        keys("secondary-z", cx);
+        assert_eq!(value(&log), "");
+        // What is written after is taken back to nothing, and no further.
+        type_("Next", cx);
+        keys("secondary-z", cx);
+        keys("secondary-z", cx);
+        assert_eq!(value(&log), "");
+    }
+
     #[test]
     fn takes_back_words_put_in_from_outside_the_field_a_step_of_their_own_among_attachments() {
         let (log, mut app) = with_images("Look");
