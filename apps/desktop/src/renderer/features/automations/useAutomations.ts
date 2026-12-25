@@ -133,7 +133,8 @@ export interface AutomationModel {
   /** Something asked of it is on its way, short of a change, which shows at once and holds nothing. */
   readonly pending: boolean
   /** The whole of what it is, changed: its name, prompt, schedule, lead, work or limits. */
-  readonly change: (definition: AutomationDefinition) => void
+  /** Whether it went through. */
+  readonly change: (definition: AutomationDefinition) => Promise<boolean>
   readonly turnOn: () => void
   readonly pause: () => void
   readonly runNow: () => void
@@ -225,11 +226,12 @@ export const useAutomation = (automationId: string): AutomationModel => {
       }))
       const change = client.changeAutomation({ automationId, definition })
       changing.current = change
-      void send(() => change, false).then(async () => {
+      return send(() => change, false).then(async (through) => {
         if (changing.current === change) changing.current = null
-        if (choice === null || write !== scopeWrite.current) return
+        if (choice === null || write !== scopeWrite.current) return through
         await cache.refetchQueries({ queryKey: keys.automation(automationId), exact: true })
         if (write === scopeWrite.current) setScope(null)
+        return through
       })
     },
     // As its page shows it (`revision`): one the coordinator changed since is refused, and read again.

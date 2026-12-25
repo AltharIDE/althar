@@ -225,6 +225,8 @@ struct Held<T> {
     asked: String,
     reading: Option<Reading<T>>,
     value: Option<T>,
+    /// How often it had been tried again as it was last asked for.
+    tried: u32,
 }
 
 impl<T> Default for Held<T> {
@@ -234,6 +236,7 @@ impl<T> Default for Held<T> {
             asked: String::new(),
             reading: None,
             value: None,
+            tried: 0,
         }
     }
 }
@@ -251,7 +254,8 @@ fn opened<T: Clone + 'static>(
     let attempt: Entity<u32> = window.use_keyed_state((id.clone(), "attempt"), cx, |_, _| 0);
     let held: Entity<Held<T>> =
         window.use_keyed_state((id.clone(), "held"), cx, |_, _| Held::default());
-    let key = format!("{key} {}", attempt.read(cx));
+    let tries = *attempt.read(cx);
+    let key = format!("{key} {tries}");
     let settled = {
         let held = held.read(cx);
         held.key == key && matches!(held.reading, Some(Reading::Ready(_) | Reading::Failed(_)))
@@ -260,11 +264,15 @@ fn opened<T: Clone + 'static>(
     if first {
         // The file is asked for; what answers does so on the frame after, and until then the one there stands.
         held.update(cx, |held, _| {
+            let tried = held.tried != tries;
             held.asked = key.clone();
-            held.reading = match &held.value {
-                Some(value) => Some(Reading::Ready(value.clone())),
-                None => Some(Reading::Pending(None)),
+            held.reading = match (&held.value, held.reading.take()) {
+                (Some(value), _) => Some(Reading::Ready(value.clone())),
+                // Asked with a password, the one that failed stands too: its form stays, with what is typed in it.
+                (None, Some(failed @ Reading::Failed(_))) if !tried => Some(failed),
+                (None, _) => Some(Reading::Pending(None)),
             };
+            held.tried = tries;
         });
         window.request_animation_frame();
     } else if !settled {
@@ -282,9 +290,10 @@ fn opened<T: Clone + 'static>(
                 }
                 Reading::Pending(_) | Reading::Coming => {
                     // The one there stands, until the newer has come.
-                    held.reading = match &held.value {
-                        Some(value) => Some(Reading::Ready(value.clone())),
-                        None => Some(reading),
+                    held.reading = match (&held.value, held.reading.take()) {
+                        (Some(value), _) => Some(Reading::Ready(value.clone())),
+                        (None, Some(failed @ Reading::Failed(_))) => Some(failed),
+                        (None, _) => Some(reading),
                     };
                     held.key = String::new();
                 }
@@ -596,6 +605,19 @@ fn locked(
         window.use_keyed_state((id.clone(), "typed"), cx, |_, _| String::new());
     let on_password: crate::field::OnWords = Rc::new(on_password);
     let value = typed.read(cx).clone();
+    // Said to be wrong, it is chosen whole, so the next typed takes its place.
+    let was = window.use_keyed_state((id.clone(), "was-wrong"), cx, |_, _| false);
+    if was.update(cx, |was, _| std::mem::replace(was, wrong)) != wrong && wrong {
+        field::state_of(
+            &(id.clone(), "password").into(),
+            &value,
+            t.password,
+            true,
+            window,
+            cx,
+        )
+        .update(cx, |line, cx| line.select_all(window, cx));
+    }
     let field = {
         let (typing, submit) = (typed.clone(), on_password.clone());
         field::line(
@@ -948,8 +970,8 @@ mod tests {
         assert!(says(cx, "That isn’t its password."));
         let field = find(cx, Role::TextInput, "Password").expect("the field");
         assert!(field.node.invalid().is_some(), "it is said to be invalid");
-        assert!(press(cx, Role::TextInput, "Password"));
-        crate::harness::keys("cmd-a ctrl-a", cx);
+        assert_eq!(field.node.value(), Some("••••••"), "never read aloud");
+        // Chosen whole: what is typed next takes its place.
         cx.simulate_input("spring");
         frame(cx);
         crate::harness::keys("enter", cx);

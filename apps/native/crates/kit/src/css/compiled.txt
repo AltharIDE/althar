@@ -20717,6 +20717,8 @@ D text-overflow ellipsis
 D white-space nowrap
 D font 500 15px/1.35 var(--mono)
 D color var(--t-1)
+R - .note code
+D font-family var(--mono)
 R - .exact
 D flex none
 D margin-right 6px

@@ -733,8 +733,8 @@ fn part_view(
     cx: &mut App,
 ) -> El {
     let base: ElementId = (id.clone(), format!("part-{}", part.id)).into();
-    let sure = window.use_keyed_state((base.clone(), "sure"), cx, |_, _| None::<usize>);
-    let asking = *sure.read(cx);
+    let sure = window.use_keyed_state((base.clone(), "sure"), cx, |_, _| None::<Asked>);
+    let asking = sure.read(cx).clone();
     if !part.facts.is_empty() {
         let items = part
             .facts
@@ -745,14 +745,16 @@ fn part_view(
     if let Some(body) = part.body.take() {
         view = view.element(body);
     }
-    let confirm = asking.and_then(|at| {
-        part.actions
-            .get(at)
-            .and_then(|action| action.confirm.clone().map(|confirm| (at, confirm)))
+    // The action it was asked of, wherever its part has it by now: one gone asks nothing.
+    let confirm = asking.and_then(|asked| {
+        (part.actions.iter()).find_map(|action| {
+            let confirm = action.confirm.clone()?;
+            (asked == (action.label.clone(), confirm.says.clone()))
+                .then(|| (confirm, action.on_click.clone()))
+        })
     });
-    if let Some((at, confirm)) = confirm {
+    if let Some((confirm, run)) = confirm {
         let (keep, go_on) = (sure.clone(), sure.clone());
-        let run = part.actions[at].on_click.clone();
         view.child(
             el(&STYLES, "sure")
                 .child(El::new().tag("span").text(confirm.says))
@@ -789,6 +791,9 @@ fn part_view(
     }
 }
 
+/// The action being asked of, by what it says and what it asks.
+type Asked = (SharedString, SharedString);
+
 /// An El holds children that are Els: an action is a Button or a MergeButton, held as an element.
 trait ChildAct {
     fn child_act(self, act: (AnyElement, bool)) -> El;
@@ -808,7 +813,7 @@ fn action_button(
     base: &ElementId,
     at: usize,
     action: PartAction,
-    sure: &gpui_kit::Entity<Option<usize>>,
+    sure: &gpui_kit::Entity<Option<Asked>>,
 ) -> (AnyElement, bool) {
     let id: ElementId = (base.clone(), format!("act{at}")).into();
     let variant = action.variant.unwrap_or_default();
@@ -832,15 +837,16 @@ fn action_button(
         }
         return (merge.into_any_element(), false);
     }
-    let asks = action.confirm.is_some();
+    let asks =
+        (action.confirm.as_ref()).map(|confirm| (action.label.clone(), confirm.says.clone()));
     let sure = sure.clone();
     let mut button = Button::new(id, action.label)
         .size(ButtonSize::Small)
         .variant(variant.button())
         .disabled(action.disabled)
         .on_click(move |_, window, cx| {
-            if asks {
-                sure.update(cx, |sure, _| *sure = Some(at));
+            if let Some(asks) = &asks {
+                sure.update(cx, |sure, _| *sure = Some(asks.clone()));
                 window.refresh();
             } else if let Some(on) = &on {
                 on(window, cx);
@@ -1426,6 +1432,8 @@ fn toward_form(
                     let refused = answer.await;
                     let _ = state.update_in(cx, |kept, window, _| {
                         match refused {
+                            // Another is being written, or was asked for since: why this one was refused isn't its.
+                            Some(_) if kept.typed.trim() != name => {}
                             None if kept.typed.trim() == name => {
                                 kept.typed = SharedString::default();
                             }
@@ -1944,5 +1952,90 @@ mod tests {
             ..PartAct::default()
         });
         assert!(!part.stays());
+    }
+
+    /// Asked of one action, it does that one or nothing where the part's actions change meanwhile.
+    #[test]
+    fn what_is_asked_of_an_action_is_never_done_of_another() {
+        let (calls, gone) = (Calls::default(), Rc::new(Cell::new(false)));
+        let mut app = harness::app();
+        let (seen, went) = (calls.clone(), gone.clone());
+        let cx = harness::open(
+            &mut app,
+            drawn(
+                move || {
+                    let loses = |label: &'static str, says: &'static str| {
+                        let seen = seen.clone();
+                        PartAction {
+                            confirm: Some(PartConfirm {
+                                says: says.into(),
+                                keep: "Keep it".into(),
+                                go: "Go on".into(),
+                            }),
+                            on_click: Some(Rc::new(move |_, _| seen.push(label))),
+                            ..PartAction::new(label)
+                        }
+                    };
+                    let mut worktree = part("wt");
+                    worktree.tone = Some(PartTone::You);
+                    worktree.act = Some(PartAct {
+                        label: "Open it".into(),
+                        ..PartAct::default()
+                    });
+                    worktree.actions = vec![
+                        loses("Stop it", "Stop what runs?"),
+                        loses("Remove it", "Remove its folder?"),
+                    ];
+                    if went.get() {
+                        worktree.actions.remove(0);
+                    }
+                    vec![worktree]
+                },
+                Vec::new,
+            ),
+        );
+        harness::press(cx, Role::Button, "Parts, 1, something waits on you");
+        harness::press(cx, Role::Button, "Open it");
+        harness::press(cx, Role::Button, "Stop it");
+        gone.set(true);
+        harness::frame(cx);
+        assert!(!harness::has(cx, Role::Button, "Go on"), "it is gone");
+        harness::press(cx, Role::Button, "Remove it");
+        harness::press(cx, Role::Button, "Go on");
+        assert_eq!(calls.get(), ["Remove it"]);
+    }
+
+    /// Refused once another name is being written, it says nothing of that one, and leaves it as it is.
+    #[test]
+    fn why_a_branch_was_refused_is_said_of_that_name_alone() {
+        const LATE: std::time::Duration = std::time::Duration::from_secs(60);
+        let on: OnToward = Rc::new(move |_, _, cx| {
+            let late = cx.background_executor().timer(LATE);
+            cx.spawn(async move |_| {
+                late.await;
+                Some("No branch release.".into())
+            })
+        });
+        let mut app = harness::app();
+        let cx = harness::open(
+            &mut app,
+            worktree(
+                WorktreeBodyProps {
+                    branch: Some("althar/retry".into()),
+                    target: Some("main".into()),
+                    ..WorktreeBodyProps::default()
+                },
+                Some(on),
+            ),
+        );
+        let target = "Goes into main. Work toward another branch";
+        harness::press(cx, Role::Button, target);
+        harness::type_in("release", cx);
+        harness::keys("enter", cx);
+        harness::press(cx, Role::Button, target);
+        harness::type_in("-2", cx);
+        harness::after(LATE, cx);
+        harness::frame(cx);
+        assert!(!harness::texts(cx).contains(&"No branch release.".to_string()));
     }
 }

@@ -1744,6 +1744,8 @@ pub struct Window {
     /// a given rem size.
     rem_size_override_stack: SmallVec<[Pixels; 8]>,
     pub(crate) viewport_size: Size<Pixels>,
+    /// Whether it is maximized and fullscreen, and how it is framed, as it last changed its size.
+    looks: Option<(bool, bool, Decorations)>,
     pub(crate) layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: ElementIdStack,
@@ -2525,6 +2527,7 @@ impl Window {
         let scale_factor = platform_window.scale_factor();
         let appearance = platform_window.appearance();
         let text_system = Rc::new(WindowTextSystem::new(cx.text_system().clone()));
+        text_system.set_scale_factor(scale_factor);
         let invalidator = WindowInvalidator::new(handle.window_id());
         let active = Rc::new(Cell::new(platform_window.is_active()));
         let visibility = platform_window.visibility();
@@ -3255,6 +3258,7 @@ impl Window {
             rem_size: px(16.),
             rem_size_override_stack: SmallVec::new(),
             viewport_size: content_size,
+            looks: None,
             layout_engine: Some(TaffyLayoutEngine::new()),
             root: None,
             element_id_stack: ElementIdStack::default(),
@@ -3917,6 +3921,7 @@ impl Window {
     /// Return the `WindowBounds` to indicate that how a window should be opened
     /// after it has been closed
     pub fn window_bounds(&self) -> WindowBounds {
+        self.bounds();
         self.platform_window.window_bounds()
     }
 
@@ -3935,6 +3940,7 @@ impl Window {
 
     /// Return the `WindowBounds` excluding insets (Wayland and X11)
     pub fn inner_window_bounds(&self) -> WindowBounds {
+        self.bounds();
         self.platform_window.inner_window_bounds()
     }
 
@@ -4165,6 +4171,20 @@ impl Window {
         }
     }
 
+    /// The key `press`, handled by `handled` with nothing to draw, has been given what comes after: nothing where it waits
+    /// still with nothing to draw.
+    fn key_took(&mut self, press: u32, handled: Instant) {
+        let waits = self.presses.iter().any(|(_, _, one)| *one == press);
+        if !waits || self.invalidator.is_dirty() || self.needs_present.get() {
+            return;
+        }
+        let over = handled.elapsed();
+        for (at, ..) in &mut self.presses {
+            *at += over;
+        }
+        self.presses_took();
+    }
+
     /// A press came, where who hears of it is there.
     fn press_came(&mut self, event: &PlatformInput, cx: &mut App) {
         if self.took.is_none() {
@@ -4182,10 +4202,21 @@ impl Window {
         }
         self.presses.push((Instant::now(), event, self.pressed));
         // Once it is handled and what it changed has said so: a press that leaves nothing to draw took that long.
-        self.defer(cx, |window, _| {
-            if !window.invalidator.is_dirty() && !window.needs_present.get() {
-                window.presses_took();
+        self.defer(cx, move |window, cx| {
+            if window.invalidator.is_dirty() || window.needs_present.get() {
+                return;
             }
+            if event != "keydown" {
+                return window.presses_took();
+            }
+            // A Mac gives the field its letter once the key's own event is over: what comes of it is known a turn later.
+            let handled = Instant::now();
+            let key = window.pressed;
+            window
+                .spawn(cx, async move |cx| {
+                    let _ = cx.update(|window, _| window.key_took(key, handled));
+                })
+                .detach();
         });
     }
 
@@ -4308,8 +4339,17 @@ impl Window {
     pub fn bounds_changed(&mut self, cx: &mut App) {
         let zoom = self.page_zoom;
         let scale_factor = self.platform_window.scale_factor() * zoom;
+        // What is asked of the window with no word of it kept, else than how large it is and where.
+        let looks = (
+            self.platform_window.is_maximized(),
+            self.platform_window.is_fullscreen(),
+            self.platform_window.window_decorations(),
+        );
+        let mut only_sized = self.looks.replace(looks) == Some(looks);
         if self.scale_factor != scale_factor {
+            only_sized = false;
             self.scale_factor = scale_factor;
+            self.text_system.set_scale_factor(scale_factor);
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
@@ -4318,7 +4358,11 @@ impl Window {
         cx.sync_window_update_display(self);
         self.mouse_position = self.platform_window.mouse_position() / zoom;
 
-        self.refresh_whole();
+        // A part of it that stays as large, and asked for none of that, comes from the last frame.
+        match only_sized {
+            true => self.draw_what_changed(),
+            false => self.refresh_whole(),
+        }
 
         self.bounds_observers
             .clone()
@@ -4393,7 +4437,9 @@ impl Window {
 
     /// Returns the bounds of the current window in the global coordinate space, which could span across multiple displays.
     pub fn bounds(&self) -> Bounds<Pixels> {
-        self.platform_window.bounds()
+        let bounds = self.platform_window.bounds();
+        self.asked_focus(crate::kept::Asked::Stands(bounds));
+        bounds
     }
 
     /// Returns the regions of this window obscured by system UI and the keyboard.
@@ -4514,6 +4560,13 @@ impl Window {
 
     /// Returns the size of the drawable area within the window.
     pub fn viewport_size(&self) -> Size<Pixels> {
+        self.asked_focus(crate::kept::Asked::Viewport(self.viewport_size));
+        self.viewport_size
+    }
+
+    /// [`Self::viewport_size`], for what says itself, by asking for that, whether what it draws went by it: a kept part that
+    /// asked is drawn anew as the window is resized.
+    pub fn viewport_size_unasked(&self) -> Size<Pixels> {
         self.viewport_size
     }
 
@@ -4523,6 +4576,7 @@ impl Window {
     /// During drawing this is a consistent frame snapshot. Outside drawing it
     /// reflects the latest platform sample, not a synchronous geometry query.
     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
+        self.viewport_size();
         let shows = self.platform_window.visual_viewport_bounds();
         shows.map(|at| at / self.page_zoom)
     }
@@ -4741,6 +4795,7 @@ impl Window {
     pub fn set_scale_factor(&mut self, scale_factor: f32) {
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
+            self.text_system.set_scale_factor(scale_factor);
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
@@ -8179,7 +8234,7 @@ impl Window {
         cx: &mut App,
     ) -> LayoutId {
         self.invalidator.debug_assert_prepaint();
-        crate::elements::reserve_scrollbars(&mut style, self.page_zoom, cx);
+        crate::elements::reserve_scrollbars(&mut style, self.screen(), cx);
 
         cx.layout_id_buffer.clear();
         cx.layout_id_buffer.extend(children);
@@ -8202,6 +8257,14 @@ impl Window {
         (self.layout_engine.as_ref()).map_or(Size::default(), |engine| {
             engine.scroll_range(id, scale_factor)
         })
+    }
+
+    /// What it is drawn on, as its scrollbars are measured.
+    pub(crate) fn screen(&self) -> crate::elements::Screen {
+        crate::elements::Screen {
+            scale: self.scale_factor(),
+            zoom: self.page_zoom,
+        }
     }
 
     /// The room a box's scrollbars took beside its content, once it is laid out.
@@ -13611,6 +13674,59 @@ mod tests {
         let said = std::mem::take(&mut *heard.borrow_mut());
         assert!(
             matches!(said[..], [Took::Press { press: 2, lasted, .. }] if lasted >= Duration::from_millis(20)),
+            "{said:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn a_key_takes_as_long_as_the_letter_it_is_given_after_it_takes_to_show(
+        cx: &mut TestAppContext,
+    ) {
+        let window = cx.add_window(|_, _| Slow {
+            changes: Rc::default(),
+        });
+        let test_window = cx.test_window(window.into());
+        let heard: Rc<RefCell<Vec<Took>>> = Rc::default();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.active.set(true);
+            window.draw(cx).clear(cx);
+            window.present();
+            let heard = heard.clone();
+            window.on_took(move |took| heard.borrow_mut().push(took));
+        })
+        .unwrap();
+        let key = PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: Keystroke::parse("a").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_event(key.clone(), cx);
+        })
+        .unwrap();
+        assert!(heard.borrow().is_empty(), "what comes of it isn't known");
+        // As a Mac's input method gives the letter, the key's event over.
+        std::thread::sleep(Duration::from_millis(20));
+        cx.update_window(window.into(), |_, window, _| window.refresh())
+            .unwrap();
+        cx.run_until_parked();
+        assert!(heard.borrow().is_empty(), "its frame hasn't shown");
+        assert!(test_window.simulate_scheduled_frame());
+        let said = std::mem::take(&mut *heard.borrow_mut());
+        assert!(
+            matches!(said[0], Took::Press { event: "keydown", press: 1, lasted, .. } if lasted >= Duration::from_millis(20)),
+            "{said:?}"
+        );
+        // One that nothing comes of took as long as it was handled.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_event(key, cx);
+        })
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+        let said = std::mem::take(&mut *heard.borrow_mut());
+        assert!(
+            matches!(said[..], [Took::Press { press: 2, lasted, .. }] if lasted < Duration::from_millis(20)),
             "{said:?}"
         );
     }

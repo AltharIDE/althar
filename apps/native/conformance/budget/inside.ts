@@ -19,6 +19,8 @@ export interface Seen {
   readonly over: boolean
   readonly frames: ReadonlyArray<number>
   readonly letters: ReadonlyArray<number>
+  /** How late each notch of the native app's wheel left, in ms: by what held its window's thread. */
+  readonly late?: ReadonlyArray<number>
 }
 
 /** No frame for so long is as it stays: shorter than seen.c's, which can tell a frame that changed little, as a clock's. */
@@ -53,11 +55,12 @@ const electronKey = (name: string) =>
 /** Acts in the native app, through its driver. */
 export const insideNative = (driver: NativeDriver) => {
   const felt = async (what: string) => {
-    const { frames, letters } = (await driver.ask(`felt ${what}`)) as {
+    const { frames, letters, late } = (await driver.ask(`felt ${what}`)) as {
       frames: number[]
       letters: number[]
+      late: number[]
     }
-    return seen(frames, letters)
+    return { ...seen(frames, letters), late }
   }
   return async (what: string): Promise<Seen> => {
     const [does = '', ...rest] = what.split(' ')

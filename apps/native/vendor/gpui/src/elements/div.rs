@@ -2716,6 +2716,15 @@ impl Interactivity {
                 .map_or(Point::from(padded_content_size - bounds.size), Point::from)
                 .map(round_to_two_decimals)
                 .max(&Default::default());
+            // To the end by whole pixels of the display, as Chromium has it: from the pixel the box ends on to the one what
+            // it holds ends on. Left at a fraction, the end is drawn a pixel short of it.
+            let (ends, scale) = (bounds.bottom_right(), window.scale_factor());
+            // Half of a pixel up, as its `LayoutUnit`s round.
+            let whole = |at: Pixels| (at * scale + px(0.5)).floor();
+            let scroll_max = Point::new(
+                (whole(ends.x + scroll_max.x) - whole(ends.x)) / scale,
+                (whole(ends.y + scroll_max.y) - whole(ends.y)) / scale,
+            );
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
             // were removed or the bounds became larger).
             let mut scroll_offset = scroll_offset.borrow_mut();
@@ -6242,6 +6251,40 @@ mod tests {
 
         // Five 40px items in a 100px strip: the last one ends at 200px.
         assert_eq!(scroll_handle.offset().x, px(-100.));
+    }
+
+    /// Measured in Chromium: a box 856 high from 44 holding 1185.5 scrolls 330, not 329.5; one that ends on the same pixel as
+    /// what it holds scrolls nowhere.
+    #[gpui::test]
+    fn test_scrolls_to_its_end_by_whole_pixels(cx: &mut TestAppContext) {
+        struct Page(ScrollHandle, Pixels, Pixels);
+
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().pt(self.1).child(
+                    div()
+                        .id("page")
+                        .h(px(100.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.0)
+                        .child(div().h(px(100.) + self.2)),
+                )
+            }
+        }
+
+        // From a quarter of a pixel down, half a pixel more of what it holds ends a whole pixel further, and a quarter
+        // more on the same one.
+        for (from, past, most) in [(0., 30.5, 31.), (0., 30.25, 30.), (0.25, 30.25, 31.), (0., 0.25, 0.)] {
+            let handle = ScrollHandle::new();
+            let given = handle.clone();
+            let window: AnyWindowHandle = cx.add_window(|_, _| Page(given, px(0.), px(0.))).into();
+            let scale = cx.update_window(window, |_, window, _| window.scale_factor()).unwrap();
+            let window: AnyWindowHandle = cx
+                .add_window(|_, _| Page(handle.clone(), px(from / scale), px(past / scale)))
+                .into();
+            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+            assert_eq!(handle.max_offset().y, px(most / scale), "{past} past, from {from}");
+        }
     }
 
     struct ContentSizedGrid;

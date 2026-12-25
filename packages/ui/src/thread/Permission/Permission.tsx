@@ -10,6 +10,7 @@ import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { AllowedBy, Decision, PermissionScope, unreachable } from '../../foundations/vocabulary'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
+import { halfWritten, useHalfWritten } from '../../lib/dom/halfWritten'
 import { Button } from '../../primitives/Button/Button'
 import { Code } from '../../primitives/Code/Code'
 import { Field } from '../../primitives/Field/Field'
@@ -102,6 +103,10 @@ export interface PermissionRequest {
   irreversible?: IrreversibleWords
   /** What the person wrote with a no that didn't go through: the no picked again, the words there to send. */
   unsent?: string
+  /** What the person is writing with a no is kept under this name while it isn't drawn, its own among every card's. */
+  memory?: string
+  /** How many of the person's answers to it didn't go through: one more, and it waits in its stack again. */
+  refused?: number
 }
 
 /** Where a call that can't be undone goes: one of the person's MCP servers, by name and mark, and its tool; or a command. */
@@ -218,6 +223,7 @@ function Card({
   scopes: allowed,
   irreversible,
   unsent,
+  memory,
   project,
   defaultDecision,
   defaultScope = PermissionScope.Exact,
@@ -230,19 +236,21 @@ function Card({
   t,
 }: CardProps) {
   const offers = offersFor({ prefix, kind, ...(asked ? { offers: asked } : {}), ...(allowed ? { scopes: allowed } : {}) })
-  const starts = unsent === undefined ? defaultDecision : Decision.Deny
+  const [again] = useState(() => unsent ?? halfWritten<string>(memory))
+  const starts = again === undefined ? defaultDecision : Decision.Deny
   const [pick, setPick] = useState<Decision>(starts !== undefined && offers.includes(starts) ? starts : (offers[0] ?? Decision.AllowOnce))
   const [scope, setScope] = useState(defaultScope)
-  const [note, setNote] = useState(unsent ?? '')
+  const [note, setNote] = useState(again ?? '')
   const name = useId()
   const title = useId()
   const noteField = useRef<HTMLInputElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const denying = pick === Decision.Deny
+  useHalfWritten(memory, !denying || phase || note.trim() === '' ? undefined : note)
   const no = refuses(pick)
 
   // Its field takes focus as the no is picked; with the words given back, only while nothing else has it.
-  const givenBack = useRef(unsent !== undefined)
+  const givenBack = useRef(again !== undefined)
   useEffect(() => {
     if (!denying) givenBack.current = false
     else if (!givenBack.current || focusIsIdle()) focusQuietly(noteField.current)
@@ -736,21 +744,41 @@ export interface PermissionsProps {
  * underneath, so you know how many are coming. A stack forms only when steps
  * run side by side; each answer still goes back to its own agent. Requests
  * are followed by id, so one that arrives or is answered elsewhere does not
- * shift the others. Allow all allows each once, never always, and the card
+ * shift the others; nor does one whose answer didn't go through (`refused`),
+ * which waits again behind the card in front, whatever is being written
+ * there. Allow all allows each once, never always, and the card
  * in front beats once for all of them. A stack of one folds as one card
  * does.
  */
 export function Permissions({ items, project, onAnswer, onUndo, focusOnMount, className, text }: PermissionsProps) {
   const t = { ...permissionText, ...text }
-  const [answers, setAnswers] = useState<ReadonlyMap<string, PermissionAnswer>>(new Map())
+  /* each with how many before it hadn't gone through: one more since, and it is no answer */
+  const [kept, setAnswers] = useState<ReadonlyMap<string, { answer: PermissionAnswer; refused: number }>>(new Map())
+  const answers = new Map(
+    items.flatMap((it) => {
+      const one = kept.get(it.id)
+      return one !== undefined && one.refused === (it.refused ?? 0) ? [[it.id, one.answer] as const] : []
+    }),
+  )
+  /* the card that came to the front as the last was answered: it stays there */
+  const [front, setFront] = useState<string | null>(null)
   const [answeredHere, setAnsweredHere] = useState(false)
   const [phase, leave] = useExit()
   /* the card on screen stays until its motion is done, even though its answer is recorded */
-  const [leavingId, setLeavingId] = useState<string | null>(null)
+  const [left, setLeavingId] = useState<string | null>(null)
+  /* unless it didn't go through meanwhile: then it is there to answer at once */
+  const leavingId = left !== null && answers.has(left) ? left : null
   const waiting = items.filter((it) => !answers.has(it.id) || it.id === leavingId)
-  const current = waiting[0]
+  const current = waiting.find((it) => it.id === leavingId) ?? waiting.find((it) => it.id === front) ?? waiting[0]
   const record = (next: ReadonlyMap<string, PermissionAnswer>, id: string, denied: boolean) => {
-    setAnswers(next)
+    setAnswers(
+      new Map(
+        items.flatMap((it) =>
+          next.has(it.id) ? [[it.id, { answer: next.get(it.id) as PermissionAnswer, refused: it.refused ?? 0 }] as const] : [],
+        ),
+      ),
+    )
+    setFront(items.find((it) => !next.has(it.id))?.id ?? null)
     setAnsweredHere(true)
     setLeavingId(id)
     leave(denied, () => setLeavingId(null))

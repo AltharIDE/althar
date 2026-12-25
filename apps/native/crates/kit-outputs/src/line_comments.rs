@@ -225,6 +225,7 @@ pub fn said(note: &str) -> Option<String> {
 }
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
+type OnWrite = Rc<dyn Fn(&SharedString, &mut App)>;
 type OnNote = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// The box a comment is written in, under the lines it is on.
@@ -235,6 +236,9 @@ pub struct LineCommentBox {
     n: u32,
     default_value: SharedString,
     existing: bool,
+    /// It takes the focus as it appears.
+    takes_focus: bool,
+    on_write: Option<OnWrite>,
     on_submit: OnNote,
     on_cancel: Act,
     on_remove: Option<Act>,
@@ -256,6 +260,8 @@ impl LineCommentBox {
             n,
             default_value: SharedString::default(),
             existing: false,
+            takes_focus: true,
+            on_write: None,
             on_submit: Rc::new(on_submit),
             on_cancel: Rc::new(on_cancel),
             on_remove: None,
@@ -277,6 +283,18 @@ impl LineCommentBox {
     /// One written before, opened again: Save and Remove rather than Comment.
     pub fn existing(mut self, existing: bool) -> LineCommentBox {
         self.existing = existing;
+        self
+    }
+
+    /// Hears what is written as it is, for the box to have it again where it is drawn anew.
+    pub fn on_write(mut self, on: impl Fn(&SharedString, &mut App) + 'static) -> LineCommentBox {
+        self.on_write = Some(Rc::new(on));
+        self
+    }
+
+    /// Whether it takes the focus as it appears: not where it is drawn anew and the person is elsewhere by now.
+    pub fn takes_focus(mut self, takes: bool) -> LineCommentBox {
+        self.takes_focus = takes;
         self
     }
 
@@ -311,8 +329,10 @@ impl RenderOnce for LineCommentBox {
             }
         };
         // The field takes the focus as the box appears.
+        let takes = self.takes_focus;
+        let writes = self.on_write.clone();
         let asked =
-            window.use_keyed_state((id.clone(), "asked"), cx, |_, _| Rc::new(Cell::new(true)));
+            window.use_keyed_state((id.clone(), "asked"), cx, |_, _| Rc::new(Cell::new(takes)));
         let asked = asked.read(cx).clone();
         let field = Field::area((id.clone(), "field"))
             .focus_when(asked)
@@ -325,6 +345,9 @@ impl RenderOnce for LineCommentBox {
                 let kept = kept.clone();
                 move |text, _, cx| {
                     let text = text.clone();
+                    if let Some(on) = &writes {
+                        on(&text, cx);
+                    }
                     // Heard by the box alone, not by the change around it.
                     kept.update(cx, |note, cx| {
                         *note = text;
@@ -551,24 +574,15 @@ fn quote(comment: &CommentedLines, most: usize) -> El {
         CommentSide::Old => kind != QuotedKind::Added,
         CommentSide::New => kind != QuotedKind::Removed,
     };
-    let numbered: Vec<(&QuotedDiffLine, Option<u32>)> = comment
-        .code
-        .iter()
-        .enumerate()
-        .map(|(index, line)| {
-            let n = counts(line.kind).then(|| {
-                comment.start
-                    + comment.code[..index]
-                        .iter()
-                        .filter(|before| counts(before.kind))
-                        .count() as u32
-            });
-            (line, n)
-        })
-        .collect();
-    let shown = numbered.len().min(most);
+    let shown = comment.code.len().min(most);
+    let mut next = comment.start;
+    let numbered = comment.code.iter().take(shown).map(|line| {
+        let n = counts(line.kind).then_some(next);
+        next = next.saturating_add(n.is_some() as u32);
+        (line, n)
+    });
     el(&STYLES, "quote")
-        .children(numbered.iter().take(shown).map(|(line, n)| {
+        .children(numbered.map(|(line, n)| {
             el(&STYLES, "line")
                 .tag("span")
                 .when(line.kind == QuotedKind::Added, |row| {
@@ -589,11 +603,11 @@ fn quote(comment: &CommentedLines, most: usize) -> El {
                 }))
                 .child(el(&STYLES, "text").tag("span").text(line.text.clone()))
         }))
-        .when(numbered.len() > shown, |quote| {
+        .when(comment.code.len() > shown, |quote| {
             quote.child(
                 el(&STYLES, "more")
                     .tag("span")
-                    .text(t.more((numbered.len() - shown) as f64)),
+                    .text(t.more((comment.code.len() - shown) as f64)),
             )
         })
 }

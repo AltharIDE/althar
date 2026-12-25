@@ -8,7 +8,8 @@ use std::rc::Rc;
 use althar_client::Failed;
 use althar_client::reads::keys;
 use althar_contract::{
-    ApiError, ErrorCode, ErrorCodeDraftChanged, ErrorCodeDraftChangedWhat, ThreadSnapshot,
+    ApiError, ErrorCode, ErrorCodeDraftChanged, ErrorCodeDraftChangedWhat, ErrorCodeNotFound,
+    ThreadSnapshot,
 };
 use althar_window::features::task::model::TaskModel;
 use althar_window::shared::conversation::Composing;
@@ -291,4 +292,78 @@ fn a_task_nothing_was_said_in_yet_is_thinking_only_while_an_agent_is_on_its_way(
     // Its agent stopped twice, and its step waits on the person.
     assert!(!thinks("waiting"));
     assert!(!thinks("stopped"));
+}
+
+#[test]
+fn what_a_goal_was_changed_to_is_there_again_where_it_didnt_hold() {
+    let view = view(json!({ "goal": {
+        "objective": "Verify staging", "status": "active", "rounds": 0, "roundLimit": 12,
+        "progress": null, "detail": null, "waiting": false, "revision": 1,
+    } }));
+    view.opened.calls.refuse(
+        "SetThreadGoal",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    view.model.edit_goal("Verify both");
+    let objective = || view.task().goal.expect("a goal").objective;
+    assert_eq!(objective(), "Verify both", "at once");
+    view.opened.runtime.run();
+    assert_eq!(objective(), "Verify staging");
+    assert_eq!(view.model.goal_unsent().as_deref(), Some("Verify both"));
+    view.model.put_goal_back();
+    assert_eq!(view.model.goal_unsent(), None);
+}
+
+#[test]
+fn a_title_that_didnt_hold_is_there_again_to_send() {
+    let view = view(json!({}));
+    view.opened.calls.refuse(
+        "RenameTask",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    view.model.rename("Add a retry to checkout");
+    assert_eq!(view.task().title, "Add a retry to checkout", "at once");
+    view.opened.runtime.run();
+    assert_eq!(view.task().title, "Add a retry");
+    let unsent = view.model.title_unsent();
+    assert_eq!(unsent.as_deref(), Some("Add a retry to checkout"));
+}
+
+/// Its card is folded as pressed: it starts afresh where the answer says it didn't go through.
+#[test]
+fn an_answer_to_a_checkout_or_a_step_held_says_whether_it_went_through() {
+    use std::cell::Cell;
+
+    let view = view(json!({}));
+    let refused = || ErrorCode::NotFound(ErrorCodeNotFound::default());
+    let calls = &view.opened.calls;
+    calls.refuse("AnswerCheckout", refused());
+    calls.refuse("HandOverHeld", refused());
+    calls.accept("SkipReview");
+    let went = |answering: futures_lite::future::BoxedLocal<bool>| {
+        let heard = Rc::new(Cell::new(None));
+        let hears = heard.clone();
+        view.opened
+            .scope
+            .detach(async move { hears.set(Some(answering.await)) });
+        view.opened.runtime.run();
+        heard.get()
+    };
+    assert_eq!(went(view.model.answer_checkout("a1", "stash")), Some(false));
+    let handing = view.model.hand_over_held("codex", None, None);
+    assert_eq!(went(handing), Some(false));
+    assert_eq!(went(view.model.skips_review()), Some(true));
+}
+
+#[test]
+fn what_is_asked_of_the_lead_from_a_page_leaves_what_the_person_is_writing() {
+    let view = view(json!({}));
+    let drafts = view.model.composing().drafts.clone();
+    drafts.set_text(view.model.draft(), |_| "And then".to_owned());
+    view.opened.calls.hold("Send");
+    view.model.ask_lead("Run it again");
+    view.opened.runtime.run();
+    let sent = view.opened.calls.made_of("Send");
+    assert_eq!(sent[0]["body"], "Run it again");
+    assert_eq!(drafts.text(view.model.draft()), "And then");
 }

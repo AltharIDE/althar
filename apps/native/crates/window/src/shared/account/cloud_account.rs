@@ -35,6 +35,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use super::cloud_sign_in::CloudSignInPort;
 use crate::data::while_shown::WhileShown;
 use crate::model::{Scope, State};
+use crate::shared::unsent::Unsent;
 use crate::shared::words::{ago, device};
 
 /// How big a picture may be (the contract's `CLOUD_PICTURE_BYTES`).
@@ -346,9 +347,13 @@ pub struct CloudAccountModel {
     ways: WhileShown<CloudSignInWays>,
     places: WhileShown<Vec<CloudPlace>>,
     held: State<Held>,
+    /// The name and the handle that didn't hold, by whose.
+    unsent: Unsent,
     asked: Timestamp,
     presses: Presses,
     picture_presses: Presses,
+    /// How many changes of the name and the handle were made, and which was the last of each.
+    changes: Cell<[u64; 3]>,
     picture_turn: Cell<u64>,
     picture_sent: Rc<Turns>,
     /// The sign-in that proved it was handled once, as it came done.
@@ -375,9 +380,11 @@ impl CloudAccountModel {
             scope: scope.clone(),
             sign_in,
             held: State::new(Held::default(), scope),
+            unsent: Unsent::new(scope),
             asked: now,
             presses: Presses::new(),
             picture_presses: Presses::latest(),
+            changes: Cell::default(),
             picture_turn: Cell::new(0),
             picture_sent: Rc::new(Turns::default()),
             handled_sign_in: Cell::new(false),
@@ -463,12 +470,29 @@ impl CloudAccountModel {
             .invalidate(&keys::cloud_places().key, Again::Shown, Lane::Immediate);
     }
 
+    /// Where words refused of `field` are kept: with whose they are, as another may sign in.
+    fn profile(&self, field: &str) -> String {
+        format!("{field} {}", self.account_id().unwrap_or_default())
+    }
+
+    /// The name, or the handle, that didn't go through, there to send again.
+    pub fn profile_unsent(&self, field: &str) -> Option<String> {
+        self.unsent.of(&self.profile(field))
+    }
+
     fn change(self: &Rc<CloudAccountModel>, name: Option<&str>, handle: Option<&str>) {
         let (value, field) = match (name, handle) {
             (Some(name), _) => (name.to_owned(), "name"),
             (_, Some(handle)) => (handle.to_owned(), "handle"),
             _ => return,
         };
+        let last = if field == "name" { 1 } else { 2 };
+        let mut changes = self.changes.get();
+        changes[0] += 1;
+        changes[last] = changes[0];
+        self.changes.set(changes);
+        let this = changes[0];
+        let sending = self.unsent.say(&self.profile(field), &value);
         let (shown, kept, back) = (self.clone(), self.clone(), self.clone());
         let send = self.workspace.calls().call::<calls::ChangeCloudProfile>(
             althar_contract::ChangeCloudProfilePayload {
@@ -496,13 +520,25 @@ impl CloudAccountModel {
                 },
                 send,
                 move |failed, _| {
-                    back.read_account_again();
-                    back.held.update(|held| {
-                        set_problem(&mut held.problems, field, Some(failed.words()))
-                    });
+                    let changes = back.changes.get();
+                    // Changed since: its own answer has the account as the cloud keeps it, and why this one was refused
+                    // is said only of a field left as it was.
+                    if changes[0] == this {
+                        back.read_account_again();
+                    }
+                    if changes[last] == this {
+                        back.held.update(|held| {
+                            set_problem(&mut held.problems, field, Some(failed.words()))
+                        });
+                    }
+                    sending.went(false);
                 },
             )
-            .kept(move |person, _| kept.person(|_| person)),
+            .kept(move |person, _| {
+                if kept.changes.get()[0] == this {
+                    kept.person(|_| person);
+                }
+            }),
         );
     }
 

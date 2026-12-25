@@ -549,7 +549,7 @@ mod tests {
         }
     }
 
-    /// `text` at a size its letters are 10px wide.
+    /// `text` at a size its letters are 10px wide, to the hundredth of a pixel a font's size is cut to.
     fn shaped(text: &'static str) -> ShapedLine {
         let system = system();
         let one = system.shape_line("a".into(), px(10.), &[run("a")], None);
@@ -611,7 +611,7 @@ mod tests {
         // its left.
         assert_eq!(rows(&line), [" והד גבא", "טחז"]);
         assert_eq!(line.row(1).unwrap().0, 14..20);
-        assert_eq!(line.widest_row(), px(70.));
+        assert_eq!(line.widest_row().round(), px(70.));
     }
 
     #[test]
@@ -643,7 +643,7 @@ mod tests {
         let line = wrapped("אבג דהו", 30.);
         let at = |index| line.position_for_index(index, px(20.)).unwrap();
         // The row it is on, from where that row stands.
-        assert_eq!(at(0), point(px(40.), px(0.)));
+        assert_eq!(at(0).map(|side| side.round()), point(px(40.), px(0.)));
         assert_eq!((at(9).y, at(13).x.round()), (px(20.), px(0.)));
         for index in [0, 2, 4, 9, 11, 13] {
             let position = at(index) + point(px(0.), px(5.));

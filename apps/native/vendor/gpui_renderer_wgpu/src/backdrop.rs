@@ -3,14 +3,21 @@
 //! A frame that has one is drawn into a texture of its own, as a window's can't be read, a stretch at a time: what is
 //! under the box, then the box from it, then the rest over it; then it is copied to the window. What is under a box is
 //! halved until its blur is a few pixels wide, so the blur costs as little for a wide one as for a narrow one. All of it
-//! is made when a box first shows, and its textures are let go with the last.
+//! is made when a box first shows, its textures are let go with the last, and the rest once none has shown for a while.
 
 use std::cell::OnceCell;
+#[cfg(not(target_family = "wasm"))]
+use std::time::{Duration, Instant};
 
 use gpui::{Backdrop, BackdropParams, BackdropPlan, BackdropStrip, DevicePixels, Size};
 
 /// Written after either of the renderer's own shaders, whose functions it calls.
 pub(crate) const SHADERS: &str = include_str!("shaders_backdrop.wgsl");
+
+/// How long after the last box its passes are kept for the next: made, they are some 2 MB with a software driver, and
+/// making them costs the frame that needs them.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const KEPT_FOR: Duration = Duration::from_secs(10);
 
 struct Target {
     texture: wgpu::Texture,
@@ -41,6 +48,9 @@ pub(crate) struct Backdrops {
     uniforms: Vec<wgpu::Buffer>,
     /// How many of `uniforms` this frame has taken.
     taken: usize,
+    /// When the last box went, where none shows.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) rests: Option<Instant>,
 }
 
 /// A box's blur as it was drawn, ready to be laid in it; or a copy of what was under a group, for each of its strips.
@@ -121,6 +131,8 @@ impl Backdrops {
             kept: Vec::new(),
             uniforms: Vec::new(),
             taken: 0,
+            #[cfg(not(target_family = "wasm"))]
+            rests: None,
         }
     }
 
@@ -182,12 +194,16 @@ impl Backdrops {
         self.format == format
     }
 
-    /// Lets go of the textures: no box shows.
-    pub(crate) fn release(&mut self) {
+    /// Lets go of the textures: no box shows. Whether none has for so long that the rest may go too.
+    pub(crate) fn release(&mut self) -> bool {
         self.frame = None;
         self.levels.clear();
         self.kept.clear();
         self.uniforms.clear();
+        #[cfg(not(target_family = "wasm"))]
+        return self.rests.get_or_insert_with(Instant::now).elapsed() >= KEPT_FOR;
+        #[cfg(target_family = "wasm")]
+        false
     }
 
     /// Starts a frame `size` large with `count` boxes, and `kept` copies of what is under one: what it is drawn into,
@@ -201,6 +217,10 @@ impl Backdrops {
         direct: bool,
     ) -> Option<wgpu::TextureView> {
         self.taken = 0;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.rests = None;
+        }
         self.levels.truncate(count);
         self.levels.resize_with(count, Levels::default);
         self.kept.truncate(kept);

@@ -89,6 +89,8 @@ pub enum StatusTone {
 #[serde(rename_all = "camelCase", default)]
 pub struct AutomationPageProps {
     pub name: SharedString,
+    /// What it was renamed to that didn't go through: renaming it starts from it.
+    pub unsent: Option<SharedString>,
     /// A new one, not made yet: its name is a field, and Save and Turn on make it.
     pub making: bool,
     /// Where it stands, in words, after a dot.
@@ -441,6 +443,7 @@ impl AutomationPage {
             .aria_label(t.name)
             .default_value(draft.to_string())
             .focus_when(focus)
+            .selects_on_focus()
             .max_length(LONGEST)
             .on_change(move |name, _, cx| {
                 let name = name.clone();
@@ -608,7 +611,8 @@ impl AutomationPage {
         .width(200.)
         .return_focus(move |cx| away.read(cx).renaming.is_none());
         if self.on.rename.is_some() {
-            let (kept, name) = (kept.clone(), props.name.clone());
+            let name = props.unsent.clone().unwrap_or(props.name.clone());
+            let kept = kept.clone();
             menu = menu.child(MenuItem::new(t.rename).icon(IconName::Pencil).on_select(
                 move |_, _, cx| {
                     kept.update(cx, |kept, cx| {
@@ -867,5 +871,46 @@ impl RenderOnce for AutomationPage {
             .child(column)
             .when_some(dialog, |view, dialog| view.element(dialog));
         Provide::new(Rc::new(lacks), view)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use althar_kit::harness::{app, click, frame, keys, middle, node, open, typed};
+
+    use gpui_kit::Styled as _;
+
+    use super::*;
+
+    /// Renamed, its name is chosen whole as its field opens, so what is typed takes its place.
+    #[test]
+    fn a_name_being_changed_is_typed_over() {
+        let renamed: Rc<RefCell<Vec<SharedString>>> = Rc::default();
+        let mut app = app();
+        let cx = open(&mut app, {
+            let renamed = renamed.clone();
+            move |_, _| {
+                let renamed = renamed.clone();
+                let props = AutomationPageProps {
+                    name: "Nightly".into(),
+                    ..AutomationPageProps::default()
+                };
+                let page = AutomationPage::new("page", props, div())
+                    .on_rename(move |name, _, _| renamed.borrow_mut().push(name));
+                div().w(gpui_kit::px(900.)).child(page).into_any_element()
+            }
+        });
+        frame(cx);
+        let t = &words().kit.screens.automation_page;
+        click(middle(&node(cx, Role::Button, t.more)), cx);
+        frame(cx);
+        click(middle(&node(cx, Role::MenuItem, t.rename)), cx);
+        frame(cx);
+        frame(cx);
+        typed("Weekly", cx);
+        keys("enter", cx);
+        assert_eq!(*renamed.borrow(), ["Weekly"]);
     }
 }

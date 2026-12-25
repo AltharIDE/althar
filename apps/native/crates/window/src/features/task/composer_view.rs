@@ -903,7 +903,7 @@ impl ComposerPane {
                 model.set_goal(change.clone(), start.as_ref(), || {});
             }
         };
-        let edits = self.model.clone();
+        let (edits, putting_back) = (self.model.clone(), self.model.clone());
         let shown = Goal::new(
             "task-goal",
             GoalProps {
@@ -946,9 +946,9 @@ impl ComposerPane {
                 .on_pause(press(GoalChange::Pause))
                 .on_resume(press(GoalChange::Resume))
                 .on_clear(press(GoalChange::Clear))
-                .on_edit(move |objective, _, _| {
-                    edits.set_goal(GoalChange::Edit(objective.to_owned()), None, || {})
-                }),
+                .on_edit(move |objective, _, _| edits.edit_goal(objective))
+                .unsent(self.model.goal_unsent().map(Into::into))
+                .on_put_back(move |_, _| putting_back.put_goal_back()),
         )
     }
 }

@@ -58,6 +58,7 @@ use crate::shared::thread::lines::fold_lines::fold_lines;
 use crate::shared::thread::rounds::{Round, RoundAtWork, RoundBlock, rounds_at_work};
 use crate::shared::thread::turn_time::turns_by_id;
 use crate::shared::thread::writing::{Heard, Streams};
+use crate::shared::unsent::Unsent;
 use crate::shared::words::{ago, clock};
 
 /// Where a task runs that isn't on one of the workspace's workers.
@@ -120,6 +121,9 @@ struct Showing {
     show: Change,
 }
 
+/// A head as read, the presses shown of it, and the head with them.
+type Showed = (Rc<ThreadSnapshot>, Vec<u64>, Rc<ThreadSnapshot>);
+
 /// What git said of a push that failed, or of its own failure (the renderer's `ErrorMore`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GitSaid {
@@ -159,8 +163,14 @@ pub struct TaskModel {
     /// The workers of its project, once its head says which.
     workers: RefCell<Option<ProjectWorkers>>,
     shows: State<Vec<Showing>>,
+    /// The head as they last showed it, and of what: the same while neither moves, as what is drawn from it is.
+    showing: RefCell<Option<Showed>>,
     pressed: Cell<u64>,
     ship_pressed: State<Option<ShipUnderWay>>,
+    /// What the person changed the goal to, where that didn't hold: there again to save.
+    goal_unsent: State<Option<String>>,
+    /// The title the person gave it, where that didn't hold.
+    title_unsent: Unsent,
     shown: Cell<bool>,
     seen: Cell<bool>,
     /// It was ready as it was last read.
@@ -247,8 +257,11 @@ impl TaskModel {
             watching: RefCell::default(),
             live: LiveThread::new(workspace.clone(), thread_id, scope),
             shows: State::new(Vec::new(), scope),
+            showing: RefCell::default(),
             pressed: Cell::new(0),
             ship_pressed: State::new(None, scope),
+            goal_unsent: State::new(None, scope),
+            title_unsent: Unsent::new(scope),
             shown: Cell::new(false),
             seen: Cell::new(false),
             ready: Cell::new(false),
@@ -386,13 +399,24 @@ impl TaskModel {
         let head = self.conversation.head()?;
         self.shows.read(|shows| {
             if shows.is_empty() {
+                self.showing.take();
                 return Some(head.clone());
+            }
+            let ids: Vec<u64> = shows.iter().map(|one| one.id).collect();
+            let mut showing = self.showing.borrow_mut();
+            if let Some((of, by, shown)) = showing.as_ref()
+                && Rc::ptr_eq(of, &head)
+                && *by == ids
+            {
+                return Some(shown.clone());
             }
             let mut shown = (*head).clone();
             for one in shows {
                 (one.show)(&mut shown.task);
             }
-            Some(Rc::new(shown))
+            let shown = Rc::new(shown);
+            *showing = Some((head.clone(), ids, shown.clone()));
+            Some(shown)
         })
     }
 
@@ -838,6 +862,20 @@ impl TaskModel {
         ))
     }
 
+    /// Says something to the lead for the person, apart from the composer, where they may be writing. With no lead working,
+    /// it starts the one picked.
+    pub fn ask_lead(&self, words: &str) {
+        let Some(head) = self.head() else {
+            return;
+        };
+        let held = head.session.as_ref().is_some_and(|session| session.held);
+        let start = (!held).then(|| self.chosen(&head, &self.items())).flatten();
+        let sending = self.send(words, false, start, Default::default());
+        self.scope().detach(async move {
+            sending.await;
+        });
+    }
+
     /// Says something to the lead. With no lead working, `start` names the one to start: the message is its first turn. A
     /// task stopped in the middle of its step resumes with it; an abandoned one is reopened first. Whether Althar has it.
     pub fn send(
@@ -901,6 +939,10 @@ impl TaskModel {
         start: Option<&Choice>,
         restore: impl FnOnce() + 'static,
     ) {
+        // A goal set, changed or cleared since is what it is now.
+        if !matches!(change, GoalChange::Pause | GoalChange::Resume) {
+            self.goal_unsent.set(None);
+        }
         let control = match &change {
             GoalChange::Set(objective) => json!({ "action": "set", "objective": objective }),
             GoalChange::Edit(objective) => json!({ "action": "edit", "objective": objective }),
@@ -927,6 +969,24 @@ impl TaskModel {
                 restore();
             }
         });
+    }
+
+    /// Changes its goal's words where they are; where that didn't hold, they are there again to save.
+    pub fn edit_goal(&self, objective: &str) {
+        let (unsent, said) = (self.goal_unsent.clone(), objective.to_owned());
+        self.set_goal(GoalChange::Edit(objective.to_owned()), None, move || {
+            unsent.set(Some(said))
+        });
+    }
+
+    /// What the person changed the goal to, where that didn't hold.
+    pub fn goal_unsent(&self) -> Option<String> {
+        self.goal_unsent.get().clone()
+    }
+
+    /// Lets go of it: the goal stays as it was.
+    pub fn put_goal_back(&self) {
+        self.goal_unsent.set(None);
     }
 
     /// Interrupted, its goal pauses, as the runtime pauses it.
@@ -959,7 +1019,12 @@ impl TaskModel {
     }
 
     pub fn skip_review(&self) {
-        self.told::<calls::SkipReview>(json!({}));
+        self.go(self.skips_review());
+    }
+
+    /// Goes on without its review: whether it went through.
+    pub fn skips_review(&self) -> BoxedLocal<bool> {
+        self.on_task::<calls::SkipReview>(presses::ACT, None, json!({}))
     }
 
     /// Makes it a change in one move: a reviewer on, and its pull request ending.
@@ -973,14 +1038,26 @@ impl TaskModel {
 
     pub fn rename(&self, title: &str) {
         let shown = title.to_owned();
-        self.go(self.on_task::<calls::RenameTask>(
+        let sending = self.title_unsent.say("title", title);
+        let renaming = self.on_task::<calls::RenameTask>(
             presses::ACT,
             Some((
                 Some("title"),
                 Rc::new(move |task: &mut ThreadSnapshotTask| task.title = shown.clone()),
             )),
             json!({ "title": title }),
-        ));
+        );
+        self.go(async move {
+            let went = renaming.await;
+            sending.went(went);
+            went
+        }
+        .boxed_local());
+    }
+
+    /// The title that didn't go through, to rename it from.
+    pub fn title_unsent(&self) -> Option<String> {
+        self.title_unsent.of("title")
     }
 
     /// Whether its lead resolves conflicts on its own, otherwise than its project says; none goes back to the project.
@@ -1184,16 +1261,23 @@ impl TaskModel {
         self.press(presses::ACT, None, call)
     }
 
-    /// The person's answer to what Althar asked before a Local task takes their checkout.
-    pub fn answer_checkout(&self, attention_id: &str, answer: &str) {
+    /// The person's answer to what Althar asked before a Local task takes their checkout: whether it went
+    /// through.
+    pub fn answer_checkout(&self, attention_id: &str, answer: &str) -> BoxedLocal<bool> {
         let call = self.conversation.call::<calls::AnswerCheckout>(
             json!({ "attentionId": attention_id, "answer": answer }),
         );
-        self.go(self.press(presses::ACT, None, call));
+        self.press(presses::ACT, None, call)
     }
 
-    /// Hands its step held for a usage limit to another agent, rather than waiting for the reset.
-    pub fn hand_over_held(&self, agent_id: &str, account_id: Option<&str>, model: Option<&str>) {
+    /// Hands its step held for a usage limit to another agent, rather than waiting for the reset: whether
+    /// it went through.
+    pub fn hand_over_held(
+        &self,
+        agent_id: &str,
+        account_id: Option<&str>,
+        model: Option<&str>,
+    ) -> BoxedLocal<bool> {
         let mut to = json!({ "agentId": agent_id });
         if let Some(account) = account_id {
             to["accountId"] = json!(account);
@@ -1201,7 +1285,7 @@ impl TaskModel {
         if let Some(model) = model {
             to["model"] = json!(model);
         }
-        self.told::<calls::HandOverHeld>(to);
+        self.on_task::<calls::HandOverHeld>(presses::ACT, None, to)
     }
 
     /// Settles it, or keeps it for later, shown at once as its card will be; one the runtime answered without moving says

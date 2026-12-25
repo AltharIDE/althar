@@ -3,6 +3,7 @@
 //! starts nothing: the shell is the runtime's, what it prints is fed here ([`Emulator::feed`]) and what the terminal
 //! answers it is handed back.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
@@ -34,6 +35,105 @@ const LONGEST_LINK: usize = 2_048;
 static LINK: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r##"(?:https?|HTTPS?)://[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~\[\]`()<>]"##).ok()
 });
+
+/// A sequence longer than any a program means is passed over whole.
+const LONGEST_SEQUENCE: usize = 1_024;
+
+/// Keeps a letter's repeat (REP, `CSI n b`) to a row, as tmux does: a program asks for a run of blanks or a line drawn, and eight
+/// bytes asking for 65,535 letters, over and over, would hold the window's thread for seconds.
+#[derive(Default)]
+struct Repeats {
+    /// A sequence begun and not ended yet, which may be a repeat.
+    begun: Vec<u8>,
+    within: Within,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Within {
+    #[default]
+    Text,
+    /// After an ESC.
+    Escape,
+    /// In a CSI's numbers.
+    Numbers,
+    /// The same, too long to be kept.
+    TooLong,
+}
+
+impl Repeats {
+    /// What is printed, with each repeat kept to `cols`: a sequence the print ends within waits for the rest of it.
+    fn kept<'a>(&mut self, printed: &'a str, cols: usize) -> Cow<'a, [u8]> {
+        if self.within == Within::Text && !printed.contains('\x1b') {
+            return Cow::Borrowed(printed.as_bytes());
+        }
+        let mut out = Vec::with_capacity(printed.len());
+        for &byte in printed.as_bytes() {
+            // Begins again wherever it comes.
+            if byte == 0x1b {
+                out.append(&mut self.begun);
+                self.begun.push(byte);
+                self.within = Within::Escape;
+                continue;
+            }
+            match self.within {
+                Within::Text => out.push(byte),
+                Within::Escape => {
+                    self.begun.push(byte);
+                    match byte {
+                        b'[' => self.within = Within::Numbers,
+                        // What a control does within a sequence it does at once, and the sequence goes on.
+                        0..=0x17 | 0x19 | 0x1c..=0x1f => {}
+                        _ => self.ends(&mut out),
+                    }
+                }
+                Within::Numbers | Within::TooLong => match byte {
+                    0..=0x17 | 0x19 | 0x1c..=0x1f | b'0'..=b';' | 0x7f => {
+                        if self.within == Within::Numbers {
+                            self.begun.push(byte);
+                            if self.begun.len() > LONGEST_SEQUENCE {
+                                self.begun.clear();
+                                self.within = Within::TooLong;
+                            }
+                        }
+                    }
+                    _ if self.within == Within::TooLong => {
+                        // Its end is read by the parser as text otherwise.
+                        self.within = Within::Text;
+                    }
+                    b'b' if self.asks() > cols => {
+                        // The controls within it, then the repeat.
+                        out.extend(self.begun[1..].iter().filter(|byte| **byte < 0x20));
+                        out.extend(format!("\x1b[{cols}b").into_bytes());
+                        self.begun.clear();
+                        self.within = Within::Text;
+                    }
+                    _ => {
+                        self.begun.push(byte);
+                        self.ends(&mut out);
+                    }
+                },
+            }
+        }
+        Cow::Owned(out)
+    }
+
+    /// The sequence's first number.
+    fn asks(&self) -> usize {
+        (self.begun.iter().skip(2))
+            .take_while(|byte| !matches!(byte, b';' | b':'))
+            .filter(|byte| byte.is_ascii_digit())
+            .fold(0usize, |number, digit| {
+                number
+                    .saturating_mul(10)
+                    .saturating_add((digit - b'0') as usize)
+            })
+    }
+
+    fn ends(&mut self, out: &mut Vec<u8>) {
+        out.append(&mut self.begun);
+        self.within = Within::Text;
+    }
+}
 
 /// A size in cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +188,7 @@ struct Finding {
 pub struct Emulator {
     term: Term<Heard>,
     parser: Processor,
+    repeats: Repeats,
     heard: Heard,
     finding: Finding,
 }
@@ -136,6 +237,7 @@ impl Emulator {
         Emulator {
             term: Term::new(config, &roomy(size), heard.clone()),
             parser: Processor::new(),
+            repeats: Repeats::default(),
             heard,
             finding: Finding::default(),
         }
@@ -143,7 +245,8 @@ impl Emulator {
 
     /// What the shell printed; what the terminal answers it (where the cursor is, what its colours are).
     pub fn feed(&mut self, printed: &str, palette: &Palette) -> String {
-        self.parser.advance(&mut self.term, printed.as_bytes());
+        let printed = self.repeats.kept(printed, self.term.columns());
+        self.parser.advance(&mut self.term, &printed);
         self.finding.stale = true;
         self.answers(palette)
     }
@@ -691,6 +794,33 @@ mod tests {
             (made.results(), made.selection()),
             (FindResults::default(), String::new())
         );
+    }
+
+    #[test]
+    fn a_letter_is_repeated_no_further_than_a_row_however_it_is_asked() {
+        for asks in [
+            "\x1b[65535b",
+            "\x1b[65535;1b",
+            "\x1b[00000065535b",
+            "\x1b[655\x0735b",
+            "\x1b\x07[65535b",
+        ] {
+            let made = printed(20, 3, &format!("x{asks}"));
+            assert_eq!(made.term.history_size(), 0, "{asks:?}");
+            assert_eq!(rows(&made)[1], "x", "{asks:?}");
+            // In two prints, wherever it is cut.
+            for at in 1..asks.len() {
+                let mut made = printed(20, 3, &format!("x{}", &asks[..at]));
+                made.feed(&asks[at..], &Palette::of(Theme::light()));
+                assert_eq!(made.term.history_size(), 0, "{asks:?} at {at}");
+                assert_eq!(rows(&made)[1], "x", "{asks:?} at {at}");
+            }
+        }
+        // One that is asked for less is as it was, and so is every other sequence.
+        let made = printed(20, 3, "x\x1b[4by\x1b[31mz\x1b]0;b\x07\x1b[1;3H!");
+        assert_eq!(rows(&made)[0], "xx!xxyz");
+        let long = format!("a\x1b[{}b", "9;".repeat(4_000));
+        assert_eq!(rows(&printed(20, 3, &(long + "c")))[0], "ac");
     }
 
     #[test]

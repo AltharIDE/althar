@@ -195,6 +195,8 @@ impl El {
         let sheet = module.sheet();
         for name in class.split_ascii_whitespace() {
             debug_assert!(sheet.has_class(name), "no class .{name} in {}", sheet.path);
+            #[cfg(feature = "test-support")]
+            super::reached::drawn(sheet.path, name);
             self.node.class(sheet, name);
         }
         self
@@ -487,7 +489,8 @@ impl Global for Environment {}
 
 /// What `@media` asks of `window`.
 pub fn media(window: &Window, cx: &App) -> Media {
-    let size = window.viewport_size();
+    // Not asked for here: what a style goes by it says ([`Build::draw`]).
+    let size = window.viewport_size_unasked();
     let environment = cx.try_global::<Environment>();
     Media {
         theme: cx.theme().tokens,
@@ -1279,6 +1282,10 @@ struct Look {
     sy: f32,
     /// `rotate` and `transform: rotate()` together, in quarter turns clockwise.
     turns: f32,
+    /// Whether what is snapped to a pixel in it is snapped from the whole pixel it stands nearest, at rest too, as what
+    /// a transform draws is: Chromium lets go of the fraction of a pixel its box stands at under `will-change:
+    /// transform`, and where an animation that holds its last frame scales it.
+    whole: bool,
     /// The lengths of its box a transition moves now ([`SPANS`]), `None` where they are as its style has them.
     spans: Option<Box<Spans>>,
     /// `clip-path: inset()`, where it says one.
@@ -1360,6 +1367,7 @@ impl Look {
             ),
             turns: transform.map_or(0., |transform| transform.turns)
                 + css.extra.rotate.unwrap_or(0.),
+            whole: css.extra.whole,
             spans: None,
             clip: css.extra.clip.flatten().and_then(|inset| {
                 let [top, right, bottom, left] = inset.map(|len| Reach::of(Some(len), em));
@@ -1475,6 +1483,7 @@ impl Look {
             sx: motion::mix(self.sx, to.sx, progress),
             sy: motion::mix(self.sy, to.sy, progress),
             turns: motion::mix(self.turns, to.turns, progress),
+            whole: self.whole || to.whole,
             spans: to.spans.clone(),
             clip: match (self.clip, to.clip) {
                 (Some(from), Some(to)) => Some(std::array::from_fn(|side| {
@@ -1888,6 +1897,15 @@ struct Build {
 
 impl Build {
     fn draw(el: El, window: &mut Window, cx: &mut App) -> AnyElement {
+        let (drawn, by_size) = value::by_viewport(|| Build::make(el, window, cx));
+        if by_size {
+            // Drawn again as the window is resized, and else not for that.
+            window.viewport_size();
+        }
+        drawn
+    }
+
+    fn make(el: El, window: &mut Window, cx: &mut App) -> AnyElement {
         value::drawn_at(window.scale_factor());
         let media = media(window, cx);
         let above = ABOVE.with_borrow(|above| above.last().cloned());
@@ -2129,7 +2147,7 @@ impl Build {
                             "container-type (a container with no id, nor under one: its queries measure the viewport)"
                                 .to_owned(),
                         );
-                        self.media.viewport
+                        value::viewport_read(self.media.viewport)
                     }
                 };
                 // `padding-inline: min(14px, 12%)`: a share of the room it is given, which it fills, no more than a length.
@@ -2686,6 +2704,9 @@ impl Build {
             })
         };
         let mut now = at(progress);
+        let scales = |(_, look): &(f32, Look)| look.scale != 1. || look.across != 1.;
+        // From its start, as it stands on one while it is scaled.
+        now.whole |= animation.forwards && looks.iter().any(scales);
         now.inks =
             look.inks || declared.background.contains(&true) || declared.colour.contains(&true);
         // `scale` scales what is under it, the element's own `transform` too: one it moves is that much less far.
@@ -4234,11 +4255,15 @@ fn placed_still(element: AnyElement, css: &Css, look: &Look) -> AnyElement {
         }
         None => element,
     };
-    if look.scale == 1. && look.dx == 0. && look.dy == 0. && look.sx == 0. && look.sy == 0. {
+    let still = look.dx == 0. && look.dy == 0. && look.sx == 0. && look.sy == 0.;
+    if look.scale == 1. && still && !look.whole {
         return element;
     }
+    let scrolls = (css.overflow).is_some_and(|(x, y)| [x, y].contains(&gpui_kit::Overflow::Scroll));
     Moved::new(element, point(px(look.dx), px(look.dy)), look.scale)
         .by_share(point(look.sx, look.sy))
+        .by_whole_pixels(scrolls && look.scale == 1.)
+        .from_a_pixel(look.whole)
         .origin(point(x, y))
         .into_any_element()
 }
@@ -5109,6 +5134,42 @@ mod tests {
         assert_eq!((f32::from(max.x), f32::from(max.y)), (0., 30.));
     }
 
+    /// A box of 12.5 device pixels from 52.5 is 12 of them wide, its far edge on one; under `will-change: transform` it is
+    /// 13 wherever it stands, as Chromium draws it from the whole pixel it stands nearest.
+    #[test]
+    fn a_box_said_to_be_transformed_is_as_wide_wherever_it_stands() {
+        let wide = |will: &'static str| {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                (El::new().style("position", "relative"))
+                    .child(
+                        (El::new().style("position", "absolute"))
+                            .style("left", "26px")
+                            .style("width", "10px")
+                            .style("height", "10px")
+                            .style("background", "#fff")
+                            .style("will-change", will),
+                    )
+                    .into_any_element()
+            });
+            cx.update(|window, _| window.set_scale_factor(1.25));
+            frame(cx);
+            let white = Some(gpui_kit::rgb(0xffffff).into());
+            cx.update(|window, _| {
+                (window.painted_quads().iter())
+                    .find(|quad| quad.background.as_solid() == white)
+                    .map(|quad| {
+                        (
+                            quad.bounds.origin.x.as_f32(),
+                            quad.bounds.size.width.as_f32(),
+                        )
+                    })
+            })
+        };
+        assert_eq!(wide("auto"), Some((53., 12.)));
+        assert_eq!(wide("transform"), Some((53., 13.)));
+    }
+
     /// A box that scrolls has its colour under its gradient, once: over it, the gradient wouldn't be seen.
     #[test]
     fn a_scrolling_box_paints_its_colour_once_under_its_gradient() {
@@ -5348,6 +5409,7 @@ mod tests {
             sx: 0.,
             sy: 0.,
             turns: 0.,
+            whole: false,
             spans: None,
             clip: None,
             round: None,
