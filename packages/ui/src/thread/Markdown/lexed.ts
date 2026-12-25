@@ -1,4 +1,6 @@
-import { Lexer, type Links, type MarkedToken, type Token } from 'marked'
+import type { Links, MarkedToken, Token } from 'marked'
+
+import { reader } from './reader'
 
 /*
  * Markdown read as it grows, without reading all of it again for each word.
@@ -50,21 +52,21 @@ const linksIn = (tokens: ReadonlyArray<Token>, into: Links = noLinks()): Links =
 }
 
 /** Text read, knowing the definitions before it. */
-const lex = (text: string, links?: Links) => {
-  const lexer = new Lexer()
+const lex = (text: string, links?: Links, depth = 0) => {
+  const lexer = reader(depth)
   if (links !== undefined) Object.assign(lexer.tokens.links, links)
   return lexer.lex(text)
 }
 
-/** A text read with the definitions another was read with, as a word of them (`Read.defs`) holds them: a quote's body, say. */
-export const lexWith = (text: string, defs: string): ReadonlyArray<Token> => {
+/** A text read with the definitions another was read with, as a word of them (`Read.defs`) holds them: a quote's body, say, `depth` deep. */
+export const lexWith = (text: string, defs: string, depth = 0): ReadonlyArray<Token> => {
   let links: Links | undefined
   try {
     links = Object.assign(noLinks(), JSON.parse(defs) as Links)
   } catch {
     links = undefined
   }
-  return lex(text, links)
+  return lex(text, links, depth)
 }
 
 /** A text read whole, as it is once it is done. */

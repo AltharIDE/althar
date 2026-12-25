@@ -640,3 +640,40 @@ it('finds out over SSH what came of a removed worker taking itself off its compu
   const unverified = machine({ 'worker-uninstall': { code: 1, stdout: event('uninstall', 'failed', { code: 'Unverified' }) } })
   expect(await uninstall(unverified)).toEqual({ kind: 'unknown' })
 })
+
+it('says a host key that can’t be kept, rather than going on for ever, and adds one that can to what is there', async () => {
+  const { system, log } = machine({
+    probe: { code: 255, stderr: 'Host key verification failed.' },
+    'ssh-keyscan': { stdout: 'box ssh-ed25519 QUJD\n' },
+  })
+  const added: string[] = []
+  let refuses = true
+  const one = workerSetups(
+    {
+      ...system,
+      readFile: async () => 'other ssh-ed25519 WFla',
+      writeFile: async () => {
+        throw new Error('never written anew')
+      },
+      appendFile: async (_path, text) => {
+        if (refuses) throw new Error('EACCES: permission denied')
+        added.push(text)
+      },
+    },
+    vi.fn(),
+    vi.fn(),
+    vi.fn(),
+    { log, release: async () => ({ kind: 'ready', version: '0.2.0', base: 'https://x.test' }) },
+  )
+  const trusts = async () => {
+    one.start({ target: 'build@box' }, true)
+    await vi.waitFor(() => expect(one.current()?.phase).toBe('trust'))
+    await one.act({ kind: 'trust' })
+  }
+  await trusts()
+  await vi.waitFor(() => expect(one.current()?.phase).toBe('failed'))
+  expect(one.current()?.problem).toMatchObject({ code: 'KnownHostsUnwritable', said: expect.stringContaining('permission denied') })
+  refuses = false
+  await trusts()
+  expect(added).toEqual(['\nbox ssh-ed25519 QUJD\n'])
+})

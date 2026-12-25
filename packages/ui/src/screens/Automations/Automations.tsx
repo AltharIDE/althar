@@ -115,10 +115,12 @@ function Tile({ one, onOpen, t }: { one: AutomationTile; onOpen: (id: string) =>
       <span className={s.cardTop}>
         <AutomationChip tone={one.tone} paused={one.paused} {...(one.trigger === undefined ? {} : { trigger: one.trigger })} />
         <span className={s.cardTitle}>
-          <button type="button" className={s.cardName} onClick={() => onOpen(one.id)}>
+          <button type="button" dir="auto" className={s.cardName} onClick={() => onOpen(one.id)}>
             {one.name}
           </button>
-          <span className={s.cardWhen}>{one.when}</span>
+          <span className={s.cardWhen} title={one.when}>
+            {one.when}
+          </span>
         </span>
         <span className={cx(s.cardState, TONES[one.tone])}>{one.standing}</span>
       </span>

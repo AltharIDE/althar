@@ -2218,6 +2218,17 @@ describe('the Settings tab', () => {
     expect(href(/Discord/)).toBe('https://discord.gg/QA2g8MwKda')
   })
 
+  it('opens the licences of what Althar is made with from About Althar, only where the app carries them', async () => {
+    const licences = vi.fn(() => Promise.resolve())
+    const view = withServices(<Settings at="about" />, fakeClient().client, fakeHost({ licences }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Licences' }))
+    expect(licences).toHaveBeenCalledOnce()
+    view.unmount()
+    withServices(<Settings at="about" />, fakeClient().client, fakeHost())
+    await screen.findByRole('heading', { name: 'About Althar', level: 1 })
+    expect(screen.queryByRole('button', { name: 'Licences' })).toBeNull()
+  })
+
   it('reports a problem from About Althar, only where the app can report', async () => {
     const reportProblem = vi.fn()
     const view = withServices(<Settings at="about" />, fakeClient().client, fakeHost({ reportProblem }))

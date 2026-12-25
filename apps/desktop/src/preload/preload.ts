@@ -4,6 +4,7 @@ import {
   isWorkspacesOverview,
   NO_SETUP_ARG,
   appVersionFromArgs,
+  LICENCES_ARG,
   isWorkspaceState,
   type WorkspaceProject,
   type WorkspaceSetup,
@@ -119,6 +120,12 @@ const featureListeners = new Set<(flags: FeatureFlags) => void>()
 hear('althar:feature-flags', (_event, next: unknown) => {
   featureFlags = flagsIn(next)
   for (const listener of featureListeners) listener(featureFlags)
+})
+
+/* The app's own preferences, as main says a change to one was kept, made in this window or another. */
+const preferencesKept = new Set<(now: AppPreferences) => void>()
+hear('althar:preferences-kept', (_event, now) => {
+  for (const listener of preferencesKept) listener(now)
 })
 
 /* A thread to open, because the person clicked its notification or because it raised a prompt itself (`asked`): held until the page listens, as a window that just opened doesn't yet. */
@@ -375,6 +382,7 @@ contextBridge.exposeInMainWorld('althar', {
   platform: process.platform,
   // This app's version, as main handed it: what the window says of Althar itself, whichever workspace it's on.
   appVersion: appVersionFromArgs(process.argv),
+  ...(process.argv.includes(LICENCES_ARG) ? { licences: (): Promise<void> => ask('althar:licences') } : {}),
   language: () => String(askNow('althar:language-now')),
   languages: (): ReadonlyArray<string> => {
     const offered = askNow('althar:languages-now')
@@ -441,6 +449,11 @@ contextBridge.exposeInMainWorld('althar', {
   preferences: () => ask('althar:preferences'),
   setPreference: <K extends PreferenceKey>(key: K, value: AppPreferences[K]): Promise<AppPreferences> =>
     ask('althar:set-preference', key, value),
+  // Told of every change kept, whichever window made it.
+  onPreferences: (listener: (now: AppPreferences) => void): (() => void) => {
+    preferencesKept.add(listener)
+    return () => void preferencesKept.delete(listener)
+  },
   // Workspaces are still experimental: true for the one dialog in the profile that says it first.
   claimHomesExperimental: (): Promise<boolean> => ask('althar:claim-homes-experimental'),
   sounds: (): Promise<ReadonlyArray<string>> => ask('althar:sounds'),

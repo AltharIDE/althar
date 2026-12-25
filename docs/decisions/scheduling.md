@@ -384,6 +384,22 @@ dependency bump.
   nothing; one the host refused is said once an hour, and three such hours
   pause it. Reviewing pull requests as they open reads them as a review at a
   time does.
+- **An event is narrowed by filters, not by more events.** Each event's
+  schedule may hold filters (`only`), all of which must hold: a field of what
+  it happened to, how it is compared, and with what
+  (`packages/contracts/src/automations/filters.ts`). What they leave out
+  isn't sighted, so a pull request retitled to pass is one the event comes to
+  be so of. One the person writes as a regular expression is matched in a
+  script of its own, stopped after a moment: anyone can write the title it
+  reads, so a careless pattern could otherwise hold the runtime for hours. A
+  look with such a pattern fails, saying which. Changing the event or its
+  filters while it is on starts it over as turning it on does: what is so by
+  then is seen, and only what comes after runs.
+- **When is two short picks, not one long menu.** What starts it (a schedule,
+  a pull request, the default branch, an issue), then which of its times or
+  events, read as a sentence, with a label beside the event that asks for one
+  and each filter a line under it. The picks say what was picked last, though
+  a label not named yet isn't kept, and picking anything else drops it.
 - **New pushes.** A review automation can review a pull request again once
   commits are pushed to it (`newPushes`), at a time or as pull requests open. Each
   review keeps the head it saw (`automation_occurrences.head`). A pull

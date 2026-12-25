@@ -73,6 +73,9 @@ describe('an agent’s command, as sync runs it', () => {
       undefined,
       'C',
     ])
+    // Windows' home goes with it where there is one, and none is made up elsewhere.
+    expect(commandEnv('/h', {}, { USERPROFILE: '/other' })['USERPROFILE']).toBe('/h')
+    expect(commandEnv('/h', {}, { HOME: '/other' })).not.toHaveProperty('USERPROFILE')
     expect(commandEnv('/h', { CODEX_HOME: '/h/codex-home' })['CODEX_HOME']).toBe('/h/codex-home')
   })
 

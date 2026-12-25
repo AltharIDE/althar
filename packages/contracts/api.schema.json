@@ -9951,14 +9951,14 @@
             "why": {
               "anyOf": [
                 {
-                  "enum": ["sso", "not_found", "failed"],
+                  "enum": ["sso", "not_found", "unreachable", "failed"],
                   "type": "string"
                 },
                 {
                   "allOf": [
                     {
                       "not": {
-                        "enum": ["sso", "not_found", "failed"]
+                        "enum": ["sso", "not_found", "unreachable", "failed"]
                       }
                     }
                   ],
@@ -10612,6 +10612,35 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["GitMissing"],
+              "type": "string"
+            },
+            "on": {
+              "anyOf": [
+                {
+                  "enum": ["macos", "windows", "linux"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["macos", "windows", "linux"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "on"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["SignOutFailed"],
               "type": "string"
             },
@@ -10898,6 +10927,17 @@
           "properties": {
             "_tag": {
               "enum": ["DatabaseInUse"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["DiskFull"],
               "type": "string"
             }
           },
@@ -12847,6 +12887,7 @@
                       "ConnectorFailed",
                       "PushRefused",
                       "GitFailed",
+                      "GitMissing",
                       "SignOutFailed",
                       "AccountRefused",
                       "OutwardUncertain",
@@ -12861,6 +12902,7 @@
                       "TurnInProgress",
                       "CoordinatorUnavailable",
                       "DatabaseInUse",
+                      "DiskFull",
                       "SnapshotRequired",
                       "RequestFailed",
                       "ConnectionClosed",
@@ -12908,6 +12950,25 @@
           "type": "object"
         }
       ]
+    },
+    "EventFilter": {
+      "additionalProperties": true,
+      "properties": {
+        "field": {
+          "enum": ["title", "author", "source", "target", "check", "comment", "commenter", "label"],
+          "type": "string"
+        },
+        "match": {
+          "enum": ["contains", "excludes", "is", "isNot", "matches"],
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 200,
+          "type": "string"
+        }
+      },
+      "required": ["field", "match", "value"],
+      "type": "object"
     },
     "Evidence": {
       "additionalProperties": true,
@@ -15447,6 +15508,20 @@
             "every": {
               "enum": ["pullRequestOpened"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15458,6 +15533,20 @@
             "every": {
               "enum": ["reviewRequested"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15469,6 +15558,20 @@
             "every": {
               "enum": ["pullRequestPushed"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15480,6 +15583,20 @@
             "every": {
               "enum": ["checksFailed"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15491,6 +15608,20 @@
             "every": {
               "enum": ["pullRequestConflicted"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15502,6 +15633,20 @@
             "every": {
               "enum": ["pullRequestApproved"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15513,6 +15658,20 @@
             "every": {
               "enum": ["changesRequested"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15524,6 +15683,20 @@
             "every": {
               "enum": ["pullRequestCommented"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15535,6 +15708,20 @@
             "every": {
               "enum": ["mentioned"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15546,6 +15733,20 @@
             "every": {
               "enum": ["pullRequestMerged"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15557,6 +15758,20 @@
             "every": {
               "enum": ["pullRequestClosed"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15568,6 +15783,20 @@
             "every": {
               "enum": ["branchPushed"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15579,6 +15808,20 @@
             "every": {
               "enum": ["branchChecksFailed"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15590,6 +15833,20 @@
             "every": {
               "enum": ["issueOpened"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15601,6 +15858,20 @@
             "every": {
               "enum": ["issueAssigned"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -15616,6 +15887,31 @@
             "label": {
               "maxLength": 100,
               "type": "string"
+            },
+            "match": {
+              "anyOf": [
+                {
+                  "enum": ["is", "contains", "matches"],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every", "label"],
@@ -15655,6 +15951,114 @@
             }
           },
           "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": [
+                "pullRequestOpened",
+                "reviewRequested",
+                "pullRequestPushed",
+                "checksFailed",
+                "pullRequestConflicted",
+                "pullRequestApproved",
+                "changesRequested",
+                "pullRequestCommented",
+                "mentioned",
+                "pullRequestMerged",
+                "pullRequestClosed",
+                "branchPushed",
+                "branchChecksFailed",
+                "issueOpened",
+                "issueAssigned"
+              ],
+              "type": "string"
+            },
+            "match": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "field": {
+                        "type": "string"
+                      },
+                      "match": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["field", "match"],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["issueLabeled"],
+              "type": "string"
+            },
+            "label": {
+              "maxLength": 100,
+              "type": "string"
+            },
+            "match": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "field": {
+                        "type": "string"
+                      },
+                      "match": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["field", "match"],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["every", "label"],
           "type": "object"
         }
       ]
@@ -24275,6 +24679,20 @@
             "every": {
               "enum": ["pullRequestOpened"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24286,6 +24704,20 @@
             "every": {
               "enum": ["reviewRequested"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24297,6 +24729,20 @@
             "every": {
               "enum": ["pullRequestPushed"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24308,6 +24754,20 @@
             "every": {
               "enum": ["checksFailed"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24319,6 +24779,20 @@
             "every": {
               "enum": ["pullRequestConflicted"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24330,6 +24804,20 @@
             "every": {
               "enum": ["pullRequestApproved"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24341,6 +24829,20 @@
             "every": {
               "enum": ["changesRequested"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24352,6 +24854,20 @@
             "every": {
               "enum": ["pullRequestCommented"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24363,6 +24879,20 @@
             "every": {
               "enum": ["mentioned"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24374,6 +24904,20 @@
             "every": {
               "enum": ["pullRequestMerged"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24385,6 +24929,20 @@
             "every": {
               "enum": ["pullRequestClosed"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24396,6 +24954,20 @@
             "every": {
               "enum": ["branchPushed"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24407,6 +24979,20 @@
             "every": {
               "enum": ["branchChecksFailed"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24418,6 +25004,20 @@
             "every": {
               "enum": ["issueOpened"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24429,6 +25029,20 @@
             "every": {
               "enum": ["issueAssigned"],
               "type": "string"
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every"],
@@ -24444,6 +25058,31 @@
             "label": {
               "maxLength": 100,
               "type": "string"
+            },
+            "match": {
+              "anyOf": [
+                {
+                  "enum": ["is", "contains", "matches"],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "only": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/EventFilter"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["every", "label"],

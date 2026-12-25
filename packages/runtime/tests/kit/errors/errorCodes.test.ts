@@ -295,6 +295,8 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
     }
     case 'GitFailed':
       return [{ _tag: code._tag, args: ['push'], cwd: '/r', stderr: '' }]
+    case 'GitMissing':
+      return [{ _tag: 'GitFailed', args: ['init'], cwd: '/r', stderr: '', reason: 'spawn git ENOENT', missing: code.on }]
     case 'SignOutFailed':
       return [{ _tag: code._tag, line: code.line ?? 'claude logout', staying: code.staying }]
     case 'OutwardUncertain':
@@ -314,6 +316,9 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
       return [{ _tag: code._tag, sessionId: 's' }]
     case 'CoordinatorUnavailable':
       return [{ _tag: code._tag, agentId: 'codex', agentName: code.name }]
+    case 'DiskFull':
+      // As SQLite says it through Effect's client: under the error it fails with.
+      return [{ _tag: 'SqlError', reason: { cause: Object.assign(new Error('database or disk is full'), { errcode: 13 }) } }]
     case 'DatabaseInUse':
       return [{ _tag: code._tag, filename: '/p/althar.db' }]
     case 'RuleOnAnotherList':
