@@ -739,3 +739,29 @@ fn is_led_by_the_latest_planned_lead_whose_agent_can_work() {
     assert_eq!(led(&[], &agents), "claude-code");
     assert_eq!(led(&[], &[]), "claude-code");
 }
+
+#[test]
+fn a_name_that_didnt_hold_is_there_again_to_send_and_another_change_isnt() {
+    let opened = opened();
+    opened
+        .calls
+        .answer("GetAutomation", |_| Ok(view(json!({}))));
+    opened.calls.refuse(
+        "ChangeAutomation",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    let model = AutomationModel::new(opened.workspace.clone(), "auto1", &opened.scope);
+    opened.runtime.run();
+    let was = known_definition(&model.view().expect("read").definition).expect("one it knows");
+    let mut next = was.clone();
+    next.prompt = "Look at every one.".to_owned();
+    model.change(next);
+    opened.runtime.run();
+    assert_eq!(model.name_unsent(), None);
+    let mut next = was;
+    next.name = "Evening review".to_owned();
+    model.change(next);
+    opened.runtime.run();
+    assert_ne!(model.view().expect("read").name, "Evening review");
+    assert_eq!(model.name_unsent().as_deref(), Some("Evening review"));
+}

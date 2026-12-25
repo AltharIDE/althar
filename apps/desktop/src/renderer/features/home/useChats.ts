@@ -221,7 +221,7 @@ export function useChats({
   /** Renames a chat: at once, in its row and its bar, taken back where the runtime refuses. */
   const rename = (taskId: string, title: string) => {
     // One not made yet has no task to rename.
-    if (place === null || !chats.some((task) => task.taskId === taskId)) return
+    if (place === null || !chats.some((task) => task.taskId === taskId)) return undefined
     setFailed(null)
     const was = titleOf(taskId)
     const drop = () =>
@@ -231,7 +231,7 @@ export function useChats({
         next.delete(taskId)
         return next
       })
-    void press({
+    return press({
       show: () => setRenamed((now) => new Map([...now, [taskId, title]])),
       send: () => client.renameTask({ taskId, title }),
       back: (error) => {
@@ -357,7 +357,11 @@ export function useChats({
           next.delete(taskId)
           return next
         })
-        setDraftText(draftKey.home, (now) => withQueued(now, words))
+        // What the person wrote in it meanwhile comes back with the words it began with, after them: its own composer goes with it.
+        const written = draftOf(draftKey.chat(taskId)).text
+        const all = written.trim() === '' ? words : withQueued(words, written)
+        draftSent(draftKey.chat(taskId))
+        setDraftText(draftKey.home, (now) => withQueued(now, all))
         setStartFailed(chatsText.startFailed(messageOf(error)))
         if (openNow.current === taskId) onBack()
       },

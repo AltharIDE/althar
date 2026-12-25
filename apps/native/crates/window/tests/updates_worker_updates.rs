@@ -8,8 +8,8 @@ use althar_client::reads::keys;
 use althar_contract::{ErrorCode, ErrorCodeNotFound, WorkerUpdateWaitWhy, WorkspaceWorker, calls};
 use althar_window::features::updates::hidden::{Kind, hidden_at, hide};
 use althar_window::shared::computers::worker_updates::{
-    Said, Step, UpdateView, UpdatingWorker, Wait, WorkerUpdates, updating, updating_workers_of,
-    worker_update_of,
+    Intent, Said, Step, UpdateView, UpdatingWorker, Wait, WorkerUpdates, updating,
+    updating_workers_of, worker_update_of,
 };
 use althar_window::state::Saved;
 use althar_words::words;
@@ -221,7 +221,7 @@ fn an_update_pressed_shows_asked_at_once_and_holds_until_a_read_after_it() {
     on.calls.accept("UpdateWorker");
     on.calls
         .answer_with::<calls::GetWorkers>(workers(raw(json!({ "update": { "state": "asked" } }))));
-    on.calls.let_go("UpdateWorker");
+    assert!(on.calls.let_go("UpdateWorker"));
     on.runtime.run();
     // Read again after the workspace took it, and only then let go.
     assert_eq!(on.calls.made_of("GetWorkers").len(), 1);
@@ -306,4 +306,35 @@ fn an_update_put_aside_is_kept_until_a_newer_release_and_reads_the_workspace_s_b
     hide(&saved, Kind::Workspace, "0.3.0");
     assert_eq!(hidden_at(&saved, Kind::App).as_deref(), Some("0.10.1"));
     assert_eq!(hidden_at(&saved, Kind::Workspace).as_deref(), Some("0.3.0"));
+}
+
+#[test]
+fn what_became_of_an_earlier_press_says_nothing_of_the_one_after_it() {
+    let on = opened();
+    let updates = WorkerUpdates::of(&on.workspace);
+    let behind = workers(raw(json!({})));
+    on.calls.answer_with::<calls::GetWorkers>(behind.clone());
+    let refusal = || ErrorCode::NotFound(ErrorCodeNotFound::default());
+    on.calls.refuse("UpdateWorker", refusal());
+    on.calls.hold("UpdateWorker");
+    let id = "wrk_hermes".to_owned();
+    updates.update(std::slice::from_ref(&id), false);
+    on.runtime.run();
+    updates.cancel(&id);
+    assert!(on.calls.let_go("UpdateWorker"));
+    on.runtime.run();
+    assert!(updates.said().refused.is_empty(), "it was taken back");
+    // The other way round: a Cancel refused late takes nothing from the update asked for again.
+    on.calls.accept("UpdateWorker");
+    on.calls.refuse("CancelWorkerUpdate", refusal());
+    on.calls.hold("CancelWorkerUpdate");
+    on.calls.hold("GetWorkers");
+    updates.cancel(&id);
+    on.runtime.run();
+    updates.update(std::slice::from_ref(&id), false);
+    assert!(on.calls.let_go("CancelWorkerUpdate"));
+    on.runtime.run();
+    let said = updates.said();
+    assert!(said.cancel_refused.is_empty());
+    assert_eq!(said.intents.get(&id), Some(&Intent::Update));
 }

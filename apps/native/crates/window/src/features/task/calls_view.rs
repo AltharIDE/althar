@@ -15,15 +15,15 @@ use althar_kit_thread::checkout_ask::{
 };
 use althar_kit_thread::part::Held;
 use althar_kit_thread::permission::{
-    FocusOnMount, IrreversibleThrough, IrreversibleWords, Permission,
-    PermissionAnswer as KitAnswer, PermissionProps, PermissionRequest as KitRequest, Permissions,
+    FocusOnMount, IrreversibleThrough, IrreversibleWords, PermissionAnswer as KitAnswer,
+    PermissionRequest as KitRequest, Permissions,
 };
 use althar_words::words;
 use gpui_kit::{AnyElement, App, IntoElement, ParentElement, SharedString, Styled, Window, div};
 use jiff::Timestamp;
 use serde_json::Value;
 
-use super::stuck_view::{StuckBy, held_card, stuck_card};
+use super::stuck_view::{StuckBy, held_as, held_card, stuck_card};
 use crate::shared::calls::{
     Asks, Decision, Glance, IrreversibleThrough as Through, PermissionAnswer, PermissionScope,
     permission_of, waited_words,
@@ -142,6 +142,7 @@ fn glance(command: &str) -> Glance {
 pub fn request_of<'a>(call: impl Into<Asks<'a>>) -> KitRequest {
     let request = permission_of(call, &glance);
     KitRequest {
+        memory: Some(format!("permission:{}", request.id).into()),
         id: request.id.into(),
         what: request.what.into(),
         cmd: request.cmd.into(),
@@ -181,6 +182,7 @@ pub fn request_of<'a>(call: impl Into<Asks<'a>>) -> KitRequest {
             },
         }),
         unsent: None,
+        refused: 0,
     }
 }
 
@@ -217,6 +219,7 @@ fn asked_again(call: &AttentionRequest, refused: Option<&Refused>) -> KitRequest
         unsent: refused
             .and_then(|refused| refused.note.clone())
             .map(Into::into),
+        refused: refused.map_or(0, |refused| refused.times),
         ..request_of(call)
     }
 }
@@ -240,8 +243,8 @@ pub struct Refused {
 }
 
 /// The calls waiting, in order: the first permission takes focus where the person was brought here to answer it
-/// (`permitting`), else only while nothing else has it. `refused` has the answers that didn't go through, by call: its
-/// card starts afresh, to be answered again.
+/// (`permitting`), else only while nothing else has it. `refused` has the answers that didn't go through, by call: it
+/// waits to be answered again.
 pub fn calls(
     head: &ThreadSnapshot,
     permitting: bool,
@@ -251,6 +254,7 @@ pub fn calls(
     on: &OnCall,
 ) -> Vec<Held> {
     let mut drawn = Vec::new();
+    let round_of = |id: &str| refused.get(id).map_or(0, |refused| refused.times);
     for call in super::standing::calls_of(head) {
         if let Some(stuck) = &call.stuck {
             let refused = refused.get(&call.id).cloned().unwrap_or_default();
@@ -264,7 +268,7 @@ pub fn calls(
         let (on, id) = (on.clone(), call.id.clone());
         drawn.push(Held::any(
             CheckoutAsk::new(
-                id_of("checkout", &call.id),
+                id_of("checkout", &format!("{}:{}", call.id, round_of(&call.id))),
                 CheckoutAskProps {
                     repository: ask.repository.clone().into(),
                     holdup: match ask.holdup.as_str() {
@@ -309,25 +313,18 @@ pub fn calls(
             Some("settle") => HomeEventStepResultStep::Settle,
             _ => HomeEventStepResultStep::Implement,
         };
-        drawn.push(Held::Any(held_card(waits, step, by, now, on)));
+        let round = round_of(&held_as(waits));
+        drawn.push(Held::Any(held_card(waits, step, round, by, now, on)));
     }
     let permissions: Vec<&AttentionRequest> = super::standing::calls_of(head)
         .filter(|call| call.kind == AttentionRequestKind::Permission)
         .collect();
-    let focus = |round: usize| {
-        if permitting && round == 0 {
-            FocusOnMount::Always(true)
-        } else {
-            FocusOnMount::Idle("idle".to_owned())
-        }
-    };
-    // Several are one stack, with Allow all.
-    if permissions.len() > 1 {
-        let round: usize = permissions
-            .iter()
-            .filter_map(|call| refused.get(&call.id))
-            .map(|refused| refused.times)
-            .sum();
+    // One stack, with Allow all where they are several: the one left as another is answered stays the card it was.
+    if !permissions.is_empty() {
+        let focus = match permitting {
+            true => FocusOnMount::Always(true),
+            false => FocusOnMount::Idle("idle".to_owned()),
+        };
         let waits: HashMap<String, SharedString> = permissions
             .iter()
             .filter_map(|call| Some((call.id.clone(), waited(call, now)?)))
@@ -341,13 +338,13 @@ pub fn calls(
         let on = on.clone();
         drawn.push(Held::any(
             Permissions::new(
-                id_of("permissions", &round.to_string()),
+                "permissions",
                 (permissions.iter())
                     .map(|call| asked_again(call, refused.get(&call.id)))
                     .collect(),
                 head.project.name.clone(),
             )
-            .focus_on_mount(focus(round))
+            .focus_on_mount(focus)
             .waited(move |request| waits.get(request.id.as_ref()).cloned())
             .held(move |request| {
                 let call = holding.iter().find(|call| request.id == call.id)?;
@@ -364,34 +361,6 @@ pub fn calls(
                 )
             }),
         ));
-        return drawn;
-    }
-    for call in permissions {
-        let again = refused.get(&call.id);
-        let round = again.map_or(0, |refused| refused.times);
-        let props = PermissionProps {
-            request: asked_again(call, again),
-            project: head.project.name.clone().into(),
-            focus_on_mount: Some(focus(round)),
-            waited: waited(call, now),
-            ..PermissionProps::default()
-        };
-        let (on_answer, id) = (on.clone(), call.id.clone());
-        let mut card = Permission::new(id_of("permission", &format!("{}:{round}", call.id)), props)
-            .on_answer(move |answer, window, cx| {
-                on_answer(
-                    CallAct::Permission {
-                        id: id.clone(),
-                        answer: answer_of(answer),
-                    },
-                    window,
-                    cx,
-                )
-            });
-        if call.held == Some(true) {
-            card = card.held(held(call, head, on));
-        }
-        drawn.push(Held::any(card));
     }
     drawn
 }

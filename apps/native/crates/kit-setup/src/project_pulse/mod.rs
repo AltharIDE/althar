@@ -62,6 +62,8 @@ pub struct ProjectPulseProps {
     pub default_pointed: Option<String>,
     /// Why the last change didn't hold.
     pub error: Option<SharedString>,
+    /// The name given that didn't go through: it stays in the field, to send again.
+    pub unsent: Option<SharedString>,
 }
 
 impl Default for ProjectPulseProps {
@@ -76,6 +78,7 @@ impl Default for ProjectPulseProps {
             today: None,
             default_pointed: None,
             error: None,
+            unsent: None,
         }
     }
 }
@@ -133,6 +136,10 @@ impl Styled for ProjectPulse {
 struct Pulse {
     /// What is typed, until it is kept or put back; `None` while the field shows the name.
     draft: Option<SharedString>,
+    /// The name that didn't go through, as last given: one given anew is back in the field, unless another is typed.
+    unsent: Option<SharedString>,
+    /// What the field was last given.
+    given: SharedString,
     problem: Option<&'static str>,
     /// Which field is drawn: a new one, with the name, replaces what was typed.
     reset: u32,
@@ -259,6 +266,8 @@ impl RenderOnce for ProjectPulse {
         });
         let pulse = window.use_keyed_state((id.clone(), "pulse"), cx, |_, _| Pulse {
             draft: None,
+            unsent: None,
+            given: props.name.clone(),
             problem: None,
             reset: 0,
             pointed: None,
@@ -269,9 +278,23 @@ impl RenderOnce for ProjectPulse {
             heard: None,
             refocus: Rc::new(Cell::new(false)),
         });
-        let (problem, reset, pointed, held, landed, day, refocus) = {
+        pulse.update(cx, |pulse, _| {
+            if pulse.unsent != props.unsent {
+                pulse.unsent.clone_from(&props.unsent);
+                if pulse.draft.is_none() && props.unsent.is_some() {
+                    pulse.draft.clone_from(&props.unsent);
+                    pulse.given = props.unsent.clone().unwrap_or_default();
+                    pulse.reset += 1;
+                }
+            }
+            if pulse.draft.is_none() {
+                pulse.given.clone_from(&props.name);
+            }
+        });
+        let (given, problem, reset, pointed, held, landed, day, refocus) = {
             let pulse = pulse.read(cx);
             (
+                pulse.given.clone(),
                 pulse.problem,
                 pulse.reset,
                 pulse.pointed,
@@ -301,12 +324,12 @@ impl RenderOnce for ProjectPulse {
         });
 
         // One line throughout, as the web's `<input>` is: given the name again each time what was typed is kept or put
-        // back, or the name changes.
+        // back, or the name changes while nothing is typed.
         let field_id = sub(&id, "name");
         let mut field = Field::new(field_id)
             .aria_label(said.name)
-            .default_value(name.to_string())
-            .given_again_on(format!("{reset}-{name}"))
+            .default_value(given.to_string())
+            .given_again_on(format!("{reset}-{given}"))
             .invalid(problem.is_some())
             .focus_when(refocus)
             .on_change({
@@ -693,5 +716,59 @@ mod tests {
         assert!(inks.borrow().is_empty());
         keys("space", cx);
         assert_eq!(*inks.borrow(), [INK_WHEEL[INK_WHEEL.len() - 1]]);
+    }
+
+    /// One that didn't go through is back in the field, to send again or put back; more typed since stays.
+    #[test]
+    fn a_name_that_didnt_go_through_stays_in_the_field() {
+        let (renamed, unsent) = (Log::default(), Rc::new(RefCell::new(None)));
+        let mut app = app();
+        let (said, given) = (renamed.clone(), unsent.clone());
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            let props = ProjectPulseProps {
+                name: "Kestrel".into(),
+                seed: "proj_1".into(),
+                unsent: given.borrow().clone(),
+                ..ProjectPulseProps::default()
+            };
+            div()
+                .w(px(640.))
+                .child(
+                    ProjectPulse::new("pulse", props)
+                        .on_rename(move |name, _, _| said.borrow_mut().push(name.to_string())),
+                )
+                .into_any_element()
+        });
+        frame(cx);
+        let give = |name: Option<&str>, cx: &mut gpui_kit::VisualTestContext| {
+            *unsent.borrow_mut() = name.map(|name| SharedString::from(name.to_owned()));
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+            frame(cx);
+        };
+        let value = |cx: &mut gpui_kit::VisualTestContext| {
+            let field = named(cx, Role::TextInput, "Name").expect("the name's field");
+            field.node.value().map(str::to_owned)
+        };
+        give(Some("Merlin"), cx);
+        assert_eq!(value(cx).as_deref(), Some("Merlin"));
+        let field = named(cx, Role::TextInput, "Name").expect("the name's field");
+        click(field.bounds.center(), cx);
+        keys("enter", cx);
+        frame(cx);
+        assert_eq!(*renamed.borrow(), ["Merlin"]);
+        give(None, cx);
+        assert_eq!(value(cx).as_deref(), Some("Kestrel"));
+        give(Some("Merlin"), cx);
+        keys("escape", cx);
+        frame(cx);
+        assert_eq!(value(cx).as_deref(), Some("Kestrel"));
+        give(None, cx);
+        keys("ctrl-a", cx);
+        cx.simulate_input("Kite");
+        frame(cx);
+        give(Some("Merlin"), cx);
+        assert_eq!(value(cx).as_deref(), Some("Kite"));
     }
 }

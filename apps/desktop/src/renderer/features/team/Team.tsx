@@ -63,6 +63,12 @@ export const teamChangeOf = (task: Teamed): 'starts' | 'waits' | 'begun' | null 
   return task.phase === 'drafting' || task.phase === 'settled' ? null : 'begun'
 }
 
+/** Whether nothing of its plan has begun: its row offers to abandon it, asking without the work it would lose. */
+export const yetToBegin = (task: Teamed): boolean => {
+  const change = teamChangeOf(task)
+  return change === 'starts' || change === 'waits'
+}
+
 /** A task of a project's board whose team can change, by its id; null while the board is read, or where it can't, or with no task. */
 export const useTeamed = (projectId: string | null, taskId: string | null): Teamed | null => {
   const { board } = useStoredBoard(projectId)

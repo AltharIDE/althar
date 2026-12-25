@@ -1313,7 +1313,12 @@ impl Core {
                 stops: Vec::new(),
                 align: inline.align.unwrap_or(root.text_align),
                 left: inline.left,
-                indent: inline.indent,
+                // As its padding is, to the 64th of a pixel under it, so one undoes the other (`padding-left: 2ch;
+                // text-indent: -2ch`).
+                indent: {
+                    let units = 64. * window.scale_factor();
+                    px((f32::from(inline.indent) * units).trunc() / units)
+                },
                 bidi: None,
                 tab_size: inline.tab_size,
                 wrap: inline.wrap,
@@ -2912,11 +2917,11 @@ impl Core {
     }
 
     /// What is read out of it, in the order it stands: its words, without those that aren't read, its boxes, and the
-    /// parts over its spans (`hosts`, by their spans), each after what is in it. A span its margin sets apart is apart as
+    /// parts over its spans (`hosts`, by their spans), each after the words in it and before the boxes. A span its margin sets apart is apart as
     /// it is read too, as a page's is, whose words are read as a text of their own.
     fn reading(&self, hosts: &[usize]) -> Vec<Read> {
         let unsaid = |at: usize| self.unsaid.iter().any(|range| range.contains(&at));
-        // The outermost span around `span` with a part over it: what is in it is read before it.
+        // The outermost span around `span` with a part over it: the words in it are read before it.
         let around = |mut span: usize| {
             let mut found = None;
             while span != ROOT {
@@ -2928,6 +2933,8 @@ impl Core {
             found
         };
         let mut read = Vec::new();
+        // Where the boxes in the span with a part over it begin: a link's picture is read after the link.
+        let mut held = None;
         let mut words = String::new();
         let mut parted = false;
         let flush = |words: &mut String, read: &mut Vec<Read>| {
@@ -2944,11 +2951,15 @@ impl Core {
                         flush(&mut words, &mut read);
                         let over =
                             (0..hosts.len()).filter(|at| around(hosts[*at]) == Some(piece.span));
-                        read.extend(over.map(Read::Host));
+                        let at = held.take().unwrap_or(read.len());
+                        read.splice(at..at, over.map(Read::Host));
                     }
                 }
                 Kind::Atom(atom) => {
                     flush(&mut words, &mut read);
+                    if around(piece.span).is_some() {
+                        held.get_or_insert(read.len());
+                    }
                     read.push(Read::Atom(atom));
                 }
                 Kind::Text | Kind::Break | Kind::Tab => {

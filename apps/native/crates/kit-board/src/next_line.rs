@@ -680,6 +680,10 @@ impl NextLine {
                 *kept.remade.entry(row.clone()).or_default() += 1;
             }
             kept.remade.retain(|row, _| shown.contains(row));
+            // What a row that left had: back later, it is a row like any other.
+            kept.grips.borrow_mut().retain(|row, _| shown.contains(row));
+            kept.menu.take_if(|row| !shown.contains(row));
+            kept.pointed.take_if(|row| !shown.contains(row));
             kept.order = shown.clone();
             (kept.refocus.take(), fresh, kept.remade.clone())
         });
@@ -835,10 +839,13 @@ impl NextLine {
             let drawn = css::kept(ElementId::from(kept_as), says, move |window, cx| {
                 of.drawn(window, cx)
             });
+            // The first gives up the room of the rule it has none of (`.item:first-child`): drawn on its own, a row's
+            // stylesheet can't tell which it is.
+            let own = div().relative().when(index == 0, |row| row.mt(px(-1.)));
             // Moved as a whole, which its own box, the row's, is not a part of.
             rows.push(
                 lists
-                    .item(row_id.clone(), div().relative().child(drawn).child(place))
+                    .item(row_id.clone(), own.child(drawn).child(place))
                     .held(held)
                     .backdrop(paper),
             );
@@ -2389,6 +2396,22 @@ mod tests {
         assert_eq!(base(&["a", "b"], cx), tops);
         release(to, cx);
         assert_eq!(shown(cx), texts(&["1: Task a", "2: Task b"]));
+    }
+
+    #[test]
+    fn a_row_back_in_the_line_opens_no_menu_and_shows_no_grip_it_left_with() {
+        let mut app = app();
+        let rig = Rig::new(&["a", "b", "c"]);
+        let cx = open(&mut app, rig.drawn());
+        focus_grip(&rig, "b", cx);
+        keys("enter", cx);
+        assert_eq!(of(Role::Menu, cx).len(), 1);
+        rig.set(&["a", "c"]);
+        settle(cx);
+        assert!(!rig.grips.borrow().contains_key("b"));
+        rig.set(&["a", "b", "c"]);
+        settle(cx);
+        assert_eq!(of(Role::Menu, cx).len(), 0);
     }
 
     #[test]

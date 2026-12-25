@@ -7,12 +7,18 @@ use gpui_kit::{
     App, AppContext as _, Div, ElementId, Entity, InteractiveElement as _, KeyDownEvent,
     SharedString, Stateful, Subscription, Window,
     base::input::{InputEvent, TextareaState},
+    px,
 };
 
 use super::{On, SharedHistory, history};
 
-/// How tall the field grows, in lines, before it scrolls: `max-height: 200px` at its line of 13.5 × 1.55.
-const MAX_ROWS: usize = 9;
+/// How tall the field grows before it scrolls, its padding of [`ABOVE`] and all: as the web's script holds it at its
+/// `scrollHeight`, `Math.min(el.scrollHeight, 200)`.
+const MOST: f32 = 200.;
+/// The field's padding over its first line.
+const ABOVE: f32 = 1.;
+/// More lines of 13.5 × 1.55 than are ever that tall.
+const MAX_ROWS: usize = 10;
 
 /// Where a composer's caret is and whether its field has the focus, as it was last drawn: for what is said to land there,
 /// and for the shortcut that dictates where the person is. Clones are the same.
@@ -72,6 +78,7 @@ impl Field {
             let state = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(1, MAX_ROWS)
+                    .grow_by_scroll_height(px(ABOVE), px(MOST))
                     .submit_on_enter(true)
                     .placeholder(placeholder.clone())
                     .default_value(value.clone())

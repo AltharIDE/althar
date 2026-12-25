@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use althar_client::elsewhere::model::WorkspaceProjectRemote;
 use althar_client::reads::keys;
 use althar_client::{HERE, NotMoved, Standing, Stop, Workspace, Workspaces};
 use althar_contract::ProjectSummary;
@@ -71,6 +72,7 @@ use crate::features::tabs::link_drafts::Links;
 use crate::features::tabs::looks::Looks;
 use crate::features::tabs::warm::Warm;
 use crate::features::tabs::yours::Yours;
+use crate::features::workspaces::report::Places;
 use crate::features::workspaces::window_workspace::Away;
 use crate::host::{Hosted, ToolsHere};
 use crate::model::Scope;
@@ -129,6 +131,9 @@ struct ProjectsRead {
 /// What the window reads of its own workspace's projects is something else than it was: heard while it is parked too,
 /// when nothing draws it.
 pub struct ProjectsMoved;
+
+/// What was last told of a workspace's projects: as read, and what waits where a merge is under way.
+type ProjectsTold = (Rc<Vec<ProjectSummary>>, HashMap<String, usize>);
 
 impl EventEmitter<ProjectsMoved> for WindowView {}
 
@@ -246,6 +251,8 @@ struct Welcomed {
 pub struct WindowView {
     /// How it opens, under the light and the mark.
     opening: Opening,
+    /// Draws the window once what it opens onto has been waited for long enough: the mark, still, asks for no frame.
+    opening_waits: Option<Task<()>>,
     /// The workspace it is a window on, whose tabs and places it keeps: this computer's (`HERE`), or a saved one.
     on: String,
     workspaces: Rc<Workspaces>,
@@ -340,7 +347,12 @@ pub struct WindowView {
     yours: Option<(Yours, Task<()>)>,
     waiting: HashMap<String, usize>,
     /// Its own workspace's projects as last told ([`ProjectsMoved`]).
-    told: Option<Rc<Vec<ProjectSummary>>>,
+    told: Option<ProjectsTold>,
+    /// Where this computer's projects are on their code hosts, told with them, and what tells that one was read.
+    places: Places,
+    placed: Rc<dyn Fn()>,
+    _placing: Task<()>,
+    _telling: Subscription,
     looking: Option<Task<()>>,
     /// The window's listener on the workspaces, and what hears it on this thread.
     hearing: u64,
@@ -374,6 +386,15 @@ impl WindowView {
         super::keep_host(host.clone(), cx);
         let news = Rc::new(News::new(saved.clone(), host.app_version()));
         let me = cx.entity().downgrade();
+        let (placed, placing) = super::live::once_drawn();
+        let _placing = cx.spawn(async move |this, cx| {
+            while placing.next().await {
+                let told = this.update(cx, |_: &mut WindowView, cx| cx.emit(ProjectsMoved));
+                if told.is_err() {
+                    break;
+                }
+            }
+        });
         let goes = Goes::new(move |going, cx| {
             let _ = me.update(cx, |this, cx| this.going(going, cx));
         });
@@ -394,6 +415,7 @@ impl WindowView {
         });
         let mut window = WindowView {
             opening: Opening::of_a_window(),
+            opening_waits: None,
             on: on.to_owned(),
             workspaces: workspaces.clone(),
             chrome: super::WindowChrome::default(),
@@ -446,6 +468,11 @@ impl WindowView {
             yours: None,
             waiting: HashMap::new(),
             told: None,
+            places: Places::default(),
+            placed: Rc::new(placed),
+            _placing,
+            // A merge pressed moves what waits, and says so to the window alone.
+            _telling: cx.observe_self(Self::tell_projects),
             looking: None,
             hearing,
             parked: false,
@@ -1217,14 +1244,34 @@ impl WindowView {
         let Some(projects) = self.projects_of(&self.on) else {
             return;
         };
-        if !(self.told.as_ref()).is_some_and(|told| Rc::ptr_eq(told, &projects)) {
-            // The window's bar shows them.
-            if self.told.as_ref() != Some(&projects) {
-                cx.notify();
-            }
-            self.told = Some(projects);
-            cx.emit(ProjectsMoved);
+        self.count_yours(cx);
+        let same = |(told, waiting): &ProjectsTold| {
+            Rc::ptr_eq(told, &projects) && *waiting == self.waiting
+        };
+        if self.told.as_ref().is_some_and(same) {
+            return;
         }
+        // The window's bar shows them.
+        let shown = |(told, waiting): &ProjectsTold| *told == projects && *waiting == self.waiting;
+        if !self.told.as_ref().is_some_and(shown) {
+            cx.notify();
+        }
+        if self.on == HERE
+            && let Some(live) = self.live_of(HERE)
+        {
+            let (reads, placed) = (
+                live.read(cx).workspace().reads().clone(),
+                self.placed.clone(),
+            );
+            (self.places).follow(&projects, &reads, move || placed());
+        }
+        self.told = Some((projects, self.waiting.clone()));
+        cx.emit(ProjectsMoved);
+    }
+
+    /// Where a project of this computer's is on its code hosts, as read so far: [`ProjectsMoved`] says as more is.
+    pub fn places_of(&self, project_id: &str) -> Vec<WorkspaceProjectRemote> {
+        self.places.of(project_id)
     }
 
     /// The first screen, made once this computer's projects are read and there is none, and let go once it is over.
@@ -2200,13 +2247,23 @@ impl WindowView {
 
     /// What the window opens under, until it has (screens/Launch): the light and the mark where there is no project yet,
     /// and where there is something to come back to, the mark a moment.
-    fn launching(&mut self, cx: &mut App) -> Option<Launch> {
+    fn launching(&mut self, cx: &mut Context<WindowView>) -> Option<Launch> {
         let workspace = self.navigator.asked().workspace.clone();
         let opens = self.opens(&workspace, cx);
         let known = self.opening.settled() || self.first_known(&workspace, cx);
         let opens = self
             .opening
             .onto(opens, known, cx.background_executor().now());
+        let left = self.opening.waits(cx.background_executor().now());
+        if left.is_none() {
+            self.opening_waits = None;
+        } else if let (Some(left), None) = (left, &self.opening_waits) {
+            let over = cx.background_executor().timer(left);
+            self.opening_waits = Some(cx.spawn(async move |this, cx| {
+                over.await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }));
+        }
         let projects = self.projects_of(&workspace);
         let comes_back = projects.is_some_and(|projects| !projects.is_empty());
         let (ready, quick) = self.opening.now(opens, workspace == HERE, comes_back)?;

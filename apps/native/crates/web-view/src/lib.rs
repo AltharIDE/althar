@@ -691,6 +691,13 @@ impl PageView {
                         ));
                         return;
                     }
+                    // A page of its own, whose window says so; one it only shows is said by its bar.
+                    FromHelper::Crashed { .. } if self.owns => {
+                        if let Some(page) = self.page.take() {
+                            self.web.close(page);
+                        }
+                        self.standing = Standing::Gone;
+                    }
                     FromHelper::Closed { .. } => {
                         self.page = None;
                         self.standing = Standing::Gone;
@@ -1525,6 +1532,27 @@ mod tests {
         let (resized, frames) = frame(20, 4);
         assert!(resized > first && frames == 4);
         assert_eq!(frame(20, 5), (resized, 5));
+    }
+
+    #[gpui_kit::test]
+    fn a_page_of_its_own_that_crashed_is_gone_and_one_it_shows_is_its_keepers_to_say(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(althar_kit::init);
+        let web = || Web::new("no-helper".into(), std::env::temp_dir(), "t");
+        let (_events, heard) = std::sync::mpsc::channel();
+        let own = cx.new(|cx| PageView::new(web(), "http://localhost:1/".into(), None, None, cx));
+        let shown = cx.new(|cx| PageView::watching(web(), 1, heard, cx));
+        for (page, gone) in [(own, true), (shown, false)] {
+            let crashed = FromHelper::Crashed {
+                page: 1,
+                why: "its renderer ended".into(),
+            };
+            page.update(cx, |page, cx| page.heard(Heard::Page(crashed.into()), cx));
+            page.read_with(cx, |page, _| {
+                assert_eq!(*page.standing() == Standing::Gone, gone);
+            });
+        }
     }
 
     /// A page asking is answered from the keyboard, as the system's own dialog is: Return is OK, Escape is Cancel.

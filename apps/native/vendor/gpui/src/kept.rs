@@ -22,6 +22,7 @@ use crate::{
     TextStyleRefinement, Window,
     key_dispatch::{DispatchNodeId, ReusedSubtree},
     px,
+    scene::Rounding,
     window::{ElementStateBox, Frame, InputModality, PaintIndex, PrepaintStateIndex},
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
@@ -383,6 +384,9 @@ pub(crate) enum Asked {
     /// Whether these keys are held, and the pointer is here.
     Held(crate::Modifiers),
     Pointer(Point<Pixels>),
+    /// Whether the window is this large, and stands here on its display.
+    Viewport(crate::Size<Pixels>),
+    Stands(Bounds<Pixels>),
 }
 
 /// What is around a part that GPUI doesn't know of, for an app whose elements read what the ones above them say as they
@@ -608,6 +612,71 @@ impl Place {
             opacity: window.opacities(),
             pointer_events: window.pointer_events,
         }
+    }
+}
+
+/// What a part draws past its own box is a shadow at most.
+const SHADOW: Pixels = px(64.);
+
+/// Whether what is in `bounds`, and drawn a little past it, is cut the same by both: one of them can end elsewhere far from it,
+/// as what scrolls it grows.
+fn cut_the_same(
+    one: &ContentMask<Pixels>,
+    other: &ContentMask<Pixels>,
+    bounds: Bounds<Pixels>,
+) -> bool {
+    let around = bounds.dilate(SHADOW);
+    one.bounds == other.bounds || one.bounds.intersect(&around) == other.bounds.intersect(&around)
+}
+
+/// [`cut_the_same`], by the round corners that come near it.
+fn rounded_the_same(
+    one: &Option<(Bounds<Pixels>, Corners<Pixels>)>,
+    other: &Option<(Bounds<Pixels>, Corners<Pixels>)>,
+    bounds: Bounds<Pixels>,
+) -> bool {
+    let near = |(clip, radii): &(Bounds<Pixels>, Corners<Pixels>)| {
+        Rounding {
+            bounds: clip.scale(1.),
+            corner_radii: radii.scale(1.),
+        }
+        .corners_in(bounds.dilate(SHADOW).scale(1.))
+    };
+    one == other || matches!((one, other), (Some(one), Some(other)) if near(one) == near(other))
+}
+
+impl Place {
+    /// Whether what was drawn at `self` stands at `now` as it is.
+    fn stands_at(&self, now: &Place) -> bool {
+        cut_the_same(&self.content_mask, &now.content_mask, self.bounds)
+            && rounded_the_same(&self.rounded_mask, &now.rounded_mask, self.bounds)
+            && Place {
+                content_mask: self.content_mask,
+                rounded_mask: self.rounded_mask,
+                ..now.clone()
+            } == *self
+    }
+}
+
+impl Painted {
+    /// Whether what was painted by `self` of a part at `place` is as it would be by `now`, on a display of `scale`.
+    fn stands_by(&self, now: &Painted, place: Option<&Place>, scale: f32) -> bool {
+        self == now
+            || place.is_some_and(|place| {
+                let bounds = place.bounds;
+                // Turned or scaled, it isn't where its box says.
+                place.paint_scale.is_identity()
+                    && self.rotation == crate::TransformationMatrix::unit()
+                    && cut_the_same(&self.content_mask, &now.content_mask, bounds)
+                    && rounded_the_same(&self.rounded_mask, &now.rounded_mask, bounds)
+                    && (self.through).same_in(&now.through, bounds.dilate(SHADOW).scale(scale))
+                    && Painted {
+                        content_mask: self.content_mask,
+                        rounded_mask: self.rounded_mask,
+                        through: self.through.clone(),
+                        ..now.clone()
+                    } == *self
+            })
     }
 }
 
@@ -1169,9 +1238,9 @@ impl Window {
             ((by - by.round()).abs() < 1. / 128.).then(|| ScaledPixels(by.round()))
         };
         let drawn = Point::new(whole(by.x)?, whole(by.y)?);
-        // All that shows of it there was drawn. What it draws past its own box is a shadow at most.
+        // All that shows of it there was drawn.
         let shown = place.content_mask.bounds;
-        let shown = shown.intersect(&place.bounds.dilate(px(64.)));
+        let shown = shown.intersect(&place.bounds.dilate(SHADOW));
         let drawn_in = drawn_in + by;
         if !shown.is_empty() && drawn_in.intersect(&shown) != shown {
             return None;
@@ -1697,6 +1766,8 @@ impl Window {
             Asked::Has(id) => focus == id,
             Asked::Held(modifiers) => self.modifiers == modifiers,
             Asked::Pointer(at) => self.mouse_position == at,
+            Asked::Viewport(size) => self.viewport_size == size,
+            Asked::Stands(bounds) => self.platform_window.bounds() == bounds,
         }
     }
 
@@ -1807,7 +1878,8 @@ impl Window {
         let painted = self.painted_by();
         {
             let mut last = facts.last.borrow_mut();
-            if last.painted != painted {
+            let scale = self.scale_factor();
+            if !(last.painted).stands_by(&painted, last.place.as_ref(), scale) {
                 last.restless = 2;
                 last.painted = painted;
                 self.keeping.again.push(facts.view);
@@ -1950,8 +2022,9 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
             if element.is_none() {
                 let place = Place::of(bounds, window);
                 // One in it drawn anew can move what is around it yet.
-                if facts.last.borrow().place.as_ref() == Some(&place) && window.shape_stands(&facts)
-                {
+                let stands =
+                    (facts.last.borrow().place.as_ref()).is_some_and(|was| was.stands_at(&place));
+                if stands && window.shape_stands(&facts) {
                     window.prepaint_from_record(&facts, cx);
                     return (None, held);
                 }
@@ -2086,6 +2159,22 @@ impl Window {
         fn said<T: std::fmt::Debug>(all: &[T]) -> Vec<String> {
             all.iter().map(|one| format!("{one:?}")).collect()
         }
+        // Each with its cut, square and round, as far as it comes to it: one that ends elsewhere, away from it, hides and
+        // shows the same.
+        fn cut<T: Clone + std::fmt::Debug + Into<crate::Primitive>>(
+            all: &[T],
+            cuts: fn(&mut T) -> (&mut ContentMask<ScaledPixels>, &mut Rounding),
+        ) -> Vec<String> {
+            let shown = all.iter().map(|one| {
+                let mut one = one.clone();
+                let shown = one.clone().into().clipped_bounds();
+                let (mask, rounding) = cuts(&mut one);
+                mask.bounds = shown;
+                let corners = mem::take(rounding).corners_in(shown);
+                (one, corners)
+            });
+            said(&shown.collect::<Vec<_>>())
+        }
         let frame = &self.rendered_frame;
         let scene = &frame.scene;
         let mut hears = said(
@@ -2093,7 +2182,7 @@ impl Window {
                 .map(|(hitbox, stands)| {
                     (
                         hitbox.bounds,
-                        hitbox.content_mask,
+                        hitbox.content_mask.bounds.intersect(&hitbox.bounds),
                         hitbox.behavior,
                         stands.shown(),
                     )
@@ -2110,12 +2199,42 @@ impl Window {
             frame.focus,
         ));
         Seen(vec![
-            ("quad", said(&scene.quads)),
-            ("shadow", said(&scene.shadows)),
-            ("underline", said(&scene.underlines)),
-            ("glyph", said(&scene.monochrome_sprites)),
-            ("glyph", said(&scene.subpixel_sprites)),
-            ("picture", said(&scene.polychrome_sprites)),
+            (
+                "quad",
+                cut(&scene.quads, |one| {
+                    (&mut one.content_mask, &mut one.rounding)
+                }),
+            ),
+            (
+                "shadow",
+                cut(&scene.shadows, |one| {
+                    (&mut one.content_mask, &mut one.rounding)
+                }),
+            ),
+            (
+                "underline",
+                cut(&scene.underlines, |one| {
+                    (&mut one.content_mask, &mut one.rounding)
+                }),
+            ),
+            (
+                "glyph",
+                cut(&scene.monochrome_sprites, |one| {
+                    (&mut one.content_mask, &mut one.rounding)
+                }),
+            ),
+            (
+                "glyph",
+                cut(&scene.subpixel_sprites, |one| {
+                    (&mut one.content_mask, &mut one.rounding)
+                }),
+            ),
+            (
+                "picture",
+                cut(&scene.polychrome_sprites, |one| {
+                    (&mut one.content_mask, &mut one.rounding)
+                }),
+            ),
             ("hitbox", hears),
             ("key node", frame.dispatch_tree.said()),
             ("tab stop", said(&frame.tab_stops.insertion_history)),
@@ -3899,5 +4018,64 @@ lines"
         let times = |name| drawn.iter().filter(|one| **one == name).count();
         assert!(times("measures") > times("beside"), "{drawn:?}");
         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+    }
+
+    /// Rows as wide as ever in a list as high as the window, which one of them asks the size of, and one across the window.
+    struct Sized {
+        drawn: Rc<RefCell<Vec<usize>>>,
+    }
+
+    impl Render for Sized {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let row = |at: usize| {
+                let drawn = self.drawn.clone();
+                kept(("row", at), (), move |window, _| {
+                    drawn.borrow_mut().push(at);
+                    let wide = match at {
+                        1 => window.viewport_size().width / 4.,
+                        _ => px(100.),
+                    };
+                    div()
+                        .when(at == 2, |row| row.w_full())
+                        .when(at != 2, |row| row.w(px(200.)))
+                        .h(px(80.))
+                        .child(div().w(wide).h(px(20.)).bg(crate::red()))
+                })
+            };
+            // Its round corners are the window's.
+            div()
+                .size_full()
+                .overflow_hidden()
+                .rounded(px(12.))
+                .children((0..6).map(row))
+        }
+    }
+
+    #[gpui::test]
+    fn a_window_resized_draws_what_goes_by_its_size_and_what_it_cuts_otherwise(
+        cx: &mut TestAppContext,
+    ) {
+        let drawn = Rc::<RefCell<Vec<_>>>::default();
+        let into = drawn.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Sized { drawn: into });
+        let mut resized = |width: f32, height: f32| {
+            cx.simulate_resize(size(px(width), px(height)));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            drawn.borrow_mut().clear();
+            cx.simulate_resize(size(px(width + 40.), px(height + 40.)));
+            cx.run_until_parked();
+            let mut anew = mem::take(&mut *drawn.borrow_mut());
+            let stale = cx.update(|window, cx| window.stale_in_frame(cx));
+            assert_eq!(stale, None, "from {width} by {height}");
+            anew.sort_unstable();
+            anew.dedup();
+            anew
+        };
+        // The one that asked, the one that fills, and those the window's foot goes by, or by whose shadow.
+        assert_eq!(resized(600., 300.), [1, 2, 3, 4, 5]);
+        // All of it far from the foot.
+        assert_eq!(resized(600., 900.), [1, 2]);
+        assert_eq!(resized(500., 700.), [1, 2]);
     }
 }

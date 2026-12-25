@@ -17,7 +17,7 @@ element made by hand. `pointer_events` lets the pointer through an element and w
  4 files changed, 476 insertions(+), 77 deletions(-)
 
 diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
-index 7ebfbd0..9979abf 100644
+index 2e42eb3..1b86204 100644
 --- a/gpui/src/elements/div.rs
 +++ b/gpui/src/elements/div.rs
 @@ -790,6 +790,17 @@ impl Interactivity {
@@ -220,7 +220,7 @@ index 7ebfbd0..9979abf 100644
 +                .map_or(Point::from(padded_content_size - bounds.size), Point::from)
                  .map(round_to_two_decimals)
                  .max(&Default::default());
-             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
+             // To the end by whole pixels of the display, as Chromium has it: from the pixel the box ends on to the one what
 diff --git a/gpui/src/elements/list.rs b/gpui/src/elements/list.rs
 index d78b2b4..c9caeac 100644
 --- a/gpui/src/elements/list.rs

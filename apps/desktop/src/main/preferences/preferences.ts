@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { type AppPreferences, holds, type PreferenceKey, preferencesIn } from './appPreferences'
@@ -9,18 +9,28 @@ import { type AppPreferences, holds, type PreferenceKey, preferencesIn } from '.
  * where Althar shows while you work in another app, and the app's own
  * preferences (appPreferences.ts). Each is a key of its own; writing one
  * keeps the rest, one write at a time, and whole: a new file takes the old
- * one's place, so a write cut short never leaves half of one.
+ * one's place, its bytes on the disk before it has the name, so a write cut
+ * short never leaves half of one. A file that can't be read now is left alone,
+ * as its other keys would go; one that isn't an object is put beside it first.
  */
 
 const fileIn = (profile: string) => join(profile, 'desktop.json')
 
-/** What the file holds, nothing where there is none, and whether it is there but couldn't be read as an object. */
-const readFileIn = async (profile: string): Promise<{ readonly kept: Record<string, unknown>; readonly damaged: boolean }> => {
+interface FileIn {
+  readonly kept: Record<string, unknown>
+  /** It is there, and couldn't be read as an object. */
+  readonly damaged: boolean
+  /** It is there, and the system didn't give it. */
+  readonly withheld?: unknown
+}
+
+/** What the file holds, nothing where there is none. */
+const readFileIn = async (profile: string): Promise<FileIn> => {
   let text: string
   try {
     text = await readFile(fileIn(profile), 'utf8')
   } catch (error) {
-    return { kept: {}, damaged: (error as NodeJS.ErrnoException).code !== 'ENOENT' }
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { kept: {}, damaged: false } : { kept: {}, damaged: true, withheld: error }
   }
   try {
     const read: unknown = JSON.parse(text)
@@ -40,11 +50,24 @@ let writing: Promise<unknown> = Promise.resolve()
 /** Keeps one preference, and whatever else the file holds, making the profile where there is none. */
 export const writePreference = (profile: string, key: string, value: unknown): Promise<void> => {
   const write = writing.then(async () => {
-    const kept = await readPreferences(profile)
+    const { kept, damaged, withheld } = await readFileIn(profile)
+    if (withheld !== undefined) throw withheld
+    if (damaged) await rename(fileIn(profile), `${fileIn(profile)}.damaged-${Date.now()}`)
     await mkdir(profile, { recursive: true })
     const next = `${fileIn(profile)}.${process.pid}.next`
-    await writeFile(next, `${JSON.stringify({ ...kept, [key]: value }, null, 2)}\n`)
-    await rename(next, fileIn(profile))
+    try {
+      const file = await open(next, 'w')
+      try {
+        await file.writeFile(`${JSON.stringify({ ...kept, [key]: value }, null, 2)}\n`)
+        await file.sync()
+      } finally {
+        await file.close()
+      }
+      await rename(next, fileIn(profile))
+    } catch (error) {
+      await unlink(next).catch(() => undefined)
+      throw error
+    }
   })
   writing = write.catch(() => undefined)
   return write

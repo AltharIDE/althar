@@ -6,6 +6,7 @@ import { Icon } from '../../foundations/Icon/Icon'
 import type { IconName } from '../../foundations/Icon/icons'
 import { keys, modKey, primaryDown } from '../../foundations/keys'
 import { cx } from '../../lib/dom/cx'
+import { useKeptRow } from '../../lib/dom/keptRow'
 import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
@@ -598,11 +599,10 @@ function Spotlight({
   const list = useId()
   const [focused, setFocused] = useState(false)
   const [away, setAway] = useState(false)
-  const [at, setAt] = useState(0)
   const typing = words.trim() !== ''
   // Nothing found drops nothing: the cards say so, once.
   const open = focused && typing && !away && found.length > 0
-  const lit = Math.min(at, Math.max(found.length - 1, 0))
+  const { at: lit, moveTo, toFirst } = useKeptRow(found.map((row) => row.id))
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const field = input.current
@@ -619,7 +619,7 @@ function Spotlight({
   const type = (next: string) => {
     onWords(next)
     setAway(false)
-    setAt(0)
+    toFirst()
   }
   return (
     <span
@@ -657,10 +657,10 @@ function Spotlight({
               }
             } else if (event.key === 'ArrowDown') {
               event.preventDefault()
-              setAt(Math.min(lit + 1, found.length - 1))
+              moveTo(Math.min(lit + 1, found.length - 1))
             } else if (event.key === 'ArrowUp') {
               event.preventDefault()
-              setAt(Math.max(lit - 1, 0))
+              moveTo(Math.max(lit - 1, 0))
             } else if (event.key === 'Enter' && found[lit] !== undefined) {
               event.preventDefault()
               onOpen(found[lit])
@@ -689,7 +689,7 @@ function Spotlight({
               role="option"
               aria-selected={i === lit}
               className={s.foundRow}
-              onMouseMove={() => setAt(i)}
+              onMouseMove={() => moveTo(i)}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => onOpen(row)}
             >

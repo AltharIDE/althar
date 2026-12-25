@@ -856,11 +856,32 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     operations until it is finished (`Scene::put_together_once`). It was put together in new room each time, and is now in
     what the last one left. Every entity read was told off and told again, and every element's state was moved from one
     frame's table to the next's: now only those that came or went are.
-204. **A line a LayoutUnit over its room is whole, and a flex share is rounded** (`gpui`, `taffy`). Chromium wraps and cuts a
-    line where it is more than a 64th of a device pixel over the width it has (`LineBreaker::AvailableWidthToFit`); GPUI's
-    text did a 2048th over. And a flexed item's share of the free space is rounded to a LayoutUnit there
-    (`LayoutUnit::FromFloatRound`), where it was truncated here (patch 6): a title beside words that give way first lost
-    its last letter to "…" though it fitted.
+202. **A font is set at the size Chromium cuts it to** (`gpui`, `gpui_renderer_wgpu`). Blink keeps its fonts by hundredths of
+    a device pixel, cut and cut again (`FontDescription::EffectiveFontSize`, `FontCacheKey::PrecisionMultiplier`), and on
+    Linux Skia cuts to the 64ths of one that a font is scaled by. A window's text system asks for that size of all it sets
+    and measures, `ch` too (`PlatformTextSystem::scaled_font_size`). At a scale between whole ones a line was up to 0.2%
+    wider than its, so it wrapped elsewhere. Read from Chromium on Linux at every hundredth from 8 to 40px; Windows and
+    macOS have the cut to hundredths, which is Blink's own, and it is not measured there.
+203. **Scrollbars and a growing field are measured in the display's whole pixels** (`gpui`, `gpui-base`). A scrollbar's
+    thickness and how far in its thumb is are rounded to them, as Chromium's theme has them: 10px are 13 of them at a
+    scale of 1.25, which moved what was centred beside one. A field that grows can be held at a browser's `scrollHeight`,
+    no more than some height, as a page's script holds one (`grow_by_scroll_height`).
+204. **A line a LayoutUnit over its room is whole** (`gpui`). Chromium wraps and cuts a line where it is more than a 64th of a
+    device pixel over the width it has (`LineBreaker::AvailableWidthToFit`); GPUI's text did a 2048th over. A title beside
+    words that give way first lost its last letter to "…" though it fitted, as a flex item's share is truncated to a
+    LayoutUnit here and rounded to one there: a line that is cut has one more.
+205. **A window resized draws what goes by its size** (`gpui`, `gpui-base`). A new size drew the whole window anew. A kept part
+    now says it went by the window's size, or by where the window is, as it says what else it asked (`Window::viewport_size`,
+    `bounds`), and one that didn't is copied where it stands; `viewport_size_unasked` is for what says so itself. What is
+    around a part can end elsewhere, as the box that scrolls it does: it stands where all that comes near it of that cut,
+    square and round, is the same. The check for what is stale compares each thing drawn by its cut as far as that reaches it.
+206. **What the window takes for a moment goes back to the system** (`gpui_renderer_wgpu`). A fade or a blur takes textures of
+    the window's size, which, let go of, stood in blocks of up to 64 MB among what stays: their pages were kept until
+    Althar quit. Blocks are 4 MB, the least wgpu makes, and go back whole; the glyphs' first texture is made with the atlas;
+    and what draws a blur goes once none has shown for ten seconds. The launch had cost 5.1 MB for good, and costs 2.1.
+208. **A key takes as long as its letter takes to show, on a Mac too** (`gpui`). AppKit gives a field its letter once the key's
+    own event is over, so `Window::on_took` said each letter had shown at once, and the log of slow presses never had one. A
+    key that leaves nothing to draw is said a turn of the main thread later, by when its letter has asked for its frame.
 
 207. **An emoji is as faint as its text** (`gpui`). Its colours are its own, but Chromium draws it by its text's alpha; GPUI drew
     it whole. In the composer, whose field goes clear under the words being heard, an emoji after the caret stayed under them.

@@ -491,7 +491,7 @@ describe('a project’s settings', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/settings/computers'))
   })
 
-  it('puts the name back and says why when a rename doesn’t hold', async () => {
+  it('says why when a rename doesn’t hold, what was typed there to keep again or put back', async () => {
     const { client } = windowAt('/projects/p1', {
       renameProject: vi.fn(async () => {
         throw new ApiError({ reason: 'ProjectRefused', message: 'Give the project a name.' })
@@ -503,7 +503,10 @@ describe('a project’s settings', () => {
     expect(await general.findByRole('alert')).toHaveProperty('textContent', 'Give the project a name.')
     expect(client.renameProject).toHaveBeenCalledOnce()
     expect(screen.getByRole('heading', { level: 1, name: 'kestrel' })).toBeTruthy()
+    expect(general.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'kestrel 2')
+    await userEvent.type(general.getByRole('textbox', { name: 'Name' }), '{Escape}')
     expect(general.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'kestrel')
+    expect(client.renameProject).toHaveBeenCalledOnce()
   })
 
   it('says when each switch acts, and has its leads resolve conflicts unasked once turned on', async () => {

@@ -249,3 +249,17 @@ fn says_why_a_pick_was_refused_keeps_the_place_as_it_was_and_changes_nothing_on_
     on.runtime.run();
     assert_eq!((model.now(), model.error()), (Some(chosen()), None));
 }
+
+#[test]
+fn says_why_the_folder_couldnt_be_shown_until_it_is() {
+    let on = opened();
+    let (app, model) = placed(&on);
+    model.show();
+    app.show.give(Err("No file manager answered.".into()));
+    on.runtime.run();
+    assert_eq!(model.error().as_deref(), Some("No file manager answered."));
+    model.show();
+    app.show.give(Ok(()));
+    on.runtime.run();
+    assert_eq!(model.error(), None);
+}

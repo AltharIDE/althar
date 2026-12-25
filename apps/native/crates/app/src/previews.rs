@@ -12,8 +12,9 @@ use std::sync::Arc;
 
 use althar_client::Workspaces;
 use althar_contract::Client;
+use althar_kit::primitives::Button;
 use althar_web::tunnels::{Tunnels, target_of};
-use althar_web_view::PageView;
+use althar_web_view::{PageView, Standing};
 use althar_words::words;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, IntoElement,
@@ -194,6 +195,9 @@ impl Drop for Held {
 /// What a preview's window holds: the page, and nothing round it.
 struct Preview {
     page: Option<Entity<PageView>>,
+    /// Where its page opens, for one that stopped to be loaded again.
+    address: String,
+    ways: Vec<althar_web::tunnels::Way>,
     /// The page's own dialog is being asked.
     asking: bool,
     /// What the window is called.
@@ -208,16 +212,26 @@ impl Preview {
         held: Held,
         cx: &mut Context<Preview>,
     ) -> Preview {
-        let page = pages::confined(address, ways, cx);
-        if let Some(page) = &page {
-            cx.observe(page, |_, _, cx| cx.notify()).detach();
-        }
-        Preview {
-            page,
+        let mut preview = Preview {
+            page: None,
+            address,
+            ways,
             asking: false,
             title: words().main.app.preview.title.into(),
             _held: held,
+        };
+        preview.load(cx);
+        preview
+    }
+
+    /// Opens its page, in place of one that stopped.
+    fn load(&mut self, cx: &mut Context<Preview>) {
+        self.page = pages::confined(self.address.clone(), self.ways.clone(), cx);
+        self.asking = false;
+        if let Some(page) = &self.page {
+            cx.observe(page, |_, _, cx| cx.notify()).detach();
         }
+        cx.notify();
     }
 
     /// A dialog the page shows (`alert`, `confirm`), asked over the window: the page waits for it.
@@ -261,24 +275,75 @@ impl Render for Preview {
             self.title = said.to_owned();
             window.set_window_title(&self.title);
         }
-        let Some(page) = self.page.clone() else {
-            return div()
-                .size_full()
-                .bg(white())
-                .flex()
+        let said = &words().app.projects.page_view;
+        let instead = || {
+            (div().size_full().bg(white()).flex().flex_col())
                 .items_center()
                 .justify_center()
+                .gap(px(12.))
                 .p(px(24.))
                 .text_size(px(13.))
-                .child(pages::no_engine());
         };
-        div().size_full().bg(white()).child(page)
+        match self.page.clone() {
+            None => instead().child(pages::no_engine()),
+            Some(page) if *page.read(cx).standing() == Standing::Gone => {
+                instead().child(said.gone).child(
+                    Button::new("reload", said.reload)
+                        .on_click(cx.listener(|preview, _, _, cx| preview.load(cx))),
+                )
+            }
+            Some(page) => div().size_full().bg(white()).child(page),
+        }
     }
 }
 
 #[cfg(all(test, feature = "test-hooks"))]
 mod tests {
     use super::*;
+
+    /// The words the window has, drawn now.
+    fn painted(cx: &mut gpui_kit::VisualTestContext) -> String {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.keep_painted_text(true);
+            althar_kit::observe::begin_frame(window);
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|window, _| {
+            let lines = althar_kit::observe::painted_text(window);
+            lines
+                .iter()
+                .map(|line| line.text.to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+    }
+
+    /// A page that stopped, here for want of a helper to draw it, says so, and is asked for again.
+    #[gpui_kit::test]
+    fn a_preview_whose_page_stopped_says_so_and_loads_it_again(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(althar_kit::init);
+        let tunnels = Arc::new(tunnels::elsewhere(|| Err(io::Error::other("nowhere"))));
+        let held = Held {
+            owner: "preview-1".into(),
+            tunnels,
+        };
+        let web = althar_web::web::Web::new("no-helper".into(), std::env::temp_dir(), "t");
+        web.set_cef(std::env::temp_dir());
+        let (preview, cx) = cx.add_window_view(|_, cx| {
+            let mut preview = Preview::new("http://localhost:1/".into(), Vec::new(), held, cx);
+            preview.page =
+                Some(cx.new(|cx| PageView::new(web, "http://localhost:1/".into(), None, None, cx)));
+            preview
+        });
+        // Laid out, it asks for its helper, which there is none of.
+        painted(cx);
+        assert_eq!(painted(cx), "The page stopped. Reload");
+        preview.update(cx, |preview, cx| preview.load(cx));
+        // In a test, a page asked for again has no engine at all.
+        assert_eq!(painted(cx), pages::no_engine());
+    }
 
     /// On a computer no engine is made for, the window says so rather than standing empty.
     #[gpui_kit::test]
@@ -292,21 +357,6 @@ mod tests {
         let (_, cx) = cx.add_window_view(|_, cx| {
             Preview::new("http://localhost:1/".into(), Vec::new(), held, cx)
         });
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.keep_painted_text(true);
-            althar_kit::observe::begin_frame(window);
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-        let said: String = cx.update(|window, _| {
-            let lines = althar_kit::observe::painted_text(window);
-            lines
-                .iter()
-                .map(|line| line.text.to_string())
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
-        assert_eq!(said, pages::no_engine());
+        assert_eq!(painted(cx), pages::no_engine());
     }
 }

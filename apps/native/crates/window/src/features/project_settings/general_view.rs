@@ -52,6 +52,7 @@ pub fn general(
             }),
             since: pulse.and_then(|pulse| pulse.since.parse().ok()),
             error: model.failed().map(Into::into),
+            unsent: model.name_unsent().map(Into::into),
             ..ProjectPulseProps::default()
         },
     )

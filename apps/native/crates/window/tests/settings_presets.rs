@@ -188,3 +188,27 @@ fn the_persons_own_is_edited_with_whether_it_is_kept_to_its_project_and_says_a_r
     shown.model.toggle(&one);
     assert_eq!(shown.model.opened(), None);
 }
+
+#[test]
+fn what_is_written_after_save_is_pressed_stays_to_be_saved_too() {
+    let shown = shown(vec![own()]);
+    shown.opened.calls.accept("EditPreset");
+    shown.opened.calls.hold("EditPreset");
+    shown.model.toggle(&shown.one("own1").expect("the preset"));
+    shown.model.edit(|one| one.name = "Guides".to_owned());
+    shown.model.save();
+    shown.opened.runtime.run();
+    shown
+        .model
+        .edit(|one| one.parts.brief = "Try it, twice.".to_owned());
+    assert!(shown.opened.calls.let_go("EditPreset"));
+    shown.opened.runtime.run();
+    let open = shown.model.opened().expect("still open").open;
+    assert!(matches!(open, Open::Edit(one) if one.parts.brief == "Try it, twice."));
+    // Saved again, with nothing written since, it closes.
+    shown.model.save();
+    shown.opened.runtime.run();
+    assert!(shown.opened.calls.let_go("EditPreset"));
+    shown.opened.runtime.run();
+    assert_eq!(shown.model.opened(), None);
+}

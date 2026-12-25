@@ -8,6 +8,7 @@
 
 use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
+use althar_kit::half_written::{half_written, keep_half_written};
 use althar_kit::{
     control::focus_handle,
     css::{El, Module, State, el},
@@ -105,6 +106,12 @@ pub struct ReviewDraftProps {
     /// A save is under way: the form's save button shows it.
     #[serde(default)]
     pub saving: bool,
+    /// The change that was being saved didn't go through: the form stays, on what the person wrote.
+    #[serde(default)]
+    pub refused: bool,
+    /// What is half written in it is kept under this name while it isn't drawn, its own among every card's.
+    #[serde(default)]
+    pub memory: Option<SharedString>,
 }
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -340,12 +347,48 @@ struct Kept {
     /// How many times Edit opened the form: each has fields of its own.
     round: usize,
     form: Form,
+    memory: Option<SharedString>,
+}
+
+/// The form's words, half written: its summary, and each comment's by its id.
+type Half = (SharedString, Vec<(SharedString, SharedString)>);
+
+impl Kept {
+    /// As it was left, where its form was open: it takes no focus from where the person is.
+    fn left(memory: Option<&SharedString>, comments: &[ReviewDraftComment]) -> Kept {
+        let kept = Kept {
+            memory: memory.cloned(),
+            ..Kept::default()
+        };
+        let Some((summary, bodies)) = half_written::<Half>(memory) else {
+            return kept;
+        };
+        let mut form = Form::of(&summary, comments);
+        form.summary_focus.set(false);
+        for (id, body) in &mut form.bodies {
+            if let Some((_, was)) = bodies.iter().find(|(of, _)| of == id) {
+                body.clone_from(was);
+            }
+        }
+        Kept {
+            editing: true,
+            form,
+            ..kept
+        }
+    }
+
+    fn keep(&self) {
+        let now = || (self.form.summary.clone(), self.form.bodies.clone());
+        keep_half_written::<Half>(self.memory.as_ref(), self.editing.then(now));
+    }
 }
 
 impl RenderOnce for ReviewDraft {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
-        let kept = window.use_keyed_state(named(&id, "kept"), cx, |_, _| Kept::default());
+        let kept = window.use_keyed_state(named(&id, "kept"), cx, |_, _| {
+            Kept::left(self.props.memory.as_ref(), &self.props.comments)
+        });
         let card = !folds(self.props.state);
         // when it folds under the button you pressed, focus goes to the line it folds to
         let line = focus_handle(&named(&id, "line"), window, cx);
@@ -467,20 +510,21 @@ impl ReviewDraft {
         let posting = props.state == ReviewDraftState::Posting;
         let failed = props.state == ReviewDraftState::Failed;
         let unsure = props.state == ReviewDraftState::Uncertain;
-        let saving = props.saving;
+        let (saving, refused) = (props.saving, props.refused);
         let verdict = props.verdict;
         // The Edit button, which the form stands in for and gives focus back to (`useRefocus`).
         let edit = focus_handle(&named(&id, "edit"), window, cx);
         let (open, missing, closed) = kept.update(cx, |kept, _| {
-            // saved: the form stays while the save is under way, and closes once it isn't
+            // saved: the form stays while the save is under way, and closes once it isn't, unless it didn't go through
             if kept.sent && !saving {
                 kept.sent = false;
-                kept.editing = false;
+                kept.editing = refused;
             }
             // a verdict chosen answers what was missing
             if kept.missing && verdict.is_some() {
                 kept.missing = false;
             }
+            kept.keep();
             let open = kept.editing && !posting;
             let closed = std::mem::replace(&mut kept.was_open, open) && !open;
             (open, kept.missing, closed)
@@ -822,6 +866,7 @@ fn edit_form(
             move |value, _, cx| {
                 kept.update(cx, |kept, cx| {
                     kept.form.summary = value.clone();
+                    kept.keep();
                     if kept.form.missing == Some(Missing::Summary) && !value.trim().is_empty() {
                         kept.form.missing = None;
                         cx.notify();
@@ -862,6 +907,7 @@ fn edit_form(
                         if let Some(body) = kept.form.bodies.get_mut(at) {
                             body.1 = value.clone();
                         }
+                        kept.keep();
                         if kept.form.missing == Some(Missing::Comment(comment_id.clone()))
                             && !value.trim().is_empty()
                         {
@@ -1206,6 +1252,37 @@ mod tests {
         press(Role::Button, t.cancel, cx);
         assert!(find(Role::Form, t.editing, cx).is_none());
         assert!(log.borrow().change.is_empty());
+    }
+
+    #[test]
+    fn stays_open_on_what_was_written_where_the_save_didnt_go_through() {
+        let t = words().kit.thread.review_draft;
+        let (shown, log) = show(
+            ReviewDraftProps {
+                refused: true,
+                ..pending()
+            },
+            With {
+                change: true,
+                ..With::default()
+            },
+        );
+        let mut app = app();
+        let cx = open(&mut app, draw(&shown, &log));
+        press(Role::Button, t.edit, cx);
+        press(Role::MultilineTextInput, t.summary_label, cx);
+        cx.simulate_input("Soon.");
+        press(Role::Button, t.save, cx);
+        frame(cx);
+        assert!(find(Role::Form, t.editing, cx).is_some());
+        // Saved again as it stands: nothing of it went.
+        rerender(&shown, cx, |props, _| props.refused = false);
+        press(Role::Button, t.save, cx);
+        frame(cx);
+        assert!(find(Role::Form, t.editing, cx).is_none());
+        let log = log.borrow();
+        assert_eq!(log.change.len(), 2);
+        assert_eq!(log.change[0], log.change[1]);
     }
 
     #[test]

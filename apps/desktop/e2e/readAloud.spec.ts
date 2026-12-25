@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,7 +9,7 @@ import { budget } from '@althar/testing/budget'
 import { repository } from '../tests/repository'
 import type { App } from './driver/app'
 import { expect, launch } from './driver/driver'
-import { openFirstProject, showPanes, startTask } from './driver/flows'
+import { openFirstProject, say, showPanes, startTask } from './driver/flows'
 import { readAloud } from './driver/readAloud'
 
 /*
@@ -22,8 +23,8 @@ test.skip(process.platform !== 'linux', 'the lists say what the app calls the co
 const LISTS = join(import.meta.dirname, 'readAloud')
 const recording = process.env.ALTHAR_E2E_RECORD === '1'
 
-/** Holds what is read of the window, once it stands still, to the list of `screen`. */
-const reads = async (app: App, screen: string) => {
+/** Holds what is read of the window, once it stands still, to the list of `screen`; from the line `from` on, where given. */
+const reads = async (app: App, screen: string, from?: string) => {
   // Nothing says it is under the pointer.
   await app.window.mouse.move(640, 5)
   const list = join(LISTS, `${screen}.txt`)
@@ -32,7 +33,8 @@ const reads = async (app: App, screen: string) => {
   let before = ''
   await expect(async () => {
     await app.window.still()
-    said = await readAloud(app)
+    const all = await readAloud(app)
+    said = from === undefined ? all : all.slice(all.indexOf(from))
     const now = said.join('\n')
     const stands = now === before
     before = now
@@ -95,6 +97,39 @@ test('the start, a project, its task, Home and the finder are read the same in b
     await page.getByRole('menuitem', { name: 'Connect a workspace…', exact: true }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     await reads(app, 'connect-a-workspace')
+  } finally {
+    await app.close()
+  }
+})
+
+test('a file the coordinator names is read after the conversation, and its table by its rows, before the board it covers', async () => {
+  const { app, repo } = await started()
+  const page = app.window
+  writeFileSync(
+    join(repo, 'GUIDE.md'),
+    [
+      '# Refunds',
+      '',
+      '<table><caption>Limits</caption>',
+      '<tr><th></th><th>Calls</th><th>Window</th></tr>',
+      '<tr><th rowspan="2">Refunds</th><td>30</td><td>A minute</td></tr>',
+      '<tr><td colspan="2">Shared by partners</td></tr>',
+      '</table>',
+      '',
+    ].join('\n'),
+  )
+  execFileSync('git', ['add', '.'], { cwd: repo })
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@althar.test', 'commit', '-q', '-m', 'A guide'], { cwd: repo })
+  try {
+    await openFirstProject(app, repo)
+    await showPanes(page, { conversation: true, board: true })
+    await say(page, 'The limits are in `GUIDE.md`.')
+    await page.getByRole('button', { name: 'Open GUIDE.md' }).last().click()
+    const file = page.getByRole('complementary', { name: 'GUIDE.md' })
+    await file.getByRole('radio', { name: 'Rendered' }).click()
+    await expect(file.getByRole('heading', { name: 'Refunds' })).toBeVisible()
+    // From the conversation's edge: what the coordinator answered isn't held.
+    await reads(app, 'file-over-the-board', 'separator "width of the conversation"')
   } finally {
     await app.close()
   }
