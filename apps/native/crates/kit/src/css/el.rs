@@ -195,6 +195,8 @@ impl El {
         let sheet = module.sheet();
         for name in class.split_ascii_whitespace() {
             debug_assert!(sheet.has_class(name), "no class .{name} in {}", sheet.path);
+            #[cfg(feature = "test-support")]
+            super::reached::drawn(sheet.path, name);
             self.node.class(sheet, name);
         }
         self
