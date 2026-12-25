@@ -133,7 +133,8 @@ export interface AutomationModel {
   /** Something asked of it is on its way, short of a change, which shows at once and holds nothing. */
   readonly pending: boolean
   /** The whole of what it is, changed: its name, prompt, schedule, lead, work or limits. */
-  readonly change: (definition: AutomationDefinition) => void
+  /** Whether it went through. */
+  readonly change: (definition: AutomationDefinition) => Promise<boolean>
   readonly turnOn: () => void
   readonly pause: () => void
   readonly runNow: () => void
@@ -144,8 +145,9 @@ export const useAutomation = (automationId: string): AutomationModel => {
   const { client, cache } = useServices()
   const read = useQuery({ ...reads(client).automation(automationId), enabled: canCall(client, 'GetAutomation') })
   const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
-  // Changes in the order they were made: only the latest failing reads again.
+  // How many asked of it that hold its buttons are on their way.
+  const [pending, setPending] = useState(0)
+  // Changes in the order they were made: only the latest failing says so.
   const made = useRef(0)
   // The last change on its way: what runs it waits for it, as leaving a field changes it in the press that turns it on.
   const changing = useRef<Promise<unknown> | null>(null)
@@ -176,26 +178,27 @@ export const useAutomation = (automationId: string): AutomationModel => {
 
   /**
    * Sends it. What it changes is read again as the feed says it changed; one
-   * that couldn't be done, and is still the latest, says why, and reads again
-   * what the runtime kept: the page and the tab. `holds`, its page's buttons wait for it.
+   * that couldn't be done says why, and reads again what the runtime kept: the
+   * page and the tab. But a change made again since, whose whole definition is
+   * the later one's to say. `holds`, its page's buttons wait for it.
    */
   const send = useCallback(
     async (action: () => Promise<unknown>, holds = true): Promise<boolean> => {
-      const at = ++made.current
+      const at = holds ? made.current : ++made.current
       setError(null)
-      if (holds) setPending(true)
+      if (holds) setPending((count) => count + 1)
       try {
         await action()
         return true
       } catch (failure) {
-        if (at !== made.current) return false
+        if (!holds && at !== made.current) return false
         setError(failed(failure))
         const projectId = cache.getQueryData<AutomationSnapshot>(keys.automation(automationId))?.automation.projectId
         void cache.invalidateQueries({ queryKey: keys.automation(automationId) })
         if (projectId !== undefined) void cache.invalidateQueries({ queryKey: keys.automations(projectId) })
         return false
       } finally {
-        if (at === made.current) setPending(false)
+        if (holds) setPending((count) => count - 1)
       }
     },
     [cache, automationId],
@@ -208,7 +211,7 @@ export const useAutomation = (automationId: string): AutomationModel => {
   return {
     view,
     error: error ?? (read.error === null ? null : failed(read.error)),
-    pending,
+    pending: pending > 0,
     change: (definition) => {
       const options = reviewOptions(definition.work)
       const previous = reviewOptions(view?.definition.work)
@@ -225,11 +228,12 @@ export const useAutomation = (automationId: string): AutomationModel => {
       }))
       const change = client.changeAutomation({ automationId, definition })
       changing.current = change
-      void send(() => change, false).then(async () => {
+      return send(() => change, false).then(async (through) => {
         if (changing.current === change) changing.current = null
-        if (choice === null || write !== scopeWrite.current) return
+        if (choice === null || write !== scopeWrite.current) return through
         await cache.refetchQueries({ queryKey: keys.automation(automationId), exact: true })
         if (write === scopeWrite.current) setScope(null)
+        return through
       })
     },
     // As its page shows it (`revision`): one the coordinator changed since is refused, and read again.

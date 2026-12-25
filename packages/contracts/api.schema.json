@@ -9951,14 +9951,14 @@
             "why": {
               "anyOf": [
                 {
-                  "enum": ["sso", "not_found", "failed"],
+                  "enum": ["sso", "not_found", "unreachable", "failed"],
                   "type": "string"
                 },
                 {
                   "allOf": [
                     {
                       "not": {
-                        "enum": ["sso", "not_found", "failed"]
+                        "enum": ["sso", "not_found", "unreachable", "failed"]
                       }
                     }
                   ],
@@ -10612,6 +10612,35 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["GitMissing"],
+              "type": "string"
+            },
+            "on": {
+              "anyOf": [
+                {
+                  "enum": ["macos", "windows", "linux"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["macos", "windows", "linux"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "on"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["SignOutFailed"],
               "type": "string"
             },
@@ -10898,6 +10927,17 @@
           "properties": {
             "_tag": {
               "enum": ["DatabaseInUse"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["DiskFull"],
               "type": "string"
             }
           },
@@ -12783,6 +12823,7 @@
                       "ConnectorFailed",
                       "PushRefused",
                       "GitFailed",
+                      "GitMissing",
                       "SignOutFailed",
                       "AccountRefused",
                       "OutwardUncertain",
@@ -12797,6 +12838,7 @@
                       "TurnInProgress",
                       "CoordinatorUnavailable",
                       "DatabaseInUse",
+                      "DiskFull",
                       "SnapshotRequired",
                       "RequestFailed",
                       "ConnectionClosed",

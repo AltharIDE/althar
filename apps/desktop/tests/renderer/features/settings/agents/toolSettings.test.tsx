@@ -629,6 +629,22 @@ describe('Settings › Skills', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('says why one couldn’t be removed on the page, not of the next one being added', async () => {
+    const from = { repo: 'acme/agent-skills', subpath: 'skills/release-notes', ref: 'main', sha: 'a'.repeat(40) }
+    const added = row('release-notes', { from, home: 'Althar’s store' })
+    const { client } = fakeClient({
+      getAgentTools: vi.fn(async () => tools({ skills: [added] })),
+      uninstallSkill: vi.fn(async () => Promise.reject(new Error('Its folder is in use.'))),
+    })
+    withServices(<Settings at="skills" />, client)
+    await userEvent.click(await main().findByRole('button', { name: 'Remove release-notes…' }))
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText('Its folder is in use.')).toBeTruthy()
+    await userEvent.click(main().getByRole('button', { name: 'Add from GitHub' }))
+    expect(await screen.findByRole('dialog')).toBeTruthy()
+    expect(screen.queryByText('Its folder is in use.')).toBeNull()
+  })
+
   it('adds one from GitHub only once its card is read, and shuts the dialog once it is added', async () => {
     const { client } = fakeClient({
       getAgentTools: vi.fn(async () => tools()),

@@ -4,11 +4,30 @@ import { words } from '@althar/words'
 import { messageOf } from '../../data/client'
 import s from './EarlierTurns.module.css'
 
+/** An item in view, how far down the page it was, and where its box was scrolled to then. */
+interface Place {
+  readonly element: HTMLElement
+  readonly top: number
+  readonly box: HTMLElement
+  at: number
+}
+
+/**
+ * Puts the item back where it was in view, as what came above it moved it. Not where the view has moved since: the reader
+ * scrolled, or the thread went down to its end as an answer's first words filled more than the window in one frame.
+ */
+const restore = (place: Place | null) => {
+  if (!place?.element.isConnected || Math.abs(place.box.scrollTop - place.at) >= 1) return
+  place.box.scrollTop += place.element.getBoundingClientRect().top - place.top
+  // Moved here, not by the reader: what came may still be taking its height, which moves it again before this is heard.
+  place.at = place.box.scrollTop
+}
+
 /** Fetch near the top; preserve a visible item rather than the total height,
  * which can also grow below the reader while an answer streams. */
 export function useEarlierTurns(load: (quiet?: boolean) => Promise<void>, version: unknown, earlier: boolean) {
   const sentinel = useRef<HTMLDivElement>(null)
-  const anchor = useRef<{ element: HTMLElement; top: number; box: HTMLElement } | null>(null)
+  const anchor = useRef<Place | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const active = useRef(false)
   const current = useRef(load)
@@ -28,10 +47,7 @@ export function useEarlierTurns(load: (quiet?: boolean) => Promise<void>, versio
     }
   }
   useLayoutEffect(() => {
-    const saved = anchor.current
-    if (saved?.element.isConnected) {
-      saved.box.scrollTop += saved.element.getBoundingClientRect().top - saved.top
-    }
+    restore(anchor.current)
   }, [version])
   useLayoutEffect(() => {
     const marker = sentinel.current
@@ -50,7 +66,7 @@ export function useEarlierTurns(load: (quiet?: boolean) => Promise<void>, versio
       const element = Array.from(marker.parentElement!.querySelectorAll<HTMLElement>('[data-item]')).find(
         (item) => item.getBoundingClientRect().bottom > top,
       )
-      anchor.current = element ? { element, top: element.getBoundingClientRect().top, box: scroller } : null
+      anchor.current = element ? { element, top: element.getBoundingClientRect().top, box: scroller, at: scroller.scrollTop } : null
     }
     const near = () => scroller.getBoundingClientRect().top - marker.parentElement!.getBoundingClientRect().top < scroller.clientHeight
     // Checks of its own, not the reader's scroll, load only while the thread is too short to scroll back through:
@@ -68,8 +84,7 @@ export function useEarlierTurns(load: (quiet?: boolean) => Promise<void>, versio
       typeof ResizeObserver === 'undefined'
         ? null
         : new ResizeObserver(() => {
-            const saved = anchor.current
-            if (saved?.element.isConnected) saved.box.scrollTop += saved.element.getBoundingClientRect().top - saved.top
+            restore(anchor.current)
             // A taller window or collapsed content can bring the top back into reach without a scroll.
             check(false)
           })

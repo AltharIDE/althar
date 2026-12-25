@@ -10,6 +10,8 @@ export default defineConfig({
     outDir: 'dist/preload',
     emptyOutDir: false,
     target: 'node24',
+    // For the licences of what is in it (scripts/notices.ts); no package carries it.
+    sourcemap: 'hidden',
     rollupOptions: {
       input: { preload: 'src/preload/preload.ts' },
       external: ['electron'],

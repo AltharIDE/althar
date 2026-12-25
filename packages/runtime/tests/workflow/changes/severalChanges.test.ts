@@ -242,6 +242,52 @@ describe('a task with several changes', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live(
+    'settles once what is left of it merges, counting no change kept together with another, or dropped, as one still to merge',
+    () => {
+      const { working, bare, github } = onGitHub()
+      return Effect.gen(function* () {
+        const task = yield* opened(working)
+        for (const name of ['Lane colours', 'Lane heights', 'Docs']) yield* callTool(task.lead, 'start_change', { name })
+        const [, , heights] = yield* foldersOf(task.taskId)
+        const path = heights?.path ?? ''
+        writeFileSync(join(path, 'lanes.txt'), 'taller\n')
+        git(path, 'add', 'lanes.txt')
+        git(path, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'commit', '-q', '-m', 'Taller lanes')
+        assert.include(yield* callTool(task.lead, 'join_changes', { change: 'Lane heights' }), 'Kept “Lane heights” together')
+        assert.include(yield* callTool(task.lead, 'remove_part', { part: 'folder', name: 'Docs', why: 'Not needed.' }), 'Dropped “Docs”')
+
+        // The first merges: only the change that holds the joined one's commits is still to go.
+        squashMerge(bare, 'althar/add-a-retry')
+        github.mergeByHand(1)
+        yield* (yield* Changes).refresh(task.taskId)
+        const notDone = Effect.map(items(task.threadId), (all) =>
+          all.flatMap((item) => {
+            const { title } = item.content as { readonly title?: string }
+            return item.kind === 'notice' && title?.startsWith('Not done yet') === true ? [title] : []
+          }),
+        )
+        const [said] = yield* until(notDone, (all) => all.length > 0)
+        assert.match(said ?? '', /^Not done yet: \S+ isn't merged\.$/)
+        // Read again, it is the same, and said once.
+        yield* (yield* Changes).refresh(task.taskId)
+        assert.strictEqual((yield* notDone).length, 1)
+
+        // It ships and merges: the task is done.
+        yield* (yield* Runs).ship({ envelope: yield* Runtime.envelope('task.ship', { taskId: task.taskId }), taskId: task.taskId })
+        yield* until(
+          Effect.sync(() => github.changes.length),
+          (count) => count === 2,
+        )
+        squashMerge(bare, 'althar/lane-colours')
+        github.mergeByHand(2)
+        yield* (yield* Changes).refresh(task.taskId)
+        const sql = yield* SqlClient.SqlClient
+        yield* until(sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${task.taskId}`, (rows) => rows[0]?.state === 'done')
+      }).pipe(Effect.provide(runtimeWith(github)))
+    },
+  )
+
   it.live('keeps where each turn’s commits went, by change, once the task holds several', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
