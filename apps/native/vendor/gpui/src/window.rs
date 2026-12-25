@@ -7799,7 +7799,8 @@ impl Window {
 
     /// Paints an emoji glyph into the scene for the next frame at the current z-index.
     ///
-    /// The y component of the origin is the baseline of the glyph.
+    /// The y component of the origin is the baseline of the glyph. Its colours are its own, but it is as faint as its
+    /// text is, `alpha`, as a browser draws one.
     /// You should generally prefer to use the [`ShapedLine::paint`](crate::ShapedLine::paint) or
     /// [`WrappedLine::paint`](crate::WrappedLine::paint) methods in the [`TextSystem`](crate::TextSystem).
     /// This method is only useful if you need to paint a single emoji that has already been shaped.
@@ -7811,6 +7812,7 @@ impl Window {
         font_id: FontId,
         glyph_id: GlyphId,
         font_size: Pixels,
+        alpha: f32,
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
@@ -7838,7 +7840,7 @@ impl Window {
                 size: tile.bounds.size.map(Into::into),
             };
             let content_mask = self.snapped_content_mask();
-            let opacity = self.painted_opacity;
+            let opacity = self.painted_opacity * alpha;
 
             self.next_frame.scene.insert_primitive(PolychromeSprite {
                 order: 0,
