@@ -23,8 +23,8 @@ use althar_kit::{
     css::{El, Module, el},
     foundations::{Icon, IconName},
     primitives::{
-        ActionButton, ActionSize, Align, Button, ButtonSize, Field, LinkButton, LiveDot, Menu,
-        MenuItem, Placement, Popover, Spinner, SpinnerSize, VisuallyHidden,
+        ActionButton, ActionSize, Align, Button, ButtonSize, Field, KeptRow, LinkButton, LiveDot,
+        Menu, MenuItem, Placement, Popover, Spinner, SpinnerSize, VisuallyHidden,
     },
     theme::colour,
 };
@@ -451,9 +451,7 @@ struct Kept {
     /// What is typed in the find field.
     words: String,
     /// The line the arrows point at.
-    at: usize,
-    /// That line's target, once moved to: it stays the one Enter runs where one above it goes.
-    on: Option<SharedString>,
+    row: KeptRow<SharedString>,
 }
 
 /// Opens or shuts it, as `useControlled` does: its own state where nothing outside holds it, and the consumer told.
@@ -503,7 +501,7 @@ impl RenderOnce for RunButton {
             kept.update(cx, |kept, _| {
                 kept.order = order;
                 kept.words.clear();
-                (kept.at, kept.on) = (0, None);
+                kept.row.first();
                 kept.opened += 1;
             });
         }
@@ -671,15 +669,9 @@ impl RenderOnce for RunList {
         let t = &words().kit.chrome.run_button;
         let id = self.id.clone();
         let long = self.targets.len() > LONG;
-        let (order, words_typed, at, on, opened) = {
+        let (order, words_typed, opened) = {
             let kept = self.kept.read(cx);
-            (
-                kept.order.clone(),
-                kept.words.clone(),
-                kept.at,
-                kept.on.clone(),
-                kept.opened,
-            )
+            (kept.order.clone(), kept.words.clone(), kept.opened)
         };
         let typed = words_typed.trim().to_lowercase();
         // One added while it is open goes last.
@@ -701,13 +693,8 @@ impl RenderOnce for RunList {
                 .to_lowercase()
                 .contains(&typed)
         });
-        let moved = on.and_then(|on| shown.iter().position(|target| target.id == on));
-        let point = (moved.unwrap_or(at)).min(shown.len().saturating_sub(1));
-        self.kept.update(cx, |kept, _| {
-            if moved.is_none() {
-                kept.on = None;
-            }
-            kept.at = point;
+        let point = (self.kept).update(cx, |kept, _| {
+            kept.row.among(shown.iter().map(|target| &target.id))
         });
         let call = |on: &Option<OnId>, target: &SharedString| {
             let (on, target) = (on.clone(), target.clone());
@@ -731,7 +718,7 @@ impl RenderOnce for RunList {
                             return;
                         }
                         let last = shown_keys.len().saturating_sub(1);
-                        let point = keys.read(cx).at.min(last);
+                        let point = keys.read(cx).row.at().min(last);
                         match key.key.as_str() {
                             "down" | "up" => {
                                 let to = match key.key.as_str() {
@@ -739,7 +726,7 @@ impl RenderOnce for RunList {
                                     _ => point.saturating_sub(1),
                                 };
                                 let on = shown_keys.get(to).map(|target| target.id.clone());
-                                keys.update(cx, |kept, _| (kept.at, kept.on) = (to, on));
+                                keys.update(cx, |kept, _| kept.row.move_to(to, on));
                             }
                             "enter" => {
                                 if let Some(target) = shown_keys.get(point) {
@@ -775,7 +762,7 @@ impl RenderOnce for RunList {
                             let value = value.to_string();
                             typing.update(cx, |kept, _| {
                                 kept.words = value;
-                                (kept.at, kept.on) = (0, None);
+                                kept.row.first();
                             });
                             window.refresh();
                         })
@@ -802,9 +789,9 @@ impl RenderOnce for RunList {
                 at: long && n == point,
                 on_point: long.then(|| {
                     Rc::new(move |window: &mut Window, cx: &mut App| {
-                        if kept.read(cx).at != n {
+                        if kept.read(cx).row.at() != n {
                             kept.update(cx, |kept, _| {
-                                (kept.at, kept.on) = (n, Some(pointed.clone()));
+                                kept.row.move_to(n, Some(pointed.clone()));
                             });
                             window.refresh();
                         }

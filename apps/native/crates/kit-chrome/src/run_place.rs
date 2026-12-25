@@ -16,7 +16,7 @@
 
 use std::rc::Rc;
 
-use althar_kit::primitives::{Reveal, Revealed};
+use althar_kit::primitives::{KeptRow, Reveal, Revealed};
 
 use althar_kit::{
     ActiveTheme,
@@ -507,9 +507,7 @@ struct Finding {
     /// Which opening it is: each opens on a field of its own, holding what `defaultQuery` says.
     opening: usize,
     /// The row the keys are on.
-    active: usize,
-    /// That row, by its key, once moved to: it stays on it where the list changes under it, as the remote answers.
-    on: Option<String>,
+    row: KeptRow<String>,
     /// Brings the row the keys moved to into sight.
     reveal: Reveal,
     /// What its field's changes are told to.
@@ -596,8 +594,7 @@ impl RenderOnce for RunPlacePicker {
         let finding = window.use_keyed_state((id.clone(), "finding"), cx, |_, _| Finding {
             open: props.default_open,
             opening: 0,
-            active: 0,
-            on: None,
+            row: KeptRow::default(),
             reveal: Reveal::default(),
             on_query: None,
             subscription: None,
@@ -611,7 +608,7 @@ impl RenderOnce for RunPlacePicker {
                     if next && !finding.open {
                         // Each opening is a fresh field, on the first row, as the web's mounts anew.
                         finding.opening += 1;
-                        (finding.active, finding.on) = (0, None);
+                        finding.row.first();
                     }
                     finding.open = next;
                 });
@@ -729,7 +726,7 @@ impl RenderOnce for Places {
         {
             let (finding, on) = (self.finding.clone(), self.on_query_change.clone());
             let on_query: On<SharedString> = Rc::new(move |value, window, cx| {
-                finding.update(cx, |finding, _| (finding.active, finding.on) = (0, None));
+                finding.update(cx, |finding, _| finding.row.first());
                 if let Some(on) = &on {
                     on(value.to_string(), window, cx);
                 }
@@ -794,14 +791,8 @@ impl RenderOnce for Places {
                 .flat_map(|group| group.places.iter().cloned())
                 .collect(),
         );
-        let at = self.finding.update(cx, |finding, _| {
-            let moved =
-                (finding.on.as_ref()).and_then(|on| rows.iter().position(|row| row.key == *on));
-            if moved.is_none() {
-                finding.on = None;
-            }
-            finding.active = (moved.unwrap_or(finding.active)).min(rows.len().saturating_sub(1));
-            finding.active
+        let at = (self.finding).update(cx, |finding, _| {
+            finding.row.among(rows.iter().map(|row| &row.key))
         });
 
         // A row picked: one that makes a branch makes it; any other picks where Run runs. Either way it closes.
@@ -843,7 +834,7 @@ impl RenderOnce for Places {
                             return;
                         }
                         let last = listed.len().saturating_sub(1);
-                        let at = keys.read(cx).active.min(last);
+                        let at = keys.read(cx).row.at().min(last);
                         if matches!(key.key.as_str(), "down" | "up") {
                             keys.read(cx).reveal.ask();
                         }
@@ -855,7 +846,7 @@ impl RenderOnce for Places {
                                 };
                                 let on = listed.get(to).map(|row| row.key.clone());
                                 keys.update(cx, |finding, _| {
-                                    (finding.active, finding.on) = (to, on);
+                                    finding.row.move_to(to, on);
                                 });
                             }
                             "enter" => {
@@ -1266,9 +1257,9 @@ impl Places {
                 .aria_label(name)
                 .aria_selected(selected)
                 .on_mouse_move(move |_, window, cx| {
-                    if hover.read(cx).active != index {
+                    if hover.read(cx).row.at() != index {
                         hover.update(cx, |finding, _| {
-                            (finding.active, finding.on) = (index, Some(pointed.clone()));
+                            finding.row.move_to(index, Some(pointed.clone()));
                         });
                         window.refresh();
                     }
