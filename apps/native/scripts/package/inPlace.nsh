@@ -1,7 +1,8 @@
 ; How the installer puts Althar's files in place (installer.nsh): the new ones are unpacked beside the old, looked over and kept
-; by the disk; then the old folder is renamed away and the new one to its place, and only then is the old one removed. A full
-; disk, a power cut or an installer ended at any moment before leaves the Althar that was there, whole; after, the new one. Only
-; between the two renames is neither in its place, and the next run then starts by putting the old one back.
+; by the disk (altharUnpacked), and tried where they go over the Electron app (altharTried, in installer.nsh); then the old
+; folder is renamed away and the new one to its place, and only then is the old one removed. A full disk, a power cut or an
+; installer ended at any moment before leaves the Althar that was there, whole; after, the new one. Only between the two renames
+; is neither in its place, and the next run then starts by putting the old one back.
 ;
 ; electron-builder's own runs the old version's uninstaller first, and copies the new files where they go after.
 
@@ -32,8 +33,20 @@
   Quit
 !macroend
 
-!macroundef extractEmbeddedAppPackage
-!macro extractEmbeddedAppPackage
+; Unpacks the new one beside the old, whole and kept by the disk.
+!macro altharUnpacked
+  ${if} ${isUpdated}
+  ${andIfNot} ${Silent}
+    ; electron-builder's own window, which says "Installing, please wait".
+    FindWindow $0 "#32770" "" $hwndparent
+    FindWindow $0 "#32770" "" $hwndparent $0
+    GetDlgItem $1 $0 1000
+    SendMessage $1 ${WM_SETTEXT} 0 "STR:Updating ${PRODUCT_NAME}. It opens by itself."
+    ; And under it which folder it is at.
+    GetDlgItem $1 $0 1003
+    ShowWindow $1 ${SW_HIDE}
+  ${endIf}
+
   ; A folder a process works in can't be renamed, and this one's was $INSTDIR.
   SetOutPath "$PLUGINSDIR"
   ${ifNot} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
@@ -75,6 +88,12 @@
     !insertmacro altharLeft "$(decompressionFailed)" "its uninstaller couldn't be written"
   ${endIf}
   ${Locate} "$INSTDIR.new" "/L=F" "altharKept"
+!macroend
+
+!macroundef extractEmbeddedAppPackage
+!macro extractEmbeddedAppPackage
+  ; It was made the folder to work in again, which can't be renamed then.
+  SetOutPath "$PLUGINSDIR"
 
   ; Something may still have a file open for a moment: what of Althar's is ending, or a scanner.
   StrCpy $R1 0
@@ -93,6 +112,11 @@
     IntOp $R1 $R1 + 1
     ${if} $R1 > 60
       !insertmacro altharLeft "$(appCannotBeClosed)" "something holds the folder"
+    ${endIf}
+    ; Or Althar, opened once more since it was looked for, though its window says it is updating.
+    ${if} ${isUpdated}
+    ${andIf} ${isForceRun}
+      !insertmacro KILL_PROCESS "${APP_EXECUTABLE_FILENAME}" 1
     ${endIf}
     Sleep 500
   ${loop}

@@ -1,12 +1,17 @@
 ; What the native app's Windows installer does beyond electron-builder's own (package.ts, nsis.include): what the Electron
 ; app's does, and a trial before it takes the Electron app away.
 ;
-; Run by the Electron app's updater, over the Electron app, it unpacks the new one to a folder of its own and runs it with
-; --althar-trial, by which it opens a window nobody sees and ends (crates/app/src/trial.rs). Where that can't open here, the
-; Electron app is left as it is, and opened again where it was asked to be; and word is left beside the updater's cache, so
-; that it leaves this version alone and says so in a crash report (apps/desktop/src/main/updates/trial.ts). 75 is a computer
-; too slow to say, and "timeout" the same: nothing is left, and it is tried again the next time. An installer the person
-; opens themselves installs, as they asked it to.
+; Everything it can do beforehand it does while the Althar that is there is still whole and may still be opened: it unpacks the
+; new one beside it (inPlace.nsh), once, and only then has the old one end and trades the two, which takes a moment.
+;
+; Run by the Electron app's updater, over the Electron app, it first runs the new one from there with --althar-trial, by which
+; it opens a window nobody sees and ends (crates/app/src/trial.rs). Where that can't open here, the Electron app is left as it
+; is, and opened again where it was asked to be; and word is left beside the updater's cache, so that it leaves this version
+; alone and says so in a crash report (apps/desktop/src/main/updates/trial.ts). 75 is a computer too slow to say, and "timeout"
+; the same: nothing is left, and it is tried again the next time. An installer the person opens themselves installs, as they
+; asked it to.
+;
+; At a Restart its window is on the screen all through, as the Electron app's is (its customInit).
 
 !include "${__FILEDIR__}\..\..\..\desktop\resources\installer.nsh"
 
@@ -17,10 +22,13 @@
 Var pid
 !macro customCheckAppRunning
   !insertmacro IS_POWERSHELL_AVAILABLE
-  !insertmacro _CHECK_APP_RUNNING
   !ifndef BUILD_UNINSTALLER
     !include "${ALTHAR_IN_PLACE}"
+    !insertmacro altharUnpacked
+    !insertmacro altharTried
+    !insertmacro altharPutOff
   !endif
+  !insertmacro _CHECK_APP_RUNNING
 !macroend
 
 !ifndef BUILD_UNINSTALLER
@@ -41,34 +49,12 @@ Var pid
   FunctionEnd
 !endif
 
-!macro customInit
+; Tries the new one where it goes over the Electron app, and leaves that one be where it can't open.
+!macro altharTried
   ${if} ${isUpdated}
   ${andIf} ${FileExists} "$INSTDIR\resources\app\package.json"
-    InitPluginsDir
-    CreateDirectory "$PLUGINSDIR\trial"
-    ; The app's own archive, which NSIS keeps once however many times it is named.
-    File "/oname=$PLUGINSDIR\trial.${COMPRESSION_METHOD}" "${APP_64}"
-    ClearErrors
-    !ifdef ZIP_COMPRESSION
-      nsisunz::Unzip "$PLUGINSDIR\trial.zip" "$PLUGINSDIR\trial"
-      Pop $R0
-    !else
-      Push $OUTDIR
-      SetOutPath "$PLUGINSDIR\trial"
-      Nsis7z::Extract "$PLUGINSDIR\trial.7z"
-      Pop $R0
-      SetOutPath $R0
-    !endif
-    Delete "$PLUGINSDIR\trial.${COMPRESSION_METHOD}"
-
-    ; Not unpacked, as on a full disk, it says nothing of whether it opens, and wouldn't install either.
-    StrCpy $R1 "75"
-    ${if} ${FileExists} "$PLUGINSDIR\trial\${APP_EXECUTABLE_FILENAME}"
-      nsExec::Exec /TIMEOUT=150000 '"$PLUGINSDIR\trial\${APP_EXECUTABLE_FILENAME}" --althar-trial'
-      Pop $R1
-    ${endIf}
-    RMDir /r "$PLUGINSDIR\trial"
-
+    nsExec::Exec /TIMEOUT=150000 '"$INSTDIR.new\${APP_EXECUTABLE_FILENAME}" --althar-trial'
+    Pop $R1
     ${if} $R1 != "0"
       ${if} $R1 != "75"
       ${andIf} $R1 != "timeout"
@@ -77,9 +63,25 @@ Var pid
         FileWrite $R2 "$R1"
         FileClose $R2
       ${endIf}
+      RMDir /r "$INSTDIR.new"
       ${if} ${isForceRun}
         Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}"'
       ${endIf}
+      SetErrorLevel 0
+      Quit
+    ${endIf}
+  ${endIf}
+!macroend
+
+; An update put in as Althar was quit shows nothing, so the person may have opened Althar again meanwhile: it isn't closed under
+; them, and the update goes in the next time it is quit.
+!macro altharPutOff
+  ${if} ${isUpdated}
+  ${andIfNot} ${isForceRun}
+    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "if (Get-Process | ? {$$_.MainWindowHandle -ne 0 -and $$_.Path -and $$_.Path.StartsWith('$INSTDIR\', 'CurrentCultureIgnoreCase')}) { exit 0 } else { exit 1 }"`
+    Pop $R1
+    ${if} $R1 == "0"
+      RMDir /r "$INSTDIR.new"
       SetErrorLevel 0
       Quit
     ${endIf}
