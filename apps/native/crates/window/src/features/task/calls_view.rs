@@ -23,7 +23,7 @@ use gpui_kit::{AnyElement, App, IntoElement, ParentElement, SharedString, Styled
 use jiff::Timestamp;
 use serde_json::Value;
 
-use super::stuck_view::{StuckBy, held_card, stuck_card};
+use super::stuck_view::{StuckBy, held_as, held_card, stuck_card};
 use crate::shared::calls::{
     Asks, Decision, Glance, IrreversibleThrough as Through, PermissionAnswer, PermissionScope,
     permission_of, waited_words,
@@ -254,6 +254,7 @@ pub fn calls(
     on: &OnCall,
 ) -> Vec<Held> {
     let mut drawn = Vec::new();
+    let round_of = |id: &str| refused.get(id).map_or(0, |refused| refused.times);
     for call in super::standing::calls_of(head) {
         if let Some(stuck) = &call.stuck {
             let refused = refused.get(&call.id).cloned().unwrap_or_default();
@@ -267,7 +268,7 @@ pub fn calls(
         let (on, id) = (on.clone(), call.id.clone());
         drawn.push(Held::any(
             CheckoutAsk::new(
-                id_of("checkout", &call.id),
+                id_of("checkout", &format!("{}:{}", call.id, round_of(&call.id))),
                 CheckoutAskProps {
                     repository: ask.repository.clone().into(),
                     holdup: match ask.holdup.as_str() {
@@ -312,7 +313,8 @@ pub fn calls(
             Some("settle") => HomeEventStepResultStep::Settle,
             _ => HomeEventStepResultStep::Implement,
         };
-        drawn.push(Held::Any(held_card(waits, step, by, now, on)));
+        let round = round_of(&held_as(waits));
+        drawn.push(Held::Any(held_card(waits, step, round, by, now, on)));
     }
     let permissions: Vec<&AttentionRequest> = super::standing::calls_of(head)
         .filter(|call| call.kind == AttentionRequestKind::Permission)
