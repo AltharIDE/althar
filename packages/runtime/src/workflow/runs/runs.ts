@@ -40,7 +40,7 @@ import { carryOnLost } from './lostLead'
 import { type AfterMergeChoice, MergeReviews } from '../reviews/mergeReviews'
 import { NO_REPORT } from '../../agents/models/missedReports'
 import { AutoModels } from '../../agents/models/modelMoves'
-import { FIRST_GENERATION, WORKSPACE } from '../../store/records/generations'
+import { FIRST_GENERATION, runRefuses, WORKSPACE } from '../../store/records/generations'
 import { admitAttempt, moveAttempt, reopenAttempt } from '../../store/records/nodeAttempts'
 import { roundsNow } from '../../policy/plansAndReviews'
 import { Policies, usageLimitOf } from '../../policy/policies'
@@ -492,16 +492,20 @@ export class Runs extends Context.Service<
        * suspends it and interrupts that attempt, resuming makes another, and
        * a launch that takes it over raises its generation, so whatever read
        * it before any of them can't write to it any more. Inside the
-       * caller's transaction.
+       * caller's transaction. `by` names what asks, for the observation
+       * kept where the run was taken over (store/records/generations.ts).
        */
-      const going = (run: RunRow) =>
+      const going = (run: RunRow, by = 'Runs.going') =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [row] = yield* sql<{ n: number }>`
             SELECT count(*) AS n FROM runs r JOIN run_attempts a ON a.run_id = r.id
             WHERE r.id = ${run.runId} AND r.state = 'running' AND a.id = ${run.runAttemptId} AND a.state = 'active'
               AND a.controller_generation = ${run.generation}`
-          return (row?.n ?? 0) > 0
+          if ((row?.n ?? 0) > 0) return true
+          // Taken over rather than only stopped, what asked is an older controller's: what it meant to write is refused, and kept.
+          yield* runRefuses(run, { by })
+          return false
         })
 
       /**
@@ -518,7 +522,7 @@ export class Runs extends Context.Service<
             state: string
             output: string | null
           }>`SELECT state, output FROM node_attempts WHERE id = ${attemptId}`
-          if ((yield* going(run)) && ['admitted', 'running', 'waiting_attention'].includes(attempt?.state ?? '')) return true
+          if ((yield* going(run, 'Runs.keeps')) && ['admitted', 'running', 'waiting_attention'].includes(attempt?.state ?? '')) return true
           const revision = yield* change('node_attempts', attemptId, { output: attempt?.output ?? null })
           yield* fact({
             projectId: run.projectId,
@@ -629,7 +633,9 @@ export class Runs extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [now] = yield* sql<{ attempt: string }>`SELECT state AS attempt FROM node_attempts WHERE id = ${attemptId}`
-          if (now === undefined || now.attempt === 'cancelled' || !(yield* going(run))) return 'stopped' as const
+          // Asked first, whatever the attempt says: a run taken over meanwhile refuses the start, and keeps that it was asked.
+          const stopped = !(yield* going(run, 'Runs.started'))
+          if (now === undefined || now.attempt === 'cancelled' || stopped) return 'stopped' as const
           if (!['admitted', 'running', 'waiting_attention', 'held'].includes(now.attempt)) return 'past' as const
           const revision = yield* moveAttempt(attemptId, {
             to: 'running',

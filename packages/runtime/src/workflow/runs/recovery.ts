@@ -145,7 +145,7 @@ interface RunRecoveryDependencies {
     run: RunRow,
     state: 'succeeded' | 'failed' | 'cancelled',
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
-  readonly going: (run: RunRow) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
+  readonly going: (run: RunRow, by?: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
   readonly holdsChanged: Queue.Queue<void, never>
   readonly instance: InstanceInfo
   readonly keptAnswers: (taskId: string) => Effect.Effect<readonly { id: string }[], SqlError.SqlError, SqlClient.SqlClient>
@@ -764,7 +764,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             : sql.withTransaction(
                 Effect.gen(function* () {
                   // Stopped just before, its attempt was cut short with its run, and stays so: nothing is carried on.
-                  if (!(yield* going(current))) return false
+                  if (!(yield* going(current, 'runRecovery.carryOn'))) return false
                   const at = yield* timestamp
                   // One held for a limit and handed on ends with its hold; one that ended meanwhile, as its agent's report
                   // came in as it was handed on, stays as it ended.

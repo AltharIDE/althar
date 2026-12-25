@@ -70,7 +70,7 @@ export interface RunCapacityDependencies {
     missed?: Readonly<Record<string, unknown>>,
   ) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger | Artifacts>
   readonly connectivity: Connectivity['Service']
-  readonly going: (run: RunRow) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
+  readonly going: (run: RunRow, by?: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
   readonly holdsChanged: Queue.Queue<void, never>
   readonly instance: InstanceInfo
   readonly limits: Limits['Service']

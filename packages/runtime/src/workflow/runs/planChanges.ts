@@ -51,7 +51,7 @@ interface RunPlanChangesDependencies {
     SqlError.SqlError,
     SqlClient.SqlClient
   >
-  readonly going: (run: RunRow) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
+  readonly going: (run: RunRow, by?: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
   readonly instance: InstanceInfo
   readonly mergeReviews: MergeReviews['Service']
   readonly mergeWakes: Map<string, Queue.Queue<void, never>>

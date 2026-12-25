@@ -68,6 +68,32 @@ describe('agents as processes', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('starts a session that takes a thread over a controller generation up, and records its first turn and its process under it', () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      const { task: created } = yield* task()
+      // The thread's first session, its brief delivered; then it ends, and another takes the thread over.
+      yield* sessions.start({ threadId: created.threadId, agentId: 'process' })
+      yield* until(turns(created.threadId), (rows) => rows[0]?.state === 'completed')
+      yield* sessions.stop(created.threadId)
+      yield* sessions.start({ threadId: created.threadId, agentId: 'process' })
+      yield* until(turns(created.threadId), (rows) => rows.length === 2 && rows[1]?.state === 'completed')
+      const recorded = yield* sql<{ session: number; turn: number | null; process: number | null }>`
+        SELECT s.controller_generation AS session,
+          (SELECT t.controller_generation FROM turn_deliveries t WHERE t.provider_session_id = s.id ORDER BY t.rowid LIMIT 1) AS turn,
+          (SELECT p.controller_generation FROM processes p WHERE p.provider_session_id = s.id AND p.purpose = 'agent' ORDER BY p.rowid LIMIT 1) AS process
+        FROM provider_sessions s WHERE s.thread_id = ${created.threadId} ORDER BY s.rowid`
+      assert.deepStrictEqual(
+        recorded.map((one) => ({ ...one })),
+        [
+          { session: 1, turn: 1, process: 1 },
+          { session: 2, turn: 2, process: 2 },
+        ],
+      )
+    }).pipe(Effect.provide(runtime())),
+  )
+
   /** What went on its own, as reported. */
   const lost: Array<Failure> = []
 

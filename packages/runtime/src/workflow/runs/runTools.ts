@@ -41,6 +41,7 @@ import { asideFact, buildsAs } from '../../workspace/tasks/scratch'
 import { commitsAhead, uncommittedFiles } from '../../kit/git/git'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import type { MergeReviews } from '../reviews/mergeReviews'
+import { sessionRefuses } from '../../store/records/generations'
 import { moveAttempt } from '../../store/records/nodeAttempts'
 import { roundsOutNow } from '../../policy/plansAndReviews'
 import { unreviewedLine } from '../changes/pullRequestReview'
@@ -93,7 +94,7 @@ interface RunToolsDependencies {
   readonly externalInstructions: (
     threadId: string,
   ) => Effect.Effect<{ total: number; queued: number }, SqlError.SqlError, SqlClient.SqlClient>
-  readonly going: (run: RunRow) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
+  readonly going: (run: RunRow, by?: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
   readonly holdsChanged: Queue.Queue<void, never>
   readonly instance: InstanceInfo
   readonly keeps: (
@@ -401,7 +402,9 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         yield* sql.withTransaction(
           Effect.gen(function* () {
             const [still] = yield* sql<{ state: string }>`SELECT state FROM node_attempts WHERE id = ${attempt.id}`
-            if (still?.state !== 'running' || !(yield* going(current)))
+            // Asked first: a run taken over while the wait was prepared refuses the hold, and keeps that it was asked.
+            const stale = !(yield* going(current, 'runTools.waitForExternal'))
+            if (stale || still?.state !== 'running')
               return yield* new ToolRefused({ message: 'The step changed while the wait was prepared. Read the task again.' })
             if ((yield* externalInstructions(current.threadId)).total !== instructions.total)
               return yield* new ToolRefused({ message: 'The instruction changed while the wait was prepared. Read it before waiting.' })
@@ -648,6 +651,9 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           Effect.gen(function* () {
             // Read before the looks at git above: stopped and resumed meanwhile, the report is dropped.
             if (!(yield* keeps(current, attempt.id, { step, summary }))) return false
+            // From a session another has since taken the thread from, as a hand-over made while git was read: an older
+            // controller's report, though its run and step are the same. Refused here, where it would be written, and kept.
+            if (yield* sessionRefuses(access.sessionId, { by: 'runTools.finishStep', step, summary, attemptId: attempt.id })) return false
             yield* validateCollection()
             yield* ended(current, attempt, 'succeeded', { summary, ...(answered ? { answered } : {}) })
             yield* result(

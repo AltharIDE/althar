@@ -605,7 +605,9 @@ node attempt it makes under an older generation is refused and kept as a
 `stale_controller_write` observation
 ([02, Controller generation and fencing](02-desktop-runtime.md#controller-generation-and-fencing)).
 A session holds its thread under a generation too, one above every session the
-thread had before it; its turns and its processes record it.
+thread had before it; its turns and its processes record it, and a step's
+report from a session another has since taken the thread from is refused and
+kept the same way.
 
 ## Process ownership
 

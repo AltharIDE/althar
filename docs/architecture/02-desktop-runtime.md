@@ -646,16 +646,28 @@ in [foundations](../decisions/foundations.md#only-the-current-controller-writes-
   under an older one fails (`StaleGeneration`) and changes nothing, its
   transaction taken back. A move that is made leaves its generation on the
   node attempt.
-- A refused write is kept: an observation on the attempt
-  (`stale_controller_write`) with what it would have written, the generation
-  it named and the run's, written once the refused transaction is over.
+- A refused write is kept: a `stale_controller_write` observation with what it
+  would have written, the generation it named and the one that holds. Every
+  refusal goes through `refuse`: appended and synced to a file beside the
+  store (`<store>.refused-writes.jsonl`) before the caller is told, since the
+  store's writer is held by the transaction being taken back, then written to
+  the store by a loop of its own, which empties the file. A launch starts by
+  writing what an earlier one left there.
+- What a controller writes to its run beside an attempt's state, and each
+  guard that asks whether the run is still going before a write (`going`),
+  asks whether the run was taken over (`runRefuses`): then it is refused and
+  kept, on the run attempt it was read at; a run that only stopped keeps
+  nothing.
 - What the workspace does itself, a stop, a removal, a skipped review, names
   the workspace instead of a generation and is not fenced: it is what ends or
   takes over an attempt.
-- A session row is never taken over, only replaced by another row, so its
-  generation records which of the thread's controllers it was, on its turns
-  and processes too. A process no attempt or session owns, a probe, a judge's
-  call, a setup, the project run by hand, keeps none.
+- A session row is never taken over, only replaced by another row a generation
+  up, so its generation records which of the thread's controllers it was, on
+  its turns and processes too. A step's report is checked against it in the
+  transaction that would write it (`sessionRefuses`): from a session a later
+  one took the thread from, it is refused and kept. A process no attempt or
+  session owns, a probe, a judge's call, a setup, the project run by hand,
+  keeps no generation.
 
 A lease that hands an attempt to a runner, with an expiry, is not built; it
 would issue the same number.

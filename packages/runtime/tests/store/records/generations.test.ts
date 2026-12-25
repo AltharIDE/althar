@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -11,7 +11,15 @@ import { SqlClient } from 'effect/sql'
 import { Background, backgroundLayer } from '../../../src/kit/background/background'
 import { RuntimeConfig, WebCrypto } from '../../../src/store/instance/config'
 import { Instance } from '../../../src/store/instance/instance'
-import { nextRunGeneration, nextSessionGeneration, refusalsLayer, STALE_WRITE, WORKSPACE } from '../../../src/store/records/generations'
+import {
+  nextRunGeneration,
+  nextSessionGeneration,
+  refusalsLayer,
+  runRefuses,
+  sessionRefuses,
+  STALE_WRITE,
+  WORKSPACE,
+} from '../../../src/store/records/generations'
 import { admitAttempt, moveAttempt, moveAttemptFrom, StaleGeneration } from '../../../src/store/records/nodeAttempts'
 
 /*
@@ -93,7 +101,12 @@ const kept = Effect.gen(function* () {
   yield* Effect.flatMap(Background, (background) => background.settled)
   const rows = yield* sql<{ subjectType: string; subjectId: string; projectId: string | null; payload: string; source: string }>`
     SELECT subject_type, subject_id, project_id, payload, source FROM observations WHERE kind = ${STALE_WRITE} ORDER BY rowid`
-  return rows.map((one) => ({ ...one, payload: JSON.parse(one.payload) as Record<string, unknown> }))
+  // Each has an id of its own, made of what it says: left out of what is compared.
+  return rows.map((one) => {
+    const { id, ...payload } = JSON.parse(one.payload) as Record<string, unknown>
+    assert.match(String(id), /^[0-9a-f]{32}$/)
+    return { ...one, payload }
+  })
 })
 
 const generationOf = (runAttemptId: string) =>
@@ -187,6 +200,124 @@ describe('a controller generation', () => {
       assert.strictEqual(yield* nextSessionGeneration(thread), 2)
       assert.strictEqual(yield* nextSessionGeneration(`thr_${hex(2)}`), 1)
     }).pipe(Effect.provide(launch())),
+  )
+
+  it.effect('refuses what an older controller would write to its run beside a step, and leaves a run that only stopped alone', () =>
+    Effect.gen(function* () {
+      const first = yield* runAttempt(1, 1, 'interrupted')
+      const run = { runId: RUN, runAttemptId: first, generation: 1, projectId: PROJECT }
+      // Stopped, and not resumed: nobody took it over, so nothing is an older controller's.
+      assert.isFalse(yield* runRefuses(run, { by: 'RunShipping.acceptShipWork' }))
+      assert.deepStrictEqual(yield* kept, [])
+      const second = yield* runAttempt(2, yield* nextRunGeneration(RUN))
+      assert.isTrue(yield* runRefuses(run, { by: 'RunShipping.acceptShipWork', heads: { one: 'abc' } }))
+      assert.isFalse(yield* runRefuses({ ...run, runAttemptId: second, generation: 2 }, { by: 'RunShipping.acceptShipWork' }))
+      // Asked again the same, it is the same refusal: kept once.
+      assert.isTrue(yield* runRefuses(run, { by: 'RunShipping.acceptShipWork', heads: { one: 'abc' } }))
+      assert.deepStrictEqual(yield* kept, [
+        {
+          subjectType: 'run_attempt',
+          subjectId: first,
+          projectId: PROJECT,
+          source: 'althar',
+          payload: { by: 'RunShipping.acceptShipWork', heads: { one: 'abc' }, generation: 1, current: 2 },
+        },
+      ])
+    }).pipe(Effect.provide(launch())),
+  )
+
+  it.effect('refuses what a session writes once another took its thread over, and leaves one the store holds no generation for', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`PRAGMA foreign_keys = OFF`
+      const thread = `thr_${hex(1)}`
+      const session = (n: number, generation: number | null) =>
+        Effect.as(
+          sql`INSERT INTO provider_sessions ${sql.insert({
+            id: `sess_${hex(n)}`,
+            projectId: PROJECT,
+            threadId: thread,
+            agentId: 'codex',
+            controllerGeneration: generation,
+            // Ended, as a thread has one live session at a time: what took it over is what counts.
+            state: 'lost',
+            startedAt: AT,
+          })}`,
+          `sess_${hex(n)}`,
+        )
+      const first = yield* session(1, 1)
+      const made = yield* session(3, null)
+      assert.isFalse(yield* sessionRefuses(first, { by: 'runTools.finishStep' }))
+      const second = yield* session(2, yield* nextSessionGeneration(thread))
+      assert.isTrue(yield* sessionRefuses(first, { by: 'runTools.finishStep', step: 'implement' }))
+      assert.isFalse(yield* sessionRefuses(second, { by: 'runTools.finishStep' }))
+      assert.isFalse(yield* sessionRefuses(made, { by: 'runTools.finishStep' }))
+      assert.isFalse(yield* sessionRefuses(`sess_${hex(9)}`, { by: 'runTools.finishStep' }))
+      assert.deepStrictEqual(yield* kept, [
+        {
+          subjectType: 'provider_session',
+          subjectId: first,
+          projectId: PROJECT,
+          source: 'althar',
+          payload: { by: 'runTools.finishStep', step: 'implement', generation: 1, current: 2 },
+        },
+      ])
+    }).pipe(Effect.provide(launch())),
+  )
+
+  it.live('keeps a refusal on disk before it is said, so the next launch writes what a crash kept this one from writing', () =>
+    Effect.gen(function* () {
+      const file = profile()
+      const journal = `${file}.refused-writes.jsonl`
+      const project = Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`INSERT INTO projects ${sql.insert({
+          id: PROJECT,
+          name: 'Checkout',
+          slug: 'checkout',
+          createdByActorId: (yield* Instance).personId,
+          createdAt: AT,
+        })}`
+      })
+      const line = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* project
+        const first = yield* runAttempt(1, 1, 'interrupted')
+        yield* runAttempt(2, 2)
+        // Refused inside a transaction that is then taken back, which still holds the store's writer: it is on disk already.
+        let onDisk = ''
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* runRefuses({ runId: RUN, runAttemptId: first, generation: 1, projectId: PROJECT }, { by: 'Runs.keeps' })
+              onDisk = readFileSync(journal, 'utf8')
+              return yield* Effect.fail('taken back')
+            }),
+          )
+          .pipe(Effect.flip)
+        assert.strictEqual((JSON.parse(onDisk) as { subjectId: string }).subjectId, first)
+        // Once its transaction is over the store has it, and the journal is empty again.
+        assert.lengthOf(yield* kept, 1)
+        assert.strictEqual(readFileSync(journal, 'utf8'), '')
+        return onDisk
+      }).pipe(Effect.provide(launch(file)))
+      // A launch that died between the two: what it kept is on disk, with a line the crash cut short, and not in the store.
+      const lost = JSON.stringify({
+        ...(JSON.parse(line) as object),
+        payload: { by: 'Runs.started', generation: 1, current: 2, id: 'f'.repeat(32) },
+      })
+      writeFileSync(journal, `${line}${lost}\n{"projectId":`)
+      yield* Effect.gen(function* () {
+        const found = yield* kept
+        // The one the store had already is there once; the one it hadn't, now.
+        assert.deepStrictEqual(
+          found.map((one) => one.payload.by),
+          ['Runs.keeps', 'Runs.started'],
+        )
+        assert.isTrue(existsSync(journal))
+        assert.strictEqual(readFileSync(journal, 'utf8'), '')
+      }).pipe(Effect.provide(launch(file)))
+    }),
   )
 
   it.effect('leaves an attempt of an older store, whose run attempt it doesn’t hold or holds at 1, moving as it did', () =>

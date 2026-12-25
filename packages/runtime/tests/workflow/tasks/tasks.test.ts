@@ -840,6 +840,64 @@ describe('a task’s course', () => {
       const reported = yield* sql<{ n: number }>`
         SELECT count(*) AS n FROM thread_items WHERE thread_id = ${task.threadId} AND kind = 'step_result' AND json_extract(content, '$.step') = 'implement'`
       assert.strictEqual(reported[0]?.n, 1)
+      // It was an older controller's: the run it read was resumed a generation up, so what it meant to write is kept as an
+      // observation on the run attempt it read (store/records/generations.ts).
+      const refused = yield* until(
+        sql<{ subjectType: string; by: string; generation: number; current: number }>`
+          SELECT subject_type, json_extract(payload, '$.by') AS "by", json_extract(payload, '$.generation') AS generation,
+            json_extract(payload, '$.current') AS current
+          FROM observations WHERE kind = 'stale_controller_write'`,
+        (rows) => rows.length >= 1,
+      )
+      assert.deepStrictEqual({ ...refused[0] }, { subjectType: 'run_attempt', by: 'Runs.keeps', generation: 1, current: 2 })
+    }).pipe(Effect.scoped, Effect.provide(withQueries({ stopGrace: Duration.millis(500) }))),
+  )
+
+  // Not on Windows: git is held back by a shell script standing in for it on the PATH.
+  it.live.skipIf(windows)('refuses a step’s report from a session another has taken the thread from, and keeps it as an observation', () =>
+    Effect.gen(function* () {
+      const plans = yield* Plans
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      // The lead's report waits on the runtime's look at what isn't committed: its thread is handed to another session meanwhile,
+      // on the same run and the same step, so nothing of the run says the report is an older controller's.
+      const gate = yield* gitGate('ls-files -z --others --exclude-standard')
+      const { task, planId, actor } = yield* planned('Retry checkout [lead:finish] [review:wait]', [implement(), reviewBy()], {
+        end: 'none',
+      })
+      gate.arm()
+      yield* plans.start(planId, actor)
+      yield* until(
+        Effect.sync(() => (gate.caught() ? [true] : [])),
+        (rows) => rows.length === 1,
+      )
+      const lead = sql<{ id: string; generation: number; state: string }>`
+        SELECT id, controller_generation AS generation, state FROM provider_sessions WHERE thread_id = ${task.threadId} ORDER BY rowid`
+      const [first] = yield* lead
+      yield* sessions.switchAgent({ threadId: task.threadId, agentId: 'claude' })
+      const [, second] = yield* until(lead, (rows) => rows.length === 2)
+      // The session that took the thread over is a generation up, and so is what is recorded as its.
+      assert.deepStrictEqual([first?.generation, second?.generation], [1, 2])
+      gate.open()
+      const refused = yield* until(
+        sql<{ subjectId: string; payload: string }>`
+          SELECT subject_id, payload FROM observations WHERE kind = 'stale_controller_write' AND subject_type = 'provider_session'`,
+        (rows) => rows.length === 1,
+      )
+      assert.strictEqual(refused[0]?.subjectId, first?.id)
+      const said = JSON.parse(refused[0]?.payload ?? '{}') as Record<string, unknown>
+      assert.deepStrictEqual(
+        [said.by, said.step, said.generation, said.current, typeof said.summary],
+        ['runTools.finishStep', 'implement', 1, 2, 'string'],
+      )
+      // Nothing of the report was written: the step isn't done by it, and no review started from it.
+      const steps = yield* sql<{ key: string; state: string }>`
+        SELECT n.node_key AS key, a.state FROM node_attempts a JOIN nodes n ON n.id = a.node_id ORDER BY a.rowid`
+      assert.deepStrictEqual(
+        steps.filter((step) => step.key === 'review'),
+        [],
+      )
+      assert.notStrictEqual(steps[0]?.state, 'succeeded')
     }).pipe(Effect.scoped, Effect.provide(withQueries({ stopGrace: Duration.millis(500) }))),
   )
 

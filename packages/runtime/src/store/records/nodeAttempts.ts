@@ -3,8 +3,8 @@ import { RowNotFound } from '@althar/persistence-sqlite'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { type By, Refusals, WORKSPACE } from './generations'
-import { change, make, type Move, move, timestamp } from './records'
+import { type By, refuse, WORKSPACE } from './generations'
+import { change, make, type Move, move } from './records'
 
 /*
  * A node attempt's state is written here and nowhere else (docs/plans/refactor.md,
@@ -71,8 +71,8 @@ export class StaleGeneration extends RowNotFound {
  * Each move of an attempt's state, from where it stands or where `from` says, along its lifecycle: the one place a
  * move's generation is checked. The run's generation is the highest any of its run attempts holds, as a take-over
  * raises it (`generations.ts`); a move under an older one changes nothing and fails `StaleGeneration`, which takes its
- * caller's transaction back with it, and what it would have written is told to `Refusals`, which keeps it as an
- * observation once that transaction is over. A move that is made leaves its generation on the attempt. An attempt
+ * caller's transaction back with it, and what it would have written is kept first (`refuse`): on disk before this
+ * fails, and in the store as an observation once that transaction is over. A move that is made leaves its generation on the attempt. An attempt
  * whose run attempt the store doesn't hold, as some tests make, has no generation to be older than.
  */
 const moved = (attemptId: string, { under, ...attempt }: AttemptMove) => {
@@ -88,15 +88,11 @@ const moved = (attemptId: string, { under, ...attempt }: AttemptMove) => {
         const current = run?.current ?? null
         if (current === null || under >= current)
           return yield* made(attemptId, { ...attempt, set: { ...attempt.set, controllerGeneration: under } })
-        yield* Effect.logWarning('A move of a node attempt from an older controller generation was refused').pipe(
-          Effect.annotateLogs({ id: attemptId, to: attempt.to, by: attempt.by, generation: under, current }),
-        )
-        yield* (yield* Refusals).tell({
+        yield* refuse({
           projectId: run?.projectId ?? null,
           subjectType: 'node_attempt',
           subjectId: attemptId,
           payload: { to: attempt.to, by: attempt.by, generation: under, current, set: attempt.set ?? {} },
-          observedAt: yield* timestamp,
         })
         return yield* new StaleGeneration(attemptId, under, current)
       }),
