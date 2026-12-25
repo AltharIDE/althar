@@ -3,6 +3,7 @@ import { userEvent } from 'storybook/test'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { ComposerCommand } from '../../../src/composer/Commands/commands'
 import { Composer, type Dictation, historyKey } from '../../../src/composer/Composer/Composer'
 import {
   createComposerHistory,
@@ -97,6 +98,59 @@ describe('the history, in the order things happened', () => {
     expect(c.now()).toEqual({ list: ['a', 'c'], words: 'Look' })
     expect(c.undo()).toBe(true)
     expect(c.now()).toEqual({ list: ['a', 'b', 'c'], words: 'Look' })
+  })
+
+  it('leaves what could be redone where a composition is given up, and forgets it once one writes something', () => {
+    const history = createComposerHistory()
+    history.wrote(at('Look'), at('Look'))
+    const redo = vi.fn()
+    history.push({ undo: () => {}, redo })
+    expect(history.undo(() => {})).toBe(true)
+    // A composition started and given up: the field is as it was.
+    history.composing()
+    history.wrote(at('Look'), at('Lookk'), 'compose')
+    history.wrote(at('Lookk'), at('Lookか'), 'compose')
+    history.wrote(at('Lookか'), at('Look'), 'compose')
+    expect(history.redo(() => {})).toBe(true)
+    expect(redo).toHaveBeenCalledTimes(1)
+    // One that writes something is an edit, after which nothing is left to redo.
+    expect(history.undo(() => {})).toBe(true)
+    history.composing()
+    history.wrote(at('Look'), at('Lookか'), 'compose')
+    history.wrote(at('Lookか'), at('Look漢'), 'compose')
+    expect(history.redo(() => {})).toBe(false)
+  })
+
+  it('keeps the oldest step where a composition given up came with the hundred full', () => {
+    const history = createComposerHistory()
+    history.wrote(at(''), at(''))
+    const undo = vi.fn()
+    history.push({ undo, redo: () => {} })
+    let words = ''
+    for (let i = 0; i < 99; i += 1) {
+      history.wrote(at(words), at(`${words}${i}`))
+      words = `${words}${i}`
+    }
+    // A composition started and given up, with a hundred steps kept already.
+    history.composing()
+    history.wrote(at(words), at(`${words}k`), 'compose')
+    history.wrote(at(`${words}k`), at(words), 'compose')
+    for (let i = 0; i < 99; i += 1) expect(history.undo(() => {})).toBe(true)
+    expect(history.undo(() => {})).toBe(true)
+    expect(undo).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts a new step where the caret moved before the next letter, though within the second', () => {
+    const history = createComposerHistory(() => 0)
+    history.wrote(at(''), at('hello'))
+    history.wrote(at('hello'), at('hello!'), 'insert')
+    // The caret to the start, and a letter there.
+    history.wrote({ text: 'hello!', start: 0, end: 0 }, { text: '#hello!', start: 1, end: 1 }, 'insert')
+    const put = vi.fn()
+    expect(history.undo(put)).toBe(true)
+    expect(put).toHaveBeenLastCalledWith({ text: 'hello!', start: 0, end: 0 })
+    expect(history.undo(put)).toBe(true)
+    expect(put).toHaveBeenLastCalledWith(at('hello'))
   })
 
   it('makes one step of a run of typing, and a new one after a pause, a new line or something else done', () => {
@@ -235,11 +289,13 @@ function Host({
   onFocusField,
   words = 'Look',
   dictation,
+  commands,
 }: {
   readonly history: ComposerHistory
   readonly onFocusField?: () => void
   readonly words?: string
   readonly dictation?: Dictation
+  readonly commands?: ReadonlyArray<ComposerCommand>
 }) {
   const [value, setValue] = useState(words)
   const [given, setGiven] = useState(words)
@@ -266,6 +322,7 @@ function Host({
         onAddFiles={() => {}}
         history={history}
         {...(dictation === undefined ? {} : { dictation })}
+        {...(commands === undefined ? {} : { commands })}
         onRemoveImage={(id) => {
           const at = images.findIndex((one) => one.id === id)
           const one = images[at]
@@ -283,6 +340,35 @@ function Host({
 const field = () => screen.getByRole<HTMLTextAreaElement>('textbox')
 const shown = () => screen.queryAllByRole('img').map((one) => one.getAttribute('alt'))
 const undoKey = { key: 'z', code: 'KeyZ', metaKey: true }
+
+describe('a command done from the composer', () => {
+  it('leaves Undo all that came before where it is refused, and forgets it once one is done', () => {
+    let refused = true
+    const commands: ComposerCommand[] = [{ name: 'stop', does: 'Stop', icon: 'square', run: () => (refused ? false : undefined) }]
+    render(<Host history={createComposerHistory()} commands={commands} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove one.png' }))
+    const command = () => {
+      fireEvent.input(field(), { target: { value: '/stop' }, inputType: 'insertFromPaste' })
+      fireEvent.keyDown(field(), { key: 'Enter' })
+      expect(field()).toHaveValue('')
+    }
+    // Refused, as a goal the screen won't set beside an attachment: the image taken off before it is still a key away.
+    command()
+    fireEvent.keyDown(field(), undoKey)
+    expect(field()).toHaveValue('/stop')
+    fireEvent.keyDown(field(), undoKey)
+    expect(field()).toHaveValue('Look')
+    fireEvent.keyDown(field(), undoKey)
+    expect(shown()).toEqual(['one.png', 'two.png'])
+    // Done: as a message sent, nothing comes back to be done twice.
+    refused = false
+    fireEvent.click(screen.getByRole('button', { name: 'Remove one.png' }))
+    command()
+    fireEvent.keyDown(field(), undoKey)
+    expect(field()).toHaveValue('')
+    expect(shown()).toEqual(['two.png'])
+  })
+})
 
 describe('the composer', () => {
   it('takes the focus as an image is taken off, without going to the field, and ⌘Z puts it back where it was', () => {

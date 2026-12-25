@@ -19,8 +19,8 @@ export interface CommandOption {
   icon?: IconName
   /** Where it stands now, at its row's end: Current. */
   now?: string
-  /** Done as it is picked. */
-  run?: () => void
+  /** Done as it is picked. False where it wasn't, as its command's `run` says. */
+  run?: () => void | false
   /** Or its words go in the field after the command's name, to go on from: /goal's edit puts the objective there. */
   fill?: string
 }
@@ -54,8 +54,12 @@ export interface ComposerCommand {
   detail?: CommandDetail
   /** What Enter does with the words after its name, in a few words (Set the goal), the panel's last row; null while they make nothing to do. */
   action?: (words: string) => string | null
-  /** Does it, with the words after its name, trimmed: empty for one that takes nothing. */
-  run: (words: string) => void
+  /**
+   * Does it, with the words after its name, trimmed: empty for one that takes nothing. False where it didn't take what
+   * was written, as one refused or only asked first: the composer's Undo keeps what came before it, for the screen to
+   * forget where it does take it.
+   */
+  run: (words: string) => void | false
 }
 
 export type CommandState =

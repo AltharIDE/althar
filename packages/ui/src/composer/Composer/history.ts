@@ -64,7 +64,17 @@ const PAUSE = 1000
 
 type Entry =
   | { readonly kind: 'attachment'; readonly step: ComposerStep }
-  | { readonly kind: 'words'; readonly before: ComposerWords; after: ComposerWords; readonly typing: ComposerTyping; at: number }
+  | {
+      readonly kind: 'words'
+      readonly before: ComposerWords
+      after: ComposerWords
+      readonly typing: ComposerTyping
+      at: number
+      /* What could be redone as its run began: back where the run comes to nothing, as a composition given up; let go once it ends. */
+      redone: Entry[]
+      /* The oldest step, where keeping this one let it go: back with the rest, let go once it ends. */
+      dropped: Entry | undefined
+    }
 
 export const createComposerHistory = (now: () => number = Date.now): ComposerHistory => {
   const undoing: Entry[] = []
@@ -72,12 +82,21 @@ export const createComposerHistory = (now: () => number = Date.now): ComposerHis
   let words: ComposerWords | undefined
   /* Whether typing on joins the last step: not once something else was done, taken back, or a composition started, since. */
   let joinable = false
-  const keep = (stack: Entry[], entry: Entry) => {
+  /* Keeps a step on a stack; past the hundred, the oldest goes, and is given. */
+  const keep = (stack: Entry[], entry: Entry): Entry | undefined => {
     stack.push(entry)
-    if (stack.length > KEPT) stack.shift()
+    return stack.length > KEPT ? stack.shift() : undefined
+  }
+  /* The last run of typing is over: what could be redone before it, and the oldest step it let go, are let go. */
+  const ended = () => {
+    const top = undoing.at(-1)
+    if (top?.kind !== 'words') return
+    top.redone = []
+    top.dropped = undefined
   }
   /* Takes the top of one stack onto the other: an attachment's step, or the words as they were on its side, where they can be put. */
   const move = (from: Entry[], to: Entry[], back: boolean, put?: (words: ComposerWords) => void): boolean => {
+    ended()
     for (let entry = from.at(-1); entry !== undefined; entry = from.at(-1)) {
       if (entry.kind === 'words') {
         // Words that can't be put now stay as they are, and so does all that came before them.
@@ -100,6 +119,7 @@ export const createComposerHistory = (now: () => number = Date.now): ComposerHis
   }
   return {
     push: (step) => {
+      ended()
       keep(undoing, { kind: 'attachment', step })
       redoing.length = 0
       joinable = false
@@ -107,31 +127,47 @@ export const createComposerHistory = (now: () => number = Date.now): ComposerHis
     wrote: (before, after, typing = null) => {
       words = after
       if (before.text === after.text) return
-      redoing.length = 0
       const top = undoing.at(-1)
       const at = now()
-      // Typing on, in the same run: one step, as the field has it. A pause or a new line starts another; a composition goes on until it ends.
+      // Typing on, in the same run: one step, as the field has it. A pause, a new line or the caret moved elsewhere starts another; a composition goes on until it ends.
       const joins =
         joinable &&
         typing !== null &&
         top?.kind === 'words' &&
         top.typing === typing &&
         top.after.text === before.text &&
-        (typing === 'compose' || (at - top.at < PAUSE && !after.text.slice(before.start, after.start).includes('\n')))
+        (typing === 'compose' ||
+          (at - top.at < PAUSE &&
+            before.start === top.after.start &&
+            before.end === top.after.end &&
+            !after.text.slice(before.start, after.start).includes('\n')))
       joinable = typing !== null
       if (joins) {
         top.after = after
         top.at = at
-        // A run that ends where it began, as a composition given up, is no step: what it writes next starts one.
+        // A run that ends where it began, as a composition given up, is no step: what it writes next starts one, and what could be redone before it can be again.
         if (after.text === top.before.text) {
           undoing.pop()
+          redoing.push(...top.redone)
+          if (top.dropped !== undefined) undoing.unshift(top.dropped)
           joinable = false
         }
         return
       }
-      keep(undoing, { kind: 'words', before, after, typing, at })
+      ended()
+      const entry: Extract<Entry, { kind: 'words' }> = {
+        kind: 'words',
+        before,
+        after,
+        typing,
+        at,
+        redone: redoing.splice(0),
+        dropped: undefined,
+      }
+      entry.dropped = keep(undoing, entry)
     },
     composing: () => {
+      ended()
       joinable = false
     },
     known: () => words,
