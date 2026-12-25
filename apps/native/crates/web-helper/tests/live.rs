@@ -1935,13 +1935,16 @@ fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
             .unwrap()["result"]["value"]
             .clone()
     };
+    // It answers first: a page that leaves as it is asked may be gone before it does.
+    let leaves = |script: &str| {
+        evaluate(&format!("setTimeout(()=>{{{script}}},0);0"));
+    };
     let before = asked.lock().unwrap().len();
     // Refused by the tunnel, so the run's app never hears of either.
     evaluate(&format!(
         "fetch('{tunnel}/read',{{mode:'no-cors'}}).catch(()=>0)"
     ));
-    // Pressed once this is answered: the page it goes from may be gone before it answers.
-    evaluate("void setTimeout(() => document.getElementById('in').click())");
+    leaves("document.getElementById('in').click()");
     until("refused", &|address, _| address.ends_with("/linked"));
     assert_eq!(asked.lock().unwrap()[before..], [] as [String; 0]);
 
@@ -1949,7 +1952,7 @@ fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
     beside.person_open(owner, &site).unwrap();
     until("the site, for its window", &|_, title| title == "Site");
     let before = asked.lock().unwrap().len();
-    evaluate(&format!("window.open('{tunnel}/popped')"));
+    leaves(&format!("window.open('{tunnel}/popped')"));
     until("refused as a window", &|address, _| {
         address.ends_with("/popped")
     });
@@ -1969,7 +1972,7 @@ fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
     beside.person_open(owner, &site).unwrap();
     until("the site again", &|_, title| title == "Site");
     let before = asked.lock().unwrap().len();
-    evaluate("history.back()");
+    leaves("history.back()");
     until("refused where it was typed", &|address, _| {
         address.ends_with("/app")
     });
@@ -1977,7 +1980,7 @@ fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
     beside.person_open(owner, &site).unwrap();
     until("the site once more", &|_, title| title == "Site");
     let before = asked.lock().unwrap().len();
-    evaluate("history.go(-2)");
+    leaves("history.go(-2)");
     until("refused again", &|address, _| address.ends_with("/popped"));
     assert_eq!(asked.lock().unwrap()[before..], [] as [String; 0]);
     beside.person_move(owner, PageMove::Forward);
