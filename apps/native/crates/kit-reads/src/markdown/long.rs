@@ -14,9 +14,8 @@ use std::{
 
 use althar_kit::css::El;
 use gpui_kit::{
-    AnyElement, Bounds, Div, ElementId, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Pixels, ScrollHandle, Stateful, StatefulInteractiveElement as _,
-    Styled as _, canvas,
+    AnyElement, Bounds, Div, ElementId, IntoElement as _, ParentElement as _, Pixels, ScrollHandle,
+    Stateful, StatefulInteractiveElement as _, Styled as _, canvas,
 };
 
 /// How many blocks a text has before it is laid out in part: one still being written, which is laid out again for each

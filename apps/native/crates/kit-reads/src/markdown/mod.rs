@@ -49,9 +49,8 @@ use markdown::mdast::Node;
 
 static STYLES: Module = Module::new("thread/Markdown/Markdown.module.css");
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
-    div,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
 };
 use serde::Deserialize;
 
