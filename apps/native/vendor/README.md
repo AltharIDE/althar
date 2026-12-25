@@ -916,10 +916,23 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     both hold was in the tab order twice, under one handle: Tab came round some of the window's stops for ever and never to
     the rest, and in a dialog, which looks for its own until it is back at the first it saw, the window froze (New project,
     Althar settings, Shift-Tab). Each handle is a stop once, where it was painted last.
+217. **A press that asks twice draws what it changed** (`gpui`). `Window::refresh` has drawn again what read the entities
+   its handler updated, and the whole window where nothing says what did. A handler that asks twice with nothing updated
+   between, as one that shuts a menu whose shutting shuts another, found nothing the second time and had all of it drawn:
+   on a full board 227 parts and 110 ms for a menu, where 12 and 20 do. Having told once in a handler, an empty list says
+   nothing more changed; one that never told anything still has the window drawn whole. What asks for a frame as it is
+   drawn over the window (a popover's content) has the part that put it there drawn, not all, and a focus that moved as a
+   frame was drawn has drawn what asked where it is (`Window::draw_what_changed`). A handler that tells of one change and
+   then asks for another nothing sees, as a `Cell`, has to update an entity or ask for all (`refresh_whole`).
 218. **A sign drawn before its letters is where they start, on a Mac too** (`gpui`, `gpui_platform_apple`). CoreText names the
     vowel sign of क्षि by its own place and draws it first, so words selected from their line's left edge were copied
     without its letters. Each glyph of what reads from the left is now at no later a place than those drawn after it, as
     HarfBuzz has it.
+219. **What goes as it is no longer painted leaves its drawing, fading** (`gpui`). A modal's place stops drawing it to close
+    it, and then nothing of it was left to draw: it vanished at once, unless its place went on drawing it as it went, which
+    most didn't. What a `leaving` element paints is marked in the scene, and the frame without the mark keeps what the last
+    one painted there and draws that, fading, under what is over it. It answers nothing, and a frame it fades in draws no
+    element anew. One that comes takes its place.
 
 ### What the patches don't do yet
 

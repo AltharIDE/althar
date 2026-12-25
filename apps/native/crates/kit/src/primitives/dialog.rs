@@ -1,11 +1,9 @@
 //! `primitives/Dialog`: a short modal question over the window (Radix's `Dialog`): a title, a line or two on what
 //! happens, what it needs, and its buttons, the one that does it last.
 //!
-//! The web mounts it to open it and unmounts it to close it, a still picture of it fading as it goes. A GPUI part
-//! can't be drawn once its consumer stops drawing it, so the place that shows it keeps drawing it with
-//! [`Dialog::open`] false once it closes, as the kit's motion asks of what leaves a copy behind
-//! (`motion::leave_behind`): it then draws a still copy, which answers nothing, fading for `--exit`, and then nothing.
-//! One that closes as another opens in its place goes at once.
+//! The web mounts it to open it and unmounts it to close it, a still picture of it fading as it goes. So does this: its
+//! consumer stops drawing it, or draws it with [`Dialog::open`] false, and what it last showed fades for `--exit`,
+//! answering nothing (`motion::leave_behind::modal_part`). One that closes as another opens in its place goes at once.
 //!
 //! Open, focus goes to its first control (or the dialog itself), Tab goes round inside it, and nothing outside it can
 //! be reached. Escape takes its step back where it has one, else closes it, unless the consumer took it; a press on
@@ -29,7 +27,12 @@ use crate::primitives::tabbing::Tabbing as _;
 use crate::{
     ActiveTheme,
     control::{focus_handle, shadows},
-    motion::{Pop, Transform, leave_behind::modal_exit, page_turn::PageTurn, scaled},
+    motion::{
+        Pop,
+        leave_behind::{Goes, modal_part},
+        page_turn::PageTurn,
+        scaled,
+    },
     observe::Observe,
     observe::ObservePart as _,
     primitives::{
@@ -149,7 +152,7 @@ impl Dialog {
         self
     }
 
-    /// Whether it is open: drawn with `false` once it closes, it leaves its still copy fading.
+    /// Whether it is open, for a consumer that goes on drawing it once it has closed.
     pub fn open(mut self, open: bool) -> Dialog {
         self.open = open;
         self
@@ -420,48 +423,19 @@ impl RenderOnce for Dialog {
         }
 
         let pop = Pop::sample((id.clone(), "pop"), open, window, cx);
-        let leaving = modal_exit(
-            id.clone(),
-            open.then_some(()),
-            true,
-            Transform {
-                scale: pop.scale,
-                opacity: pop.opacity,
-                ..Transform::NONE
-            },
-            pop.opacity,
-            |reduced| Transform {
-                scale: if reduced { 1. } else { tokens::SCALE_POP },
-                opacity: 0.,
-                ..Transform::NONE
-            },
-            window,
-            cx,
-        );
-        let Some(leaving) = leaving else {
+        if !open {
             return WithOverlay::new(id.clone(), div().absolute(), None, tokens::Z_DIALOG);
-        };
-        let live = leaving.box_.live;
-        let (scale, opacity, scrim) = match live {
-            true => (pop.scale, pop.opacity, pop.opacity),
-            false => (
-                leaving.box_.transform.scale,
-                leaving.box_.transform.opacity,
-                leaving.scrim,
-            ),
-        };
+        }
+        let (scale, opacity) = (pop.scale, pop.opacity);
 
         let theme = super::retheme::page(cx);
         let viewport = window.viewport_size();
         let words = &words().kit.primitives.dialog;
         let heading = div()
             .id((id.clone(), "title"))
-            .when(live, |heading| {
-                heading
-                    .role(Role::Heading)
-                    .aria_level(2)
-                    .aria_label(props.title.clone())
-            })
+            .role(Role::Heading)
+            .aria_level(2)
+            .aria_label(props.title.clone())
             .text_size(px(15.))
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .line_height(Line::Times(1.35))
@@ -481,9 +455,7 @@ impl RenderOnce for Dialog {
                         (id.clone(), "back"),
                         self.back.clone().unwrap_or(words.back.into()),
                     )
-                    .when(live, |button| {
-                        button.on_click(move |_, window, cx| back(window, cx))
-                    }),
+                    .on_click(move |_, window, cx| back(window, cx)),
                 )
                 .child(heading)
                 .into_any_element(),
@@ -584,26 +556,23 @@ impl RenderOnce for Dialog {
         let max_height = viewport.height * most;
         let mut dialog = div()
             .id((id.clone(), "content"))
-            .when(live, |dialog| {
-                dialog
-                    .role(Role::Dialog)
-                    .aria_label(props.title.clone())
-                    .when_some(props.description.clone(), |dialog, description| {
-                        dialog.aria_description(description)
-                    })
-                    .track_focus(&content)
-                    // Focus goes round inside, as Radix's `FocusScope` with `loop` and `trapped`. Enter in a field
-                    // submits through the form it is in ([`Form`]), the field's own way.
-                    .on_tab(
-                        {
-                            let content = content.clone();
-                            move |back, window, cx| {
-                                loop_tab(&content, back, window, cx);
-                            }
-                        },
-                        cx,
-                    )
+            .role(Role::Dialog)
+            .aria_label(props.title.clone())
+            .when_some(props.description.clone(), |dialog, description| {
+                dialog.aria_description(description)
             })
+            .track_focus(&content)
+            // Focus goes round inside, as Radix's `FocusScope` with `loop` and `trapped`. Enter in a field
+            // submits through the form it is in ([`Form`]), the field's own way.
+            .on_tab(
+                {
+                    let content = content.clone();
+                    move |back, window, cx| {
+                        loop_tab(&content, back, window, cx);
+                    }
+                },
+                cx,
+            )
             .root_type(cx.theme())
             .flex()
             .flex_col()
@@ -675,35 +644,27 @@ impl RenderOnce for Dialog {
             shift: [0., 0., -0.5, 0.],
             ..Default::default()
         };
-        let dialog = match live {
-            // Radix's dialog says nothing of being modal (no `aria-modal`): it hides the page instead, as this does.
-            true => {
-                crate::observe::say(crate::observe::Said {
-                    modal: true,
-                    part: Some("dialog"),
-                    moves: Some(moves),
-                    ..Default::default()
-                });
-                let covers = crate::aria::Aria {
-                    covers: true,
-                    ..Default::default()
-                };
-                crate::aria::AriaExt::aria(dialog, covers)
-                    .observe()
-                    .into_any_element()
-            }
-            // Its copy going is another of its class, as the web's is.
-            false => {
-                crate::observe::say(crate::observe::Said {
-                    moves: Some(moves),
-                    ..Default::default()
-                });
-                let dialog = dialog.going_part("dialog").into_any_element();
-                crate::observe::unsay();
-                crate::observe::still_copy(dialog)
-            }
+        // Radix's dialog says nothing of being modal (no `aria-modal`): it hides the page instead, as this does.
+        crate::observe::say(crate::observe::Said {
+            modal: true,
+            part: Some("dialog"),
+            moves: Some(moves),
+            ..Default::default()
+        });
+        let covers = crate::aria::Aria {
+            covers: true,
+            ..Default::default()
         };
-        let dialog = match self.on_submit.clone().filter(|_| live) {
+        let dialog = crate::aria::AriaExt::aria(dialog, covers).observe();
+        let goes = Goes {
+            scale,
+            opacity,
+            shrinks: !crate::motion::reduced_motion(cx),
+            across: -0.5,
+            ..Goes::fading("dialog")
+        };
+        let dialog = modal_part(id.clone(), goes, dialog).into_any_element();
+        let dialog = match self.on_submit.clone() {
             Some(submit) => Provide::new(Rc::new(Form { submit }), dialog).into_any_element(),
             None => dialog,
         };
@@ -716,20 +677,22 @@ impl RenderOnce for Dialog {
             .left_0()
             .w(viewport.width)
             .h(viewport.height)
-            .child({
-                let drawn = div()
+            // `.overlay`, the scrim, as the web's motion capture names it.
+            .child(modal_part(
+                id.clone(),
+                Goes {
+                    opacity,
+                    ..Goes::fading("overlay")
+                },
+                div()
                     .absolute()
                     .top_0()
                     .left_0()
                     .size_full()
                     .bg(colour(theme.scrim))
-                    .opacity(scrim);
-                // `.overlay`, the scrim, as the web's motion capture names it.
-                match live {
-                    true => drawn.part("overlay"),
-                    false => drawn.going_part("overlay"),
-                }
-            })
+                    .opacity(opacity)
+                    .part("overlay"),
+            ))
             .child(
                 div()
                     .absolute()
@@ -749,8 +712,8 @@ impl RenderOnce for Dialog {
                         .origin(point(0.5, 0.5)),
                     ),
             )
-            // The page under it takes no pointer while it is open; a copy going takes none, and lets the page have it.
-            .when(live, |overlay| overlay.occlude());
+            // The page under it takes no pointer while it is open.
+            .occlude();
         // What opens inside it is opened from its layer.
         let overlay = InLayer::new(layer, overlay);
         // A portal leaves nothing where it was drawn from, nor a gap beside it.
@@ -823,7 +786,7 @@ mod tests {
     };
 
     use super::Dialog;
-    use crate::harness::{Count, after, app, click, keys, nodes, open};
+    use crate::harness::{Count, after, app, click, frame, keys, nodes, open};
     use crate::primitives::{Button, Field, Select, SelectOption};
 
     fn named(
@@ -1177,5 +1140,186 @@ mod tests {
         }
         assert_eq!(closed.get(), 0);
         assert_eq!(chosen.get(), 1);
+    }
+
+    /// What is drawn of the parts of modals, there or going: how opaque each scrim is, and each box, with its size.
+    fn modals(cx: &mut VisualTestContext) -> Vec<(&'static str, f32, f32)> {
+        let parts = cx.update(|window, _| crate::observe::parts(window));
+        let modal = parts
+            .into_iter()
+            .filter(|part| ["overlay", "dialog"].contains(&part.name));
+        modal
+            .map(|part| {
+                let scale = part.moves.map_or(1., |moves| moves.scale);
+                (part.name, part.opacity, scale)
+            })
+            .collect()
+    }
+
+    fn gone(cx: &mut VisualTestContext) -> usize {
+        cx.update(|window, _| window.left_behind().len())
+    }
+
+    /// Dialogs that a place draws while they are asked for, and doesn't once they aren't.
+    fn asked<'a>(
+        app: &'a mut gpui_kit::TestAppContext,
+        first: &[&'static str],
+    ) -> (Rc<RefCell<Vec<&'static str>>>, &'a mut VisualTestContext) {
+        let asked = Rc::new(RefCell::new(first.to_vec()));
+        let state = asked.clone();
+        let cx = open(app, move |_, _| {
+            let dialogs = state.borrow().clone().into_iter().map(|id| {
+                let closes = state.clone();
+                Dialog::new(id, id, move |window, _| {
+                    closes.borrow_mut().retain(|one| *one != id);
+                    window.refresh();
+                })
+                .child(Button::new(id, format!("Do {id}")))
+            });
+            let page = div().child(Button::new("page", "Page"));
+            page.children(dialogs).into_any_element()
+        });
+        after(Duration::from_millis(600), cx);
+        (asked, cx)
+    }
+
+    fn change(cx: &mut VisualTestContext) {
+        cx.update(|window, _| window.refresh());
+        frame(cx);
+    }
+
+    /// Its place stops drawing it: its scrim and its box fade, the box back to what it grew from, and then nothing is left.
+    /// What was live goes at once.
+    #[test]
+    fn fades_once_its_place_draws_it_no_more() {
+        let mut app = app();
+        let (asked, cx) = asked(&mut app, &["one"]);
+        asked.borrow_mut().clear();
+        change(cx);
+        assert_eq!(gone(cx), 2, "its scrim and its box");
+        let live = nodes(cx);
+        assert!(
+            live.iter().all(|node| node.node.label() != Some("Do one")),
+            "nothing of it answers"
+        );
+        after(Duration::from_millis(40), cx);
+        for (part, opacity, scale) in modals(cx) {
+            assert!(opacity > 0. && opacity < 1., "{part} fades: {opacity}");
+            assert_eq!(scale < 1., part == "dialog", "{part}: {scale}");
+        }
+        assert_eq!(modals(cx).len(), 2);
+        after(Duration::from_millis(200), cx);
+        assert_eq!(gone(cx), 0);
+    }
+
+    /// The page has the pointer while the copy fades over it.
+    #[test]
+    fn a_press_on_its_scrim_as_it_goes_is_the_pages() {
+        let mut app = app();
+        let pressed = Count::default();
+        let shown = Rc::new(Cell::new(true));
+        let (counts, state) = (pressed.clone(), shown.clone());
+        let cx = open(&mut app, move |_, _| {
+            let counts = counts.clone();
+            div()
+                .child(Button::new("page", "Page").on_click(move |_, _, _| counts.bump()))
+                .children(state.get().then(|| Dialog::new("one", "One", |_, _| {})))
+                .into_any_element()
+        });
+        after(Duration::from_millis(600), cx);
+        shown.set(false);
+        change(cx);
+        after(Duration::from_millis(20), cx);
+        assert_eq!(gone(cx), 2);
+        let page = named(accesskit::Role::Button, "Page", cx).bounds.center();
+        click(page, cx);
+        assert_eq!(pressed.get(), 1);
+    }
+
+    #[test]
+    fn one_handed_to_the_next_goes_at_once() {
+        let mut app = app();
+        let (asked, cx) = asked(&mut app, &["one"]);
+        *asked.borrow_mut() = vec!["two"];
+        change(cx);
+        assert_eq!(gone(cx), 0);
+    }
+
+    #[test]
+    fn one_that_opens_takes_the_place_of_one_going() {
+        let mut app = app();
+        let (asked, cx) = asked(&mut app, &["one"]);
+        for next in ["two", "one"] {
+            asked.borrow_mut().clear();
+            change(cx);
+            after(Duration::from_millis(30), cx);
+            assert_eq!(gone(cx), 2);
+            *asked.borrow_mut() = vec![next];
+            change(cx);
+            assert_eq!(gone(cx), 0, "{next}");
+            after(Duration::from_millis(600), cx);
+        }
+    }
+
+    #[test]
+    fn one_that_goes_from_over_another_that_stays_fades_and_from_under_it_does_not() {
+        let mut app = app();
+        let (shown, cx) = asked(&mut app, &["under"]);
+        for (stays, left) in [("under", 2), ("over", 0)] {
+            *shown.borrow_mut() = vec!["under"];
+            change(cx);
+            after(Duration::from_millis(600), cx);
+            *shown.borrow_mut() = vec!["under", "over"];
+            change(cx);
+            after(Duration::from_millis(600), cx);
+            *shown.borrow_mut() = vec![stays];
+            change(cx);
+            assert_eq!(gone(cx), left, "{stays} stays");
+            after(Duration::from_millis(600), cx);
+        }
+    }
+
+    /// Closed as it still comes in, it goes from what it last showed: not from what was drawn at that very instant and never
+    /// shown.
+    #[test]
+    fn closed_as_it_comes_in_it_goes_from_what_it_showed() {
+        let mut app = app();
+        let (asked, cx) = asked(&mut app, &[]);
+        *asked.borrow_mut() = vec!["one"];
+        change(cx);
+        after(Duration::from_millis(30), cx);
+        let showed = modals(cx);
+        assert!(
+            showed
+                .iter()
+                .all(|(_, opacity, _)| *opacity > 0. && *opacity < 1.)
+        );
+        after(Duration::from_millis(20), cx);
+        let never_shown = modals(cx);
+        asked.borrow_mut().clear();
+        change(cx);
+        let goes = modals(cx);
+        assert_eq!(goes.len(), 2);
+        // The box came in as opaque as the scrim.
+        for (part, opacity, _) in goes {
+            assert_eq!(opacity, showed[0].1, "{part}");
+            assert!(never_shown[0].1 > opacity, "{part}");
+        }
+    }
+
+    /// With less motion it only fades, as the web's does.
+    #[test]
+    fn with_less_motion_it_fades_as_large_as_it_is() {
+        let mut app = app();
+        app.update(|cx| cx.set_reduce_motion(true));
+        let (asked, cx) = asked(&mut app, &["one"]);
+        asked.borrow_mut().clear();
+        change(cx);
+        after(Duration::from_millis(40), cx);
+        assert_eq!(gone(cx), 2);
+        for (part, opacity, scale) in modals(cx) {
+            assert!(opacity < 1., "{part}");
+            assert_eq!(scale, 1., "{part}");
+        }
     }
 }
