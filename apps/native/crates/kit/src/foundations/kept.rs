@@ -76,6 +76,17 @@ impl<K: Clone + Eq + Hash, T: Clone> Pictures<K, T> {
         }
     }
 
+    /// Lets those `goes` says go, wanted no more.
+    pub(crate) fn let_go(&mut self, goes: impl Fn(&K) -> bool) {
+        self.pictures.retain(|key, (_, _, bytes, _)| {
+            let stays = !goes(key);
+            if !stays {
+                self.bytes -= *bytes;
+            }
+            stays
+        });
+    }
+
     #[cfg(all(test, feature = "test-support"))]
     pub(crate) fn len(&self) -> usize {
         self.pictures.len()
@@ -89,6 +100,18 @@ mod tests {
     fn picture(side: u32) -> Arc<RenderImage> {
         let buffer = image::RgbaImage::new(side, side);
         Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]))
+    }
+
+    #[test]
+    fn lets_go_of_what_is_wanted_no_more_and_of_its_room() {
+        let mut kept = Pictures::default();
+        kept.keep("light", picture(10), 800);
+        kept.keep("icon", picture(10), 800);
+        kept.let_go(|key| *key == "light");
+        assert!(kept.drawn(&"light").is_none());
+        assert!(kept.drawn(&"icon").is_some());
+        kept.keep("another", picture(10), 800);
+        assert!(kept.drawn(&"icon").is_some());
     }
 
     /// The one drawn longest ago goes first, and nothing else holds what went.

@@ -26,6 +26,14 @@ on:
         description: Whether a spec starts the Electron app too, before the native one, which takes all of it built and its binary.
         type: boolean
         default: false
+      beside:
+        description: Whether to run the specs on the Electron app too, after the native one, to see what differs.
+        type: boolean
+        default: false
+      words:
+        description: Which words both apps' windows are read with, a part each, instead of the specs.
+        type: string
+        default: ''
       built:
         description: The run whose build to take instead of making one, by its id.
         type: string
@@ -124,7 +132,7 @@ jobs:
     needs: build
     if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.built) }}
     runs-on: ${{ inputs.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.words && 70 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -209,11 +217,26 @@ jobs:
           New-Item -Force $key | Out-Null
           New-ItemProperty -Force $key -Name DumpFolder -PropertyType ExpandString -Value "$env:RUNNER_TEMP\crashed" | Out-Null
           New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 1 | Out-Null
+      # The running apps beside each other, their homes saying what is hard to draw (conformance/windows).
+      - name: The windows, with hard words
+        if: inputs.words
+        working-directory: apps/native
+        run: bun run windows --words "$PART" --sizes 1280x840 --themes light
+        env:
+          PART: ${{ matrix.part }}
+      - if: ${{ !cancelled() && inputs.words }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-windows-${{ inputs.os }}-${{ matrix.part }}
+          path: apps/native/conformance/out
+          retention-days: 7
       - name: The specs
+        if: ${{ !inputs.words }}
         working-directory: apps/desktop
         env:
           SPECS: ${{ inputs.specs }}
           PART: ${{ matrix.part }}/${{ strategy.job-total }}
+          BESIDE: ${{ inputs.beside }}
         run: |
           if [ "$WEB" = true ]; then export ALTHAR_NATIVE_WEB="${GITHUB_WORKSPACE//\\//}/native-web"; fi
           files=()
@@ -228,12 +251,17 @@ jobs:
           # no shell of its own to fetch with.
           if [ "$RUNNER_OS" = Windows ]; then on=(env PATH="/c/Program Files/Git/cmd:$PATH"); fi
           # A reporter that names each test: a run here is read for which passed on this system, and which it skipped.
-          ${on[@]+"${on[@]}"} bunx playwright test "${files[@]}" --shard="$PART" --trace off --reporter=list,github
+          ${on[@]+"${on[@]}"} bunx playwright test "${files[@]}" --shard="$PART" --trace off --reporter=list,github || failed=$?
+          if [ "$BESIDE" = true ]; then
+            ALTHAR_E2E_APP=electron ${on[@]+"${on[@]}"} bunx playwright test "${files[@]}" --shard="$PART" --trace off \
+              --reporter=list,github --output test-results/electron || failed=$?
+          fi
+          exit "${failed:-0}"
       # A workspace paired, on the system's own keyring, by the native app and by the Electron one before it: apart from the
       # rest and after them, as it changes which keychain is a Mac's own.
-      - if: ${{ !cancelled() && inputs.electron && matrix.part == 1 && runner.os == 'Linux' }}
+      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'Linux' }}
         run: sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-1-0
-      - if: ${{ !cancelled() && inputs.electron && matrix.part == 1 && runner.os == 'macOS' }}
+      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'macOS' }}
         working-directory: apps/desktop
         run: |
           keychain="$RUNNER_TEMP/althar-native.keychain-db"
@@ -256,7 +284,7 @@ jobs:
             security set-generic-password-partition-list -S "$both" -s "$application Safe Storage" -k "$password" "$keychain" > /dev/null
           done
       - name: Pairing, on the system's keyring
-        if: ${{ !cancelled() && inputs.electron && matrix.part == 1 }}
+        if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 }}
         working-directory: apps/desktop
         timeout-minutes: 12
         run: |
@@ -270,14 +298,14 @@ jobs:
             Windows) env PATH="/c/Program Files/Git/cmd:$PATH" "${pairing[@]}" ;;
             *) "${pairing[@]}" ;;
           esac
-      - if: ${{ always() && inputs.electron && matrix.part == 1 && runner.os == 'macOS' }}
+      - if: ${{ always() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'macOS' }}
         run: security delete-keychain "$RUNNER_TEMP/althar-native.keychain-db" || true
       # An agent's use of the computer, on the screen itself, as desktop.yml tries the Electron app's: two apps of the spec's own,
       # one written in and one read, which are Electron's.
-      - if: ${{ !cancelled() && inputs.electron && matrix.part == 1 && runner.os == 'Linux' }}
+      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'Linux' }}
         run: sudo apt-get install -y --no-install-recommends xfwm4 wmctrl
       - name: Computer use, on the screen itself
-        if: ${{ !cancelled() && inputs.electron && matrix.part == 1 }}
+        if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 }}
         working-directory: apps/desktop
         timeout-minutes: 12
         env:

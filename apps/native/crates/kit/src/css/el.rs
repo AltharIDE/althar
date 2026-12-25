@@ -143,6 +143,8 @@ pub struct El {
     id: Option<ElementId>,
     /// The states the component says itself, which are never followed here.
     supplied: u16,
+    /// [`El::holding`].
+    holding: bool,
     observed: bool,
     finish: Option<Finish>,
     around: Option<Around>,
@@ -171,6 +173,7 @@ impl El {
             host: Host::Plain,
             id: None,
             supplied: 0,
+            holding: false,
             observed: false,
             finish: None,
             around: None,
@@ -292,6 +295,13 @@ impl El {
     /// children here; what the component holds is its own.
     pub fn styling<E: Styled + IntoElement + 'static>(self, component: E) -> El {
         self.styling_told(|_| {}, component)
+    }
+
+    /// The component it is drawn as holds controls and is none itself (a change with its lines' comments, a card with its
+    /// buttons): the focus is on one of them, which shows it, and never on this.
+    pub fn holding(mut self) -> El {
+        self.holding = true;
+        self
     }
 
     /// [`El::styling`], `told` how opaque its rules have it, from where a transition starts to it: what the component
@@ -956,7 +966,7 @@ fn pseudo_span(css: &Css, own: Type, pieces: &mut Vec<Piece>) {
 
 /// Words alone in a block as `white-space: normal` or `nowrap` sets them: each run of white space one space, and none
 /// at either end.
-fn collapsed(text: &SharedString) -> SharedString {
+pub(crate) fn collapsed(text: &SharedString) -> SharedString {
     let words: Vec<&str> = text
         .split([' ', '\t', '\n', '\r', '\u{c}'])
         .filter(|word| !word.is_empty())
@@ -1829,6 +1839,8 @@ struct Part {
     id: Option<ElementId>,
     under: Option<(ElementId, u64)>,
     supplied: u16,
+    /// [`El::holding`].
+    holding: bool,
     observed: bool,
     finish: Option<Finish>,
     around: Option<Around>,
@@ -2029,6 +2041,7 @@ impl Build {
             id: el.id,
             under,
             supplied: el.supplied,
+            holding: el.holding,
             observed: el.observed,
             finish: el.finish,
             around: el.around,
@@ -3633,12 +3646,7 @@ impl Build {
         if css.display == Some(Display::ListItem)
             && let Some(marker) = own.list.and_then(|list| {
                 let node = self.parts[at].node;
-                let mut ordinal = 1;
-                let mut before = self.tree.node(node).prev;
-                while let Some(sibling) = before {
-                    ordinal += usize::from(&*self.tree.node(sibling).tag == "li");
-                    before = self.tree.node(sibling).prev;
-                }
+                let ordinal = self.tree.ordinal(node);
                 let padding =
                     |side: usize| css.padding[side].and_then(|len| len.px(font)).unwrap_or(0.);
                 let vars = &self.tree.node(node).vars;
@@ -3690,6 +3698,9 @@ impl Build {
         // `outline`: base.css's focus ring, or the module's own, round its corners.
         if let Some((width, Some(ink))) = css.extra.outline
             && width > 0.
+            // What holds the control that has the focus says so to the rules that ask, and shows no ring of its own.
+            && !(self.parts[at].holding
+                && (self.tree.node(self.parts[at].node).states).has(State::FocusVisible))
         {
             let width = snapped(width, window.scale_factor());
             // Its offset is a whole number of the screen's pixels too.
@@ -9050,6 +9061,48 @@ mod tests {
         frame(cx);
         crate::harness::after(fast, cx);
         assert_eq!(drawn(cx), (rest, unlit));
+    }
+
+    /// A name beside what gives way ten thousand times as readily, as a finder's row has them, is whole where it fits.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_name_beside_what_gives_way_first_is_whole() {
+        let mut app = app();
+        let facts = "LimitRefundsForPartnersWhoNeverPickUpThePhone".repeat(5);
+        let cx = open(&mut app, move |_, _| {
+            let cut = |name: &'static str| {
+                El::new()
+                    .id(name)
+                    .tag("span")
+                    .style("min-width", "0")
+                    .style("overflow", "hidden")
+                    .style("text-overflow", "ellipsis")
+                    .style("white-space", "nowrap")
+            };
+            El::new()
+                .id("row")
+                .style("display", "flex")
+                .style("gap", "8px")
+                .style("width", "560px")
+                .child(
+                    cut("name")
+                        .style("flex", "0 1 auto")
+                        .text("Opened draft pull request #2."),
+                )
+                .child(
+                    cut("facts")
+                        .style("flex", "0 10000 auto")
+                        .text(facts.clone()),
+                )
+                .into_any_element()
+        });
+        cx.simulate_scale_factor_change(1.);
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let painted = cx.update(|window, _| crate::observe::painted_text(window));
+        let texts: Vec<String> = painted.iter().map(|line| line.text.to_string()).collect();
+        assert_eq!(texts[0], "Opened draft pull request #2.");
+        assert!(texts[1].ends_with('…'));
     }
 
     /// What `@media` asks of the theme is answered by the window's, whatever its tokens are laid over with.

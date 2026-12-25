@@ -46,6 +46,14 @@ impl Beside {
         url: &str,
         woke: Option<&Asleep>,
     ) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
+        let _one = locked(&self.opening);
+        if let Some((page, standing)) = self.held(&owner.id) {
+            // Another opened it meanwhile; this one's address, where it has one of its own, is gone to.
+            if woke.is_none() && url != BLANK {
+                self.go(&owner.id, page, url);
+            }
+            return Ok((page, standing));
+        }
         *locked(&self.opens).entry(owner.id.clone()).or_default() += 1;
         let standing = Arc::new(Mutex::new(Standing {
             url: url.to_owned(),

@@ -1004,3 +1004,59 @@ fn a_read_a_screen_waits_for_never_stays_behind_one_that_waits_for_the_screen() 
     assert_eq!(shown.data().as_deref(), Some(&1));
     assert_eq!(ahead.data().as_deref(), Some(&1));
 }
+
+#[test]
+fn a_read_that_is_given_up_is_let_go_of_once_nobody_wants_it() {
+    // Whether the read is still under way: what it holds is dropped with it, as the call to the workspace is.
+    struct Under(Rc<Cell<usize>>);
+    impl Drop for Under {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() - 1);
+        }
+    }
+    let bed = bed();
+    let under = Rc::new(Cell::new(0));
+    let asked = Rc::new(Cell::new(0));
+    let held = || {
+        let (under, asked) = (under.clone(), asked.clone());
+        Read::<i32>::new(key("search", &[]), move |_, _| {
+            under.set(under.get() + 1);
+            asked.set(asked.get() + 1);
+            let under = Under(under.clone());
+            async move {
+                let _under = under;
+                std::future::pending::<()>().await;
+                Ok(1)
+            }
+            .boxed_local()
+        })
+    };
+
+    // One of two screens gone leaves it to the other; the last one gone takes it back.
+    let read = held().given_up();
+    let first = bed.reads.watch(&read, true, || {});
+    let second = bed.reads.watch(&read, true, || {});
+    bed.settle();
+    assert_eq!((under.get(), asked.get()), (1, 1));
+    drop(first);
+    bed.settle();
+    assert_eq!(under.get(), 1);
+    drop(second);
+    bed.settle();
+    assert_eq!(under.get(), 0);
+
+    // Wanted again, it is asked for again.
+    let again = bed.reads.watch(&read, true, || {});
+    bed.settle();
+    assert_eq!((under.get(), asked.get()), (1, 2));
+    drop(again);
+    bed.settle();
+    bed.reads.remove(&read.key);
+
+    // Any other read goes on, and its answer is kept for who asks next.
+    let watch = bed.reads.watch(&held(), true, || {});
+    bed.settle();
+    drop(watch);
+    bed.settle();
+    assert_eq!(under.get(), 1);
+}

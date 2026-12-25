@@ -24,20 +24,21 @@ pub fn local_storage_folder(window_folder: &Path) -> PathBuf {
     window_folder.join("Local Storage").join("leveldb")
 }
 
-/// Everything the renderer kept in `localStorage`, by its key, where Electron's profile holds any; none where there is no
-/// profile to read or it can't be read.
-pub fn local_storage(window_folder: &Path) -> Option<BTreeMap<String, String>> {
+/// Everything the renderer kept in `localStorage`, by its key; none where there is no Electron profile, and why where there is
+/// one that can't be read.
+pub fn local_storage(window_folder: &Path) -> Result<Option<BTreeMap<String, String>>, String> {
     let folder = local_storage_folder(window_folder);
     if !folder.join("CURRENT").is_file() {
-        return None;
+        return Ok(None);
     }
-    let copy = Copy::of(&folder).ok()?;
+    let copy = Copy::of(&folder).map_err(|error| error.to_string())?;
     let options = rusty_leveldb::Options {
         create_if_missing: false,
         ..rusty_leveldb::Options::default()
     };
-    let mut db = rusty_leveldb::DB::open(copy.path(), options).ok()?;
-    let mut rows = db.new_iter().ok()?;
+    let mut db =
+        rusty_leveldb::DB::open(copy.path(), options).map_err(|error| error.to_string())?;
+    let mut rows = db.new_iter().map_err(|error| error.to_string())?;
     let mut kept = BTreeMap::new();
     while let Some((key, value)) = rows.next() {
         if let Some((key, value)) = entry(&key, &value) {
@@ -46,7 +47,7 @@ pub fn local_storage(window_folder: &Path) -> Option<BTreeMap<String, String>> {
     }
     drop(rows);
     drop(db);
-    Some(kept)
+    Ok(Some(kept))
 }
 
 /// How far the person had zoomed the Electron app's text, 1 being 100%; none where they never did. Chromium keeps it in
@@ -225,7 +226,7 @@ mod tests {
             .unwrap();
             db.flush().unwrap();
         }
-        let kept = local_storage(&window).unwrap();
+        let kept = local_storage(&window).unwrap().unwrap();
         assert_eq!(kept.len(), 2);
         assert_eq!(kept["althar.drafts"], r#"{"t1":"half a thought — ✓"}"#);
         assert_eq!(
@@ -235,6 +236,6 @@ mod tests {
         // Electron's own files are as they were: nothing was written beside them.
         assert!(!folder.join("althar-window-moved").exists());
         fs::remove_dir_all(&window).unwrap();
-        assert_eq!(local_storage(&window), None);
+        assert_eq!(local_storage(&window), Ok(None));
     }
 }

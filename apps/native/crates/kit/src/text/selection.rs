@@ -14,6 +14,7 @@
 
 use std::{cell::RefCell, collections::HashSet, ops::Range, rc::Rc};
 
+use unicode_bidi::{BidiClass, bidi_class};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use gpui_kit::{
@@ -24,7 +25,7 @@ use gpui_kit::{
     point, px, size,
 };
 
-use super::inline::InlineLayout;
+use super::{inline::InlineLayout, words::word_breaks};
 use crate::css::tree::Tree;
 
 /// An element of the document words stand in, the same from one run of a frame to the next.
@@ -929,6 +930,8 @@ fn word_around(text: &str, at: usize) -> (usize, usize) {
     let kind = |letter: char| match letter {
         letter if letter.is_alphanumeric() || letter == '_' => 0,
         letter if letter.is_whitespace() => 1,
+        // An accent, a vowel sign or a tone of its own is of the word its letter is.
+        letter if bidi_class(letter) == BidiClass::NSM => 0,
         _ => 2,
     };
     let after = text.get(at..).unwrap_or_default();
@@ -947,7 +950,14 @@ fn word_around(text: &str, at: usize) -> (usize, usize) {
     let to = (after.char_indices())
         .find(|(_, letter)| kind(*letter) != here)
         .map_or(text.len(), |(to, _)| at + to);
-    (from, to)
+    // In a script that puts no space between words, the one of them.
+    let breaks = word_breaks(&text[from..to]);
+    let next = match at < to {
+        true => breaks.partition_point(|end| from + end <= at),
+        false => breaks.len(),
+    };
+    let start = next.checked_sub(1).map_or(from, |last| from + breaks[last]);
+    (start, breaks.get(next).map_or(to, |end| from + end))
 }
 
 thread_local! {
@@ -1136,6 +1146,10 @@ impl Selectable {
             return;
         }
         let shown = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+        // Scrolled or squeezed out of sight while it is held, there is no place in it to scroll at.
+        if shown.size.width < px(1.) || shown.size.height < px(1.) {
+            return;
+        }
         let pointer = window.mouse_position();
         let past = match pointer.y {
             y if y < shown.top() => shown.top() - y,
@@ -1337,4 +1351,29 @@ impl Element for Selectable {
 /// Out of every part being drawn, after a panic in one ([`crate::panicked`]).
 pub(crate) fn forget() {
     WITHIN.take();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::word_around;
+
+    /// What a double press takes: the word pressed, or the one just before, with its accents, and in Thai one word of a
+    /// line that has no space.
+    #[test]
+    fn a_word_is_as_far_as_a_browser_has_it() {
+        let taken = |text: &'static str, word: &str, by: usize| {
+            let at = text.find(word).expect("it is in the text") + by;
+            let (from, to) = word_around(text, at);
+            &text[from..to]
+        };
+        assert_eq!(taken("Retry the call.", "the", 1), "the");
+        assert_eq!(taken("Retry the call.", "call", 4), "call");
+        assert_eq!(
+            taken("re\u{301}sume\u{301} it", "re", 0),
+            "re\u{301}sume\u{301}"
+        );
+        assert_eq!(taken("เขียนบันทึกการ ใหม่", "บันทึก", 3), "บันทึก");
+        assert_eq!(taken("เขียนบันทึกการ ใหม่", "เขียน", 0), "เขียน");
+        assert_eq!(taken("เขียนบันทึกการ", "การ", 9), "การ");
+    }
 }

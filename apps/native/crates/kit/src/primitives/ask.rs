@@ -165,7 +165,10 @@ impl RenderOnce for AskCard {
         card.style().refine(&self.style);
         // The card is what a stylesheet's selectors find where it stands, as a thread's spacing does, not the first part
         // of a module inside it.
-        Retheme::new(if quiet { plain } else { raised }, El::new().styling(card))
+        Retheme::new(
+            if quiet { plain } else { raised },
+            El::new().holding().styling(card),
+        )
     }
 }
 
