@@ -488,6 +488,8 @@ bun run windows --screens 'waiting--*' --scales 1,2                      # at a 
 bun run windows --list                                                 # the screens, by name
 ```
 
+On Windows a scale but 1 is the display's own, put at it for the run and back after: the app has its scale from nothing else there.
+
 Results go to `out/windows`: `report.md`, `compare/<screen>/<case>/side.png` with both and their difference, and
 `failed/` with what a screen that couldn't be reached showed. What can't be closed is in `windows/accepted.json`, as
 [accepted.json](#passing) has a story's.

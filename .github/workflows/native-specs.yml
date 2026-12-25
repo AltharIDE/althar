@@ -235,7 +235,9 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then export PATH="/c/Program Files/Git/cmd:$PATH"; fi
           # `long@1.25` is those words at that many of the display's pixels to one of the window's.
           scale=1; case $PART in *@*) scale=${PART#*@} ;; esac
-          bun run windows --words "${PART%@*}" --sizes 1280x840 --themes light --scales "$scale"
+          # Windows' own display is put at that scale, and is 1080 of its pixels high.
+          size=1280x840; if [ "$RUNNER_OS" = Windows ] && [ "$scale" != 1 ]; then size=1280x760; fi
+          bun run windows --words "${PART%@*}" --sizes "$size" --themes light --scales "$scale"
         env:
           PART: ${{ matrix.part }}
       - if: ${{ !cancelled() && inputs.words }}

@@ -152,13 +152,20 @@ pub fn features(spaced: bool, tabular: bool) -> FontFeatures {
 
 /// How wide what an `<input size>` holds is, of `letters` letters (twenty where it has no `size`) at `font` px, as
 /// Chromium reckons it (`LayoutTextControlSingleLine::PreferredContentLogicalWidth`): all but one of them as wide as the
-/// font's average (`OS/2.xAvgCharWidth`), and one as its widest (its `head` table's box). It is reckoned in the screen's
-/// pixels, of the size the font is set at there: an average past a half and the widest rounded to one, and the whole up.
+/// font's average (`OS/2.xAvgCharWidth`; on Windows, where it is told none, its x), and one as its widest (its `head`
+/// table's box). It is reckoned in the screen's pixels, of the size the font is set at there: an average past a half and
+/// the widest rounded to one, and the whole up.
 pub fn input_width(family: Family, letters: usize, font: f32, scale: f32) -> f32 {
+    input_width_on(cfg!(target_os = "windows"), family, letters, font, scale)
+}
+
+fn input_width_on(windows: bool, family: Family, letters: usize, font: f32, scale: f32) -> f32 {
     // Of the latin faces the web draws them in, in em.
-    let (average, widest) = match family {
-        Family::Sans => (1250. / 2048., 5690. / 2048.),
-        Family::Mono => (0.602, 2.905),
+    let (average, widest) = match (family, windows) {
+        (Family::Sans, false) => (1250. / 2048., 5690. / 2048.),
+        (Family::Sans, true) => (1118. / 2048., 5690. / 2048.),
+        (Family::Mono, false) => (0.602, 2.905),
+        (Family::Mono, true) => (0.6, 2.905),
     };
     let size = gpui_kit::chromium_font_size(font * scale);
     let average = f32::max(average * size, (average * size).round());
@@ -172,7 +179,7 @@ mod tests {
 
     use gpui_kit::{DevicePixels, SvgRenderer, SvgSize, TestAppContext, TestDispatcher, size};
 
-    use super::{Family, files::FILES, input_width, load};
+    use super::{Family, files::FILES, input_width_on, load};
 
     /// Chromium's own widths of an `<input>` in Inter, at a scale of 1 and of 2.
     #[test]
@@ -186,11 +193,67 @@ mod tests {
             (16., 234., 234.5),
             (24., 352., 345.),
         ] {
-            assert_eq!(input_width(Family::Sans, 20, font, 1.), one, "{font}");
-            assert_eq!(input_width(Family::Sans, 20, font, 2.), two, "{font}");
+            let width = |scale| input_width_on(false, Family::Sans, 20, font, scale);
+            assert_eq!(width(1.), one, "{font}");
+            assert_eq!(width(2.), two, "{font}");
         }
         // In its monospaced font, on a display of a scale between.
-        assert_eq!(input_width(Family::Mono, 20, 13.5, 1.25), 242. / 1.25);
+        let width = input_width_on(false, Family::Mono, 20, 13.5, 1.25);
+        assert_eq!(width, 242. / 1.25);
+    }
+
+    /// And on Windows, in the display's pixels at each scale: as measured in Electron there.
+    #[test]
+    fn an_input_is_as_wide_as_chromiums_on_windows() {
+        let scales = [1., 1.25, 1.5, 1.75, 2.];
+        let sans = [
+            (10., [132., 168., 198., 239., 265.]),
+            (11., [146., 190., 218., 262., 290.]),
+            (11.5, [152., 192., 227., 265., 311.]),
+            (12., [166., 198., 240., 276., 316.]),
+            (12.5, [168., 214., 247., 289., 335.]),
+            (13., [171., 216., 263., 299., 342.]),
+            (13.5, [179., 222., 267., 313., 360.]),
+            (14., [191., 239., 276., 323., 369.]),
+            (14.5, [192., 240., 288., 336., 385.]),
+            (15., [198., 247., 297., 346., 395.]),
+            (16., [215., 265., 316., 369., 421.]),
+            (17., [224., 287., 337., 392., 455.]),
+            (18., [240., 297., 360., 415., 480.]),
+            (20., [265., 335., 395., 461., 529.]),
+            (24., [316., 395., 480., 554., 631.]),
+            (30., [395., 493., 600., 697., 794.]),
+        ];
+        let mono = [
+            (10., [143., 188., 215., 260., 286.]),
+            (11., [165., 197., 238., 284., 315.]),
+            (11.5, [166., 213., 247., 288., 333.]),
+            (12., [172., 215., 261., 308., 344.]),
+            (12.5, [188., 224., 268., 314., 358.]),
+            (13., [190., 237., 285., 332., 380.]),
+            (13.5, [193., 242., 290., 339., 386.]),
+            (14., [201., 260., 308., 356., 404.]),
+            (14.5, [213., 262., 311., 364., 415.]),
+            (15., [215., 268., 331., 380., 429.]),
+            (16., [236., 286., 344., 404., 458.]),
+            (17., [243., 309., 365., 428., 487.]),
+            (18., [261., 331., 386., 453., 523.]),
+            (20., [286., 358., 429., 501., 572.]),
+            (24., [344., 429., 523., 601., 690.]),
+            (30., [429., 546., 644., 761., 858.]),
+        ];
+        for (family, widths) in [(Family::Sans, sans), (Family::Mono, mono)] {
+            for (font, wide) in widths {
+                for (scale, wide) in scales.into_iter().zip(wide) {
+                    let width = input_width_on(true, family, 20, font, scale);
+                    assert_eq!(
+                        (width * scale).round(),
+                        wide,
+                        "{family:?} {font} at {scale}"
+                    );
+                }
+            }
+        }
     }
 
     /// A line of words as a document sets it, in `family` at `weight`.

@@ -118,6 +118,13 @@ export const textSize = (percent: number): void =>
     $said = [IntPtr]::Zero
     [void][Althar]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [IntPtr]::Zero, 'WindowMetrics', 2, 2000, [ref]$said)`)
 
+/** Puts Windows' own pointer in the screen's far corner, off a window that would answer it. */
+export const pointerAway = (): void =>
+  void windows(`
+    Add-Type -AssemblyName System.Windows.Forms
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    [Windows.Forms.Cursor]::Position = New-Object Drawing.Point ($screen.Right - 1), ($screen.Bottom - 1)`)
+
 /** How far Windows' scale goes on this screen, in steps about the one it recommends: least, now, most. */
 export const scaleSteps = (): ReadonlyArray<number> => windows(`[Althar]::Steps() -join ' '`).split(' ').map(Number)
 
