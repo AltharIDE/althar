@@ -834,7 +834,7 @@ describe('a project’s settings', () => {
     expect(sheet('Notes').getByRole('button', { name: /^Remove “Issue drafts/ })).toBe(document.activeElement)
   })
 
-  it('says a note in the person’s words where it is, on one line, and puts it back, saying why, where that doesn’t hold', async () => {
+  it('says a note in the person’s words where it is, on one line, and has them there again, saying why, where that doesn’t hold', async () => {
     let kept = [
       { id: 'note_1', body: 'Issue drafts need an approval card.', createdAt: '2026-10-01T09:00:00.000Z', keptBy: 'coordinator' as const },
     ]
@@ -860,11 +860,16 @@ describe('a project’s settings', () => {
     )
     expect(await sheet('Notes').findByText('Issue drafts need an approval card, on Linear only.')).toBeTruthy()
     expect(sheet('Notes').getByRole('button', { name: /^Edit “Issue drafts/ })).toBe(document.activeElement)
-    // One that doesn’t hold goes back as it was, saying why.
+    // Words that don’t hold are there to say again, saying why; put back, the note is as it was.
     await userEvent.keyboard('{Enter}')
     await userEvent.type(sheet('Notes').getByRole('textbox', { name: 'Note' }), ' And Jira.{Enter}')
     expect(await sheet('Notes').findByRole('alert')).toHaveProperty('textContent', 'A note is a sentence or two: at most 300 characters.')
+    const again = await sheet('Notes').findByRole('textbox', { name: 'Note' })
+    expect(again).toHaveProperty('value', 'Issue drafts need an approval card, on Linear only. And Jira.')
+    expect(again).toBe(document.activeElement)
+    await userEvent.type(again, '{Escape}')
     expect(await sheet('Notes').findByText('Issue drafts need an approval card, on Linear only.')).toBeTruthy()
+    expect(sheet('Notes').queryByRole('textbox')).toBeNull()
   })
 
   it('keeps the person’s instructions for the project, with those for every project under them to read, and the way to Settings', async () => {

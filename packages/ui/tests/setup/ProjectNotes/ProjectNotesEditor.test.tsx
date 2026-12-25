@@ -43,4 +43,26 @@ describe('changing a note', () => {
     expect(field).toHaveAttribute('maxlength', String(NOTE.body.length + 1))
     expect(screen.getByText('1 character left')).toBeInTheDocument()
   })
+
+  it('is open on what didn’t hold, taking focus from nothing, and is said again though it reads as the note does', () => {
+    const onEdit = vi.fn()
+    const onPutBack = vi.fn()
+    const shown = (unsent: ReadonlyMap<string, string>) => (
+      <>
+        <input aria-label="Elsewhere" autoFocus />
+        <ProjectNotes notes={[NOTE]} onEdit={onEdit} onRemove={vi.fn()} unsent={unsent} onPutBack={onPutBack} />
+      </>
+    )
+    const { rerender } = render(shown(new Map([['note_1', 'Setup runs in the sandbox.']])))
+    const field = screen.getByRole('textbox', { name: 'Note' })
+    expect(field).toHaveValue('Setup runs in the sandbox.')
+    expect(screen.getByRole('textbox', { name: 'Elsewhere' })).toHaveFocus()
+    fireEvent.change(field, { target: { value: NOTE.body } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(onEdit).toHaveBeenCalledWith('note_1', NOTE.body)
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(onPutBack).toHaveBeenCalledWith('note_1')
+    rerender(shown(new Map()))
+    expect(screen.queryByRole('textbox', { name: 'Note' })).not.toBeInTheDocument()
+  })
 })
