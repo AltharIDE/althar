@@ -1411,7 +1411,7 @@ fn found_rows(
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
-    use althar_kit::{Appearance, Theme, observe, primitives::Button};
+    use althar_kit::{Appearance, Theme, foundations::Brand, observe, primitives::Button};
     use gpui_kit::{
         AppContext as _, Context, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
         Render, Role, TestAppContext, TestDispatcher, VisualTestContext, Window, div,
@@ -1526,8 +1526,10 @@ mod tests {
         assert_eq!(*added.borrow(), ["app", "site", "docs"]);
     }
 
-    /// A page whose column is wider than its side of the window: a repository's name longer than the side.
-    struct Narrow;
+    const LONG: &str = "northwind-invoicing-partner-export-service-with-a-long-name";
+
+    /// A page with a repository of a name longer than its side of the window, on the host said.
+    struct Narrow(Option<CodeHost>);
 
     impl Render for Narrow {
         fn render(&mut self, _: &mut Window, _: &mut Context<Narrow>) -> impl IntoElement {
@@ -1536,11 +1538,13 @@ mod tests {
                 name: "Northwind invoicing and the partner export, end to end".into(),
                 ink: ProjectInk::Clay,
                 taken: Vec::new(),
-                made_of: vec![NewProjectRepository {
-                    id: "long".into(),
-                    name: "northwind-invoicing-partner-export-service-with-a-long-name".into(),
-                    host: None,
-                }],
+                made_of: ["northwind-app", LONG]
+                    .map(|name| NewProjectRepository {
+                        id: name.into(),
+                        name: name.into(),
+                        host: self.0.clone(),
+                    })
+                    .into(),
                 reading: false,
                 found: None,
                 findings: Vec::new(),
@@ -1559,34 +1563,40 @@ mod tests {
         }
     }
 
+    /// Whatever its mark is, a repository's long name takes a second line, so the page has nothing to scroll sideways to.
     #[test]
-    fn the_name_focused_as_it_opens_is_scrolled_into_view() {
-        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
-        app.update(|cx| {
-            gpui_kit::base::init(cx);
-            althar_kit::fonts::load(cx);
-            Theme::set(Appearance::Light, cx);
-        });
-        let (_, cx) = app.add_window_view(|window, cx| {
-            let page = cx.new(|_| Narrow);
-            gpui_kit::base::Root::new(page, window, cx)
-        });
-        cx.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(900.)));
-        frame(cx);
-        frame(cx);
-        let nodes = cx.update(|window, _| observe::nodes(window));
-        let of = |role| {
-            (nodes.iter())
-                .find(|node| node.node.role() == role)
-                .expect("drawn")
-                .bounds
+    fn a_repositorys_long_name_wraps_in_its_side() {
+        let github = CodeHost {
+            name: "GitHub".into(),
+            brand: Some(Brand::GitHub),
         };
-        let (field, side) = (of(Role::TextInput), of(Role::Region));
-        // Wider than the side, with the caret past its edge: scrolled until the field ends where the side does.
-        assert!(field.size.width > side.size.width, "{field:?} in {side:?}");
-        assert!(
-            (field.right() - side.right()).abs() < gpui_kit::px(1.),
-            "{field:?} in {side:?}"
-        );
+        for host in [None, Some(github)] {
+            let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+            app.update(|cx| {
+                gpui_kit::base::init(cx);
+                althar_kit::fonts::load(cx);
+                Theme::set(Appearance::Light, cx);
+            });
+            let given = host.clone();
+            let (_, cx) = app.add_window_view(|window, cx| {
+                let page = cx.new(|_| Narrow(given));
+                gpui_kit::base::Root::new(page, window, cx)
+            });
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(900.)));
+            frame(cx);
+            frame(cx);
+            let nodes = cx.update(|window, _| observe::nodes(window));
+            let of = |role| {
+                (nodes.iter())
+                    .find(|node| node.node.role() == role)
+                    .expect("drawn")
+                    .bounds
+            };
+            let (field, side) = (of(Role::TextInput), of(Role::Region));
+            assert!(
+                field.left() > side.left() && field.right() < side.right(),
+                "{field:?} in {side:?}, on {host:?}"
+            );
+        }
     }
 }
