@@ -36,6 +36,8 @@ pub struct ChatBarProject {
 #[derive(Clone, Default)]
 pub struct HomeOpenChat {
     pub title: SharedString,
+    /// What it was renamed to that didn't go through: renaming it starts from it.
+    pub unsent: Option<SharedString>,
     /// Renames it, trimmed and different. Without it, the title is only read.
     pub on_rename: Option<OnTitle>,
     /// How long a title may be.
@@ -104,6 +106,7 @@ impl RenderOnce for ChatBar {
             to: self.back,
             kbd: Some(self.back_key),
             title: Some(chat.title),
+            unsent: chat.unsent,
             title_level: Some(2),
             max_length: chat.max_length,
             editing: Some(kept.read(cx).renaming),

@@ -1049,6 +1049,9 @@ impl HomeScreen {
             } => {
                 self.starting = None;
                 bar.title = title.into();
+                bar.unsent = (self.chats.as_ref())
+                    .and_then(|(_, chats)| chats.title_unsent(&task_id))
+                    .map(Into::into);
                 bar.max_length = Some(TITLE);
                 bar.pinned = pinned;
                 let does = |act: OnChats| {
