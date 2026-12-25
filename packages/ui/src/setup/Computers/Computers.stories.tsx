@@ -20,6 +20,9 @@ import { AddWorkerByHandDialog, Computers, type ComputersProps, type ComputerWor
 
 const width = (px: number) => (Story: () => ReactNode) => <div style={{ maxWidth: px }}>{Story()}</div>
 
+/** A width held whatever the window's, for a story whose layout turns on it. */
+const exactly = (px: number) => (Story: () => ReactNode) => <div style={{ width: px }}>{Story()}</div>
+
 const onAdd = fn()
 const onRemove = fn()
 const onTask = fn()
@@ -214,6 +217,48 @@ export const WorkspaceOpened: Story = {
 
 /** Where the workspace has Althar Cloud: a line for it under Cloud, this month's spend at its end, opening its own page. */
 export const WithAltharCloud: Story = { args: { cloud: CLOUD_USE, onCloud } }
+
+/** Nothing drawn past its column: memory's readings, swap's under them, end before Agents' begin. */
+const memoryClearOfAgents: Story['play'] = async ({ canvasElement }) => {
+  const c = within(canvasElement)
+  // Widths are the text's, so wait for its font.
+  await canvasElement.ownerDocument.fonts.ready
+  const agents = c.getByText('Agents').parentElement as HTMLElement
+  const figures = c.getAllByText(/ of \d.* GB$/)
+  await expect(figures).toHaveLength(2)
+  for (const figure of figures) {
+    await expect(figure.getBoundingClientRect().right).toBeLessThan(agents.getBoundingClientRect().left)
+  }
+}
+
+const SWAPPING = { ...LOAD_BUSY, memoryUsed: '11.7 GB', memoryTotal: '30.5 GB', swap: { share: 0.49, used: '3.9 GB', total: '8 GB' } }
+
+/** A card just wide enough for the readings in one row, the computer swapping: each figure stays in its column. */
+export const Swapping: Story = {
+  decorators: [exactly(760)],
+  args: { workspace: { name: 'This Mac', load: SWAPPING, agents: { ...AGENTS_BUSY, busy: 5, configured: 7 } } },
+  play: memoryClearOfAgents,
+}
+export const SwappingDark: Story = { ...Swapping, globals: { theme: 'dark' } }
+
+/** The longest figures at the narrowest card that keeps one row: memory's column takes what it needs, Agents' lines wrap. */
+export const LongFigures: Story = {
+  decorators: [exactly(756)],
+  args: {
+    workspace: {
+      name: 'This Mac',
+      load: {
+        ...SWAPPING,
+        memoryUsed: '111.7 GB',
+        memoryTotal: '128.5 GB',
+        swap: { share: 0.81, used: '26.4 GB', total: '32.5 GB' },
+      },
+      agents: { ...AGENTS_FEWER, onWorkers: 3 },
+    },
+  },
+  play: memoryClearOfAgents,
+}
+export const LongFiguresDark: Story = { ...LongFigures, globals: { theme: 'dark' } }
 
 /** As narrow as Settings goes: the workers two to a row, then one. */
 export const Narrow: Story = { decorators: [width(460)] }
