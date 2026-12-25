@@ -61,9 +61,12 @@ fn althar_face() -> El {
         .style("display", "block")
         .style("width", "100%")
         .style("height", "100%")
-        .element(Picture::new(include_str!(
-            "../../../../../../desktop/resources/faces/althar-ai.svg"
-        )))
+        .element(
+            Picture::new(include_str!(
+                "../../../../../../desktop/resources/faces/althar-ai.svg"
+            ))
+            .image(),
+        )
 }
 
 /// Whether what every page beside a conversation kept is being cleared, or was, from here.

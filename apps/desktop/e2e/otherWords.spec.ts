@@ -6,7 +6,7 @@ import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { expect, launch } from './driver/driver'
-import { openFirstProject, say, startTask } from './driver/flows'
+import { backToWork, openFirstProject, say, startTask } from './driver/flows'
 
 /*
  * Words that aren't English, where a person writes and reads them: Backspace and the arrows go by whole characters (a
@@ -195,6 +195,9 @@ test('goes through hard words a letter and a word at a time, and copies them as 
     for (const letters of LETTERS) await goes('Shift+ArrowRight', letters)
     for (const words of WHOLE) await goes(process.platform === 'darwin' ? 'Alt+Shift+ArrowRight' : 'Control+Shift+ArrowRight', words)
 
+    // The conversation alone, wide enough that no line wraps where a system without a script's font draws it in boxes:
+    // between two Thai words there is no space to wrap at, and rows are read with one.
+    await backToWork(page)
     // Said, and copied from the conversation: letter for letter. Its answer over, as what comes in moves the words along.
     const stop = page.getByRole('button', { name: /^Interrupt the/ })
     for (const words of ['لكل شريك من Kestrel API (كل 10).', ...LETTERS.map((letters) => letters.replaceAll('|', ''))]) {

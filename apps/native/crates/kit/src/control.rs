@@ -145,7 +145,7 @@ use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, Bounds, BoxShadow, Div, Element, ElementId, Entity, FocusHandle, Global,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, KeyDownEvent, KeyUpEvent, LayoutId,
-    MouseButton, Pixels, Rgba, StatefulInteractiveElement, Styled, Window,
+    MouseButton, Pixels, Rgba, SharedString, StatefulInteractiveElement, Styled, Window,
     base::{Interpolate, Transition, transition},
     div, point, px,
 };
@@ -317,6 +317,27 @@ fn is_space(keystroke: &gpui_kit::Keystroke) -> bool {
 
 fn held(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<Held> {
     window.use_passing_state((id.clone(), "pointer"), cx, |_, _| Held::default())
+}
+
+/// The ids of what a list draws of `values`, each told apart by its own; one that comes again, which none should, by which
+/// of them it is, as two of one id would share their focus and where the pointer has them.
+pub fn own_ids<'a>(
+    id: &ElementId,
+    part: &str,
+    values: impl IntoIterator<Item = &'a SharedString>,
+) -> Vec<ElementId> {
+    let mut seen: std::collections::HashMap<&str, usize> = Default::default();
+    (values.into_iter())
+        .map(|value| {
+            let nth = seen.entry(value).or_default();
+            *nth += 1;
+            let own = match nth {
+                1 => format!("{part}-{value}"),
+                nth => format!("{part}-{value}\u{0}{nth}"),
+            };
+            (id.clone(), own).into()
+        })
+        .collect()
 }
 
 /// base.css's focus ring round a part whose corners are `radius`, `offset` outside its edge (`outline-offset`):
