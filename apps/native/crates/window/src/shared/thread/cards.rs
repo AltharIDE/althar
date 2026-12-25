@@ -116,6 +116,8 @@ struct Inner {
     changing: Rc<dyn ChangesActions>,
     reviewing: Rc<dyn ReviewActions>,
     reviews: State<HashMap<String, Reviewing>>,
+    /// The last press on each thing a review has to choose, by the review and the thing.
+    chosen: RefCell<HashMap<(String, String), u64>>,
     moves: State<HashMap<String, Moving>>,
     pressed: State<HashMap<String, Pressed>>,
     drafts: RefCell<HashMap<String, (IssueDraftCard, Rc<DraftCard>)>>,
@@ -163,6 +165,7 @@ impl Cards {
             changing: Rc::new(conversation.clone()),
             reviewing: Rc::new(conversation.clone()),
             reviews: State::new(HashMap::new(), scope),
+            chosen: RefCell::default(),
             moves: State::new(HashMap::new(), scope),
             pressed: State::new(HashMap::new(), scope),
             drafts: RefCell::default(),
@@ -232,10 +235,12 @@ impl Cards {
             .read(|reviews| reviews.get(draft_id).cloned().unwrap_or_default())
     }
 
-    /// Changes a review: `show` from the press, let go of by `back` once it is read back.
+    /// Changes `what` of a review: `show` from the press, let go of by `back` once it is read back, unless the person has
+    /// chosen again since.
     fn change_review(
         &self,
         draft_id: &str,
+        what: &str,
         edit: Value,
         show: impl FnOnce(&mut Reviewing),
         back: impl FnOnce(&mut Reviewing, bool) + 'static,
@@ -243,11 +248,21 @@ impl Cards {
         self.0
             .reviews
             .update(|reviews| show(reviews.entry(draft_id.to_owned()).or_default()));
+        let key = (draft_id.to_owned(), what.to_owned());
+        let press = {
+            let mut chosen = self.0.chosen.borrow_mut();
+            let last = chosen.entry(key.clone()).or_default();
+            *last += 1;
+            *last
+        };
         let sent = self.0.reviewing.change(draft_id, edit);
-        let (reviews, id) = (self.0.reviews.clone(), draft_id.to_owned());
+        let (cards, id) = (self.clone(), draft_id.to_owned());
         self.0.scope.detach(async move {
             let through = sent.await;
-            reviews.update(|reviews| {
+            if cards.0.chosen.borrow().get(&key) != Some(&press) {
+                return;
+            }
+            cards.0.reviews.update(|reviews| {
                 if let Some(one) = reviews.get_mut(&id) {
                     back(one, through);
                     if *one == Reviewing::default() {
@@ -261,6 +276,7 @@ impl Cards {
     pub fn choose_verdict(&self, draft_id: &str, verdict: ReviewVerdict) {
         self.change_review(
             draft_id,
+            "verdict",
             json!({ "verdict": verdict }),
             |one| one.verdict = Some(verdict),
             |one, _| one.verdict = None,
@@ -272,6 +288,7 @@ impl Cards {
         let id = comment.to_owned();
         self.change_review(
             draft_id,
+            &format!("comment:{comment}"),
             json!({ "comments": [{ "id": comment, "kept": kept }] }),
             |one| {
                 one.kept.insert(comment.to_owned(), kept);
@@ -290,6 +307,7 @@ impl Cards {
             .collect();
         self.change_review(
             draft_id,
+            "words",
             json!({ "summary": summary, "comments": comments }),
             |one| one.saving = true,
             |one, through| (one.saving, one.refused) = (false, !through),
