@@ -157,6 +157,9 @@
   font: 500 15px/1.35 var(--mono);
   color: var(--t-1);
 }
+.note code {
+  font-family: var(--mono);
+}
 .exact {
   flex: none;
   margin-right: 6px;

@@ -210,3 +210,125 @@ describe('a markdown file in the change', () => {
     expect(screen.getByRole('radio', { name: /Source/ })).toBeChecked()
   })
 })
+
+describe('a comment being written on a file’s lines', () => {
+  const lineOf = (text: string, at: number) => ({ kind: DiffLineKind.Added, text, new: at }) as const
+  const read = (...texts: string[]) => ({ state: 'ready' as const, lines: texts.map((text, at) => lineOf(text, at + 1)) })
+  const field = () => screen.queryByRole<HTMLTextAreaElement>('textbox', { name: /^Comment on line/ })
+  const writing = (more: Partial<ChangeViewProps> = {}) => {
+    const onComment = vi.fn()
+    const element = (view: ChangeViewProps['view']) => (
+      <ChangeView
+        branch="althar/mer-231"
+        files={FILES}
+        selected="src/refunds/router.ts"
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+        onComment={onComment}
+        view={view}
+        {...more}
+      />
+    )
+    const { rerender } = render(element(read('a', 'b', 'c')))
+    return { onComment, again: (view: ChangeViewProps['view']) => rerender(element(view)) }
+  }
+  const write = (note: string) => fireEvent.change(field() as HTMLElement, { target: { value: note } })
+
+  it('stays as the diff is read again, under its lines where they are now', () => {
+    const { onComment, again } = writing()
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 2' }))
+    write('Rename it')
+    again({ state: 'loading' })
+    expect(field()?.value).toBe('Rename it')
+    expect(field()).toHaveFocus()
+    again(read('new', 'a', 'b', 'c'))
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Comment on line 3' }).value).toBe('Rename it')
+    fireEvent.keyDown(field() as HTMLElement, { key: 'Enter' })
+    expect(onComment).toHaveBeenCalledWith(expect.objectContaining({ note: 'Rename it', start: 3, end: 3 }))
+    expect(field()).toBeNull()
+  })
+
+  it('stands over the file where its lines are gone, and is of those it showed', () => {
+    const { onComment, again } = writing()
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 2' }))
+    write('Rename it')
+    again(read('a', 'other', 'c'))
+    expect(field()?.value).toBe('Rename it')
+    fireEvent.keyDown(field() as HTMLElement, { key: 'Enter' })
+    expect(onComment).toHaveBeenCalledWith(expect.objectContaining({ note: 'Rename it', start: 2, code: [{ kind: 'added', text: 'b' }] }))
+  })
+
+  it('goes with its words to the lines it is taken to, and starts empty once put away', () => {
+    writing()
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 1' }))
+    write('Rename them')
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 3' }), { shiftKey: true })
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Comment on lines 1–3' }).value).toBe('Rename them')
+    expect(field()).toHaveFocus()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 1' }))
+    expect(field()?.value).toBe('')
+  })
+
+  it('is there on coming back from another file, each file with its own', () => {
+    const ROUTER = 'src/refunds/router.ts'
+    const LIMIT = 'src/charges/limit.ts'
+    const shown = (selected: string) => (
+      <ChangeView
+        branch="b"
+        files={FILES}
+        selected={selected}
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+        onComment={vi.fn()}
+        view={selected === ROUTER ? read('a', 'b', 'c') : read('x', 'y')}
+      />
+    )
+    const { rerender } = render(shown(ROUTER))
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 2' }))
+    write('Rename it')
+    rerender(shown(LIMIT))
+    expect(field()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 1' }))
+    write('Why?')
+    rerender(shown(ROUTER))
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Comment on line 2' }).value).toBe('Rename it')
+    fireEvent.keyDown(field() as HTMLElement, { key: 'Escape' })
+    rerender(shown(LIMIT))
+    expect(field()?.value).toBe('Why?')
+    // Put away, or with nothing written, there is none to come back to.
+    rerender(shown(ROUTER))
+    expect(field()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 3' }))
+    rerender(shown(LIMIT))
+    rerender(shown(ROUTER))
+    expect(field()).toBeNull()
+  })
+
+  it('keeps what one gathered before is changed to, though its lines are gone', () => {
+    const one = { id: 'c1', path: 'src/refunds/router.ts', note: 'Was', state: 'draft', side: 'new', start: 2, end: 2, n: 1 } as const
+    const code = [{ kind: 'added', text: 'b' }] as const
+    const shown = (line: number | null, view: ChangeViewProps['view']) => (
+      <ChangeView
+        branch="b"
+        files={FILES}
+        selected="src/refunds/router.ts"
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+        onComment={vi.fn()}
+        onEditComment={vi.fn()}
+        comments={[{ ...one, code, line }]}
+        view={view}
+      />
+    )
+    const { rerender } = render(shown(2, read('a', 'b')))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    write('Is')
+    rerender(shown(2, { state: 'loading' }))
+    expect(field()?.value).toBe('Is')
+    rerender(shown(null, read('a')))
+    expect(field()?.value).toBe('Is')
+    rerender(shown(1, read('b')))
+    expect(field()?.value).toBe('Is')
+  })
+})

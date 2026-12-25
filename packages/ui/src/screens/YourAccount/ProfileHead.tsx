@@ -1,5 +1,6 @@
 import { useId } from 'react'
 
+import type { Went } from '../../lib/dom/unsent'
 import { Problem } from '../../primitives/Problem/Problem'
 import { KeptField } from './KeptField'
 import { PictureEdit } from './PictureEdit'
@@ -40,8 +41,9 @@ export const handleProblem = (handle: string, t: YourAccountText = yourAccountTe
 
 export interface ProfileHeadProps {
   person: ProfilePerson
-  onName: (name: string) => void
-  onHandle: (handle: string) => void
+  /** Each answers false where it didn't go through. */
+  onName: (name: string) => Went
+  onHandle: (handle: string) => Went
   onChoosePicture: (file: File) => void
   onRemovePicture: () => void
   problems?: ProfileProblems

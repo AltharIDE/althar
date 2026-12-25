@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
-import { expect, fn, userEvent, within } from 'storybook/test'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { PLAN_432, T432 } from '../../fixtures/work/coordinator'
 import { PROJECT } from '../../fixtures/world/kestrel'
@@ -90,7 +90,8 @@ export const Nearly: Story = {
   play: async ({ args, canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Nearly Prototype' }))
-    await expect(await page.findByText('These are Prototype, without its review after merge.')).toBeVisible()
+    // It is there before it shows: the panel fades in.
+    await waitFor(() => expect(page.getByText('These are Prototype, without its review after merge.')).toBeVisible())
     await userEvent.click(page.getByRole('button', { name: 'Got it' }))
     await expect(args.onDecline).toHaveBeenCalled()
   },

@@ -653,6 +653,8 @@ export function TaskView({
   const [commanding, setCommanding] = useState<string | null>(null)
   const [savingWorkerCopy, setSavingWorkerCopy] = useState(false)
   const [goalNote, setGoalNote] = useState<string | null>(null)
+  // What the person changed the goal to, where that didn't hold: there again to save.
+  const [goalUnsent, setGoalUnsent] = useState<string | undefined>(undefined)
   // Goals are set from any window of the person's, one on another computer too, where its home says it takes them: one of
   // an older release took none from it.
   const setsGoals = goalsSet(client)
@@ -1134,6 +1136,7 @@ export function TaskView({
     const starts = goal.action === 'set' || goal.action === 'resume'
     const lead = starts ? (waiting ?? (session?.held === true ? undefined : (chosen ?? undefined))) : undefined
     if (starts && waiting !== null) who.keep()
+    setGoalUnsent(undefined)
     void model.setGoal(goal, lead, () => {
       setDraft((current) => withQueued(current, body))
       if (starts && waiting !== null) who.giveBack(waiting)
@@ -1653,8 +1656,16 @@ export function TaskView({
                   ? {
                       onPause: () => void model.setGoal({ action: 'pause' }),
                       onResume: () => void model.setGoal({ action: 'resume' }, session?.held === true ? undefined : (chosen ?? undefined)),
-                      onEdit: (objective: string) => void model.setGoal({ action: 'edit', objective }),
-                      onClear: () => void model.setGoal({ action: 'clear' }),
+                      onEdit: (objective: string) => {
+                        setGoalUnsent(undefined)
+                        void model.setGoal({ action: 'edit', objective }, undefined, () => setGoalUnsent(objective))
+                      },
+                      ...(goalUnsent === undefined ? {} : { unsent: goalUnsent }),
+                      onPutBack: () => setGoalUnsent(undefined),
+                      onClear: () => {
+                        setGoalUnsent(undefined)
+                        void model.setGoal({ action: 'clear' })
+                      },
                     }
                   : {})}
               />
@@ -1994,7 +2005,7 @@ export function TaskView({
                 maxLength={TITLE_LENGTH}
                 editing={renaming}
                 onEditingChange={setRenaming}
-                onRename={(title) => void model.rename(title)}
+                onRename={model.rename}
                 onBack={onBack}
               />
             </TitleBar>

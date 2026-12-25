@@ -10,6 +10,7 @@
 
 use std::rc::Rc;
 
+use crate::primitives::kept_row::KeptRow;
 use crate::primitives::reveal::{Reveal, Revealed};
 
 use althar_tokens as tokens;
@@ -125,7 +126,7 @@ pub fn rows(
 struct Finding {
     open: Option<bool>,
     query: String,
-    active: usize,
+    row: KeptRow<Row>,
     /// Brings the row the keys moved to into sight.
     reveal: Reveal,
 }
@@ -204,7 +205,7 @@ impl RenderOnce for BranchSelect {
             &typed,
             self.on_create.is_some(),
         ));
-        let at = finding.read(cx).active.min(rows.len().saturating_sub(1));
+        let at = finding.update(cx, |finding, _| finding.row.among(rows.iter()));
         let start = props
             .from
             .clone()
@@ -220,10 +221,9 @@ impl RenderOnce for BranchSelect {
                     // Opens on the branch chosen, with nothing typed.
                     if next {
                         finding.query.clear();
-                        finding.active = branches
-                            .iter()
-                            .position(|branch| *branch == value)
-                            .unwrap_or(0);
+                        let at = branches.iter().position(|branch| *branch == value);
+                        let on = Row::Branch(value.clone());
+                        finding.row.move_to(at.unwrap_or(0), Some(on));
                     }
                 });
                 if let Some(on) = &on_open_change {
@@ -299,13 +299,19 @@ impl RenderOnce for BranchSelect {
                         return;
                     }
                     let last = rows.len().saturating_sub(1);
-                    let at = keys.read(cx).active.min(last);
+                    let at = keys.read(cx).row.at().min(last);
                     if matches!(key.key.as_str(), "down" | "up") {
                         keys.read(cx).reveal.ask();
                     }
                     match key.key.as_str() {
-                        "down" => keys.update(cx, |finding, _| finding.active = (at + 1).min(last)),
-                        "up" => keys.update(cx, |finding, _| finding.active = at.saturating_sub(1)),
+                        "down" | "up" => {
+                            let to = match key.key.as_str() {
+                                "down" => (at + 1).min(last),
+                                _ => at.saturating_sub(1),
+                            };
+                            let on = rows.get(to).cloned();
+                            keys.update(cx, |finding, _| finding.row.move_to(to, on));
+                        }
                         "enter" => choose(at, window, cx),
                         _ => return,
                     }
@@ -323,7 +329,7 @@ impl RenderOnce for BranchSelect {
                         .on_change(move |query, window, cx| {
                             typing.update(cx, |finding, _| {
                                 finding.query = query.to_string();
-                                finding.active = 0;
+                                finding.row.first();
                             });
                             window.refresh();
                         }),
@@ -336,6 +342,7 @@ impl RenderOnce for BranchSelect {
             .enumerate()
             .map(|(index, row)| {
                 let (hover, press) = (finding.clone(), choose.clone());
+                let pointed = row.clone();
                 let item = div()
                     .id((id.clone(), format!("row-{index}")))
                     .role(Role::ListBoxOption)
@@ -351,8 +358,9 @@ impl RenderOnce for BranchSelect {
                     .text_color(colour(theme.t_1))
                     .when(index == at, |item| item.bg(colour(theme.hover_paper)))
                     .on_mouse_move(move |_, window, cx| {
-                        if hover.read(cx).active != index {
-                            hover.update(cx, |finding, _| finding.active = index);
+                        if hover.read(cx).row.at() != index {
+                            let on = Some(pointed.clone());
+                            hover.update(cx, |finding, _| finding.row.move_to(index, on));
                             window.refresh();
                         }
                     })
@@ -730,5 +738,44 @@ mod plays {
         after(Duration::from_millis(100), cx);
         keys("enter", cx);
         assert_eq!(*made.borrow(), [SharedString::from("release/0.9.0")]);
+    }
+
+    /// Moved to with the arrows, a branch stays the one Enter picks where another takes its place.
+    #[test]
+    fn stays_on_the_branch_moved_to_where_the_list_changes() {
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+
+        use gpui_kit::IntoElement as _;
+
+        use crate::harness::{after, app, frame, keys, open};
+
+        let (more, told) = (Rc::new(Cell::new(false)), Rc::new(RefCell::new(Vec::new())));
+        let (now, tells) = (more.clone(), told.clone());
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            let tells = tells.clone();
+            let mut branches: Vec<SharedString> = vec!["main".into(), "release/0.8".into()];
+            if now.get() {
+                branches.insert(1, "fix/login".into());
+            }
+            let props = super::BranchSelectProps {
+                label: "Work toward".into(),
+                value: "main".into(),
+                branches,
+                ..Default::default()
+            };
+            super::BranchSelect::new("toward", props)
+                .on_change(move |branch, _, _| tells.borrow_mut().push(branch.to_string()))
+                .into_any_element()
+        });
+        cx.update(|window, cx| window.focus_next(cx));
+        keys("enter", cx);
+        after(std::time::Duration::from_millis(400), cx);
+        keys("down", cx);
+        more.set(true);
+        frame(cx);
+        keys("enter", cx);
+        assert_eq!(*told.borrow(), ["release/0.8"]);
     }
 }

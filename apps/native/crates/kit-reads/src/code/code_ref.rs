@@ -297,7 +297,17 @@ mod tests {
                 };
                 El::new()
                     .style("width", "300px")
-                    .child(El::new().tag("p").text("In ").inline(chip).text(", once."))
+                    .child(
+                        El::new()
+                            .tag("p")
+                            .style("margin", "0")
+                            .text("In ")
+                            .inline(chip)
+                            .text(" ")
+                            .text(name.clone())
+                            .text(", once."),
+                    )
+                    .child(El::new().tag("p").style("margin", "0").text("After."))
                     .into_any_element()
             });
             cx.update(|window, _| window.keep_painted_text(true));
@@ -309,6 +319,16 @@ mod tests {
             assert!(chip.bounds.size.width <= px(300.), "{:?}", chip.bounds);
             let texts = cx.update(|window, _| observe::painted_text(window));
             assert!(texts.iter().any(|line| line.text.ends_with('…')), "cut");
+            // What follows starts under the last line drawn: the chip was as narrow when the height was taken.
+            let top = |said: &str| {
+                (texts.iter().find(|line| line.text.ends_with(said)))
+                    .unwrap_or_else(|| panic!("{said} in {texts:?}"))
+                    .bounds
+                    .origin
+                    .y
+            };
+            let line = top("After.") - top(", once.");
+            assert!(line < px(30.), "{line:?} {texts:?}");
         }
     }
 

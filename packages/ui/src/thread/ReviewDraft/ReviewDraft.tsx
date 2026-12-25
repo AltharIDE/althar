@@ -102,6 +102,8 @@ export type ReviewDraftProps = RootProps<
     onReach?: () => void
     /** A save is under way: the form's save button shows it. */
     saving?: boolean
+    /** The change that was being saved didn't go through: the form stays, on what the person wrote. */
+    refused?: boolean
     headingLevel?: HeadingLevel
     text?: Partial<ReviewDraftText>
   }
@@ -137,6 +139,7 @@ export function ReviewDraft({
   onDiscard,
   onReach,
   saving = false,
+  refused = false,
   headingLevel = 3,
   text,
   ref,
@@ -214,6 +217,7 @@ export function ReviewDraft({
           state={state}
           actions={{ onVerdict, onKeep, onChange, onPost, onPostFromNow, onDiscard, onReach }}
           saving={saving}
+          refused={refused}
           headingLevel={headingLevel}
           t={t}
         />
@@ -261,12 +265,13 @@ interface CardProps {
   state: ReviewDraftState
   actions: Pick<ReviewDraftProps, 'onVerdict' | 'onKeep' | 'onChange' | 'onPost' | 'onPostFromNow' | 'onDiscard' | 'onReach'>
   saving: boolean
+  refused: boolean
   headingLevel: HeadingLevel
   t: ReviewDraftText
 }
 
 /** The draft before it is posted: the verdict, the summary, each comment kept or dropped, and the buttons. */
-function DraftCard({ root, draft, state, actions, saving, headingLevel, t }: CardProps) {
+function DraftCard({ root, draft, state, actions, saving, refused, headingLevel, t }: CardProps) {
   const {
     mark,
     source,
@@ -298,10 +303,10 @@ function DraftCard({ root, draft, state, actions, saving, headingLevel, t }: Car
   const failed = state === ReviewDraftState.Failed
   const unsure = state === ReviewDraftState.Uncertain
   const open = editing && !posting
-  /* saved: the form stays while the save is under way, and closes once it isn't */
+  /* saved: the form stays while the save is under way, and closes once it isn't, unless it didn't go through */
   if (sent && !saving) {
     setSent(false)
-    setEditing(false)
+    if (!refused) setEditing(false)
   }
   /* a verdict chosen answers what was missing */
   if (missing && verdict !== null) setMissing(false)

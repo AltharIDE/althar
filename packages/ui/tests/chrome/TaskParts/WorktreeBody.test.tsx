@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { userEvent } from 'storybook/test'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -25,6 +25,20 @@ describe('a worktree, open', () => {
     expect(screen.getByRole('textbox', { name: 'Another branch to work toward' })).toHaveValue('')
     await userEvent.click(target)
     expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('says why a branch was refused of that name alone, not of the next one being written', async () => {
+    let refuse = (_why: string) => {}
+    const onToward = vi.fn(() => new Promise<string>((done) => (refuse = done)))
+    render(<WorktreeBody branch="althar/retry" target="main" folder={null} files={[]} onToward={onToward} />)
+    const target = screen.getByRole('button', { name: 'Goes into main. Work toward another branch' })
+    await userEvent.click(target)
+    await userEvent.type(screen.getByRole('textbox'), 'release{Enter}')
+    await userEvent.click(target)
+    await userEvent.type(screen.getByRole('textbox'), '-2')
+    await act(async () => refuse('No branch release.'))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('textbox')).toHaveValue('release-2')
   })
 
   it('closes the field on Escape, and asks toward another where it doesn’t know the one it goes into', async () => {

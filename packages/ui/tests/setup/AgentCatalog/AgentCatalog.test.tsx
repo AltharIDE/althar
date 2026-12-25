@@ -85,6 +85,32 @@ describe('the agent catalog', () => {
     expect(p.onCheck).not.toHaveBeenCalled()
   })
 
+  it('closes its form as what it holds is saved, and never one opened or written in since', () => {
+    const saves: Array<() => void> = []
+    const p = { ...props(), onSave: vi.fn((_: AcpConnectionDraft, saved?: () => void) => void saves.push(saved!)) }
+    render(<AgentCatalog {...p} />)
+    const write = (name: string) => {
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: name } })
+      fireEvent.change(screen.getByLabelText('Executable'), { target: { value: 'agent' } })
+    }
+    const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save connection' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add command' }))
+    write('First')
+    save()
+    fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button', { name: 'Close' })[0]!)
+    fireEvent.click(screen.getByRole('button', { name: 'Add command' }))
+    write('Second')
+    act(() => saves.shift()?.())
+    expect(screen.getByLabelText('Name')).toHaveValue('Second')
+    save()
+    write('Second, renamed')
+    act(() => saves.shift()?.())
+    expect(screen.getByLabelText('Name')).toHaveValue('Second, renamed')
+    save()
+    act(() => saves.shift()?.())
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('puts a validation error at the argument field and retains the draft when another settings section shows', () => {
     const p = props()
     const view = render(<AgentCatalog {...p} />)
