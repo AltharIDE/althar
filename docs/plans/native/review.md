@@ -135,20 +135,26 @@ Settings, Computers and the kits of the window's edge and its screens:
 | What was wrong | What the person met | Now |
 | --- | --- | --- |
 | What a task's part asks before an action that loses something was kept by the action's place. | One added or gone meanwhile, another action asked, and done at the press. | It is asked of that action, and gone with it. |
-| The task, branch, artifact or thing to run the arrows were on was kept by its place. | A list that changed as they pressed Enter opened another, or ran it. Electron does the same: not changed. | It is the one Enter opens, wherever it is by then. |
-| A name or handle in Your account was put back over what was being typed, where the account changed or the last one was refused. | What they typed gone. | It stays, and is kept as they leave the field. |
-| A preset written in after Save closed as the save went through. | The later words gone. Electron does the same: not changed. | It stays open, to be saved too. |
-| A worker's sign-in, setup, update or Cancel refused late spoke for whichever came after it; so did why a branch was refused, and why a skill wasn't removed. | A sign-in called off back as failed, a setup under way gone from the dialog, a press taken back. Electron does the same: not changed. | Each speaks for itself alone. |
-| Any answer on the saved agent commands said the save under way was over. | Save could be pressed twice. Electron does the same: not changed. | It is over at its own answer. |
-| The welcome's scene, in a frame with no height left, was scaled below nothing. | It was drawn upside down. Electron does the same: not changed. | It is drawn at no size. |
+| The task, branch, artifact or thing to run the arrows were on was kept by its place. | A list that changed as they pressed Enter opened another, or ran it. Electron did the same: mended there too. | It is the one Enter opens, wherever it is by then. |
+| A name or handle in Your account was put back over what was being typed, where the account changed or the last one was refused. | What they typed gone. Electron did the same: mended there too. | It stays, and is kept as they leave the field. |
+| A preset written in after Save closed as the save went through. | The later words gone. Electron did the same: mended there too. | It stays open, to be saved too. |
+| A worker's sign-in, setup, update or Cancel refused late spoke for whichever came after it; so did why a branch was refused, and why a skill wasn't removed. | A sign-in called off back as failed, a setup under way gone from the dialog, a press taken back. Electron did the same: mended there too. | Each speaks for itself alone. |
+| Any answer on the saved agent commands said the save under way was over. | Save could be pressed twice. Electron did the same: mended there too. | It is over at its own answer. |
+| The welcome's scene, in a frame with no height left, was scaled below nothing. | It was drawn upside down. Electron did the same: mended there too. | It is drawn at no size. |
+| A pattern a project names its branches by, typed over as the project changed or left unsaved, was put back or never kept. | What they typed gone. Electron kept it on leaving the field, but put it back too: mended there. | It stays, and is kept as they leave the field. |
+| An agent added by hand, written in after Save, closed as that save went through. | The later words gone. Electron did the same: mended there too. | The form closes only as it was saved. |
+| One of what a project runs, kept, closed whichever dialog was open by then. | What they wrote in that one gone. Electron did the same: mended there too. | It closes its own, and nothing opened after. |
+| A command for a project's rules, refused once the field had let go of it. | The words gone. Electron did the same: mended there too. | They are in the field again, unless another was begun. |
+| The cloud's answer to one change of the account went over a change made since; so did why it was refused. | A new handle shown, back to the old, then new again. Electron did the same: mended there too. | The last change's answer is the one shown. |
+| The launch's mark, at once onto projects, asked for a frame each refresh until the window was ready. | Nothing seen, but the computer kept busy drawing a still mark. | It asks for none; a timer ends the wait. |
 
-Read by kind of fault: `kit-chrome` and `kit-screens` searched whole for slices, unwraps, clamps, borrows held, frames asked for and what is kept between frames, and the parts that keep something read. In `window`, what Settings and Computers ask for, keep and do with an answer read whole; their views only where they ask or keep something. Not read: how any of them draws what it is given, the timings of the launch, the welcome's turn and Your workers, `kit-setup`'s own forms, the account's model behind Your account, and what a project's rules do with a refusal that comes once they took the words.
+Read by kind of fault: `kit-chrome` and `kit-screens` searched whole for slices, unwraps, clamps, borrows held, frames asked for and what is kept between frames, and the parts that keep something read. In `window`, what Settings and Computers ask for, keep and do with an answer read whole; their views only where they ask or keep something. Read since, whole: `kit-setup`'s forms, the account's model, what a project's rules do with a late refusal, and the timings of the launch, the welcome and its turn, and Your workers, each against the web's: none differs. Not read: how any of them draws what it is given.
 
 Read since, for the same faults: the kit's composer, outputs, chrome and screens, whole where they keep something between frames. A press is never made twice by two presses before a frame: the vendored GPUI draws a window that has changed before it hears the next.
 
 Left:
 
-- **The launch's mark, at once onto projects,** asks for a frame each refresh though nothing in it moves until the window is ready. Those frames are also what ends its wait, so it needs a timer in their place.
+- **A host or command for the sandbox's lists** refused late loses its words. Electron does the same.
 
 ## The changes, the board, home and a project
 

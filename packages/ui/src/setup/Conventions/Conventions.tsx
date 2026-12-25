@@ -52,11 +52,11 @@ export function NamingRule({ value, onChange, error, exampleOf, fallback, reposi
   const [draft, setDraft] = useState(value ?? '')
   const noteId = useId()
   const errorId = useId()
-  // What the person set from elsewhere, or took back, shows in the field.
+  // What the person set from elsewhere, or took back, shows in the field, but never over what they have written since.
   const [shownValue, setShownValue] = useState(value)
   if (value !== shownValue) {
     setShownValue(value)
-    setDraft(value ?? '')
+    if (draft.trim() === (shownValue ?? '')) setDraft(value ?? '')
   }
   const followed = repositories[0]?.found?.pattern ?? fallback
   const shown = draft.trim() === '' ? followed : draft.trim()
