@@ -2149,6 +2149,13 @@ pub struct DiagramText {
     pub bigger: &'static str,
     /// Said over mermaid's own error, where the source isn't a diagram it can draw.
     pub failed: &'static str,
+    pub(crate) too_long: fn(f64, f64) -> String,
+}
+impl DiagramText {
+    /// Said under that, in place of mermaid's own error, where its source is longer than any that is drawn.
+    pub fn too_long(&self, lines: f64, most: f64) -> String {
+        crate::js::Whole::whole((self.too_long)(lines, most))
+    }
 }
 
 /// A small table the agent wrote.

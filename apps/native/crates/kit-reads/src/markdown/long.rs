@@ -47,6 +47,18 @@ const BYTES: usize = 100_000;
 const TOGETHER: usize = 40;
 const BYTES_TOGETHER: usize = 8_000;
 
+/// How many rows a table has before it is laid out in part: each is as many cells as it has columns.
+const ROWS: usize = 120;
+
+/// Whether a table of `count` rows is laid out in part.
+pub fn is_long_table(count: usize) -> bool {
+    #[cfg(test)]
+    if WHOLE.get() {
+        return false;
+    }
+    count > ROWS
+}
+
 /// Whether a list of `count` items is laid out in part.
 pub fn is_long_list(count: usize) -> bool {
     #[cfg(test)]
