@@ -378,6 +378,7 @@ function StuckCard({
         {...(stuck.why === 'transient' ? { tries: text.waited.tries } : {})}
         {...(offers('retry') && handOn !== undefined ? { handOn } : {})}
         {...(unsent === undefined ? {} : { unsent })}
+        memory={`stuck:${request.id}`}
         {...(offers('tell') ? { onTell: (note: string) => onAnswer(request.id, { kind: 'tell', note }) } : {})}
         {...(offers('again') && stuck.agentId !== null
           ? { onAgain: () => onAnswer(request.id, { kind: 'retry', agentId: stuck.agentId ?? '' }) }
