@@ -61,6 +61,12 @@ Most were found by reading. The run's secret given to a page was also seen on th
 - The key file on Windows and a Mac's reopening after an update that couldn't go in: read, never run there.
 - What a worker's setup called off may still say is checked under the setup's lock.
 
+## Tried on
+
+At `82be570b5` and the fixes after it: post-merge whole; the engine's live tests on Linux and Windows; the shell's tests, the app's move from Electron and its window's tests on all three systems; every spec on Linux and Windows, one of them (`diffColours`) after a field's limit lost elsewhere was put back. The specs on a Mac were still running as this was written.
+
+Windows showed one fault reading had not: a copied socket there keeps a time limit of its own.
+
 ## Left
 
 - **A worker's preview whose page crashes** keeps its last frame, with no word and no way to load it again. It needs words and a look.
