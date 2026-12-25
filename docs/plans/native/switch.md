@@ -89,7 +89,7 @@ whether to host a copy, some 800 MB a version, before a build is taken down ther
 
 | From | Linux (AppImage) | Windows | A Mac |
 | --- | --- | --- | --- |
-| 0.12.1 as published, to 0.14.0 by its own updater | in CI | in CI | by hand alone: only Althar's own signature passes |
+| 0.12.1 as published, to 0.14.0 by its own updater | tried here | in CI | by hand alone: only Althar's own signature passes |
 | 0.13.0 as published, to 0.14.0 by its own updater | in CI | in CI | in CI, 0.14.0 dragged over it |
 | 0.14.0, to the native app by its own updater | in CI | in CI | in CI, both signed by one made up there |
 | The same, where the native app can't open | in CI | in CI | in CI |
@@ -189,7 +189,7 @@ On 25 December:
 | 1 | The two pull requests, made again from main as it is, and a whole `post-merge` on what they hold. It passed on the port's branch today, at f98e87270 (run 51737292616) | the lead, then the owner |
 | 2 | `release/0.13`, which isn't cut; 0.14.0's notes and release | the owner |
 | 2 | Whether the Electron app goes on shipping the GLSL grammar, whose project states no licence; the native one leaves it out, so a shader in a C++ string has no colours | the owner |
-| 3 | A whole `native.yml` on the commit to be tagged. The one under way today at 742d18834 (run 51734481246) has one job failed, "Native app on macOS": the test's own fault, mended since (it took a program caught as it started for one that held the runtime's pipe). `native-package`, `native-web` and `native-budget` have each passed since midnight, the last on that commit, its thread of 282 among it | the native sessions |
+| 3 | A whole `native.yml` on the commit to be tagged. Today's at 742d18834 (run 51734481246) was cancelled before its end, with one job failed, "Native app on macOS": the test's own fault, mended since (it took a program caught as it started for one that held the runtime's pipe). `native-package`, `native-web` and `native-budget` have each passed since midnight, the last on that commit, its thread of 282 among it | the native sessions |
 | 3 | The numbers, the copy of the web engine, how long 0.14.x lives, what stops it | the owner |
 | 3 | Whether a page of the web beside a conversation goes on reading from this computer and its network unasked, as Electron lets it (tried in Electron 44). It is looser than Chromium's own, which asks first: any site opened there can reach what is served on this computer, as far as each server lets it. Refusing would cost pages of the web that work with something here, a local API or a tool of the person's own, which work in Electron today; asking, a prompt the app doesn't have | the owner |
 | 3 | A Mac's real update, and the ten minutes by hand of [What each person gets](#4-what-each-person-gets) and [what only a person can try](../native.md#what-only-a-person-can-try), on the draft | the owner, or a tester |
