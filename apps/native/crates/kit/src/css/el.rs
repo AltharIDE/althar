@@ -9082,8 +9082,16 @@ mod tests {
                 .style("display", "flex")
                 .style("gap", "8px")
                 .style("width", "560px")
-                .child(cut("name").style("flex", "0 1 auto").text("Opened draft pull request #2."))
-                .child(cut("facts").style("flex", "0 10000 auto").text(facts.clone()))
+                .child(
+                    cut("name")
+                        .style("flex", "0 1 auto")
+                        .text("Opened draft pull request #2."),
+                )
+                .child(
+                    cut("facts")
+                        .style("flex", "0 10000 auto")
+                        .text(facts.clone()),
+                )
                 .into_any_element()
         });
         cx.simulate_scale_factor_change(1.);
