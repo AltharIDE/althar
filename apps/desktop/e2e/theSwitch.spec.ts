@@ -69,7 +69,8 @@ const LATER = 'And the receipts after'
 const MADE = 'Made in the native app'
 const box = (app: App) => app.window.getByRole('textbox', { name: /^Tell .* something/ })
 const toKestrel = async (app: App) => {
-  // Wide enough for every tab there is: the bar folds away what it has no room for.
+  // Wide enough for every tab there is, larger as Electron left it (moved.ts): the bar folds away what it has no room for.
+  await app.window.keyboard.press('ControlOrMeta+0')
   await app.window.setSize(1500, 900)
   await app.window
     .getByRole('navigation', { name: 'Projects' })
@@ -80,7 +81,6 @@ const toKestrel = async (app: App) => {
 /** What a person has besides (moved.ts): a schedule, a phone that is let in, and another computer's workspace, open in a window. */
 const fillMore = async (app: App, code: string) => {
   const page = app.window
-  await page.keyboard.press('ControlOrMeta+0')
   await box(app).fill('')
   const views = page.getByRole('radiogroup', { name: 'View' })
   await views.getByRole('radio', { name: /^Automations/ }).click()
