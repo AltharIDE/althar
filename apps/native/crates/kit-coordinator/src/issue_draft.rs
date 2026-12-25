@@ -82,6 +82,9 @@ pub struct IssueDraftProps {
     pub issue: Option<FiledIssue>,
     #[serde(default)]
     pub saving: bool,
+    /// The change that was being saved didn't go through: the form stays, on what the person wrote.
+    #[serde(default)]
+    pub refused: bool,
 }
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -287,7 +290,7 @@ impl IssueDraft {
         if kept.read(cx).sent && !props.saving {
             kept.update(cx, |kept, _| {
                 kept.sent = false;
-                kept.editing = false;
+                kept.editing = props.refused;
             });
         }
         let now = kept.read(cx).clone();

@@ -231,7 +231,6 @@ impl TaskScreen {
         Some(rounds)
     }
 
-    /// Its conversation: what opens its thread, its rounds, and what closes it, over its composer.
     /// Starts a call's card afresh where its answer didn't go through, to be answered again, with the `note` that went
     /// with it.
     pub(super) fn afresh_where_refused(
