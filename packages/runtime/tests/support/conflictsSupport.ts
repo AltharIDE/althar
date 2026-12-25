@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { type FakeCheck, type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { FakeAgentOptions } from '@althar/provider-adapters/testing'
+import { assert } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -189,6 +190,28 @@ export const story = (
         Object.fromEntries(Object.entries(one).filter(([key]) => /^(id|state|agentId|startedAt|endedAt|createdAt|updatedAt)$/.test(key))),
       ),
     }
+  })
+
+/**
+ * That the lead was asked `times` times in the task's thread. Asked otherwise, it fails saying what the thread was given
+ * and when, each step of the task's rounds and each turn, short enough for the flaky issue, and writes the whole story to
+ * stderr, which the job's log keeps even where a retry passes: an ask that was sent with no step of its round saying so
+ * shows there too.
+ */
+export const askedTimes = (taskId: string, threadId: string, times: number, what: string) =>
+  Effect.gen(function* () {
+    const notes = yield* asked(threadId)
+    if (notes.length === times) return
+    const told = yield* story(taskId, threadId)
+    const short = (at: string) => at.slice(11, 23)
+    const summary = [
+      `The lead was asked ${notes.length} times, not ${times}.`,
+      `Inputs: ${told.inputs.map((one) => `#${one.sequence} ${short(one.acceptedAt)} ${one.state} ${one.origin} ${one.body.includes('Bring the branch up to date') ? 'the ask' : 'other'}: ${one.body.slice(0, 80)}`).join('; ')}.`,
+      `Rounds: ${told.rounds.map((one) => `${short(one.occurredAt)} ${one.type} ${one.payload}`).join('; ')}.`,
+      `Turns: ${told.deliveries.map((one) => `${short(one.requestedAt)}–${one.endedAt === null ? '' : short(one.endedAt)} ${one.state} inputs ${one.inputs ?? '-'}`).join('; ')}.`,
+    ].join('\n')
+    process.stderr.write(`\n${what}:\n${summary}\n${JSON.stringify(told, null, 1)}\n`)
+    assert.fail(`${summary}\nThe whole story is on stderr, in the job's log.`)
   })
 
 /** What the lead's brief says Althar pushes for it, where the project has it resolve conflicts. */

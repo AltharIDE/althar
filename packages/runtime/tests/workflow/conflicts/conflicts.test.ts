@@ -41,6 +41,7 @@ import {
   cantOf,
   rounds,
   asked,
+  askedTimes,
   story,
   PUSHED_FOR_IT,
   briefOf,
@@ -500,7 +501,8 @@ describe('a task that says otherwise than its project', () => {
       yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       yield* mergeHere(taskId)
       assert.strictEqual(git(working, 'show', 'main:change.txt'), 'change\nrate limits')
-      assert.strictEqual((yield* asked(threadId)).length, 1)
+      // Asked once, as the task said so: asked otherwise (#1625), it says what the thread was given and when.
+      yield* askedTimes(taskId, threadId, 1, '#1625, has what conflicts already resolved by its lead')
     }).pipe(Effect.provide(runtimeWith()))
   })
 
