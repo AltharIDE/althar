@@ -139,9 +139,18 @@ const open = async (home: string, scheme?: 'system') => {
   return { app, page, panel }
 }
 
+/** The pointer over a board until its button shows: the boards may still be coming to rest under its first move. */
+const overBoard = (app: App, index: number, name: string) =>
+  expect
+    .poll(async () => {
+      await hoverIn(app, await boardAt(app, index))
+      return controlAt(app, `^Download ${name}$`)
+    })
+    .not.toBeNull()
+
 /** Opens the download menu of a board: the pointer over it, then on its button. */
 const menuOf = async (app: App, index: number, name: string) => {
-  await hoverIn(app, await boardAt(app, index))
+  await overBoard(app, index, name)
   await pressControl(app, `^Download ${name}$`)
   await expect.poll(() => menuSays(app)).toContain('Format')
 }
@@ -153,8 +162,7 @@ test('one board downloads on its own, in each format and size, at exactly the pi
     // No board under the pointer, no button.
     await expect.poll(() => controlAt(app, '^Download ')).toBeNull()
     // The board under the pointer has one, over its top right, beside its name: never on the board.
-    await hoverIn(app, await boardAt(app, 1))
-    await expect.poll(() => controlAt(app, '^Download Pick the class$')).not.toBeNull()
+    await overBoard(app, 1, 'Pick the class')
     const placed = await app.canvas.run<{ readonly button: DOMRect; readonly board: DOMRect }>(
       `(() => ({
         button: document.querySelector('[aria-label="Download Pick the class"]').getBoundingClientRect().toJSON(),
@@ -262,10 +270,8 @@ test('one board downloads on its own, in each format and size, at exactly the pi
     await pressControl(app, '^Screenshots')
     await expect.poll(() => loadedBoards(app)).toBe(3)
     await pressControl(app, '^Use the boards')
-    await hoverIn(app, await boardAt(app, 2))
-    await expect.poll(() => controlAt(app, '^Download Sent$')).not.toBeNull()
-    await hoverIn(app, await boardAt(app, 1))
-    await expect.poll(() => controlAt(app, '^Download Pick the class$')).not.toBeNull()
+    await overBoard(app, 2, 'Sent')
+    await overBoard(app, 1, 'Pick the class')
     expect(await controlAt(app, '^Download Sent$')).toBeNull()
     await pressControl(app, '^Point at a part')
 
@@ -290,8 +296,7 @@ test('one board downloads on its own, in each format and size, at exactly the pi
         return Math.abs(now.top - 12) <= 2 && Math.abs(now.right - 290) <= 2
       })
       .toBe(true)
-    await hoverIn(app, await boardAt(app, 0))
-    await expect.poll(() => controlAt(app, '^Download Give a class$')).not.toBeNull()
+    await overBoard(app, 0, 'Give a class')
     const clear = await app.canvas.run<boolean>(
       `(() => {
         const b = document.querySelector('[aria-label="Download Give a class"]').getBoundingClientRect()
@@ -322,8 +327,7 @@ test('one board’s download button and menu, in dark', async () => {
   const { app, page, panel } = await open(home, 'system')
   try {
     await expect.poll(() => page.appearance()).toBe('dark')
-    await hoverIn(app, await boardAt(app, 1))
-    await expect.poll(() => controlAt(app, '^Download Pick the class$')).not.toBeNull()
+    await overBoard(app, 1, 'Pick the class')
     await app.canvas.screenshot({ path: 'test-results/board-download-dark-hover.png' }, panel)
     await pressControl(app, '^Download Pick the class$')
     await expect.poll(() => menuSays(app)).toContain('3×')

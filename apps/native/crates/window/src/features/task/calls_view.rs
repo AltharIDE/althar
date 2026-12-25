@@ -180,6 +180,7 @@ pub fn request_of<'a>(call: impl Into<Asks<'a>>) -> KitRequest {
                 },
             },
         }),
+        unsent: None,
     }
 }
 
@@ -210,6 +211,16 @@ fn held(call: &AttentionRequest, head: &ThreadSnapshot, on: &OnCall) -> AnyEleme
         .into_any_element()
 }
 
+/// A call as the kit asks it, with what the person wrote where their answer to it didn't go through.
+fn asked_again(call: &AttentionRequest, refused: Option<&Refused>) -> KitRequest {
+    KitRequest {
+        unsent: refused
+            .and_then(|refused| refused.note.clone())
+            .map(Into::into),
+        ..request_of(call)
+    }
+}
+
 /// How long a call has waited, and where else it reached the person.
 fn waited(call: &AttentionRequest, now: Timestamp) -> Option<SharedString> {
     waited_words(
@@ -220,13 +231,21 @@ fn waited(call: &AttentionRequest, now: Timestamp) -> Option<SharedString> {
     .map(Into::into)
 }
 
+/// A call's answers that didn't go through: how many, and what the person wrote with the last, where they did, which its
+/// card has again to send.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Refused {
+    pub times: usize,
+    pub note: Option<String>,
+}
+
 /// The calls waiting, in order: the first permission takes focus where the person was brought here to answer it
-/// (`permitting`), else only while nothing else has it. `rounds` counts the answers that didn't go through, by call: its
+/// (`permitting`), else only while nothing else has it. `refused` has the answers that didn't go through, by call: its
 /// card starts afresh, to be answered again.
 pub fn calls(
     head: &ThreadSnapshot,
     permitting: bool,
-    rounds: &HashMap<String, usize>,
+    refused: &HashMap<String, Refused>,
     by: &StuckBy,
     now: Timestamp,
     on: &OnCall,
@@ -234,8 +253,8 @@ pub fn calls(
     let mut drawn = Vec::new();
     for call in super::standing::calls_of(head) {
         if let Some(stuck) = &call.stuck {
-            let round = rounds.get(&call.id).copied().unwrap_or_default();
-            drawn.push(Held::Any(stuck_card(call, stuck, round, by, now, on)));
+            let refused = refused.get(&call.id).cloned().unwrap_or_default();
+            drawn.push(Held::Any(stuck_card(call, stuck, refused, by, now, on)));
             continue;
         }
         if call.kind != AttentionRequestKind::Checkout {
@@ -306,7 +325,8 @@ pub fn calls(
     if permissions.len() > 1 {
         let round: usize = permissions
             .iter()
-            .filter_map(|call| rounds.get(&call.id))
+            .filter_map(|call| refused.get(&call.id))
+            .map(|refused| refused.times)
             .sum();
         let waits: HashMap<String, SharedString> = permissions
             .iter()
@@ -322,7 +342,9 @@ pub fn calls(
         drawn.push(Held::any(
             Permissions::new(
                 id_of("permissions", &round.to_string()),
-                permissions.iter().map(|call| request_of(*call)).collect(),
+                (permissions.iter())
+                    .map(|call| asked_again(call, refused.get(&call.id)))
+                    .collect(),
                 head.project.name.clone(),
             )
             .focus_on_mount(focus(round))
@@ -345,9 +367,10 @@ pub fn calls(
         return drawn;
     }
     for call in permissions {
-        let round = rounds.get(&call.id).copied().unwrap_or_default();
+        let again = refused.get(&call.id);
+        let round = again.map_or(0, |refused| refused.times);
         let props = PermissionProps {
-            request: request_of(call),
+            request: asked_again(call, again),
             project: head.project.name.clone().into(),
             focus_on_mount: Some(focus(round)),
             waited: waited(call, now),

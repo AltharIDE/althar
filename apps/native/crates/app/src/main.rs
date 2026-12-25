@@ -153,7 +153,7 @@ fn main() {
     let launches = match instance::claim(
         &places.window,
         &activation::handing(
-            &std::env::args().skip(1).collect::<Vec<_>>(),
+            &althar_shell::arguments()[1..],
             activation::of_this_launch().as_deref(),
         ),
     ) {
@@ -214,7 +214,7 @@ fn main() {
     });
     // Links to Althar (`althar://`), held until the window is open: the one it started on, a second launch's, and on a
     // Mac those the system hands over (as it may before the app is ready).
-    let argv = std::env::args().collect::<Vec<_>>();
+    let argv = althar_shell::arguments();
     let links = Rc::new(RefCell::new(HeldLinks::new(
         SystemLinks,
         &argv,
@@ -337,7 +337,11 @@ fn main() {
         althar_kit::show_scrollbars(None, cx);
         prompts::set_up(cx);
         let workspaces = Workspaces::new();
-        let opened = state::open(&window_folder);
+        let log = services.log().clone();
+        let opened = state::open(
+            &window_folder,
+            std::sync::Arc::new(move |why| log.error("Window state", &[("error", why.into())])),
+        );
         // The first launch over the Electron app's profile, which kept its zoom apart from the rest.
         if opened.moved
             && let Some(was) = state::electron::zoom(&window_folder)
@@ -614,7 +618,10 @@ fn main() {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(launched) = launches.recv().await {
-                    cx.update(|cx| shell.launched_again(launched.heard(), cx));
+                    // Quitting, it isn't heard: the launch waits for this Althar to go, and opens in its place.
+                    if !shell.quitting.get() {
+                        cx.update(|cx| shell.launched_again(launched.heard(), cx));
+                    }
                 }
             })
             .detach();
@@ -634,6 +641,7 @@ fn main() {
         {
             let shell = shell.clone();
             cx.on_app_quit(move |_| {
+                instance::quits();
                 shell.ended();
                 async {}
             })
@@ -829,6 +837,8 @@ impl Shell {
     fn follow_chrome(self: &Rc<Shell>, cx: &mut App) {
         let (changed, changes) = async_channel::bounded(1);
         self.chrome.follow(changed);
+        // What the desktop said since the accent was first shown, before anything heard it.
+        window_host::show_accent(accent_source(&self.services), self.chrome.accent(), cx);
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             while changes.recv().await.is_ok() {
@@ -1068,7 +1078,7 @@ impl Shell {
             return;
         };
         let window = window.read(cx);
-        let Some(projects) = window.projects_of(id, cx) else {
+        let Some(projects) = window.projects_of(id) else {
             return;
         };
         // Only this computer's projects say where their code is: another workspace's are cloned there already.
@@ -1325,6 +1335,7 @@ impl Shell {
         if self.quitting.replace(true) {
             return;
         }
+        instance::quits();
         self.app_quit
             .quitting
             .store(true, std::sync::atomic::Ordering::SeqCst);

@@ -790,7 +790,7 @@ impl DirectWriteState {
                     run.glyphs.translate(0, -left);
                 }
             }
-            width += self.apply_letter_spacing(&mut runs, font_runs);
+            width += self.apply_letter_spacing(text, &mut runs, font_runs);
 
             Ok(LineLayout {
                 font_size,
@@ -806,8 +806,14 @@ impl DirectWriteState {
 
     /// Adds each font run's letter-spacing after every cluster of its text, the last too: each
     /// glyph moves right by the spacing of the clusters before it. A cluster is the glyphs
-    /// sharing one source index, in paint order. Returns how much wider the line gets.
-    fn apply_letter_spacing(&self, runs: &mut [ShapedRun], font_runs: &[FontRun]) -> Pixels {
+    /// sharing one source index, in paint order. Letters that join are left together. Returns how
+    /// much wider the line gets.
+    fn apply_letter_spacing(
+        &self,
+        text: &str,
+        runs: &mut [ShapedRun],
+        font_runs: &[FontRun],
+    ) -> Pixels {
         if font_runs
             .iter()
             .all(|run| self.fonts[run.font_id.0].letter_spacing.is_zero())
@@ -815,6 +821,9 @@ impl DirectWriteState {
             return Pixels::ZERO;
         }
         let spacing_at = |index: usize| {
+            if letters_join(text, index) {
+                return Pixels::ZERO;
+            }
             let mut end = 0;
             for run in font_runs {
                 end += run.len;
@@ -2716,6 +2725,33 @@ mod tests {
             );
             let x = (glyphs[2].position.x + glyphs[3].position.x) * 0.5;
             assert_eq!(layout.index_for_x(x), Some(1));
+        }
+        Ok(())
+    }
+
+    /// Once a cluster, an accent staying on its letter, and not among letters that join.
+    #[test]
+    fn letters_are_set_apart_by_clusters_and_not_where_they_join() -> Result<()> {
+        let system = DirectWriteTextSystem::new()?;
+        let width = |words: &str, spacing: f32| -> Result<f32> {
+            let font_id = system.font_id(&Font {
+                family: "Segoe UI".into(),
+                letter_spacing: px(spacing),
+                ..Default::default()
+            })?;
+            let len = words.len();
+            let line = system.layout_line(words, px(10.), &[FontRun { len, font_id }]);
+            Ok(line.width.as_f32())
+        };
+        for (words, times) in [
+            ("abcde", 5.),
+            ("e\u{301}\u{302}e", 2.),
+            ("\u{62a}\u{62d}\u{62f}\u{64a}\u{62f}", 0.),
+            ("\u{62a}\u{62d} 10", 1.),
+            ("\u{5de}\u{5db}\u{5d9}", 3.),
+        ] {
+            let wider = width(words, 1.)? - width(words, 0.)?;
+            assert!((wider - times).abs() < 0.01, "{words:?}: {wider}");
         }
         Ok(())
     }

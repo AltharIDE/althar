@@ -108,11 +108,14 @@ const connectionSaid = (said: unknown) => {
   return { type, c, role: role === 'internal' ? ('internal' as const) : ('window' as const) }
 }
 
+/** How long the runtime has to stop once the app is gone, as the app gives it (`SHUTDOWN_GRACE`): nothing else is there to end it. */
+const STOPS_WITHIN_MS = 20_000
+
 /**
  * The runtime's parent over the pipe. What the app says of connections is read here as it arrives, so the frames that
  * follow an `open-window` find their connection; the rest goes to the runtime, held until it listens.
  */
-export const pipeParent = (channels: Channels): Parent => {
+export const pipeParent = (channels: Channels, leave: () => void = () => process.exit(1)): Parent => {
   const { control } = channels
   const calls = pipeFetch((message) => control.post(message))
   const proxied = followProxy()
@@ -138,6 +141,8 @@ export const pipeParent = (channels: Channels): Parent => {
   control.closed(() => {
     calls.closed()
     say({ type: 'shutdown' })
+    // One that hangs as it stops would hold the profile, and the next Althar couldn't open it.
+    setTimeout(leave, STOPS_WITHIN_MS).unref()
   })
 
   return {

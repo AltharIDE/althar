@@ -174,8 +174,8 @@ version = "=0.3.0"
 package = "gpui_http_client"
 
 [dependencies.icu_segmenter]
-version = "2.3.0"
-features = ["compiled_data"]
+version = "=2.4.0"
+features = ["compiled_data", "unstable"]
 default-features = false
 
 [dependencies.image]

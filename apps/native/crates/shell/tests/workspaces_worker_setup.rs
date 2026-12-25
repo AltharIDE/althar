@@ -74,6 +74,8 @@ struct Machine {
     commands: Mutex<Vec<String>>,
     release: Mutex<Result<HostRelease, ReleaseProblem>>,
     fetched: Mutex<Vec<HostRelease>>,
+    /// What was added to `known_hosts`, or why nothing can be.
+    known: Mutex<Result<String, String>>,
 }
 
 fn operation_of(program: Program, args: &[String]) -> String {
@@ -116,8 +118,10 @@ impl WorkerSystem for Machine {
     fn read_file(&self, _path: &Path) -> Option<String> {
         None
     }
-    fn write_file(&self, _path: &Path, _text: &str) -> Result<(), String> {
-        Ok(())
+    fn append_file(&self, _path: &Path, text: &str) -> Result<(), String> {
+        (self.known.lock().unwrap().as_mut())
+            .map(|known| known.push_str(text))
+            .map_err(|why| why.clone())
     }
     fn scratch(&self) -> Result<PathBuf, String> {
         Ok(PathBuf::from("/scratch"))
@@ -167,6 +171,7 @@ fn with(answer: Answer) -> Arc<Machine> {
         commands: Mutex::default(),
         release: Mutex::new(Err(ReleaseProblem::NoRelease)),
         fetched: Mutex::default(),
+        known: Mutex::new(Ok(String::new())),
     })
 }
 
@@ -365,6 +370,33 @@ fn keeps_what_ssh_said_where_a_step_failed_in_main_log_with_no_secret_in_it() {
     let written = one.lines.json();
     assert!(!written.contains("eyJob21lSWQiOiJob21lXzAxMjM0NTY3ODkwMTIzNDU2Nzg5MDEyIn0"));
     assert!(written.contains("althar-worker1.…"));
+}
+
+#[test]
+fn says_a_host_key_that_cant_be_kept_rather_than_going_on_for_ever() {
+    let machine = machine(vec![
+        ("probe", ran(255, "", "Host key verification failed.")),
+        ("ssh-keyscan", ran(0, "box ssh-ed25519 QUJD\n", "")),
+    ]);
+    *machine.known.lock().unwrap() = Err("Permission denied".to_owned());
+    let one = setups(&machine, ready("0.2.0"));
+    one.start();
+    wait_for("the key", || one.phase() == Some(WorkerPhase::Trust));
+    one.workers.act(WorkerSetupAction::Trust).unwrap();
+    wait_for("failed", || one.phase() == Some(WorkerPhase::Failed));
+    let problem = one.last().unwrap().problem.unwrap();
+    assert_eq!(problem.code, "KnownHostsUnwritable");
+    assert!(problem.said.unwrap().contains("Permission denied"));
+
+    // One that can be kept is added, and nothing there is written anew.
+    *machine.known.lock().unwrap() = Ok(String::new());
+    one.start();
+    wait_for("the key", || one.phase() == Some(WorkerPhase::Trust));
+    one.workers.act(WorkerSetupAction::Trust).unwrap();
+    wait_for("kept", || {
+        machine.known.lock().unwrap().as_deref() == Ok("box ssh-ed25519 QUJD\n")
+    });
+    one.workers.stop();
 }
 
 #[test]

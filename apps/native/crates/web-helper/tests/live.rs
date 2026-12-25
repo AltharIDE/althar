@@ -1944,6 +1944,16 @@ fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
     until("refused", &|address, _| address.ends_with("/linked"));
     assert_eq!(asked.lock().unwrap()[before..], [] as [String; 0]);
 
+    // Nor of a window the page asks for, which opens in its place.
+    beside.person_open(owner, &site).unwrap();
+    until("the site, for its window", &|_, title| title == "Site");
+    let before = asked.lock().unwrap().len();
+    evaluate(&format!("window.open('{tunnel}/popped')"));
+    until("refused as a window", &|address, _| {
+        address.ends_with("/popped")
+    });
+    assert_eq!(asked.lock().unwrap()[before..], [] as [String; 0]);
+
     // Back to the run by the bar, as Althar's own move.
     beside.person_open(owner, &format!("{tunnel}/app")).unwrap();
     until("typed", &|_, title| title == "ran and heard ok");
@@ -1953,20 +1963,39 @@ fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
     let state = beside.state(owner).unwrap();
     assert_eq!((state.line, state.preview_files.is_some()), (None, true));
 
-    // The page's own way back into the run is not Althar's: it gets nothing of it, where the bar's does.
+    // The page's own way back into the run is not Althar's: it gets nothing of it, where the bar's does, though the person
+    // typed where it leads.
     beside.person_open(owner, &site).unwrap();
     until("the site again", &|_, title| title == "Site");
     let before = asked.lock().unwrap().len();
+    evaluate("history.back()");
+    until("refused where it was typed", &|address, _| {
+        address.ends_with("/app")
+    });
+    assert_eq!(asked.lock().unwrap()[before..], [] as [String; 0]);
+    beside.person_open(owner, &site).unwrap();
+    until("the site once more", &|_, title| title == "Site");
+    let before = asked.lock().unwrap().len();
     evaluate("history.go(-2)");
-    until("refused again", &|address, _| address.ends_with("/linked"));
+    until("refused again", &|address, _| address.ends_with("/popped"));
     assert_eq!(asked.lock().unwrap()[before..], [] as [String; 0]);
     beside.person_move(owner, PageMove::Forward);
     until("forward", &|address, _| address.ends_with("/app"));
     beside.person_move(owner, PageMove::Back);
     until("the bar's back", &|address, title| {
-        address.ends_with("/linked") && title == "ran and heard ok"
+        address.ends_with("/popped") && title == "ran and heard ok"
     });
-    assert!((asked.lock().unwrap()[before..].iter()).any(|path| path == "/linked"));
+    assert!((asked.lock().unwrap()[before..].iter()).any(|path| path == "/popped"));
+
+    // The page before asks for its icon once it has loaded, which is none of the next one's files.
+    let mut quiet = (0, Instant::now());
+    while quiet.1.elapsed() < Duration::from_millis(500) {
+        let now = asked.lock().unwrap().len();
+        if now != quiet.0 {
+            quiet = (now, Instant::now());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 
     // An app of many files is counted as they come, and a script it needs that fails is said, to the lead too.
     beside

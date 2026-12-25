@@ -488,6 +488,15 @@ Results go to `out/windows`: `report.md`, `compare/<screen>/<case>/side.png` wit
 `failed/` with what a screen that couldn't be reached showed. What can't be closed is in `windows/accepted.json`, as
 [accepted.json](#passing) has a story's.
 
+`--words long|asian|right|marks` has the same homes say what people really write (`windows/words.ts`): 200 letters with no
+space; Chinese, Japanese, Korean and Thai; Arabic and Hebrew with English inside; emoji with joiners, combining marks, a tab
+and a line break in a title, quotes. Every title, message and summary, a branch and a file are hard then. Each set is seeded
+and read apart, in `out/windows/<words>`, some ten minutes a set:
+
+```bash
+bun run windows --words right --screens 'home--*,project--both'
+```
+
 What would differ by itself is taken away: the seeded home is put back before each app opens it, all it says of when is
 moved three days back, the computer is always as busy (`ALTHAR_FAKE_LOAD`), motion is reduced, the pointer is on the
 bar, and a screen is read once two reads of it say the same.

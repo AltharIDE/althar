@@ -8,13 +8,16 @@ import type { CardObject, FeedObject } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import { removeTreeSync } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer } from 'effect'
+import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { vi } from 'vitest'
 
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
+import { Sessions } from '../../../src/sessions/sessions'
 import { Instance } from '../../../src/store/instance/instance'
+import { retitleTask } from '../../../src/store/threads/taskTitle'
+import { Runs } from '../../../src/workflow/runs/runs'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Setups } from '../../../src/workspace/launches/setups'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -162,7 +165,7 @@ describe('the read a window opens on', () => {
           [gone]: 'Folder gone',
         })
         // Git answers nothing yet: read again and again, no card asks it of its folder but those the watcher looks at,
-        // two at a time.
+        // three at a time.
         const looked = Effect.sync(() => new Set(git.asked))
         yield* until(looked, (now) => now.size > 0, 'the watcher to look')
         for (let read = 0; read < 5; read += 1) {
@@ -170,7 +173,7 @@ describe('the read a window opens on', () => {
           const { items } = yield* (yield* Queries).coordinator(projectId)
           assert.isTrue(items.some((item) => item.kind === 'task'))
         }
-        assert.isAtMost((yield* looked).size, 2, 'the read asks git nothing')
+        assert.isAtMost((yield* looked).size, 3, 'the read asks git nothing')
         // Git answers: what was committed meanwhile is said on the feed, and read.
         git.release()
         yield* until(
@@ -180,6 +183,98 @@ describe('the read a window opens on', () => {
         )
         yield* until(opened(projectId), (now) => now.get(built)?.changed?.files === 1, 'its commit to be shown')
         assert.strictEqual((yield* opened(projectId)).size, 6)
+      }).pipe(Effect.ensuring(Effect.sync(git.release)), Effect.provide(althar(folder)), Effect.scoped)
+    }).pipe(Effect.ensuring(Effect.sync(() => removeTreeSync(folder))))
+  })
+
+  it.live('says a card that moves at once though the ones it looks at again wait on git, and every one of them after', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'althar-opening-looks-'))
+    const titles = Array.from({ length: 12 }, (_, i) => `Task ${i}`)
+    return Effect.gen(function* () {
+      const { projectId, made, folders } = yield* Effect.gen(function* () {
+        const projects = yield* Projects
+        const plans = yield* Plans
+        const actor = (yield* Instance).personId
+        const { projectId } = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+        const tasks = yield* Effect.forEach(titles, (title) =>
+          Effect.gen(function* () {
+            const { taskId, threadId } = yield* projects.createTask({
+              envelope: yield* Runtime.envelope('task.create', {}),
+              projectId,
+              title,
+              description: '[lead:wait]',
+              draft: true,
+            })
+            const steps = [{ key: 'implement' as const, agentId: 'codex', model: null, skipped: false }]
+            yield* plans.start(
+              yield* plans.propose({ projectId: projectId as ProjectId, taskId, steps, reason: null, actorId: actor }),
+              actor,
+            )
+            return { taskId, threadId }
+          }),
+        )
+        // Each stopped by the person: nothing moves it as Althar opens again, and its card asks git what it changed so far.
+        const board = (yield* Queries).board(projectId)
+        const sessions = yield* Sessions
+        for (const { threadId } of tasks) {
+          yield* until(sessions.running(threadId), Option.isSome, 'its lead at work')
+          yield* sessions.stop(threadId)
+        }
+        const calls = (yield* SqlClient.SqlClient)<{ id: string }>`
+          SELECT id FROM attention_requests WHERE kind = 'stuck' AND state = 'open'`
+        for (const { id } of yield* until(calls, (rows) => rows.length === titles.length, 'each to be asked about'))
+          yield* (yield* Runs).answerStuck({
+            envelope: yield* Runtime.envelope('attention.answer', {}),
+            attentionId: id,
+            answer: { kind: 'abandon' },
+          })
+        yield* until(board, (now) => now.tasks.every((task) => task.phase === 'stopped'), 'every task to be stopped')
+        yield* settle()
+        const sql = yield* SqlClient.SqlClient
+        const rows = yield* sql<{
+          taskId: string
+          path: string
+        }>`SELECT task_id, path FROM folders WHERE state = 'ready' AND task_id IS NOT NULL`
+        const made = tasks.map((task) => task.taskId)
+        return { projectId, made, folders: new Map(rows.map((row) => [row.taskId, row.path])) }
+      }).pipe(Effect.provide(althar(folder)), Effect.scoped)
+      const moves = made.at(-1)!
+      const held = [...folders].filter(([taskId]) => taskId !== moves)
+      assert.isAbove(held.length, 4)
+
+      git.asked = []
+      git.hold(held.map(([, path]) => path))
+      yield* Effect.gen(function* () {
+        const queries = yield* Queries
+        yield* opened(projectId)
+        yield* until(
+          Effect.sync(() => new Set(git.asked).size),
+          (now) => now > 0,
+          'the looks to wait on git',
+        )
+        const before = yield* queries.cursor
+        const retitle = (title: string) =>
+          Effect.flatMap(Runtime.envelope('task.retitle', {}), (envelope) => retitleTask({ envelope, taskId: moves, title }))
+        yield* retitle('Moved meanwhile')
+        const said = (taskId: string) =>
+          Effect.map(queries.changesSince(before, 1000), (changes) =>
+            changes.some((change) => change.aggregateType === 'card' && change.aggregateId === taskId),
+          )
+        yield* until(said(moves), (now) => now, 'the card that moved to be said, git still held')
+        git.release()
+        // The record goes on growing, as while agents work, and each is looked at all the same.
+        const all = new Set(held.map(([, path]) => path))
+        const began = Date.now()
+        let again = 0
+        yield* until(
+          Effect.map(
+            Effect.suspend(() => retitle(`Moved again ${(again += 1)}`)),
+            () => new Set(git.asked).size,
+          ),
+          (looked) => looked >= all.size,
+          'each to be looked at',
+        )
+        assert.isBelow(Date.now() - began, 10_000)
       }).pipe(Effect.ensuring(Effect.sync(git.release)), Effect.provide(althar(folder)), Effect.scoped)
     }).pipe(Effect.ensuring(Effect.sync(() => removeTreeSync(folder))))
   })

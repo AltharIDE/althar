@@ -32,7 +32,9 @@ use althar_kit_home::{
     ProjectListTask, ProjectRef as KitProject, SinceRowProps,
 };
 use althar_kit_screens::{ChatBarProject, Home, HomeEvent, HomeNeed, HomeOpenChat};
-use althar_kit_thread::permission::PermissionAnswer as KitAnswer;
+use althar_kit_thread::permission::{
+    PermissionAnswer as KitAnswer, PermissionRequest as KitRequest,
+};
 use althar_kit_thread::permission_answers::{PermissionAnswers, PermissionAnswersProps};
 use althar_words::words;
 use gpui_kit::{
@@ -159,6 +161,8 @@ pub struct HomeScreen {
     goes: Goes,
     /// Calls answered here: each stays its line, quiet, where it was, until the person leaves.
     answered: Vec<AnsweredCall>,
+    /// What the person wrote with an answer that didn't go through, by call: its line has it again, to send.
+    unsent: HashMap<String, String>,
     /// Ready changes merged from their lines here: each stays its line while its merge is under way, its Merge
     /// answering the press.
     merged_here: HashSet<String>,
@@ -241,6 +245,7 @@ impl HomeScreen {
             drafts,
             goes,
             answered: Vec::new(),
+            unsent: HashMap::new(),
             merged_here: HashSet::new(),
             scope,
             _telling: telling,
@@ -433,12 +438,17 @@ impl HomeScreen {
             reply: reply.clone(),
         });
         cx.notify();
+        let reason = reply.reason.clone();
         let went =
             (self.model.actions()).answer(&id, reply.allow, reply.reason.as_deref(), reply.always);
         cx.spawn(async move |this, cx| {
             if !went.await {
                 let _ = this.update(cx, |this, cx| {
                     this.answered.retain(|one| one.call.call.id != id);
+                    match reason {
+                        Some(reason) => this.unsent.insert(id, reason),
+                        None => this.unsent.remove(&id),
+                    };
                     cx.notify();
                 });
             }
@@ -672,7 +682,10 @@ impl HomeScreen {
                 PermissionAnswers::new(
                     SharedString::from(format!("answers-{}", need.id)),
                     PermissionAnswersProps {
-                        request: request_of(&asked.call),
+                        request: KitRequest {
+                            unsent: self.unsent.get(&asked.call.id).cloned().map(Into::into),
+                            ..request_of(&asked.call)
+                        },
                         project: need.project.name.clone().into(),
                     },
                 )
