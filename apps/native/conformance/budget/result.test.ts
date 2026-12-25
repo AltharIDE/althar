@@ -44,3 +44,26 @@ test('the comparison says how the functions’ order has aged, and holds it to n
   equal(passed, true)
   match(beside.join('\n'), /60 of 1,000 functions are gone \(6\.0%\).*WARNING/)
 })
+
+test('the software driver is left out, its files and what it holds with nothing asked of it, and each figure is said', () => {
+  const alone = (total: number, driver: number, idle: number) => {
+    const once = {
+      anon: total - driver,
+      file: driver,
+      shmem: 0,
+      total,
+      driver,
+      filesOut: total - driver,
+      idle,
+      held: total - driver - idle,
+    }
+    const process = { role: 'window', mb: total, detail: {} }
+    const sample = { at: 0, total, alone: once, runtime: 0, whole: { total, alone: once }, foreign: 0, processes: [process] }
+    return summarise('settled', [sample as unknown as Sample])
+  }
+  const { passed, rows } = compare('ten-tasks', result('electron', alone(340, 0, 0)), result('native', alone(230, 60, 20)))
+  // 170 of 340 without the files alone is half; 150 of 340 is 44%.
+  equal(passed, true)
+  deepEqual(rows[0]?.slice(2, 4), ['340.0', '150.0'])
+  deepEqual(rows[0]?.slice(6, 10), ['340.0', '170.0', '340.0', '230.0'])
+})
