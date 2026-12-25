@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, within } from 'storybook/test'
 
+import { LONG_WORD, keepsIn } from '../../storybook/longWord'
 import { States } from '../../storybook/States'
 import { NoOutputs } from './NoOutputs'
 
@@ -48,6 +49,14 @@ export const Working: Story = {
     await expect(c.getAllByRole('listitem')[0]).toHaveTextContent('backoff.ts')
   },
 }
+/** A file's name longer than its line is cut with …, and its title says the whole of it. */
+export const LongName: Story = {
+  args: { looked: [`src/${LONG_WORD}.ts`, ...LOOKED] },
+  play: async ({ canvas }) => {
+    await keepsIn(canvas.getByRole('list'))
+  },
+}
+
 /** Ended with nothing changed: the light still. */
 export const Ended: Story = { args: ENDED }
 /** Nowhere looked yet: only the words. */
