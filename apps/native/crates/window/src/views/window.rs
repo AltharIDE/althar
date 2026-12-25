@@ -79,6 +79,7 @@ use crate::model::Scope;
 use crate::navigation::origins::{Origins, on_view};
 use crate::navigation::tabs::{self, TabPlace, Tabs, TabsState};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
+use crate::shared::code::view::find_ahead;
 use crate::shared::composer::comments::Comments;
 use crate::shared::composer::open_coordinator::Coordinators;
 use crate::shared::conversation::live_thread::Composing;
@@ -341,6 +342,8 @@ pub struct WindowView {
     workspaces_open: bool,
     /// Why the window couldn't go to a workspace from it.
     workspaces_problem: Option<String>,
+    /// The window was all page, before there was a project: the tabs' strip comes to it.
+    all_page: std::cell::Cell<bool>,
     started: Instant,
     /// Once the first screen is up: what the window says then, once.
     first_screen: Option<Then>,
@@ -466,6 +469,7 @@ impl WindowView {
             workspaces_menu: None,
             workspaces_open: false,
             workspaces_problem: None,
+            all_page: Default::default(),
             started: cx.background_executor().now(),
             first_screen: None,
             warm: None,
@@ -668,7 +672,11 @@ impl WindowView {
             }
             _ => None,
         };
-        let from = on_view(&from, room);
+        let open = key_of(&from).and_then(|key| match self.screens.get(&key) {
+            Some(Screen::Board(project)) => project.read(cx).automations().read(cx).asked(),
+            _ => None,
+        });
+        let from = on_view(&from, room, open);
         self.origins.went(Some(&from), &place, by_tab);
         let first = self.navigator.is_first();
         let ready = match self.screen(&key, &place, cx) {
@@ -963,6 +971,10 @@ impl WindowView {
                 host,
                 move |_, cx| {
                     let _ = me.update(cx, |this, cx| {
+                        // Under the search, neither Escape nor a press on it closes it, as Electron's layers have it.
+                        if this.searching(cx) {
+                            return;
+                        }
                         this.phones = None;
                         cx.notify();
                     });
@@ -1055,6 +1067,11 @@ impl WindowView {
                 {
                     this.navigator.prepare(&place);
                     this.sync(cx);
+                    if let (At::Thread { thread_id }, Some(workspace)) =
+                        (&place.at, this.opened.get(&place.workspace))
+                    {
+                        find_ahead(workspace, thread_id);
+                    }
                 }
             });
         })
@@ -1992,7 +2009,18 @@ impl WindowView {
             });
             self.finders.insert(place.workspace.clone(), finder);
         }
+        // Over Pair a phone, the keys stay with that, as Electron's trap on them has it.
+        if let Some(finder) = self.finders.get(&place.workspace) {
+            let takes = self.phones.is_none();
+            finder.update(cx, |finder, _| finder.takes_keys(takes));
+        }
         cx.notify();
+    }
+
+    /// Whether the search is open over the workspace on show.
+    fn searching(&self, cx: &App) -> bool {
+        (self.finders.get(&self.navigator.asked().workspace))
+            .is_some_and(|finder| !finder.read(cx).closed())
     }
 
     /// Asks where dictation said from anywhere goes: a project's coordinator, a task, an aside.
@@ -2231,6 +2259,10 @@ pub static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> impl IntoElement {
         loops::drawn_by(window);
+        #[cfg(feature = "test-hooks")]
+        if !self.broke {
+            super::breaking::window();
+        }
         let page = self.page(window, cx);
         match self.launching(cx) {
             // Over the bar too, which stands before the rest of the window.
@@ -2431,6 +2463,7 @@ impl WindowView {
         }
         // Before there is a project the window is all page.
         if let Some(start) = self.starting() {
+            self.all_page.set(true);
             return root
                 .relative()
                 .child(InFront::new(self.bar_over_start(window, cx)))
@@ -2513,12 +2546,13 @@ impl WindowView {
             })
             .child(self.page_start(window, cx))
             .child(div().flex_1().min_h_0().child(body))
-            // Over the window, out of its flow: the box and its scrim take no room among the screens.
+            // Over the window, out of its flow: the box and its scrim take no room among the screens. The search is
+            // over Pair a phone, being opened after it.
+            .children(self.phones.as_ref().map(parts::view))
             .children(self.finder_over(&workspace).map(|finder| {
                 let over = div().absolute().top_0().left_0().size_full();
                 over.child(parts::view(&finder))
             }))
-            .children(self.phones.as_ref().map(parts::view))
             .children(self.link_refused(cx))
             .children(self.dictation.as_ref().map(parts::view))
             .children(

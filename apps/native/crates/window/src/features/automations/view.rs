@@ -265,6 +265,26 @@ impl AutomationsScreen {
         self.show(Some(Open::One(one)), cx);
     }
 
+    /// The one open, as an address names it: by its id, or `new`.
+    pub fn asked(&self) -> Option<String> {
+        self.open.as_ref().map(|open| match open {
+            Open::New(..) => "new".to_owned(),
+            Open::One(one) => one.id().to_owned(),
+        })
+    }
+
+    /// Which page of them it is, of those opened here: another keeps nothing half written on the one before.
+    pub fn opened(&self) -> usize {
+        self.opened
+    }
+
+    /// What an address asks: one by its id, or a new one. The one open already stays, with what is half written on it.
+    pub fn visit(&mut self, automation: &str, cx: &mut Context<AutomationsScreen>) {
+        if self.asked().as_deref() != Some(automation) {
+            self.open(automation, cx);
+        }
+    }
+
     fn show(&mut self, open: Option<Open>, cx: &mut Context<AutomationsScreen>) {
         self.open = open;
         self.opened += 1;

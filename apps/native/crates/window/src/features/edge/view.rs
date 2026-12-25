@@ -83,7 +83,7 @@ pub(crate) fn glance_of(model: &EdgeModel) -> HomeGlance {
     let (none, names) = (HashMap::new(), model.names());
     let home = model.home();
     home_glance_of(
-        home.as_ref(),
+        home.as_deref(),
         &Glancing {
             answered: model.answered(),
             merging: &HashSet::new(),

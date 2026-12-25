@@ -75,6 +75,9 @@ impl TaskScreen {
             _ => None,
         }));
         let queued = self.model.queued(head, items);
+        let stood = self.stands.of(&rounds.blocks, |block| {
+            matches!(block, RoundBlock::Block(Block::You(_)))
+        });
         let me = cx.entity().downgrade();
         let me_too = me.clone();
         let on_call: OnCall = {
@@ -286,7 +289,7 @@ impl TaskScreen {
         el(&STYLES, "face")
             .element(ThreadShellProvider::new(
                 shell,
-                moving(&head.task.id, &queued, moves, face),
+                moving(&head.task.id, &queued, moves, face).revision(stood),
             ))
             .into_any_element()
     }
@@ -566,10 +569,7 @@ impl TaskScreen {
         let me = cx.entity().downgrade();
         let tell = Rc::new(move |words: String, _: &mut Window, cx: &mut App| {
             let _ = me.update(cx, |this, cx| {
-                let sending = this.model.send(&words, false, None, Default::default());
-                this.model.scope().detach(async move {
-                    sending.await;
-                });
+                this.model.say_to_lead(&words);
                 cx.notify();
             });
         });

@@ -26,6 +26,7 @@ struct Scope(Lists);
 pub struct MessageMotion {
     id: ElementId,
     version: Version,
+    options: Options,
     child: AnyElement,
 }
 
@@ -41,8 +42,27 @@ impl MessageMotion {
         MessageMotion {
             id: id.into(),
             version: vec![("queue".into(), queued), ("thread".into(), thread)],
+            options: Options::default(),
             child: child.into_any_element(),
         }
+    }
+
+    /// What else the messages' places stand on, as [`Options::revision`] has it: a card among them folding to a line.
+    pub fn revision(mut self, revision: u64) -> MessageMotion {
+        self.options.revision = revision;
+        self
+    }
+
+    /// What else stands under them, as [`Options::under`] has it: a reply coming in after the last.
+    pub fn under(mut self, under: u64) -> MessageMotion {
+        self.options.under = under;
+        self
+    }
+
+    /// The conversation is shown again: its messages come in ([`Options::appear`]).
+    pub fn appear(mut self, appear: bool) -> MessageMotion {
+        self.options.appear = appear;
+        self
     }
 }
 
@@ -50,7 +70,7 @@ impl RenderOnce for MessageMotion {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let held = (self.id.clone(), "scope");
         let held = window.use_keyed_state(held, cx, |_, _| None::<Rc<Scope>>);
-        let lists = list_motion(self.id, self.version, Options::default(), window, cx);
+        let lists = list_motion(self.id, self.version, self.options, window, cx);
         // The same while nothing moves: another would have every message kept from the last frame drawn again.
         let was = held.read(cx).clone();
         let scope = match was.filter(|was| lists.rest_as(&was.0, cx)) {

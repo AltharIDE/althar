@@ -5,6 +5,7 @@ mod support;
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use althar_client::Failed;
 use althar_client::reads::keys;
@@ -12,9 +13,10 @@ use althar_contract::{
     BoardTaskPlan, CoordinatorSnapshot, ErrorCode, ErrorCodeNotFound, PlanStepKey, TaskCard,
     TaskEnd, WorksIn,
 };
+use althar_store::screens::Thread;
 use althar_store::sync::GATHER;
 use althar_store::testing::ChangeOptions;
-use althar_store::wire::CollectionKey;
+use althar_store::wire::{CollectionKey, KeptObject};
 use althar_window::data::boards::board_snapshot_of;
 use althar_window::features::project::model::ProjectModel;
 use althar_window::features::project::plan_card::{PlanNow, Plans};
@@ -645,6 +647,36 @@ fn words_said_from_elsewhere_start_the_agent_picked_and_wait_in_the_composer_whe
         composing.drafts.text(talk.draft()),
         "Half written\n\nAnd this."
     );
+}
+
+/// Forgetting the conversation, pressed before a clear has answered: what the clear took stays gone.
+#[test]
+fn forgetting_the_conversation_as_its_view_clears_brings_nothing_back() {
+    let view = view();
+    let (talk, _) = talk(&view);
+    let said = KeptObject::from_json(json!({
+        "kind": "item", "id": "m1", "threadId": "thc", "at": 1,
+        "item": {
+            "id": "m1", "kind": "user_message", "sequence": 1, "agentId": null,
+            "createdAt": "2026-10-01T10:00:00.000Z",
+            "content": { "text": "Why does it wait?", "links": [], "pictures": [], "files": [] },
+        },
+    }))
+    .unwrap_or_else(|failed| panic!("an item: {failed}"));
+    let synced = view.opened.workspace.synced();
+    let thread = synced.store().screens().thread("thc");
+    let empty = thread.read(&synced.snapshot());
+    talk.read(&Arc::new(Thread {
+        items: vec![Arc::new(said)],
+        ..(*empty).clone()
+    }));
+    view.opened.calls.hold("ClearView");
+    view.opened.calls.hold("ForgetConversation");
+    assert_eq!(talk.items().len(), 1);
+    talk.clear(false);
+    assert!(talk.items().is_empty());
+    talk.clear(true);
+    assert!(talk.items().is_empty());
 }
 
 #[test]

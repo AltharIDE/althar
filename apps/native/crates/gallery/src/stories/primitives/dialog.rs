@@ -10,6 +10,7 @@ pub fn register(registry: &mut Registry) {
     registry.story("primitives-dialog--handing-on", handing_on);
     registry.story("primitives-dialog--stepping-back", stepping_back);
     registry.story("primitives-dialog--giving-focus-back", giving_focus_back);
+    registry.story("primitives-dialog--closing", giving_focus_back);
 }
 
 /// `SteppingBack`: two pages of one dialog, its render's `useState` keeping which; on the second, Back and Escape
@@ -59,7 +60,7 @@ fn stepping_back(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement
     dialog.into_any_element()
 }
 
-/// `GivingFocusBack`: a button opens the dialog, which goes once closed, as its render's `useState` keeps.
+/// `GivingFocusBack` and `Closing`: a button opens the dialog, which goes once closed, as its render's `useState` keeps.
 fn giving_focus_back(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let id = props.id();
     let shown = window.use_keyed_state((id.clone(), "shown"), cx, |_, _| false);

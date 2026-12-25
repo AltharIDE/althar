@@ -141,6 +141,8 @@ impl TaskScreen {
             .changes
             .iter()
             .filter(|one| one.state.as_str() == "open")
+            // One the person chose to leave open isn't offered again beside those that wouldn't close.
+            .filter(|one| (abandoning.left.as_ref()).is_none_or(|left| left.contains(&one.url)))
             .collect();
         let merged = task
             .changes
@@ -159,7 +161,7 @@ impl TaskScreen {
                     host: crate::shared::words::product_name(one.product).into(),
                 })
                 .collect(),
-            abandoned: abandoning.abandoned,
+            abandoned: abandoning.left.is_some(),
             merged: merged.map(|one| AbandonMerged {
                 name: format!("{} {}{}", one.short, one.prefix, one.number.get()).into(),
                 commits: task
@@ -196,14 +198,12 @@ impl TaskScreen {
                 let going = model.abandon(close);
                 let _ = me.update(cx, |_, cx| {
                     cx.spawn(async move |this, cx| {
-                        let abandoned = going.await;
+                        let Some(left) = going.await else { return };
                         let _ = this.update(cx, |this, cx| {
-                            if !abandoned {
-                                return;
-                            }
-                            // One its host wouldn't close stays offered, with why.
-                            this.abandoning =
-                                this.model.error().map(|_| Abandoning { abandoned: true });
+                            // One its host wouldn't close stays offered, with why; not to a person who closed the dialog.
+                            this.abandoning = (this.abandoning.take())
+                                .filter(|_| !left.is_empty())
+                                .map(|_| Abandoning { left: Some(left) });
                             cx.notify();
                         });
                     })

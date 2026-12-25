@@ -178,3 +178,21 @@ fn a_team_saved_shows_until_the_task_reads_otherwise() {
         "codex"
     );
 }
+
+#[test]
+fn a_late_refusal_leaves_the_review_where_the_person_put_it_since() {
+    let opened = opened();
+    let changes = SmallChanges::new(opened.workspace.clone(), &opened.scope);
+    let card = card(json!({}));
+    let now = |changes: &SmallChanges| shown(&card, &changes.pressed("t1"), None, &[], |_| None);
+    let gone = ErrorCode::NotFound(ErrorCodeNotFound::default());
+    opened.calls.refuse("MakeItAFullTask", gone);
+    opened.calls.hold("MakeItAFullTask");
+    opened.calls.accept("SetReviewAfterMerge");
+    changes.choose(&card, &now(&changes), When::Before);
+    changes.choose(&card, &now(&changes), When::None);
+    opened.runtime.run();
+    assert!(opened.calls.let_go("MakeItAFullTask"));
+    opened.runtime.run();
+    assert_eq!(now(&changes).when, When::None);
+}

@@ -143,11 +143,12 @@ pub fn focus_shows(window: &Window) -> bool {
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, Div, Element, ElementId, Entity, FocusHandle, Global,
-    GlobalElementId, Hsla, InspectorElementId, IntoElement, KeyDownEvent, KeyUpEvent, LayoutId,
-    MouseButton, Pixels, Rgba, SharedString, StatefulInteractiveElement, Styled, Window,
+    AnyElement, App, AvailableSpace, Bounds, BoxShadow, Div, Element, ElementId, Entity,
+    FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, IntoElement, KeyDownEvent,
+    KeyUpEvent, LayoutId, MouseButton, Pixels, Rgba, SharedString, StatefulInteractiveElement,
+    Styled, Window,
     base::{Interpolate, Transition, transition},
-    div, point, px,
+    canvas, div, point, px, size,
 };
 
 use crate::{
@@ -343,17 +344,12 @@ pub fn own_ids<'a>(
 /// base.css's focus ring round a part whose corners are `radius`, `offset` outside its edge (`outline-offset`):
 /// `1.5px solid var(--signal)`, its corners following the part's as Chromium draws an outline round rounded corners.
 /// Put it last in a part that is `relative`, so it's drawn over what the part holds, as an outline is.
-pub fn focus_ring(radius: f32, offset: f32, cx: &App) -> Div {
-    focus_ring_in(
-        radius,
-        offset,
-        colour(tokens::root::focus_ring(cx.theme().tokens)),
+pub fn focus_ring(radius: f32, offset: f32, cx: &App) -> impl IntoElement + use<> {
+    let ink = colour(tokens::root::focus_ring(cx.theme().tokens));
+    round_what_holds_it(
+        outline(radius, offset, FOCUS_WIDTH, ink),
+        offset + FOCUS_WIDTH,
     )
-}
-
-/// [`focus_ring`] in another colour, where a part sets its own `outline-color` (on ink, a lighter violet).
-pub fn focus_ring_in(radius: f32, offset: f32, ink: Hsla) -> Div {
-    outline(radius, offset, tokens::root::FOCUS_RING_WIDTH, ink)
 }
 
 /// An `outline` of `width` round a part whose corners are `radius`, `offset` outside its edge, as Chromium draws one
@@ -371,8 +367,32 @@ pub fn outline(radius: f32, offset: f32, width: f32, ink: Hsla) -> Div {
         .border_color(ink)
 }
 
+/// An [`outline`] `out` past the box it is put in, on every side, laid out by itself: the box it is in, and what scrolls
+/// that one, hold nothing more for it. Put it last, as [`focus_ring`].
+pub fn round_what_holds_it(ring: Div, out: f32) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let side = |length: Pixels| (length + px(2. * out)).max(px(0.));
+            let around = size(side(bounds.size.width), side(bounds.size.height));
+            let mut ring = (ring.relative().inset_0())
+                .w(around.width)
+                .h(around.height)
+                .into_any_element();
+            let at = bounds.origin - point(px(out), px(out));
+            ring.prepaint_as_root(at, around.map(AvailableSpace::Definite), window, cx);
+            ring
+        },
+        |_, mut ring, window, cx| ring.paint(window, cx),
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// base.css's `outline-offset`, for a part that sets none of its own.
 pub const FOCUS_OFFSET: f32 = tokens::root::FOCUS_RING_OFFSET;
+
+/// How wide base.css's ring is.
+pub const FOCUS_WIDTH: f32 = tokens::root::FOCUS_RING_WIDTH;
 
 /// A colour as CSS interpolates one between two: in sRGB, its channels premultiplied by its alpha, so a fade to
 /// transparent keeps its hue.
@@ -513,7 +533,7 @@ pub fn faded(list: &[tokens::Shadow], share: f32) -> Vec<BoxShadow> {
 /// where it was, on what may be there no longer. What the focus changes of what was drawn before it is drawn after.
 pub fn focus_as_drawn(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
     focus.focus(window, cx);
-    window.defer(cx, |window, _| window.refresh());
+    window.defer(cx, |window, _| window.draw_what_changed());
 }
 
 /// A control's own `FocusHandle`, kept with it across frames, for as long as it is drawn: hidden with its screen, it has no

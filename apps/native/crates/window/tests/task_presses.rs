@@ -11,7 +11,7 @@ use althar_contract::{
     ApiError, ErrorCode, ErrorCodeDraftChanged, ErrorCodeDraftChangedWhat, ErrorCodeNotFound,
     ThreadSnapshot,
 };
-use althar_window::features::task::model::TaskModel;
+use althar_window::features::task::model::{TaskModel, ToClose};
 use althar_window::shared::conversation::Composing;
 use althar_window::shared::conversation::picks::Picks;
 use althar_window::shared::thread::blocks::Block;
@@ -366,4 +366,98 @@ fn what_is_asked_of_the_lead_from_a_page_leaves_what_the_person_is_writing() {
     let sent = view.opened.calls.made_of("Send");
     assert_eq!(sent[0]["body"], "Run it again");
     assert_eq!(drafts.text(view.model.draft()), "And then");
+}
+
+/// Bringing a pull request's commits in, or settling a conflict, is asked from its outputs, most often once its lead has
+/// gone: asked of nobody, it would wait in the queue for good.
+#[test]
+fn what_its_outputs_ask_of_the_lead_starts_it_where_none_is_on_the_task() {
+    let view = view(json!({
+        "phase": "ready", "lead": { "agentId": "claude-code", "model": "opus", "account": null },
+    }));
+    view.opened.calls.accept("Send");
+    view.opened
+        .calls
+        .answer("StartSession", |_| Ok(json!("s1")));
+    view.model.say_to_lead("Merge what it has");
+    view.opened.runtime.run();
+    assert_eq!(
+        view.opened.calls.made_of("Send")[0]["body"],
+        "Merge what it has"
+    );
+    let started = view.opened.calls.made_of("StartSession");
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0]["agentId"], "claude-code");
+}
+
+#[test]
+fn an_earlier_answer_on_an_issue_never_takes_back_the_later_one() {
+    let issue = json!({
+        "key": "KES-1", "ref": "KES-1", "link": "link-KES-1", "product": "linear", "title": "One",
+        "url": "https://linear.app", "status": { "name": "Todo", "category": "todo" },
+        "priority": null, "container": null,
+    });
+    let view = view(json!({ "fromIssues": [issue] }));
+    view.opened.calls.accept("SetTaskIssuePart");
+    view.opened.calls.hold("SetTaskIssuePart");
+    view.model.set_issue_part(true, "link-KES-1");
+    view.model.set_issue_part(false, "link-KES-1");
+    view.opened.runtime.run();
+    assert_eq!(view.task().issue_part_of, Some(false));
+    // The later one is answered first.
+    assert!(view.opened.calls.let_go_last("SetTaskIssuePart"));
+    view.opened.runtime.run();
+    assert_ne!(view.task().issue_part_of, Some(true));
+}
+
+fn to_close(url: &str) -> ToClose {
+    ToClose {
+        url: url.to_owned(),
+        name: url.to_owned(),
+        delete_branch: true,
+    }
+}
+
+#[test]
+fn abandoned_only_what_its_host_wouldnt_close_is_offered_again() {
+    let change = |number: u32| {
+        json!({
+            "additions": 1, "changedFiles": 1, "checks": null, "deletions": 0, "draft": false, "head": "h",
+            "listening": true, "localHead": "h", "noun": "pull request", "number": number, "prefix": "#",
+            "product": "github", "repository": "kestrel/web", "short": "PR", "slug": null, "state": "open",
+            "title": "Add a retry", "unpushed": 0, "url": format!("pr-{number}"), "diverged": null,
+        })
+    };
+    let view = view(json!({ "changes": [change(1), change(2), change(3)] }));
+    let abandons = |close: Vec<ToClose>| {
+        let left = Rc::new(std::cell::RefCell::new(None));
+        let (to, going) = (left.clone(), view.model.abandon(close));
+        view.opened
+            .scope
+            .detach(async move { *to.borrow_mut() = going.await });
+        view.opened.runtime.run();
+        left.take()
+    };
+    view.opened.calls.accept("AbandonTask");
+    view.opened.calls.answer("ClosePullRequest", |asked| {
+        if asked["url"] == "pr-2" {
+            Err(Failed::said("It is locked."))
+        } else {
+            Ok(json!({ "branch": null }))
+        }
+    });
+    // The third is left open, as the person chose.
+    let left = abandons(vec![to_close("pr-1"), to_close("pr-2")]);
+    assert_eq!(left, Some(vec!["pr-2".to_owned()]));
+    assert!(view.model.error().is_some());
+    // Closed, its branch kept: said, with nothing left to offer.
+    view.opened.calls.answer("ClosePullRequest", |_| {
+        Ok(json!({ "branch": "It is protected." }))
+    });
+    assert_eq!(abandons(vec![to_close("pr-1")]), Some(Vec::new()));
+    assert!(view.model.error().is_some());
+    view.opened
+        .calls
+        .answer("AbandonTask", |_| Err(Failed::said("Not now.")));
+    assert_eq!(abandons(vec![to_close("pr-1")]), None);
 }

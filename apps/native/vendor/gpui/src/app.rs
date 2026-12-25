@@ -1861,11 +1861,18 @@ impl App {
                     // this didn't cause any issues on non windows platforms as it seems we always won the race to on_request_frame
                     // on windows we quite frequently lose the race and return a window that has never rendered, which leads to a crash
                     // where DispatchTree::root_node_id asserts on empty nodes
-                    let clear = window.draw(cx);
-                    clear.clear(cx);
+                    let drawn = catching(|| window.draw(cx).clear(cx));
+                    let panicked = drawn.is_err().then(|| window.panicked());
 
                     cx.window_handles.insert(id, window.handle);
                     cx.windows.get_mut(id).unwrap().replace(Box::new(window));
+                    // It can't be drawn from its first frame: it is given up as one that can't be later on is.
+                    if let Err(thrown) = drawn {
+                        if !panicked.is_some_and(|panicked| cx.goes_on_past(panicked)) {
+                            resume_unwind(thrown);
+                        }
+                        let_go(thrown);
+                    }
                     Ok(handle)
                 }
                 Err(e) => {
@@ -2654,6 +2661,8 @@ impl App {
     }
 
     fn apply_defer_effect(&mut self, callback: Box<dyn FnOnce(&mut Self) + 'static>) {
+        // A handler of its own: what put it off told of isn't all that it changes.
+        crate::touched::begin();
         callback(self);
     }
 

@@ -1579,7 +1579,7 @@ impl RenderOnce for MenuSegments {
                 segment = Pointer::track(&id, segment, window, cx);
                 let (on_up, on_key) = (self.on_change.clone(), self.on_change.clone());
                 let (value_up, value_key) = (option.value.clone(), option.value.clone());
-                let focus_move = focus.clone();
+                let (focus_move, menu_key) = (focus.clone(), menu.clone());
                 segment = segment
                     .on_mouse_move(move |_, window, cx| {
                         if !focus_move.is_focused(window) {
@@ -1594,7 +1594,9 @@ impl RenderOnce for MenuSegments {
                         cx.stop_propagation();
                     })
                     .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        let key = event.keystroke.key.as_str();
+                        let space = key == "space" && !menu_key.typing_ahead(cx);
+                        if key == "enter" || space {
                             if let Some(on) = on_key.as_ref().filter(|_| !checked) {
                                 on(value_key.clone(), window, cx);
                             }
@@ -2110,6 +2112,50 @@ mod plays {
         after(Duration::from_secs(1), cx);
         assert!(!has(accesskit::Role::Menu, cx));
         assert!(has(accesskit::Role::Tooltip, cx));
+    }
+
+    /// While letters typed add up, Space is one of them, on a setting's choices as on any item (Radix's `isTypingAhead`): it
+    /// chooses once they no longer do, and Enter chooses at once.
+    #[test]
+    fn space_after_letters_chooses_none_of_a_settings_choices() {
+        use crate::{
+            harness::{Count, typed},
+            primitives::{MenuSegment, MenuSegments},
+        };
+
+        let chosen = Count::default();
+        let app = Box::leak(Box::new(app()));
+        let told = chosen.clone();
+        let cx = open(app, move |_, _| {
+            let told = told.clone();
+            let segment = |value: &'static str, label: &'static str| MenuSegment {
+                value: value.into(),
+                label: label.into(),
+                description: None,
+            };
+            Menu::new("more", Button::new("trigger", "Other"), "Other")
+                .child(
+                    MenuSegments::new(
+                        "Resolve conflicts",
+                        "on",
+                        vec![segment("on", "Always"), segment("off", "Never")],
+                    )
+                    .on_change(move |_, _, _| told.bump()),
+                )
+                .into_any_element()
+        });
+        let button = named(accesskit::Role::Button, "Other", cx).bounds.center();
+        click(button, cx);
+        after(Duration::from_millis(300), cx);
+        typed("n", cx);
+        keys("space", cx);
+        assert_eq!(chosen.get(), 0, "Space is a letter still");
+        typed("n", cx);
+        keys("enter", cx);
+        assert_eq!(chosen.get(), 1);
+        after(Duration::from_millis(1100), cx);
+        keys("space", cx);
+        assert_eq!(chosen.get(), 2);
     }
 
     /// Going, a menu has no focus, nor what is around it, as `inert` has it on the web: its button takes it once the menu

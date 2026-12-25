@@ -39,7 +39,7 @@ use althar_kit_thread::gallery::{Gallery, GalleryProps, GalleryShot};
 use althar_kit_thread::mcp_act::McpAct;
 use althar_kit_thread::merge_line::{MergeLine, MergeLineProps, MergeLineRow};
 use althar_kit_thread::note_details::NoteDetails;
-use althar_kit_thread::part::{Held, lazy};
+use althar_kit_thread::part::{Held, Landing, lazy};
 use althar_kit_thread::permission::{Allowed, AllowedItem, AllowedProps};
 use althar_kit_thread::plan::{Plan, PlanStep};
 use althar_kit_thread::question::{
@@ -461,11 +461,15 @@ pub fn linked_words(text: &str, links: &[Link]) -> Vec<LinkedPiece> {
         }
         (from..=units.len().checked_sub(label.len())?).find(|at| units[*at..].starts_with(label))
     };
-    let mut placed: Vec<(usize, &Link)> = links.iter().enumerate().collect();
-    placed.sort_by(|(a_order, a), (b_order, b)| match (a.at, b.at) {
-        (Some(a), Some(b)) => a.total_cmp(&b),
-        _ => a_order.cmp(b_order),
-    });
+    // One that doesn't say where it starts goes after what it was given after.
+    let mut after = 0.;
+    let mut placed: Vec<(f64, &Link)> = (links.iter())
+        .map(|link| {
+            after = link.at.unwrap_or(after);
+            (after, link)
+        })
+        .collect();
+    placed.sort_by(|(a, _), (b, _)| a.total_cmp(b));
     let mut pieces = Vec::new();
     let mut from = 0;
     for (_, link) in placed {
@@ -1381,7 +1385,7 @@ impl Draws {
             .join("\n\n");
         // At work, what it said on the way so far; once it answers, that folds with the rest of its work.
         let working = block.live && !block.answering;
-        let mut held = Vec::new();
+        let mut held = Landing::default();
         if !block.work.is_empty() {
             let on_the_way = if working {
                 block
@@ -1408,7 +1412,7 @@ impl Draws {
             let took = time
                 .as_ref()
                 .map_or_else(|| block.took.clone(), |time| duration(time.work));
-            held.push(self.worked_for(
+            let worked = self.worked_for(
                 &block.id,
                 &took,
                 time.as_ref(),
@@ -1418,26 +1422,31 @@ impl Draws {
                 trail,
                 window,
                 cx,
-            ));
+            );
+            held.add("worked", [worked]);
         }
-        held.extend(self.rule_receipt(&block.id, &block.parts, window, cx));
+        held.add(
+            "receipt",
+            self.rule_receipt(&block.id, &block.parts, window, cx),
+        );
         for (at, part) in block.said.iter().enumerate() {
             let ends = last && !block.live && at + 1 == block.said.len();
             match part {
                 // The thread's last turn, where it failed: the problem with its ways out beside it.
                 Part::Notice(notice) if ends && notice.tone == NoticeItemContentSeverity::Error => {
-                    held.push(self.failed_turn(notice, block.agent_id.as_deref(), true));
+                    let failed = self.failed_turn(notice, block.agent_id.as_deref(), true);
+                    held.add(&notice.id, [failed]);
                 }
-                part => held.extend(self.part(part, window, cx)),
+                part => held.add(part.id(), self.part(part, window, cx)),
             }
         }
-        held.extend(self.handed_back(&block.id, &block.handed));
+        held.add("handed", self.handed_back(&block.id, &block.handed));
         let mut turn = Turn::new(
             id_of("turn", &block.id),
             self.speaker(block.agent_id.as_deref(), block.model.as_deref()),
         )
         .at(block.at.clone())
-        .held(held);
+        .landing(held);
         if !copy.is_empty() && !block.live {
             turn = turn.copy(copy);
         }
@@ -2246,6 +2255,24 @@ mod tests {
             }
         );
         assert_eq!(placed[0], LinkedPiece::Words("test / linux and ".into()));
+    }
+
+    /// Sorted by an order that holds for any three of them, or the sort itself panics.
+    #[test]
+    fn links_many_labels_where_only_some_say_where_they_start() {
+        let text: String = (0..64).map(|n| format!("l{n:02} ")).collect();
+        let links: Vec<Link> = (0..64)
+            .map(|n| {
+                let at = (n % 3 != 0).then(|| f64::from((n * 37) % 64 * 4));
+                link(&format!("l{:02}", (n * 37) % 64), "u", at)
+            })
+            .collect();
+        let pieces = linked_words(&text, &links);
+        assert!(
+            pieces
+                .iter()
+                .any(|piece| matches!(piece, LinkedPiece::Link { .. }))
+        );
     }
 
     #[test]

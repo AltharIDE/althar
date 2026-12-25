@@ -116,7 +116,7 @@ pub use notice::{Notice, NoticeProps};
 pub use overlay::{
     Align, EscapeKey, InLayer, Layer, OWN_ESCAPE, OnEscape, OpenWith, Opener, Opening, Outside,
     OverlayBoundary, Placement, Presses, WithOverlay, after_frame, current_layer, focus_first,
-    loop_tab, overlaid,
+    give_focus_back, loop_tab, overlaid,
 };
 pub use panel::Panel;
 pub use path::{Path, spoken_path};
@@ -134,6 +134,6 @@ pub use spinner::{Spinner, SpinnerProps, SpinnerSize, SpinnerTone};
 pub use split_button::{SplitButton, SplitButtonProps};
 pub use step_track::{StepTrack, TrackItem, track_of};
 pub use switch::{Switch, SwitchProps};
-pub use tabbing::Tabbing;
+pub use tabbing::{Tabbing, bind as bind_tabs, leave_areas};
 pub use task_glyph::TaskGlyph;
 pub use visually_hidden::VisuallyHidden;

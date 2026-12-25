@@ -41,8 +41,8 @@ use std::{
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, DispatchPhase, Element, ElementId, Entity,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent,
-    MouseUpEvent, Notes, ParentElement, Pixels, Point, SharedString, Size, Styled, WeakEntity,
-    Window, div, point, px,
+    MouseMoveEvent, MouseUpEvent, Notes, ParentElement, Pixels, Point, ScrollEvent, SharedString,
+    Size, Styled, WeakEntity, Window, div, point, px,
 };
 
 use crate::{dom::Unsaid, primitives::Provide};
@@ -71,8 +71,16 @@ pub struct Options {
     /// moves nothing, its items having gone with it, and stops what of ours moved them.
     pub steady: bool,
     /// What else its items' places stand on, such as what makes one taller: another than the last frame's is an update,
-    /// though the lists hold what they did.
+    /// though the lists hold what they did. Not where a hand scrolled since the last frame, as what stands elsewhere then
+    /// is moved by it; the web reads where each stands just before it changes the page, the scroll included.
     pub revision: u64,
+    /// What else stands under its items, such as what comes after them in a thread: another than the last frame's is an
+    /// update in which only what goes down slides. What goes up then goes with the view, as it goes on to the end after
+    /// what came; what comes down is held there at once, as what stands under it grew less.
+    pub under: u64,
+    /// Drawn again where its room was not (a pane shown again): what it holds comes in as it is first drawn, where no more
+    /// than [`FRESH`] of it is drawn, as the web's list around it has it.
+    pub appear: bool,
 }
 
 /// Its lists' keys, list by list: what its items' places stand on.
@@ -177,6 +185,8 @@ struct Update {
     /// Drawn in the list they were in, after other items than before: they are to slide.
     pushed: HashSet<SharedString>,
     shifted: bool,
+    /// Only what stands under them changed: what goes up stays with the view.
+    down_only: bool,
 }
 
 #[derive(Default)]
@@ -199,6 +209,11 @@ struct State {
     gone: Vec<Gone>,
     copies: HashMap<SharedString, Copy>,
     revision: u64,
+    under: u64,
+    /// A hand has turned the wheel, or moved while held, since the last frame.
+    hand: bool,
+    /// What it holds is coming in as it is first drawn, until it is counted.
+    appearing: bool,
     lines: HashMap<SharedString, Line>,
     /// The items a line within holds still this frame.
     held: HashSet<SharedString>,
@@ -281,12 +296,24 @@ impl State {
         self.held.clear();
         self.placed.clear();
         self.notes.empty();
+        let hand = std::mem::take(&mut self.hand);
         let Some(was) = self.version.replace(lists) else {
+            (self.revision, self.under) = (options.revision, options.under);
+            if options.appear {
+                self.appearing = true;
+                let keys = self.version.iter().flatten().flat_map(|(_, keys)| keys);
+                let number = self.updates;
+                self.entering
+                    .extend(keys.map(|key| (key.clone(), (now, number))));
+            }
             return;
         };
         let revised = std::mem::replace(&mut self.revision, options.revision) != options.revision;
+        let grown = std::mem::replace(&mut self.under, options.under) != options.under;
+        let (revised, grown) = (revised && !hand, grown && !hand);
         let lists = self.version.as_ref().expect("just put");
-        if (*lists == was && !revised) || still {
+        let down_only = *lists == was && !revised;
+        if (down_only && !grown) || still {
             return;
         }
         let list_of = |version: &Version| -> HashMap<SharedString, SharedString> {
@@ -359,6 +386,7 @@ impl State {
             travelled,
             pushed,
             shifted: false,
+            down_only,
         });
     }
 
@@ -433,6 +461,7 @@ impl State {
                 let goes = !(travel && seen)
                     && !self.reduced
                     && moved_from(from, laid)
+                    && !(update.down_only && laid.origin.y < from.origin.y)
                     && !resized(from, laid)
                     && !(offscreen(from, viewport) && offscreen(laid, viewport));
                 if goes {
@@ -489,7 +518,12 @@ impl State {
 
     /// Everything drawn: what the lists hold and no longer draw (its lane folded away, or nothing of it shown yet) is gone
     /// from where it stood, and fades there, as what they no longer hold does.
-    fn drawn(&mut self, now: Instant) {
+    fn drawn(&mut self, now: Instant) -> bool {
+        // Much of it at once is a list drawn afresh: what was coming in is there.
+        let afresh = std::mem::take(&mut self.appearing) && self.placed.len() > FRESH;
+        if afresh {
+            self.entering.clear();
+        }
         let undrawn: Vec<SharedString> = (self.stood.keys())
             .filter(|key| !self.placed.contains(*key))
             .cloned()
@@ -504,6 +538,7 @@ impl State {
                 self.fade(copy, stood, now, self.updates);
             }
         }
+        afresh
     }
 
     /// What goes fades where it stood.
@@ -966,7 +1001,9 @@ impl Element for Root {
         let now = cx.background_executor().now();
         // What goes, as its own copy where it stood, above the page.
         let going: Vec<(Copy, Bounds<Pixels>, Transform)> = self.state.update(cx, |state, _| {
-            state.drawn(now);
+            if state.drawn(now) {
+                window.request_animation_frame();
+            }
             state.update = None;
             let (reduced, pop) = (state.reduced, pop_of(state));
             state
@@ -1016,6 +1053,19 @@ impl Element for Root {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // A hand that scrolls, by the wheel or a bar it drags.
+        let state = self.state.clone();
+        window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
+            if phase == DispatchPhase::Capture {
+                state.update(cx, |state, _| state.hand = true);
+            }
+        });
+        let state = self.state.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+            if phase == DispatchPhase::Capture && event.pressed_button.is_some() {
+                state.update(cx, |state, _| state.hand = true);
+            }
+        });
         // Before what the items hear, so that they hear a press going up first.
         let state = self.state.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
@@ -1161,6 +1211,10 @@ mod tests {
     }
 
     fn board(lanes: Version, reduced: bool) -> Drawn {
+        board_with(lanes, reduced, Options::default())
+    }
+
+    fn board_with(lanes: Version, reduced: bool, options: Options) -> Drawn {
         let app = Box::leak(Box::new(TestAppContext::build(
             TestDispatcher::new(0),
             None,
@@ -1169,7 +1223,7 @@ mod tests {
         let (seen, copies): (Seen, Seen) = (Rc::default(), Rc::default());
         let (view, cx) = app.add_window_view(|_, _| Board {
             lanes,
-            options: Options::default(),
+            options,
             top: 0.,
             lane_width: 100.,
             tall: 20.,
@@ -1246,6 +1300,57 @@ mod tests {
         assert!((a - (20. - 20. * moved_by(100))).abs() <= SNAP, "{a}");
         drawn.after(400);
         assert_eq!((drawn.at("a"), drawn.at("b")), ((0., 20.), (0., 0.)));
+    }
+
+    /// What stands above them grows, and the lists hold what they did: they slide, unless a hand scrolled meanwhile.
+    #[test]
+    fn slides_what_another_revision_moves_but_not_what_a_hand_scrolled() {
+        let revised = Options {
+            revision: 1,
+            ..Options::default()
+        };
+        let mut drawn = board_with(lanes(&[&["a"]]), false, revised);
+        drawn.set(|it| (it.top, it.options.revision) = (40., 2));
+        assert_eq!(drawn.at("a"), (0., 0.), "from where it stood");
+        drawn.after(500);
+        assert_eq!(drawn.at("a"), (0., 40.));
+        drawn.cx.simulate_event(ScrollEvent::default());
+        drawn.set(|it| (it.top, it.options.revision) = (0., 3));
+        assert_eq!(drawn.at("a"), (0., 0.), "there at once");
+    }
+
+    /// What comes under them in a thread has the view go on after it, which moves them up and is no move of theirs; what
+    /// shrinks under them brings them down, and they slide.
+    #[test]
+    fn slides_only_what_goes_down_as_what_is_under_it_changes() {
+        let under = Options {
+            under: 1,
+            ..Options::default()
+        };
+        let mut drawn = board_with(lanes(&[&["a"]]), false, under);
+        drawn.set(|it| (it.top, it.options.under) = (40., 2));
+        assert_eq!(drawn.at("a"), (0., 0.), "from where it stood, going down");
+        drawn.after(500);
+        drawn.set(|it| (it.top, it.options.under) = (0., 3));
+        assert_eq!(drawn.at("a"), (0., 0.), "there at once, going up");
+    }
+
+    /// A pane shown again brings in what it holds, but not more than [`FRESH`] of it.
+    #[test]
+    fn brings_in_what_it_is_drawn_again_with_where_told_to() {
+        let appear = Options {
+            appear: true,
+            ..Options::default()
+        };
+        let drawn = board_with(lanes(&[&["a", "b"]]), false, appear);
+        assert!(drawn.at("b").1 > 21., "rising: {:?}", drawn.at("b"));
+        let mut drawn = drawn;
+        drawn.after(300);
+        assert_eq!(drawn.at("b"), (0., 20.));
+        let many = lanes(&[&["a", "b", "c", "d", "e", "f", "g"]]);
+        let mut drawn = board_with(many, false, appear);
+        drawn.after(0);
+        assert_eq!(drawn.at("b"), (0., 20.), "drawn afresh");
     }
 
     #[test]

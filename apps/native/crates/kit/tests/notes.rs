@@ -35,6 +35,7 @@ enum Why {
 use Why::{Around, Cache, Event, Noted, Observed, Refused, Stays, Within};
 
 const KNOWN: &[(&str, &str, Why)] = &[
+    ("kit/src/motion/arrivals.rs", "OPENED", Within),
     ("kit-board/src/card.rs", "BEGAN", Event),
     ("kit-board/src/card.rs", "OWN", Event),
     ("kit-reads/src/markdown/long.rs", "WHOLE", Observed),
@@ -48,7 +49,12 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/css/el.rs", "ROOT", Within),
     ("kit/src/css/reached.rs", "SEEN", Stays),
     ("kit/src/css/resolve.rs", "FRAMES", Cache),
+    // Said as a style in them is worked out, once for good: a copy's was, when it was drawn.
+    ("kit/src/css/resolve.rs", "MEASURED", Stays),
+    ("kit/src/css/resolve.rs", "QUERIES", Cache),
     ("kit/src/css/resolve.rs", "STYLES", Cache),
+    // What a box measured, told where it is laid out: a copy stands as large as it did.
+    ("kit/src/css/room.rs", "Rooms", Stays),
     ("kit/src/css/sticky.rs", "HOLDING", Around),
     ("kit/src/css/tree.rs", "MADE", Stays),
     ("kit/src/css/value.rs", "DEVICE", Within),
@@ -57,6 +63,8 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/files/picker.rs", "INPUTS", Observed),
     ("kit/src/forced.rs", "FORCERS", Observed),
     ("kit/src/half_written.rs", "KEPT", Event),
+    // Read as a place is first made, under the block that makes it; what it read then is kept in its own state.
+    ("kit/src/motion/arrivals.rs", "OPENED", Within),
     ("kit/src/motion/ended.rs", "WAITING", Observed),
     ("kit/src/motion/mod.rs", "SHUT", Observed),
     ("kit/src/motion/mod.rs", "SHUT_HEARD", Observed),
@@ -97,6 +105,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/text/inline.rs", "SAID", Refused),
     ("kit/src/text/inline.rs", "SHAPE", Within),
     ("kit/src/text/selection.rs", "WITHIN", Around),
+    ("window/src/data/boards.rs", "BOARDS", Cache),
     ("window/src/data/merges.rs", "SHARED", Stays),
     ("window/src/data/models.rs", "SHARED", Stays),
     (
@@ -153,10 +162,11 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/foundations/light/mod.rs", "Grains", Cache),
     ("kit/src/foundations/picture.rs", "Drawn", Cache),
     ("kit/src/foundations/picture.rs", "Read", Cache),
+    // The scale each picture was last drawn at, told as it is painted: one copied stands at the scale it did.
+    ("kit/src/foundations/picture.rs", "Scales", Stays),
     ("kit/src/links.rs", "OpenedBy", Event),
     ("kit/src/links.rs", "OutsideBy", Event),
     ("kit/src/motion/arrive.rs", "Openings", Event),
-    ("kit/src/motion/leave_behind.rs", "Modals", Event),
     ("kit/src/motion/named.rs", "Names", Noted),
     ("kit/src/primitives/filtered.rs", "Kept", Cache),
     ("kit/src/primitives/hover_card.rs", "PressedFocus", Event),
@@ -208,6 +218,12 @@ fn statics(text: &str) -> Vec<String> {
     found.extend((text.lines()).filter_map(|line| {
         let of = line.strip_prefix("impl ")?.split_once("Global for ")?.1;
         Some(of.split([' ', '<']).next()?.to_owned())
+    }));
+    found.extend((text.split("noted::<").skip(1)).filter_map(|of| {
+        let name = of.split([',', '>']).next()?;
+        name.chars()
+            .all(char::is_alphanumeric)
+            .then(|| name.to_owned())
     }));
     found
 }

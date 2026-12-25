@@ -161,6 +161,143 @@ fn a_long_list_and_long_code_in_part_are_laid_out_as_they_are_whole() {
     }
 }
 
+/// In a page that is all drawn, a text drawn in part itself is copied whole, and stands where it did after.
+#[test]
+fn all_of_a_long_text_is_copied_and_it_stays_where_it_is() {
+    use althar_kit::text::selection::{Selection, selectable};
+    use gpui_kit::{AppContext as _, Modifiers};
+
+    let blocks: String = (0..400).map(|at| format!("Said ({at}).\n\n")).collect();
+    let rows: String = (0..400)
+        .map(|at| format!("| {} | ({at}) |\n", "why ".repeat(at % 90)))
+        .collect();
+    for text in [blocks, format!("| a | b |\n| - | - |\n{rows}")] {
+        let mut app = app();
+        let selection = app.update(|cx| cx.new(|_| Selection::new()));
+        let handle = gpui_kit::ScrollHandle::new();
+        let cx = open(&mut app, {
+            let (text, handle, over) = (text.clone(), handle.clone(), selection.clone());
+            move |_, _| {
+                div()
+                    .id("scroller")
+                    .w(px(700.))
+                    .h(px(500.))
+                    .overflow_y_scroll()
+                    .track_scroll(&handle)
+                    .child(selectable(&over, {
+                        let page = althar_kit::css::El::new().id("page");
+                        page.element(Markdown::new("said", text.clone()))
+                    }))
+                    .into_any_element()
+            }
+        });
+        (0..60).for_each(|_| frame(cx));
+        handle.set_offset(gpui_kit::point(px(0.), px(-4_000.)));
+        (0..3).for_each(|_| frame(cx));
+        let shown = |cx: &mut gpui_kit::VisualTestContext| -> Vec<(String, f32)> {
+            let dom = cx.update(|window, _| althar_kit::observe::dom(window));
+            (dom.iter())
+                .filter(|one| matches!(&*one.tag, "td" | "p"))
+                .map(|one| (one.text.to_string(), f32::from(one.bounds.top()).round()))
+                .filter(|(_, top)| (16. ..516.).contains(top))
+                .collect()
+        };
+        let before = shown(cx);
+        assert!(before.len() > 3, "{before:?}");
+        selection.update(cx, |selection, cx| {
+            selection.select_all(cx);
+            selection.copy(cx);
+        });
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let copied = cx.update(|_, cx| cx.read_from_clipboard()).expect("a copy");
+        let copied = copied.text().expect("its words");
+        let missing = (0..400).filter(|at| !copied.contains(&format!("({at})")));
+        assert_eq!(missing.count(), 0, "{}", &text[..20]);
+        assert_eq!(shown(cx), before, "as it is copied");
+        for _ in 0..3 {
+            frame(cx);
+            assert_eq!(shown(cx), before, "after");
+        }
+        // From a press at its top to one with Shift far down it, all that is between them, never drawn or not.
+        handle.set_offset(gpui_kit::point(px(0.), px(0.)));
+        (0..3).for_each(|_| frame(cx));
+        let (at, none) = (gpui_kit::point(px(30.), px(200.)), Modifiers::none());
+        cx.simulate_click(at, none);
+        handle.set_offset(gpui_kit::point(px(0.), px(-4_000.)));
+        (0..3).for_each(|_| frame(cx));
+        cx.simulate_click(at, Modifiers::shift());
+        frame(cx);
+        selection.update(cx, |selection, cx| selection.copy(cx));
+        frame(cx);
+        let copied = cx.update(|_, cx| cx.read_from_clipboard()).expect("a copy");
+        let copied = copied.text().expect("its words");
+        let there: Vec<bool> = (0..400)
+            .map(|at| copied.contains(&format!("({at})")))
+            .collect();
+        let first = there.iter().position(|there| *there).expect("some");
+        let last = there.iter().rposition(|there| *there).expect("some");
+        assert!(first < 20 && last > 60 && last < 390, "{first} to {last}");
+        assert!(there[first..=last].iter().all(|there| *there));
+    }
+}
+
+/// A row more at the end of a long table, as one still being written gets, moves nothing of what is read in its middle.
+#[test]
+fn a_long_table_that_grows_leaves_the_reader_where_they_are() {
+    let table = |rows: usize| {
+        let rows: String = (1..=rows)
+            .map(|at| {
+                format!(
+                    "| {at} | reason {at} | {} |\n",
+                    "some words ".repeat(at % 30)
+                )
+            })
+            .collect();
+        format!("| n | why | what |\n| --: | --- | --- |\n{rows}")
+    };
+    let text = Rc::new(RefCell::new(table(300)));
+    let handle = gpui_kit::ScrollHandle::new();
+    let mut app = app();
+    let cx = open(&mut app, {
+        let (text, handle) = (text.clone(), handle.clone());
+        move |_, _| {
+            div()
+                .id("scroller")
+                .w(px(700.))
+                .h(px(500.))
+                .overflow_y_scroll()
+                .track_scroll(&handle)
+                .child(Markdown::new("said", text.borrow().clone()))
+                .into_any_element()
+        }
+    });
+    (0..60).for_each(|_| frame(cx));
+    handle.set_offset(gpui_kit::point(px(0.), px(-6_000.)));
+    (0..3).for_each(|_| frame(cx));
+    let shown = |cx: &mut gpui_kit::VisualTestContext| -> Vec<(String, f32)> {
+        let dom = cx.update(|window, _| althar_kit::observe::dom(window));
+        (dom.iter())
+            .filter(|one| one.text.starts_with("reason"))
+            .map(|one| (one.text.to_string(), f32::from(one.bounds.top()).round()))
+            .filter(|(_, top)| (16. ..516.).contains(top))
+            .collect()
+    };
+    let before = shown(cx);
+    assert!(before.len() > 3, "{before:?}");
+    for rows in 301..305 {
+        *text.borrow_mut() = table(rows);
+        cx.update(|window, _| window.refresh());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(handle.offset().y, px(-6_000.), "{rows} rows");
+        assert_eq!(shown(cx), before, "{rows} rows, in the first frame");
+        frame(cx);
+        assert_eq!(shown(cx), before, "{rows} rows");
+    }
+}
+
 /// The class its consumer gives it stands on the text's own root, whose blocks its CSS reads.
 #[test]
 fn a_consumers_class_stands_on_the_text() {

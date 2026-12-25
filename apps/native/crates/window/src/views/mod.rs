@@ -43,6 +43,7 @@ pub use window::{Ask, ProjectsMoved, Screen, WindowView};
 /// Puts in place what the window's views draw with: the kit's fonts and theme. Once, as the app starts.
 pub fn init(cx: &mut App) {
     althar_kit::init(cx);
+    althar_terminal::bind_keys(cx);
     crate::styles::register();
 }
 
@@ -188,7 +189,9 @@ impl gpui_kit::Global for KeptHost {}
 /// other workspaces have less of this computer's, and several may show at once.
 pub(crate) fn keep_host(host: Hosted, cx: &mut gpui_kit::App) {
     host.draws(cx);
-    cx.set_global(KeptHost(host));
+    if !(cx.try_global::<KeptHost>()).is_some_and(|kept| Rc::ptr_eq(&kept.0, &host)) {
+        cx.set_global(KeptHost(host));
+    }
 }
 
 /// The app's host; one that can do nothing where no window was made.

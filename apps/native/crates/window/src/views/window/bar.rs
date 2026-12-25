@@ -413,7 +413,7 @@ impl WindowView {
         );
         let on = workspace.clone();
         self.chrome
-            .wired(ProjectTabs::new("tabs", props))
+            .wired(ProjectTabs::new("tabs", props).arrives(self.all_page.take()))
             .on_select(move |id, _, cx| {
                 selects.tell(Going::Bar(Bar::Select(id.map(|id| id.to_string()))), cx)
             })

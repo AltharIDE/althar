@@ -190,3 +190,17 @@ fn a_comment_written_on_lines_waits_with_the_next_message() {
     view.changes.remove(&waiting[0].1.id);
     assert_eq!(view.changes.gathered(), 0);
 }
+
+#[test]
+fn a_comment_waiting_on_a_file_the_change_no_longer_has_opens_on_one_it_does() {
+    let view = view();
+    let head = head();
+    view.changes.show_waiting(&head, "c1", "src/gone.ts");
+    assert!(view.changes.is_open());
+    assert_eq!(view.changes.comment().as_deref(), Some("c1"));
+    let on = view.changes.selected(&head).expect("a file");
+    assert!(head.task.files.iter().any(|file| file.path == on), "{on}");
+    let last = &head.task.files.last().expect("a file").path;
+    view.changes.show_waiting(&head, "c2", last);
+    assert_eq!(view.changes.selected(&head).as_ref(), Some(last));
+}

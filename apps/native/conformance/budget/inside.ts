@@ -16,6 +16,9 @@ import type { NativeDriver } from './native'
 export interface Seen {
   readonly first: number | null
   readonly whole: number | null
+  /** The first change outside what was pressed, and the last of all, as seen.c says them. */
+  readonly apart?: number | null
+  readonly last?: number | null
   readonly over: boolean
   readonly frames: ReadonlyArray<number>
   readonly letters: ReadonlyArray<number>

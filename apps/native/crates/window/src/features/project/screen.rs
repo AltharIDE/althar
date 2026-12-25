@@ -593,6 +593,10 @@ impl ProjectScreen {
         }
     }
 
+    pub fn automations(&self) -> &Entity<AutomationsScreen> {
+        &self.automations
+    }
+
     /// What its address asks, taken anew at each visit: a room, of its settings a section, and of its automations the one
     /// open.
     pub fn visited(&mut self, search: &ProjectSearch, visit: u32, cx: &mut Context<ProjectScreen>) {
@@ -607,10 +611,7 @@ impl ProjectScreen {
         }
         if let Some(automation) = &search.automation {
             self.automations
-                .update(cx, |all, cx| match automation.as_str() {
-                    "new" => all.open_new(None, cx),
-                    one => all.open(one, cx),
-                });
+                .update(cx, |all, cx| all.visit(automation, cx));
         }
     }
 
@@ -758,8 +759,17 @@ impl ProjectScreen {
             }
             ProjectIntent::Home => self.room = self.home.into(),
             ProjectIntent::TogglePane(pane) => {
+                let before = shown_of(self.room);
                 self.home = toggled(self.room, self.home, pane);
                 self.room = self.home.into();
+                // What More shows again comes in.
+                let now = shown_of(self.room);
+                if now.board && !before.board {
+                    self.board.update(cx, |board, cx| board.appear(cx));
+                }
+                if let Some(talk) = self.talk.as_ref().filter(|_| now.talk && !before.talk) {
+                    talk.update(cx, |talk, cx| talk.appear(cx));
+                }
             }
             ProjectIntent::SwapPanes => {
                 self.swapped = !self.swapped;
