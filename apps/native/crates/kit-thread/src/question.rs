@@ -15,6 +15,7 @@ use std::{
     sync::Arc,
 };
 
+use althar_kit::half_written::{half_written, keep_half_written};
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _},
@@ -109,6 +110,8 @@ pub struct QuestionProps {
     pub withdrawn: Option<SharedString>,
     /// Picked or written before the person touches it.
     pub default_pick: Option<QuestionAnswer>,
+    /// What is half written in it is kept under this name while it isn't drawn, its own among every card's.
+    pub memory: Option<SharedString>,
     /// Once shown, its first question takes focus.
     pub focus_on_mount: bool,
 }
@@ -307,16 +310,19 @@ impl RenderOnce for Question {
             let start = props.default_pick.clone().or(props.default_answer.clone());
             let parts = parts.clone();
             let default_answer = props.default_answer.clone();
+            let memory = props.memory.clone();
             kept.update(cx, |kept, _| {
                 kept.started = true;
                 kept.answer = default_answer;
-                kept.drafts = parts
-                    .iter()
-                    .map(|p| {
-                        let pick = start.as_ref().and_then(|start| start.get(&p.id));
-                        (p.id.clone(), draft_of(p, pick))
-                    })
-                    .collect();
+                kept.drafts = half_written(memory.as_ref()).unwrap_or_else(|| {
+                    parts
+                        .iter()
+                        .map(|p| {
+                            let pick = start.as_ref().and_then(|start| start.get(&p.id));
+                            (p.id.clone(), draft_of(p, pick))
+                        })
+                        .collect()
+                });
             });
         }
         let answer = match &props.answer {
@@ -324,6 +330,10 @@ impl RenderOnce for Question {
             None => kept.read(cx).answer.clone(),
         };
         let one = parts.len() == 1;
+        let writing = answer.is_none() && props.withdrawn.is_none();
+        let drafts = &kept.read(cx).drafts;
+        let half = writing && drafts.values().any(|draft| *draft != Draft::default());
+        keep_half_written(props.memory.as_ref(), half.then(|| drafts.clone()));
 
         if let Some(answer) = answer {
             let focus_line = kept.read(cx).answered_here || kept.read(cx).focus_in;

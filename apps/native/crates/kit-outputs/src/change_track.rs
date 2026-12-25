@@ -33,6 +33,11 @@ static STYLES: Module = Module::new("outputs/ChangeSet/ChangeTrack.module.css");
 /// The tab of every repository's files.
 const ALL: &str = " all";
 
+/// Which it is among them: two repositories of different owners may have one name.
+fn key_of(stop: &TrackStop) -> SharedString {
+    format!("{}{}", stop.name, stop.number).into()
+}
+
 /// Where a stop of the track stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -252,7 +257,7 @@ fn line(
         _ => checks_line_of(
             &(
                 id.clone(),
-                SharedString::from(format!("stop-{}", stop.name)),
+                SharedString::from(format!("stop-{}", key_of(stop))),
             )
                 .into(),
             stop.checks.as_deref()?,
@@ -276,7 +281,18 @@ impl RenderOnce for ChangeTrack {
             .filter(|stop| !stop.files.is_empty())
             .collect();
         // One repository's files, while it still has some; else every repository's.
-        let one = with_files.iter().find(|stop| stop.name == chose).copied();
+        let one = with_files
+            .iter()
+            .find(|stop| key_of(stop) == chose)
+            .copied();
+        // By its name, and its pull request too where another has the same.
+        let labelled = |stop: &TrackStop| -> SharedString {
+            let named = with_files.iter().filter(|other| other.name == stop.name);
+            match named.count() > 1 {
+                true => w.named(&stop.name, &stop.number).into(),
+                false => stop.name.clone(),
+            }
+        };
         let shown: Vec<&TrackStop> = match one {
             Some(one) => vec![one],
             None => with_files.clone(),
@@ -444,7 +460,7 @@ impl RenderOnce for ChangeTrack {
                     .chain(
                         with_files
                             .iter()
-                            .map(|stop| SegmentedOption::new(stop.name.clone(), stop.name.clone())),
+                            .map(|stop| SegmentedOption::new(key_of(stop), labelled(stop))),
                     )
                     .collect();
                 let choosing = chosen.clone();
@@ -490,7 +506,7 @@ impl RenderOnce for ChangeTrack {
                     ChangeFiles::new(
                         (
                             id.clone(),
-                            SharedString::from(format!("files-{}", only.name)),
+                            SharedString::from(format!("files-{}", key_of(only))),
                         ),
                         only.files.clone(),
                         only.name.clone(),
@@ -506,10 +522,10 @@ impl RenderOnce for ChangeTrack {
                         .on(div()
                             .id((
                                 id.clone(),
-                                SharedString::from(format!("repo-{}", stop.name)),
+                                SharedString::from(format!("repo-{}", key_of(stop))),
                             ))
                             .role(Role::Region)
-                            .aria_label(stop.name.clone()))
+                            .aria_label(labelled(stop)))
                         .observed()
                         .child(
                             el(&STYLES, "repositoryName")
@@ -517,19 +533,19 @@ impl RenderOnce for ChangeTrack {
                                 .on(div()
                                     .id((
                                         id.clone(),
-                                        SharedString::from(format!("repo-name-{}", stop.name)),
+                                        SharedString::from(format!("repo-name-{}", key_of(stop))),
                                     ))
                                     .role(Role::Heading)
                                     .aria_level(3)
-                                    .aria_label(stop.name.clone()))
+                                    .aria_label(labelled(stop)))
                                 .observed()
-                                .text(stop.name.clone()),
+                                .text(labelled(stop)),
                         )
                         .element(
                             ChangeFiles::new(
                                 (
                                     id.clone(),
-                                    SharedString::from(format!("files-{}", stop.name)),
+                                    SharedString::from(format!("files-{}", key_of(stop))),
                                 ),
                                 stop.files.clone(),
                                 stop.name.clone(),
@@ -555,5 +571,66 @@ impl RenderOnce for ChangeTrack {
             .refine(&self.style)
             .child(decide)
             .when_some(files_part, |card, files| card.child(files))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{ParentElement as _, accesskit};
+    use serde_json::json;
+
+    use super::*;
+    use crate::harness::{after, app, click, nodes, open};
+
+    #[test]
+    fn two_repositories_of_one_name_are_told_apart_by_their_pull_requests() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let stop = |number: &str, paths: &[&str]| {
+                let files: Vec<_> = (paths.iter())
+                    .map(|path| json!({ "path": path, "add": 1, "del": 0 }))
+                    .collect();
+                json!({ "name": "api", "number": number, "standing": "open", "files": files })
+            };
+            let stops = json!([stop("#1", &["a.rs"]), stop("#2", &["b.rs", "c.rs"])]);
+            let props = serde_json::from_value(json!({ "stops": stops })).expect("props");
+            div()
+                .id("page")
+                .w(gpui_kit::px(600.))
+                .child(ChangeTrack::new("track", props))
+                .into_any_element()
+        });
+        after(std::time::Duration::from_secs(1), cx);
+        let ways = |cx: &mut gpui_kit::VisualTestContext| -> Vec<(String, bool)> {
+            (nodes(cx).into_iter())
+                .filter(|one| one.node.role() == Role::RadioButton)
+                .map(|one| {
+                    let on = one.node.toggled() == Some(accesskit::Toggled::True);
+                    (one.node.label().unwrap_or_default().to_owned(), on)
+                })
+                .collect()
+        };
+        assert_eq!(
+            ways(cx),
+            [("All", true), ("api #1", false), ("api #2", false)].map(|(a, b)| (a.to_owned(), b))
+        );
+        let second = (nodes(cx).into_iter())
+            .find(|one| one.node.label() == Some("api #2") && one.node.role() == Role::RadioButton)
+            .expect("the second");
+        click(second.bounds.center(), cx);
+        after(std::time::Duration::from_secs(1), cx);
+        assert_eq!(
+            ways(cx).into_iter().map(|(_, on)| on).collect::<Vec<_>>(),
+            [false, false, true]
+        );
+        let has = |path: &str, cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| window.keep_painted_text(true));
+            crate::harness::frame(cx);
+            cx.update(|window, _| {
+                (althar_kit::observe::painted_text(window).iter())
+                    .any(|line| line.text.contains(path))
+            })
+        };
+        assert!(has("b.rs", cx) && !has("a.rs", cx));
     }
 }

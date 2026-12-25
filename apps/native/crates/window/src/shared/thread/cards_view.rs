@@ -57,6 +57,7 @@ fn with_error(id: &str, card: impl gpui_kit::IntoElement, error: Option<String>)
 pub fn draft(id: &str, draft: &IssueDraftCard, cards: &Cards, now: Timestamp) -> Held {
     let model = cards.draft(id, draft);
     let props = IssueDraftProps {
+        memory: Some(format!("issue:{}", draft.draft_id).into()),
         mark: mark(model.mark()),
         source: draft.tracker.clone().into(),
         container: draft.container.clone().into(),
@@ -379,6 +380,7 @@ pub fn review(id: &str, review: &ReviewDraftCard, cards: &Cards) -> Held {
         '#'
     };
     let props = ReviewDraftProps {
+        memory: Some(format!("review:{}", review.draft_id).into()),
         mark: mark(product_brand(review.product)),
         source: product_name(review.product).into(),
         repository: review.repository.clone().into(),

@@ -753,10 +753,11 @@ impl AsidesModel {
             (
                 AsideOpen::New {
                     thread_id: Some(thread),
+                    task_id: open,
                     ..
                 },
                 _,
-            ) => Some(thread),
+            ) if open == task_id => Some(thread),
             (_, Some(start)) => start.thread().await,
             _ => None,
         };
@@ -770,10 +771,15 @@ impl AsidesModel {
                 .await;
             self.0.pane.update(|pane| {
                 pane.sent = Some(id.clone());
-                pane.opened = AsideOpen::Aside {
-                    task_id: id,
-                    thread_id,
-                };
+                // Where they are still on it: they may have gone to another meanwhile.
+                if let AsideOpen::New { task_id: open, .. } = &pane.opened
+                    && open == task_id
+                {
+                    pane.opened = AsideOpen::Aside {
+                        task_id: id,
+                        thread_id,
+                    };
+                }
             });
             return Ok(());
         };

@@ -696,9 +696,9 @@ impl TaskScreen {
     }
 
     /// Asks the lead, in the person's words.
-    pub fn asks_lead(&self, words: &str, cx: &mut App) {
-        self.composer
-            .update(cx, |composer, cx| composer.submit(words, false, cx));
+    pub fn asks_lead(&self, words: &str, cx: &mut Context<TaskScreen>) {
+        self.model.ask_lead(words);
+        cx.notify();
     }
 
     /// Shows `view` beside the conversation, or nothing.
