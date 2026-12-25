@@ -422,6 +422,7 @@ impl AutomationsScreen {
         .draw();
         let props = AutomationPageProps {
             name: view.name.clone().into(),
+            unsent: model.name_unsent().map(Into::into),
             status: standing.status.into(),
             status_tone: dot_of(standing.dot),
             tone: tone_of(standing.tone),

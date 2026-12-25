@@ -914,7 +914,7 @@ const rootType = baseRule('.ch-root')
 const focus = baseRule(':where(.ch-root) :where(:focus-visible)')
 
 /** What `.ch-root` sets that is read here; and what is left, how a browser smooths and lays text, a native window's own. */
-const ROOT_READ = new Set(['color', 'font-family', 'font-size', 'line-height', 'letter-spacing', 'font-feature-settings'])
+const ROOT_READ = new Set(['color', 'font-family', 'font-size', 'line-height', 'letter-spacing', 'font-feature-settings', 'overflow-wrap'])
 const ROOT_LEFT = new Set(['-webkit-font-smoothing', '-moz-osx-font-smoothing', 'text-rendering'])
 for (const [property, declaration] of rootType) {
   if (!ROOT_READ.has(property) && !ROOT_LEFT.has(property))
@@ -933,6 +933,9 @@ const tokenName = (text: string) => {
   const name = /^var\((--[\w-]+)\)$/.exec(text)?.[1]
   return name !== undefined && tokens.has(name) ? name : undefined
 }
+
+// `root_type` breaks a word wider than its line, as `.ch-root` does: the kit says it by hand, for this value alone.
+rootValue(rootType, 'overflow-wrap', (text) => (text === 'break-word' ? text : undefined), '.ch-root')
 
 const kitRoot = {
   ink: rootValue(rootType, 'color', tokenName, '.ch-root'),

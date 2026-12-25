@@ -35,6 +35,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use super::cloud_sign_in::CloudSignInPort;
 use crate::data::while_shown::WhileShown;
 use crate::model::{Scope, State};
+use crate::shared::unsent::Unsent;
 use crate::shared::words::{ago, device};
 
 /// How big a picture may be (the contract's `CLOUD_PICTURE_BYTES`).
@@ -346,6 +347,8 @@ pub struct CloudAccountModel {
     ways: WhileShown<CloudSignInWays>,
     places: WhileShown<Vec<CloudPlace>>,
     held: State<Held>,
+    /// The name and the handle that didn't hold, by whose.
+    unsent: Unsent,
     asked: Timestamp,
     presses: Presses,
     picture_presses: Presses,
@@ -377,6 +380,7 @@ impl CloudAccountModel {
             scope: scope.clone(),
             sign_in,
             held: State::new(Held::default(), scope),
+            unsent: Unsent::new(scope),
             asked: now,
             presses: Presses::new(),
             picture_presses: Presses::latest(),
@@ -466,6 +470,16 @@ impl CloudAccountModel {
             .invalidate(&keys::cloud_places().key, Again::Shown, Lane::Immediate);
     }
 
+    /// Where words refused of `field` are kept: with whose they are, as another may sign in.
+    fn profile(&self, field: &str) -> String {
+        format!("{field} {}", self.account_id().unwrap_or_default())
+    }
+
+    /// The name, or the handle, that didn't go through, there to send again.
+    pub fn profile_unsent(&self, field: &str) -> Option<String> {
+        self.unsent.of(&self.profile(field))
+    }
+
     fn change(self: &Rc<CloudAccountModel>, name: Option<&str>, handle: Option<&str>) {
         let (value, field) = match (name, handle) {
             (Some(name), _) => (name.to_owned(), "name"),
@@ -478,6 +492,7 @@ impl CloudAccountModel {
         changes[last] = changes[0];
         self.changes.set(changes);
         let this = changes[0];
+        let sending = self.unsent.say(&self.profile(field), &value);
         let (shown, kept, back) = (self.clone(), self.clone(), self.clone());
         let send = self.workspace.calls().call::<calls::ChangeCloudProfile>(
             althar_contract::ChangeCloudProfilePayload {
@@ -516,6 +531,7 @@ impl CloudAccountModel {
                             set_problem(&mut held.problems, field, Some(failed.words()))
                         });
                     }
+                    sending.went(false);
                 },
             )
             .kept(move |person, _| {

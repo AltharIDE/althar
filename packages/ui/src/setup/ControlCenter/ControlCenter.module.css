@@ -405,6 +405,7 @@ button.toggleWords {
 /* ---- a module, opened out ---------------------------------------------------------- */
 .detail {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   animation: in var(--slow) var(--ease-fold);
 }
@@ -435,6 +436,8 @@ button.toggleWords {
   font-weight: 650;
   letter-spacing: -0.01em;
   color: var(--t-1);
+  /* beside the way back */
+  max-width: calc(100% - 40px);
 }
 .beside {
   display: flex;
