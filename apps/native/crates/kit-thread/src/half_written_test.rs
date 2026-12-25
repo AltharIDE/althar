@@ -18,10 +18,10 @@ use crate::review_draft::{ReviewDraft, ReviewDraftProps};
 use crate::stuck::Stuck;
 
 /// `draw`'s card while `shown`.
-fn card<'a>(
-    app: &'a mut TestAppContext,
+fn card(
+    app: &mut TestAppContext,
     draw: impl Fn() -> AnyElement + 'static,
-) -> (&'a mut VisualTestContext, Rc<Cell<bool>>) {
+) -> (&mut VisualTestContext, Rc<Cell<bool>>) {
     let shown = Rc::new(Cell::new(true));
     let shows = shown.clone();
     let cx = open(app, move |_, _| match shows.get() {

@@ -55,6 +55,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/editing.rs", "Editing", Stays),
     ("kit/src/files/picker.rs", "INPUTS", Observed),
     ("kit/src/forced.rs", "FORCERS", Observed),
+    ("kit/src/half_written.rs", "KEPT", Event),
     ("kit/src/motion/ended.rs", "WAITING", Observed),
     ("kit/src/motion/mod.rs", "SHUT", Observed),
     ("kit/src/motion/mod.rs", "SHUT_HEARD", Observed),
