@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use althar_contract::{Load, MemoryPressure, WorkspaceWorker};
 use althar_window::features::tabs::load::{LoadModel, glance_of, memory_of, opened_by};
+use althar_window::model::moved;
 use althar_window::navigation::Place;
 use althar_window::shared::computers::chat_place::chat_place;
 use althar_window::shared::computers::workers::{WorkerState, load_worker_of, worker_state_of};
@@ -288,7 +289,7 @@ fn closed_it_draws_again_only_as_what_it_shows_moves() {
     let model = Rc::new(LoadModel::new(on.workspace.clone(), &on.scope));
     model.set_shown(true);
     on.runtime.run();
-    let told = on.told.get();
+    let (told, others) = (on.told.get(), moved());
     reading.set(0.43);
     on.runtime.adjust(3_000);
     assert_eq!(on.told.get(), told);
@@ -296,6 +297,8 @@ fn closed_it_draws_again_only_as_what_it_shows_moves() {
     on.runtime.adjust(3_000);
     assert_eq!(on.told.get(), told + 1);
     assert_eq!(model.glance().unwrap().cpu, 0.8);
+    // The bar's end draws it, and no other part of the window is drawn for it.
+    assert_eq!(moved(), others);
     // Open, its peek says each reading as it is.
     model.open.update(|open| *open = true);
     let told = on.told.get();
