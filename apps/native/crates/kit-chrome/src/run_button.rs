@@ -452,6 +452,8 @@ struct Kept {
     words: String,
     /// The line the arrows point at.
     at: usize,
+    /// That line's target, once moved to: it stays the one Enter runs where one above it goes.
+    on: Option<SharedString>,
 }
 
 /// Opens or shuts it, as `useControlled` does: its own state where nothing outside holds it, and the consumer told.
@@ -501,7 +503,7 @@ impl RenderOnce for RunButton {
             kept.update(cx, |kept, _| {
                 kept.order = order;
                 kept.words.clear();
-                kept.at = 0;
+                (kept.at, kept.on) = (0, None);
                 kept.opened += 1;
             });
         }
@@ -669,9 +671,15 @@ impl RenderOnce for RunList {
         let t = &words().kit.chrome.run_button;
         let id = self.id.clone();
         let long = self.targets.len() > LONG;
-        let (order, words_typed, at, opened) = {
+        let (order, words_typed, at, on, opened) = {
             let kept = self.kept.read(cx);
-            (kept.order.clone(), kept.words.clone(), kept.at, kept.opened)
+            (
+                kept.order.clone(),
+                kept.words.clone(),
+                kept.at,
+                kept.on.clone(),
+                kept.opened,
+            )
         };
         let typed = words_typed.trim().to_lowercase();
         // One added while it is open goes last.
@@ -693,7 +701,14 @@ impl RenderOnce for RunList {
                 .to_lowercase()
                 .contains(&typed)
         });
-        let point = at.min(shown.len().saturating_sub(1));
+        let moved = on.and_then(|on| shown.iter().position(|target| target.id == on));
+        let point = (moved.unwrap_or(at)).min(shown.len().saturating_sub(1));
+        self.kept.update(cx, |kept, _| {
+            if moved.is_none() {
+                kept.on = None;
+            }
+            kept.at = point;
+        });
         let call = |on: &Option<OnId>, target: &SharedString| {
             let (on, target) = (on.clone(), target.clone());
             move |window: &mut Window, cx: &mut App| {
@@ -718,8 +733,14 @@ impl RenderOnce for RunList {
                         let last = shown_keys.len().saturating_sub(1);
                         let point = keys.read(cx).at.min(last);
                         match key.key.as_str() {
-                            "down" => keys.update(cx, |kept, _| kept.at = (point + 1).min(last)),
-                            "up" => keys.update(cx, |kept, _| kept.at = point.saturating_sub(1)),
+                            "down" | "up" => {
+                                let to = match key.key.as_str() {
+                                    "down" => (point + 1).min(last),
+                                    _ => point.saturating_sub(1),
+                                };
+                                let on = shown_keys.get(to).map(|target| target.id.clone());
+                                keys.update(cx, |kept, _| (kept.at, kept.on) = (to, on));
+                            }
                             "enter" => {
                                 if let Some(target) = shown_keys.get(point) {
                                     let on = match primary(target) {
@@ -754,7 +775,7 @@ impl RenderOnce for RunList {
                             let value = value.to_string();
                             typing.update(cx, |kept, _| {
                                 kept.words = value;
-                                kept.at = 0;
+                                (kept.at, kept.on) = (0, None);
                             });
                             window.refresh();
                         })
@@ -774,7 +795,7 @@ impl RenderOnce for RunList {
 
         let mut lines = el(&STYLES, "lines");
         for (n, target) in shown.iter().enumerate() {
-            let kept = self.kept.clone();
+            let (kept, pointed) = (self.kept.clone(), target.id.clone());
             lines = lines.element(Line {
                 id: (id.clone(), format!("line-{}", target.id)).into(),
                 target: target.clone(),
@@ -782,7 +803,9 @@ impl RenderOnce for RunList {
                 on_point: long.then(|| {
                     Rc::new(move |window: &mut Window, cx: &mut App| {
                         if kept.read(cx).at != n {
-                            kept.update(cx, |kept, _| kept.at = n);
+                            kept.update(cx, |kept, _| {
+                                (kept.at, kept.on) = (n, Some(pointed.clone()));
+                            });
                             window.refresh();
                         }
                     }) as Then
