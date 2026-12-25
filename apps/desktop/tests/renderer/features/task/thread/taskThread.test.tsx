@@ -71,6 +71,20 @@ describe('a task’s thread', () => {
     drawn.length = 0
   })
 
+  it('keeps a helper’s work open while its row is out of view and not drawn', async () => {
+    const row = {
+      kind: 'work_step',
+      id: 'h1',
+      step: { kind: 'helper', name: 'Read the banner', branch: 'on the task’s change', toward: null, thread: 'thh1' },
+    } as const
+    const show = shown({ threadId: 'th1', rounds: [row], versionOf: () => '' })
+    await userEvent.click(screen.getByRole('button', { name: 'See its work' }))
+    show({ threadId: 'th1', rounds: [round('r1', 'Done.')], versionOf: () => '' })
+    expect(screen.queryByRole('button', { name: 'Hide its work' })).toBeNull()
+    show({ threadId: 'th1', rounds: [row], versionOf: () => '' })
+    expect(screen.getByRole('button', { name: 'Hide its work' })).toBeTruthy()
+  })
+
   it('refreshes Try again from the runtime’s rule even when the failed round stays the same', async () => {
     const failed = {
       ...round('r1', ''),
