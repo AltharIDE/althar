@@ -801,8 +801,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     from a thread of their own there, and what one took is freed before the next is submitted, as Mesa's software driver has
     both wait for the drawing. They go
     without waiting for the screen's beat, at once where the window can, which takes a picture less than `Mailbox`; a
-    device made after one is lost has the way the window asked for, not the lost one's. `GPUI_KEEP_FRAME` says `1` or `0` over the
-    adapter, and `GPUI_CHECK_KEPT_FRAME=<file>` has the headless renderer draw every frame both ways and write whether
+    device made after one is lost has the way the window asked for, not the lost one's. Telling what changed is itself done
+    every frame: the bytes are read in four chains at once, a path's shape once for all the frames that share it, and what
+    scrolled is looked for in room that is kept; and a scene put together again takes what nothing is around as it is.
+    `GPUI_KEEP_FRAME` says `1` or `0` over the adapter, and `GPUI_CHECK_KEPT_FRAME=<file>` has the headless renderer draw every frame both ways and write whether
     they are the same, to the pixel: `GPUI_CHECK_KEPT_FRAME=out.log althar-gallery capture …` does that over the stories.
 185. **An old software Vulkan comes after OpenGL** (`gpui_renderer_wgpu`). Mesa's Vulkan on the processor before 25, as
     Ubuntu 22.04 and Debian 12 have it, opens a window and shows nothing in it, while the same Mesa's OpenGL draws it whole.
@@ -865,7 +867,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 203. **Scrollbars and a growing field are measured in the display's whole pixels** (`gpui`, `gpui-base`). A scrollbar's
     thickness and how far in its thumb is are rounded to them, as Chromium's theme has them: 10px are 13 of them at a
     scale of 1.25, which moved what was centred beside one. A field that grows can be held at a browser's `scrollHeight`,
-    no more than some height, as a page's script holds one (`grow_by_scroll_height`).
+    no more than some height, as a page's script holds one (`grow_by_scroll_height`). And a box can be drawn from the whole
+    pixel its corner is nearest, though nothing scales it, as Chromium draws one under `will-change: transform`
+    (`Window::with_paint_on_pixel`): a square of 12.5 pixels is 13 wherever it stands, not 12 at every other place.
 204. **A line a LayoutUnit over its room is whole** (`gpui`). Chromium wraps and cuts a line where it is more than a 64th of a
     device pixel over the width it has (`LineBreaker::AvailableWidthToFit`); GPUI's text did a 2048th over. A title beside
     words that give way first lost its last letter to "…" though it fitted, as a flex item's share is truncated to a
