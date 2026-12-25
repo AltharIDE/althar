@@ -49,6 +49,19 @@ describe('the place switcher', () => {
     expect(screen.queryByRole('combobox')).toBeNull()
   })
 
+  it('stays on the branch moved to as the remote answers with others before it', () => {
+    const onPick = vi.fn()
+    const picker = (remote: BranchChoice[] | null) => (
+      <RunPlacePicker current={MAIN} places={[MAIN, placeOf(BRANCH)]} remote={remote} onPick={onPick} defaultOpen />
+    )
+    const { rerender } = render(picker(null))
+    const field = screen.getByRole('combobox')
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    rerender(picker([PR]))
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ label: 'release/2.4' }))
+  })
+
   it('says it is asking the remote, and why it lists less', () => {
     const { rerender } = render(<RunPlacePicker current={MAIN} places={[MAIN]} remote={null} onPick={vi.fn()} defaultOpen />)
     expect(screen.getByText('Asking the remote…')).toBeInTheDocument()
