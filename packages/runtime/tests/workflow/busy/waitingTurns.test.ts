@@ -188,6 +188,8 @@ describe('a turn Althar’s word waited for when it stopped', () => {
         yield* until(attempts(first.taskId), (rows) => rows[0]?.state === 'succeeded')
         const second = yield* started(projectId, 'Second', 'Work on it. [lead:wait]')
         yield* until(attempts(second.taskId), (rows) => rows[0]?.state === 'running')
+        // Given its turn too: a task no agent was ever given a turn of waits as new work after the restart, behind the first's.
+        yield* until(turnsOn(second.threadId), (rows) => rows.at(-1)?.state === 'delivered')
         // What Althar tells the first's lead takes it a moment, once it is delivered.
         const envelope = yield* Runtime.envelope('thread.send', {}, undefined, instance.systemId)
         yield* sessions.send({
@@ -271,7 +273,8 @@ describe('a task under way whose next turn waits for a place', () => {
         changes.some((change) => change.aggregateType === 'card' && change.aggregateId === first.taskId),
       )
       assert.deepStrictEqual(yield* until(upNext, (rows) => rows.length === 1), [['New work', 1, 'line']])
-      const going = yield* card(first.taskId)
+      // Up next lets it go as its turn is claimed; its card says it is under way once the turn is readied.
+      const going = yield* until(card(first.taskId), (one) => one?.phase === 'running')
       assert.strictEqual(going?.phase, 'running')
       assert.isUndefined(going?.continues)
       assert.isUndefined(going?.place)

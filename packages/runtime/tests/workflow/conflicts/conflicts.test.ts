@@ -275,6 +275,14 @@ describe('a conflict merging here', () => {
           held: true,
         })
         assert.strictEqual(yield* plans.start(planId, actorId), 'running')
+        // Given its turn: a task no agent was ever given a turn of waits as new work after the restart, behind the round.
+        yield* until(
+          Effect.flatMap(
+            SqlClient.SqlClient,
+            (sql) => sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${busy.threadId}`,
+          ),
+          (rows) => rows[0]?.state === 'delivered',
+        )
         mark('the other task started; main moves on')
         moveMainOn(working)
         assert.strictEqual(cantOf(yield* Effect.flip(mergeHere(taskId)))[1], 'resolving')

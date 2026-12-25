@@ -3734,8 +3734,11 @@ describe('code hosts and trackers, through the API', () => {
           Effect.sync(() => github.changes[0]?.body ?? ''),
           (body) => body.includes('Issue: [MER-231]('),
         )
-        // On the board it is ready to accept, its pull request with it.
-        const ready = (yield* client.GetBoard({ projectId: project.id })).tasks.find((task) => task.taskId === started.id)
+        // On the board it is ready to accept once its lead's turn is over, its pull request with it.
+        const board = yield* until(client.GetBoard({ projectId: project.id }), ({ tasks }) =>
+          tasks.some((task) => task.taskId === started.id && task.phase === 'ready'),
+        )
+        const ready = board.tasks.find((task) => task.taskId === started.id)
         assert.deepInclude(ready, { phase: 'ready', changed: null })
         assert.strictEqual(ready?.change?.number, 1)
         yield* client.RefreshTask({ commandId: commandId(), taskId: started.id })
