@@ -50,14 +50,25 @@ const merge = (ranges: Array<[number, number]>): Ranges => {
   return out
 }
 
-/** Each text folded and its words' starts, worked out once: a search reads the same texts on every key. */
-const prepared = new Map<string, { readonly text: string; readonly starts: ReadonlyArray<number> }>()
-export const clearPrepared = () => prepared.clear()
+/**
+ * Each text folded and its words' starts, worked out once: a search reads the same texts on every key. Once what is searched
+ * changes, those still in it are taken from before, and the rest go at the next change.
+ */
+type Prepared = { readonly text: string; readonly starts: ReadonlyArray<number> }
+let prepared = new Map<string, Prepared>()
+let before = prepared
+export const searchedChanged = () => {
+  before = prepared
+  prepared = new Map()
+}
 const prepare = (raw: string) => {
   let one = prepared.get(raw)
   if (one === undefined) {
-    const text = keep(raw)
-    one = { text, starts: startsOf(text, raw) }
+    one = before.get(raw)
+    if (one === undefined) {
+      const text = keep(raw)
+      one = { text, starts: startsOf(text, raw) }
+    }
     prepared.set(raw, one)
   }
   return one

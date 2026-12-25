@@ -521,6 +521,8 @@ impl ConnectWorkspace {
         let held = matches!(self.model.stage(), Stage::Connecting | Stage::Connected);
         let line = Field::new("workspace-name")
             .default_value(self.model.name())
+            // Another code's workspace has another name, until the person gives it one.
+            .given_again_on(self.model.name())
             .placeholder(t.name_placeholder)
             .max_length(120)
             .disabled(held)

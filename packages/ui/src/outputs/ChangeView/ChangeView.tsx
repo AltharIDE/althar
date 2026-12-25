@@ -5,6 +5,7 @@ import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
+import { halfWritten, useHalfWritten } from '../../lib/dom/halfWritten'
 import { formatOf, isShownFormat, isWrittenFormat } from '../../lib/files/formats'
 import { Path } from '../../primitives/Path/Path'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
@@ -175,6 +176,8 @@ export interface ChangeViewProps {
    * macOS, so the view stays below that row; none: it may reach the top.
    */
   lights?: 'space' | 'none'
+  /** What is being written on its lines is kept under this name while it is closed, its own among every view's. */
+  memory?: string
   text?: Partial<ChangeViewText>
 }
 
@@ -212,6 +215,7 @@ export function ChangeView({
   markdown,
   viewer,
   lights = 'none',
+  memory,
   text,
 }: ChangeViewProps) {
   const t = { ...changeViewText, ...text }
@@ -232,8 +236,9 @@ export function ChangeView({
   const current = files.find((file) => file.path === selected) ?? files[0]
   const on = findings.find((one) => one.id === finding)
   // How each markdown file is shown, where the person chose: a page, a page with its change marked, or its diff.
-  // What is being written on each file's lines, so going to another file and back finds it.
-  const [writings] = useState(fileWritings)
+  // What is being written on each file's lines, so going to another file and back finds it, and closing it too.
+  const [writings] = useState(() => halfWritten<FileWritings>(memory) ?? fileWritings())
+  useHalfWritten(memory, writings)
   const [chosen, setChosen] = useState<ReadonlyMap<string, PageWay>>(new Map())
   // On what isn't about a file: where the finding you're on is about none, until a file is picked.
   const [apart, setApart] = useState(on !== undefined && on.path === null)
@@ -578,6 +583,8 @@ const fileWritings = () => {
     },
   }
 }
+
+type FileWritings = ReturnType<typeof fileWritings>
 
 /** A comment not gathered yet, among those being written. */
 const NEW = 'new'

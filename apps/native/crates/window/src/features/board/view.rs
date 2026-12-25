@@ -48,7 +48,7 @@ use super::cards::{
 use super::folds::BoardFolds;
 use super::landing::Landing;
 use super::lanes::{Lanes, RunningOrder, Task, Waiting, yours_of};
-use super::model::AnswersArtifact;
+use super::model::{AnswersArtifact, ClosingPullRequests};
 use crate::features::team::view::{RowTeam, team_menu};
 use crate::features::team::{How, can_hold, team_change_of};
 use crate::shared::calls::takes_done;
@@ -80,15 +80,6 @@ pub enum Shelf {
     Kept,
 }
 
-/// Closing settled tasks' pull requests from their rows: the one closing now, and the last that failed and why
-/// (`ClosingPullRequests`).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Closing<'a> {
-    pub busy: Option<&'a str>,
-    /// The task whose close failed, and why.
-    pub failed: Option<(&'a str, &'a str)>,
-}
-
 /// What the board draws, as its screen gives it.
 pub struct BoardShown<'a> {
     pub lanes: &'a Lanes,
@@ -116,7 +107,7 @@ pub struct BoardShown<'a> {
     /// Which of Settled's tabs shows (`useState`, the screen's).
     pub shelf: Shelf,
     /// Closing settled tasks' pull requests; none where they can't be.
-    pub closing: Option<Closing<'a>>,
+    pub closing: Option<&'a ClosingPullRequests>,
     /// Puts the person in the coordinator's composer, from Up next while it has nothing on it (`onTalk`).
     pub can_talk: bool,
     /// Opens this computer's load and agents, from Up next's line over what is held back (`onPlaces`).
@@ -942,7 +933,6 @@ impl Row {
                 Some(Rc::new(self.draw.open(&parent.thread_id))),
             ));
         }
-        row = self.team(row, work, &base);
         // Held back, it starts now as the person's own start, whatever is free: in its line's place, as Start is for a
         // plan.
         if self.held {
@@ -1832,13 +1822,10 @@ fn settled_row(shown: &BoardShown<'_>, draw: &Draw, work: &BoardTask) -> AnyElem
         current: draw.is_current(&work.thread_id),
         action: closes.as_ref().map(|(named, _, closing)| SettledAction {
             label: t.close_change(named).into(),
-            busy: closing.busy == Some(work.task_id.as_str()),
+            busy: closing.busy.contains(&work.task_id),
         }),
         error: closes.as_ref().and_then(|(_, _, closing)| {
-            closing
-                .failed
-                .filter(|(task_id, _)| *task_id == work.task_id)
-                .map(|(_, message)| message.to_owned().into())
+            (closing.failed.get(&work.task_id)).map(|why| why.clone().into())
         }),
     };
     let says = (
