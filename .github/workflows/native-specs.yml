@@ -226,7 +226,10 @@ jobs:
       - name: The windows, with hard words
         if: inputs.words
         working-directory: apps/native
-        run: bun run windows --words "$PART" --sizes 1280x840 --themes light
+        # Git's own shell finds the git inside it first, which can't start a helper without the folders its command adds.
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export PATH="/c/Program Files/Git/cmd:$PATH"; fi
+          bun run windows --words "$PART" --sizes 1280x840 --themes light
         env:
           PART: ${{ matrix.part }}
       - if: ${{ !cancelled() && inputs.words }}
