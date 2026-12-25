@@ -72,27 +72,11 @@
     "by": "native-window-rooms"
   },
   {
-    "case": "screens-home--busy/dark@1",
-    "component": "Home",
-    "rules": ["pixels"],
-    "saying": ["0.5?% of the pixels judged differ *"],
-    "reason": "ours: the play presses Decide, which is scrolled to first: Chromium goes on to the next whole pixel and the gallery's play stops at the one before, so the column stands a pixel lower natively",
-    "by": "native-window-rooms"
-  },
-  {
     "case": "thread-thread--hands-back/dark@1",
     "component": "Thread",
     "rules": ["pixels"],
     "saying": ["a spot at 130, 680, *", "a spot at 485, 680, *", "a spot at 115, 680, *", "a spot at 470, 680, *"],
     "reason": "ours: a picture whose box starts at 682.59 is drawn from there natively and from half a pixel over it by Chromium, so its smallest letters are smoothed otherwise; in light it is under what may differ",
-    "by": "native-window-rooms"
-  },
-  {
-    "case": "thread-threadnavigator--with-screenshots-in-narrow-pane/*@1",
-    "component": "TaskFace",
-    "rules": ["pixels"],
-    "saying": ["a spot at 45, 815, *"],
-    "reason": "ours: The play scrolls the pictures to the middle, which falls a quarter of a pixel from half of one: the thread stands a pixel lower on the web, and a line cut by the composer shows a row less",
     "by": "native-window-rooms"
   },
   {
@@ -396,14 +380,6 @@
     "saying": ["a spot at 455, 235*"],
     "reason": "The fixture paints its slide on a canvas of whole pixels, 381 tall, which the page stretches to 381.94, so its words are softer there than native's, drawn at the size they show",
     "by": "native-p3-shell"
-  },
-  {
-    "case": "board-chips--pictures/*@1",
-    "component": "Chips",
-    "threshold": 0.0065,
-    "reason": "Every pixel that differs is of a letter under 4 px tall, in an SVG picture of an app drawn as a thumbnail: resvg smooths such letters otherwise than Skia; its boxes and colours agree",
-    "by": "native-p3-window-home",
-    "whole": "The letters are in every picture, none of them over the limit in a spot of its own: only all of them together say it"
   },
   {
     "case": "composer-mergingpill--many-in-a-short-window/*@*",

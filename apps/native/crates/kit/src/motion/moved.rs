@@ -164,13 +164,18 @@ impl Moved {
         })
     }
 
-    /// How far it is moved, in bounds `bounds`: the whole device pixels, and what is left.
-    fn moved(&self, bounds: Bounds<Pixels>, scale_factor: f32) -> (Point<Pixels>, Point<Pixels>) {
-        let offset = self.offset
+    /// How far it is moved, in bounds `bounds`.
+    fn offset(&self, bounds: Bounds<Pixels>) -> Point<Pixels> {
+        self.offset
             + point(
                 bounds.size.width * self.share.x,
                 bounds.size.height * self.share.y,
-            );
+            )
+    }
+
+    /// How far it is moved, in bounds `bounds`: the whole device pixels, and what is left.
+    fn moved(&self, bounds: Bounds<Pixels>, scale_factor: f32) -> (Point<Pixels>, Point<Pixels>) {
+        let offset = self.offset(bounds);
         if self.whole_pixels {
             let whole = offset.map(|at| px((f32::from(at) * scale_factor).round() / scale_factor));
             return (whole, Point::default());
@@ -261,13 +266,20 @@ impl Element for Moved {
         let (whole, rest) = self.moved(bounds, window.scale_factor());
         let corner = self.corner(bounds, window.scale_factor());
         let origin = self.origin_in(bounds, corner + whole);
-        let (scale, child) = (self.scale, &mut self.child);
+        let scale = self.scale;
         // It goes by whole pixels, but for the fraction of one that puts its corner on one.
         let base = window.element_offset() + corner;
-        window.with_absolute_element_offset(base, |window| {
-            window.with_element_offset(whole, |window| {
-                Moved::painted(scale, rest, origin, window, |window| {
-                    child.prepaint(window, cx)
+        let short = match self.whole_pixels {
+            true => self.offset(bounds) - whole,
+            false => Point::default(),
+        };
+        let child = &mut self.child;
+        crate::observe::snapped(short, || {
+            window.with_absolute_element_offset(base, |window| {
+                window.with_element_offset(whole, |window| {
+                    Moved::painted(scale, rest, origin, window, |window| {
+                        child.prepaint(window, cx)
+                    })
                 })
             })
         });
