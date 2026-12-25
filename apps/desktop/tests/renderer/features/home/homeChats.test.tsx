@@ -276,6 +276,12 @@ describe('the chats at the home’s side', () => {
     await act(async () => refuse(new ApiError({ reason: 'Invalid', message: 'It went.' })))
     expect(await screen.findByText('Couldn’t rename “Why is my Mac slow?”. It went.')).toBeTruthy()
     expect(middle.getByRole('heading', { level: 2, name: 'Why is my Mac slow?' })).toBeTruthy()
+    // What was typed is what the next rename opens on, until one goes through.
+    await userEvent.click(middle.getByRole('button', { name: 'Rename: Why is my Mac slow?' }))
+    expect(middle.getByRole('textbox', { name: 'Rename' })).toHaveProperty('value', 'Spotlight indexing')
+    await userEvent.keyboard('{Enter}')
+    expect(renameTask).toHaveBeenCalledTimes(2)
+    expect(middle.getByRole('heading', { level: 2, name: 'Spotlight indexing' })).toBeTruthy()
   })
 
   it('archives the chat open from its options, and goes back home', async () => {

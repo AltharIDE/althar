@@ -495,6 +495,13 @@ struct Written {
     pressed: bool,
 }
 
+/// A comment half written on a file's lines, as it was left for another file.
+struct Left {
+    picking: Option<Picking>,
+    editing: Option<SharedString>,
+    written: HashMap<SharedString, Written>,
+}
+
 /// What the view keeps across frames.
 #[derive(Default)]
 struct Kept {
@@ -514,12 +521,35 @@ struct Kept {
     editing: Option<SharedString>,
     /// By the comment's id, or [`NEW`].
     written: HashMap<SharedString, Written>,
+    /// What is being written on the lines of the files not on show, by their paths.
+    elsewhere: HashMap<SharedString, Left>,
     opener: Option<WeakFocusHandle>,
     /// The note last brought into view, and in which body.
     brought: Option<(SharedString, usize)>,
 }
 
 impl Kept {
+    /// Shows another file: what is being written on this one's lines waits for it to be shown again.
+    fn turn_to(&mut self, path: Option<SharedString>) {
+        let mut left = Left {
+            picking: self.picking.take(),
+            editing: self.editing.take(),
+            written: std::mem::take(&mut self.written),
+        };
+        let blank = |written: &Written| written.note.trim().is_empty();
+        if left.written.get(NEW).is_none_or(blank) {
+            left.picking = None;
+        }
+        left.editing = (left.editing).filter(|id| left.written.contains_key(id));
+        let left = (left.picking.is_some() || left.editing.is_some()).then_some(left);
+        if let (Some(was), Some(left)) = (std::mem::replace(&mut self.path, path), left) {
+            self.elsewhere.insert(was, left);
+        }
+        if let Some(left) = (self.path.as_ref()).and_then(|path| self.elsewhere.remove(path)) {
+            (self.picking, self.editing, self.written) = (left.picking, left.editing, left.written);
+        }
+    }
+
     /// No comment is open to change.
     fn edited(&mut self) {
         if let Some(id) = self.editing.take() {
@@ -661,19 +691,16 @@ impl ChangeView {
             .cloned()
             .collect();
 
-        // A new file starts at its top, and fresh.
+        // A new file starts at its top, and fresh, but for a comment half written on its lines.
         let path_now = body_of.map(|file| file.path.clone());
         if kept.read(cx).path != path_now {
             let shown = body_of.is_some_and(|file| {
                 !file.generated || !noted.is_empty() || !comments_of.is_empty()
             });
             kept.update(cx, |kept, _| {
-                kept.path = path_now.clone();
                 kept.generation += 1;
-                kept.shown = shown;
-                kept.picking = None;
-                kept.editing = None;
-                kept.written.clear();
+                kept.turn_to(path_now.clone());
+                kept.shown = shown || kept.picking.is_some();
             });
             scroll.set_offset(point(px(0.), px(0.)));
         }
@@ -2684,6 +2711,39 @@ mod tests {
         shown.set("view", added(&["a"]));
         shown.keys("enter");
         assert_eq!(shown.heard.last(), "c1: Was and is");
+    }
+
+    #[test]
+    fn a_comment_half_written_is_there_on_coming_back_from_another_file() {
+        let (router, limit) = ("src/refunds/router.ts", "src/charges/limit.ts");
+        let mut shown = commenting(json!({ "view": added(&["a", "b", "c"]) }));
+        shown.press(R::Button, "line 2");
+        shown.type_("Rename it");
+        let to = |shown: &mut Shown, path: &str| {
+            shown.data.borrow_mut()["view"] = added(match path == router {
+                true => &["a", "b", "c"],
+                false => &["x", "y"],
+            });
+            shown.set("selected", json!(path));
+        };
+        to(&mut shown, limit);
+        assert!(!shown.has(R::Form, "Comment on"));
+        shown.press(R::Button, "line 1");
+        shown.type_("Why?");
+        to(&mut shown, router);
+        assert!(shown.has(R::Form, "Comment on line 2"));
+        shown.press(R::MultilineTextInput, "Comment on");
+        shown.keys("enter");
+        assert_eq!(shown.heard.last(), "2–2 b: Rename it");
+        to(&mut shown, limit);
+        shown.press(R::Button, "Cancel");
+        to(&mut shown, router);
+        assert!(!shown.has(R::Form, "Comment on"));
+        // With nothing written, there is none to come back to.
+        shown.press(R::Button, "line 3");
+        to(&mut shown, limit);
+        to(&mut shown, router);
+        assert!(!shown.has(R::Form, "Comment on"));
     }
 
     #[test]

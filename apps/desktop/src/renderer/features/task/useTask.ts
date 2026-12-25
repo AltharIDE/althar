@@ -231,7 +231,8 @@ export interface TaskModel {
   /** Takes it out of Needs you as it is, kept for later, where it finished and isn't a change. */
   readonly keep: () => Promise<void>
   /** Gives it another title, in any state; the title shown is Althar's, once it is back. */
-  readonly rename: (title: string) => Promise<void>
+  /** Whether it went through. */
+  readonly rename: (title: string) => Promise<boolean>
   /**
    * Attaches it to an open pull request it didn't open, by its link or
    * number; `start` starts its branch from that one's head. What happened,
@@ -793,7 +794,16 @@ export const useTask = (threadId: string): TaskModel => {
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     reopen: () => onTask((taskId) => client.reopenTask({ taskId })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    rename: (title) => onTask((taskId) => client.renameTask({ taskId, title })),
+    rename: async (title) => {
+      let through = true
+      await onTask((taskId) =>
+        client.renameTask({ taskId, title }).catch((failure: unknown) => {
+          through = false
+          throw failure
+        }),
+      )
+      return through
+    },
     // oxlint-disable-next-line althar/press-at-once -- A dialog the host answers: it stays open, busy, so a refusal lands in it.
     attach: async (pullRequest, start) => {
       let done = null as Attachment | null
