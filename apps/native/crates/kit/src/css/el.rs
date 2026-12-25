@@ -4250,7 +4250,8 @@ fn placed_still(element: AnyElement, css: &Css, look: &Look) -> AnyElement {
     let scrolls = (css.overflow).is_some_and(|(x, y)| [x, y].contains(&gpui_kit::Overflow::Scroll));
     Moved::new(element, point(px(look.dx), px(look.dy)), look.scale)
         .by_share(point(look.sx, look.sy))
-        .by_whole_pixels(scrolls && look.scale == 1.)
+        // Not while it is on its way, as Chromium doesn't then.
+        .by_whole_pixels(scrolls && look.scale == 1. && !look.ran)
         .from_a_pixel(look.whole)
         .origin(point(x, y))
         .into_any_element()
