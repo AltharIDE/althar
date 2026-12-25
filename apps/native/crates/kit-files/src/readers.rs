@@ -158,24 +158,43 @@ pub struct Match {
 impl Pages {
     /// Where the words are, each as often as they are (case apart) in a span: `search`'s answer.
     pub fn find(&self, words: &str) -> Vec<Match> {
-        let words = words.trim().to_lowercase();
+        let lowered = |text: &str| {
+            text.chars()
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
+        };
+        let words = lowered(words.trim());
         let mut found = Vec::new();
         if words.is_empty() {
             return found;
         }
         for (page, spans) in self.text.iter().enumerate() {
             for (span, line) in spans.iter().enumerate() {
-                let hay = line.text.to_lowercase();
+                let hay = lowered(&line.text);
+                // Which character of the line each byte in small letters is of: İ is one byte longer there.
+                let of: Vec<(usize, usize)> = (line.text.char_indices())
+                    .flat_map(|(at, one)| {
+                        let long = one.to_lowercase().map(char::len_utf8).sum();
+                        std::iter::repeat_n((at, at + one.len_utf8()), long)
+                    })
+                    .collect();
                 let mut at = 0;
+                let mut end = 0;
                 while let Some(i) = hay[at..].find(&words) {
                     let from = at + i;
+                    at = from + words.len();
+                    let (from, to) = (of[from].0, of[at - 1].1);
+                    // The same character found again, by the other half of its small letters.
+                    if from < end {
+                        continue;
+                    }
+                    end = to;
                     found.push(Match {
                         page,
                         span,
                         from,
-                        to: from + words.len(),
+                        to,
                     });
-                    at = from + words.len().max(1);
                 }
             }
         }
@@ -295,5 +314,27 @@ impl Readers {
 impl Default for Readers {
     fn default() -> Readers {
         Readers::troubled(Trouble::Damaged)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Pages, TextSpan};
+
+    #[test]
+    fn words_are_found_where_they_are_past_letters_longer_in_small() {
+        let text = "İİİ İstanbul, istanbul: ẞtraße";
+        let pages = Pages {
+            text: vec![vec![TextSpan::new(text, 0.)]],
+            ..Pages::default()
+        };
+        let said = |words: &str| -> Vec<&str> {
+            (pages.find(words).iter())
+                .map(|found| &text[found.from..found.to])
+                .collect()
+        };
+        assert_eq!(said("STANBUL"), ["stanbul", "stanbul"]);
+        assert_eq!(said("ßtr"), ["ẞtr"]);
+        assert_eq!(said("\u{307}"), ["İ", "İ", "İ", "İ"]);
     }
 }

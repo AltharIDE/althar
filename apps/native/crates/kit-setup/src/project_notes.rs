@@ -104,6 +104,9 @@ pub struct ProjectNotes {
     id: ElementId,
     props: ProjectNotesProps,
     on_edit: Option<Edited>,
+    /// What the person said of notes that didn't hold, by id.
+    unsent: Vec<(SharedString, SharedString)>,
+    on_put_back: Option<Named>,
     on_remove: Option<Named>,
     style: StyleRefinement,
 }
@@ -114,6 +117,8 @@ impl ProjectNotes {
             id: id.into(),
             props,
             on_edit: None,
+            unsent: Vec::new(),
+            on_put_back: None,
             on_remove: None,
             style: StyleRefinement::default(),
         }
@@ -133,6 +138,27 @@ impl ProjectNotes {
         on: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
     ) -> ProjectNotes {
         self.on_remove = Some(Rc::new(on));
+        self
+    }
+}
+
+impl ProjectNotes {
+    /// What the person said of notes that didn't hold, by id: each is open to change, on those words, until it is said
+    /// again or put back.
+    pub fn unsent(
+        mut self,
+        said: impl IntoIterator<Item = (SharedString, SharedString)>,
+    ) -> ProjectNotes {
+        self.unsent = said.into_iter().collect();
+        self
+    }
+
+    /// One open to change is put back as it was.
+    pub fn on_put_back(
+        mut self,
+        on: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+    ) -> ProjectNotes {
+        self.on_put_back = Some(Rc::new(on));
         self
     }
 }
@@ -202,15 +228,25 @@ enum Refocus {
     Edited(SharedString),
 }
 
-/// What the note being changed keeps while its field is open.
+/// The notes being changed, and where focus goes as one is done.
 #[derive(Default)]
 struct Editing {
-    /// The note whose field is open.
-    note: Option<SharedString>,
+    open: Vec<Open>,
+    refocus: Option<Refocus>,
+}
+
+/// What a note being changed keeps while its field is open.
+struct Open {
+    note: SharedString,
     draft: SharedString,
     /// The field takes the focus as it is first drawn.
     asked: bool,
-    refocus: Option<Refocus>,
+}
+
+impl Editing {
+    fn of(&self, note: &SharedString) -> Option<&Open> {
+        self.open.iter().find(|open| open.note == *note)
+    }
 }
 
 /// How many columns of at least 280px, 12px apart, a list this wide holds.
@@ -225,8 +261,20 @@ impl RenderOnce for ProjectNotes {
         let props = self.props;
         let editing =
             window.use_keyed_state((id.clone(), "editing"), cx, |_, _| Editing::default());
-        let open = editing.read(cx).note.clone();
-        let (on_edit, on_remove) = (self.on_edit, self.on_remove);
+        // What didn't hold is open again on its words, but for a note the person has open already.
+        let unsent = self.unsent;
+        editing.update(cx, |editing, _| {
+            for (note, words) in &unsent {
+                if editing.of(note).is_none() {
+                    editing.open.push(Open {
+                        note: note.clone(),
+                        draft: words.clone(),
+                        asked: false,
+                    });
+                }
+            }
+        });
+        let (on_edit, on_put_back, on_remove) = (self.on_edit, self.on_put_back, self.on_remove);
         let limit = props.limit;
         let none_focus = focus_handle(&sub(&id, "none"), window, cx);
         let removes: Vec<FocusHandle> = props
@@ -287,25 +335,34 @@ impl RenderOnce for ProjectNotes {
                             .role(Role::ListItem))
                         .observed();
                     let note_id = sub(&id, format!("of-{}", note.id));
-                    match (&on_edit, open.as_ref() == Some(&note.id)) {
-                        (Some(on_edit), true) => {
-                            let draft = editing.read(cx).draft.clone();
+                    let open = (editing.read(cx).of(&note.id))
+                        .map(|open| (open.draft.clone(), open.asked));
+                    let given = (unsent.iter())
+                        .find(|(id, _)| *id == note.id)
+                        .map(|(_, words)| words.clone());
+                    match (&on_edit, open) {
+                        (Some(on_edit), Some((draft, asked))) => {
                             let kept = said(&draft);
                             let left =
                                 limit.map(|limit| limit as i64 - kept.chars().count() as i64);
                             let focus = Rc::new(Cell::new(false));
-                            if !editing.read(cx).asked {
-                                editing.update(cx, |editing, _| editing.asked = true);
-                                focus.set(true);
+                            if !asked {
+                                editing.update(cx, |editing, _| {
+                                    for open in &mut editing.open {
+                                        open.asked |= open.note == note.id;
+                                    }
+                                });
+                                // One given back came by itself: it takes focus only where nothing else has it, or its
+                                // own pencil does, which it is in place of.
+                                let idle = window.focused(cx).is_none_or(|at| at == edits[index]);
+                                focus.set(given.is_none() || idle);
                             }
                             let done = {
                                 let (editing, of) = (editing.clone(), note.id.clone());
                                 Rc::new(move |window: &mut Window, cx: &mut App| {
                                     editing.update(cx, |editing, _| {
-                                        *editing = Editing {
-                                            refocus: Some(Refocus::Edited(of.clone())),
-                                            ..Editing::default()
-                                        }
+                                        editing.open.retain(|open| open.note != of);
+                                        editing.refocus = Some(Refocus::Edited(of.clone()));
                                     });
                                     window.refresh();
                                 })
@@ -314,18 +371,22 @@ impl RenderOnce for ProjectNotes {
                                 let (editing, on_edit, done) =
                                     (editing.clone(), on_edit.clone(), done.clone());
                                 let (was, of) = (note.body.clone(), note.id.clone());
+                                let again = given.is_some();
                                 Rc::new(move |window, cx| {
-                                    let kept = said(&editing.read(cx).draft);
+                                    let kept = (editing.read(cx).of(&of))
+                                        .map(|open| said(&open.draft))
+                                        .unwrap_or_default();
                                     if kept.is_empty() {
                                         return;
                                     }
-                                    if kept != *was {
+                                    if again || kept != *was {
                                         on_edit(&of, &kept.into(), window, cx);
                                     }
                                     done(window, cx);
                                 })
                             };
                             let (typed, entered) = (editing.clone(), save.clone());
+                            let of = note.id.clone();
                             let mut field = Field::area(sub(&note_id, "field")).fixed();
                             if let Some(limit) = limit {
                                 field = field.max_length(limit);
@@ -333,7 +394,7 @@ impl RenderOnce for ProjectNotes {
                             let field = field
                                 .aria_label(t.field)
                                 .rows(2)
-                                .default_value(note.body.to_string())
+                                .default_value(given.unwrap_or(note.body.clone()).to_string())
                                 .focus_when(focus)
                                 .on_change(move |value, window, cx| {
                                     // Return keeps the note: the area takes it as a new line before any key
@@ -343,7 +404,13 @@ impl RenderOnce for ProjectNotes {
                                         true => value.replace('\n', "").into(),
                                         false => value.clone(),
                                     };
-                                    typed.update(cx, |editing, _| editing.draft = value);
+                                    typed.update(cx, |editing, _| {
+                                        for open in &mut editing.open {
+                                            if open.note == of {
+                                                open.draft = value.clone();
+                                            }
+                                        }
+                                    });
                                     if returned {
                                         entered(window, cx);
                                     }
@@ -354,8 +421,17 @@ impl RenderOnce for ProjectNotes {
                                 width.map_or(302., |width| width - FIELD_SIDES),
                                 window,
                             );
-                            let escape = done.clone();
-                            let (cancel, keep) = (done, save);
+                            let put_back: Do = {
+                                let (on_put_back, of) = (on_put_back.clone(), note.id.clone());
+                                Rc::new(move |window, cx| {
+                                    if let Some(on_put_back) = &on_put_back {
+                                        on_put_back(&of, window, cx);
+                                    }
+                                    done(window, cx);
+                                })
+                            };
+                            let escape = put_back.clone();
+                            let (cancel, keep) = (put_back, save);
                             row.child(
                                 el(&STYLES, "editor")
                                     // Escape leaves it as it was.
@@ -415,6 +491,8 @@ impl RenderOnce for ProjectNotes {
                                 .when(on_edit.is_some(), |actions| {
                                     let (editing, of, body) =
                                         (editing.clone(), note.id.clone(), note.body.clone());
+                                    let given: Vec<SharedString> =
+                                        unsent.iter().map(|(note, _)| note.clone()).collect();
                                     actions.element(
                                         IconButton::new(
                                             sub(&note_id, "edit"),
@@ -426,12 +504,16 @@ impl RenderOnce for ProjectNotes {
                                         .on_click(
                                             move |_, window, cx| {
                                                 editing.update(cx, |editing, _| {
-                                                    *editing = Editing {
-                                                        note: Some(of.clone()),
+                                                    // One at a time, but for those given back.
+                                                    editing
+                                                        .open
+                                                        .retain(|open| given.contains(&open.note));
+                                                    editing.open.push(Open {
+                                                        note: of.clone(),
                                                         draft: body.clone(),
                                                         asked: false,
-                                                        refocus: None,
-                                                    }
+                                                    });
+                                                    editing.refocus = None;
                                                 });
                                                 window.refresh();
                                             },
@@ -530,6 +612,49 @@ mod tests {
     }
 
     type Log = Rc<RefCell<Vec<(String, String)>>>;
+
+    #[test]
+    fn what_did_not_hold_is_open_again_until_it_is_said_or_put_back() {
+        let (edited, put_back) = (Log::default(), Rc::new(RefCell::new(Vec::new())));
+        let unsent = Rc::new(RefCell::new(vec![
+            ("note_1".into(), "Drafts, on Jira too.".into()),
+            ("note_2".into(), "Setup is sandboxed.".into()),
+        ]));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let (edited, put_back) = (edited.clone(), put_back.clone());
+            move |_, _| {
+                let (edited, put_back) = (edited.clone(), put_back.clone());
+                let (said, let_go) = (unsent.clone(), unsent.clone());
+                let props = ProjectNotesProps {
+                    notes: vec![note("note_1", DRAFTS), note("note_2", SETUP)],
+                    limit: Some(80),
+                    ..ProjectNotesProps::default()
+                };
+                ProjectNotes::new("notes", props)
+                    .unsent(unsent.borrow().clone())
+                    .on_edit(move |id, body, _, _| {
+                        said.borrow_mut().retain(|(note, _)| note != id);
+                        edited.borrow_mut().push((id.to_string(), body.to_string()));
+                    })
+                    .on_put_back(move |id, _, _| {
+                        let_go.borrow_mut().retain(|(note, _)| note != id);
+                        put_back.borrow_mut().push(id.to_string());
+                    })
+                    .into_any_element()
+            }
+        });
+        assert_eq!(fields(cx).len(), 2);
+        press(cx, "Save");
+        assert_eq!(
+            *edited.borrow(),
+            [("note_1".to_owned(), "Drafts, on Jira too.".to_owned())]
+        );
+        assert_eq!(fields(cx).len(), 1);
+        press(cx, "Cancel");
+        assert_eq!(*put_back.borrow(), ["note_2"]);
+        assert!(fields(cx).is_empty());
+    }
 
     /// The notes kept by what holds them, as the web's `Kept` keeps them: one changed or taken out is so when next
     /// drawn. A test app whose fields take keys.

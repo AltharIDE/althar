@@ -123,6 +123,22 @@ describe('asides in the project’s conversation', () => {
     await waitFor(() => expect(client.send).toHaveBeenCalledTimes(2))
   })
 
+  it('returns refused words after what the person has written since', async () => {
+    let refuse: (why: Error) => void = () => undefined
+    const { client } = fakeClient({
+      startTask: vi.fn(async () => ({ ...task, id: 'a1', threadId: 'tha' })),
+      send: vi.fn(() => new Promise<never>((_, reject) => (refuse = reject))),
+    })
+    withServices(<Project />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'New aside' }))
+    const composer = await screen.findByRole('textbox', { name: 'Ask on the side' })
+    await userEvent.type(composer, 'Keep these words{Enter}')
+    await waitFor(() => expect(client.send).toHaveBeenCalledTimes(1))
+    await userEvent.type(composer, 'And these')
+    await act(async () => refuse(new ApiError({ reason: 'conflict', message: 'The lead signed out.' })))
+    expect(composer).toHaveProperty('value', 'And these\n\nKeep these words')
+  })
+
   it('quotes the coordinator in the new composer, and lets the person drop that quote', async () => {
     const { client } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.you('Where?'), items.says('It retries in two places.')] })),

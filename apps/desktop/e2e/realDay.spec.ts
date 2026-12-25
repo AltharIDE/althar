@@ -579,16 +579,24 @@ test('a working day on a real repository', async () => {
     if (on('week')) {
       await app.close()
       aWeekLater(home)
-      app = await launch(home, {}, options)
-      page = app.window
-      await project().waitFor()
-      await page.setSize(1440, 900)
-      hand('windowfocus', '--sync', windowOf(rootOf((await app.runtimePid())!)).id)
-      await step(
-        'a week on, the project',
-        () => press(project()),
-        () => page.getByRole('heading', { name: 'harbour', level: 1 }),
-      )
+      // Pressed as soon as it is there, while the runtime still starts; and, opened again, once that is over.
+      for (const [name, rests] of [
+        ['a week on, the project at once', 0],
+        ['a week on, the project', 8000],
+      ] as const) {
+        if (rests > 0) await app.close()
+        app = await launch(home, {}, options)
+        page = app.window
+        await project().waitFor()
+        await page.setSize(1440, 900)
+        hand('windowfocus', '--sync', windowOf(rootOf((await app.runtimePid())!)).id)
+        await sleep(rests)
+        await step(
+          name,
+          () => press(project()),
+          () => page.getByRole('heading', { name: 'harbour', level: 1 }),
+        )
+      }
       await backToWork(page)
       const talk = page.getByRole('region', { name: 'Conversation' })
       await step('up its long conversation', () => turn(talk, 200, -1))

@@ -1987,6 +1987,16 @@ fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
     });
     assert!((asked.lock().unwrap()[before..].iter()).any(|path| path == "/popped"));
 
+    // The page before asks for its icon once it has loaded, which is none of the next one's files.
+    let mut quiet = (0, Instant::now());
+    while quiet.1.elapsed() < Duration::from_millis(500) {
+        let now = asked.lock().unwrap().len();
+        if now != quiet.0 {
+            quiet = (now, Instant::now());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
     // An app of many files is counted as they come, and a script it needs that fails is said, to the lead too.
     beside
         .person_open(owner, &format!("{tunnel}/many"))

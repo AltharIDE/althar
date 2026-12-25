@@ -4,6 +4,7 @@
 mod support;
 
 use althar_contract::{ConnectionList, ErrorCode, ErrorCodeNotFound, ProjectRulesView, RuleKind};
+use althar_window::features::project_settings::model::ProjectSettingsModel;
 use althar_window::features::project_settings::setups::{Lines, SetupsModel};
 use althar_window::features::project_settings::tracker::ProjectTrackerModel;
 use althar_window::features::rules::lists::{
@@ -220,6 +221,46 @@ fn a_pattern_that_cant_be_followed_isnt_saved() {
     opened.runtime.run();
     assert!(model.pattern_error(NameKind::Branch).is_some());
     assert!(opened.calls.made_of("SetProjectRules").is_empty());
+}
+
+#[test]
+fn what_was_said_of_a_note_that_didnt_hold_is_there_again() {
+    let opened = opened();
+    for name in ["ListProjects", "GetProjectRules", "GetProjectPulse"] {
+        opened
+            .calls
+            .refuse(name, ErrorCode::NotFound(ErrorCodeNotFound::default()));
+    }
+    opened.calls.answer("GetProjectNotes", |_| {
+        Ok(json!([{
+            "id": "note_1", "body": "Drafts need a card.", "createdAt": "2026-10-01T09:00:00.000Z", "keptBy": "coordinator",
+        }]))
+    });
+    opened.calls.refuse(
+        "EditProjectNote",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    let model = ProjectSettingsModel::new(opened.workspace.clone(), "p1", &opened.scope);
+    opened.runtime.run();
+    let body = || model.notes().expect("read")[0].body.clone();
+    model.edit_note("note_1", "On Linear only.");
+    assert_eq!(body(), "On Linear only.", "at once");
+    opened.runtime.run();
+    assert_eq!(body(), "Drafts need a card.");
+    assert!(model.note_failed().is_some());
+    let unsent = [("note_1".to_owned(), "On Linear only.".to_owned())];
+    assert_eq!(model.notes_unsent(), unsent);
+    // Said again before the first is answered, only the last comes back.
+    model.edit_note("note_1", "On Jira only.");
+    model.edit_note("note_1", "On both.");
+    assert!(model.notes_unsent().is_empty());
+    opened.runtime.run();
+    assert_eq!(
+        model.notes_unsent(),
+        [("note_1".to_owned(), "On both.".to_owned())]
+    );
+    model.put_note_back("note_1");
+    assert!(model.notes_unsent().is_empty());
 }
 
 #[test]
