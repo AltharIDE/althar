@@ -1,4 +1,4 @@
-import { Lexer, type MarkedToken, type Token } from 'marked'
+import type { MarkedToken, Token } from 'marked'
 import { cloneElement, createContext, Fragment, isValidElement, memo, useContext, useMemo, useState, type ReactNode } from 'react'
 
 import { type Words as AllWords, words } from '@althar/words'
@@ -23,6 +23,7 @@ import { CodeBlock, Diagram, type DiagramText } from './Diagram'
 import { drawHtml, type HtmlParts, tagOf } from './html'
 import { blocksOf, type Lexed, lexAll, lexOn, lexWith } from './lexed'
 import s from './Markdown.module.css'
+import { DEEPEST, depthIn } from './reader'
 import { streamable } from './streaming'
 
 /*
@@ -77,7 +78,7 @@ const LEVELS: readonly HeadingLevel[] = [1, 2, 3, 4, 5, 6]
 
 /** The blocks of a source, without the blank space between them. */
 export function markdownBlocks(source: string): number {
-  return Lexer.lex(source).filter((t) => t.type !== 'space' && t.type !== 'def').length
+  return blocksOf(lexAll(source).tokens).length
 }
 
 export type MarkdownText = AllWords['kit']['thread']['markdown'] & {
@@ -360,7 +361,7 @@ function BlockOf({ token, defs, base, t }: BlockProps): ReactNode {
         return (
           <div className={s.alert} data-alert={alert.kind} role="note" aria-label={t.alerts?.[alert.kind] ?? ALERTS[alert.kind]}>
             <p className={s.alertName}>{t.alerts?.[alert.kind] ?? ALERTS[alert.kind]}</p>
-            {lexWith(alert.rest, defs).map((c, j) => (
+            {lexWith(alert.rest, defs, depthIn(token)).map((c, j) => (
               <Block key={j} token={c} defs={defs} base={base} t={t} />
             ))}
           </div>
@@ -481,12 +482,12 @@ function Holding({ shell, children }: { shell: ReactNode; children: ReactNode })
   return put(shell)
 }
 
-function inline(tokens: readonly Token[], t: MarkdownText): ReactNode {
+function inline(tokens: readonly Token[], t: MarkdownText, deep = 0): ReactNode {
   const out: ReactNode[] = []
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!
     const tag = token.type === 'html' ? tagOf(token.raw) : null
-    if (tag !== null && tag.kind === 'open') {
+    if (tag !== null && tag.kind === 'open' && deep < DEEPEST) {
       // What it holds, to the tag that closes it.
       let depth = 0
       let end = -1
@@ -502,7 +503,7 @@ function inline(tokens: readonly Token[], t: MarkdownText): ReactNode {
       if (end > i) {
         out.push(
           <HtmlInline key={i} open={token.raw} close={tokens[end]!.raw}>
-            {inline(tokens.slice(i + 1, end), t)}
+            {inline(tokens.slice(i + 1, end), t, deep + 1)}
           </HtmlInline>,
         )
         i = end

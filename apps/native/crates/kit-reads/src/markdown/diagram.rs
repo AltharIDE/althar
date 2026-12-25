@@ -310,7 +310,7 @@ impl RenderOnce for Diagram {
         };
         let drawn = match shown {
             None => {
-                let block = code_block(child("copy"), &self.source);
+                let block = code_block(child("copy"), &self.source, None);
                 // What draws it is still downloading: said under the source, which stays to be read.
                 let said = (self.done && kept.read(cx).asked.is_some())
                     .then(|| engine::coming(cx))
@@ -326,7 +326,7 @@ impl RenderOnce for Diagram {
                 };
             }
             Some(Err(why)) => {
-                return code_block(child("copy"), &self.source).child(
+                return code_block(child("copy"), &self.source, None).child(
                     el(&STYLES, "diagramError")
                         .on(div().id(child("error")).role(Role::Note))
                         .observed()

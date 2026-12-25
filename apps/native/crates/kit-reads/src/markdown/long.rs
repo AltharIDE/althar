@@ -5,15 +5,25 @@
 //! are held as empty room, as tall as they were when last drawn. One not drawn yet is guessed at, and drawn a few at a
 //! time until the text's height is right.
 
-use std::ops::Range;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    ops::Range,
+    rc::Rc,
+};
 
-use gpui_kit::{Bounds, Pixels, ScrollHandle};
+use althar_kit::css::El;
+use gpui_kit::{
+    AnyElement, Bounds, Div, ElementId, IntoElement as _, ParentElement as _, Pixels, ScrollHandle,
+    Stateful, StatefulInteractiveElement as _, Styled as _, canvas,
+};
 
 /// How many blocks a text has before it is laid out in part: one still being written, which is laid out again for each
 /// word, and one that is still, which keeps all it holds in a screen reader's reach for longer. What isn't drawn has no
 /// place in its tree.
 const GROWING: usize = 60;
 const STILL: usize = 240;
+
 /// Whether a text of `count` blocks, still being written or not, is laid out in part.
 pub fn is_long(count: usize, streaming: bool) -> bool {
     #[cfg(test)]
@@ -27,6 +37,143 @@ pub fn is_long(count: usize, streaming: bool) -> bool {
 thread_local! {
     /// Lays out every text whole, for a test to hold one laid out in part against.
     pub(super) static WHOLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// How many items a list has before it is laid out in part, and how many lines of code a block, or bytes.
+const ITEMS: usize = 400;
+const LINES: usize = 1_200;
+const BYTES: usize = 100_000;
+/// How many lines of code are laid out together in one that is, and how many bytes at most.
+const TOGETHER: usize = 40;
+const BYTES_TOGETHER: usize = 8_000;
+
+/// How many rows a table has before it is laid out in part: each is as many cells as it has columns.
+const ROWS: usize = 120;
+
+/// Whether a table of `count` rows is laid out in part.
+pub fn is_long_table(count: usize) -> bool {
+    #[cfg(test)]
+    if WHOLE.get() {
+        return false;
+    }
+    count > ROWS
+}
+
+/// Whether a list of `count` items is laid out in part.
+pub fn is_long_list(count: usize) -> bool {
+    #[cfg(test)]
+    if WHOLE.get() {
+        return false;
+    }
+    count > ITEMS
+}
+
+/// The parts a long block of code is laid out in, each some of its lines; or of one line longer than anyone reads, some of
+/// its letters, which then start a row of their own. None for one that isn't long.
+pub fn parts_of(text: &str) -> Vec<Range<usize>> {
+    #[cfg(test)]
+    if WHOLE.get() {
+        return Vec::new();
+    }
+    let lines = text.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    if lines <= LINES && text.len() <= BYTES {
+        return Vec::new();
+    }
+    let mut parts = Vec::new();
+    let mut from = 0;
+    while from <= text.len() {
+        let ends = (text[from..].match_indices('\n')).map(|(at, _)| from + at);
+        // After as many whole lines as fit, or the first, or the text's last.
+        let mut to = None;
+        for end in ends.chain([text.len()]).take(TOGETHER) {
+            if to.is_some() && end - from > BYTES_TOGETHER {
+                break;
+            }
+            to = Some(end);
+        }
+        let mut to = to.unwrap_or(text.len());
+        let cut = to - from > BYTES_TOGETHER * 2;
+        if cut {
+            to = text.floor_char_boundary(from + BYTES_TOGETHER);
+        }
+        parts.push(from..to);
+        from = if cut { to } else { to + 1 };
+    }
+    parts
+}
+
+/// The lists and the code of a text that are long themselves, each by its id.
+#[derive(Clone, Default)]
+pub struct Longs {
+    kept: Rc<RefCell<HashMap<ElementId, Rc<RefCell<Long>>>>>,
+    /// Whether some of what a frame drew is still to be measured.
+    pub unmeasured: Rc<Cell<bool>>,
+}
+
+impl Longs {
+    /// Draws into `out`, whose host is `host`, those of `count` parts that show, and room for the rest; `guess` says how tall
+    /// one may be, and `draw` adds one; `margin` is the first's own above it, which moves what holds them down.
+    pub fn draw(
+        &self,
+        id: ElementId,
+        mut out: El,
+        host: Stateful<Div>,
+        (count, margin): (usize, f32),
+        guess: impl Fn(usize) -> f32,
+        mut draw: impl FnMut(El, usize) -> El,
+    ) -> El {
+        let long = (self.kept.borrow_mut().entry(id).or_default()).clone();
+        let (parts, unmeasured) = long.borrow_mut().parts(count, guess);
+        if unmeasured {
+            self.unmeasured.set(true);
+        }
+        for part in parts {
+            out = match part {
+                Part::Block(at) => draw(out, at),
+                Part::Held {
+                    blocks,
+                    gap,
+                    height,
+                } => out.child(room(if blocks.start == 0 { margin } else { gap }, height)),
+            };
+        }
+        let handle = long.borrow().handle.clone();
+        (out.on(host.track_scroll(&handle))).finish(move |host| watched(host, long))
+    }
+}
+
+/// The margin of a list's first item, which moves all it is the first of down.
+pub const ITEM_MARGIN: f32 = 3.;
+
+/// The room of what isn't drawn.
+pub fn room(gap: f32, height: f32) -> El {
+    El::new()
+        .style("margin-top", format!("{gap}px"))
+        .style("height", format!("{height}px"))
+}
+
+/// `host`, which holds a long text's parts, seeing what shows of it.
+pub fn watched(host: Stateful<Div>, long: Rc<RefCell<Long>>) -> AnyElement {
+    // Beside its blocks, out of the tree selectors read (`.md > :last-child`).
+    host.relative()
+        .child(
+            canvas(
+                move |bounds, window, _| {
+                    let view = window.content_mask().bounds;
+                    let from = |edge: Pixels| f32::from(edge - bounds.top());
+                    let (top, bottom) = (from(view.top()), from(view.bottom()));
+                    if long.borrow_mut().saw(top, bottom) {
+                        window.request_animation_frame();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .into_any_element()
 }
 
 /// How many blocks not measured yet are drawn in a frame beside those that show.
@@ -222,6 +369,33 @@ mod tests {
             })
             .sum();
         assert_eq!(tall, 100. * 30. - 10.);
+    }
+
+    #[test]
+    fn long_code_is_laid_out_in_parts_that_hold_all_of_it() {
+        let whole = |text: &str| {
+            let parts = parts_of(text);
+            let mut said = String::new();
+            for (at, part) in parts.iter().enumerate() {
+                // A part that isn't on from within a line starts the next.
+                if at > 0 && parts[at - 1].end < part.start {
+                    said.push('\n');
+                }
+                said.push_str(&text[part.clone()]);
+                assert!(part.len() <= BYTES_TOGETHER * 2, "{part:?}");
+            }
+            assert_eq!(said, text);
+            parts.len()
+        };
+        assert!(parts_of(&"a line\n".repeat(LINES - 1)).is_empty());
+        assert_eq!(whole(&"a line\n".repeat(4_000)), 101);
+        whole(&"a line".repeat(50_000));
+        whole(&format!(
+            "{}\n{}\nb\n\n",
+            "中".repeat(60_000),
+            "a".repeat(9_000)
+        ));
+        whole(&"\n".repeat(5_000));
     }
 
     #[test]

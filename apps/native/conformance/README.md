@@ -10,6 +10,7 @@ conformance/
   compare/    compares a web capture with a native one, and writes the report
   windows/    the two running apps, whole windows, on the same seeded home
   steps/      the two running apps at every step of the end-to-end specs, what shows and what is read aloud
+  wander/     the native app used at random, and whether anything went wrong
   budget/     C4's memory budget: each app's window side on the same seeded scenarios
   held.json   stories that never settle, and when each is read
   accepted.json   differences accepted, each with its reason; it may only shrink
@@ -463,7 +464,8 @@ What a test or a picture reaches is measured. With `ALTHAR_REACHED` naming a
 file, a build with the driver, or the gallery, writes there each class it
 draws. `bun conformance/ledger/parity.ts --specs <a file for each spec>
 --stories <the gallery's>` writes `parity.json`: the specs that draw each
-module, and the classes nothing has drawn.
+module, and the classes nothing has drawn. The kit's of those are sorted by why in
+`ledger/unseen.ts`: carried by a part of native's own, in a state nothing shows, or dead.
 
 ## Whole windows
 
@@ -524,6 +526,24 @@ bun run steps --no-run --top 100                     # the comparison alone
 same aloud, which are of one moment and should look the same, with the first of them in `top/`, Electron's left; then what one app reads aloud and the other doesn't, only in steps whose pictures are
 alike, since in the others one app was a moment ahead; then what both read in another order. It judges nothing: a project's
 colour, a meter and a clock differ by chance, and the two are never at the same instant. It says where to look first.
+
+## Used at random
+
+The specs press what someone thought of. `wander/` presses whatever the window shows, by a seeded chance: controls, menus,
+fields (long words, right to left, emoji, several lines), every key and shortcut, the wheel, a drag, another size, dark and
+light. After each step it asks whether the app is there and answered within two seconds, whether its log says a panic, an
+error or a part drawn stale (`ALTHAR_STALE`), and whether the window has one focus, no layer with nothing in it and no words
+past its edge; now and then it puts everything away, and with `--quiet`, where no agent works, holds the window at rest to
+asking for no frame. It says what it holds in memory each time it comes back to Home.
+
+```sh
+bun run wander --seed 7 --steps 1000              # one walk; each fault with its steps, cut down to the shortest that shows it
+bun run wander --quiet --seed 7 --minutes 20      # walk after walk, with no agent at work
+bun run wander --take out/wander/7-1.json --app electron   # the same steps in Electron, a picture of each: is it the kit's?
+```
+
+What reaches outside the window, or ends it, is kept out by name (`steps.ts`). An hour of it on all three systems is run by
+hand: `native.yml` with `specs=smoke` and `wander=[1]`, a list of the seeds to start from.
 
 ## The memory budget
 

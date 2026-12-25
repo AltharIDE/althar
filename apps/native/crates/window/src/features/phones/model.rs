@@ -101,12 +101,13 @@ impl PairedPhones {
         phones
             .listener
             .set(Some(phones.workspace.feed().listen(move |heard| {
-                let Heard::Changed { touching, .. } = heard else {
-                    return;
+                let moved = match heard {
+                    Heard::Changed { touching, .. } => touches(touching).contains(&Place::Devices),
+                    // Read afresh, the workspace may say anything of them.
+                    Heard::SnapshotRequired { .. } => true,
+                    _ => false,
                 };
-                if touches(touching).contains(&Place::Devices)
-                    && let Some(phones) = weak.upgrade()
-                {
+                if moved && let Some(phones) = weak.upgrade() {
                     phones.read(None);
                 }
             })));

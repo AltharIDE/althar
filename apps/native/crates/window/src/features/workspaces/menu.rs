@@ -5,6 +5,8 @@
 use althar_client::elsewhere::model::WorkspacesOverview;
 use althar_words::words;
 
+use crate::shared::words::device;
+
 use super::manage::{Liveness, liveness_of};
 
 /// A workspace the menu offers (`AHome`).
@@ -48,7 +50,7 @@ pub fn others_of(own: &str, overview: Option<&WorkspacesOverview>) -> Vec<AHome>
             live,
         }
     };
-    let this = words().app.connections.manage_workspaces.this_computer;
+    let this = device().This;
     std::iter::once(home("local", "local", this, true))
         .chain(overview.into_iter().flat_map(|overview| {
             overview

@@ -23,7 +23,7 @@ const LINE: f32 = 1.55;
 struct Kept {
     editing: bool,
     draft: SharedString,
-    /// What it was left at, before it wasn't drawn: what the field starts from.
+    /// What it was left at, before it wasn't drawn, or was given that didn't go through: what the field starts from.
     left: Option<SharedString>,
     /// Done on a blank prompt keeps it open, saying why.
     blank: bool,
@@ -43,6 +43,7 @@ struct Kept {
 pub(super) struct Prompt {
     pub id: ElementId,
     pub prompt: SharedString,
+    pub unsent: Option<SharedString>,
     pub kept: bool,
     pub writing: bool,
     pub missing: bool,
@@ -218,14 +219,16 @@ impl Prompt {
         };
         if self.on_change.is_some() {
             let state = state.clone();
+            // One that didn't go through is there again to edit.
+            let unsent = self.unsent;
             line = line.text(" ").inline(
                 LinkButton::new(named(&id, "edit"), t.edit)
                     .track_focus(&edit)
                     .on_click(move |_, window, cx| {
                         state.update(cx, |kept, cx| {
-                            kept.draft = prompt.clone();
+                            kept.draft = unsent.clone().unwrap_or(prompt.clone());
                             kept.editing = true;
-                            kept.left = None;
+                            kept.left = unsent.clone();
                             kept.opening += 1;
                             kept.focus.set(true);
                             cx.notify();
