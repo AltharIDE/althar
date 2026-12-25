@@ -462,6 +462,38 @@ pub fn by_id(id: u16) -> Option<&'static Sheet> {
     entry(|_| Some(id)).map(read)
 }
 
+/// How many sheets are compiled: another is registered as the count changes.
+pub fn count() -> usize {
+    (registry().lock())
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .entries
+        .len()
+}
+
+/// What every sheet's `@container` asks, each once, whether or not the sheet is read yet.
+pub fn container_queries() -> Vec<(Option<&'static str>, Term)> {
+    let registry = (registry().lock()).unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut all = Vec::new();
+    for line in registry
+        .entries
+        .iter()
+        .flat_map(|entry| entry.lines.lines())
+    {
+        let Some((_, text)) = (line.strip_prefix("Q ")).and_then(|line| line.split_once(' '))
+        else {
+            continue;
+        };
+        if let Some(Condition::Container(name, terms)) = condition(text) {
+            for term in terms {
+                if !all.contains(&(name, term)) {
+                    all.push((name, term));
+                }
+            }
+        }
+    }
+    all
+}
+
 /// The paths of every sheet compiled.
 pub fn paths() -> Vec<&'static str> {
     registry()

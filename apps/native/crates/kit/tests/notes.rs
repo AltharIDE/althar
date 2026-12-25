@@ -48,6 +48,9 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/css/el.rs", "ROOT", Within),
     ("kit/src/css/reached.rs", "SEEN", Stays),
     ("kit/src/css/resolve.rs", "FRAMES", Cache),
+    // Said as a style in them is worked out, once for good: a copy's was, when it was drawn.
+    ("kit/src/css/resolve.rs", "MEASURED", Stays),
+    ("kit/src/css/resolve.rs", "QUERIES", Cache),
     ("kit/src/css/resolve.rs", "STYLES", Cache),
     // What a box measured, told where it is laid out: a copy stands as large as it did.
     ("kit/src/css/room.rs", "Rooms", Stays),
@@ -158,6 +161,8 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/foundations/light/mod.rs", "Grains", Cache),
     ("kit/src/foundations/picture.rs", "Drawn", Cache),
     ("kit/src/foundations/picture.rs", "Read", Cache),
+    // The scale each picture was last drawn at, told as it is painted: one copied stands at the scale it did.
+    ("kit/src/foundations/picture.rs", "Scales", Stays),
     ("kit/src/links.rs", "OpenedBy", Event),
     ("kit/src/links.rs", "OutsideBy", Event),
     ("kit/src/motion/arrive.rs", "Openings", Event),
