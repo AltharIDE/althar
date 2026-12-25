@@ -8,6 +8,7 @@
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
+use althar_kit::half_written::half_written;
 use althar_kit::{
     css::{Module, el},
     foundations::{
@@ -196,7 +197,8 @@ impl RenderOnce for PermissionAnswers {
         let request = Rc::new(props.request);
         let unsent = request.unsent.clone();
         let kept = window.use_keyed_state(child("kept"), cx, |_, _| Kept {
-            noting: unsent.is_some(),
+            noting: unsent.is_some()
+                || half_written::<SharedString>(request.memory.as_ref()).is_some(),
             ..Kept::default()
         });
         let answer = move |answer: PermissionAnswer, window: &mut Window, cx: &mut App| {
@@ -228,6 +230,7 @@ impl RenderOnce for PermissionAnswers {
             if let Some(unsent) = unsent {
                 note = note.unsent(unsent);
             }
+            note = note.memory(request.memory.clone());
             // `.noting > form`: the form takes the row
             note.style().flex_grow = Some(1.);
             note.style().flex_shrink = Some(1.);

@@ -12,7 +12,7 @@ import { openFirstProject, startTask } from './driver/flows'
 /*
  * A comment half written on a changed file's lines while the agent goes on
  * changing it: the words stay, at their line where it is now, and are
- * there again on coming back from another file.
+ * there again on coming back from another file, or to what the task changed.
  */
 
 const git = (cwd: string, ...args: Array<string>) =>
@@ -82,6 +82,15 @@ test('a comment half written stays with its line as the agent changes the file, 
     await expect(page.getByRole('group', { name: WINDOW })).toBeVisible()
     await expect(page.getByRole('textbox', { name: /^Comment on/ })).toHaveCount(0)
     await file('limits.ts').click()
+    await expect(comment).toHaveValue('A day is too long for a partner')
+
+    // Closed and opened again, it is there still.
+    await page
+      .getByRole('dialog', { name: 'Changes' })
+      .getByRole('button', { name: /^Close/ })
+      .click()
+    await expect(limits).toHaveCount(0)
+    await page.getByRole('button', { name: `Open the diff of ${LIMITS}` }).click()
     await expect(comment).toHaveValue('A day is too long for a partner')
   } finally {
     await app.close()
