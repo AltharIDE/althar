@@ -712,6 +712,27 @@ pub struct LightFrame {
     pub grain: f32,
 }
 
+/// How far up its grain reaches, as a share of its box.
+const LAUNCH_TALL: f32 = 0.62;
+
+impl LightFrame {
+    /// Lets its pictures go, once the opening is over: some megabytes, for what a window shows once. The columns are
+    /// [`Light`]'s too, which draws them again where it still stands.
+    pub fn let_go(cx: &mut App) {
+        let theme = cx.theme();
+        let dark = theme.appearance == Appearance::Dark;
+        let live = hex(colour(theme.tokens.live));
+        let columns = COLUMNS.iter();
+        let columns: Vec<String> = columns
+            .map(|column| column_svg(column, Some(&live), dark))
+            .collect();
+        Picture::let_go(columns.iter().map(String::as_str), cx);
+        let grains = cx.default_global::<Grains>();
+        let its = LAUNCH_TALL.to_bits();
+        grains.drawn.let_go(|(.., tall)| *tall == its);
+    }
+}
+
 impl RenderOnce for LightFrame {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
@@ -763,7 +784,7 @@ impl RenderOnce for LightFrame {
                         held.child(Grain {
                             strength: grain,
                             stretch: 1.,
-                            tall: 0.62,
+                            tall: LAUNCH_TALL,
                         })
                     })
                     .part("grain"),

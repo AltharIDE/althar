@@ -26,4 +26,4 @@ pub use time::{
     MINUTE, SECOND, ago, ago_in, clock, clock_in, day_and_month, running, time_left, took,
     took_between,
 };
-pub use workspace_name::{WorkspaceName, workspace_name};
+pub use workspace_name::{WorkspaceName, name_of, workspace_name};

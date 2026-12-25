@@ -477,6 +477,7 @@ pub fn search_documents(
     )
     .stale_after(Some(SEARCH_FRESH))
     .kept_for(Some(SEARCH_FRESH))
+    .given_up()
 }
 
 /// An older workspace's whole catalog, page by page, shared while the palette is in use (`['searchDocuments', 'legacy']`).

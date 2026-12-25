@@ -66,6 +66,8 @@ pub struct ScratchShelfProps {
     pub default_open: Option<bool>,
 }
 
+/// What the consumer calls the chats: the chip, by how many, and the name of what it opens.
+type Called = (fn(f64) -> String, &'static str);
 type OnChat = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// The chip at the head of Up next, and the chats it opens.
@@ -75,6 +77,7 @@ pub struct ScratchShelf {
     props: ScratchShelfProps,
     on_open: Option<OnChat>,
     on_clear: Option<OnChat>,
+    called: Option<Called>,
     style: StyleRefinement,
 }
 
@@ -85,8 +88,15 @@ impl ScratchShelf {
             props,
             on_open: None,
             on_clear: None,
+            called: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// What the consumer calls these chats: the chip, by how many, and the name of what it opens.
+    pub fn called(mut self, chip: fn(f64) -> String, label: &'static str) -> ScratchShelf {
+        self.called = Some((chip, label));
+        self
     }
 
     /// Opens a chat, by its id.
@@ -121,7 +131,11 @@ impl RenderOnce for ScratchShelf {
         }
         let count = chats.len();
         let chip_id: ElementId = (id.clone(), "chip").into();
-        let chip_label: SharedString = text.chip(count as f64).into();
+        let chip_label: SharedString = match self.called {
+            Some((chip, _)) => chip(count as f64).into(),
+            None => text.chip(count as f64).into(),
+        };
+        let label = self.called.map_or(text.label, |(_, label)| label);
         let trigger = OpenWith(Box::new(move |opening| {
             LinkButton::new(chip_id, chip_label).slotted(Slotted::from(&opening))
         }));
@@ -209,10 +223,10 @@ impl RenderOnce for ScratchShelf {
             .on(div()
                 .id((id.clone(), "list"))
                 .role(Role::List)
-                .aria_label(text.label))
+                .aria_label(label))
             .observed()
             .children(rows);
-        let popover = Popover::new((id.clone(), "popover"), trigger, text.label)
+        let popover = Popover::new((id.clone(), "popover"), trigger, label)
             .width(360.)
             .padded(false)
             .default_open(self.props.default_open.unwrap_or(false))
@@ -282,5 +296,42 @@ mod tests {
         );
         press("Clear “How does the retry loop back off?”", cx);
         assert_eq!(*log.borrow(), ["open c1", "clear c1"]);
+    }
+
+    #[test]
+    fn is_called_what_its_consumer_calls_these_chats() {
+        let mut app = app();
+        let make = shelf(Rc::default());
+        let cx = open(&mut app, move |_, _| make());
+        assert!(
+            nodes(cx)
+                .iter()
+                .any(|one| one.node.label() == Some("Scratch · 1"))
+        );
+        let cx = open(&mut app, move |_, _| {
+            let props = ScratchShelfProps {
+                chats: vec![ScratchChat {
+                    id: "c1".into(),
+                    title: "Why?".into(),
+                    said: None,
+                    at: None,
+                    running: false,
+                }],
+                default_open: Some(true),
+            };
+            ScratchShelf::new("scratch", props)
+                .called(|count| format!("Asides · {count}"), "Asides")
+                .into_any_element()
+        });
+        let named: Vec<_> = nodes(cx)
+            .iter()
+            .filter_map(|one| one.node.label().map(str::to_owned))
+            .collect();
+        assert!(named.iter().any(|one| one == "Asides · 1"), "{named:?}");
+        assert!(named.iter().any(|one| one == "Asides"), "{named:?}");
+        assert!(
+            !named.iter().any(|one| one.contains("Scratch")),
+            "{named:?}"
+        );
     }
 }

@@ -819,6 +819,8 @@ impl ComposerPane {
                 ..BehindProps::default()
             },
         )
+        // What it listens to is only ever its pull requests, so the chip counts them as such.
+        .sources(|count| words().app.task.behind.sources(count))
         .on_stop_held(move |task_id, _, _| {
             // Stopping what a task left running frees its place.
             let holder = held.iter().find(|one| one.task_id == task_id);

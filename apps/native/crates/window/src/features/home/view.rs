@@ -310,7 +310,7 @@ impl HomeScreen {
     /// Where the person's chats on no project go, and the chats, made the first time the place is known.
     fn follow_chats(&mut self, cx: &App) {
         let machine = self.machine.as_ref().and_then(Watch::data);
-        let place = chat_place(&self.workspace, machine.as_deref());
+        let place = chat_place(self.live.read(cx).workspace(), machine.as_deref());
         if self.chats.as_ref().map(|(was, _)| was) == place.as_ref() {
             return;
         }
