@@ -1182,28 +1182,54 @@ mod tests {
         assert_eq!(said(Some("wrk_1"), &None), None);
     }
 
-    /// Its task moves as the lead works, and the form is drawn again with it.
-    #[test]
-    fn a_short_form_asks_with_what_was_typed_though_it_was_drawn_again_since() {
-        use althar_kit::harness;
-        use gpui_kit::Role;
+    struct Around {
+        told: Told,
+    }
 
-        let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let mut app = harness::app();
-        let told = asked.clone();
-        let cx = harness::open(&mut app, move |_, _| {
-            let told = told.clone();
-            let on: Told = Rc::new(move |said: &str, _: &mut Window, _: &mut App| {
-                told.borrow_mut().push(said.to_owned());
-            });
-            one_field("Which?", "Ask", on, Rc::new(|_, _| {})).into_any_element()
+    impl gpui_kit::Render for Around {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            _: &mut gpui_kit::Context<Around>,
+        ) -> impl IntoElement {
+            let form = one_field("Which?", "Ask", self.told.clone(), Rc::new(|_, _| {}));
+            div().child(form)
+        }
+    }
+
+    /// Its task moves as the lead works, and the form is drawn again with it.
+    #[gpui_kit::test]
+    fn a_short_form_asks_with_what_was_typed_though_it_was_drawn_again_since(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{AppContext as _, Modifiers, point, px};
+
+        cx.update(|cx| {
+            crate::styles::register();
+            gpui_kit::base::init(cx);
+            althar_kit::Theme::set(althar_kit::Appearance::Light, cx);
         });
-        let field = harness::node(cx, Role::TextInput, "Which?");
-        harness::click(harness::middle(&field), cx);
+        let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let hears = asked.clone();
+        let told: Told = Rc::new(move |said: &str, _: &mut Window, _: &mut App| {
+            hears.borrow_mut().push(said.to_owned());
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| Around { told });
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        };
+        draw(cx);
+        cx.simulate_click(point(px(20.), px(12.)), Modifiers::none());
         cx.simulate_input("#12");
-        harness::frame(cx);
-        harness::frame(cx);
-        harness::keys("enter", cx);
+        draw(cx);
+        draw(cx);
+        cx.simulate_keystrokes("enter");
         assert_eq!(*asked.borrow(), ["#12"]);
     }
 }
