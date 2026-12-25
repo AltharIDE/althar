@@ -103,6 +103,18 @@ describe('asides in the project’s conversation', () => {
     expect(screen.queryByText('The aside is here.')).toBeNull()
   })
 
+  it('offers images in the coordinator’s composer but not in a new aside’s, whose first words go as words only', async () => {
+    const { client } = fakeClient({
+      getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.says('The coordinator is here.')] })),
+    })
+    withServices(<Project />, client)
+    await screen.findByText('The coordinator is here.')
+    expect(await screen.findByRole('button', { name: 'Add files' })).toBeTruthy()
+    await userEvent.click(await screen.findByRole('button', { name: 'New aside' }))
+    await screen.findByRole('textbox', { name: 'Ask on the side' })
+    expect(screen.queryByRole('button', { name: 'Add files' })).toBeNull()
+  })
+
   it('returns refused words to the new aside’s composer and dismisses the error before a retry', async () => {
     const { client } = fakeClient({
       startTask: vi.fn(async () => ({ ...task, id: 'a1', threadId: 'tha' })),

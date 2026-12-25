@@ -1,0 +1,124 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  background: var(--scrim-dark);
+  animation: in var(--enter) var(--ease-out);
+}
+
+/* the whole window's size, so what it holds is centred; a press on the scrim is not Cancel (MarkUp.tsx) */
+.dialog {
+  position: fixed;
+  z-index: var(--z-dialog);
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px 40px;
+  animation: in var(--enter) var(--ease-out);
+}
+
+.dialog:focus {
+  outline: none;
+}
+
+@keyframes in {
+  from {
+    opacity: 0;
+  }
+}
+
+.bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 16px;
+  max-width: 100%;
+  padding: 6px 8px 6px 16px;
+  background: var(--paper);
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  box-shadow: var(--lift-dialog);
+}
+
+.title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 12px;
+}
+
+/* the image at the size it is drawn, so a mark is placed on it in its own fractions */
+.stage {
+  position: relative;
+  flex: none;
+  line-height: 0;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.image {
+  display: block;
+  max-width: min(1200px, calc(100vw - 80px));
+  max-height: calc(100vh - 140px);
+  border-radius: 10px;
+  background: var(--term);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06);
+  -webkit-user-drag: none;
+}
+
+.marks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+/* a pin's note, beside it: to its right, or to its left where the image ends */
+.note {
+  position: absolute;
+  left: calc(var(--x) * 100%);
+  top: clamp(18px, calc(var(--y) * 100%), calc(100% - 18px));
+  width: 220px;
+  max-width: calc(100% - 48px);
+  height: 30px;
+  padding: 0 10px;
+  transform: translate(22px, -50%);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: normal;
+  color: var(--t-1);
+  background: var(--paper);
+  border: 1px solid var(--line-3);
+  border-radius: 8px;
+  box-shadow: var(--lift);
+}
+
+.note[data-flip] {
+  transform: translate(calc(-100% - 22px), -50%);
+}
+
+.note::placeholder {
+  color: var(--t-3);
+}
+
+/* the marks over a thumbnail: the box of the image, drawn the same way, and no pointer */
+.thumbMarks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
