@@ -1016,7 +1016,7 @@ async fn run(
             cx.background_executor().timer(HEARD).await;
             cx.update(|cx| {
                 window.update(cx, |_, window, cx| {
-                    let stale = althar_words::clock::still(|| window.stale_in_frame(cx));
+                    let stale = althar_window::views::settling::stale(window, cx);
                     json!({ "stale": stale })
                 })
             })
