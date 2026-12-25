@@ -216,6 +216,12 @@ export const installElectron = async (home: string, from?: string) => {
   await expect.poll(() => inPlace(home)).toBe(from === undefined ? 'electron' : 'published')
 }
 
+/** Waits until Windows' installer has ended, which goes on a little after the app is in its place. */
+export const installerGone = () =>
+  expect
+    .poll(() => windows && spawnSync('tasklist', { encoding: 'utf8' }).stdout.toLowerCase().includes('-setup'), { timeout: budget.large })
+    .toBe(false)
+
 /** Every launch's log of the main process, whichever app's. */
 export const logOf = (home: string) => {
   const file = join(home, 'profile', 'logs', 'main.log')
