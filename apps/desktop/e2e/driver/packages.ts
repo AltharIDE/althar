@@ -263,19 +263,36 @@ export const openElectron = async (home: string, feed: string, more: Record<stri
     /** Waits until it has quit, whoever asked it to. */
     gone: async () => {
       await expect.poll(() => ended(child), { timeout: budget.medium }).toBe(true)
-      await browser.close().catch(() => undefined)
+      // Not waited for: it takes half a minute to let go of an app that has gone.
+      void browser.close().catch(() => undefined)
     },
     quit: async () => {
       if (windows) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'])
       else process.kill(Number(/.*message="Althar started".* pid=(\d+)/s.exec(logOf(home))?.[1] ?? child.pid), 'SIGTERM')
       await expect.poll(() => ended(child), { timeout: budget.medium }).toBe(true)
-      await browser.close().catch(() => undefined)
+      // Not waited for: it takes half a minute to let go of an app that has gone.
+      void browser.close().catch(() => undefined)
     },
   }
 }
 
-/** Ends the app that an update opened, by no process known here: whichever runs where it is installed. */
-export const endOpened = async (home: string) => {
+/**
+ * Ends the app that an update opened, by no process known here: whichever runs where it is installed, or for an AppImage, which runs
+ * from where it unpacked itself, the one that said so in the log since `from`.
+ */
+export const endOpened = async (home: string, from = 0) => {
+  if (!windows && !mac) {
+    const started = () => /.*message="Althar started".* pid=(\d+)/s.exec(logOf(home).slice(from))?.[1]
+    await expect.poll(started, { timeout: budget.medium }).toBeDefined()
+    const pid = Number(started())
+    // Once it has drawn, so nothing it is still at stops halfway.
+    await expect.poll(() => logOf(home).slice(from).includes('stage=first-screen-drawn'), { timeout: budget.medium }).toBe(true)
+    process.kill(pid, 'SIGTERM')
+    await expect
+      .poll(() => /^(Z.*)?$/.test(spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim()))
+      .toBe(true)
+    return
+  }
   const running = () =>
     windows
       ? spawnSync('tasklist', ['/FI', 'IMAGENAME eq Althar.exe'], { encoding: 'utf8' }).stdout.includes('Althar.exe')
