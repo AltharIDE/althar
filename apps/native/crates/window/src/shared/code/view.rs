@@ -11,6 +11,7 @@ use althar_contract::{CodeFound, CodeText};
 use althar_kit::primitives::{Align, Button, ButtonSize, Menu, MenuItem, SplitButton, provided};
 use althar_kit_reads::code as kit;
 use althar_kit_reads::diff::DiffLine;
+use althar_kit_reads::markdown::{blocks_of, code_names_in};
 use althar_kit_reads::shell::{
     CodeShell, FoundNames, NameAt, Sought, ThreadShell, ThreadShellProvider, thread_shell,
 };
@@ -26,6 +27,7 @@ use serde::de::DeserializeOwned;
 use super::code_host::{
     CodeHost, CodeMode, CodeOpen, CodePanel, CodeReading, CodeWhere, PanelAction, first_mode,
 };
+use super::finds::CodeAsks;
 use super::named::{Named, place_among, step_among};
 use super::open_in::{Editor, EditorChoice, WorkspaceEditors, text_in, text_more};
 use super::picture_view::pictures;
@@ -730,4 +732,45 @@ impl CodeBeside {
         }
         Some(self.over(drawn))
     }
+}
+
+/// How many of the last things said in a thread are looked at as it is read ahead: more than show as it opens.
+const LAST_SAID: usize = 8;
+
+/// Finds what the last words of a task the person reaches for name, its items read: the web's screen drawn ahead asks it,
+/// while one here is drawn as it first shows. Asked as they are once drawn: a message by the item it is ([`SaidIn`]), or by
+/// none where it is a word on the way in a line of its work, as a step's report is.
+pub fn find_ahead(workspace: &Workspace, thread_id: &str) {
+    let snapshot = workspace.synced().snapshot();
+    let Some(items) = snapshot.items.get(thread_id) else {
+        return;
+    };
+    let mut said: Vec<(f64, Option<&str>, &str)> = (items.values())
+        .filter_map(|shown| {
+            let item = shown.item()?;
+            let (content, at) = (&item["content"], item["sequence"].as_f64()?);
+            match item["kind"].as_str()? {
+                "agent_message" => Some((at, item["id"].as_str(), content["text"].as_str()?)),
+                "step_result" => {
+                    let built = content["built"].as_str();
+                    Some((at, None, built.or(content["summary"].as_str())?))
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    said.sort_by(|one, other| other.0.total_cmp(&one.0));
+    said.truncate(LAST_SAID);
+    let mut named: Vec<(Option<String>, Vec<String>)> = Vec::new();
+    for (_, id, text) in said {
+        let names: Vec<String> = (code_names_in(&blocks_of(text)).iter())
+            .map(ToString::to_string)
+            .collect();
+        if !names.is_empty() {
+            named.extend(id.map(|id| (Some(id.to_owned()), names.clone())));
+            named.push((None, names));
+        }
+    }
+    CodeAsks::new(workspace.calls(), workspace.reads(), workspace.runtime())
+        .ahead(thread_id, &named);
 }

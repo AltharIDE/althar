@@ -6,6 +6,18 @@
 ; doesn't name an Althar.exe that's gone; updated, it keeps it, as the uninstall of the version before is followed by
 ; this install.
 
+; The updater starts it silent. Where the person asked for Althar again (Restart), it shows its window all the same, from the
+; moment the old Althar's is gone until the new one opens: with nothing on the screen for so long they would think Althar gone.
+
+!ifndef BUILD_UNINSTALLER
+  !macro customInit
+    ${if} ${isUpdated}
+    ${andIf} ${isForceRun}
+      SetSilent normal
+    ${endIf}
+  !macroend
+!endif
+
 !macro customInstall
   WriteRegStr HKCU "Software\Classes\althar" "" "URL:althar"
   WriteRegStr HKCU "Software\Classes\althar" "URL Protocol" ""

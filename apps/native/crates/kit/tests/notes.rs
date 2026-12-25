@@ -59,6 +59,8 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/files/picker.rs", "INPUTS", Observed),
     ("kit/src/forced.rs", "FORCERS", Observed),
     ("kit/src/half_written.rs", "KEPT", Event),
+    // Read as a place is first made, under the block that makes it; what it read then is kept in its own state.
+    ("kit/src/motion/arrivals.rs", "OPENED", Within),
     ("kit/src/motion/ended.rs", "WAITING", Observed),
     ("kit/src/motion/mod.rs", "SHUT", Observed),
     ("kit/src/motion/mod.rs", "SHUT_HEARD", Observed),
@@ -159,7 +161,6 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/links.rs", "OpenedBy", Event),
     ("kit/src/links.rs", "OutsideBy", Event),
     ("kit/src/motion/arrive.rs", "Openings", Event),
-    ("kit/src/motion/leave_behind.rs", "Modals", Event),
     ("kit/src/motion/named.rs", "Names", Noted),
     ("kit/src/primitives/filtered.rs", "Kept", Cache),
     ("kit/src/primitives/hover_card.rs", "PressedFocus", Event),

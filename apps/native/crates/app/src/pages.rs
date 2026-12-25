@@ -232,14 +232,14 @@ fn colours_of(colours: &DiagramColours) -> serde_json::Value {
 /// Has the web helper draw the diagrams a thread shows, off the window's thread.
 fn draw_diagrams(cx: &mut App) {
     KitDiagrams::set(
-        move |source, colours, cx| {
+        move |source, colours, scale, cx| {
             let colours = colours_of(&colours);
             let (tell, told) = async_channel::bounded(1);
             // A thread of its own: it waits on a page, and on CEF the first time.
             let _ = std::thread::Builder::new()
                 .name("diagram".into())
                 .spawn(move || {
-                    let _ = tell.send_blocking(draw_diagram(&source, &colours));
+                    let _ = tell.send_blocking(draw_diagram(&source, &colours, scale));
                 });
             cx.background_executor().spawn(async move {
                 told.recv()
@@ -250,26 +250,30 @@ fn draw_diagrams(cx: &mut App) {
         cx,
     );
     KitDiagrams::get_ready_by(
-        |_| {
+        |scale, _| {
             let _ = std::thread::Builder::new()
                 .name("diagram-ready".into())
-                .spawn(ready_to_draw);
+                .spawn(move || ready_to_draw(scale));
         },
         cx,
     );
 }
 
 /// Opens the page that draws diagrams for one that is coming.
-fn ready_to_draw() {
+fn ready_to_draw(scale: f32) {
     if let Some(core) = CORE.get()
         && let Some(diagrams) = core.diagrams.as_ref()
         && ensure_cef(core).is_ok()
     {
-        diagrams.ready();
+        diagrams.ready(scale);
     }
 }
 
-fn draw_diagram(source: &str, colours: &serde_json::Value) -> Result<DrawnDiagram, SharedString> {
+fn draw_diagram(
+    source: &str,
+    colours: &serde_json::Value,
+    scale: f32,
+) -> Result<DrawnDiagram, SharedString> {
     let Some((core, diagrams)) = CORE
         .get()
         .and_then(|core| Some((core, core.diagrams.as_ref()?)))
@@ -277,7 +281,7 @@ fn draw_diagram(source: &str, colours: &serde_json::Value) -> Result<DrawnDiagra
         return Err("Nothing here draws diagrams.".into());
     };
     ensure_cef(core)?;
-    let drawn = diagrams.draw(source, colours)?;
+    let drawn = diagrams.draw(source, colours, scale)?;
     serde_json::from_value(drawn).map_err(|why| why.to_string().into())
 }
 

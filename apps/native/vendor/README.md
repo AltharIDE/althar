@@ -928,6 +928,14 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     vowel sign of क्षि by its own place and draws it first, so words selected from their line's left edge were copied
     without its letters. Each glyph of what reads from the left is now at no later a place than those drawn after it, as
     HarfBuzz has it.
+219. **What goes as it is no longer painted leaves its drawing, fading** (`gpui`). A modal's place stops drawing it to close
+    it, and then nothing of it was left to draw: it vanished at once, unless its place went on drawing it as it went, which
+    most didn't. What a `leaving` element paints is marked in the scene, and the frame without the mark keeps what the last
+    one painted there and draws that, fading, under what is over it. It answers nothing, and a frame it fades in draws no
+    element anew. One that comes takes its place.
+220. **What is under a group that fades is seen through what it holds** (`gpui`). A renderer that keeps its last frame (184)
+    draws again the squares whose drawing changed, and what is under an opaque box is left out, as hidden. In a group that
+    fades as one it shows through all of it, so a change there was never drawn. An opaque box hides nothing in one.
 
 ### What the patches don't do yet
 

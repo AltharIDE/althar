@@ -9,10 +9,20 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 - Back from a file opened inside a document beside the thread, the document's panel takes the focus; in Electron, the link
   that opened it, as the document stays under the file, hidden. [talk]
+- What you said slides to where it goes only as a message comes or goes; in Electron, whenever anything of the thread does, as a
+  task's card that folds to a line once it starts. `moving` (`shared/conversation/moving.rs`) could give the items' own `Rc` as
+  `Options::revision`; to see first that a thread scrolled as its items change doesn't lag behind the wheel, and what it costs
+  while an agent works ([motion.md](motion.md)). [talk]
+- The conversation shown again from More: up to six messages in it rise into their places in Electron, and are there at once
+  natively. [talk]
 
 ## Home, the board, the edge and the finder
 
 - The words of the idea over Home's composer fade as they change; Electron's blur too, which GPUI has none of for a part. [window-home]
+
+- The board shown from More: up to six cards on it rise into their places in Electron, where the page's one list holds the board's;
+  natively the board's is its own, and is drawn afresh ([motion.md](motion.md)). [boards]
+- The first project's tab grows into the strip as setting up ends; natively it is there with the strip. [shell]
 
 ## Settings and setting up
 
@@ -53,6 +63,10 @@ Found on 24 December by reading Electron's main process, its preload and the run
   others merged by hand that they wait. `e2e/taskMerge.spec.ts` ends where it shows. [to do, after the switch]
 
 ## Once the branches rest
+
+66 of the kit's classes are drawn in a state no story or spec shows: `conformance/ledger/unseen.ts`, under `unshown`. Each is
+owed a story in `packages/ui`, compared as the others are; most seen first: finding in a terminal, a task's parts, saving an
+artifact to a repository, a notebook's outputs. Thirteen written on 25 December found one difference, a name's space. [to do]
 
 Files of over 2,000 lines, to split by what each part does, as the composer's, the tabs', what a project runs and the pages beside
 were. Not while others work on them: every branch would merge each move.

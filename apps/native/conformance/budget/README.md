@@ -168,7 +168,7 @@ With no graphics card, as there, each app draws with the processor, Electron onl
 whole window through Mesa's software Vulkan, 13 to 17 ms of all four cores at 1440 by 900. So beside each of the native
 app's rows is its own work a frame, what its thread spends to ask, lay out and paint: all that is left of it where a
 card draws, and what to compare before and after a change. Where it is wheeled, so is how late each notch left: by what held
-the window's thread between frames, or by a timer the system stretched. Nothing is held to a limit yet.
+the window's thread between frames. Nothing is held to a limit yet.
 
 A computer with a graphics card is measured from inside each app (`inside.ts`, `--inside`; always so on macOS and Windows,
 where no program may press on a runner's display or look at it). The same acts come to the window as the system's events
@@ -178,6 +178,8 @@ not it changed anything, so a time to the whole is to the last of its fades and 
 it, not with Linux's from outside; and neither says when the screen showed it. A letter is timed in both to
 the frame it is in, which Chromium's trace follows it to, not to the next of something that moves already. It says what drew, and whether the native
 window was the active one: one that isn't draws 30 frames a second at most. Written to `out/budget/feel-inside.json`.
+The bar's CPU and memory meter is off in both apps: it fades for a third of a second every few, which by chance fell in
+what is timed.
 `native-budget`, run by hand with `feel` ticked, takes it on a Mac's runner, whose card is a virtual machine's share of one
 (Metal through its paravirtual device), and on Windows', which has none.
 

@@ -1,52 +1,56 @@
-//! While the driver's hand moves, its timers are kept to: macOS stretches those of an app it takes to be idle, as one no one
-//! looks at on a runner, by 30 ms and up to a second, and a wheel's notches 16 ms apart then left as late with the window's
-//! thread asleep. What came of them was read as the app's own frames.
+//! A wait that ends when it should, for the driver's hand, whose wheel's notches leave 16 ms apart. GPUI's timer is a Mac's
+//! `dispatch_after`, which on a runner ends 15 to 18 ms late at the median and 40 one time in ten, whatever the app says of how
+//! its timing matters; a timer the system may not put off ends within a tenth of one (`conformance/budget/timers.m`). What came
+//! of the late ones was read as the app's own frames.
 
-/// Kept while it matters when this app's timers fire.
-pub(super) struct Timely {
+use std::time::Duration;
+
+use gpui_kit::AsyncApp;
+
+pub(super) async fn wait(lasts: Duration, cx: &AsyncApp) {
     #[cfg(target_os = "macos")]
-    activity: objc2::rc::Retained<objc2::runtime::AnyObject>,
-}
-
-impl Timely {
-    pub(super) fn new() -> Timely {
-        Timely {
-            #[cfg(target_os = "macos")]
-            activity: mac::begin(),
+    if !lasts.is_zero() {
+        let (ends, ended) = async_channel::bounded::<()>(1);
+        // A thread for each: a hand waits a few hundred times at most, and only in the specs' build.
+        let waits = std::thread::Builder::new()
+            .name("hand".into())
+            .spawn(move || {
+                if mac::wait(lasts) {
+                    let _ = ends.try_send(());
+                }
+            });
+        if waits.is_ok() && ended.recv().await.is_ok() {
+            return;
         }
     }
-}
-
-#[cfg(target_os = "macos")]
-impl Drop for Timely {
-    fn drop(&mut self) {
-        mac::end(&self.activity);
-    }
+    cx.background_executor().timer(lasts).await;
 }
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use objc2_foundation::NSString;
+    use std::time::Duration;
 
-    /// `NSActivityUserInitiated` and `NSActivityLatencyCritical`.
-    const TIMELY: u64 = 0x00FF_FFFF | 0xFF_0000_0000;
-
-    fn process() -> Retained<AnyObject> {
-        // SAFETY: the process's own information, there for as long as it is.
-        unsafe { msg_send![class!(NSProcessInfo), processInfo] }
-    }
-
-    pub(super) fn begin() -> Retained<AnyObject> {
-        let why = NSString::from_str("a movement timed by the specs' driver");
-        // SAFETY: the options are Foundation's own, and what it answers is ended once, as its keeper is dropped.
-        unsafe { msg_send![&*process(), beginActivityWithOptions: TIMELY, reason: &*why] }
-    }
-
-    pub(super) fn end(activity: &AnyObject) {
-        // SAFETY: what `begin` answered, not ended before.
-        let () = unsafe { msg_send![&*process(), endActivity: activity] };
+    /// Holds this thread for as long, by a timer of the kernel's that isn't put off to go with others; false where it gives none.
+    pub(super) fn wait(lasts: Duration) -> bool {
+        let timer = libc::kevent64_s {
+            ident: 1,
+            filter: libc::EVFILT_TIMER,
+            flags: libc::EV_ADD | libc::EV_ONESHOT,
+            fflags: libc::NOTE_NSECONDS | libc::NOTE_CRITICAL,
+            data: i64::try_from(lasts.as_nanos()).unwrap_or(i64::MAX),
+            udata: 0,
+            ext: [0, 0],
+        };
+        let mut ended = timer;
+        // SAFETY: the queue is made, used and closed here, and each event given it or taken from it is one of ours.
+        unsafe {
+            let queue = libc::kqueue();
+            if queue < 0 {
+                return false;
+            }
+            let heard = libc::kevent64(queue, &timer, 1, &mut ended, 1, 0, std::ptr::null());
+            libc::close(queue);
+            heard == 1 && ended.flags & libc::EV_ERROR == 0
+        }
     }
 }

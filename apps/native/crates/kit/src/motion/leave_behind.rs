@@ -7,21 +7,23 @@
 //! back from there rather than jumping to whole first.
 //!
 //! The web clones the element's DOM as it unmounts. A GPUI part has no tree to clone once it isn't drawn, so the copy
-//! is drawn from what the part was last drawn with: the place that stays calls [`leave_behind`] (or [`modal_exit`],
+//! is drawn from what the part was last drawn with: the place that stays calls [`leave_behind`] (or
 //! [`afterimage`]) with the part's props while it is live, and draws what it gives back each frame, as the part itself
 //! while [`Leaving::live`], and after, as a still copy: the same part given no handlers and no focus, drawn under
 //! anything live at its level (painted first), and left out of what assistive technology reads (GPUI has no `inert`
 //! and no `aria-hidden`; a part the kit draws as a copy gives no accessible node). It is keyed by an id of the place
-//! that stays: a part that goes with its place can't be left behind.
+//! that stays: a part that goes with its place can't be left behind so. A modal can: its parts ([`modal_part`]) are marked
+//! as they are painted, and GPUI keeps what they last painted.
 
 use std::{
-    collections::BTreeSet,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
-use gpui_kit::{App, ElementId, Global, Window};
+use althar_tokens as tokens;
+use gpui_kit::{App, ElementId, IntoElement, Window};
 
-use super::{EXIT, LINEAR, Timing, Transform, reduced_motion};
+use super::{EXIT, LINEAR, Timing, Transform};
 
 /// What a place draws for a part that may be going: its props, whether it is live, and how it is drawn now.
 #[derive(Clone, Debug, PartialEq)]
@@ -54,16 +56,13 @@ struct Gone {
 
 /// A part that its consumer may take away (`leaveBehind`): drawn live as `live` while it's given, showing `showing`;
 /// once it isn't, a still copy of what it last was, going from what it last showed to `going` over `timing`
-/// ([`EXIT`] for the web's default), then nothing. `retired` is asked each frame it is left: true takes the copy away
-/// for good, as the web's `unless` (something took its place) and the retire it gives back do.
-#[allow(clippy::too_many_arguments)]
+/// ([`EXIT`] for the web's default), then nothing.
 pub fn leave_behind<T: Clone + 'static>(
     id: impl Into<ElementId>,
     live: Option<T>,
     showing: Transform,
     going: Transform,
     timing: Timing,
-    retired: impl FnOnce(&App) -> bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Leaving<T>> {
@@ -92,7 +91,6 @@ pub fn leave_behind<T: Clone + 'static>(
     }
     // Nothing was drawn live here: nothing is left.
     state.read(cx).last.as_ref()?;
-    let retired = retired(cx);
     let left = state.update(cx, |it, _| {
         // It goes from what the last frame showed of it, as a change made between two frames does on the web: where it
         // was drawn live at this one's time already, from the one before.
@@ -111,7 +109,7 @@ pub fn leave_behind<T: Clone + 'static>(
             timing,
         });
         let elapsed = now.saturating_duration_since(gone.since);
-        if retired || gone.timing.done(elapsed) {
+        if gone.timing.done(elapsed) {
             it.last = None;
             it.gone = None;
             return None;
@@ -150,113 +148,60 @@ pub fn afterimage<T: Clone + 'static>(
         Transform::NONE,
         Transform::NONE,
         still,
-        |_| false,
         window,
         cx,
     )
 }
 
-/// The modals in the window's app, by when they opened: one that goes as another opens in its place, as a walk hands
-/// one dialog to the next, goes at once, and one that opens takes the place of any still fading.
-#[derive(Default)]
-struct Modals {
-    opened: u64,
-    open: BTreeSet<u64>,
-}
-
-impl Global for Modals {}
-
-/// Which modal a place shows, by when it opened, and how many had opened when it went.
-#[derive(Default)]
-struct Modal {
-    mine: Option<u64>,
-    went: Option<(u64, u64)>,
-}
-
-/// A modal as a place draws it: its box, live or as its still copy, and its scrim's opacity.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ModalLeaving<T> {
-    pub box_: Leaving<T>,
-    pub scrim: f32,
-}
-
-/// A modal that opens as it is first given and closes as it isn't, going quicker than it came (`useModalExit`): its
-/// scrim fades from what it showed (`scrim`), and its box goes by `going` (given whether motion is reduced), from what
-/// it showed (`showing`). One given while it shows nothing (`shown` false) takes no one's place. What a modal opened
-/// after it took its place goes at once; one that goes from over another that stays fades.
+/// A part of a modal, its scrim or its box, that fades as the modal goes (`useModalExit`): once nothing draws it, whoever
+/// stopped, a still copy of it goes from what it showed, quicker than it came, and the page under it has the pointer, the
+/// focus and the keys at once ([`gpui_kit::leaving`]). What a modal opened in its place took goes at once.
 ///
-/// The web decides that a modal was replaced once the frame's changes are all made; here a place decides as it is
-/// drawn, so where the modal that takes its place is drawn after it in the same frame, the copy shows for that frame
-/// under it before it goes.
-#[allow(clippy::too_many_arguments)]
-pub fn modal_exit<T: Clone + 'static>(
-    id: impl Into<ElementId>,
-    live: Option<T>,
-    shown: bool,
-    showing: Transform,
-    scrim: f32,
-    going: impl FnOnce(bool) -> Transform,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<ModalLeaving<T>> {
-    let id = id.into();
-    let modal = window.use_keyed_state((id.clone(), "modal"), cx, |_, _| Modal::default());
-    let opens = live.is_some() && shown;
-    let mine = modal.read(cx).mine;
-    match (opens, mine) {
-        (true, None) => {
-            let modals = cx.default_global::<Modals>();
-            modals.opened += 1;
-            let made = modals.opened;
-            modals.open.insert(made);
-            modal.update(cx, |it, _| {
-                *it = Modal {
-                    mine: Some(made),
-                    went: None,
-                }
-            });
-        }
-        (false, Some(made)) => {
-            let modals = cx.default_global::<Modals>();
-            modals.open.remove(&made);
-            let opened = modals.opened;
-            modal.update(cx, |it, _| {
-                *it = Modal {
-                    mine: None,
-                    went: Some((made, opened)),
-                }
-            });
-        }
-        _ => {}
-    }
-    let went = modal.read(cx).went;
-    let retired = move |cx: &App| match (went, cx.try_global::<Modals>()) {
-        (Some((made, opened)), Some(modals)) => {
-            modals.opened > opened || modals.open.iter().any(|other| *other > made)
-        }
-        _ => false,
+/// `of`: the modal's id, which its parts share.
+pub fn modal_part(
+    of: impl Into<ElementId>,
+    goes: Goes,
+    element: impl IntoElement,
+) -> gpui_kit::Leaving {
+    let shrinks_to = match goes.shrinks {
+        true => tokens::SCALE_POP,
+        false => goes.scale,
     };
-    let reduced = reduced_motion(cx);
-    let left = leave_behind(
-        (id, "box"),
-        live.map(|value| (value, scrim)),
-        showing,
-        going(reduced),
-        EXIT,
-        retired,
-        window,
-        cx,
-    )?;
-    let ((value, from), live) = (left.value, left.live);
-    Some(ModalLeaving {
-        scrim: super::mix(from, 0., left.progress),
-        box_: Leaving {
-            value,
-            live,
-            transform: left.transform,
-            progress: left.progress,
-        },
-    })
+    let how = gpui_kit::Leaves {
+        lasts: EXIT.duration,
+        eases: |passed| EXIT.easing.sample(passed),
+        part: goes.part,
+        shows: (goes.opacity, goes.scale),
+        shrinks_to,
+        priority: tokens::Z_DIALOG as usize,
+        about: Rc::new(goes),
+    };
+    gpui_kit::leaving(of, how, element)
+}
+
+/// What a modal's part shows as it is drawn, and whether it goes back to the size it grew from (not with less motion).
+#[derive(Clone, Copy, Debug)]
+pub struct Goes {
+    /// Its name for the motion capture: its class on the web.
+    pub part: &'static str,
+    pub opacity: f32,
+    pub scale: f32,
+    pub shrinks: bool,
+    /// How far its style puts it across, as a share of its width, for the capture.
+    pub across: f32,
+}
+
+impl Goes {
+    /// A part that is all there, and only fades.
+    pub fn fading(part: &'static str) -> Goes {
+        Goes {
+            part,
+            opacity: 1.,
+            scale: 1.,
+            shrinks: false,
+            across: 0.,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -270,13 +215,12 @@ mod tests {
 
     use super::*;
 
-    type Seen = Rc<RefCell<Vec<Option<ModalLeaving<&'static str>>>>>;
+    type Seen = Rc<RefCell<Vec<Option<Leaving<&'static str>>>>>;
 
     #[derive(Clone, Copy, PartialEq)]
     enum Kind {
         Leave,
         Afterimage,
-        Modals,
     }
 
     struct Place {
@@ -288,7 +232,7 @@ mod tests {
 
     impl Render for Place {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let going = |_| Transform {
+            let going = Transform {
                 scale: 0.96,
                 opacity: 0.,
                 ..Transform::NONE
@@ -298,31 +242,12 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(at, card)| match self.kind {
-                    Kind::Leave => leave_behind(
-                        ("card", at),
-                        *card,
-                        self.showing,
-                        going(false),
-                        EXIT,
-                        |_| false,
-                        window,
-                        cx,
-                    )
-                    .map(|box_| ModalLeaving { box_, scrim: 1. }),
+                    Kind::Leave => {
+                        leave_behind(("card", at), *card, self.showing, going, EXIT, window, cx)
+                    }
                     Kind::Afterimage => {
                         afterimage(("card", at), *card, Duration::from_millis(320), window, cx)
-                            .map(|box_| ModalLeaving { box_, scrim: 1. })
                     }
-                    Kind::Modals => modal_exit(
-                        ("card", at),
-                        *card,
-                        true,
-                        self.showing,
-                        1.,
-                        going,
-                        window,
-                        cx,
-                    ),
                 })
                 .collect();
             *self.seen.borrow_mut() = seen;
@@ -366,10 +291,10 @@ mod tests {
         frame(cx);
     }
 
-    fn left(seen: &Seen, at: usize) -> Option<(&'static str, bool, Transform, f32)> {
+    fn left(seen: &Seen, at: usize) -> Option<(&'static str, bool, Transform)> {
         seen.borrow()[at]
             .as_ref()
-            .map(|it| (it.box_.value, it.box_.live, it.box_.transform, it.scrim))
+            .map(|it| (it.value, it.live, it.transform))
     }
 
     #[test]
@@ -384,11 +309,11 @@ mod tests {
             }
         });
         set(&view, cx, |it| it.cards[0] = None);
-        let (value, live, start, _) = left(&seen, 0).expect("left behind");
+        let (value, live, start) = left(&seen, 0).expect("left behind");
         assert_eq!((value, live), ("card", false));
         assert_eq!(start.opacity, 0.5);
         after(70, cx);
-        let (_, _, partway, _) = left(&seen, 0).expect("going");
+        let (_, _, partway) = left(&seen, 0).expect("going");
         assert!(partway.opacity < 0.5 && partway.scale < 1. && partway.scale > 0.96);
         after(70, cx);
         assert_eq!(left(&seen, 0), None);
@@ -401,54 +326,12 @@ mod tests {
     fn keeps_an_afterimage_for_as_long_as_it_lasts() {
         let (view, cx, seen) = place(Kind::Afterimage, vec![Some("card")]);
         set(&view, cx, |it| it.cards[0] = None);
-        assert_eq!(left(&seen, 0), Some(("card", false, Transform::NONE, 1.)));
+        assert_eq!(left(&seen, 0), Some(("card", false, Transform::NONE)));
         after(300, cx);
         assert!(left(&seen, 0).is_some());
         after(20, cx);
         assert_eq!(left(&seen, 0), None);
         set(&view, cx, |it| it.cards[0] = Some("again"));
-        assert_eq!(left(&seen, 0), Some(("again", true, Transform::NONE, 1.)));
-    }
-
-    #[test]
-    fn a_modal_fades_its_scrim_as_its_box_goes() {
-        let (view, cx, seen) = place(Kind::Modals, vec![Some("dialog")]);
-        set(&view, cx, |it| it.cards[0] = None);
-        assert_eq!(left(&seen, 0).map(|it| (it.1, it.3)), Some((false, 1.)));
-        after(70, cx);
-        let (_, _, transform, scrim) = left(&seen, 0).expect("going");
-        assert!(scrim < 1. && scrim > 0. && (transform.opacity - scrim).abs() < 1e-6);
-        after(70, cx);
-        assert_eq!(left(&seen, 0), None);
-    }
-
-    #[test]
-    fn a_modal_handed_to_the_next_goes_at_once() {
-        let (view, cx, seen) = place(Kind::Modals, vec![Some("first"), None]);
-        set(&view, cx, |it| it.cards = vec![None, Some("next")]);
-        // The next is drawn after it in the frame, so the first shows a frame of its copy, then goes.
-        frame(cx);
-        assert_eq!(left(&seen, 0), None);
-        assert!(left(&seen, 1).is_some_and(|(_, live, ..)| live));
-    }
-
-    #[test]
-    fn one_that_opens_takes_the_place_of_one_fading() {
-        let (view, cx, seen) = place(Kind::Modals, vec![Some("first"), None]);
-        set(&view, cx, |it| it.cards[0] = None);
-        assert!(left(&seen, 0).is_some());
-        after(30, cx);
-        set(&view, cx, |it| it.cards[1] = Some("next"));
-        frame(cx);
-        assert_eq!(left(&seen, 0), None);
-    }
-
-    #[test]
-    fn one_that_goes_from_over_another_that_stays_fades() {
-        let (view, cx, seen) = place(Kind::Modals, vec![Some("under"), Some("over")]);
-        set(&view, cx, |it| it.cards[1] = None);
-        after(30, cx);
-        assert!(left(&seen, 1).is_some_and(|(_, live, ..)| !live));
-        assert!(left(&seen, 0).is_some_and(|(_, live, ..)| live));
+        assert_eq!(left(&seen, 0), Some(("again", true, Transform::NONE)));
     }
 }

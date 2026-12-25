@@ -5,18 +5,19 @@
 //! focused, a row shows Pin and Archive over its end. The chats put away fold into one line at the end, and a small
 //! note set apart under them says when a chat goes there by itself.
 //!
-//! The web's `title` on a row's name (the whole title on hover, where it is cut) has no counterpart in GPUI, and the
-//! slide of a chat pinned, unpinned or put away to where it goes (`ListMotion`) is not drawn: the rows are where they
-//! go at once.
+//! A chat pinned, unpinned or put away slides to where it goes, as a list moves as a whole (`ListMotion`).
+//!
+//! The web's `title` on a row's name (the whole title on hover, where it is cut) has no counterpart in GPUI.
 
 use std::rc::Rc;
 
 use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
     control::focus_handle,
-    css::{Module, Near, State, el},
+    css::{El, Module, Near, State, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
+    motion::list_motion::{Lists, Options, list_motion},
     observe::Observe as _,
     primitives::{
         Caret, Disclosure, DisclosureTrigger, Fold, IconButton, IconButtonSize, LiveDot, OpenWith,
@@ -344,11 +345,11 @@ const ROW_GAP: f32 = 1.;
 
 /// A list of rows, those near the view.
 fn rows(
-    list: &ElementId,
-    name: &'static str,
+    (list, name): (&ElementId, &'static str),
     chats: &[ChatListItem],
     open: Option<&SharedString>,
     ways: &RowWays,
+    lists: &Lists,
     window: &mut Window,
     cx: &mut App,
 ) -> althar_kit::css::El {
@@ -361,7 +362,17 @@ fn rows(
     );
     let items: Vec<_> = chats[near.rows()]
         .iter()
-        .map(|chat| row(list, chat, open == Some(&chat.id), ways, window, cx))
+        .map(|chat| {
+            let current = open == Some(&chat.id);
+            let item = row(list, chat, current, ways, window, cx);
+            // As it fades where it stood, drawn with nothing to press.
+            let (list, still) = (list.clone(), chat.clone());
+            let copy = move |window: &mut Window, cx: &mut App| {
+                row(&list, &still, current, &RowWays::default(), window, cx).into_any_element()
+            };
+            let item = div().w_full().child(item);
+            El::new().element(lists.item(chat.id.clone(), item).copy(copy))
+        })
         .collect();
     let rows = el(&STYLES, "rows")
         .tag("ul")
@@ -400,6 +411,12 @@ impl RenderOnce for ArchivedLine {
             )
             .element(Caret::new())
     }
+}
+
+/// Whether the fold of the chats put away has ever been open, and whether the list has drawn it so.
+struct Away {
+    drawn: bool,
+    told: bool,
 }
 
 impl RenderOnce for ChatList {
@@ -447,14 +464,35 @@ impl RenderOnce for ChatList {
                     .text(self.empty.unwrap_or(text.empty.into())),
             );
         }
+        // Rows put away are drawn from when their fold first opens: until then a chat archived has gone, and as they come
+        // they are the fold's to bring in.
+        let within = archived.iter().any(|chat| Some(&chat.id) == open.as_ref());
+        let away = window.use_keyed_state((self.id.clone(), "away"), cx, |_, _| Away {
+            drawn: within,
+            told: within,
+        });
+        let (drawn, opens) = away.update(cx, |away, _| {
+            let told = std::mem::replace(&mut away.told, away.drawn);
+            (away.drawn, away.drawn && !told)
+        });
+        let keys = |chats: &[ChatListItem]| chats.iter().map(|chat| chat.id.clone()).collect();
+        let mut version = vec![("chats".into(), keys(&chats))];
+        if drawn {
+            version.push(("archived".into(), keys(&archived)));
+        }
+        let options = Options {
+            still: opens,
+            ..Options::default()
+        };
+        let motion = list_motion((self.id.clone(), "motion"), version, options, window, cx);
         let mut lists = el(&STYLES, "lists");
         if !chats.is_empty() {
             lists = lists.child(rows(
-                &self.id,
-                "rows",
+                (&self.id, "rows"),
                 &chats,
                 open.as_ref(),
                 &self.ways,
+                &motion,
                 window,
                 cx,
             ));
@@ -465,11 +503,11 @@ impl RenderOnce for ChatList {
                 ..RowWays::default()
             };
             let inside = rows(
-                &self.id,
-                "archived-rows",
+                (&self.id, "archived-rows"),
                 &archived,
                 open.as_ref(),
                 &put_away,
+                &motion,
                 window,
                 cx,
             );
@@ -488,24 +526,25 @@ impl RenderOnce for ChatList {
                 (line.into_any_element(), true)
             }));
             let fold = Disclosure::new((self.id.clone(), "archived"))
-                .default_open(archived.iter().any(|chat| Some(&chat.id) == open.as_ref()))
+                .default_open(within)
+                .on_open_change(move |_, _, cx| away.update(cx, |away, _| away.drawn = true))
                 .child(DisclosureTrigger::new(line))
                 .child(Fold::new().bleed(false).child(inside));
             lists = lists.child(el(&STYLES, "archived").holding().styling(fold));
         }
-        list.child(lists)
+        list.element(motion.root(div().w_full().child(lists)))
             .child(el(&STYLES, "note").tag("p").text(text.note))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::RefCell, rc::Rc, time::Duration};
 
     use gpui_kit::{IntoElement, Role, VisualTestContext};
 
     use super::{ChatList, ChatListItem, ChatListProps};
-    use crate::harness::{app, click, nodes, open};
+    use crate::harness::{after, app, click, nodes, open};
 
     fn chat(id: &str, title: &str, when: &str) -> ChatListItem {
         ChatListItem {
@@ -829,5 +868,56 @@ mod tests {
             |node| node.node.role() == Role::Region && node.node.label() == Some("On this Mac")
         ));
         assert!(texts(cx).iter().any(|text| text == "Nothing yet."));
+    }
+
+    /// Where the line that says `words` is painted, from the top, where it is.
+    fn top_of(words: &str, cx: &mut VisualTestContext) -> Option<f32> {
+        crate::harness::read(cx);
+        let lines = cx.update(|window, _| althar_kit::observe::painted_text(window));
+        let line = lines.iter().find(|line| line.text.contains(words))?;
+        Some(line.bounds.top().into())
+    }
+
+    #[test]
+    fn a_chat_pinned_slides_to_where_it_goes_and_one_put_away_fades_where_it_stood() {
+        let mut app = app();
+        let given = Rc::new(RefCell::new((chats(), archived())));
+        let shown = given.clone();
+        let cx = open(&mut app, move |_, _| {
+            let (chats, archived) = shown.borrow().clone();
+            ChatList::new("chats", props(chats, archived, None))
+                .on_open(|_, _, _| {})
+                .on_archive(|_, _, _| {})
+                .into_any_element()
+        });
+        let tops = |cx: &mut VisualTestContext| {
+            [
+                "port 6196",
+                "Free up space",
+                "my Mac slow",
+                "Merge the scans",
+            ]
+            .map(|title| top_of(title, cx))
+        };
+        let [first, second, third, fourth] = tops(cx);
+        let under = third
+            .zip(second)
+            .map(|(third, second)| third + third - second);
+        let last = given.borrow_mut().0.pop().expect("the last");
+        given.borrow_mut().0.insert(0, last);
+        // From where each stood, in the frame its place changes.
+        assert_eq!(tops(cx), [first, second, third, fourth]);
+        after(Duration::from_secs(2), cx);
+        assert_eq!(tops(cx), [second, third, under, first]);
+        // Into the fold, never opened: it goes from where it stood, and those under it close up.
+        let away = given.borrow_mut().0.remove(1);
+        given.borrow_mut().1.insert(0, away);
+        assert_eq!(tops(cx), [second, third, under, first]);
+        after(Duration::from_secs(2), cx);
+        assert_eq!(tops(cx), [None, second, third, first]);
+        // Its fold opens with it, whole: none of what it holds comes in by itself.
+        press("Archived 4", cx);
+        after(Duration::from_secs(2), cx);
+        assert!(top_of("port 6196", cx) > third);
     }
 }

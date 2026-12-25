@@ -21,9 +21,10 @@
 
 use std::{
     any::Any,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
     rc::Rc,
+    time::Instant,
 };
 
 use althar_kit::{
@@ -31,6 +32,11 @@ use althar_kit::{
     dom::{
         Rhythm,
         virtual_thread::{VirtualStop, VirtualThread},
+    },
+    motion::{
+        self, Transform,
+        arrivals::{self, FRESH},
+        moved,
     },
     observe::Observe as _,
     text::selection::whole,
@@ -93,6 +99,10 @@ struct Inner {
     measured: RefCell<HashMap<SharedString, Of>>,
     /// The navigator's stops, and whether they are the blocks' still ([`Blocks::thread_stops`]).
     stops: RefCell<(Rc<Vec<ThreadStop>>, bool)>,
+    /// When the thread was first drawn since it was opened or shown again.
+    opened: Cell<Option<Instant>>,
+    /// The blocks that came at its end since, and when each was first drawn ([`Blocks::rise_of`]).
+    arriving: RefCell<HashMap<SharedString, Option<Instant>>>,
 }
 
 /// A block brought to the middle of the view: by its own, or by a name in it, once that says where it is.
@@ -132,6 +142,8 @@ impl Blocks {
             middle: RefCell::default(),
             measured: RefCell::default(),
             stops: RefCell::default(),
+            opened: Cell::default(),
+            arriving: RefCell::default(),
         }))
     }
 
@@ -198,6 +210,18 @@ impl Blocks {
                 });
             }
         }
+        // What comes at its end where nothing left arrives (`useArrivals`): a placeholder's place is taken, and earlier ones
+        // were there. What the person said comes by a motion of its own.
+        let ends_with_room = kept[head..].iter().all(|block| block.items.is_empty());
+        if head + tail == was && was > 0 && ends_with_room && now - was <= FRESH {
+            let mut arriving = self.0.arriving.borrow_mut();
+            for came in blocks[head..now - tail]
+                .iter()
+                .filter(|block| block.stop.is_none())
+            {
+                arriving.insert(came.key.clone(), None);
+            }
+        }
         if head + tail < was {
             let mut measured = self.0.measured.borrow_mut();
             for gone in &kept[head..was - tail] {
@@ -250,6 +274,32 @@ impl Blocks {
         around.sort_by_key(|at| at.abs_diff(top));
         changed.extend(around.into_iter().take(AROUND));
         list.measure_again(changed);
+    }
+
+    /// Hears that the thread is drawn, on screen since `opened`: what came to it before then, or in its first moments, is
+    /// what it opens with.
+    fn drawn(&self, opened: Instant, cx: &App) {
+        let anew = self.0.opened.replace(Some(opened)) != Some(opened);
+        if anew || arrivals::opening(opened, motion::now(cx)) {
+            self.0.arriving.borrow_mut().clear();
+        }
+    }
+
+    /// How the block `key` is drawn now: rising into its place where it has just come at the thread's end.
+    fn rise_of(&self, key: &SharedString, window: &mut Window, cx: &App) -> Transform {
+        let mut arriving = self.0.arriving.borrow_mut();
+        let Some(since) = arriving.get_mut(key) else {
+            return Transform::NONE;
+        };
+        let now = motion::now(cx);
+        let elapsed = now.saturating_duration_since(*since.get_or_insert(now));
+        let rise = arrivals::arrival(motion::reduced_motion(cx), elapsed);
+        if rise.is_none() {
+            arriving.remove(key);
+        } else {
+            window.request_animation_frame();
+        }
+        rise
     }
 
     pub fn len(&self) -> usize {
@@ -787,7 +837,12 @@ impl Element for Whole {
 const AWAY: Pixels = px(-1_000_000.);
 
 impl RenderOnce for VirtualBlocks {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Kept for as long as the thread is on screen, and made anew as it comes back.
+        let thread = Rc::as_ptr(&self.blocks.0) as usize;
+        let opened = window.use_keyed_state(("thread-opened", thread), cx, |_, cx| motion::now(cx));
+        let opened = *opened.read(cx);
+        self.blocks.drawn(opened, cx);
         let (render, ending, wide, roomed) = (self.render, self.ending, self.wide, self.roomed);
         let (blocks, top, from) = (self.blocks.clone(), self.top, self.from);
         let set = {
@@ -801,7 +856,8 @@ impl RenderOnce for VirtualBlocks {
         self.blocks.measure_changed(&*of);
         let make: RenderAt = Rc::new(move |at, window, cx| {
             let set = set(at);
-            block(&set, render(at, window, cx), wide)
+            let held = arrivals::within(Some(opened), || render(at, window, cx));
+            block(&set, held, wide)
         });
         let whole = Whole {
             blocks: self.blocks.clone(),
@@ -813,18 +869,24 @@ impl RenderOnce for VirtualBlocks {
             let of = of(at);
             let id = of.1.key.clone();
             (measured.0.measured.borrow_mut()).insert(id.clone(), of.clone());
-            if of.0.as_ref().is_none_or(|of| of.every_frame) {
-                return make(at, window, cx);
+            let rise = measured.rise_of(&id, window, cx);
+            let drawn = if of.0.as_ref().is_none_or(|of| of.every_frame) {
+                make(at, window, cx)
+            } else {
+                let make = make.clone();
+                kept(
+                    SharedString::from(format!("kept-{id}")),
+                    of,
+                    move |window, cx| make(at, window, cx),
+                )
+                // As it scrolls it is put where it comes to be, not drawn again there in every frame.
+                .travels(true)
+                .into_any_element()
+            };
+            match rise.is_none() {
+                true => drawn,
+                false => moved(div().w_full().child(drawn), rise).into_any_element(),
             }
-            let make = make.clone();
-            kept(
-                SharedString::from(format!("kept-{id}")),
-                of,
-                move |window, cx| make(at, window, cx),
-            )
-            // As it scrolls it is put where it comes to be, not drawn again there in every frame.
-            .travels(true)
-            .into_any_element()
         })
         .size_full();
         drawn.style().scrollbar_gutter = Some(self.gutter);
@@ -867,10 +929,12 @@ mod tests {
         StatefulInteractiveElement as _, Styled as _, Window, div, point, px, size,
     };
 
+    use althar_kit_reads::markdown::Markdown;
+
     use super::{AROUND, Block, Blocks, DrawnOf, Ending, NameAt, SaysItself, VirtualBlocks};
     use crate::{
-        flow_test::{app, frame, keys, nodes, open, opus},
-        part::{Held, IntoEl as _},
+        flow_test::{after, app, frame, keys, named, nodes, open, opus, read},
+        part::{Held, IntoEl as _, Landing},
         selecting::Selecting,
         task_face::TaskFace,
         tool::Tool,
@@ -1019,6 +1083,119 @@ mod tests {
             actions: at % 2 == 1,
             under: 0.,
         }
+    }
+
+    /// How far under its place the first line that says `words` is drawn, a while on when what brought it in is over.
+    fn below(words: &str, cx: &mut gpui_kit::VisualTestContext) -> f32 {
+        let top = |cx: &mut gpui_kit::VisualTestContext| {
+            read(cx);
+            let lines = cx.update(|window, _| althar_kit::observe::painted_text(window));
+            let line = lines.iter().find(|line| line.text.contains(words));
+            f32::from(
+                line.unwrap_or_else(|| panic!("no line says {words}"))
+                    .bounds
+                    .top(),
+            )
+        };
+        let now = top(cx);
+        after(Duration::from_secs(1), cx);
+        now - top(cx)
+    }
+
+    /// `keys`' blocks, then the room at the thread's end, which holds nothing.
+    fn roomed(keys: &[&str]) -> Vec<Block> {
+        let mut all = blocks(keys);
+        all.push(Block {
+            key: "closing".into(),
+            ..Block::default()
+        });
+        all
+    }
+
+    /// A window with `thread`, each block a line that says its key.
+    fn lines<'a>(
+        thread: &Blocks,
+        app: &'a mut gpui_kit::TestAppContext,
+    ) -> &'a mut gpui_kit::VisualTestContext {
+        let thread = thread.clone();
+        open(app, move |_, _| {
+            let drawn = thread.clone();
+            let list = VirtualBlocks::new(&thread, move |at, _, _| {
+                let key = drawn.0.blocks.borrow()[at].key.clone();
+                vec![Held::El(prose(false).text(format!("says {key}")))]
+            });
+            let list = list.drawn_from(|at| Some(DrawnOf::new(at)));
+            div().w(px(900.)).h(px(800.)).child(list).into_any_element()
+        })
+    }
+
+    #[test]
+    fn what_comes_at_its_end_rises_into_its_place() {
+        let mut app = app();
+        let thread = Blocks::new();
+        thread.set(roomed(&["y1"]));
+        let cx = lines(&thread, &mut app);
+        // What it opens with is the thread.
+        thread.set(roomed(&["y1", "t1"]));
+        assert_eq!(below("says t1", cx), 0.);
+        thread.set(roomed(&["y1", "t1", "t2"]));
+        assert_eq!(below("says t2", cx), 6.);
+        // Only the newcomer moves, and once.
+        thread.set(roomed(&["y1", "t1", "t2", "t3"]));
+        assert_eq!(below("says t2", cx), 0.);
+        assert_eq!(below("says t3", cx), 0.);
+    }
+
+    #[test]
+    fn nothing_rises_that_was_there_or_takes_anothers_place() {
+        let mut app = app();
+        let thread = Blocks::new();
+        thread.set(roomed(&["y1", "waiting"]));
+        let cx = lines(&thread, &mut app);
+        after(Duration::from_secs(1), cx);
+        // A placeholder's, by what it held.
+        thread.set(roomed(&["y1", "t1"]));
+        assert_eq!(below("says t1", cx), 0.);
+        // What came before, read as the person scrolls up.
+        thread.set(roomed(&["t0", "y1", "t1"]));
+        assert_eq!(below("says t0", cx), 0.);
+        // The person's own, which comes from their composer.
+        thread.set(roomed(&["t0", "y1", "t1", "y2"]));
+        assert_eq!(below("says y2", cx), 0.);
+        // Another thread's worth.
+        thread.set(roomed(&[
+            "t0", "y1", "t1", "y2", "a", "b", "c", "d", "e", "f", "g",
+        ]));
+        assert_eq!(below("says g", cx), 0.);
+    }
+
+    #[test]
+    fn what_lands_in_a_turn_rises_and_its_actions_with_it() {
+        let mut app = app();
+        let done = Rc::new(Cell::new(false));
+        let landed = done.clone();
+        let cx = open(&mut app, move |window, cx| {
+            let mut landing = Landing::default();
+            landing.add("worked", [Held::El(prose(false).text("Worked for 2s"))]);
+            let mut turn = Turn::model("turn", opus());
+            if landed.get() {
+                landing.add("said", [Held::El(prose(false).text("It is done."))]);
+                turn = turn.copy("It is done.");
+            }
+            let turn = turn.landing(landing).into_el(window, cx);
+            div().w(px(600.)).child(turn).into_any_element()
+        });
+        after(Duration::from_secs(1), cx);
+        done.set(true);
+        frame(cx);
+        let copy = |cx: &mut gpui_kit::VisualTestContext| {
+            let copy = named(Role::Button, "Copy", cx).expect("Copy");
+            f32::from(copy.bounds.top())
+        };
+        let coming = copy(cx);
+        assert_eq!(below("It is done.", cx), 6.);
+        assert_eq!(coming - copy(cx), 6.);
+        assert_eq!(below("Worked for 2s", cx), 0.);
     }
 
     fn show<'a>(
@@ -1552,6 +1729,51 @@ mod tests {
         assert!((1..200).all(|block| at(block - 1) < at(block)));
         // Drawn where it isn't seen: the thread is where it was, at its bottom.
         assert!(thread.follows());
+    }
+
+    /// A message long enough to be drawn in part itself, and a list, code and a table in one that are.
+    #[test]
+    fn all_of_a_long_message_is_copied_what_isnt_drawn_too() {
+        let lines = |each: &dyn Fn(usize) -> String, count: usize| -> String {
+            (0..count).map(each).collect::<Vec<_>>().join("\n")
+        };
+        let code = lines(&|at| format!("let a = ({at});"), 2_000);
+        let rows = lines(&|at| format!("| why | ({at}) |"), 400);
+        for (what, said, count) in [
+            ("blocks", lines(&|at| format!("Said ({at}).\n"), 400), 400),
+            ("a list", lines(&|at| format!("- item ({at})"), 700), 700),
+            ("code", format!("```\n{code}\n```"), 2_000),
+            ("a table", format!("| a | b |\n| - | - |\n{rows}"), 400),
+        ] {
+            let mut app = app();
+            let (thread, _) = long_thread(1);
+            let selection = app.update(|cx| cx.new(|_| Selection::new()));
+            let (shown, over, said) = (thread.clone(), selection.clone(), said.clone());
+            let cx = open(&mut app, move |_, _| {
+                let said = said.clone();
+                let draw = move |_: usize, window: &mut Window, cx: &mut App| {
+                    let text = Markdown::new("said", said.clone());
+                    let turn = Turn::model("turn", ModelInfo::default());
+                    vec![Held::part(turn.part(El::new().element(text)), window, cx)]
+                };
+                let list = VirtualBlocks::new(&shown, draw).ending(ending);
+                let face = TaskFace::new("face")
+                    .blocks(&shown, list)
+                    .selecting(Selecting::new(&over));
+                div().w(px(900.)).h(px(800.)).child(face).into_any_element()
+            });
+            (0..3).for_each(|_| frame(cx));
+            cx.simulate_click(point(px(60.), px(400.)), Modifiers::none());
+            frame(cx);
+            keys(&mod_key("a"), cx);
+            frame(cx);
+            keys(&mod_key("c"), cx);
+            frame(cx);
+            let copied = cx.update(|_, cx| cx.read_from_clipboard()).expect("a copy");
+            let copied = copied.text().expect("its words");
+            let missing = (0..count).filter(|at| !copied.contains(&format!("({at})")));
+            assert_eq!(missing.count(), 0, "{what}, of {count}");
+        }
     }
 
     fn mod_key(key: &str) -> String {
