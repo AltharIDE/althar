@@ -161,6 +161,8 @@ pub struct Extra {
     pub fonts_inherited: bool,
     /// `transform-origin`, each a share of the box (0.5 its middle).
     pub origin: Option<(f32, f32)>,
+    /// `will-change: transform`: it stands on a whole pixel whether or not anything moves it.
+    pub whole: bool,
     /// `outline`: its width and colour; a width of 0 for `none`.
     pub outline: Option<(f32, Option<Hsla>)>,
     pub outline_offset: Option<f32>,

@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Fri, 25 Dec 2026 02:24:09 +0000
+Date: Fri, 25 Dec 2026 02:26:23 +0000
 Subject: [PATCH] A window resized draws what goes by its size
 
 A kept part says it went by the window's size or place as it says what else it asked, and one that didn't is copied where it
@@ -365,7 +365,7 @@ index 84b9457..32bc47b 100644
      pub(crate) fn cuts(&self, bounds: Bounds<ScaledPixels>) -> bool {
          let (left, top) = (self.bounds.left().0, self.bounds.top().0);
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index b2fc916..3a00840 100644
+index 8ac1e5c..95080bd 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -1744,6 +1744,8 @@ pub struct Window {
@@ -377,7 +377,7 @@ index b2fc916..3a00840 100644
      pub(crate) layout_engine: Option<TaffyLayoutEngine>,
      pub(crate) root: Option<AnyView>,
      pub(crate) element_id_stack: ElementIdStack,
-@@ -3255,6 +3257,7 @@ impl Window {
+@@ -3256,6 +3258,7 @@ impl Window {
              rem_size: px(16.),
              rem_size_override_stack: SmallVec::new(),
              viewport_size: content_size,
@@ -385,7 +385,7 @@ index b2fc916..3a00840 100644
              layout_engine: Some(TaffyLayoutEngine::new()),
              root: None,
              element_id_stack: ElementIdStack::default(),
-@@ -3917,6 +3920,7 @@ impl Window {
+@@ -3918,6 +3921,7 @@ impl Window {
      /// Return the `WindowBounds` to indicate that how a window should be opened
      /// after it has been closed
      pub fn window_bounds(&self) -> WindowBounds {
@@ -393,7 +393,7 @@ index b2fc916..3a00840 100644
          self.platform_window.window_bounds()
      }
  
-@@ -3935,6 +3939,7 @@ impl Window {
+@@ -3936,6 +3940,7 @@ impl Window {
  
      /// Return the `WindowBounds` excluding insets (Wayland and X11)
      pub fn inner_window_bounds(&self) -> WindowBounds {
@@ -401,7 +401,7 @@ index b2fc916..3a00840 100644
          self.platform_window.inner_window_bounds()
      }
  
-@@ -4308,7 +4313,15 @@ impl Window {
+@@ -4309,7 +4314,15 @@ impl Window {
      pub fn bounds_changed(&mut self, cx: &mut App) {
          let zoom = self.page_zoom;
          let scale_factor = self.platform_window.scale_factor() * zoom;
@@ -415,9 +415,9 @@ index b2fc916..3a00840 100644
          if self.scale_factor != scale_factor {
 +            only_sized = false;
              self.scale_factor = scale_factor;
+             self.text_system.set_scale_factor(scale_factor);
              if let Some(layout_engine) = self.layout_engine.as_mut() {
-                 layout_engine.clear_layout_cache();
-@@ -4318,7 +4331,11 @@ impl Window {
+@@ -4320,7 +4333,11 @@ impl Window {
          cx.sync_window_update_display(self);
          self.mouse_position = self.platform_window.mouse_position() / zoom;
  
@@ -430,7 +430,7 @@ index b2fc916..3a00840 100644
  
          self.bounds_observers
              .clone()
-@@ -4393,7 +4410,9 @@ impl Window {
+@@ -4395,7 +4412,9 @@ impl Window {
  
      /// Returns the bounds of the current window in the global coordinate space, which could span across multiple displays.
      pub fn bounds(&self) -> Bounds<Pixels> {
@@ -441,7 +441,7 @@ index b2fc916..3a00840 100644
      }
  
      /// Returns the regions of this window obscured by system UI and the keyboard.
-@@ -4514,6 +4533,13 @@ impl Window {
+@@ -4516,6 +4535,13 @@ impl Window {
  
      /// Returns the size of the drawable area within the window.
      pub fn viewport_size(&self) -> Size<Pixels> {
@@ -455,7 +455,7 @@ index b2fc916..3a00840 100644
          self.viewport_size
      }
  
-@@ -4523,6 +4549,7 @@ impl Window {
+@@ -4525,6 +4551,7 @@ impl Window {
      /// During drawing this is a consistent frame snapshot. Outside drawing it
      /// reflects the latest platform sample, not a synchronous geometry query.
      pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {

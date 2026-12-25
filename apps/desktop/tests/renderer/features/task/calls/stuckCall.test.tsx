@@ -78,6 +78,18 @@ const show = (step: StuckStep, onReport?: (step: string) => void, onSignIn?: (ag
   return onAnswer
 }
 
+it('has what the lead was told there again to send, where it didn’t go through', async () => {
+  const onAnswer = show(stuck({ why: 'stalled' }))
+  onAnswer.mockResolvedValueOnce(false)
+  await userEvent.click(await screen.findByRole('button', { name: /^Tell / }))
+  await userEvent.type(screen.getByRole('textbox'), 'Keep the old cache{Enter}')
+  expect(onAnswer).toHaveBeenCalledTimes(1)
+  expect(await screen.findByRole('textbox')).toHaveProperty('value', 'Keep the old cache')
+  await userEvent.type(screen.getByRole('textbox'), '{Enter}')
+  expect(onAnswer).toHaveBeenCalledTimes(2)
+  expect(onAnswer).toHaveBeenLastCalledWith('st1', { kind: 'tell', note: 'Keep the old cache' })
+})
+
 describe('why a review needed the person', () => {
   const review = (why: StuckStep['why'], detail: string | null = null) => stuckWords.what(stuck({ step: 'review', why, detail }), 'Codex')
 

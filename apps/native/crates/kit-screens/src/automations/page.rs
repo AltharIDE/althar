@@ -89,6 +89,8 @@ pub enum StatusTone {
 #[serde(rename_all = "camelCase", default)]
 pub struct AutomationPageProps {
     pub name: SharedString,
+    /// What it was renamed to that didn't go through: renaming it starts from it.
+    pub unsent: Option<SharedString>,
     /// A new one, not made yet: its name is a field, and Save and Turn on make it.
     pub making: bool,
     /// Where it stands, in words, after a dot.
@@ -608,7 +610,8 @@ impl AutomationPage {
         .width(200.)
         .return_focus(move |cx| away.read(cx).renaming.is_none());
         if self.on.rename.is_some() {
-            let (kept, name) = (kept.clone(), props.name.clone());
+            let name = props.unsent.clone().unwrap_or(props.name.clone());
+            let kept = kept.clone();
             menu = menu.child(MenuItem::new(t.rename).icon(IconName::Pencil).on_select(
                 move |_, _, cx| {
                     kept.update(cx, |kept, cx| {

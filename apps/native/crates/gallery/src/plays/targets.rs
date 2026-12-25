@@ -71,12 +71,18 @@ pub fn scroll_of(page: &Page, at: usize) -> Option<(Point<Pixels>, Point<Pixels>
     let kept = page.dom[at].interactive.as_ref()?;
     let far = *kept.scroll.as_ref()?.borrow();
     let content = content_of(page, at)?;
-    let room = |content: Pixels, own: Pixels| (content - own).max(px(0.));
+    // To its end by whole pixels of the display, as GPUI and Chromium have it.
+    let scale = page.scale.max(1.);
+    let whole = |at: Pixels| (at * scale + px(0.5)).floor() / scale;
+    let room = |content: Pixels, start: Pixels, own: Pixels| {
+        (whole(start + content) - whole(start + own)).max(px(0.))
+    };
+    let (start, own) = (kept.bounds.origin, kept.bounds.size);
     Some((
         point(-far.x, -far.y),
         point(
-            room(content.width, kept.bounds.size.width),
-            room(content.height, kept.bounds.size.height),
+            room(content.width, start.x, own.width),
+            room(content.height, start.y, own.height),
         ),
     ))
 }

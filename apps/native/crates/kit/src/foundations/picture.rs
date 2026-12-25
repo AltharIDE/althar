@@ -17,7 +17,8 @@ use std::{
 use gpui_kit::{
     App, AvailableSpace, Bounds, Corners, DevicePixels, Element, ElementId, Global,
     GlobalElementId, Hsla, ImageCacheError, ImageCacheItem, InspectorElementId, LayoutId, Pixels,
-    RenderImage, Resource, Rgba, SharedString, Style, SvgSize, Window, point, px, relative, size,
+    RenderImage, Resource, Rgba, SharedString, Size, Style, SvgSize, Window, point, px, relative,
+    size,
 };
 
 use super::kept::{Pictures, most};
@@ -162,7 +163,7 @@ fn covering(svg: &str, width: i32, height: i32, kept: Kept) -> Option<String> {
         origin: point(0., 0.),
         size: size(width as f32, height as f32),
     };
-    placed(svg, at, kept.align())
+    placed(svg, at, Some(kept.align()))
 }
 
 /// `svg` at a place in a document `width` by `height`, stretched to it, or covering it.
@@ -170,24 +171,25 @@ fn laid(
     svg: &str,
     at: Bounds<f32>,
     (width, height): (i32, i32),
-    cover: Option<Kept>,
+    ratio: Option<&str>,
 ) -> Option<String> {
     let start = svg.find("<svg")?;
-    let inner = placed(&svg[start..], at, cover.map_or("none", Kept::align))?;
+    let inner = placed(&svg[start..], at, ratio)?;
     Some(format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{width}\" \
          height=\"{height}\">{inner}</svg>"
     ))
 }
 
-/// `svg` with its root at `at`, its shape kept in it as `ratio` (`preserveAspectRatio`) says.
-fn placed(svg: &str, at: Bounds<f32>, ratio: &str) -> Option<String> {
+/// `svg` with its root at `at`, its shape kept in it as `ratio` (`preserveAspectRatio`) says, or as its own does.
+fn placed(svg: &str, at: Bounds<f32>, ratio: Option<&str>) -> Option<String> {
     let (natural_width, natural_height) = natural(svg)?;
     let start = svg.find("<svg")?;
     let end = start + svg[start..].find('>')?;
     let root = &svg[start + 4..end];
     let root = root.strip_suffix('/').unwrap_or(root);
     let mut view_box = None;
+    let mut own_ratio = "xMidYMid";
     let mut rest = String::new();
     // The root's own attributes, less those that say how it is laid.
     let mut left = root;
@@ -197,7 +199,8 @@ fn placed(svg: &str, at: Bounds<f32>, ratio: &str) -> Option<String> {
         let value = &left[equals + 2..value_end];
         match name {
             "viewBox" => view_box = Some(value.to_owned()),
-            "x" | "y" | "width" | "height" | "preserveAspectRatio" => {}
+            "preserveAspectRatio" => own_ratio = value,
+            "x" | "y" | "width" | "height" => {}
             _ => rest.push_str(&format!(" {name}=\"{value}\"")),
         }
         left = &left[value_end + 1..];
@@ -208,6 +211,7 @@ fn placed(svg: &str, at: Bounds<f32>, ratio: &str) -> Option<String> {
         (x, y) => format!(" x=\"{x}\" y=\"{y}\""),
     };
     let (width, height) = (at.size.width, at.size.height);
+    let ratio = ratio.unwrap_or(own_ratio);
     Some(format!(
         "{}<svg{rest}{place} width=\"{width}\" height=\"{height}\" viewBox=\"{view_box}\" preserveAspectRatio=\"{ratio}\"{}",
         &svg[..start],
@@ -220,6 +224,20 @@ mod covering_tests {
     use gpui_kit::{Bounds, point, size};
 
     use super::{Kept, covering, data_svg, laid};
+
+    /// Laid at its own size, a document keeps its shape as it says it does: one that stretches still does.
+    #[test]
+    fn a_document_says_how_its_shape_is_kept() {
+        let at = Bounds::new(point(0., 0.), size(17.5, 9.));
+        let ratio = |own: &str| {
+            let svg = format!(r#"<svg width="1" height="1" viewBox="0 0 1 1"{own}><path/></svg>"#);
+            let laid = laid(&svg, at, (18, 9), None).unwrap();
+            let (_, after) = laid.split_once("preserveAspectRatio=\"").unwrap();
+            after.split('"').next().unwrap().to_owned()
+        };
+        assert_eq!(ratio(r#" preserveAspectRatio="none""#), "none");
+        assert_eq!(ratio(""), "xMidYMid");
+    }
 
     /// A recording's still is its first frame, and one picture that doesn't move.
     #[test]
@@ -250,7 +268,7 @@ mod covering_tests {
             origin: point(0.5, 0.25),
             size: size(15.5, 15.5),
         };
-        let laid = laid(svg, at, (16, 17), None).expect("a document");
+        let laid = laid(svg, at, (16, 17), Some("none")).expect("a document");
         assert!(laid.contains(
             "<svg fill=\"none\" x=\"0.5\" y=\"0.25\" width=\"15.5\" height=\"15.5\" viewBox=\"0 0 24 24\" \
              preserveAspectRatio=\"none\"><path/></svg></svg>"
@@ -328,7 +346,22 @@ fn natural(svg: &str) -> Option<(f32, f32)> {
     }
 }
 
+/// What a document is told apart by.
+fn document(svg: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    svg.hash(&mut hasher);
+    hasher.finish()
+}
+
 impl Picture {
+    /// Lets what was drawn of `documents` go, in every colour and size: something shown once, which nothing else pushes
+    /// out. One still painted goes once it isn't.
+    pub fn let_go<'a>(documents: impl IntoIterator<Item = &'a str>, cx: &mut App) {
+        let gone: Vec<u64> = documents.into_iter().map(document).collect();
+        let drawn = &mut cx.default_global::<Drawn>().0;
+        drawn.let_go(|(document, ..)| gone.contains(document));
+    }
+
     pub fn new(svg: impl Into<SharedString>) -> Picture {
         Picture {
             svg: svg.into(),
@@ -406,9 +439,9 @@ impl Picture {
     }
 }
 
-/// The pictures drawn so far, by their document, colour and size in device pixels.
+/// The pictures drawn so far, by their document, how it is laid, its colour and size in device pixels.
 #[derive(Default)]
-struct Drawn(Pictures<(u64, u32, i32, i32)>);
+struct Drawn(Pictures<(u64, u64, u32, i32, i32)>);
 
 impl Global for Drawn {}
 
@@ -600,9 +633,10 @@ impl Picture {
             true => squared(bounds),
             false => bounds,
         };
-        // The box snapped to device pixels as Chromium snaps an `<svg>`'s (`PixelSnappedIntRect`: each edge to the
-        // nearest, a half going up), so the picture is drawn one pixel for one where a browser draws it. A canvas's
-        // picture is stretched to its box unsnapped, as a browser stretches one.
+        // The box snapped to device pixels as Chromium snaps one (each edge to the nearest, a half going up), so the
+        // picture is drawn one pixel for one where a browser draws it. An `<img>` fills it; an `<svg>` starts at its corner
+        // as large as it is laid out, and is cut where the box ends ([`Self::own_size`]). A canvas's picture is stretched to
+        // its box unsnapped, as a browser stretches one.
         // Under a `transform: scale()` it is drawn again where that puts it, as a browser draws an `<svg>` ([`Self::scaled`]).
         if self.scaled(bounds, window, cx) {
             return;
@@ -614,6 +648,8 @@ impl Picture {
         let (width, height) = self
             .pixels
             .unwrap_or(((right - left) as i32, (bottom - top) as i32));
+        let laid = bounds.size.map(|length| f32::from(length) * scale);
+        let own = self.own_size(laid, (width, height));
         let bounds = match self.pixels {
             Some(_) => bounds,
             // What is moved round it is put on a pixel first, and it is where that leaves it: GPUI rounds the two as one.
@@ -630,10 +666,24 @@ impl Picture {
         {
             return;
         }
-        let Some(picture) = self.drawing(None, (width, height), window, cx) else {
+        let Some(picture) = self.drawing(own.map(|own| (own, None)), (width, height), window, cx)
+        else {
             return;
         };
         let _ = window.paint_image(bounds, bounds, self.corners, picture, 0, false);
+    }
+
+    /// The place of an `<svg>` laid out over `laid` device pixels in the whole ones its box is snapped to, where it isn't
+    /// as large as they are: at their corner, its own size. `None` for one that fills them, and for an `<img>`.
+    fn own_size(&self, laid: Size<f32>, whole: (i32, i32)) -> Option<Bounds<f32>> {
+        let fills = self.pixels.is_some()
+            || self.natural.is_some()
+            || self.intrinsic.is_some()
+            || self.cover.is_some();
+        // To the 64th of a pixel that a length is laid out by.
+        let laid = laid.map(|length| (length * 64.).round() / 64.);
+        let same = laid == size(whole.0 as f32, whole.1 as f32);
+        (!fills && !same).then_some(Bounds::new(point(0., 0.), laid))
     }
 
     /// Draws it under a scale, over the whole pixels it touches and in them where the scale puts it, to an eighth of one.
@@ -665,7 +715,7 @@ impl Picture {
             origin: point(left - x, top - y),
             size: size(right - left, bottom - top),
         };
-        let Some(picture) = self.drawing(Some(at), whole, window, cx) else {
+        let Some(picture) = self.drawing(Some((at, Some("none"))), whole, window, cx) else {
             return true;
         };
         let device = window.scale_factor();
@@ -680,10 +730,11 @@ impl Picture {
         true
     }
 
-    /// It drawn in `width` by `height` pixels: over all of them, or `at` a place in them.
+    /// It drawn in `width` by `height` pixels: over all of them, or `at` a place in them, its shape kept there as is said
+    /// (`preserveAspectRatio`), or as its document says, where it doesn't cover it.
     fn drawing(
         &self,
-        at: Option<Bounds<f32>>,
+        at: Option<(Bounds<f32>, Option<&'static str>)>,
         (width, height): (i32, i32),
         window: &Window,
         cx: &mut App,
@@ -693,7 +744,10 @@ impl Picture {
         let draw = |cx: &App| {
             let svg = with_current_colour(&self.svg, current);
             let svg = match (at, cover) {
-                (Some(at), _) => laid(&svg, at, (width, height), cover).unwrap_or(svg),
+                (Some((at, ratio)), _) => {
+                    let ratio = cover.map(Kept::align).or(ratio);
+                    laid(&svg, at, (width, height), ratio).unwrap_or(svg)
+                }
                 (None, Some(kept)) => covering(&svg, width, height, kept).unwrap_or(svg),
                 (None, None) => svg,
             };
@@ -715,14 +769,15 @@ impl Picture {
             return draw(cx);
         }
         let mut hasher = DefaultHasher::new();
-        self.svg.hash(&mut hasher);
         cover.hash(&mut hasher);
-        if let Some(at) = at {
+        if let Some((at, ratio)) = at {
+            ratio.hash(&mut hasher);
             [at.origin.x, at.origin.y, at.size.width, at.size.height]
                 .map(f32::to_bits)
                 .hash(&mut hasher);
         }
-        let key = (hasher.finish(), packed(current), width, height);
+        let laid = hasher.finish();
+        let key = (document(&self.svg), laid, packed(current), width, height);
         if let Some(picture) = cx.default_global::<Drawn>().0.drawn(&key) {
             return Some(picture);
         }
@@ -788,7 +843,21 @@ fn with_current_colour(svg: &str, current: Hsla) -> String {
 
 #[cfg(test)]
 mod square_tests {
-    use super::{Bounds, point, px, size, squared};
+    use super::{Bounds, Picture, point, px, size, squared};
+
+    /// Read from Chromium at a scale of 1.25, with a picture that fills its box: an `<svg>` 14px wide is 17.5 pixels of
+    /// the 18 or 17 its box is snapped to, and an `<img>` all of them.
+    #[test]
+    fn an_svg_is_as_large_as_it_is_laid_out_and_an_image_as_its_box_is_drawn() {
+        const SVG: &str = r#"<svg width="14" height="14"></svg>"#;
+        let laid = size(17.5, 17.5);
+        let own = Bounds::new(point(0., 0.), laid);
+        assert_eq!(Picture::new(SVG).own_size(laid, (18, 18)), Some(own));
+        assert_eq!(Picture::new(SVG).own_size(laid, (17, 17)), Some(own));
+        assert_eq!(Picture::new(SVG).own_size(size(18., 18.), (18, 18)), None);
+        let image = Picture::new(SVG).contained();
+        assert_eq!(image.own_size(laid, (18, 18)), None);
+    }
 
     #[test]
     fn an_icon_keeps_its_shape_in_a_box_that_is_none() {

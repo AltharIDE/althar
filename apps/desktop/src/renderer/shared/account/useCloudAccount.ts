@@ -122,8 +122,9 @@ export interface CloudAccountModel {
   /** Who is signed in; undefined until read. */
   readonly account: CloudAccount | undefined
   readonly problems: ProfileProblems
-  readonly setName: (name: string) => void
-  readonly setHandle: (handle: string) => void
+  /** Each says whether it went through. */
+  readonly setName: (name: string) => Promise<boolean>
+  readonly setHandle: (handle: string) => Promise<boolean>
   readonly choosePicture: (file: File) => void
   readonly removePicture: () => void
   readonly ways: { readonly rows: ReadonlyArray<SignInWay> | undefined; readonly failed?: string; readonly said?: string }
@@ -192,7 +193,7 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
   const readPlacesAgain = () => void cache.invalidateQueries({ queryKey: keys.cloudPlaces, exact: true })
 
   const change = (field: 'name' | 'handle', value: string) =>
-    void press({
+    press({
       show: () => {
         setProblems((was) => ({ ...was, [field]: undefined }))
         person((was) => ({ ...was, [field]: value }))

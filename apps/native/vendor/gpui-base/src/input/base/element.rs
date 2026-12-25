@@ -1126,6 +1126,12 @@ fn ceil_to_device_pixel(height: Pixels, scale_factor: f32) -> Pixels {
     px((f32::from(height) * scale_factor).ceil() / scale_factor)
 }
 
+/// How tall a field is whose rows are `content` tall: as they are, or at the scroll height it is held at.
+fn grown_height(mode: &LayoutMode, content: Pixels, scale_factor: f32) -> Pixels {
+    mode.scrolled_height(content, scale_factor)
+        .unwrap_or_else(|| ceil_to_device_pixel(content, scale_factor))
+}
+
 /// Scrollable height for content of `content_height` in a viewport of
 /// `viewport_height`. Content that occupies no more device pixels than the
 /// viewport fits: layout snaps bounds to device pixels (and its f32 math can
@@ -4152,7 +4158,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             // nearest device pixel, which at fractional scales (e.g. 5/3)
             // would make the box shorter than its rows.
             style.min_size.height =
-                ceil_to_device_pixel(rows * line_height, window.scale_factor()).into();
+                grown_height(&state.mode, rows * line_height, window.scale_factor()).into();
         } else {
             // For single-line inputs, the minimum height should be the line height
             style.size.height = line_height.into();
@@ -4168,7 +4174,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         // its full height in the first frame it is drawn.
         let field = self.state.clone();
         let scale_factor = window.scale_factor();
-        let taken = cx.scrollbar_room() / window.page_zoom();
+        let taken = cx.scrollbar_room(window);
         let layout_id = window.request_measured_layout(
             style,
             move |known_dimensions, available_space, _, cx| {
@@ -4176,13 +4182,21 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                     AvailableSpace::Definite(width) => Some(width),
                     _ => None,
                 });
-                let rows = field.update(cx, |state, cx| {
+                let tall = field.update(cx, |state, cx| {
+                    let tall = |state: &InputBaseState<M>| {
+                        let rows = state.mode.max_rows().min(state.mode.rows());
+                        grown_height(&state.mode, rows * line_height, scale_factor)
+                    };
                     if let Some(width) = width {
                         state.display_map.ensure_text_prepared(&state.text, cx);
                         // No gutter in auto grow; only a left scrollbar's
                         // clearance comes off the width, as in prepaint.
                         let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
-                        let fits = state.mode.max_rows() as f64;
+                        let most = state.mode.max_rows() * line_height;
+                        let fits = match state.mode.scrolled_height(most, scale_factor) {
+                            Some(held) => f64::from(held / line_height),
+                            None => state.mode.max_rows() as f64,
+                        };
                         Self::wrap_beside_scrollbar(
                             state,
                             width - reserved,
@@ -4192,12 +4206,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                         );
                         state.mode.update_auto_grow(&state.display_map);
                     }
-                    state.mode.max_rows().min(state.mode.rows())
+                    tall(state)
                 });
-                size(
-                    width.unwrap_or_default(),
-                    ceil_to_device_pixel(rows * line_height, scale_factor),
-                )
+                size(width.unwrap_or_default(), tall)
             },
         );
         (layout_id, ())
@@ -4278,7 +4289,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         let (text_origin_x, gutter_origin_x, reserved_width) =
             Self::text_columns(&state, line_number_width, bounds.size.width, cx);
         // A scrollbar beside the text has its room off the text's width once the rows overflow.
-        let taken = cx.scrollbar_room() / window.page_zoom();
+        let taken = cx.scrollbar_room(window);
         let room = if taken > px(0.) && state.is_multi_line() && state.soft_wrap {
             let width = bounds.size.width - reserved_width;
             let fits = f64::from(bounds.size.height / window.line_height());
