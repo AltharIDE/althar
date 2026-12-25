@@ -324,6 +324,7 @@ pub struct TaskLaunch {
     on_plan: Option<Act>,
     on_discard: Option<Act>,
     blockers: HashMap<SharedString, BlockerActs>,
+    use_home: Option<SharedString>,
 }
 
 macro_rules! setter {
@@ -360,7 +361,14 @@ impl TaskLaunch {
             on_plan: None,
             on_discard: None,
             blockers: Default::default(),
+            use_home: None,
         }
+    }
+
+    /// The way back to the workspace from a worker that can't run it, where the workspace has no name to say.
+    pub fn use_home(mut self, said: Option<SharedString>) -> TaskLaunch {
+        self.use_home = said;
+        self
     }
 
     /// Starts it, with the plan and how it ends.
@@ -1778,7 +1786,9 @@ impl RenderOnce for TaskLaunch {
                         said = said.action(
                             LinkButton::new(
                                 named(&id, "use-home"),
-                                text.use_home(&workspace.label),
+                                self.use_home
+                                    .clone()
+                                    .unwrap_or_else(|| text.use_home(&workspace.label).into()),
                             )
                             .on_click(move |_, window, cx| on(value.clone(), window, cx)),
                         );

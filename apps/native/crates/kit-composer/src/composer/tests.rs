@@ -408,6 +408,29 @@ mod commands {
     }
 
     #[test]
+    fn shows_an_option_in_letters_longer_than_its_name() {
+        use crate::commands::{CommandOption, CommandState, command_state};
+
+        // The Kelvin sign is three bytes, and k, one, in small letters.
+        let mut command = crate::commands::ComposerCommand::new(
+            "one",
+            "",
+            althar_kit::foundations::IconName::Clip,
+            |_, _, _| {},
+        );
+        command.options = vec![CommandOption {
+            name: "ok".into(),
+            ..CommandOption::default()
+        }];
+        let typed = "/one o\u{212a}";
+        let CommandState::Picked(picked) = command_state(typed, &[command]) else {
+            panic!("not picked");
+        };
+        assert!(picked.exact.is_some());
+        super::super::commanding::command_words(typed, &picked);
+    }
+
+    #[test]
     fn does_it_from_the_send_button_too() {
         let log = log();
         let mut app = app();

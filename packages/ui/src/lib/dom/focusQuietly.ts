@@ -32,3 +32,9 @@ export function focusQuietly(el: HTMLElement | null | undefined) {
   el.focus({ preventScroll: true })
   revealInScroller(el)
 }
+
+/** Focus is on the page itself, with no dialog open and no text selected: nothing the person is at that a card would take focus from. */
+export const focusIsIdle = () =>
+  (document.activeElement === null || document.activeElement === document.body) &&
+  document.querySelector('dialog[open], [aria-modal="true"]') === null &&
+  (window.getSelection()?.isCollapsed ?? true)

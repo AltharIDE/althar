@@ -443,7 +443,7 @@ impl TaskScreen {
             return None;
         }
         // An older workspace doesn't let a window on another computer.
-        let calls = self.live.read(cx).workspace().calls().clone();
+        let calls = self.model.workspace().calls().clone();
         if !(calls.can_call("ListRepositoryOwners") && calls.can_call("PublishRepository")) {
             return None;
         }
