@@ -53,4 +53,5 @@ pub fn init(cx: &mut gpui_kit::App) {
     Theme::set(Appearance::Light, cx);
     // Said as the app starts: keys bound have every window drawn whole, which the first menu opened would wait for.
     primitives::bind_tabs(cx);
+    primitives::leave_areas(cx);
 }
