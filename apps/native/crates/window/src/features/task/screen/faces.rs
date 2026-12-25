@@ -42,7 +42,7 @@ use crate::model::moved;
 use crate::navigation::Place;
 use crate::shared::cards::put_on_host::{HostConnection, PutOnHost, host_choices, thing_on};
 use crate::shared::code::view::Steps;
-use crate::shared::conversation::moving::{messages_of, moving};
+use crate::shared::conversation::moving::{messages_of, moving, stands_on};
 use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::tasks::{Waiting, open_blockers};
 use crate::shared::thread::blocks::Block;
@@ -75,6 +75,7 @@ impl TaskScreen {
             _ => None,
         }));
         let queued = self.model.queued(head, items);
+        let stood = stands_on(items, self.heard, self.conversation().pending());
         let me = cx.entity().downgrade();
         let me_too = me.clone();
         let on_call: OnCall = {
@@ -286,7 +287,7 @@ impl TaskScreen {
         el(&STYLES, "face")
             .element(ThreadShellProvider::new(
                 shell,
-                moving(&head.task.id, &queued, moves, face),
+                moving(&head.task.id, &queued, moves, face).revision(stood),
             ))
             .into_any_element()
     }

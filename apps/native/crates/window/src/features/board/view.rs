@@ -98,6 +98,8 @@ pub struct BoardShown<'a> {
     pub titles: Titles,
     /// What makes its cards taller or shorter, beside which lanes they are in: another as that changes.
     pub revision: u64,
+    /// The board is shown again: its cards come in.
+    pub appear: bool,
     /// The card something flies to, or has just come down on.
     pub landing: Option<Landing>,
     pub line_failed: Option<&'a str>,
@@ -1960,6 +1962,7 @@ pub fn board(
         MotionOptions {
             steady: true,
             revision: shown.revision,
+            appear: shown.appear,
             ..MotionOptions::default()
         },
         window,
