@@ -101,12 +101,14 @@ pub struct DrawnDiagram {
 /// A drawing, or mermaid's own error where the source isn't a diagram.
 pub type DiagramResult = Result<Rc<DrawnDiagram>, SharedString>;
 
-/// Draws the diagram a source says in the kit's colours.
-pub type DrawDiagram =
-    Rc<dyn Fn(SharedString, DiagramColours, &mut App) -> Task<Result<DrawnDiagram, SharedString>>>;
+/// Draws the diagram a source says in the kit's colours, its words measured at the display's scale it is shown at. One
+/// drawn stays as it is on a display of another scale, as the web's does.
+pub type DrawDiagram = Rc<
+    dyn Fn(SharedString, DiagramColours, f32, &mut App) -> Task<Result<DrawnDiagram, SharedString>>,
+>;
 
-/// Told that a diagram is coming.
-type GetReady = Rc<dyn Fn(&mut App)>;
+/// Told that a diagram is coming, and the scale of the display it will be on.
+type GetReady = Rc<dyn Fn(f32, &mut App)>;
 
 /// What draws the app's diagrams, and what it drew last. Without one, a diagram stays its source.
 pub struct Diagrams {
@@ -123,6 +125,7 @@ impl Diagrams {
         draw: impl Fn(
             SharedString,
             DiagramColours,
+            f32,
             &mut App,
         ) -> Task<Result<DrawnDiagram, SharedString>>
         + 'static,
@@ -136,15 +139,15 @@ impl Diagrams {
     }
 
     /// Has `ready` told that a diagram is coming, for what draws it to be there by then. Said after [`Diagrams::set`].
-    pub fn get_ready_by(ready: impl Fn(&mut App) + 'static, cx: &mut App) {
+    pub fn get_ready_by(ready: impl Fn(f32, &mut App) + 'static, cx: &mut App) {
         cx.global_mut::<Diagrams>().ready = Some(Rc::new(ready));
     }
 
     /// A diagram is coming: its block is still streaming in.
-    pub fn soon(cx: &mut App) {
+    pub fn soon(scale: f32, cx: &mut App) {
         let ready = (cx.try_global::<Diagrams>()).and_then(|diagrams| diagrams.ready.clone());
         if let Some(ready) = ready {
-            ready(cx);
+            ready(scale, cx);
         }
     }
 
@@ -247,10 +250,10 @@ pub(super) struct Diagram {
 
 impl Diagram {
     /// Asks for the drawing where it wasn't, and takes it once it comes.
-    fn ask(&self, kept: &Entity<Kept>, cx: &mut App) {
+    fn ask(&self, kept: &Entity<Kept>, scale: f32, cx: &mut App) {
         if !self.done && !kept.read(cx).coming {
             kept.update(cx, |kept, _| kept.coming = true);
-            Diagrams::soon(cx);
+            Diagrams::soon(scale, cx);
         }
         if !self.done || self.source.trim().is_empty() || !cx.has_global::<Diagrams>() {
             return;
@@ -273,7 +276,7 @@ impl Diagram {
             return;
         }
         let draw = cx.global::<Diagrams>().draw.clone();
-        let drawing = draw(source.clone(), DiagramColours::of(appearance), cx);
+        let drawing = draw(source.clone(), DiagramColours::of(appearance), scale, cx);
         let kept = kept.downgrade();
         cx.spawn(async move |cx| {
             let result: DiagramResult = drawing.await.map(Rc::new);
@@ -298,7 +301,7 @@ impl RenderOnce for Diagram {
         let t = althar_words::words().kit.thread.diagram;
         let child = |name: &'static str| ElementId::from((self.id.clone(), name));
         let kept = window.use_keyed_state(child("diagram"), cx, |_, _| Kept::default());
-        self.ask(&kept, cx);
+        self.ask(&kept, window.scale_factor(), cx);
         let (shown, as_source, big) = {
             let kept = kept.read(cx);
             let shown = kept
@@ -460,7 +463,7 @@ mod tests {
         let asked = Rc::new(RefCell::new(Vec::new()));
         let told = asked.clone();
         Diagrams::set(
-            move |source, colours, _| {
+            move |source, colours, _, _| {
                 told.borrow_mut().push((source.clone(), colours.dark));
                 Task::ready(match source.contains("broken") {
                     true => Err("Parse error on line 1".into()),
@@ -516,16 +519,17 @@ mod tests {
     fn a_block_still_streaming_is_its_source_and_is_said_to_be_coming() {
         let mut app = app();
         let asked = app.update(host);
-        let coming = Rc::new(RefCell::new(0));
+        let coming = Rc::new(RefCell::new(Vec::new()));
         let told = coming.clone();
-        app.update(|cx| Diagrams::get_ready_by(move |_| *told.borrow_mut() += 1, cx));
+        app.update(|cx| Diagrams::get_ready_by(move |scale, _| told.borrow_mut().push(scale), cx));
         let cx = open(&mut app, |_, _| {
             Markdown::new("md", format!("```mermaid\n{SOURCE}")).into_any_element()
         });
         after(Duration::from_millis(16), cx);
         frame(cx);
-        // What draws it hears that it is coming, once.
-        assert_eq!(*coming.borrow(), 1);
+        // What draws it hears that it is coming, once, and the scale of the display it will be on.
+        let scale = cx.update(|window, _| window.scale_factor());
+        assert_eq!(*coming.borrow(), [scale]);
         assert!(asked.borrow().is_empty());
         assert!(!nodes(cx).iter().any(|node| node.node.role() == Role::Image));
     }
@@ -535,7 +539,7 @@ mod tests {
         let mut app = app();
         app.update(|cx| {
             Diagrams::set(
-                |_, _, cx| cx.background_executor().spawn(std::future::pending()),
+                |_, _, _, cx| cx.background_executor().spawn(std::future::pending()),
                 cx,
             )
         });

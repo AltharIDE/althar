@@ -41,6 +41,8 @@ struct Inner {
 
 struct Open {
     page: PageId,
+    /// The display's scale its words are measured at.
+    scale: f32,
     devtools: Devtools,
     heard: mpsc::Receiver<PageEvent>,
     used: Instant,
@@ -67,40 +69,58 @@ impl Diagrams {
 
     /// Draws what `source` says in `colours` (`DiagramColours` without its font): its shapes, size and words, or why it
     /// can't be, mermaid's own words where the source isn't a diagram. It blocks, so it is called off the window's
-    /// thread.
-    pub fn draw(&self, source: &str, colours: &Value) -> Result<Value, String> {
-        self.ask("draw", source, colours)
+    /// thread. `scale` is the display's it is shown at: Chromium measures words at it, and mermaid spaces its lines by
+    /// them, so the same diagram is some pixels shorter at 1.25 than at 1.
+    pub fn draw(&self, source: &str, colours: &Value, scale: f32) -> Result<Value, String> {
+        self.ask("draw", source, colours, Some(scale))
     }
 
-    /// The same drawing whole, as it downloads: one SVG, its words in it.
+    /// The same drawing whole, as it downloads: one SVG, its words in it. The page that is open draws it, as it drew the one
+    /// on show.
     pub fn whole(&self, source: &str, colours: &Value) -> Result<String, String> {
-        let drawn = self.ask("whole", source, colours)?;
+        let drawn = self.ask("whole", source, colours, None)?;
         let svg = drawn["svg"].as_str().ok_or("nothing was drawn")?;
         Ok(svg.to_owned())
     }
 
     /// Opens its page for a diagram that is coming, so it is drawn as soon as it is whole. It blocks, as [`Diagrams::draw`].
-    pub fn ready(&self) {
-        let _ = self.opened(&mut locked(&self.inner.open), Instant::now() + WITHIN);
+    pub fn ready(&self, scale: f32) {
+        let by = Instant::now() + WITHIN;
+        let _ = self.opened(&mut locked(&self.inner.open), Some(scale), by);
     }
 
-    /// Its page, opened where there is none.
-    fn opened(&self, held: &mut Option<Open>, by: Instant) -> Result<(), String> {
+    /// Its page, opened where there is none at `scale`; without one, the page there is, or one at 1.
+    fn opened(
+        &self,
+        held: &mut Option<Open>,
+        scale: Option<f32>,
+        by: Instant,
+    ) -> Result<(), String> {
         // One whose helper stopped meanwhile draws nothing more.
         if held.as_ref().is_some_and(Open::gone) {
             *held = None;
         }
+        // One at another display's scale would measure words as they are there.
+        if let Some(other) = held.take_if(|open| scale.is_some_and(|scale| open.scale != scale)) {
+            self.inner.web.close(other.page);
+        }
         if held.is_none() {
-            *held = Some(self.open(by)?);
+            *held = Some(self.open(scale.unwrap_or(1.), by)?);
             self.keep();
         }
         Ok(())
     }
 
-    fn ask(&self, does: &str, source: &str, colours: &Value) -> Result<Value, String> {
+    fn ask(
+        &self,
+        does: &str,
+        source: &str,
+        colours: &Value,
+        scale: Option<f32>,
+    ) -> Result<Value, String> {
         let by = Instant::now() + WITHIN;
         let mut held = locked(&self.inner.open);
-        self.opened(&mut held, by)?;
+        self.opened(&mut held, scale, by)?;
         let Some(open) = held.as_mut() else {
             return Err("The page that draws diagrams didn't open.".into());
         };
@@ -129,7 +149,7 @@ impl Diagrams {
         locked(&self.inner.open).is_some()
     }
 
-    fn open(&self, by: Instant) -> Result<Open, String> {
+    fn open(&self, scale: f32, by: Instant) -> Result<Open, String> {
         let web = &self.inner.web;
         let (tell, heard) = mpsc::channel();
         let page = web
@@ -138,7 +158,7 @@ impl Diagrams {
                     url: "about:blank".into(),
                     width: 800,
                     height: 600,
-                    scale: 1.0,
+                    scale,
                     purpose: Purpose::Shot,
                     profile: None,
                     listening: Vec::new(),
@@ -156,6 +176,7 @@ impl Diagrams {
         match opened {
             Ok(devtools) => Ok(Open {
                 page,
+                scale,
                 devtools,
                 heard,
                 used: Instant::now(),
