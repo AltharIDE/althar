@@ -1,4 +1,5 @@
-import { mkdtempSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -9,14 +10,17 @@ import { repository } from '../tests/repository'
 import { type App, appKind, expect, launch, type Win } from './driver/driver'
 import { openFirstProject, say, shown, startTask, toConversation } from './driver/flows'
 import {
+  adapterGoes,
   clockHeld,
   clockMoves,
   macWindow,
   networkGoes,
+  otherAdapters,
   processOf,
   scaleSteps,
   secondScreen,
   setScaleStep,
+  standInNetworks,
   textSize,
   windowsSleeps,
   windowsWindow,
@@ -99,6 +103,50 @@ test('says it is offline while the network is gone, and that it is back', async 
     await goesOn(app)
   } finally {
     await app.close()
+  }
+})
+
+test('says it is offline by Windows’ own word, and not as another adapter comes and goes', async () => {
+  test.skip(MAC, 'the network itself goes there')
+  const made = mkdtempSync(join(tmpdir(), 'althar-networks-'))
+  const gone = join(made, 'gone')
+  // A runner is heard through its one network, so Windows' list of them has a stand-in, which Chromium doesn't ask: it reads another.
+  if (appKind() === 'native') {
+    execFileSync('rustc', [
+      ...['--edition', '2024', '--crate-type', 'cdylib', '--crate-name', 'networks', '-O', '--out-dir', made],
+      join('..', 'native', 'scripts', 'standIns', 'networks.rs'),
+    ])
+  }
+  const app = await opened()
+  const offline = app.window.getByRole('status').filter({ hasText: /^Offline$/ })
+  try {
+    for (const name of otherAdapters()) {
+      const back = adapterGoes(name)
+      await goesOn(app)
+      await expect(offline).toHaveCount(0)
+      back()
+    }
+  } finally {
+    await app.close()
+  }
+  if (appKind() !== 'native') return
+  const away = standInNetworks(join(made, 'networks.dll'))
+  try {
+    const again = await opened({ LOSE_NETWORK: gone })
+    const said = again.window.getByRole('status').filter({ hasText: /^Offline$/ })
+    try {
+      await expect(said).toHaveCount(0)
+      writeFileSync(gone, '')
+      await expect(said).toBeVisible()
+      await shot(again.window, 'network-gone')
+      rmSync(gone)
+      await expect(said).toHaveCount(0)
+      await goesOn(again)
+    } finally {
+      await again.close()
+    }
+  } finally {
+    away()
   }
 })
 

@@ -240,7 +240,7 @@ export const clockHeld = (hours: number): (() => void) => {
 export const otherAdapters = (): ReadonlyArray<string> =>
   powershell(`
     $out = (Get-NetRoute -DestinationPrefix 0.0.0.0/0).InterfaceIndex
-    Get-NetAdapter -IncludeHidden:$false | Where-Object { $_.Status -eq 'Up' -and $out -notcontains $_.ifIndex } | ForEach-Object Name`)
+    Get-NetAdapter -IncludeHidden:$false | Where-Object { $_.Status -eq 'Up' -and $_.Name -like 'vEthernet*' -and $out -notcontains $_.ifIndex } | ForEach-Object Name`)
     .split(/\r?\n/)
     .filter((name) => name !== '')
 
@@ -250,10 +250,15 @@ export const adapterGoes = (name: string): (() => void) => {
   return () => void powershell(`Enable-NetAdapter -Name '${name}' -Confirm:$false`)
 }
 
-/** Has Windows' firewall let nothing of these programs out, giving what lets them out again; none where it is turned off. */
-export const shutIn = (programs: ReadonlyArray<string>): (() => void) | undefined => {
-  if (powershell("(Get-NetFirewallProfile | Where-Object Enabled -eq 'False').Count").trim() !== '0') return undefined
-  for (const program of programs)
-    powershell(`New-NetFirewallRule -DisplayName AltharShutIn -Direction Outbound -Action Block -Program '${program}' | Out-Null`)
-  return () => void powershell('Remove-NetFirewallRule -DisplayName AltharShutIn')
+/**
+ * Puts a stand-in before Windows' list of networks for what the person opens from here on (apps/native/scripts/standIns/networks.rs),
+ * giving what takes it away: a runner keeps its own network, and only what asks the stand-in hears that there is none.
+ */
+export const standInNetworks = (library: string): (() => void) => {
+  const at = 'HKCU:\\Software\\Classes\\CLSID\\{DCB00C01-570F-4A9B-8D69-199FDBA5723B}'
+  powershell(`
+    New-Item -Force '${at}\\InprocServer32' | Out-Null
+    Set-Item '${at}\\InprocServer32' '${library}'
+    Set-ItemProperty '${at}\\InprocServer32' ThreadingModel Both`)
+  return () => void powershell(`Remove-Item -Recurse -Force '${at}'`)
 }
