@@ -80,6 +80,21 @@ pub struct Rooms {
     pub tabs: Tabs,
 }
 
+/// The error the person dismissed, for as long as it stands: said again after it was mended, or another, it shows.
+#[derive(Default)]
+struct Dismissed(Option<String>);
+
+impl Dismissed {
+    fn follow(&mut self, error: Option<&str>) {
+        self.0
+            .take_if(|dismissed| error != Some(dismissed.as_str()));
+    }
+
+    fn is(&self, error: &str) -> bool {
+        self.0.as_deref() == Some(error)
+    }
+}
+
 pub struct ProjectScreen {
     scope: Scope,
     /// What it runs, once its coordinator's thread is known, which holds each run's card.
@@ -126,8 +141,7 @@ pub struct ProjectScreen {
     swapped: bool,
     /// The conversation's width beside the board.
     width: BenchWidth,
-    /// The error the person dismissed, until another is said.
-    dismissed: Option<String>,
+    dismissed: Dismissed,
     shown: bool,
     _saying: Option<[Subscription; 3]>,
     _telling: Task<()>,
@@ -270,7 +284,7 @@ impl ProjectScreen {
             visit: 0,
             swapped: saved.get(SWAPPED).as_deref() == Some("true"),
             width: BenchWidth::unmeasured(saved.clone(), TALK_BENCH, &scope),
-            dismissed: None,
+            dismissed: Dismissed::default(),
             shown: false,
             saved,
             _saying: None,
@@ -751,7 +765,7 @@ impl ProjectScreen {
                 self.home = HomeRoom::Both;
                 self.room = Room::Both;
             }
-            ProjectIntent::DismissError => self.dismissed = self.model.error(),
+            ProjectIntent::DismissError => self.dismissed = Dismissed(self.model.error()),
         }
         self.tabs.view(self.model.project_id(), self.room.as_str());
         if shown_of(was).talk
@@ -812,9 +826,9 @@ impl Render for ProjectScreen {
         let first_need = lanes.as_ref().and_then(|lanes| first_need_of(lanes, None));
         // Not that the conversation can't be read, which is said where it would be.
         let read = self.model.conversation().head().is_some();
-        let error = (self.model.said_over(self.room))
-            .filter(|_| read)
-            .filter(|error| self.dismissed.as_ref() != Some(error));
+        self.dismissed.follow(self.model.error().as_deref());
+        let error =
+            (self.model.said_over(self.room)).filter(|error| read && !self.dismissed.is(error));
         let me = cx.entity().downgrade();
         let on: On = Rc::new(move |intent: ProjectIntent, _: &mut Window, cx: &mut App| {
             let _ = me.update(cx, |this, cx| this.asked(intent, cx));
@@ -958,5 +972,19 @@ impl Render for ProjectScreen {
             },
             on,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Dismissed;
+
+    #[test]
+    fn an_error_dismissed_shows_again_where_it_comes_back() {
+        let mut dismissed = Dismissed(Some("Couldn’t reach it".into()));
+        dismissed.follow(Some("Couldn’t reach it"));
+        assert!(dismissed.is("Couldn’t reach it"));
+        dismissed.follow(None);
+        assert!(!dismissed.is("Couldn’t reach it"));
     }
 }

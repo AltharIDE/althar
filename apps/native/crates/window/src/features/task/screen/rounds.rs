@@ -50,8 +50,8 @@ impl TaskScreen {
         cx: &mut Context<TaskScreen>,
     ) -> Rc<Rounds> {
         let made_of = MadeOf {
-            head: Rc::as_ptr(head),
-            items: Rc::as_ptr(items),
+            head: Rc::downgrade(head),
+            items: Rc::downgrade(items),
             heard: (self.heard, self.streams.read(cx).moves()),
             pending: self.conversation().pending(),
             tick: self.tick(head, now),
