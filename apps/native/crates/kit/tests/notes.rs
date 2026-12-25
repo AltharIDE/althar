@@ -49,6 +49,8 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/css/reached.rs", "SEEN", Stays),
     ("kit/src/css/resolve.rs", "FRAMES", Cache),
     ("kit/src/css/resolve.rs", "STYLES", Cache),
+    // What a box measured, told where it is laid out: a copy stands as large as it did.
+    ("kit/src/css/room.rs", "Rooms", Stays),
     ("kit/src/css/sticky.rs", "HOLDING", Around),
     ("kit/src/css/tree.rs", "MADE", Stays),
     ("kit/src/css/value.rs", "DEVICE", Within),
@@ -97,6 +99,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/text/inline.rs", "SAID", Refused),
     ("kit/src/text/inline.rs", "SHAPE", Within),
     ("kit/src/text/selection.rs", "WITHIN", Around),
+    ("window/src/data/boards.rs", "BOARDS", Cache),
     ("window/src/data/merges.rs", "SHARED", Stays),
     ("window/src/data/models.rs", "SHARED", Stays),
     (

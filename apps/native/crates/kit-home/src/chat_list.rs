@@ -14,7 +14,7 @@ use std::rc::Rc;
 use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
     control::focus_handle,
-    css::{Module, State, el},
+    css::{Module, Near, State, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
     observe::Observe as _,
@@ -338,7 +338,11 @@ impl EndDot for althar_kit::css::El {
     }
 }
 
-/// A list of rows.
+/// How tall a row is, and what is between two (ChatList.module.css, `.row` and `.rows`).
+const ROW: f32 = 34.;
+const ROW_GAP: f32 = 1.;
+
+/// A list of rows, those near the view.
 fn rows(
     list: &ElementId,
     name: &'static str,
@@ -348,15 +352,22 @@ fn rows(
     window: &mut Window,
     cx: &mut App,
 ) -> althar_kit::css::El {
-    let items: Vec<_> = chats
+    let near = Near::new(
+        (ElementId::from((list.clone(), name)), "near").into(),
+        chats.len(),
+        (ROW, ROW_GAP),
+        window,
+        cx,
+    );
+    let items: Vec<_> = chats[near.rows()]
         .iter()
         .map(|chat| row(list, chat, open == Some(&chat.id), ways, window, cx))
         .collect();
-    el(&STYLES, "rows")
+    let rows = el(&STYLES, "rows")
         .tag("ul")
         .on(div().id((list.clone(), name)).role(Role::List))
-        .observed()
-        .children(items)
+        .observed();
+    near.fill(rows, items)
 }
 
 /// The fold's line: its name with how many are put away, and a caret.

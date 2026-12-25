@@ -168,6 +168,9 @@ impl Default for TreeId {
     }
 }
 
+/// How far from its parent's last an element can be for a rule of the kit's to tell (`:nth-last-child(2)`), and one more.
+const FROM_THE_END: usize = 2;
+
 impl Tree {
     /// Which of its list's items `node` is: on from the last before it that says which it is (`<li value>`), else counted
     /// from the list's `start` (`<ol start>`), or from 1.
@@ -362,9 +365,10 @@ impl Tree {
         }
         for at in std::iter::successors(Some(node), |at| self.node(*at).parent) {
             self.node(at).seen(false, hasher);
-            let beside = |way: fn(&Node) -> Option<u32>, drawn, hasher: &mut dyn Hasher| {
+            let beside = |way: fn(&Node) -> Option<u32>, drawn, most, hasher: &mut dyn Hasher| {
                 let mut count = 0u32;
-                for at in std::iter::successors(way(self.node(at)), |at| way(self.node(*at))) {
+                let all = std::iter::successors(way(self.node(at)), |at| way(self.node(*at)));
+                for at in all.take(most) {
                     // How many are beside it, and what the nearest are: no rule of the kit's asks more of one further off.
                     if count < 2 {
                         let mut own = DefaultHasher::new();
@@ -375,8 +379,10 @@ impl Tree {
                 }
                 hasher.write_u32(count);
             };
-            beside(|node| node.prev, true, hasher);
-            beside(|node| node.next, false, hasher);
+            beside(|node| node.prev, true, usize::MAX, hasher);
+            // Nor how many are after it, past the last few ([`FROM_THE_END`]): a row joining a long list is no other to
+            // those far above it.
+            beside(|node| node.next, false, FROM_THE_END, hasher);
         }
     }
 
@@ -491,6 +497,34 @@ impl<'a> Element<'a> for At<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A row that joins a long list is no other to those far above it, which are drawn as they were; it is to those a rule
+    /// can tell from the end.
+    #[test]
+    fn stands_as_it_did_while_a_list_grows_far_after_it() {
+        let stood = |rows: usize| {
+            let mut tree = Tree::default();
+            let list = tree.add(None, Node::new("ol"));
+            let rows: Vec<u32> = (0..rows)
+                .map(|_| tree.add(Some(list), Node::new("li")))
+                .collect();
+            rows.iter()
+                .map(|row| {
+                    let mut hasher = DefaultHasher::new();
+                    tree.stands(*row, &mut hasher);
+                    hasher.finish()
+                })
+                .collect::<Vec<_>>()
+        };
+        let (was, now) = (stood(10), stood(11));
+        let same: Vec<bool> = was.iter().zip(&now).map(|(was, now)| was == now).collect();
+        assert_eq!(same, [[true; 8].as_slice(), &[false; 2]].concat());
+        // No rule asks more.
+        for (at, _) in include_str!("compiled.txt").match_indices(":nth-last") {
+            let rule = &include_str!("compiled.txt")[at..][..20];
+            assert!(rule.starts_with(":nth-last-child(2)"), "{rule}");
+        }
+    }
 
     /// A list that goes on from another is numbered from where it says it starts, as a markdown list from `3.` is.
     #[test]
