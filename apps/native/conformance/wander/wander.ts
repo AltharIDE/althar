@@ -9,7 +9,7 @@
  *
  * --quiet has no agent at work, so that a window at rest can be held to asking for no frame; --minutes walks one seed after
  * another, `--steps` each, until its time is up; --take takes the steps of a file this wrote again, in either app, to see
- * whether a fault is Electron's too; --shrink is how long a fault may be cut down for (0 to leave it).
+ * whether a fault is Electron's too, or is gone; --shrink is how long a fault may be cut down for (0 to leave it).
  *
  * The native app is `ALTHAR_NATIVE_APP`, or the release build with `--features test-hooks`, on the desktop's built runtime
  * (`vp run @althar/desktop#build`); on Linux it needs a display (`xvfb-run`). It exits 1 where it found something.
@@ -24,7 +24,7 @@ import { parseArgs } from 'node:util'
 import { type App, expect, type Loc } from '../../../desktop/e2e/driver/driver'
 import { ELECTRON, launchElectron } from '../../../desktop/e2e/driver/electron'
 import { connectGitHub, openFirstProject, startTask } from '../../../desktop/e2e/driver/flows'
-import { launchNative, NATIVE } from '../../../desktop/e2e/driver/native'
+import { launchNative, NATIVE, PROCESS } from '../../../desktop/e2e/driver/native'
 import { keystroke, nameOf, type Tree } from '../../../desktop/e2e/driver/nativeTree'
 import { author, repository } from '../../../desktop/tests/repository'
 import { chanceOf, chosen, partsOf, saidOf, shortest, type Step, wrongIn } from './steps'
@@ -163,6 +163,7 @@ const native = async (
   }
   /** Asks, and says where it wasn't answered in time or the app went. */
   const asked = async (command: string) => {
+    if (gone) return undefined
     const started = performance.now()
     let late: ReturnType<typeof setTimeout> | undefined
     const never = new Promise<never>((_, fail) => {
@@ -174,6 +175,9 @@ const native = async (
       const why = error instanceof Error ? error.message : String(error)
       if (why === 'no answer' || /went before/.test(why)) {
         gone = true
+        // Nothing asks it again, nor waits for it to quit.
+        const pid = PROCESS.get(app)?.()
+        if (why === 'no answer' && pid !== undefined) process.kill(pid, 'SIGKILL')
         found(why === 'no answer' ? `the app stopped answering at: ${command.slice(0, 60)}` : `the app went: ${why.slice(0, 600)}`)
       }
       return undefined
@@ -336,21 +340,18 @@ const inElectron = async (steps: ReadonlyArray<Step>) => {
 /** The steps written before, in turn. */
 const again = (steps: ReadonlyArray<Step>) => (_: Tree, taken: number) => steps[taken]
 
-const walked = async (seed: number, most: number, until: number) => {
-  const chance = chanceOf(seed)
-  const walk = await native(String(seed), (tree, taken) =>
-    taken < most && Date.now() < until ? chosen(partsOf(tree, nameOf), chance) : undefined,
-  )
-  say(`Seed ${seed}: ${walk.steps.length} steps, ${walk.faults.length} faults; on Home it held ${walk.memory.join(', ')} MB`)
+/** Says what a walk came to, each fault with its steps, cut down where there is time. */
+const reported = async (label: string, walk: Walk, until: number) => {
+  say(`${label}: ${walk.steps.length} steps, ${walk.faults.length} faults; on Home it held ${walk.memory.join(', ')} MB`)
   for (const [index, fault] of walk.faults.entries()) {
-    const name = `${values.quiet ? 'quiet-' : ''}${seed}-${index + 1}`
+    const name = `${values.quiet ? 'quiet-' : ''}${label}-${index + 1}`
     let steps = walk.steps.slice(0, fault.at)
     writeFileSync(join(out, `${name}.json`), `${JSON.stringify(steps)}\n`)
     say(`\n${name}, after ${fault.at} steps: ${fault.what}`)
     const [kind, by] = [kindOf(fault.what), Math.min(until, Date.now() + Number(values.shrink) * 60_000)]
     const shows = async (some: ReadonlyArray<Step>) =>
       (await native('', again(some), (one) => kindOf(one.what) === kind)).faults.some((one) => kindOf(one.what) === kind)
-    if (Number(values.shrink) > 0 && Date.now() < by) {
+    if (Date.now() < by) {
       if (await shows(steps)) {
         steps = [...(await shortest(steps, shows, () => Date.now() > by))]
         writeFileSync(join(out, `${name}.short.json`), `${JSON.stringify(steps)}\n`)
@@ -361,17 +362,21 @@ const walked = async (seed: number, most: number, until: number) => {
   return walk.faults.length
 }
 
+const walked = async (seed: number, most: number, until: number) => {
+  const chance = chanceOf(seed)
+  const walk = await native(String(seed), (tree, taken) =>
+    taken < most && Date.now() < until ? chosen(partsOf(tree, nameOf), chance) : undefined,
+  )
+  return reported(String(seed), walk, until)
+}
+
 mkdirSync(join(out, 'electron'), { recursive: true })
 // What is seeded is by the app walked, and kept while this runs.
 await seeded(values.app)
 if (values.take !== undefined) {
   const steps = JSON.parse(readFileSync(values.take, 'utf8')) as ReadonlyArray<Step>
   if (values.app === 'electron') await inElectron(steps)
-  else {
-    const { faults } = await native('taken', again(steps))
-    for (const { at, what } of faults) say(`After ${at} steps: ${what}`)
-    process.exitCode = faults.length > 0 ? 1 : 0
-  }
+  else if ((await reported('taken', await native('taken', again(steps)), Infinity)) > 0) process.exitCode = 1
 } else {
   const until = values.minutes === undefined ? Infinity : Date.now() + Number(values.minutes) * 60_000
   let faults = 0

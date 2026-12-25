@@ -169,11 +169,10 @@ impl TabStopMap {
         let start = focused_id
             .and_then(|id| self.by_id.get(id))
             .map_or(0, |position| position + 1);
-        let node = self.nodes[start..]
-            .iter()
-            .chain(&self.nodes[..start])
-            .find(|node| node.tab_stop)?;
-        self.focus_handle_for_order(node)
+        let at = (start..self.nodes.len())
+            .chain(0..start)
+            .find(|at| self.stops_at(*at))?;
+        self.focus_handle_for_order(&self.nodes[at])
     }
 
     pub fn prev(&mut self, focused_id: Option<&FocusId>) -> Option<FocusHandle> {
@@ -181,12 +180,24 @@ impl TabStopMap {
         let end = focused_id
             .and_then(|id| self.by_id.get(id).copied())
             .unwrap_or(self.nodes.len());
-        let node = self.nodes[..end]
-            .iter()
+        let at = (0..end)
             .rev()
-            .chain(self.nodes[end..].iter().rev())
-            .find(|node| node.tab_stop)?;
-        self.focus_handle_for_order(node)
+            .chain((end..self.nodes.len()).rev())
+            .find(|at| self.stops_at(*at))?;
+        self.focus_handle_for_order(&self.nodes[at])
+    }
+
+    /// Whether Tab stops at the node `at`. One painted twice, as a screen going away under the one it becomes is, is a stop
+    /// once, where it was painted last: from its other place the order would start again from this one, and go round some of
+    /// the window's stops for ever, never the rest.
+    fn stops_at(&self, at: usize) -> bool {
+        let node = &self.nodes[at];
+        node.tab_stop
+            && self
+                .insertion_history
+                .get(node.node_insertion_index)
+                .and_then(TabStopOperation::focus_handle)
+                .is_some_and(|handle| self.by_id.get(&handle.id) == Some(&at))
     }
 
     fn ensure_sorted(&mut self) {
@@ -345,6 +356,32 @@ mod tests {
             tab_index_map.prev(Some(&expected[4].id)),
             Some(expected[3].clone())
         );
+    }
+
+    /// One painted twice is a stop once: the order goes round every stop, either way, and comes back.
+    #[test]
+    fn test_a_handle_painted_twice_is_a_stop_once() {
+        let focus_map = Arc::new(RwLock::new(FocusMap::default()));
+        let mut tab_index_map = TabStopMap::default();
+        let [a, b, c, d] =
+            std::array::from_fn(|_| FocusHandle::new(&focus_map).tab_stop(true).tab_index(0));
+        for handle in [&a, &b, &c, &b, &d] {
+            tab_index_map.insert(handle, Bounds::default());
+        }
+        let ids = |handles: [&FocusHandle; 5]| handles.map(|handle| handle.id);
+        let mut round = |from: &FocusHandle, backward: bool| {
+            let mut at = from.id;
+            std::array::from_fn(|_| {
+                let handle = match backward {
+                    true => tab_index_map.prev(Some(&at)),
+                    false => tab_index_map.next(Some(&at)),
+                };
+                at = handle.expect("there is a stop").id;
+                at
+            })
+        };
+        assert_eq!(round(&a, false), ids([&c, &b, &d, &a, &c]));
+        assert_eq!(round(&a, true), ids([&d, &b, &c, &a, &d]));
     }
 
     #[test]
