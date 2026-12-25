@@ -60,7 +60,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    device's pixels as it laid it out, so a 10.5 px line left the box after it at 33 rather than 32.5, an 11 px icon
    centred in a 24 px button sat at 6 rather than 6.5, and a story drifted from Chromium by a pixel every few rows.
    Layout now keeps Chromium's `LayoutUnit`s, 64ths of a device pixel: an authored length truncated to one, a
-   measured text rounded up to one (`ShapeResult::SnappedWidth`), a flex share or a centring truncated, a border
+   measured text rounded up to one (`ShapeResult::SnappedWidth`), a centring truncated (a flex share too, until patch 204), a border
    whole device pixels rounded down (`ClampLineWidth`), and a line's height as `ComputedLineHeightAsFixed` gives it,
    with CSS's `normal` (`gpui::line_height_normal()`) from the font's own ascent, descent and line gap, each rounded
    (11 px of JetBrains Mono is 14 px). A text has a min-content width, its widest run between break opportunities,

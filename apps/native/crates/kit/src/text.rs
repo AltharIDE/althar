@@ -74,7 +74,7 @@ pub const ROOT_TRACKING: Tracking = Tracking::Em(althar_tokens::root::LETTER_SPA
 /// Type on anything styled.
 pub trait Typed: Styled + Sized {
     /// The kit's root type (`.ch-root`): Inter at 13px on 1.45, in the first ink, with its alternates and its
-    /// letter-spacing, and a browser's `overflow-wrap: normal` where GPUI would break a long word. Whatever is drawn
+    /// letter-spacing, and its `overflow-wrap: break-word`, under which a word wider than its line breaks. Whatever is drawn
     /// inside inherits it, as a part inherits `.ch-root` in the web kit.
     fn root_type(mut self, theme: &Theme) -> Self {
         use althar_tokens::root;
@@ -85,7 +85,7 @@ pub trait Typed: Styled + Sized {
         style.line_height = Some(Line::Times(root::LINE_HEIGHT).into());
         style.font_weight = Some(FontWeight::NORMAL);
         style.color = Some(colour(root::ink(theme.tokens)));
-        self.overflow_wrap(OverflowWrap::Normal)
+        self.overflow_wrap(OverflowWrap::BreakWord)
             .tracking(ROOT_TRACKING)
     }
 
