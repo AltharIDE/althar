@@ -1028,7 +1028,7 @@ impl TaskScreen {
 
     /// Back where it was opened from: the home, or a project; else its own project. A project removed since it was opened
     /// from there is no way back. With its name, where it isn't its own project's.
-    fn back_to(&self) -> (Place, Option<String>) {
+    pub fn back_to(&self) -> (Place, Option<String>) {
         let own = || match &self.project {
             Some(project) => Place::project(project.clone()).in_workspace(self.workspace.clone()),
             None => Place::home().in_workspace(self.workspace.clone()),
