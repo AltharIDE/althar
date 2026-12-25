@@ -853,7 +853,11 @@ mod tests {
                 went: None,
                 notice: None,
             };
-            finder(&FinderShown { shown: &shown }, self.on.clone())
+            let shown = FinderShown {
+                shown: &shown,
+                takes_keys: true,
+            };
+            finder(&shown, self.on.clone())
         }
     }
 
