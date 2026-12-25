@@ -35,13 +35,16 @@ fn over_tls_within(
     let name = ServerName::try_from(name).map_err(io::Error::other)?;
     let mut tls = ClientConnection::new(config, name).map_err(io::Error::other)?;
     let mut to_there = there.try_clone()?;
-    there.set_read_timeout(Some(within))?;
-    there.set_write_timeout(Some(within))?;
+    // On the end that is read and written here: on Windows, its copy waits by a limit of its own.
+    to_there.set_read_timeout(Some(within))?;
+    to_there.set_write_timeout(Some(within))?;
     while tls.is_handshaking() {
         tls.complete_io(&mut to_there)?;
     }
-    there.set_read_timeout(None)?;
-    there.set_write_timeout(None)?;
+    for end in [&there, &to_there] {
+        end.set_read_timeout(None)?;
+        end.set_write_timeout(None)?;
+    }
     let (given, own) = pair()?;
     let (from_own, to_own) = (own.try_clone()?, own);
     let tls = Arc::new(Mutex::new(tls));

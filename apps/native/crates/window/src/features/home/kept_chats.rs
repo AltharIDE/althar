@@ -39,7 +39,7 @@ impl KeptChats {
     fn follow(&mut self, workspace: &Workspace) {
         let machine = self.machine.as_ref().and_then(Watch::data);
         self.holds.set(
-            chat_place(&workspace.id, machine.as_deref())
+            chat_place(workspace, machine.as_deref())
                 .map(|place| {
                     vec![
                         CollectionKey::Projects,
@@ -62,7 +62,7 @@ impl KeptChats {
             return Some(false);
         }
         let read = machine.data()?;
-        match chat_place(&workspace.id, Some(&read)) {
+        match chat_place(&workspace, Some(&read)) {
             None => Some(false),
             Some(place) => chats_kept(&workspace, &place),
         }

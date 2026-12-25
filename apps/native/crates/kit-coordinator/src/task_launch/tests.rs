@@ -171,3 +171,38 @@ fn that_it_starts_on_its_own_is_said_once_it_is_seen() {
     });
     assert!(said(cx), "it is seen");
 }
+
+/// `Card.tsx`' `useHome`: the way back to a workspace the window has no name for yet.
+#[test]
+fn the_way_back_to_an_unnamed_workspace_is_said_whole() {
+    let shown = |unnamed: bool| {
+        let props: TaskLaunchProps = serde_json::from_value(serde_json::json!({
+            "title": "Backfill idempotency keys",
+            "project": "Kestrel",
+            "held": true,
+            "runsOn": {
+                "value": "w1",
+                "problem": "runner-1 is offline",
+                "places": [
+                    { "value": "home", "label": "This workspace", "kind": "workspace" },
+                    { "value": "w1", "label": "runner-1", "kind": "worker" },
+                ],
+            },
+        }))
+        .expect("props that read");
+        let mut app = althar_kit::harness::app();
+        let cx = althar_kit::harness::open(&mut app, move |_, _| {
+            TaskLaunch::new("launch", props.clone(), |_, _, _| div().into_any_element())
+                .use_home(unnamed.then(|| "Use this workspace".into()))
+                .on_runs_on_change(|_, _, _| {})
+                .into_any_element()
+        });
+        let nodes = althar_kit::harness::nodes(cx).into_iter();
+        let named = nodes.filter_map(|one| one.node.label().map(str::to_owned));
+        named
+            .filter(|name| name.starts_with("Use "))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(true), ["Use this workspace"]);
+    assert_eq!(shown(false), ["Use This workspace"]);
+}

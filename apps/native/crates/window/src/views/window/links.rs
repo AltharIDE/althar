@@ -100,7 +100,7 @@ impl WindowView {
                 project: project.into(),
             },
             Refusal::Several(ids) => {
-                let known = self.projects_of(HERE, cx).unwrap_or_default();
+                let known = self.projects_of(HERE).unwrap_or_default();
                 let named = ids.iter().filter_map(|id| {
                     let one = known.iter().find(|one| one.id == *id)?;
                     Some(LinkProject {
