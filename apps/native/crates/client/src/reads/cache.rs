@@ -490,7 +490,7 @@ impl Reads {
 
     /// Changes what is kept of a read at once, as a press shows it (`setQueryData`): `change` is given what is kept,
     /// and what it gives is kept, or the read is left as it was where it gives none. Not a read: what was read is no
-    /// newer for it.
+    /// newer for it. What says the same as what is kept tells no one, as a read that lands does.
     pub fn set<T: 'static>(&self, key: &ReadKey, change: impl FnOnce(Option<&T>) -> Option<T>) {
         let told = {
             let mut entries = self.inner.entries.borrow_mut();
@@ -502,7 +502,15 @@ impl Reads {
             let Some(next) = change(was) else {
                 return;
             };
-            entry.data = Some(Rc::new(next));
+            let next: Rc<dyn Any> = Rc::new(next);
+            let same = match (&entry.same, &entry.data) {
+                (Some(same), Some(had)) => same(had.as_ref(), next.as_ref()),
+                _ => false,
+            };
+            if same {
+                return;
+            }
+            entry.data = Some(next);
             entry.told()
         };
         for told in told {

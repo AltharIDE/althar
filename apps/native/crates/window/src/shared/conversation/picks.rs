@@ -102,7 +102,8 @@ struct About {
 /// says its agent's name where it is that one.
 pub struct Picks {
     workspace: Rc<Workspace>,
-    scope: Scope,
+    /// The view that draws them.
+    scope: RefCell<Scope>,
     about: RefCell<Option<About>>,
     _hearing: Hearing,
 }
@@ -120,9 +121,15 @@ impl Picks {
         Picks {
             _hearing: hearing,
             workspace,
-            scope: scope.clone(),
+            scope: RefCell::new(scope.clone()),
             about: RefCell::new(None),
         }
+    }
+
+    /// Heard by `scope` from now on, the composer's own: they show in it alone, so the conversation isn't drawn again as an
+    /// agent's commands are read.
+    pub fn heard_by(&self, scope: &Scope) {
+        *self.scope.borrow_mut() = scope.clone();
     }
 
     fn asks(calls: &Calls, thread_id: Option<&str>, agent_id: Option<&str>) -> bool {
@@ -160,7 +167,7 @@ impl Picks {
             return;
         }
         let told = || {
-            let told = self.scope.clone();
+            let told = self.scope.borrow().clone();
             move || told.changed()
         };
         let commands = match (asks, thread_id, agent_id) {
