@@ -162,9 +162,19 @@ mod system {
         u32::from_ne_bytes(said[STATUS..STATUS + 4].try_into().unwrap()) & PROC_FP_CLEXEC != 0
     }
 
-    /// Every process `pid` started, and those started in turn, by pid, with what each runs and what each has open: Node
-    /// starts them by `posix_spawn`, so none is caught still holding what closes as its program starts.
+    /// Every process `pid` started, and those started in turn, by pid, with what each runs and what each has open. One
+    /// caught as it is started still runs the runtime's own program, with all it has open, until its own begins: one that
+    /// runs that program is looked at again a moment later.
     pub fn children_of(pid: u32) -> BTreeMap<u32, (String, Vec<String>)> {
+        let program = |pid: u32| {
+            let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+            // SAFETY: the kernel writes at most the length given.
+            let long = unsafe {
+                libc::proc_pidpath(pid as i32, path.as_mut_ptr().cast(), path.len() as u32)
+            };
+            (long > 0).then(|| String::from_utf8_lossy(&path[..long as usize]).into_owned())
+        };
+        let runtime = program(pid);
         let mut all = BTreeMap::new();
         let mut parents = vec![pid];
         while let Some(parent) = parents.pop() {
@@ -184,17 +194,17 @@ mod system {
                     continue;
                 }
                 parents.push(child);
-                let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-                // SAFETY: as above.
-                let long = unsafe {
-                    libc::proc_pidpath(child as i32, path.as_mut_ptr().cast(), path.len() as u32)
-                };
+                let mut command = program(child);
+                if command == runtime {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    command = program(child);
+                }
                 let open: Vec<String> = open_in(child).into_values().collect();
-                // Gone as it was looked at.
-                if long <= 0 || open.is_empty() {
+                // Gone as it was looked at, or become another.
+                if command.is_none() || command != program(child) || open.is_empty() {
                     continue;
                 }
-                let command = String::from_utf8_lossy(&path[..long as usize]).into_owned();
+                let command = command.unwrap_or_default();
                 all.insert(child, (command, open));
             }
         }
