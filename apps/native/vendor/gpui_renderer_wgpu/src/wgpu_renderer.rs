@@ -1541,7 +1541,6 @@ impl WgpuRendererCore {
         {
             self.redrawn = damage.clone();
         }
-        kept.drawn(matches!(&damage, Damage::Parts { moved: Some(_), .. }));
         let view = kept.view.clone();
         match &damage {
             Damage::Nothing => {
@@ -4168,7 +4167,6 @@ mod tests {
         let mut shares = Vec::new();
         let mut scrolled = 0.;
         let mut moves = 0;
-        let mut went_through = false;
         for frame in 0..240 {
             match any(8) {
                 0 if things.len() > 3 => {
@@ -4254,23 +4252,11 @@ mod tests {
                 &renderer.core.redrawn,
                 Damage::Parts { moved: Some(_), .. }
             ));
-            went_through |= (renderer.core.kept.as_ref()).is_some_and(|kept| kept.has_way());
         }
         assert_eq!(shares[0], 1., "the first is drawn whole");
         shares.sort_by(f32::total_cmp);
         assert!(shares[120] < 0.35, "half of them draw little: {shares:?}");
         assert!(moves > 30, "{moves} of them moved what scrolled");
-        assert!(went_through, "what moves goes through a texture of its own");
-        // Nothing scrolls for a while: what it went through is let go of.
-        let mut still = Scene::default();
-        still.insert_primitive(solid_quad(0., 0., 700., 500., gpui::white()));
-        still.finish();
-        renderer.render(&still, size, false)?;
-        for _ in 0..9 {
-            renderer.check_kept(&still, size)?;
-        }
-        let kept = renderer.core.kept.as_ref().context("a frame kept")?;
-        assert!(!kept.has_way());
         Ok(())
     }
 }
