@@ -845,6 +845,20 @@ impl TaskModel {
         ))
     }
 
+    /// Says something to the lead for the person, apart from the composer, where they may be writing. With no lead working,
+    /// it starts the one picked.
+    pub fn ask_lead(&self, words: &str) {
+        let Some(head) = self.head() else {
+            return;
+        };
+        let held = head.session.as_ref().is_some_and(|session| session.held);
+        let start = (!held).then(|| self.chosen(&head, &self.items())).flatten();
+        let sending = self.send(words, false, start, Default::default());
+        self.scope().detach(async move {
+            sending.await;
+        });
+    }
+
     /// Says something to the lead. With no lead working, `start` names the one to start: the message is its first turn. A
     /// task stopped in the middle of its step resumes with it; an abandoned one is reopened first. Whether Althar has it.
     pub fn send(
