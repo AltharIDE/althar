@@ -60,7 +60,7 @@ pub(super) fn field(
                 kept.update(cx, |kept, cx| {
                     kept.typed = typed;
                     kept.away = false;
-                    kept.lit = 0;
+                    (kept.lit, kept.lit_on) = (0, None);
                     // A search started afresh puts the best match first again.
                     if kept.typed.trim().is_empty() {
                         kept.best_first = true;
@@ -86,21 +86,30 @@ pub(super) fn spotlight(
     cx: &mut App,
 ) -> El {
     let t = &words().kit.screens.artifacts;
-    let (typed, away, lit) = {
-        let kept = kept.read(cx);
+    let last = found.len().saturating_sub(1);
+    let (typed, away, lit) = kept.update(cx, |kept, _| {
+        let moved =
+            (kept.lit_on.as_ref()).and_then(|on| found.iter().position(|row| row.id == *on));
+        if moved.is_none() {
+            kept.lit_on = None;
+        }
+        kept.lit = moved.unwrap_or(kept.lit).min(last);
         (kept.typed.clone(), kept.away, kept.lit)
-    };
+    });
     let focus = &line.read(cx).focus_handle(cx);
     let focused = focus.contains_focused(window, cx);
     let typing = !typed.trim().is_empty();
     // Nothing found drops nothing: the cards say so, once.
     let dropped = focused && typing && !away && !found.is_empty();
-    let last = found.len().saturating_sub(1);
-    let lit = lit.min(last);
 
     let on_key = {
         let (kept, line, open) = (kept.clone(), line.clone(), open.clone());
         let chosen = found.get(lit).cloned();
+        let ids: Vec<SharedString> = found.iter().map(|row| row.id.clone()).collect();
+        let light = move |kept: &Entity<Kept>, to: usize, cx: &mut App| {
+            let on = ids.get(to).cloned();
+            kept.update(cx, |kept, _| (kept.lit, kept.lit_on) = (to, on));
+        };
         move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
             if event.keystroke.modifiers.modified() {
                 return;
@@ -110,9 +119,9 @@ pub(super) fn spotlight(
                 "escape" if !line.read(cx).value().is_empty() => {
                     line.update(cx, |line, cx| line.set_value("", window, cx));
                 }
-                "down" if dropped => kept.update(cx, |kept, _| kept.lit = (lit + 1).min(last)),
+                "down" if dropped => light(&kept, (lit + 1).min(last), cx),
                 "down" if typing => kept.update(cx, |kept, _| kept.away = false),
-                "up" if dropped => kept.update(cx, |kept, _| kept.lit = lit.saturating_sub(1)),
+                "up" if dropped => light(&kept, lit.saturating_sub(1), cx),
                 "enter" if dropped => {
                     if let Some(row) = &chosen {
                         open(row, window, cx);
@@ -203,6 +212,7 @@ pub(super) fn spotlight(
         for (at, row) in found.iter().enumerate() {
             let on = at == lit;
             let (over, open, chosen) = (kept.clone(), open.clone(), row.clone());
+            let pointed = row.id.clone();
             let mut facts = el(&STYLES, "foundFacts").tag("span");
             if !row.by.is_empty() {
                 facts = facts.child(el(&STYLES, "foundBy").tag("span").text(row.by.clone()));
@@ -217,7 +227,9 @@ pub(super) fn spotlight(
                         .aria_selected(on)
                         .on_mouse_move(move |_, window, cx| {
                             if over.read(cx).lit != at {
-                                over.update(cx, |kept, _| kept.lit = at);
+                                over.update(cx, |kept, _| {
+                                    (kept.lit, kept.lit_on) = (at, Some(pointed.clone()));
+                                });
                                 window.refresh();
                             }
                         })

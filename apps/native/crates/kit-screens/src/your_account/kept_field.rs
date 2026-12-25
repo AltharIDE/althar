@@ -40,8 +40,10 @@ pub(super) struct KeptField {
 /// What the field holds as it is typed.
 #[derive(Default)]
 struct Draft {
-    /// What the field was given last: kept elsewhere, or put back, the field shows it.
+    /// What the field was given last: kept elsewhere, or put back, the field shows it, but over what is being typed.
     was: Option<SharedString>,
+    /// What the field's line was given last.
+    given: SharedString,
     text: SharedString,
     typed: bool,
     on_keep: Option<OnKeep>,
@@ -108,12 +110,15 @@ impl RenderOnce for Line {
 impl RenderOnce for KeptField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let draft = window.use_keyed_state(sub(&self.id, "draft"), cx, |_, _| Draft::default());
-        let (text, typed) = draft.update(cx, |draft, _| {
+        let (text, typed, given) = draft.update(cx, |draft, _| {
             if draft.was.as_ref() != Some(&self.value) {
-                (draft.was, draft.text) = (Some(self.value.clone()), self.value.clone());
+                draft.was = Some(self.value.clone());
+                if !draft.typed {
+                    (draft.given, draft.text) = (self.value.clone(), self.value.clone());
+                }
             }
             draft.on_keep = Some(self.on_keep);
-            (draft.text.clone(), draft.typed)
+            (draft.text.clone(), draft.typed, draft.given.clone())
         });
         let refused = self.refused.filter(|_| !typed).map(|said| said.to_string());
         let problem = (self.problem_of)(&text).or(refused);
@@ -134,8 +139,8 @@ impl RenderOnce for KeptField {
         let mut input = Field::new(field.clone())
             .spell_check(false)
             .aria_label(self.label.to_string())
-            .default_value(self.value.to_string())
-            .given_again_on(self.value.clone())
+            .default_value(given.to_string())
+            .given_again_on(given)
             .invalid(problem.is_some())
             .w_full();
         if self.prefix.is_some() {
