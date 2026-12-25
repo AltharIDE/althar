@@ -235,3 +235,25 @@ export const clockHeld = (hours: number): (() => void) => {
     clockMoves(-hours)
   }
 }
+
+/** Windows' adapters but the one it goes out by, which the runner is heard through: virtual ones, as Docker's. */
+export const otherAdapters = (): ReadonlyArray<string> =>
+  powershell(`
+    $out = (Get-NetRoute -DestinationPrefix 0.0.0.0/0).InterfaceIndex
+    Get-NetAdapter -IncludeHidden:$false | Where-Object { $_.Status -eq 'Up' -and $out -notcontains $_.ifIndex } | ForEach-Object Name`)
+    .split(/\r?\n/)
+    .filter((name) => name !== '')
+
+/** Unplugs one, giving what plugs it in again. */
+export const adapterGoes = (name: string): (() => void) => {
+  powershell(`Disable-NetAdapter -Name '${name}' -Confirm:$false`)
+  return () => void powershell(`Enable-NetAdapter -Name '${name}' -Confirm:$false`)
+}
+
+/** Has Windows' firewall let nothing of these programs out, giving what lets them out again; none where it is turned off. */
+export const shutIn = (programs: ReadonlyArray<string>): (() => void) | undefined => {
+  if (powershell("(Get-NetFirewallProfile | Where-Object Enabled -eq 'False').Count").trim() !== '0') return undefined
+  for (const program of programs)
+    powershell(`New-NetFirewallRule -DisplayName AltharShutIn -Direction Outbound -Action Block -Program '${program}' | Out-Null`)
+  return () => void powershell('Remove-NetFirewallRule -DisplayName AltharShutIn')
+}
