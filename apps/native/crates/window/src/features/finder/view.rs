@@ -90,6 +90,8 @@ pub type On = Rc<dyn Fn(FinderIntent, &mut Window, &mut App)>;
 /// What the model gives a view.
 pub struct FinderShown<'a> {
     pub shown: &'a Shown,
+    /// Whether its box takes the keys as it opens.
+    pub takes_keys: bool,
 }
 
 /// The box's width and the room over it, as the renderer's `Box` sets them (`width={660}`).
@@ -101,6 +103,7 @@ const HEIGHT: f32 = 540.0;
 pub fn finder(shown: &FinderShown<'_>, on: On) -> AnyElement {
     Finder {
         shown: shown.shown.clone(),
+        takes_keys: shown.takes_keys,
         on,
     }
     .into_any_element()
@@ -109,6 +112,7 @@ pub fn finder(shown: &FinderShown<'_>, on: On) -> AnyElement {
 #[derive(IntoElement)]
 struct Finder {
     shown: Shown,
+    takes_keys: bool,
     on: On,
 }
 
@@ -433,7 +437,13 @@ fn chip_of(chip: &Chip, places: Option<&Morph>, pill: Option<f32>) -> El {
 }
 
 /// The box: the field, and what it lists.
-fn box_of(shown: &Shown, on: &On, morph: &Morph, window: &mut Window, cx: &mut App) -> AnyElement {
+fn box_of(
+    (shown, takes_keys): (&Shown, bool),
+    on: &On,
+    morph: &Morph,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let viewport = window.viewport_size();
     let mut first = 0;
     let sections: Vec<El> = (shown.sections.iter())
@@ -495,6 +505,7 @@ fn box_of(shown: &Shown, on: &On, morph: &Morph, window: &mut Window, cx: &mut A
         moved(div().min_w_0().child(chip), arriving).origin(point(0., 0.5))
     });
     let field = morph.beside(Typing {
+        takes_keys,
         words: shown.field.clone(),
         placeholder: shown.placeholder.clone(),
         on: on.clone(),
@@ -590,6 +601,7 @@ impl Ended {
 /// The field, a component of its own: it gives its words to the field it draws, whose state GPUI keeps by where it is.
 #[derive(IntoElement)]
 struct Typing {
+    takes_keys: bool,
     words: String,
     placeholder: String,
     on: On,
@@ -623,6 +635,8 @@ impl RenderOnce for Typing {
             .use_keyed_state("finder-focus", cx, |_, _| Rc::new(Cell::new(true)))
             .read(cx)
             .clone();
+        // Not taken where it isn't to: as if it had been already.
+        focus.set(focus.get() && self.takes_keys);
         let typing = self.on;
         Field::new(id)
             .spell_check(false)
@@ -692,7 +706,7 @@ fn keys_of(
 impl RenderOnce for Finder {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let shown = self.shown;
-        let on = self.on;
+        let (on, takes_keys) = (self.on, self.takes_keys);
         let viewport = window.viewport_size();
         let morph = window
             .use_keyed_state("finder-morph", cx, |_, _| {
@@ -715,7 +729,7 @@ impl RenderOnce for Finder {
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(box_of(&shown, &on, &morph, window, cx))
+                .child(box_of((&shown, takes_keys), &on, &morph, window, cx))
         });
         let flying = morph.flying(
             |chip, pill| chip_of(chip, None, Some(pill)).into_any_element(),

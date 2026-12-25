@@ -23,7 +23,7 @@ use althar_kit::{
     primitives::{
         Button, ButtonSize, ButtonVariant, Heading, HeadingLevel, IconButton, IconButtonSize,
         InkSwatches, LineInput, LinkButton, Problem, ProblemSize, Provide, Spinner, SpinnerSize,
-        VisuallyHidden, overlaid,
+        VisuallyHidden, give_focus_back, overlaid,
     },
     theme::colour,
 };
@@ -447,7 +447,9 @@ impl RenderOnce for NewProject {
             .clone();
         if !kept.read(cx).opened {
             kept.update(cx, |kept, _| kept.opened = true);
-            focus_as_drawn(&field, window, cx);
+            // A dialog open over the page keeps the keys, as its trap on them does.
+            give_focus_back(&field, window, cx);
+            window.defer(cx, |window, _| window.refresh());
             let (who, line) = (who.clone(), line.clone());
             window.defer(cx, move |window, cx| reveal_caret(&who, &line, window, cx));
         }

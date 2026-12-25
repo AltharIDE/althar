@@ -35,6 +35,7 @@ enum Why {
 use Why::{Around, Cache, Event, Noted, Observed, Refused, Stays, Within};
 
 const KNOWN: &[(&str, &str, Why)] = &[
+    ("kit/src/motion/arrivals.rs", "OPENED", Within),
     ("kit-board/src/card.rs", "BEGAN", Event),
     ("kit-board/src/card.rs", "OWN", Event),
     ("kit-reads/src/markdown/long.rs", "WHOLE", Observed),
