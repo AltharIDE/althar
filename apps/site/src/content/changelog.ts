@@ -41,7 +41,7 @@ const WRITTEN: readonly Release[] = [
     changes: [
       {
         kind: 'improved',
-        text: 'Opening a project: its board and conversation show at once as they last stood, instead of waiting on git for every task, and catch up as you look.',
+        text: 'Opening a project: a project’s board and conversation show at once as they last stood, instead of waiting on git for every task, and catch up as you look.',
       },
       {
         kind: 'improved',
