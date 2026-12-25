@@ -9,14 +9,20 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_client::reads::keys;
+use althar_client::{HERE, Workspaces};
 use althar_contract::CoordinatorSnapshot;
+use althar_store::sync::Options;
+use althar_store::testing::TestRuntime;
 use althar_window::features::automations::view::AutomationsScreen;
 use althar_window::features::board::screen::BoardScreen;
 use althar_window::features::project::room::ProjectRoom;
 use althar_window::features::project::talk_view::{Said, TalkScreen};
+use althar_window::navigation::place::ProjectSearch;
+use althar_window::navigation::{At, Place};
 use althar_window::shared::conversation::{Conversation, ConversationOf};
 use althar_window::state::Saved;
 use althar_window::views::live::Live;
+use althar_window::views::window::{Screen, WindowView};
 use althar_window::views::{Goes, host, preferences};
 use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::json;
@@ -110,4 +116,55 @@ fn what_cant_go_yet_from_under_the_board_isnt_said(cx: &mut TestAppContext) {
     model.images().remove_image(&reading[0]);
     submit(cx);
     assert_eq!(said.get(), 1);
+}
+
+/// The window's own: the way back from a task names the automation open as the person left, not the one its address
+/// asked for.
+#[gpui_kit::test]
+fn the_way_back_from_a_task_is_to_the_automation_left_open(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        althar_window::views::init(cx);
+    });
+    let runtime = TestRuntime::new();
+    let workspaces = Workspaces::new();
+    workspaces.add(HERE, true);
+    let host = cx.update(|cx| host(cx));
+    let (on, saved, runs) = (workspaces.clone(), Saved::in_memory(), runtime.runtime());
+    let (window, cx) =
+        cx.add_window_view(move |_, cx| WindowView::new(HERE, on, saved, host, runs, cx));
+    let opening = workspaces.open(HERE, runtime.runtime(), Options::default());
+    assert!(runtime.at_once(opening).is_some());
+    cx.run_until_parked();
+    let on = |automation: &str| {
+        let search = ProjectSearch {
+            room: Some("automations".into()),
+            section: None,
+            automation: Some(automation.into()),
+        };
+        let project_id = "p1".into();
+        Place::on(HERE, At::Project { project_id, search })
+    };
+    window.update(cx, |window, cx| window.go(on("a1"), cx));
+    let project = window.read_with(cx, |window, _| match window.asked_screen() {
+        Some(Screen::Board(project)) => project.clone(),
+        _ => panic!("no project"),
+    });
+    // As the window tells it once it shows; then, from the tab, a new one is begun.
+    project.update(cx, |project, cx| {
+        let At::Project { search, .. } = on("a1").at else {
+            unreachable!("a project's place")
+        };
+        project.visited(&search, 1, cx);
+        let automations = project.automations().clone();
+        automations.update(cx, |automations, cx| automations.open_new(None, cx));
+    });
+    window.update(cx, |window, cx| {
+        window.go(Place::thread("t1").in_workspace(HERE), cx);
+    });
+    let back = window.read_with(cx, |window, cx| match window.asked_screen() {
+        Some(Screen::Thread(task)) => task.read(cx).back_to().0,
+        _ => panic!("no task"),
+    });
+    assert_eq!(back, on("new"));
 }

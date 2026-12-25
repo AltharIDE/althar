@@ -593,9 +593,8 @@ impl ProjectScreen {
         }
     }
 
-    /// The automation open in Automations, as an address names it.
-    pub fn automation(&self, cx: &App) -> Option<String> {
-        self.automations.read(cx).asked()
+    pub fn automations(&self) -> &Entity<AutomationsScreen> {
+        &self.automations
     }
 
     /// What its address asks, taken anew at each visit: a room, of its settings a section, and of its automations the one
