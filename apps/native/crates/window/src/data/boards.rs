@@ -3,7 +3,11 @@
 //! [`HomeCall`]). What the store holds shows at once; nothing shows before the first read, never an empty board; a read
 //! that failed, or a project the workspace hasn't, says so.
 
-use std::sync::Arc;
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{Arc, Weak},
+};
 
 use althar_client::Failed;
 use althar_contract::{
@@ -200,6 +204,34 @@ pub fn board_snapshot_of(board: &Board) -> Option<BoardSnapshot> {
         // Before the projects are read, as many as it holds.
         settled_total: (board.settled_total.unwrap_or(board.settled.len() as i64) as f64).into(),
         extra: Map::new(),
+    })
+}
+
+/// How many boards are kept read at once: those the screens on show ask for.
+const READ: usize = 6;
+
+type Read = (Weak<Board>, Option<Rc<BoardSnapshot>>);
+
+thread_local! {
+    static BOARDS: RefCell<Vec<Read>> = const { RefCell::new(Vec::new()) };
+}
+
+/// [`board_snapshot_of`] of a board as the store shares it, read once for as long as it is the same: a screen asks for it
+/// each time it is drawn, and it is every card of a project decoded.
+pub fn board_read(board: &Arc<Board>) -> Option<Rc<BoardSnapshot>> {
+    BOARDS.with_borrow_mut(|boards| {
+        // One the store has let go of has another's place in memory, and nothing to be asked for again.
+        boards.retain(|(was, _)| was.strong_count() > 0);
+        if let Some((_, read)) = (boards.iter()).find(|(was, _)| was.as_ptr() == Arc::as_ptr(board))
+        {
+            return read.clone();
+        }
+        let read = board_snapshot_of(board).map(Rc::new);
+        if boards.len() == READ {
+            boards.remove(0);
+        }
+        boards.push((Arc::downgrade(board), read.clone()));
+        read
     })
 }
 
