@@ -33,6 +33,13 @@ const FAILED: RunTarget[] = [
   MANY[4]!,
 ]
 
+/* On a worker: where each runs, beside its address and without one. */
+const ON_A_WORKER: RunTarget[] = [
+  { ...MANY[0]!, run: { state: 'running', url: 'localhost:5320', since: '12m', on: 'Linux worker 3f9a2c' } },
+  { ...MANY[1]!, run: { state: 'running', since: '3m', on: 'Linux worker 3f9a2c' } },
+  MANY[2]!,
+]
+
 /* A large project: twenty-four to run. */
 const LARGE: RunTarget[] = [
   ...MANY,
@@ -104,6 +111,9 @@ export const SeveralRunning: Story = {
   },
 }
 
+/** Running on one of the workspace's workers, which each says beside its address. */
+export const OnAWorker: Story = { args: { targets: ON_A_WORKER, defaultOpen: true } }
+
 /** Pressed, it says at once that it starts, in its line and after Run, and can be stopped; then where it answers, or that it runs. */
 export const Starting: Story = {
   args: {
@@ -142,6 +152,16 @@ export const Failed: Story = {
     await expect(args.onRun).toHaveBeenCalledWith('site')
     await userEvent.click(page.getByRole('button', { name: 'Clear Storybook' }))
     await expect(args.onClear).toHaveBeenCalledWith('storybook')
+  },
+}
+
+/** Nothing by the words typed: it says so, with them. */
+export const NothingByThatName: Story = {
+  args: { targets: LARGE, defaultOpen: true },
+  play: async () => {
+    const page = within(document.body)
+    await userEvent.type(await page.findByRole('textbox'), 'kafka')
+    await expect(page.getByText('Nothing to run matches “kafka”')).toBeInTheDocument()
   },
 }
 

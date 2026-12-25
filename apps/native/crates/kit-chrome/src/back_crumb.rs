@@ -280,6 +280,7 @@ impl RenderOnce for BackCrumb {
                                 // A button is an `inline-block` by the browser's own sheet: its box is its
                                 // line's height, not its words' own, in the heading's line.
                                 el(&STYLES, "rename")
+                                    .attr("dir", "auto")
                                     .tag("button")
                                     .style("display", "inline-block")
                                     .id((id.clone(), "rename-button"))

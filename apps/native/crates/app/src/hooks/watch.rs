@@ -263,7 +263,7 @@ fn follow(
     was: Vec<(String, String, f32)>,
     window: &mut Window,
 ) {
-    window.on_next_frame(move |window, _| {
+    observe::on_endless_frame(window, move |window, _| {
         if !current(&heard) {
             return;
         }
@@ -347,7 +347,7 @@ static WATCHING_WORDS: AtomicBool = AtomicBool::new(false);
 
 fn words(word: String, window: &mut Window) {
     window.keep_painted_text(true);
-    window.on_next_frame(move |window, _| {
+    observe::on_endless_frame(window, move |window, _| {
         if !WATCHING_WORDS.load(Ordering::SeqCst) {
             window.keep_painted_text(false);
             return;

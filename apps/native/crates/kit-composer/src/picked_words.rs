@@ -37,7 +37,9 @@ impl PickedWords {
 
     /// The element, for a consumer that draws it among its own.
     pub fn el(self) -> El {
-        let mut words = el(&STYLES, "words").attr("aria-hidden", "true");
+        let mut words = el(&STYLES, "words")
+            .attr("dir", "auto")
+            .attr("aria-hidden", "true");
         if let Some((module, class)) = self.class {
             words = words.class(module, class);
         }

@@ -158,7 +158,8 @@ impl RenderOnce for AskCard {
                         .text_size(px(13.5))
                         .font_weight(FontWeight(550.))
                         .text_color(colour(theme.t_1))
-                        .child(what),
+                        // The web's is a paragraph: from the side its first letter reads from.
+                        .child(El::new().attr("dir", "auto").element(what)),
                 )
             })
             .children(self.children);

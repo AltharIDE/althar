@@ -55,6 +55,8 @@ Chromium makes of the same words. Stories: `thread-markdown--from-the-right`, `b
 | A title that fitted was cut with "…", and one a hair too wide wasn't: a flex item's share was cut to a 64th of a pixel, where Chromium rounds it | patch 204 |
 | A file's name longer than its line ran past it, and left an empty line under it | the kit's inline text |
 | An emoji after the caret stayed under the words being heard | patch 207 |
+| A caption in Hebrew, a worker's project in Arabic and a name with "v2" after it went by their own first letter where Electron's stand from the left; now only what the web's CSS says so of does (`unicode-bidi: plaintext`, `dir="auto"`) | the kit's CSS engine |
+| Windows: 1️⃣ was a 1 in an empty box, and ✍🏾 two signs | patch 210, checked by Windows' CI |
 | A project's new name kept with Enter put the caret, and what a long one shows, back at its start | the kit's `Field` |
 
 ## Electron's own faults, mended in the kit both share

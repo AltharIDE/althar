@@ -382,6 +382,14 @@
     "by": "native-p3-shell"
   },
   {
+    "case": "board-chips--pictures/*@1",
+    "component": "Chips",
+    "threshold": 0.0065,
+    "reason": "Every pixel that differs is of a letter under 4 px tall, in an SVG picture of an app drawn as a thumbnail: resvg smooths such letters otherwise than Skia; its boxes and colours agree",
+    "by": "native-p3-window-home",
+    "whole": "The letters are in every picture, none of them over the limit in a spot of its own: only all of them together say it"
+  },
+  {
     "case": "composer-mergingpill--many-in-a-short-window/*@*",
     "component": "MergingPill",
     "rules": ["motion"],

@@ -1,27 +1,18 @@
 # Stories that differ from the web
 
-All 3,050 stories in light and dark at 1x, on 25 December: the web taken whole at 20780bac4, native there too, and what failed, with every story that
-draws a picture, once more with the mends that came with this page. 2x was last counted whole at 34647db2d.
+All 3,050 stories in light and dark at 1x, on 25 December, native at b9b4b34b8. The web was taken whole at 20780bac4, and the stories of each component
+changed since once more. 2x was last counted whole at 34647db2d.
 
 | | pass | accepted | fail |
 | --- | --- | --- | --- |
-| light | 2,984 | 38 | 28 |
-| dark | 2,985 | 39 | 26 |
+| light | 2,987 | 40 | 23 |
+| dark | 2,988 | 41 | 21 |
 
-28 stories fail somewhere, all but two of them in both themes; `screens-newproject--long`, one of them, is mended since and left out below. What is accepted is in `conformance/accepted.json`, 51 entries, each with its reason.
+23 stories fail somewhere, all but two of them in both themes. What is accepted is in `conformance/accepted.json`, 56 entries, each with its reason; an
+entry that only raises a threshold leaves its story counted as passing, so it isn't unused for that.
 
-## Seen by a person (2)
+## The gallery's, not the app's (3)
 
-- `setup-connectcard--long-name`, `thread-question--long-words`: a word of 200 letters breaks one letter sooner or later than Chromium breaks it, so
-  the lines after it hold other letters. In the first, a line that a word too long for it follows is also centred 2 px to the left. Only a word longer
-  than its line does this.
-
-## The gallery's, not the app's (5)
-
-- `outputs-nooutputs--long-name`: the same to the eye; the gallery counts a file's name as wide as it is before it is cut, so its play stops there and
-  nothing more of it is compared.
-- `primitives-keyvalues--long-word`: its play stops at its first step and nothing more is compared: the kit gives a `<dt>` no role, so there is no term to
-  find, for the play or for a screen reader.
 - `primitives-hovercard--citation`: a link the story puts in a line by hand is a box of the line's height natively, so its card stands 2 px higher. The
   app's own citation (`thread-inline`) agrees.
 - `screens-newproject--all-states`: its screens are drawn at `zoom: 0.62`, where Chromium rounds each font's height and each border at the smaller size:
@@ -53,16 +44,23 @@ About 10 parts in 255 apart, in a few pixels; in the switch, four pixels of its 
 
 ## At 1.1x, 1.25x and 1.5x
 
-What differs there and not at 1x or 2x, in light, from a list of the stories that failed there first; what the lists above name is left out.
-Of the 315 stories that failed at 1.25x or 1.5x, 65 still do at 1.25x, the 24 named above and 19 with a step graph, whose web pictures were from before
-the graph changed, among them. At 1.1x, 139 of 3,040 fail.
+All 3,040 stories in light, native at 0fa707710 and the web's pictures taken anew: 42 failed at 1.25x and 56 at 1.5x, 31 of them at both; two at 1.5x are mended since. Many are at 1x
+too. At 1.1x, 139 failed at a head of the night before; it wasn't counted again. What differs there and not at 1x or 2x:
 
-- The dot in the tool tiles stands 0.1 px off its line at 1.1x (about 20 stories of `setup-tooltiles`).
-- `setup-tooltiles-*--removing`, `--turning-sync-off`, `--same-skills` (1.25x): the dialog's place is reported 0.4 px off while it comes in.
-- `setup-connectparts--all-states` (1.25x): one line wraps on native and not on the web; the two widths are a 64th of a pixel apart.
-- `thread-markdown--diagram-dark`, `--sequence-diagram`, `thread-docpanel--with-diagrams`, `thread-artifactpicture--drawing` (1.25x): a mermaid
-  diagram is 14 px taller, as its picture was made at 1x.
-- `files-fileviewer--workbook` (1.25x, both themes): 0.65% of the pixels differ, where 0.5% may.
+- Seen by a person: a mermaid diagram is 14 px taller at 1.25x (`thread-markdown--diagram-dark`, `--sequence-diagram`, `thread-docpanel--with-diagrams`).
+  The stories' was recorded at 1x, and the app asks for every one at 1x too (`crates/web/src/diagrams.rs`, `scale: 1.0`), where Chromium measures its
+  words at the display's scale. To mend: open its page at the window's scale, and anew when that changes.
+- Barely seen: the focus ring of a branch's button in `coordinator-tasklaunch--toward-the-only-branch` and `--toward-a-new-branch` has round corners
+  and ends a device pixel lower (1.5x).
+- `coordinator-tasklaunch--waits-for-other-tasks` (1.25x) and `screens-projectrules--choosing-the-rest` (1.5x): the menu comes in from the other side. In
+  the first the web opens it above its button though there is room below, and below at 1x; native always below. The second wasn't looked into.
+- `setup-connectcard--pasting-it` (1.5x): the hidden field's value isn't read on native. Not looked into.
+- `thread-code--panel-long` (1.5x): native paints one line number more. Not looked into.
+- `screens-home--all-states` (1.25x): the conversation's column is wider in the story's own `zoom: 0.66`, and nowhere else.
+- `setup-tooltiles-*` (1.25x): the dialog's place is reported 0.4 px off while it comes in. At 1.1x the tiles' dot stands 0.1 px off its line.
+- `files-fileviewer--workbook`, `--slides` (1.25x): 0.5 to 0.65% of the pixels differ, where under 0.5% may.
+- `composer-composer--long-dictation`: the bars of the voice are drawn at another moment.
+- The rest, `thread-stepgraph`, `screens-accountdoor`, `screens-datanotmoved` and others: letters or a box a device pixel off, or a spot of a few parts in 255.
 - Windows' and macOS' text is measured by the same rule, from Blink's shared code; no picture was taken there at these scales.
 
 ## Left as it is

@@ -207,6 +207,7 @@ fn row(
         )
         .child(
             el(&STYLES, "name")
+                .attr("dir", "auto")
                 .tag("span")
                 .attr("title", chat.title.clone())
                 .text(chat.title.clone()),

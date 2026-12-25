@@ -223,7 +223,12 @@ impl RenderOnce for Name {
                     .observe()
                     .into_any_element()
             })
-            .child(el(&STYLES, "title").tag("span").text(self.title))
+            .child(
+                el(&STYLES, "title")
+                    .attr("dir", "auto")
+                    .tag("span")
+                    .text(self.title),
+            )
             .child(
                 El::new()
                     .tag("svg")
