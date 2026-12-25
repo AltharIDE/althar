@@ -4,6 +4,7 @@ import { type Words, words } from '@althar/words'
 
 import { Decision } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
+import { halfWritten } from '../../lib/dom/halfWritten'
 import type { RootProps } from '../../lib/dom/props'
 import { useRefocus } from '../../lib/dom/refocus'
 import { Button } from '../../primitives/Button/Button'
@@ -43,7 +44,10 @@ export type PermissionAnswersProps = RootProps<
 
 export function PermissionAnswers({ request, project, onAnswer, className, text, ...rest }: PermissionAnswersProps) {
   const t = { ...permissionAnswersText, ...text }
-  const [noting, setNoting] = useState(false)
+  // What didn't go through is in the note again, until it is put away.
+  const [unsent, setUnsent] = useState(request.unsent)
+  const { memory } = request
+  const [noting, setNoting] = useState(() => unsent !== undefined || halfWritten(memory) !== undefined)
   const more = useRefocus<HTMLButtonElement>(noting)
   /* picking the note takes focus to its field, so the menu closing doesn't hand it back to the button */
   const toField = useRef(false)
@@ -55,9 +59,12 @@ export function PermissionAnswers({ request, project, onAnswer, className, text,
       <div className={cx(s.answers, s.noting, className)} {...rest}>
         <NoteForm
           text={t.note}
+          {...(unsent === undefined ? {} : { unsent })}
+          {...(memory === undefined ? {} : { memory })}
           onSubmit={(note) => onAnswer({ decision: Decision.Deny, cmd, note })}
           onCancel={() => {
             toField.current = false
+            setUnsent(undefined)
             setNoting(false)
           }}
         />

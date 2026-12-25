@@ -118,6 +118,19 @@ describe('a worker run’s preview', () => {
     }
   })
 
+  it('says its page stopped where its process goes, with a way to load it again', async () => {
+    made.windows.length = 0
+    const show = workerPreviews(() => new Promise(() => {}))
+    expect(show(owner(), address)).toBe(true)
+    await vi.waitFor(() => expect(made.windows[0]?.loaded).toHaveLength(1))
+    const preview = made.windows[0]!
+    ;(preview.webContents as unknown as EventEmitter).emit('render-process-gone', {}, { reason: 'crashed', exitCode: 5 })
+    const said = decodeURIComponent(preview.loaded[1] ?? '')
+    expect(said).toContain('The page stopped.')
+    expect(said).toContain(`<a href="${preview.loaded[0]}">Reload</a>`)
+    preview.emit('closed')
+  })
+
   it('stays open when its owner loads again for a language change, and closes when the owner really navigates', async () => {
     made.windows.length = 0
     made.owners.length = 0

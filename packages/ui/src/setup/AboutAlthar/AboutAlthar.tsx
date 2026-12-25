@@ -34,6 +34,8 @@ export interface AboutHeaderProps {
   community?: string
   /** What's new, in the window: where given, it opens there rather than the notes in the browser. */
   onNotes?: () => void
+  /** Opens the licences of what Althar is made with; without it, the app carries none to show. */
+  onLicences?: () => void
   /** Report a problem; without it, the app can't report. */
   onReport?: () => void
   /** Checks for a newer version now, under the name while no update is ready; without it, the app doesn't update. */
@@ -51,6 +53,7 @@ export function AboutHeader({
   notes,
   community,
   onNotes,
+  onLicences,
   onReport,
   onCheck,
   checking = false,
@@ -89,6 +92,11 @@ export function AboutHeader({
         <Out href={community} mark={<DiscordMark />}>
           {t.community}
         </Out>
+        {onLicences !== undefined && (
+          <Button variant="quiet" size="small" onClick={onLicences}>
+            {t.licences}
+          </Button>
+        )}
         {onReport !== undefined && (
           <Button variant="quiet" size="small" className={s.report} onClick={onReport}>
             {t.report}

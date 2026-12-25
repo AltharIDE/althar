@@ -91,7 +91,8 @@ test('keeps a task whose helper waits in Running, and counts only the task that 
     // The helper it counts as no waiting task is there, asked for by the lead still in its turn.
     await page.keyboard.press('Escape')
     await running.getByRole('button', { name: 'Raise coverage', exact: true }).click()
-    await expect(page.getByText(/Helper · Second look/).first()).toBeVisible()
+    await expect(page.getByText('Second look', { exact: true }).first()).toBeVisible()
+    await expect(page.getByRole('button', { name: 'See its work' })).toBeVisible()
   } finally {
     await electronApp.close()
   }

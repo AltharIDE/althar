@@ -37,6 +37,7 @@ import { IssueDrafts } from './coordinator/issueDrafts'
 import { Issues } from './connections/issues/issues'
 import { IntegrationTools } from './coordinator/tools/integrationTools'
 import { Fetches } from './connections/codeHosts/fetches'
+import { Reserve } from './store/instance/reserve'
 import { FollowUps } from './store/records/followUps'
 import { Launches } from './workspace/launches/launches'
 import { PtySpawner, Terminals } from './workspace/launches/terminals'
@@ -248,7 +249,8 @@ export const layer = (options: RuntimeLayerOptions) => {
   const judging = startupLayer('permissionjudge', PermissionJudge.layer).pipe(Layer.provideMerge(able))
   // What follows from a turn's or a session's end, or a call set aside that the person answered, owed as it is made and done
   // by name, after a restart too (store/records/followUps.ts).
-  const owing = FollowUps.layer.pipe(Layer.provideMerge(judging))
+  // Beside it, the room kept for saying that the disk has none (store/instance/reserve.ts).
+  const owing = Layer.mergeAll(FollowUps.layer, Reserve.layer(options.database)).pipe(Layer.provideMerge(judging))
   // A task's worktrees are set up as they are made, and its lead's first turn waits for them.
   // Runs fetch the branch or pull request they run through the person's connections to code hosts, as leads ask Althar to (ADR-066).
   const core = Layer.mergeAll(
