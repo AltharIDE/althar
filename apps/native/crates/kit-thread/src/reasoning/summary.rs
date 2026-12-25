@@ -95,7 +95,8 @@ pub fn heading_of(text: &str) -> Option<String> {
 
 /// `first` without the filler it opens with, where it does.
 fn unfilled(first: &str) -> &str {
-    let lower = first.to_lowercase();
+    // As long as `first`, which is cut by where it ends.
+    let lower = first.to_ascii_lowercase();
     for filler in FILLER {
         let Some(rest) = lower.strip_prefix(filler) else {
             continue;
@@ -160,6 +161,13 @@ pub fn thought_summary(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{heading_of, thought_summary};
+
+    /// The Kelvin sign is a letter of three bytes, and of one in small letters.
+    #[test]
+    fn a_first_word_shorter_in_small_letters_is_said_whole() {
+        assert_eq!(thought_summary("O\u{212a}, read it."), "O\u{212a}, read it");
+        assert_eq!(thought_summary("OK, read it."), "Read it");
+    }
 
     #[test]
     fn a_bold_line_or_a_heading_is_what_it_is_on() {

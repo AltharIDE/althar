@@ -31,12 +31,12 @@ fn unescaped(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
+    let hex = |at: usize| (*bytes.get(at)? as char).to_digit(16);
     while at < bytes.len() {
         if bytes[at] == b'%'
-            && at + 2 < bytes.len()
-            && let Ok(byte) = u8::from_str_radix(&text[at + 1..at + 3], 16)
+            && let (Some(high), Some(low)) = (hex(at + 1), hex(at + 2))
         {
-            out.push(byte);
+            out.push((high * 16 + low) as u8);
             at += 3;
         } else {
             out.push(bytes[at]);
@@ -275,5 +275,15 @@ impl PlayerView {
                 .observed()
                 .into_any_element(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unescaped;
+
+    #[test]
+    fn a_percent_before_a_letter_of_several_bytes_is_itself() {
+        assert_eq!(unescaped("50%aé%20%é%3C%"), "50%aé %é<%");
     }
 }
