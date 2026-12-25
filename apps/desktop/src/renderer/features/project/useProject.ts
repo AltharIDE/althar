@@ -164,6 +164,8 @@ export interface ProjectModel {
   readonly changeIssueDraft: (
     draftId: string,
     edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },
+    /** Called where it didn't go through, for the form to stay on what the person wrote. */
+    refused?: () => void,
   ) => Promise<void>
   readonly discardIssueDraft: (draftId: string) => Promise<void>
   readonly applyIssueChanges: (changesId: string) => Promise<void>

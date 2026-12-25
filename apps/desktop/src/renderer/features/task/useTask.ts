@@ -345,6 +345,8 @@ export interface TaskModel {
       readonly summary?: string
       readonly comments?: ReadonlyArray<{ readonly id: string; readonly kept?: boolean; readonly body?: string }>
     },
+    /** Called where it didn't go through, for the form to stay on what the person wrote. */
+    refused?: () => void,
   ) => Promise<void>
   /** Posts that review, as its card showed it (`revision`); or again, after it wasn't posted. */
   readonly postReview: (draftId: string, revision?: number) => Promise<void>
@@ -363,6 +365,8 @@ export interface TaskModel {
   readonly changeIssueDraft: (
     draftId: string,
     edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },
+    /** Called where it didn't go through, for the form to stay on what the person wrote. */
+    refused?: () => void,
   ) => Promise<void>
   readonly discardIssueDraft: (draftId: string) => Promise<void>
   /** Applies changes to the task's issue its lead or Althar proposed, or throws them away. */
@@ -1090,7 +1094,13 @@ export const useTask = (threadId: string): TaskModel => {
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     stopListening: (url) => onTask((taskId) => client.stopListening({ taskId, url })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    changeReview: (draftId, edit) => act(() => client.changeReviewDraft({ draftId, ...edit })),
+    changeReview: (draftId, edit, refused) =>
+      act(() =>
+        client.changeReviewDraft({ draftId, ...edit }).catch((failure: unknown) => {
+          refused?.()
+          throw failure
+        }),
+      ),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     postReview: (draftId, revision) => act(() => asSeen(draftId, () => client.postReviewDraft({ draftId, ...seenAt(revision) }))),
     // Its next reviews post themselves only once this one went, as the person saw it: one refused turns nothing on.
