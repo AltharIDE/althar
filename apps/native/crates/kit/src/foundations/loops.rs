@@ -102,12 +102,12 @@ pub fn ask(window: &Window, cx: &App) {
 fn wait(window: &Window, view: EntityId, due: Instant) {
     // It never ends, so nothing waits for its end.
     crate::observe::moves_by_script();
-    window.on_next_frame(
-        move |window, cx| match cx.background_executor().now() < due {
+    crate::observe::on_endless_frame(window, move |window, cx| {
+        match cx.background_executor().now() < due {
             true => wait(window, view, due),
             false => cx.notify(view),
-        },
-    );
+        }
+    });
 }
 
 /// How long the loop `id` has run: since it was first drawn, on the app's clock (so a test's clock moves it); zero
@@ -136,4 +136,33 @@ pub(super) fn first(id: impl Into<ElementId>, window: &mut Window, cx: &mut App)
 pub fn phase(id: impl Into<ElementId>, round: Duration, window: &mut Window, cx: &mut App) -> f32 {
     let ran = running(id, window, cx);
     (ran.as_secs_f64() / round.as_secs_f64()).fract() as f32
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use gpui_kit::{IntoElement as _, div};
+
+    use crate::{
+        harness::{app, open},
+        observe::awaited_for_ever,
+    };
+
+    /// What a spec waits for to end leaves out a loop's frames, however many go by, and keeps any other's.
+    #[test]
+    fn a_loops_frame_is_told_from_one_of_what_ends() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            super::ask(window, cx);
+            div().into_any_element()
+        });
+        for _ in 0..3 {
+            cx.update(|window, cx| {
+                let id = window.window_handle().window_id();
+                assert!(awaited_for_ever(id) > 0);
+                window.request_animation_frame();
+                let all = awaited_for_ever(id);
+                assert_eq!(window.simulate_next_frame(cx), all + 1);
+            });
+        }
+    }
 }
