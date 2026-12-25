@@ -418,7 +418,7 @@ export const FocusMovesOn: Story = {
 
 /** A project whose name has nowhere to break: it breaks within the card. */
 export const LongName: Story = {
-  args: { title: `Connect ${LONG_WORD}`, line: `For ${LONG_WORD}`, children: null },
+  args: { title: `Connect ${LONG_WORD}`, line: `For ${LONG_WORD}`, children: <ConnectText>Approve in your browser.</ConnectText> },
   play: async ({ canvas }) => {
     await keepsIn(canvas.getByRole('heading').parentElement!)
   },

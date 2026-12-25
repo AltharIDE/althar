@@ -75,6 +75,8 @@
 }
 .dir {
   color: var(--t-3);
+  min-width: 0;
+  overflow: hidden;
 }
 @keyframes arrive {
   from {
