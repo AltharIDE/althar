@@ -2353,6 +2353,11 @@ mod tests {
 
     #[test]
     fn stops_the_drag_once_a_row_joined_or_left_under_it() {
+        let at_rest = {
+            let mut app = app();
+            base(&["a", "c"], open(&mut app, Rig::new(&["a", "c"]).drawn()))
+        };
+        assert!(at_rest[1] > at_rest[0] + 20.);
         let rig = Rig::new(&["a", "b", "c"]);
         let mut app = app();
         let cx = open(&mut app, rig.drawn());
@@ -2362,7 +2367,8 @@ mod tests {
         frame(cx);
         assert_eq!(shown(cx), texts(&["1: Task a", "2: Task c"]));
         let tops = base(&["a", "c"], cx);
-        assert!((tops[0] - 13.).abs() < 0.5 && (tops[1] - 54.).abs() < 0.5);
+        // Where a line of these two alone has them.
+        assert_eq!(tops, at_rest);
         release(to, cx);
         settle(cx);
         assert!(rig.moves.borrow().is_empty());
