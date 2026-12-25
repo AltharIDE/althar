@@ -96,8 +96,8 @@ export interface AutomationCardOfProps extends Pick<
   fromSchedule?: boolean
   /** The agents its pickers offer. */
   agents: ReadonlyArray<AgentStatus>
-  /** The whole definition, changed. Without it, or on a schedule this window doesn't know, nothing on the card can be changed. */
-  onChange?: (definition: AutomationDefinition) => void
+  /** The whole definition, changed. Without it, or on a schedule this window doesn't know, nothing on the card can be changed. False where it didn't go through. */
+  onChange?: (definition: AutomationDefinition) => void | Promise<boolean>
   /** Its prompt can be edited, with Edit and Done, or as it is written. */
   editsPrompt?: boolean
 }
@@ -198,7 +198,7 @@ export function AutomationCardOf({
               left.current.set(startedBy(edit.known.schedule), { schedule: edit.known.schedule, work })
               // A review only became a task because this start can't have one: back where it can, it is a review again.
               const review = was?.work.kind === 'review' && isFirst(work) ? was.work : work
-              onSchedule(was?.schedule ?? firstOf(start), review)
+              void onSchedule(was?.schedule ?? firstOf(start), review)
             },
             time: timeOf(edit.known.schedule),
             onTimeChange: (time: { readonly days: ReadonlyArray<number>; readonly at: string }) => onSchedule(weeklyOf(time)),
