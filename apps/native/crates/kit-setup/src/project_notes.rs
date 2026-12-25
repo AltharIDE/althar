@@ -461,7 +461,7 @@ impl RenderOnce for ProjectNotes {
                                     )
                                 });
                             row.child(
-                                el(&STYLES, "body").styling(Markdown::new(
+                                el(&STYLES, "body").holding().styling(Markdown::new(
                                     sub(&note_id, "body"),
                                     note.body.clone(),
                                 )),

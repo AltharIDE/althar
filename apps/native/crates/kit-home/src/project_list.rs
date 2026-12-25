@@ -509,7 +509,7 @@ impl RenderOnce for ProjectList {
             let disclosure = Disclosure::new((self.id.clone(), "quiet"))
                 .child(DisclosureTrigger::new(line))
                 .child(Fold::new().bleed(false).child(inside));
-            scroll = scroll.child(el(&STYLES, "quiet").styling(disclosure));
+            scroll = scroll.child(el(&STYLES, "quiet").holding().styling(disclosure));
         }
         el(&STYLES, "list")
             .tag("aside")
