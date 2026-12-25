@@ -96,6 +96,27 @@ describe('the profile', () => {
     expect(kept()?.name).toBe('Mara O')
   })
 
+  it('puts nothing back over a later change as an earlier one is answered', async () => {
+    const answers: Array<PromiseWithResolvers<CloudPerson>> = []
+    const changeCloudProfile = vi.fn(() => {
+      answers.push(Promise.withResolvers<CloudPerson>())
+      return answers.at(-1)!.promise
+    })
+    const { model, kept } = mount({ changeCloudProfile })
+    act(() => model().setName('Mara O.'))
+    act(() => model().setHandle('mara-o'))
+    await act(async () => answers[0]!.resolve({ ...MARA, name: 'Mara O.' }))
+    expect(kept()?.handle).toBe('mara-o')
+    // Refused, the first name says nothing of the second; the second, refused, says why.
+    act(() => model().setName('Mara'))
+    act(() => model().setName('Mara Jr'))
+    await act(async () => answers[2]!.reject(new Error('Refused.')))
+    expect(kept()?.name).toBe('Mara Jr')
+    expect(model().problems.name).toBeUndefined()
+    await act(async () => answers[3]!.reject(new Error('Refused.')))
+    expect(model().problems.name).toBeTruthy()
+  })
+
   it('refuses a picture it can’t send, and sends nothing', () => {
     const { client, model } = mount()
     act(() => model().choosePicture(new File(['GIF89a'], 'mara.gif', { type: 'image/gif' })))
