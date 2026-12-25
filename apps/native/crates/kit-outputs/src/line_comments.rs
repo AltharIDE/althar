@@ -225,6 +225,7 @@ pub fn said(note: &str) -> Option<String> {
 }
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
+type OnWrite = Rc<dyn Fn(&SharedString, &mut App)>;
 type OnNote = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// The box a comment is written in, under the lines it is on.
@@ -237,7 +238,7 @@ pub struct LineCommentBox {
     existing: bool,
     /// It takes the focus as it appears.
     takes_focus: bool,
-    on_write: Option<Rc<dyn Fn(&SharedString, &mut App)>>,
+    on_write: Option<OnWrite>,
     on_submit: OnNote,
     on_cancel: Act,
     on_remove: Option<Act>,
