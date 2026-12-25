@@ -175,6 +175,11 @@ impl Open {
         self.settle();
     }
 
+    /// Presses the row at `index`.
+    fn pick(&self, index: usize) {
+        self.model.pick(&self.rows()[index].key);
+    }
+
     fn shown(&self) -> Shown {
         self.model.shown()
     }
@@ -521,7 +526,7 @@ fn runs_the_chosen_local_task_action_for_the_selected_task() {
             .iter()
             .position(|row| row.label.contains(name))
             .expect(name);
-        finder.model.pick(at);
+        finder.pick(at);
         finder.settle();
         let made = finder.opened.calls.made_of(call);
         assert_eq!(made.len(), 1, "{name}");
@@ -543,7 +548,7 @@ fn keeps_a_failed_action_visible_after_search_closes_and_retries_on_request() {
         .iter()
         .position(|row| row.label.contains("Stop task"))
         .expect("an action");
-    finder.model.pick(at);
+    finder.pick(at);
     finder.settle();
     assert!(finder.model.closed());
     let notice = finder.model.notice().expect("a notice");
@@ -554,6 +559,36 @@ fn keeps_a_failed_action_visible_after_search_closes_and_retries_on_request() {
     finder.settle();
     assert_eq!(finder.opened.calls.made_of("StopTask").len(), 2);
     assert_eq!(finder.model.notice(), None);
+}
+
+/// Its Try again runs what failed, whatever was chosen from the finder since (`retry: () => run(go, entry)`).
+#[test]
+fn retries_the_action_that_failed_not_the_last_one_chosen() {
+    let finder = actions();
+    let pick = |name: &str| {
+        let at = (finder.rows().iter())
+            .position(|row| row.label.contains(name))
+            .expect(name);
+        finder.pick(at);
+        finder.settle();
+    };
+    finder.opened.calls.hold("StopTask");
+    pick("Stop task");
+    // Opened again before the workspace has answered, and something else chosen.
+    finder.model.reopen(from(Some("p1"), Some("th1")));
+    finder.settle();
+    finder.type_text("retry checkout");
+    finder.model.right(true);
+    finder.settle();
+    pick("Resume task");
+    assert!(finder.opened.calls.lose("StopTask"));
+    finder.settle();
+    assert!(finder.model.notice().is_some());
+    finder.opened.calls.accept("StopTask");
+    finder.model.retry_notice();
+    finder.settle();
+    assert_eq!(finder.opened.calls.made_of("StopTask").len(), 2);
+    assert_eq!(finder.opened.calls.made_of("ResumeTask").len(), 1);
 }
 
 #[test]
@@ -570,7 +605,7 @@ fn opens_a_matching_local_file() {
         .iter()
         .position(|row| row.label.contains("worker-example.ts"))
         .expect("a file");
-    finder.model.pick(at);
+    finder.pick(at);
     assert_eq!(
         finder.model.take_opens(),
         [Opens::File {
@@ -603,10 +638,11 @@ fn recovers_retrieved_file_names_after_a_failed_read_and_allows_dismissing_an_ed
         .iter()
         .position(|row| row.label.contains("worker-example.ts"))
         .expect("a file");
-    finder.model.pick(at);
+    finder.pick(at);
     assert_eq!(finder.model.take_opens().len(), 1);
     // The window could not open it in an editor.
-    finder.model.fail("The file could not be opened.");
+    let chosen = finder.model.chosen();
+    finder.model.fail(chosen, "The file could not be opened.");
     assert_eq!(
         finder.model.notice().as_deref(),
         Some("The file could not be opened.")
@@ -634,7 +670,7 @@ fn navigates_to_a_saved_project_note_even_when_recent_search_storage_contains_ol
         .iter()
         .position(|row| row.label.contains("Always merge main"))
         .expect("a note");
-    finder.model.pick(at);
+    finder.pick(at);
     assert!(finder.model.closed());
     assert!(matches!(
         finder.model.take_opens().as_slice(),
@@ -675,7 +711,7 @@ fn finds_project_names_and_returns_all_home_search_results_from_home() {
         .iter()
         .position(|row| row.label.to_lowercase().starts_with("kestrel"))
         .expect("a project");
-    finder.model.pick(at);
+    finder.pick(at);
     assert!(matches!(
         finder.model.take_opens().as_slice(),
         [Opens::Project { project_id, .. }] if project_id == "p1"
@@ -688,7 +724,7 @@ fn finds_project_names_and_returns_all_home_search_results_from_home() {
         .iter()
         .position(|row| row.label.starts_with("Home"))
         .expect("home");
-    finder.model.pick(at);
+    finder.pick(at);
     assert_eq!(finder.model.take_opens(), [Opens::Home]);
 }
 
