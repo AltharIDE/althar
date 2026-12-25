@@ -67,6 +67,10 @@
 }
 .name {
   flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--t-1);
 }
 .dir {
