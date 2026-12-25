@@ -233,6 +233,8 @@ impl Screen {
 enum Reach {
     Pointer,
     Focus,
+    /// The row chosen in the finder.
+    Chosen,
 }
 
 /// What the window does once, when it comes to it.
@@ -324,6 +326,7 @@ pub struct WindowView {
     observing: HashMap<String, Subscription>,
     pointer: Resting,
     focus: Resting,
+    chosen: Resting,
     shows: Shows,
     goes: Goes,
     /// What it showed couldn't be drawn, and again as it was made anew.
@@ -453,6 +456,7 @@ impl WindowView {
             observing: HashMap::new(),
             pointer: Resting::default(),
             focus: Resting::default(),
+            chosen: Resting::default(),
             shows: Shows::Screen,
             goes,
             broke: false,
@@ -870,6 +874,15 @@ impl WindowView {
                     self.focus.leave(&key);
                 }
             }
+            Going::Chosen(Some(place)) => {
+                if self.task_key(&place).is_none() {
+                    self.chosen.settle(None);
+                }
+                self.rests(Reach::Chosen, place, cx);
+            }
+            Going::Chosen(None) => {
+                self.chosen.settle(None);
+            }
             Going::LeaveHomeChat(workspace) => self.navigator.leave_home_chat(&workspace),
             Going::CloseTab(tab) => self.close_tab(tab, cx),
             Going::Bar(bar) => self.on_bar(bar, cx),
@@ -989,6 +1002,7 @@ impl WindowView {
         match reach {
             Reach::Pointer => &mut self.pointer,
             Reach::Focus => &mut self.focus,
+            Reach::Chosen => &mut self.chosen,
         }
     }
 
