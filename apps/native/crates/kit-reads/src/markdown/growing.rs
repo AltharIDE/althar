@@ -76,7 +76,7 @@ fn a_long_text_in_part_is_laid_out_as_it_is_whole() {
     }
 }
 
-/// A list of thousands of items and thousands of lines of code, each laid out in part, stand as they do whole: what shows at
+/// A list of thousands of items, thousands of lines of code and a table of hundreds of rows, each laid out in part, stand as they do whole: what shows at
 /// the top, in the middle and at the end is where it would be, and an item is numbered as it is.
 #[test]
 fn a_long_list_and_long_code_in_part_are_laid_out_as_they_are_whole() {
@@ -92,7 +92,19 @@ fn a_long_list_and_long_code_in_part_are_laid_out_as_they_are_whole() {
         .collect();
     // And a text of many blocks that begins with a list, whose first item's margin moves all of it.
     let blocks = format!("- one\n- two\n\n{}", "Some words.\n\n".repeat(600));
-    for text in [items, format!("```ts\n{code}```"), blocks] {
+    // A table, whose columns are as wide as its widest cells, wherever those are.
+    let rows: String = (1..=700)
+        .map(|at| {
+            let words = match at % 97 {
+                0 => "a reason of a good many words, which takes two lines or three of its column"
+                    .repeat(at % 4),
+                _ => format!("reason {at}"),
+            };
+            format!("| {at} | {words} | `code_{}` |\n", "x".repeat(at % 13))
+        })
+        .collect();
+    let table = format!("| n | why | what |\n| --: | --- | --- |\n{rows}");
+    for text in [items, format!("```ts\n{code}```"), blocks, table] {
         let drawn = |whole: bool| {
             super::long::WHOLE.set(whole);
             let mut app = app();
@@ -119,10 +131,13 @@ fn a_long_list_and_long_code_in_part_are_laid_out_as_they_are_whole() {
                 let tall = (dom.iter())
                     .find(|one| one.classes.iter().any(|class| &**class == "md"))
                     .map(|one| f32::from(one.bounds.size.height).round());
-                let shown: Vec<(String, f32)> = (dom.iter())
-                    .filter(|one| &*one.tag == "li")
-                    .map(|one| (one.text.to_string(), f32::from(one.bounds.top()).round()))
-                    .filter(|(_, top)| (16. ..516.).contains(top))
+                let shown: Vec<(String, [f32; 3])> = (dom.iter())
+                    .filter(|one| matches!(&*one.tag, "li" | "td"))
+                    .map(|one| {
+                        let at = [one.bounds.top(), one.bounds.left(), one.bounds.size.width];
+                        (one.text.to_string(), at.map(|at| f32::from(at).round()))
+                    })
+                    .filter(|(_, at)| (16. ..516.).contains(&at[0]))
                     .collect();
                 seen.push((tall, shown, dom.len()));
             }
@@ -134,7 +149,7 @@ fn a_long_list_and_long_code_in_part_are_laid_out_as_they_are_whole() {
             assert_eq!(tall, tall_in_part);
             assert_eq!(shown, shown_in_part);
         }
-        if text.starts_with("1.") {
+        if text.starts_with(['1', '|']) {
             assert!(part[1].1.len() > 10);
             assert!(
                 part[0].2 * 4 < whole[0].2,

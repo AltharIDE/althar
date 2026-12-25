@@ -23,7 +23,7 @@ mod html;
 #[cfg(test)]
 mod html_tests;
 mod lexed;
-mod long;
+pub(crate) mod long;
 mod rows;
 mod streaming;
 
