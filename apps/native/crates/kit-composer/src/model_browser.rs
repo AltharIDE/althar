@@ -31,6 +31,10 @@ use althar_kit::{
     dom::{Block, reveal_in_scroller},
     forced::{self, Kind},
     foundations::{Brand, BrandMark, Icon, IconName, keys},
+    motion::{
+        leave_behind::{Goes, modal_part},
+        reduced_motion,
+    },
     observe::{Observe as _, ObservePart as _},
     primitives::{
         Align, InLayer, Kbd, Layer, LineInput, Model, ModelInfo, OnEscape, Pressable, Select,
@@ -813,6 +817,12 @@ impl RenderOnce for ModelBrowser {
         // Its scrim is all of the window: a press on it is this one's, and not outside what it was opened from.
         layer.set_bounds(Bounds::new(Point::default(), viewport));
         let dialog_id: ElementId = (id.clone(), "dialog").into();
+        let goes = Goes {
+            shrinks: !reduced_motion(cx),
+            across: -0.5,
+            ..Goes::fading("dialog")
+        };
+        let (box_of, scrim_of) = (id.clone(), id.clone());
         let dialog = el(&STYLES, "dialog")
             .id(dialog_id.clone())
             .on(div()
@@ -834,20 +844,20 @@ impl RenderOnce for ModelBrowser {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()))
             // A modal dialog hides the page under it from assistive technology, as Radix's does.
-            .finish(|host| {
+            .finish(move |host| {
                 althar_kit::observe::say(althar_kit::observe::Said {
                     modal: true,
                     ..Default::default()
                 });
-                althar_kit::aria::AriaExt::aria(
+                let host = althar_kit::aria::AriaExt::aria(
                     host,
                     althar_kit::aria::Aria {
                         covers: true,
                         ..Default::default()
                     },
                 )
-                .observe()
-                .into_any_element()
+                .observe();
+                modal_part(box_of, goes, host).into_any_element()
             })
             // Radix's title, in `VisuallyHidden`: a pixel pulled out of the flow, its `h2` below it, clipped away, with
             // the box Chromium gives one (1px wide, 1.5em of 13px high at the root's line height, 0.83em above).
@@ -893,7 +903,10 @@ impl RenderOnce for ModelBrowser {
                 el(&STYLES, "overlay")
                     .id((id.clone(), "scrim"))
                     .on(div().id((id.clone(), "scrim")))
-                    .finish(|scrim| scrim.part("overlay").into_any_element()),
+                    .finish(move |scrim| {
+                        let goes = Goes::fading("overlay");
+                        modal_part(scrim_of, goes, scrim.part("overlay")).into_any_element()
+                    }),
             )
             .child(dialog);
         WithOverlay::new(

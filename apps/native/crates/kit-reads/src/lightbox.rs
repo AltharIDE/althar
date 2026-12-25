@@ -18,6 +18,7 @@ use althar_kit::{
         IconName,
         picture::{Picture, addressed, still},
     },
+    motion::leave_behind::{Goes, modal_part},
     observe::{Observe as _, ObservePart as _},
     primitives::{
         ActionButton, ActionTone, InLayer, Layer, OnEscape, Tabbing as _, WithOverlay, after_frame,
@@ -883,7 +884,13 @@ impl Lightbox {
                     .attr("data-fade", "")
                     .id(child("scrim"))
                     .on(div().id(child("scrim")))
-                    .finish(|scrim| scrim.part("overlay").into_any_element())
+                    .finish({
+                        let id = id.clone();
+                        move |scrim| {
+                            modal_part(id, Goes::fading("overlay"), scrim.part("overlay"))
+                                .into_any_element()
+                        }
+                    })
                     .style("position", "absolute")
                     .style("top", "0")
                     .style("left", "0")
@@ -900,7 +907,8 @@ impl Lightbox {
                     .items_center()
                     .justify_center()
                     .child(Measure {
-                        child: dialog.into_any_element(),
+                        child: modal_part(id.clone(), Goes::fading("dialog"), dialog)
+                            .into_any_element(),
                         layer: layer.clone(),
                     }),
             )

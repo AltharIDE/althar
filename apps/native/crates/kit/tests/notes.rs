@@ -156,7 +156,6 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/links.rs", "OpenedBy", Event),
     ("kit/src/links.rs", "OutsideBy", Event),
     ("kit/src/motion/arrive.rs", "Openings", Event),
-    ("kit/src/motion/leave_behind.rs", "Modals", Event),
     ("kit/src/motion/named.rs", "Names", Noted),
     ("kit/src/primitives/filtered.rs", "Kept", Cache),
     ("kit/src/primitives/hover_card.rs", "PressedFocus", Event),

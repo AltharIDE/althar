@@ -10,6 +10,7 @@ use crate::{
     HitboxId, Hsla, NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba, ScaledPixels,
     Size, TimedTransformation,
     bounds_tree::BoundsTree,
+    leaving::LeavingMark,
     looped::{Cut, Looped, PaintedLoop, SceneLoop, covered, posed},
     point, size,
 };
@@ -62,6 +63,10 @@ thread_local! {
 #[expect(missing_docs)]
 pub struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
+    /// What in them leaves a copy of itself as it goes ([`crate::leaving`]), and where it is.
+    leaving: Vec<(Rc<LeavingMark>, Range<usize>)>,
+    /// Where each that is being painted starts.
+    leaving_from: Vec<usize>,
     primitive_bounds: BoundsTree,
     layer_stack: Vec<usize>,
     layers: VecDeque<Layer>,
@@ -350,6 +355,8 @@ impl Scene {
 
     pub fn clear(&mut self) {
         self.paint_operations.clear();
+        self.leaving.clear();
+        self.leaving_from.clear();
         self.primitive_bounds.clear();
         self.layer_stack.clear();
         self.layers.clear();
@@ -824,6 +831,72 @@ impl Scene {
 
     pub fn len(&self) -> usize {
         self.paint_operations.len()
+    }
+
+    /// What leaves a copy of itself is painted from here to [`Self::end_leaving`].
+    pub(crate) fn start_leaving(&mut self) {
+        self.leaving_from.push(self.paint_operations.len());
+        self.paint_operations.push(PaintOperation::StartLeaving);
+    }
+
+    pub(crate) fn end_leaving(&mut self, mark: Rc<LeavingMark>) {
+        self.paint_operations
+            .push(PaintOperation::EndLeaving(mark.clone()));
+        if let Some(from) = self.leaving_from.pop() {
+            self.leaving
+                .push((mark, from + 1..self.paint_operations.len() - 1));
+        }
+    }
+
+    /// What was painted that leaves a copy of itself, and where in what was painted.
+    pub(crate) fn leaving(&self) -> &[(Rc<LeavingMark>, Range<usize>)] {
+        &self.leaving
+    }
+
+    /// What was painted in `range`, as it stands: nothing in it moves, or shows more of itself, any more.
+    pub(crate) fn still(&self, range: Range<usize>) -> Scene {
+        let of = |primitive: &Primitive| {
+            let mut primitive = primitive.clone();
+            if let Primitive::MonochromeSprite(sprite) = &mut primitive {
+                sprite.animation = sprite.animation.with(SpriteAnimationId::NONE.0);
+            }
+            PaintOperation::Primitive(primitive)
+        };
+        let operations = self.paint_operations[range].iter();
+        let still = operations.filter_map(|operation| match operation {
+            // The system draws it, and has let go of it.
+            PaintOperation::Primitive(Primitive::NativeView(_)) => None,
+            PaintOperation::Primitive(primitive) => Some(of(primitive)),
+            PaintOperation::Cut(primitive, to) => Some(of(&primitive.clone().within(*to))),
+            PaintOperation::Looped(looped) => Some(of(&posed(&self.loops, &[], looped))),
+            PaintOperation::StartLoop(_)
+            | PaintOperation::EndLoop { .. }
+            | PaintOperation::StartLeaving
+            | PaintOperation::EndLeaving(_) => None,
+            PaintOperation::StartLayer
+            | PaintOperation::EndLayer
+            | PaintOperation::Stack(_)
+            | PaintOperation::StartGroup(_)
+            | PaintOperation::EndGroup => Some(operation.clone()),
+        });
+        Scene {
+            paint_operations: still.collect(),
+            ..Scene::default()
+        }
+    }
+
+    /// Paints `still` ([`Self::still`]) as one, as opaque as `opacity` and through `turn`, over what is painted so far.
+    pub(crate) fn paint_still(
+        &mut self,
+        still: &Scene,
+        opacity: f32,
+        turn: Option<TransformationMatrix>,
+    ) {
+        self.start_group(opacity, None);
+        let around = std::mem::replace(&mut self.turn, turn);
+        self.replay_operations(0..still.len(), still);
+        self.turn = around;
+        self.end_group();
     }
 
     pub(crate) fn mark_stack(&mut self, mark: StackMark) {
@@ -1340,6 +1413,8 @@ impl Scene {
                 PaintOperation::StartLayer => self.push_layer(),
                 PaintOperation::EndLayer => self.pop_layer(),
                 PaintOperation::Stack(mark) => self.mark_stack(*mark),
+                PaintOperation::StartLeaving => self.start_leaving(),
+                PaintOperation::EndLeaving(mark) => self.end_leaving(mark.clone()),
                 PaintOperation::Looped(looped) => {
                     if let Some(within) = self.loop_stack.last() {
                         let within = *within;
@@ -1380,6 +1455,7 @@ impl Scene {
             }
             stacked.drawn.clear();
             std::mem::swap(&mut stacked.paint_operations, &mut self.paint_operations);
+            std::mem::swap(&mut stacked.leaving, &mut self.leaving);
             std::mem::swap(self, &mut stacked);
             stacked.clear();
             ROOM.set(stacked);
@@ -1658,6 +1734,9 @@ pub(crate) enum PaintOperation {
     /// What fades as one starts: what is in it is kept as it is, before it fades.
     StartGroup(FadedGroup),
     EndGroup,
+    /// What leaves a copy of itself as it goes ([`crate::leaving`]) starts.
+    StartLeaving,
+    EndLeaving(Rc<LeavingMark>),
     /// Whether the scene can move it.
     EndLoop {
         moves: bool,

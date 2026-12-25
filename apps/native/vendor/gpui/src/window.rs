@@ -1806,6 +1806,7 @@ pub struct Window {
     pub(crate) dirty_views: FxHashSet<EntityId>,
     /// What it keeps from frame to frame of what is kept in it (`kept.rs`).
     pub(crate) keeping: crate::kept::Keeping,
+    pub(crate) departures: crate::leaving::Departures,
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
@@ -3301,6 +3302,7 @@ impl Window {
             tooltip_bounds: None,
             dirty_views: FxHashSet::default(),
             keeping: Default::default(),
+            departures: Default::default(),
             focus_listeners: SingleSubscriberSet::new(),
             focus_lost_listeners: SingleSubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
@@ -5349,9 +5351,11 @@ impl Window {
                 });
                 self.sprite_atlas.take_glyphs_invalidated();
                 self.glyph_cache.clear();
+                self.departures.forget();
                 self.last_atlas_scale_factor = scale_factor;
             } else if self.sprite_atlas.take_glyphs_invalidated() {
                 self.glyph_cache.clear();
+                self.departures.forget();
             }
             self.next_frame.scene.put_together_once =
                 self.rendered_frame.scene.was_put_together_again();
@@ -5693,15 +5697,17 @@ impl Window {
         #[cfg(any(feature = "inspector", debug_assertions))]
         self.paint_inspector(inspector_element, cx);
 
-        self.paint_deferred_draws(cx);
+        let over = self.paint_deferred_draws(cx);
 
-        if let Some(mut prompt_element) = prompt_element {
-            prompt_element.paint(self, cx);
-        } else if let Some(mut drag_element) = active_drag_element {
-            drag_element.paint(self, cx);
-        } else if let Some(mut tooltip_element) = tooltip_element {
-            tooltip_element.paint(self, cx);
-        }
+        self.with_stacking(over, |window| {
+            if let Some(mut prompt_element) = prompt_element {
+                prompt_element.paint(window, cx);
+            } else if let Some(mut drag_element) = active_drag_element {
+                drag_element.paint(window, cx);
+            } else if let Some(mut tooltip_element) = tooltip_element {
+                tooltip_element.paint(window, cx);
+            }
+        });
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         self.paint_inspector_hitbox(cx);
@@ -5900,26 +5906,42 @@ impl Window {
         }
     }
 
-    fn paint_deferred_draws(&mut self, cx: &mut App) {
+    /// Paints what is drawn over the window, and what is left of what was ([`crate::leaving`]), each at its priority. At
+    /// which level what is over all of that stacks.
+    fn paint_deferred_draws(&mut self, cx: &mut App) -> i32 {
         assert_eq!(self.element_id_stack.len(), 0);
+        self.begin_leaving();
 
         // Paint all deferred draws in priority order.
         // Since prepaint has already processed nested deferreds, we just paint them all.
         if self.next_frame.deferred_draws.len() == 0 {
-            return;
+            self.paint_left_behind(None, cx);
+            self.go_on_leaving();
+            return 0;
         }
 
+        // What leaves copies stacks over them, though they are known only once all of it is painted.
+        let leaves_under = self.may_leave_under();
+        let mut over = 0;
+        let mut painted_to = None;
         let traversal_order = self.deferred_draw_traversal_order();
         let mut deferred_draws = mem::take(&mut self.next_frame.deferred_draws);
         for deferred_draw_ix in traversal_order {
             let deferred_draw = &mut deferred_draws[deferred_draw_ix];
+            if painted_to.is_some_and(|painted| painted < deferred_draw.priority) {
+                self.paint_left_behind(Some(deferred_draw.priority), cx);
+            }
+            painted_to = Some(deferred_draw.priority);
+            if leaves_under && deferred_draw.priority >= self.least_leaving() {
+                over = 1;
+            }
             self.element_id_stack
                 .clone_from(&deferred_draw.element_id_stack);
             self.next_frame
                 .dispatch_tree
                 .set_active_node(deferred_draw.parent_node);
 
-            self.start_stack(0);
+            self.start_stack(over);
             let paint_start = self.paint_index();
             let content_mask = deferred_draw.content_mask;
             if let Some(element) = deferred_draw.element.as_mut() {
@@ -5944,6 +5966,9 @@ impl Window {
         }
         self.next_frame.deferred_draws = deferred_draws;
         self.element_id_stack.clear();
+        self.paint_left_behind(None, cx);
+        self.go_on_leaving();
+        over
     }
 
     fn deferred_draw_traversal_order(&mut self) -> SmallVec<[usize; 8]> {
