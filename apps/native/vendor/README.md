@@ -933,6 +933,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     most didn't. What a `leaving` element paints is marked in the scene, and the frame without the mark keeps what the last
     one painted there and draws that, fading, under what is over it. It answers nothing, and a frame it fades in draws no
     element anew. One that comes takes its place.
+220. **What is under a group that fades is seen through what it holds** (`gpui`). A renderer that keeps its last frame (184)
+    draws again the squares whose drawing changed, and what is under an opaque box is left out, as hidden. In a group that
+    fades as one it shows through all of it, so a change there was never drawn. An opaque box hides nothing in one.
 
 ### What the patches don't do yet
 
