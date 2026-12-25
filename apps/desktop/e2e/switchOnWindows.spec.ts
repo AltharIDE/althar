@@ -1,4 +1,5 @@
-import { mkdtempSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -7,7 +8,17 @@ import { test } from '@playwright/test'
 
 import { appKind, expect } from './driver/driver'
 import { type Glimpse, watchGap } from './driver/gap'
-import { endOpened, inPlace, installElectron, installerGone, logOf, NATIVES, NEWER, openElectron, serveRelease } from './driver/packages'
+import {
+  endOpened,
+  inPlace,
+  installElectron,
+  installerGone,
+  NATIVES,
+  NEWER,
+  openElectron,
+  pressIcon,
+  serveRelease,
+} from './driver/packages'
 import { ownKeyring } from './moved'
 
 /*
@@ -36,31 +47,109 @@ const phases = (saw: ReadonlyArray<Glimpse>, from: number) => {
   return said
 }
 
-test('from Restart in the Electron app until the native one is on the screen', async () => {
+/** The longest the screen had nothing of Althar's from `from` until the last of what was seen, in milliseconds. */
+const longestEmpty = (saw: ReadonlyArray<Glimpse>, from: number) => {
+  let [longest, shown] = [0, from]
+  for (const { at, windows } of saw.filter((one) => one.at >= from)) {
+    longest = Math.max(longest, at - shown)
+    if (windows.length > 0) shown = at
+  }
+  return longest
+}
+
+const beside = () => ['.new', '.old'].filter((one) => existsSync(join(process.env.LOCALAPPDATA ?? '', 'Programs', `althar${one}`)))
+const installing = () => spawnSync('tasklist', { encoding: 'utf8' }).stdout.toLowerCase().includes('-setup')
+
+/** The Electron app installed and open on a home of its own, with the native one brought down and ready. */
+const updating = async (name: string) => {
   const home = mkdtempSync(join(tmpdir(), 'althar-updates-'))
   await installElectron(home)
   const release = await serveRelease(NATIVES)
-  const watcher = watchGap('switch')
-  let from = 0
-  try {
-    const app = await openElectron(home, release.url, ownKeyring())
+  const more = ownKeyring()
+  const open = async () => {
+    const app = await openElectron(home, release.url, more)
     await expect.poll(async () => (await app.update())?.ready, { timeout: budget.large }).toBe(NEWER)
+    return app
+  }
+  const watcher = watchGap(name)
+  return {
+    home,
+    open,
+    press: () => pressIcon(home, release.url, more),
+    /** Closes the feed and says what was seen since `from`. */
+    end: async (from: number) => {
+      release.close()
+      const saw = await watcher.saw()
+      for (const line of phases(saw, from)) console.warn('GAP', name, line)
+      return saw
+    },
+  }
+}
+
+test('from Restart in the Electron app until the native one is on the screen, something of Althar’s is', async () => {
+  const { home, open, end } = await updating('switch')
+  let from = 0
+  let saw: ReadonlyArray<Glimpse> = []
+  try {
+    const app = await open()
     from = Date.now()
     await app.page.evaluate('window.althar.update.restart()').catch(() => undefined)
     await app.gone()
     await expect.poll(() => inPlace(home), { timeout: budget.large }).toBe('native')
     await installerGone()
-    await endOpened(home)
   } finally {
-    release.close()
-    const saw = await watcher.saw()
-    for (const line of phases(saw, from)) console.warn('GAP', line)
-    console.warn(
-      'GAP',
-      logOf(home)
-        .split('\n')
-        .filter((line) => /Althar (started|quitting|quit)|Runtime exited|Update ready/.test(line))
-        .join('\nGAP '),
-    )
+    saw = await end(from)
   }
+  await endOpened(home)
+  expect(beside()).toEqual([])
+  // The old window goes, the installer starts, and its own is there; and the like as the new one opens.
+  expect(longestEmpty(saw, from)).toBeLessThan(3000)
+})
+
+test('Althar opened over and over while it is updating, the update still goes in', async () => {
+  const { home, open, press, end } = await updating('opened-meanwhile')
+  let from = 0
+  try {
+    const app = await open()
+    from = Date.now()
+    await app.page.evaluate('window.althar.update.restart()').catch(() => undefined)
+    await app.gone()
+    await expect
+      .poll(
+        () => {
+          press()
+          return inPlace(home)
+        },
+        { timeout: budget.large, intervals: [1500] },
+      )
+      .toBe('native')
+    await installerGone()
+  } finally {
+    await end(from)
+  }
+  await endOpened(home)
+  expect([inPlace(home), ...beside()]).toEqual(['native'])
+})
+
+test('quit and opened again while the update goes in, Althar stays open, and the update goes in the next time', async () => {
+  const { home, open, end } = await updating('quit-and-opened')
+  let from = 0
+  try {
+    const first = await open()
+    from = Date.now()
+    await first.page.evaluate('window.close()').catch(() => undefined)
+    await first.gone()
+    await expect.poll(installing).toBe(true)
+    const again = await open()
+    await installerGone()
+    expect([inPlace(home), ...beside()]).toEqual(['electron'])
+    expect((await again.update())?.ready).toBe(NEWER)
+    await again.page.evaluate('window.close()').catch(() => undefined)
+    await again.gone()
+    await expect.poll(() => inPlace(home), { timeout: budget.large }).toBe('native')
+    await installerGone()
+  } finally {
+    await end(from)
+  }
+  expect(beside()).toEqual([])
 })
