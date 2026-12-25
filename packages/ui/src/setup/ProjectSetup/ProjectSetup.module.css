@@ -397,6 +397,8 @@
   background: var(--sunk);
   color: var(--t-3);
   font-size: 12.5px;
+  /* What was looked for, a long word too, stays in the box: it would widen the page. */
+  overflow-wrap: anywhere;
 }
 .connectHosts {
   display: grid;

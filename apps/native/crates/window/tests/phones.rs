@@ -201,4 +201,9 @@ fn reads_them_again_as_the_workspaces_devices_change() {
     )));
     on.runtime.run();
     assert_eq!(names(&phones), ["iPhone"]);
+    // Read afresh, after a while away, whatever it missed.
+    lists(&on, &[device("d1", "iPhone"), device("d2", "Pixel")]);
+    feed.heard(&Heard::SnapshotRequired { log: String::new() });
+    on.runtime.run();
+    assert_eq!(names(&phones), ["iPhone", "Pixel"]);
 }
