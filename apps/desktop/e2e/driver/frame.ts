@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import type { App } from './app'
 import { ELECTRON } from './electron'
@@ -47,6 +49,24 @@ export const frameOf = async (app: App): Promise<Frame> => {
   return { size: [Number(width), Number(height)], smallest: [Number(least), Number(low)] }
 }
 
+/**
+ * The X display's own pointer and keyboard, by one run of xdotool, which has them to itself: a round's workers share them, and
+ * another's press between two of ours takes the pointer away.
+ */
+const byHand = (does: ReadonlyArray<string>) => {
+  const turn = join(tmpdir(), `althar-hand${(process.env.DISPLAY ?? '').replaceAll(/\W/g, '-')}`)
+  execFileSync('flock', [turn, 'xdotool', ...does])
+}
+
+/**
+ * Raises the native app's window and points at a place in it, for one run of xdotool to go on from: another spec's window may
+ * stand over it on the display they share, and would take the press.
+ */
+const pointedAt = (app: App, x: number, y: number): ReadonlyArray<string> => {
+  const window = xWindow(app)
+  return ['windowraise', window, 'mousemove', '--window', window, String(Math.round(x)), String(Math.round(y))]
+}
+
 /** Double-clicks the native app's window at a place in it with the display's own pointer, as a person does. */
 export const doubleClickByPointer = (app: App, x: number, y: number): void => {
   const pid = onSway(app)
@@ -56,8 +76,7 @@ export const doubleClickByPointer = (app: App, x: number, y: number): void => {
     seat(...swayAt(rect.x + x, rect.y + y), ',', 'wait', 50, ',', ...click, ',', 'wait', 60, ',', ...click)
     return
   }
-  const at = ['mousemove', '--window', xWindow(app), String(Math.round(x)), String(Math.round(y))]
-  execFileSync('xdotool', [...at, 'click', '--repeat', '2', '--delay', '60', '1'])
+  byHand([...pointedAt(app, x, y), 'click', '--repeat', '2', '--delay', '60', '1'])
 }
 
 /**
@@ -66,14 +85,14 @@ export const doubleClickByPointer = (app: App, x: number, y: number): void => {
  */
 export const clicksWhileHeld = (app: App, x: number, y: number, apart: number, both: boolean): void => {
   const pid = processOf(app)
-  const click = ['click', '1']
   const wait = (ms: number) => ['sleep', String(ms / 1000)]
-  const at = ['mousemove', '--window', xWindow(app), String(Math.round(x)), String(Math.round(y))]
-  if (both) process.kill(pid, 'SIGSTOP')
+  const hold = ['exec', '--sync', '--terminator', 'held', 'kill', '-STOP', String(pid), 'held']
+  // All in one run: a second one takes as long to start as the machine is slow, and that would be put between the clicks.
+  const clicks = both
+    ? [...hold, 'click', '1', ...wait(apart), 'click', '1']
+    : ['click', '1', ...wait(apart / 2), ...hold, ...wait(apart / 2), 'click', '1']
   try {
-    execFileSync('xdotool', [...at, ...click, ...wait(both ? apart : apart / 2)])
-    if (!both) process.kill(pid, 'SIGSTOP')
-    execFileSync('xdotool', [...(both ? [] : wait(apart / 2)), ...click, ...wait(700)])
+    byHand([...pointedAt(app, x, y), ...clicks, ...wait(700)])
   } finally {
     process.kill(pid, 'SIGCONT')
   }
@@ -86,7 +105,7 @@ export const pressByKeyboard = (app: App, chord: string): void => {
     swayFocus(pid)
     return void seat('key', chord)
   }
-  execFileSync('xdotool', ['windowfocus', '--sync', xWindow(app), 'key', chord])
+  byHand(['windowfocus', '--sync', xWindow(app), 'key', chord])
 }
 
 /**
@@ -96,7 +115,7 @@ export const pressByKeyboard = (app: App, chord: string): void => {
 export const inFront = (app: App): void => {
   const pid = onSway(app)
   if (pid !== undefined) return swayFocus(pid)
-  if (X_WINDOW.has(app) && process.platform === 'linux') execFileSync('xdotool', ['windowfocus', '--sync', xWindow(app)])
+  if (X_WINDOW.has(app) && process.platform === 'linux') byHand(['windowfocus', '--sync', xWindow(app)])
 }
 
 const dragOnSway = (pid: number, [first, ...rest]: ReadonlyArray<readonly [x: number, y: number]>): void => {
@@ -136,11 +155,11 @@ export const dragByPointer = (app: App, points: ReadonlyArray<readonly [x: numbe
   ]
   const [first, ...rest] = points
   if (first === undefined) return
-  const does = [...goes(...first), 'mousedown', '1', 'sleep', '0.1']
+  const does = ['windowraise', window, ...goes(...first), 'mousedown', '1', 'sleep', '0.1']
   let [fromX, fromY] = first
   for (const [toX, toY] of rest) {
     for (let step = 1; step <= 8; step++) does.push(...goes(fromX + ((toX - fromX) * step) / 8, fromY + ((toY - fromY) * step) / 8))
     ;[fromX, fromY] = [toX, toY]
   }
-  execFileSync('xdotool', [...does, 'mouseup', '1'])
+  byHand([...does, 'mouseup', '1'])
 }

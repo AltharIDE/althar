@@ -223,9 +223,25 @@ All but the first two were Electron's too, and are mended in both. The pages and
 | A row of Up next that left with its menu open or the pointer on it kept both. | Back in the line, its menu opened by itself. | It is a row like any other. |
 | A change in two repositories of one name (`acme/api`, `other/api`) told them apart by it. | The second's files never shown alone; in the native app, a core at work while the pointer was on either. | Each is told by its pull request too. |
 | An error dismissed over a project stayed so after it was mended. | The same failure later not said. | It is said again. |
+| An answer refused or undone came back to a card that no longer heard its own words (the native app alone). | Enter did nothing, and what was typed there was not kept. | The card hears whichever field it shows. |
+| A project's note refused before the next frame came back with the line break its Return had made (the native app alone). | A stray line in the field. | Each time it opens it has a field of its own. |
 
 The chat that doesn't start, the retried aside, what goes beside its first words, the two closings, Abandon's question and the two repositories were Electron's too, and are mended in both.
 
 `change_track`, `merge_needs`, `what_it_made` and `kit-board`'s cards were read whole after.
 
 The core was GPUI's: two elements of one id shared what they were last told of the pointer, so with it over one each frame drew the next. Each has its own since patch 212, so no list keyed by a value does it; and what the segmented control, the select, the choices and the file chips draw has an id of its own though a value comes twice. Left: a path that shortens keeps its room by its id, so two of one id and of different rooms would still draw each other's; nothing is known to give it that.
+
+## What is drawn in part, and what is kept
+
+The renderer's kept frame, GPUI's and the kit's kept parts, the overlays, the composer, the drafts, comments and state moved from Electron, and about twenty of the newest commits, read on 25 December 2026 by a session that wrote none of it. Each mend has a test that failed before it.
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| A long message, list, code or table, drawn in part, gave a copy of all only what was drawn of it. | Copied without its middle, and nothing said so: 324 of 400 paragraphs in a test. | All of it is drawn for the copy. |
+| The blocks of a long text were known by how many were drawn before them. | What was selected in it was other words as it scrolled. | Each is known by its place in the text. |
+| A table took its name after its cells, so each row added made it another, measured afresh and shorter meanwhile. | A table of over 120 rows being written threw whoever read its middle up the page. | It is the same table, and as tall while it is measured. |
+| The composer took its emptying, as its message went, for words put in from outside: a step to take back. | Undo brought the message back, to go twice. | Its history begins again there, as in Electron. |
+| In a group that fades as one, an opaque box was taken to hide what is under it. | Nobody was seen to meet it: a change behind the box stayed undrawn. | It hides nothing in one (vendor patch 220). |
+
+All are native's alone: by reading, not run, Electron's page draws and keeps these itself, and its composer has the rule.

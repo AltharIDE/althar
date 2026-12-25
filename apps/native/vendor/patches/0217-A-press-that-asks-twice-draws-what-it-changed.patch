@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 09:15:55 +0000
+Subject: [PATCH] A press that asks twice draws what it changed
+
+Window::refresh has what its handler updated drawn, and the whole window where
+nothing says what did. A handler that asked twice, as one that shuts a menu and
+then tells of it, found the list it had just taken empty, and had all of it
+drawn: a menu that opened or shut cost the window. Having told once, it means
+nothing more changed. What asks as it is drawn, put over the window by a part,
+has that part drawn next, and no longer all; and a focus moved as a frame was
+drawn has the parts drawn that asked where it is.
+---
+ gpui/src/kept.rs    | 15 +++++++++++++++
+ gpui/src/touched.rs | 13 +++++++++++--
+ gpui/src/window.rs  |  9 +++++----
+ 3 files changed, 31 insertions(+), 6 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index c33e666..8e11c73 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -1002,6 +1002,13 @@ impl Window {
+         (!self.keeping.cut && !open.is_empty()).then(|| open.iter().map(|part| part.view).collect())
+     }
+ 
++    /// As [`Self::parts_open`], but for one drawn with nothing around it, those known here: enough for the next frame, which
++    /// finds one notified from those around it.
++    pub(crate) fn parts_known(&self) -> Option<Vec<EntityId>> {
++        let open = self.keeping.open.borrow();
++        (!open.is_empty()).then(|| open.iter().map(|part| part.view).collect())
++    }
++
+     /// The part being drawn, for what it puts over the window, which reads for it.
+     pub(crate) fn open_part(&self) -> Option<Rc<Facts>> {
+         self.keeping.open.borrow().last().cloned()
+@@ -2793,6 +2800,14 @@ mod tests {
+             cx.set_global(Said);
+         };
+         assert_eq!(refreshed(cx, &both), [0, 1, 2]);
++        // What tells of a menu that shuts asks, and then the menu does, with nothing changed since: the same is asked twice.
++        let counted = rows.read_with(cx, |rows, _| rows.counted.clone());
++        let twice = move |window: &mut Window, cx: &mut App| {
++            counted.update(cx, |count, _| *count += 1);
++            window.refresh();
++        };
++        assert_eq!(refreshed(cx, &twice), [1]);
++        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+     }
+ 
+     #[gpui::test]
+diff --git a/gpui/src/touched.rs b/gpui/src/touched.rs
+index bff91c2..8d074df 100644
+--- a/gpui/src/touched.rs
++++ b/gpui/src/touched.rs
+@@ -12,6 +12,8 @@ use std::cell::{Cell, RefCell};
+ thread_local! {
+     static ENTITIES: RefCell<FxHashSet<EntityId>> = RefCell::default();
+     static GLOBALS: Cell<bool> = const { Cell::new(false) };
++    /// The handler has asked already, and what it had changed by then was told.
++    static TOLD: Cell<bool> = const { Cell::new(false) };
+     /// While a window is drawn, views and states are updated to be drawn, not changed.
+     static DRAWING: Cell<bool> = const { Cell::new(false) };
+ }
+@@ -34,12 +36,19 @@ pub(crate) fn global() {
+ pub(crate) fn begin() {
+     ENTITIES.with_borrow_mut(FxHashSet::clear);
+     GLOBALS.set(false);
++    TOLD.set(false);
+ }
+ 
+-/// The entities changed since the handler began or last asked; none where that isn't all that may have changed.
++/// The entities changed since the handler began or last asked; none where that isn't all that may have changed. One that
++/// asks again having changed nothing since, as what shuts a menu does after what the menu tells of it, asks for what it
++/// told the first time: an empty set.
+ pub(crate) fn take() -> Option<FxHashSet<EntityId>> {
+     let entities = ENTITIES.with_borrow_mut(std::mem::take);
+-    (!GLOBALS.replace(false) && !entities.is_empty()).then_some(entities)
++    let known = !GLOBALS.replace(false) && (!entities.is_empty() || TOLD.get());
++    if known {
++        TOLD.set(true);
++    }
++    known.then_some(entities)
+ }
+ 
+ /// Runs `draw`, in which nothing is changed.
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 8cd5a2b..c3518d5 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -3611,7 +3611,8 @@ impl Window {
+             }
+         } else {
+             // By what goes by a size only known now, or the like: what it is in, as the next frame begins.
+-            match self.parts_open() {
++            // What is put over the window is in the part that put it there, whatever that one is in.
++            match self.parts_known() {
+                 Some(parts) => self.refresh_parts.extend(parts),
+                 None => self.refresh_whole(),
+             }
+@@ -3644,7 +3645,7 @@ impl Window {
+ 
+     /// Has the window drawn again, each part kept in it from the last frame where nothing it asked of the window answers
+     /// otherwise now: where the focus is, and what the person last pressed (`kept.rs`).
+-    pub(crate) fn draw_what_changed(&mut self) {
++    pub fn draw_what_changed(&mut self) {
+         if self.invalidator.not_drawing() {
+             self.invalidator.set_dirty(true);
+         }
+@@ -5468,9 +5469,9 @@ impl Window {
+         // schedule another frame here to render the new focus state and dispatch the
+         // resulting focus events.
+         let parts = mem::take(&mut self.refresh_parts);
+-        if mem::take(&mut self.refresh_once_drawn) || self.focus != focus_before_listeners {
++        if mem::take(&mut self.refresh_once_drawn) {
+             self.refresh_whole();
+-        } else if !parts.is_empty() {
++        } else if !parts.is_empty() || self.focus != focus_before_listeners {
+             for part in parts {
+                 self.invalidator.dirty_view(part);
+             }

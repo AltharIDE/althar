@@ -881,4 +881,59 @@ mod tests {
             assert!(!neither, "at {width}");
         }
     }
+
+    /// Two popovers beside a part that has nothing to do with them: opening the second shuts the first.
+    struct Two {
+        first: Rc<Cell<bool>>,
+        beside: Rc<Cell<usize>>,
+    }
+
+    impl Render for Two {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Two>) -> impl IntoElement {
+            let beside = self.beside.clone();
+            let kept_first = window.use_keyed_state("first", cx, |_, _| overlay::Kept::new(false));
+            let first = overlay::Changer::new(&kept_first, None, None);
+            self.first.set(first.shown(cx));
+            let kept_second =
+                window.use_keyed_state("second", cx, |_, _| overlay::Kept::new(false));
+            let second = overlay::Changer::new(&kept_second, None, {
+                let first = first.clone();
+                Some(Rc::new(
+                    move |open: bool, window: &mut Window, cx: &mut App| {
+                        first.change(!open, window, cx);
+                    },
+                ))
+            });
+            let part = kept("beside", (), move |_, _| {
+                beside.set(beside.get() + 1);
+                div().size(px(20.))
+            });
+            let press = div()
+                .id("press")
+                .size(px(20.))
+                .on_click(move |_, window, cx| second.change(!second.shown(cx), window, cx));
+            div().size_full().child(press).child(part)
+        }
+    }
+
+    /// One press that moves two overlays asks for the frame twice, with nothing changed between: what the two hold is drawn
+    /// again, and nothing else is.
+    #[test]
+    fn a_press_that_moves_two_overlays_draws_no_part_that_reads_neither() {
+        let mut app = app();
+        let (first, beside) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
+        let (_, cx) = app.add_window_view(|_, _| Two {
+            first: first.clone(),
+            beside: beside.clone(),
+        });
+        cx.run_until_parked();
+        for shown in [false, true] {
+            beside.set(0);
+            cx.simulate_click(point(px(10.), px(10.)), Modifiers::default());
+            cx.run_until_parked();
+            assert_eq!(first.get(), shown);
+            assert_eq!(beside.get(), 0);
+            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        }
+    }
 }

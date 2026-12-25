@@ -79,6 +79,7 @@ use crate::model::Scope;
 use crate::navigation::origins::{Origins, on_view};
 use crate::navigation::tabs::{self, TabPlace, Tabs, TabsState};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
+use crate::shared::code::view::find_ahead;
 use crate::shared::composer::comments::Comments;
 use crate::shared::composer::open_coordinator::Coordinators;
 use crate::shared::conversation::live_thread::Composing;
@@ -1062,6 +1063,11 @@ impl WindowView {
                 {
                     this.navigator.prepare(&place);
                     this.sync(cx);
+                    if let (At::Thread { thread_id }, Some(workspace)) =
+                        (&place.at, this.opened.get(&place.workspace))
+                    {
+                        find_ahead(workspace, thread_id);
+                    }
                 }
             });
         })

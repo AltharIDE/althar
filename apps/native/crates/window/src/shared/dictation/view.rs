@@ -379,11 +379,22 @@ mod tests {
         let (_, cx) = cx.add_window_view(|_, _| Over);
         cx.simulate_resize(size(px(900.), px(600.)));
         cx.run_until_parked();
+        // It rises in from nothing: at rest, which every system's first frame isn't.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        // What paints the corner at its foot: the middle of a round box is painted square, inside its corners.
         let corners = cx.update(|window, _| {
             let quads = window.painted_quads().into_iter();
-            (quads.filter(|quad| quad.bounds.size.width.as_f32() >= 430.))
-                .map(|quad| quad.corner_radii.bottom_left.as_f32())
-                .collect::<Vec<_>>()
+            (quads.filter(|quad| {
+                let (at, seen) = (quad.bounds.bottom_left(), quad.content_mask.bounds);
+                quad.bounds.size.width.as_f32() >= 430.
+                    && seen.left() <= at.x
+                    && seen.bottom() >= at.y
+            }))
+            .map(|quad| quad.corner_radii.bottom_left.as_f32())
+            .collect::<Vec<_>>()
         });
         assert!(
             !corners.is_empty() && corners.iter().all(|radius| *radius > 8.),
