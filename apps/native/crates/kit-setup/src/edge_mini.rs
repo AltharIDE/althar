@@ -17,6 +17,7 @@ use althar_kit::{
     },
     theme::colour,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, IntoElement, ParentElement as _, RenderOnce, Rgba, Styled as _, Window, div,
     px,
@@ -129,6 +130,18 @@ fn light(windows: bool, cx: &App) -> AnyElement {
 }
 
 /// The tray's caret: a corner 3 by 3, its top and left edges drawn 1px, turned 45°.
+/// The date's two lines. Under a `zoom` Chromium keeps the gap between them, zoomed, to a 64th of a px, rounded down, before it
+/// lays anything out: a hair less, by which the second starts a pixel higher.
+fn date(scale: Option<f32>) -> El {
+    span("date")
+        .when_some(scale, |date, scale| {
+            let gap = (scale * 64.).floor() / 64. / scale;
+            date.style("gap", format!("{gap}px"))
+        })
+        .child(El::new().tag("i"))
+        .child(El::new().tag("i"))
+}
+
 fn caret(cx: &App) -> El {
     let ink = match cx.theme().appearance {
         althar_kit::Appearance::Light => "rgba(20,20,28,0.6)",
@@ -204,11 +217,7 @@ impl RenderOnce for EdgeMini {
                             .child(El::new().tag("svg").styling(Logo::new().size(8.))),
                     )
                     .child(span("glyph"))
-                    .child(
-                        span("date")
-                            .child(El::new().tag("i"))
-                            .child(El::new().tag("i")),
-                    ),
+                    .child(date(scale)),
             ),
             EdgeSpot::LinuxTray | EdgeSpot::WindowOnly => {
                 let end = span("end");

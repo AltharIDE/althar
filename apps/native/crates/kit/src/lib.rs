@@ -47,5 +47,6 @@ pub use theme::{ActiveTheme, Appearance, Contrast, Theme, show_scrollbars};
 /// Loads the kit's fonts and puts its theme in place, on paper: light is the default appearance (DESIGN.md).
 pub fn init(cx: &mut gpui_kit::App) {
     fonts::load(cx);
+    gpui_kit::find_words_with(text::words::word_breaks);
     Theme::set(Appearance::Light, cx);
 }

@@ -479,7 +479,7 @@ impl RenderOnce for ChatList {
                 .default_open(archived.iter().any(|chat| Some(&chat.id) == open.as_ref()))
                 .child(DisclosureTrigger::new(line))
                 .child(Fold::new().bleed(false).child(inside));
-            lists = lists.child(el(&STYLES, "archived").styling(fold));
+            lists = lists.child(el(&STYLES, "archived").holding().styling(fold));
         }
         list.child(lists)
             .child(el(&STYLES, "note").tag("p").text(text.note))

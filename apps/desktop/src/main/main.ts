@@ -29,6 +29,7 @@ import { showMenu } from './windows/menu'
 import { FILE_SCHEME, VIEWER_SCHEME } from './files/fileAddress'
 import { homePictures } from './workspaces/pictures'
 import { PICTURE_SCHEME } from './places/pictureAddress'
+import { answerLicences } from './places/licences'
 import { answerPlaces, taskFoldersAtStart } from './places/places'
 import { askingToQuit } from './quit/quit'
 import { startReports } from './report/reports'
@@ -237,6 +238,8 @@ const preferences = holdPreferences({
     if (key === 'showLoad') runtime.meter()
     if (key === 'commandLine') runtime.commandLine()
     attention.count(now)
+    // Every window shows it, whichever it was changed in: Settings open in another says what holds.
+    for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:preferences-kept', now)
   },
 })
 
@@ -399,6 +402,8 @@ answerPlaces({
   told: (chosen) => runtime.post({ type: 'task-root', chosen }),
   onThisComputer,
 })
+
+answerLicences(logs)
 
 /* What the window asks of the system around it: the Dock's icon, an editor's, alert sounds, a token on the clipboard (system/system.ts). */
 const system = answerSystem({ here, profile: () => locations().profile, onThisComputer })
