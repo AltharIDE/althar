@@ -125,10 +125,10 @@ export const text = {
   stoppedBy: stepText.stoppedBy,
 }
 
-/** Closing settled tasks' pull requests from their rows: the one closing now, the last that failed and why, and how to close one. */
+/** Closing settled tasks' pull requests from their rows: the tasks whose one closes now, those whose last close failed and why, and how to close one. */
 export interface ClosingPullRequests {
-  readonly busy: string | null
-  readonly failed: { readonly taskId: string; readonly message: string } | null
+  readonly busy: ReadonlySet<string>
+  readonly failed: ReadonlyMap<string, string>
   readonly close: (taskId: string, url: string) => void
 }
 
@@ -1723,9 +1723,9 @@ export function BoardView({
                             action: {
                               label: text.closeChange(named),
                               onAction: () => closing.close(work.taskId, change.url),
-                              busy: closing.busy === work.taskId,
+                              busy: closing.busy.has(work.taskId),
                             },
-                            ...(closing.failed?.taskId === work.taskId ? { error: closing.failed.message } : {}),
+                            ...(closing.failed.has(work.taskId) ? { error: closing.failed.get(work.taskId)! } : {}),
                           }
                         : {})}
                       at={work.settledAt === null ? '' : ago(work.settledAt, new Date(now))}
