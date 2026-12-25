@@ -94,11 +94,12 @@ jobs:
           kept now
           for head in $(node -p 'JSON.parse(process.env.HEADS).join(" ")'); do
             git fetch -q --depth 1 origin "$head"
-            git checkout -q "$head" -- .
+            # Whole, without the files that came since.
+            git checkout -qf "$head"
             bun scripts/package/program.ts --features test-hooks
             kept "$head"
           done
-          git checkout -q "$GITHUB_SHA" -- .
+          git checkout -qf "$GITHUB_SHA"
       - name: By turns
         if: inputs.heads
         timeout-minutes: 30
