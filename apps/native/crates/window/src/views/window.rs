@@ -28,8 +28,8 @@ use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Context, Div, Entity, FocusHandle, FontWeight,
-    HeldStates, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
+    AnyElement, AnyView, App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle,
+    FontWeight, HeldStates, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
     KeystrokeEvent, ModifiersChangedEvent, ParentElement, Render, Role, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, WindowId, div,
     px,
@@ -44,6 +44,7 @@ use althar_kit_screens::not_open::{
 mod bar;
 mod links;
 
+use super::opening::{Opening, Opens};
 use super::style::{self, EDGE, GAP, colour, theme};
 use super::{
     Goes, Going, HomeScreen, Live, NewProjectScreen, ProjectScreen, SettingsScreen, SettingsState,
@@ -87,6 +88,7 @@ use crate::shared::words::device;
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::around::Around;
+use althar_kit::css::el::stacked;
 use althar_kit::dom::InFront;
 
 /// What the person asks of a workspace that couldn't open or stopped, which the app does.
@@ -102,6 +104,15 @@ pub enum Ask {
     DrawAgain(String),
 }
 
+/// Where a version of Althar is downloaded from; the newest, where none is named (the renderer's `links.ts`).
+fn release_of(version: Option<&str>) -> String {
+    let releases = "https://github.com/AltharIDE/althar/releases";
+    match version {
+        Some(version) => format!("{releases}/tag/v{version}"),
+        None => format!("{releases}/latest"),
+    }
+}
+
 /// A saved workspace elsewhere, by the id the app keeps it by: what its window shows while it opens.
 pub type Elsewhere = Rc<dyn Fn(&str) -> Option<althar_client::elsewhere::model::RemoteWorkspace>>;
 
@@ -114,6 +125,12 @@ struct ProjectsRead {
     objects: Arc<ShownById>,
     projects: Rc<Vec<ProjectSummary>>,
 }
+
+/// What the window reads of its own workspace's projects is something else than it was: heard while it is parked too,
+/// when nothing draws it.
+pub struct ProjectsMoved;
+
+impl EventEmitter<ProjectsMoved> for WindowView {}
 
 /// The workspaces' menu at the end of the bar, for the workspace the window is on, where the app gives one.
 pub type MenuOf =
@@ -227,8 +244,8 @@ struct Welcomed {
 }
 
 pub struct WindowView {
-    /// It opens under the light and the mark, and hasn't yet been kept from it.
-    launches: bool,
+    /// How it opens, under the light and the mark.
+    opening: Opening,
     /// The workspace it is a window on, whose tabs and places it keeps: this computer's (`HERE`), or a saved one.
     on: String,
     workspaces: Rc<Workspaces>,
@@ -319,6 +336,8 @@ pub struct WindowView {
     /// What waits in each project while a merge in it is under way, and what draws the bar again as one moves.
     yours: Option<(Yours, Task<()>)>,
     waiting: HashMap<String, usize>,
+    /// Its own workspace's projects as last told ([`ProjectsMoved`]).
+    told: Option<Rc<Vec<ProjectSummary>>>,
     looking: Option<Task<()>>,
     /// The window's listener on the workspaces, and what hears it on this thread.
     hearing: u64,
@@ -371,7 +390,7 @@ impl WindowView {
             }
         });
         let mut window = WindowView {
-            launches: launches(),
+            opening: Opening::of_a_window(),
             on: on.to_owned(),
             workspaces: workspaces.clone(),
             chrome: super::WindowChrome::default(),
@@ -386,7 +405,7 @@ impl WindowView {
             phones: None,
             links: Links::default(),
             around: cx.new(|cx| Around::new(runtime, host.clone(), cx)),
-            preferences: PreferenceStore::new(host.clone()),
+            preferences: super::preferences(&host, cx),
             settings: HashMap::new(),
             new_projects: HashMap::new(),
             kept_chats: None,
@@ -422,6 +441,7 @@ impl WindowView {
             warm: None,
             yours: None,
             waiting: HashMap::new(),
+            told: None,
             looking: None,
             hearing,
             parked: false,
@@ -1174,6 +1194,17 @@ impl WindowView {
         }
         self.first_screen(cx);
         self.keep_warm(cx);
+        self.tell_projects(cx);
+    }
+
+    fn tell_projects(&mut self, cx: &mut Context<WindowView>) {
+        let Some(projects) = self.projects_of(&self.on, cx) else {
+            return;
+        };
+        if !(self.told.as_ref()).is_some_and(|told| Rc::ptr_eq(told, &projects)) {
+            self.told = Some(projects);
+            cx.emit(ProjectsMoved);
+        }
     }
 
     /// The first screen, made once this computer's projects are read and there is none, and let go once it is over.
@@ -1822,6 +1853,15 @@ impl WindowView {
                     .into_any_element();
                 return Some((page, true));
             }
+            Some(Standing::Stopped(Stop::Newer { version })) => {
+                let release = release_of(version.as_deref());
+                let page = DataNotMoved::new("data-not-moved", StoppedAt::Newer, None, "")
+                    .version(version.map(SharedString::from));
+                let page = dressed!(page)
+                    .on_get(move |_, cx| super::host(cx).open_page(&release))
+                    .into_any_element();
+                return Some((page, true));
+            }
             Some(Standing::Stopped(Stop::GaveUp { code })) => {
                 let runtime = words().main.app.runtime;
                 centred(
@@ -2106,28 +2146,13 @@ impl Render for WindowView {
         loops::drawn_by(window);
         let page = self.page(window, cx);
         match self.launching(cx) {
-            Some(launch) => page.relative().child(launch),
+            // Over the bar too, which stands before the rest of the window.
+            Some(launch) => page
+                .relative()
+                .child(stacked(launch, althar_tokens::Z_FLOAT + 1)),
             None => page,
         }
     }
-}
-
-/// Whether a window opens under the light and the mark: always, but in an app the end-to-end specs drive, where one that
-/// is about it asks for it (`ALTHAR_LAUNCH=play`) and the rest go straight to what they are about.
-fn launches() -> bool {
-    #[cfg(feature = "test-hooks")]
-    if std::env::var_os("ALTHAR_DRIVER").is_some() {
-        return std::env::var("ALTHAR_LAUNCH").is_ok_and(|asked| asked == "play");
-    }
-    true
-}
-
-/// How far the window's opening is: what it opens onto is waited for, is there, or can't be shown.
-enum Opens {
-    Waits,
-    Ready,
-    /// A page says why it doesn't open, which nothing plays over.
-    Says,
 }
 
 impl WindowView {
@@ -2157,22 +2182,41 @@ impl WindowView {
 
     /// What the window opens under, until it has (screens/Launch): the light and the mark where there is no project yet,
     /// and where there is something to come back to, the mark a moment.
-    fn launching(&mut self, cx: &App) -> Option<Launch> {
-        if !self.launches {
-            return None;
-        }
-        let workspace = &self.navigator.asked().workspace;
-        let ready = match self.opens(workspace, cx) {
-            Opens::Says => {
-                self.launches = false;
-                return None;
-            }
-            Opens::Ready => true,
-            Opens::Waits => false,
-        };
-        let projects = self.projects_of(workspace, cx);
+    fn launching(&mut self, cx: &mut App) -> Option<Launch> {
+        let workspace = self.navigator.asked().workspace.clone();
+        let opens = self.opens(&workspace, cx);
+        let known = self.opening.settled() || self.first_known(&workspace, cx);
+        let opens = self
+            .opening
+            .onto(opens, known, cx.background_executor().now());
+        let projects = self.projects_of(&workspace, cx);
         let comes_back = projects.is_some_and(|projects| !projects.is_empty());
-        Some(Launch::new("launch").ready(ready).quick(comes_back))
+        let (ready, quick) = self.opening.now(opens, workspace == HERE, comes_back)?;
+        Some(Launch::new("launch").ready(ready).quick(quick))
+    }
+
+    /// Whether it is known what a window with no project comes to first: the welcome, once it is made, or the home, which
+    /// the person's chats keep.
+    fn first_known(&self, workspace: &str, cx: &mut App) -> bool {
+        if !matches!(self.navigator.asked().at, At::Home { .. }) {
+            return true;
+        }
+        let Some(projects) = self.projects_of(workspace, cx) else {
+            return false;
+        };
+        let (welcome, chats) = match workspace == HERE {
+            true => (self.start.is_some(), self.kept_chats.as_ref()),
+            false => {
+                let welcomed = self.welcomes.get(workspace);
+                let made = welcomed.is_some_and(|one| one.screen.is_some());
+                (made, welcomed.map(|one| &one.chats))
+            }
+        };
+        !projects.is_empty()
+            || welcome
+            || chats.is_some_and(|(chats, _)| {
+                chats.update(cx, |chats, cx| chats.kept(cx)) == Some(true)
+            })
     }
 
     /// Where the page starts, under the bar: nothing to see or to reach, but where Tab goes on from once what was

@@ -897,6 +897,7 @@ impl RenderOnce for ModelBrowser {
             )
             .child(dialog);
         WithOverlay::new(
+            id.clone(),
             div().size(px(0.)),
             Some(InLayer::new(Some(layer), portal).into_any_element()),
             althar_tokens::Z_DIALOG,

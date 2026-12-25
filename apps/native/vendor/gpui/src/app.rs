@@ -1650,23 +1650,29 @@ impl App {
     ) {
         let mut tracked_entities =
             std::mem::take(self.tracked_entities.entry(window_handle.id).or_default());
-        for entity in tracked_entities.iter() {
-            self.window_invalidators_by_entity
-                .entry(*entity)
-                .and_modify(|windows| {
-                    windows.remove(&window_handle.id);
-                });
-        }
+        // Most are read in every frame: only what differs from the last is told.
+        tracked_entities.retain(|entity| {
+            let read = entities.contains(entity);
+            if !read && let Some(windows) = self.window_invalidators_by_entity.get_mut(entity) {
+                windows.remove(&window_handle.id);
+            }
+            read
+        });
+        // With one window, it is the last that drew all it drew.
+        let alone = self.windows.len() == 1;
         for entity in entities.iter() {
-            self.window_invalidators_by_entity
-                .entry(*entity)
-                .or_default()
-                .insert(window_handle.id, invalidator.clone());
-            self.current_window_by_entity
-                .insert(*entity, window_handle.id);
+            let new = tracked_entities.insert(*entity);
+            if new {
+                self.window_invalidators_by_entity
+                    .entry(*entity)
+                    .or_default()
+                    .insert(window_handle.id, invalidator.clone());
+            }
+            if new || !alone {
+                self.current_window_by_entity
+                    .insert(*entity, window_handle.id);
+            }
         }
-        tracked_entities.clear();
-        tracked_entities.extend(entities.iter().copied());
         self.tracked_entities
             .insert(window_handle.id, tracked_entities);
     }
@@ -3668,13 +3674,21 @@ impl App {
                     cx.windows.remove(window_id);
                     if let Some(tracked) = cx.tracked_entities.remove(&window_id) {
                         for entity_id in tracked {
+                            let mut other = None;
                             if let Some(windows) =
                                 cx.window_invalidators_by_entity.get_mut(&entity_id)
                             {
                                 windows.remove(&window_id);
+                                other = windows.keys().next().copied();
                             }
                             if cx.current_window_by_entity.get(&entity_id) == Some(&window_id) {
-                                cx.current_window_by_entity.remove(&entity_id);
+                                // Another that shows it goes on as its window.
+                                match other {
+                                    Some(other) => {
+                                        cx.current_window_by_entity.insert(entity_id, other)
+                                    }
+                                    None => cx.current_window_by_entity.remove(&entity_id),
+                                };
                             }
                         }
                     }
@@ -4439,6 +4453,72 @@ mod test {
         });
 
         assert_eq!(*observation_count.borrow(), 2);
+    }
+
+    /// What two windows show draws both as it changes, and only those that show it still; and one of them closed, the other
+    /// goes on as its window.
+    #[gpui::test]
+    fn test_what_windows_read_is_told_as_it_changes(cx: &mut TestAppContext) {
+        struct Reads {
+            shown: crate::Entity<usize>,
+            reads: bool,
+            drawn: Rc<Cell<usize>>,
+        }
+        impl Render for Reads {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                self.drawn.set(self.drawn.get() + 1);
+                let shown = self.reads.then(|| *self.shown.read(cx));
+                crate::ParentElement::children(crate::div(), shown.map(|shown| shown.to_string()))
+            }
+        }
+        let shown = cx.new(|_| 0);
+        let windows = [(); 2].map(|_| {
+            let drawn = Rc::new(Cell::new(0));
+            let (shown, counts) = (shown.clone(), drawn.clone());
+            let window = cx.add_window(|_, _| Reads {
+                shown,
+                reads: true,
+                drawn: counts,
+            });
+            (window, drawn)
+        });
+        cx.run_until_parked();
+        let drawn = |cx: &mut TestAppContext| {
+            for (_, drawn) in &windows {
+                drawn.set(0);
+            }
+            shown.update(cx, |shown, cx| {
+                *shown += 1;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            windows.each_ref().map(|(_, drawn)| drawn.get() > 0)
+        };
+        for _ in 0..3 {
+            assert_eq!(drawn(cx), [true, true]);
+        }
+        let reads = |reads: bool, cx: &mut TestAppContext| {
+            let read = windows[1].0.update(cx, |this, _, cx| {
+                this.reads = reads;
+                cx.notify();
+            });
+            read.expect("it is open");
+            cx.run_until_parked();
+        };
+        reads(false, cx);
+        assert_eq!(drawn(cx), [true, false]);
+        reads(true, cx);
+        assert_eq!(drawn(cx), [true, true]);
+
+        let closed = windows[1]
+            .0
+            .update(cx, |_, window, _| window.remove_window());
+        closed.expect("it was open");
+        cx.run_until_parked();
+        assert_eq!(drawn(cx), [true, false]);
+        let of = shown.downgrade();
+        let window = of.update_in(cx, |_, window, _| window.window_handle().window_id());
+        assert_eq!(window.ok(), Some(windows[0].0.window_id()));
     }
 
     #[gpui::test]

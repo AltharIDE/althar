@@ -15,6 +15,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use althar_client::kept;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
@@ -211,15 +212,32 @@ pub fn file_in(profile: &Path) -> PathBuf {
     profile.join("desktop.json")
 }
 
+/// What the file is as it is read.
+enum Read {
+    Object(Kept),
+    /// There, and not an object.
+    Damaged,
+    /// There, and the system doesn't give it now.
+    Withheld(io::Error),
+}
+
+fn look(profile: &Path) -> Read {
+    let bytes = match kept::read(&file_in(profile)) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Read::Object(Kept::default()),
+        Err(error) => return Read::Withheld(error),
+    };
+    match serde_json::from_slice::<Json>(&bytes) {
+        Ok(Json::Object(entries)) => Read::Object(Kept(entries)),
+        _ => Read::Damaged,
+    }
+}
+
 /// What the file holds, nothing where there is none, and whether it is there but couldn't be read as an object.
 pub fn read_file(profile: &Path) -> (Kept, bool) {
-    let text = match fs::read_to_string(file_in(profile)) {
-        Ok(text) => text,
-        Err(error) => return (Kept::default(), error.kind() != io::ErrorKind::NotFound),
-    };
-    match serde_json::from_str::<Json>(&text) {
-        Ok(Json::Object(entries)) => (Kept(entries), false),
-        _ => (Kept::default(), true),
+    match look(profile) {
+        Read::Object(kept) => (kept, false),
+        Read::Damaged | Read::Withheld(_) => (Kept::default(), true),
     }
 }
 
@@ -231,15 +249,22 @@ pub fn read(profile: &Path) -> Kept {
 /// One write at a time in this process, so two at once can't each keep the other's old value.
 static WRITING: Mutex<()> = Mutex::new(());
 
-/// Keeps one key, and whatever else the file holds, making the profile where there is none.
+/// Keeps one key, and whatever else the file holds, making the profile where there is none. A file that can't be read now is
+/// left alone, as its other keys would go; one that isn't an object is put beside it first.
 pub fn write(profile: &Path, key: &str, value: Json) -> io::Result<()> {
     let _one = WRITING.lock().unwrap_or_else(|held| held.into_inner());
-    let mut kept = read(profile);
-    kept.set(key, value);
     fs::create_dir_all(profile)?;
-    let next = profile.join(format!("desktop.json.{}.next", std::process::id()));
-    fs::write(&next, kept.text())?;
-    fs::rename(&next, file_in(profile))
+    let file = file_in(profile);
+    let mut now = match look(profile) {
+        Read::Object(kept) => kept,
+        Read::Damaged => {
+            kept::put_aside(&file)?;
+            Kept::default()
+        }
+        Read::Withheld(error) => return Err(error),
+    };
+    now.set(key, value);
+    kept::write(&file, now.text().as_bytes())
 }
 
 /// Keeps one key with a value as serde has it.
@@ -303,5 +328,31 @@ mod tests {
         assert!(read_file(dir.path()).1);
         fs::write(file_in(dir.path()), "{not json").unwrap();
         assert!(read_file(dir.path()).1);
+    }
+
+    #[test]
+    fn puts_a_damaged_file_beside_before_it_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(file_in(dir.path()), "{\"icon\": \"ink\", half").unwrap();
+        write(dir.path(), "badge", Json::Bool(true)).unwrap();
+        assert_eq!(read(dir.path()).value("badge"), Value::Bool(true));
+        let aside = (fs::read_dir(dir.path()).unwrap().flatten())
+            .find(|entry| entry.file_name().to_string_lossy().contains("damaged"))
+            .expect("the damaged one beside it");
+        assert_eq!(
+            fs::read_to_string(aside.path()).unwrap(),
+            "{\"icon\": \"ink\", half"
+        );
+    }
+
+    /// A folder in the file's place is there and can't be read, as a file the system withholds is, whoever runs the test.
+    #[test]
+    fn never_writes_over_a_file_it_cant_read() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(file_in(dir.path())).unwrap();
+        assert!(read_file(dir.path()).1);
+        assert!(write(dir.path(), "badge", Json::Bool(true)).is_err());
+        assert!(file_in(dir.path()).is_dir());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }

@@ -947,7 +947,7 @@ fn finding_row(
                 empty: Some(t.empty_reason.into()),
             },
         });
-        main = main.child(el(&STYLES, "form").styling(form));
+        main = main.child(el(&STYLES, "form").holding().styling(form));
     }
 
     li = li

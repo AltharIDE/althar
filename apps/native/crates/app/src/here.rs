@@ -159,6 +159,9 @@ impl Here {
                     Stopped::Held => Stop::ProfileInUse {
                         reason: shown.reason,
                     },
+                    Stopped::Newer => Stop::Newer {
+                        version: shown.version,
+                    },
                     Stopped::Moving | Stopped::Copying => Stop::NotMoved {
                         stopped: if shown.stopped == Stopped::Moving {
                             NotMoved::Moving

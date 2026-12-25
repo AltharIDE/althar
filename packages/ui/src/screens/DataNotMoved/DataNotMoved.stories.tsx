@@ -77,3 +77,24 @@ export const CopyNotMade: Story = {
     await expect(page.getByRole('region', { name: 'What stopped it' })).toHaveTextContent('ENOSPC')
   },
 }
+
+/** A newer Althar moved the data on: which one opened it last, and the way to it. Nothing went wrong, so nothing is reported. */
+export const OlderThanTheData: Story = {
+  args: { stopped: 'newer', backup: null, version: '0.15.0', onGet: fn() },
+  play: async ({ args, canvasElement }) => {
+    const page = within(canvasElement)
+    await expect(page.getByRole('heading', { name: 'This Althar is older than your data' })).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveTextContent('Install 0.15.0 or later to open it.')
+    await expect(page.queryByRole('button', { name: 'Report this' })).toBeNull()
+    await userEvent.click(page.getByRole('button', { name: 'Download Althar 0.15.0' }))
+    await expect(args.onGet).toHaveBeenCalledOnce()
+  },
+}
+
+/** The same, where nothing says which version that was. */
+export const OlderThanTheDataByAnUnknown: Story = {
+  args: { stopped: 'newer', backup: null, version: null, onGet: fn() },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('button', { name: 'Download the newest Althar' })).toBeVisible()
+  },
+}

@@ -104,7 +104,7 @@ impl ServicesOptions {
             packaged: packaged(),
             test_hooks,
             started,
-            argv: std::env::args().collect(),
+            argv: crate::arguments(),
             hooks: None,
             update_changed: None,
             online_changed: None,
@@ -214,6 +214,8 @@ pub struct Services {
     updates: Updates,
     reports: Reports,
     asks: Arc<Asks>,
+    /// The runtime that runs now couldn't open the store.
+    unopened: AtomicBool,
     /// The runtime, once it is up.
     runtime: Arc<OnceLock<Arc<Runtime>>>,
     sealing: OnceLock<Sealing>,
@@ -396,6 +398,7 @@ impl Services {
             updates,
             reports,
             asks,
+            unopened: AtomicBool::new(false),
             runtime,
             sealing: OnceLock::new(),
             window: options.window,
@@ -488,6 +491,7 @@ impl Services {
     pub fn heard(&self, event: &RuntimeEvent) {
         match event {
             RuntimeEvent::Started { pid, .. } => {
+                self.unopened.store(false, Ordering::SeqCst);
                 self.launch.mark("runtime-start", None, None);
                 self.log.info("Runtime started", &[("pid", (*pid).into())]);
                 self.watch_attention();
@@ -553,6 +557,7 @@ impl Services {
             }
             FromRuntime::Crash { crash } => self.crash_reports.from_runtime(crash),
             FromRuntime::StoreFailed { .. } | FromRuntime::ProfileInUse { .. } => {
+                self.unopened.store(true, Ordering::SeqCst);
                 // What stopped it goes in main's log too, so a report of it carries it. A profile in use is the
                 // person's to put right, not an error.
                 if let Some(failure) = store_failure_of(said) {
@@ -560,6 +565,17 @@ impl Services {
                         self.log.info(
                             "Profile is open in another Althar or the command line",
                             &[("reason", failure.reason.into())],
+                        );
+                    } else if failure.stopped == Stopped::Newer {
+                        self.log.info(
+                            "The store is a newer Althar’s",
+                            &[
+                                ("reason", failure.reason.into()),
+                                (
+                                    "version",
+                                    failure.version.unwrap_or_else(|| "unknown".into()).into(),
+                                ),
+                            ],
                         );
                     } else {
                         let stopped = if failure.stopped == Stopped::Moving {
@@ -648,6 +664,11 @@ impl Services {
             |message| runtime.post(message),
             wait,
         )
+    }
+
+    /// Whether the runtime that runs now said it can't serve the profile: nothing of the person's runs in it, nor will.
+    pub fn unopened(&self) -> bool {
+        self.unopened.load(Ordering::SeqCst)
     }
 
     /// Asks the runtime what Quit would stop, waiting at most `wait`; none where it isn't there or didn't say.
@@ -857,6 +878,16 @@ mod tests {
             usage_at: 1,
         }));
         services.first_screen();
+        // One that can't open the store says so, until another starts.
+        services.heard(&RuntimeEvent::Said(FromRuntime::StoreFailed {
+            stopped: "newer".into(),
+            backup: None,
+            reason: "newer".into(),
+            version: None,
+        }));
+        assert!(services.unopened());
+        services.heard(&RuntimeEvent::Started { launch: 2, pid: 2 });
+        assert!(!services.unopened());
         services.heard(&RuntimeEvent::Exited {
             launch: 1,
             code: Some(1),

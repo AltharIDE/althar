@@ -524,6 +524,10 @@ impl RenderOnce for Menu {
                     if !event.modifiers.control {
                         let next = !changer.shown(cx);
                         changer.change(next, window, cx);
+                        // The focus isn't the button's until the menu gives it back, showing it as what had it did.
+                        if next {
+                            window.prevent_default();
+                        }
                     }
                 }
             })
@@ -620,7 +624,7 @@ impl RenderOnce for Menu {
             .into_any_element()
         });
 
-        WithOverlay::new(trigger, panel, tokens::Z_POPOVER)
+        WithOverlay::new(id.clone(), trigger, panel, tokens::Z_POPOVER)
     }
 }
 

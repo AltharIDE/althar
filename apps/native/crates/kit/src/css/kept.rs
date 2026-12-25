@@ -46,6 +46,8 @@ struct Around {
     /// The page's, where that is one a part set anew: what opens over the window is drawn in it.
     page: Option<&'static althar_tokens::Theme>,
     layers: overlay::Within,
+    /// The overlay's it is recorded in, for the gallery and the tests: none of what it is drawn from.
+    layer: crate::observe::Layer,
     selected_in: Vec<Entity<Selection>>,
     /// Whether it is in a disabled fieldset.
     off: bool,
@@ -81,6 +83,7 @@ impl Surroundings for Kit {
             theme: cx.global::<Theme>().tokens,
             page: retheme::around(),
             layers: overlay::Within::now(),
+            layer: crate::observe::Layer::now(),
             selected_in: selection::around(),
             off: fieldset_disabled(cx),
             holding: sticky::Around::now(),
@@ -146,9 +149,11 @@ impl Surroundings for Kit {
                 (around.layers).run(|| {
                     selection::within_all(&around.selected_in, || {
                         retheme::within_page(around.page, || {
-                            around
-                                .holding
-                                .within(|| within_fieldset(around.off, cx, |cx| draw(cx)))
+                            around.holding.within(|| {
+                                within_fieldset(around.off, cx, |cx| {
+                                    around.layer.within(|| draw(cx))
+                                })
+                            })
                         })
                     })
                 })

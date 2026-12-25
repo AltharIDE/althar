@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::pin::Pin;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::task::{Context, Poll};
 
 use althar_contract::{Client, HeardAttention};
@@ -25,6 +25,7 @@ use futures_lite::{Stream, StreamExt};
 
 use super::cancel::Cancel;
 use crate::errors::Failed;
+use crate::workspaces::{HERE, Standing, Workspaces};
 
 /// What a workspace said, as its runtime said it, each or the words of why it stopped.
 pub type Heard = Pin<Box<dyn Stream<Item = Result<HeardAttention, String>>>>;
@@ -180,5 +181,81 @@ impl WorkspaceAttention {
         for id in ids {
             self.forget(&id);
         }
+    }
+}
+
+/// Hears each workspace elsewhere while it is connected, as Electron's main heard each with a window connected to it: again on
+/// each connection made, whatever became of the one before.
+pub struct HeardWhileConnected {
+    attention: Rc<WorkspaceAttention>,
+    workspaces: Weak<Workspaces>,
+    /// The connections heard, by the workspace each is to.
+    heard: RefCell<HashMap<String, String>>,
+}
+
+impl HeardWhileConnected {
+    pub fn new(
+        attention: Rc<WorkspaceAttention>,
+        workspaces: &Rc<Workspaces>,
+    ) -> Rc<HeardWhileConnected> {
+        let this = Rc::new(HeardWhileConnected {
+            attention,
+            workspaces: Rc::downgrade(workspaces),
+            heard: RefCell::default(),
+        });
+        let hears = this.clone();
+        workspaces.subscribe(move |id| {
+            let standing = (hears.workspaces.upgrade()).and_then(|all| all.standing(id));
+            if id == HERE {
+                return;
+            }
+            if standing != Some(Standing::Connected) {
+                hears.let_go(id);
+            }
+            hears.look();
+        });
+        this
+    }
+
+    fn let_go(&self, id: &str) {
+        self.heard.borrow_mut().remove(id);
+        self.attention.forget(id);
+    }
+
+    /// A workspace's last window closed, and its connection with it.
+    pub fn closed(&self, id: &str) {
+        self.let_go(id);
+        self.look();
+    }
+
+    /// Hears each connected that isn't yet. One workspace saved twice, by SSH and paired say, is heard once, through whichever
+    /// connected first; that one gone, through the other.
+    fn look(&self) {
+        let Some(workspaces) = self.workspaces.upgrade() else {
+            return;
+        };
+        for one in workspaces.ids() {
+            if one == HERE
+                || !matches!(workspaces.standing(&one), Some(Standing::Connected))
+                || self.heard.borrow().contains_key(&one)
+            {
+                continue;
+            }
+            // One whose last window closed stands as connected, with no connection.
+            let Some(client) = workspaces.connected(&one).and_then(|link| link.client()) else {
+                continue;
+            };
+            let whose = (client.info())
+                .map(|info| info.identity.workspace_id.clone())
+                .unwrap_or_else(|| one.clone());
+            if !self.heard.borrow().values().any(|heard| *heard == whose) {
+                self.heard.borrow_mut().insert(one.clone(), whose);
+                self.attention.watch(&one);
+            }
+        }
+    }
+
+    pub fn stop(&self) {
+        self.attention.stop();
     }
 }

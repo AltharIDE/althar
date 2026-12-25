@@ -62,7 +62,7 @@ pub fn takes_lost_focus(
             }));
         });
     }
-    // Once the part has the focus, nothing that opened it still holds it: put down from here on, it stays down.
+    // What has it already waits for nothing: put down from there, it is let be.
     if opened && !to.is_focused(window) {
         let until = cx.background_executor().now() + LEAVING;
         waiting.update(cx, |waiting, _| waiting.leaving = Some(until));
@@ -80,6 +80,7 @@ pub fn takes_lost_focus(
         // Not heard where this frame is the first to listen: what it drew says whether the focus still stands.
         let moved = waiting.update(cx, |waiting, _| std::mem::take(&mut waiting.moved));
         if moved && !window.focus_stands() {
+            waiting.update(cx, |waiting, _| waiting.leaving = None);
             focus_in_view(&part, window, cx);
         }
     });

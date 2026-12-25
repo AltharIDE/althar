@@ -167,9 +167,8 @@ impl BoardScreen {
                 this.ticked = std::mem::take(&mut this.told);
             }),
             _observing: cx.observe(&live, |this: &mut BoardScreen, _, cx| {
-                // Kept hidden, it reads nothing as the store moves.
-                if this.model.shown() {
-                    this.model.refresh();
+                // Kept hidden, it reads nothing as the store moves; and what moved in another project's isn't its to draw.
+                if this.model.shown() && this.model.refresh() {
                     cx.notify();
                 }
             }),

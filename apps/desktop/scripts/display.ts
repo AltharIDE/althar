@@ -143,7 +143,8 @@ export const startXvfb = (program: string, wait = 10_000, room?: string): Xvfb =
   writeFileSync(authority, authorityFile(cookie), { mode: 0o600 })
   // The native app's pictures are the display's own, which has of a window only what is on it: room for the largest a spec asks for.
   const screen = room ?? (process.env.ALTHAR_E2E_APP === 'native' ? '1920x1200x24' : '1280x1024x24')
-  const server = spawn(program, ['-displayfd', '3', '-screen', '0', screen, '-nolisten', 'tcp', '-auth', authority], {
+  // -noreset: a display that starts over as its last window closes refuses the app that opens just then.
+  const server = spawn(program, ['-displayfd', '3', '-screen', '0', screen, '-noreset', '-nolisten', 'tcp', '-auth', authority], {
     stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
   })
   const stop = () => {

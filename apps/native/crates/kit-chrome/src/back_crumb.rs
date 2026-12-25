@@ -506,7 +506,7 @@ impl RenderOnce for BackButton {
                         .child(Picture::new(BACK_ARROW)),
                 ),
             )
-            .text(self.to)
+            .child(el(&STYLES, "to").tag("span").text(self.to))
             .finish(|host| host.observe().into_any_element())
     }
 }
@@ -518,7 +518,7 @@ mod tests {
     use gpui_kit::Role;
 
     use super::*;
-    use crate::offline::harness;
+    use crate::harness;
 
     const TITLE: &str = "Add a retry";
 

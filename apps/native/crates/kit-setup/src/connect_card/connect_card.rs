@@ -427,25 +427,25 @@ mod tests {
         );
     }
 
-    /// The focus its heading took as it opened, put down by the person, stays down.
+    /// Put down again, as by a press on nothing, its heading doesn't take the focus back: nothing that opened it is going.
     #[test]
-    fn the_focus_put_down_just_after_it_opens_stays_down() {
+    fn a_heading_whose_focus_is_put_down_lets_it_be() {
         let mut app = app();
         let cx = open(&mut app, |_, _| {
             ConnectCard::new("card", "Connect Forgejo").into_any_element()
         });
-        frame(cx);
+        for _ in 0..2 {
+            frame(cx);
+        }
         assert!(
             cx.update(|window, _| window.focus_stands()),
-            "it opens with it"
+            "it opens on it"
         );
         cx.update(|window, cx| window.blur(cx));
-        frame(cx);
-        frame(cx);
-        assert!(
-            !cx.update(|window, _| window.focus_stands()),
-            "it took it back"
-        );
+        for _ in 0..3 {
+            frame(cx);
+        }
+        assert!(!cx.update(|window, _| window.focus_stands()));
     }
 
     /// What takes the focus out of sight is scrolled to, as a browser does what it focuses.

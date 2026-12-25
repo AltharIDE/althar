@@ -3403,7 +3403,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             window.text_system(),
             &window.text_style().font(),
             font_size,
-            state.mode.tab_size().tab_size,
+            state.tab_stops(),
         );
 
         if is_single_line {
@@ -4238,7 +4238,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         // frames. Scrolling and everything measured from it stay exact.
         let mut stretch = self.state.update(cx, |state, cx| {
             state.display_map.set_font(font, text_size, cx);
-            let tab_size = state.mode.tab_size().tab_size;
+            let tab_size = state.tab_stops();
             state.display_map.set_tab_size(tab_size, cx);
             state.sync_font_spans(cx);
             state.display_map.ensure_text_prepared(&state.text, cx);
@@ -4566,7 +4566,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 font: style.font(),
                 text_size,
                 wrap_width,
-                tab_size: state.mode.tab_size().tab_size,
+                tab_size: state.tab_stops(),
             };
             let cached = state
                 .longest_line_width

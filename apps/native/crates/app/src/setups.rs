@@ -161,7 +161,7 @@ impl AppSetups {
                 {
                     return Ok(look.clone());
                 }
-                let env = std::env::vars().collect();
+                let env = althar_shell::environment();
                 let look = look_at_wsl(&native_run, &Cancel::new(), &env, true);
                 *seen = Some((Instant::now(), look.clone()));
                 Ok(look)
