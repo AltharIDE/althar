@@ -50,15 +50,21 @@ import { HelperWork } from './HelperWork'
 import s from './TaskThread.module.css'
 import { duration, lineOf, spentWords } from '../../../shared/thread/turnTime'
 
-/** A helper's row in its lead's thread: who and where, opening in place to what it does (HelperWork). */
+/**
+ * A helper's row in its lead's thread: who and where, opening in place to what it does (HelperWork). Whether it is open is the
+ * thread's to keep, as a row out of view isn't drawn.
+ */
 function HelperRow({
   id,
   step,
+  open,
+  onToggle,
 }: {
   id: string
   step: { readonly name: string; readonly branch: string; readonly thread?: string | undefined }
+  open: boolean
+  onToggle: () => void
 }) {
-  const [open, setOpen] = useState(false)
   const thread = step.thread
   return (
     <>
@@ -66,9 +72,7 @@ function HelperRow({
         data-item={id}
         stamp={workStepText.helper}
         title={workStepText.titled(workStepText.helper, step.name, step.branch)}
-        {...(thread === undefined
-          ? {}
-          : { action: { label: open ? workStepText.hideWork : workStepText.seeWork, onPress: () => setOpen(!open) } })}
+        {...(thread === undefined ? {} : { action: { label: open ? workStepText.hideWork : workStepText.seeWork, onPress: onToggle } })}
       >
         {inOrder(workStepText.helperRow<ReactNode>(<strong key="name">{step.name}</strong>, step.branch))}
       </StepRow>
@@ -426,6 +430,10 @@ export function TaskThread({
 }: TaskThreadProps) {
   const { threadId, worktree = null, openFile, session, project, onTryAgain, onCompact, onSignIn } = shared
   const named = useModelNames()
+  // The helpers' rows opened to their work.
+  const [helpers, setHelpers] = useState<ReadonlySet<string>>(new Set())
+  const toggleHelper = (id: string) =>
+    setHelpers((was) => (was.has(id) ? new Set([...was].filter((one) => one !== id)) : new Set([...was, id])))
   // A round on the model its own turn ran, as the runtime recorded it; an older one without, on the thread's current
   // session, as before.
   const modelOf = (agentId: string | null, model: string | null = null) =>
@@ -549,7 +557,8 @@ export function TaskThread({
         const { step } = block
         const action = stepAction?.(step)
         // A helper its lead started: its row opens in place to its work (ADR-087).
-        if (step.kind === 'helper') return <HelperRow key={block.id} id={block.id} step={step} />
+        if (step.kind === 'helper')
+          return <HelperRow key={block.id} id={block.id} step={step} open={helpers.has(block.id)} onToggle={() => toggleHelper(block.id)} />
         if (step.kind !== 'new_change')
           return (
             <StepRow
