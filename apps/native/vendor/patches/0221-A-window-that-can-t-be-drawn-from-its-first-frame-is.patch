@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 12:22:08 +0000
+Subject: [PATCH] A window that can't be drawn from its first frame is given up
+ too
+
+A window is drawn once as it opens, outside the update that hears of a panic as it is drawn. One there ended the opening
+instead: what opened it waited for ever, and an app that goes on after panics was never told. It is caught there as any
+other is: the app is told, the window closes, and what opened it goes on.
+---
+ gpui/src/app.rs    | 11 +++++++++--
+ gpui/src/panics.rs | 28 ++++++++++++++++++++++++++++
+ 2 files changed, 37 insertions(+), 2 deletions(-)
+
+diff --git a/gpui/src/app.rs b/gpui/src/app.rs
+index 64c6fd6..626839d 100644
+--- a/gpui/src/app.rs
++++ b/gpui/src/app.rs
+@@ -1861,11 +1861,18 @@ impl App {
+                     // this didn't cause any issues on non windows platforms as it seems we always won the race to on_request_frame
+                     // on windows we quite frequently lose the race and return a window that has never rendered, which leads to a crash
+                     // where DispatchTree::root_node_id asserts on empty nodes
+-                    let clear = window.draw(cx);
+-                    clear.clear(cx);
++                    let drawn = catching(|| window.draw(cx).clear(cx));
++                    let panicked = drawn.is_err().then(|| window.panicked());
+ 
+                     cx.window_handles.insert(id, window.handle);
+                     cx.windows.get_mut(id).unwrap().replace(Box::new(window));
++                    // It can't be drawn from its first frame: it is given up as one that can't be later on is.
++                    if let Err(thrown) = drawn {
++                        if !panicked.is_some_and(|panicked| cx.goes_on_past(panicked)) {
++                            resume_unwind(thrown);
++                        }
++                        let_go(thrown);
++                    }
+                     Ok(handle)
+                 }
+                 Err(e) => {
+diff --git a/gpui/src/panics.rs b/gpui/src/panics.rs
+index c520a18..e103b78 100644
+--- a/gpui/src/panics.rs
++++ b/gpui/src/panics.rs
+@@ -262,6 +262,34 @@ mod tests {
+         assert_eq!(cx.update(|cx| whole.read(cx).count), 1);
+     }
+ 
++    #[gpui::test]
++    fn a_window_that_panics_as_it_is_first_drawn_is_told_of_and_closes(cx: &mut TestAppContext) {
++        let (_on, told) = goes_on(cx);
++        let model = cx.new(|_| Model {
++            count: 0,
++            breaks: true,
++        });
++        let opened = Rc::new(Cell::new(false));
++        let heard = opened.clone();
++        cx.update(|cx| {
++            let opening = cx.open_window(Default::default(), move |_, cx| {
++                cx.new(|_| View {
++                    model,
++                    breaks_pressed: false,
++                    drawn: Rc::default(),
++                })
++            });
++            cx.spawn(async move |_| heard.set(opening.await.is_ok()))
++                .detach();
++        });
++        cx.run_until_parked();
++        assert_eq!(told.borrow().len(), 1);
++        assert!(told.borrow()[0].drawing);
++        // Who opened it goes on, with a window that is closed.
++        assert!(opened.get());
++        assert!(cx.update(|cx| cx.windows().is_empty()));
++    }
++
+     #[gpui::test]
+     fn a_listener_that_panics_is_called_again_and_those_after_it_hear_too(cx: &mut TestAppContext) {
+         let (_on, _) = goes_on(cx);

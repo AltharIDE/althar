@@ -2237,6 +2237,10 @@ pub static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> impl IntoElement {
         loops::drawn_by(window);
+        #[cfg(feature = "test-hooks")]
+        if !self.broke {
+            super::breaking::window();
+        }
         let page = self.page(window, cx);
         match self.launching(cx) {
             // Over the bar too, which stands before the rest of the window.

@@ -457,13 +457,14 @@ pub struct Hit {
     pub exact: bool,
 }
 
-/// What a failed action says, and what to run again.
+/// What was chosen, to run again where it fails.
 #[derive(Clone)]
-struct Chosen {
+pub struct Chosen {
     go: Go,
     entry: Option<String>,
 }
 
+/// What a failed action says, and what to run again.
 struct Notice {
     message: String,
     retry: Chosen,
@@ -873,17 +874,14 @@ impl FinderModel {
             .map(|notice| notice.message.clone())
     }
 
-    /// Says the last thing chosen failed, as the window found when it did it (a file that wouldn't open).
-    pub fn fail(&self, message: &str) {
-        let mut core = self.inner.core.borrow_mut();
-        if let Some(retry) = core.last.clone() {
-            core.notice = Some(Notice {
-                message: message.to_owned(),
-                retry,
-            });
-        }
-        drop(core);
-        self.inner.scope.changed();
+    /// What was chosen last, for [`fail`](FinderModel::fail) to say it is what failed.
+    pub fn chosen(&self) -> Option<Chosen> {
+        self.inner.core.borrow().last.clone()
+    }
+
+    /// Says what was chosen failed, as the window found when it did it (a file that wouldn't open).
+    pub fn fail(&self, chosen: Option<Chosen>, message: &str) {
+        self.inner.fail_now(chosen, message.to_owned());
     }
 
     /// Tries a failed action again: the notice goes, and the action is run as it was chosen.
@@ -977,11 +975,11 @@ impl FinderModel {
         self.inner.scope.changed();
     }
 
-    /// A row pressed.
-    pub fn pick(&self, index: usize) {
+    /// A row pressed, by its key: what is found may have moved it since it was drawn, and one gone since does nothing.
+    pub fn pick(&self, key: &str) {
         self.inner.refresh();
         let items = self.inner.items();
-        if let Some(item) = items.get(index) {
+        if let Some(item) = items.iter().find(|item| item.key == key) {
             self.inner.run_item(item);
         }
         self.inner.scope.changed();
@@ -1838,7 +1836,11 @@ impl Inner {
             Go::Settings { section } => opens(self, Opens::Settings { section }),
             Go::Ask { project, text } => {
                 if project.is_empty() {
-                    self.fail_now(words().app.projects.finder_view.no_project.to_owned());
+                    let chosen = self.core.borrow().last.clone();
+                    self.fail_now(
+                        chosen,
+                        words().app.projects.finder_view.no_project.to_owned(),
+                    );
                     return;
                 }
                 self.open
@@ -1934,21 +1936,23 @@ impl Inner {
         self: &Rc<Self>,
         call: futures_lite::future::BoxedLocal<Result<(), althar_client::Failed>>,
     ) {
+        // Another may be chosen before this one has its answer.
+        let chosen = self.core.borrow().last.clone();
         let weak = Rc::downgrade(self);
         self.scope.detach(async move {
             let Err(failed) = call.await else {
                 return;
             };
             if let Some(inner) = weak.upgrade() {
-                inner.fail_now(failed.words());
+                inner.fail_now(chosen, failed.words());
             }
         });
     }
 
-    /// The last thing chosen failed, with this to say.
-    fn fail_now(&self, message: String) {
+    /// What was chosen failed, with this to say.
+    fn fail_now(&self, chosen: Option<Chosen>, message: String) {
         let mut core = self.core.borrow_mut();
-        if let Some(retry) = core.last.clone() {
+        if let Some(retry) = chosen {
             core.notice = Some(Notice { message, retry });
         }
         drop(core);

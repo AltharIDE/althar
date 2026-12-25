@@ -216,8 +216,8 @@ export const moveOf = async (app: App, what: 'queued' | { readonly said: string 
 /** A panic in the native app that nothing catches, on a thread of its own, as a bug in it would be one. */
 export const panicNative = async (app: App, message: string): Promise<void> => void (await nativeOf(app)(`panic ${message}`))
 
-/** Breaks the native app's window as a bug in it would: `press`, `task`, or `draw <times>`, a task's conversation that many times (hooks.rs). */
-export const breakNative = async (app: App, what: 'press' | 'task' | `draw ${number}`): Promise<void> =>
+/** Breaks the native app's window as a bug in it would: `press`, `task`, `draw <times>`, a task's conversation that many times, or `window <times>`, the whole of it (hooks.rs). */
+export const breakNative = async (app: App, what: 'press' | 'task' | `draw ${number}` | `window ${number}`): Promise<void> =>
   void (await nativeOf(app)(`break ${what}`))
 
 /**

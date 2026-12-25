@@ -42,6 +42,7 @@ mod keys;
 mod menus;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod older_glibc;
+mod opening;
 mod page_comments;
 #[cfg(feature = "test-hooks")]
 mod page_hooks;
