@@ -120,12 +120,14 @@
 //! - `frames`: how many frames the window has drawn and presented;
 //! - `moving <x> <y> <width> <height> <ms>`: what keeps changing in that box of the window over `ms`;
 //! - `listen <card>`, `heard`: what animates in the conversation and which of its blocks move, but the card of that name;
+//! - `moved <ms>`: what moved since last asked, once what moves has ended or `ms` later (moved.rs);
 //! - `words watch <word>`, `words seen`: each line painted on any frame since that held the word;
 //! - `dock`: the picture last put on the Dock;
 //! - `grow cards`: each card of a task that isn't at work grows, as one does when a line comes under its title;
 //! - `fault`: a fault of the app's own, which ends it, unanswered: it reads what isn't there;
 //! - `panic <message>`: a panic on a thread of its own, as a bug in the app would be one;
 //! - `break draw <times>`: what a task's conversation says can't be drawn, the next so many times;
+//! - `break window <times>`: nor a window, whatever it shows;
 //! - `break press`, `break task`: a panic as the window answers a press, halfway through what it does, and in a task of it.
 //!
 //! `ALTHAR_WINDOW_CLOCK` fixes the window's clock from its first screen (watch.rs).
@@ -138,6 +140,7 @@ pub mod felt;
 mod hand;
 mod hold;
 mod key;
+mod moved;
 mod said;
 mod served;
 mod size;
@@ -803,6 +806,7 @@ async fn run(
             watch::listen(window, card, cx)
         }
         ["heard"] => watch::heard(),
+        ["moved", most] => moved::moved(window, most, cx).await,
         ["words", "watch", word] => watch::watch_words(window, (*word).to_owned(), cx),
         ["words", "seen"] => Ok(watch::words_seen()),
         ["dock"] => Ok(watch::dock()),
@@ -817,6 +821,14 @@ async fn run(
         ["break", "draw", times] => match times.parse() {
             Ok(times) => {
                 althar_window::views::breaking::draws(times);
+                cx.update(|cx| cx.refresh_windows());
+                Ok(json!({}))
+            }
+            Err(_) => Err(format!("how many times, not {times}")),
+        },
+        ["break", "window", times] => match times.parse() {
+            Ok(times) => {
+                althar_window::views::breaking::windows(times);
                 cx.update(|cx| cx.refresh_windows());
                 Ok(json!({}))
             }
@@ -1296,16 +1308,24 @@ fn copy_picture(line: &str, cx: &mut AsyncApp) -> Result<Value, String> {
 }
 
 /// What a frame drawn now shows: each observed part and each line of text, as the specs' driver finds them.
+/// The lines of a frame drawn now, the frame's record left for the caller to read and then let go of.
+fn lines_drawn(window: &mut Window, cx: &mut App) -> Vec<PaintedText> {
+    // Drawn once before its lines are kept: what a change has it draw again before showing it (`refresh_before_shown`,
+    // as a thread does with what it has just measured) would otherwise be kept twice, the abandoned draw's and its own.
+    window.render_frame(cx);
+    // Lines a cached view replays aren't painted again: `render_frame` refreshes the window first.
+    window.keep_painted_text(true);
+    observe::record(true);
+    observe::begin_frame(window);
+    window.render_frame(cx);
+    observe::painted_text(window)
+}
+
 fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
     cx.update(|cx| {
         window.update(cx, |_, window, cx| {
             althar_window::views::settling::before_read(window, cx);
-            // Lines a cached view replays aren't painted again: `render_frame` refreshes the window first.
-            window.keep_painted_text(true);
-            observe::record(true);
-            observe::begin_frame(window);
-            window.render_frame(cx);
-            let lines = observe::painted_text(window);
+            let lines = lines_drawn(window, cx);
             let nodes = observe::nodes(window);
             let marks = marks(&observe::dom(window));
             // What is under a modal dialog is hidden from assistive technology, as a page's is.
@@ -2363,6 +2383,39 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
 mod tests {
     use super::*;
     use gpui_kit::{point, size};
+
+    /// A frame that is drawn anew before it shows, as one is that has just measured what it holds, is read once.
+    #[gpui_kit::test]
+    fn a_frame_drawn_anew_says_each_line_once(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{
+            Context, IntoElement, ParentElement as _, Render, Styled as _, canvas, div,
+        };
+
+        struct Anew(std::rc::Rc<std::cell::Cell<bool>>);
+        impl Render for Anew {
+            fn render(&mut self, _: &mut super::Window, _: &mut Context<Self>) -> impl IntoElement {
+                let measured = self.0.clone();
+                let measure = canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        if !measured.replace(true) {
+                            window.refresh_before_shown();
+                        }
+                    },
+                );
+                div().child("Once").child(measure.size_full())
+            }
+        }
+        let measured = std::rc::Rc::new(std::cell::Cell::new(true));
+        let changes = measured.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Anew(changes));
+        cx.run_until_parked();
+        // What it holds changed: the next draw measures it.
+        measured.set(false);
+        let lines = cx.update(super::lines_drawn);
+        let said: Vec<&str> = lines.iter().map(|line| line.text.as_ref()).collect();
+        assert_eq!(said, ["Once"]);
+    }
 
     #[test]
     fn a_conversation_is_scrolled_to_a_place_whatever_of_it_is_measured() {

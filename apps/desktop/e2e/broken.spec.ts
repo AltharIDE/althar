@@ -67,3 +67,23 @@ test('a failure in the app’s own code ends the press or the screen it was in, 
     await fake.close()
   }
 })
+
+test('a window that can’t be drawn from its first frame says so, and Althar isn’t left without one', async () => {
+  test.skip(appKind() !== 'native', 'Electron’s window is a process of its own')
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home)
+  const page = app.window
+  try {
+    await openFirstProject(app, repository(home))
+    // As it stands, and again as it opens in its place.
+    await breakNative(app, 'window 1000')
+    const broke = page.getByRole('heading', { name: 'This screen stopped working' })
+    await expect(broke).toBeVisible()
+    await breakNative(app, 'window 0')
+    await page.getByRole('button', { name: 'Go to Home' }).click()
+    await expect(broke).toHaveCount(0)
+    await expect(page.getByRole('navigation', { name: 'Projects' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})

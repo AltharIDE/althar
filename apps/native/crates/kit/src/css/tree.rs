@@ -71,6 +71,31 @@ pub struct Node {
     pub worn: OnceCell<Rc<Worn>>,
 }
 
+/// The properties of an inline style that say where a box is, how large, and how it fades: its own, inherited by nothing.
+const OWN: [&str; 21] = [
+    "bottom",
+    "flex",
+    "flex-basis",
+    "grid-template-columns",
+    "grid-template-rows",
+    "height",
+    "inset",
+    "left",
+    "margin",
+    "margin-bottom",
+    "margin-left",
+    "margin-top",
+    "max-height",
+    "max-width",
+    "min-height",
+    "min-width",
+    "opacity",
+    "right",
+    "top",
+    "transform",
+    "width",
+];
+
 /// What the first element of a component is, as it is drawn in a foreign element's place ([`Tree::stand`]).
 #[derive(Hash)]
 pub struct Worn {
@@ -87,9 +112,10 @@ impl Node {
             class.hash(hasher);
         }
         self.attrs.hash(hasher);
-        // How it is moved or fades is its own box's: nothing under it or beside it reads it, and it may change each frame.
+        // Where it is and how large, and how it fades, are its own box's: nothing under it or beside it reads them but as it is
+        // laid out, and they may change each frame.
         for (name, value) in &self.inline {
-            if !matches!(&**name, "transform" | "opacity") {
+            if !OWN.contains(&&**name) {
                 (name, value).hash(hasher);
             }
         }
@@ -103,8 +129,9 @@ impl Node {
             self.container_block,
         )
             .hash(hasher);
-        if let Some((name, (width, height))) = &self.container {
-            (name, width.to_bits(), height.to_bits()).hash(hasher);
+        if let Some((name, size)) = &self.container {
+            name.hash(hasher);
+            super::resolve::as_container(&self.classes, (name.as_deref(), *size), hasher);
         }
     }
 
@@ -167,6 +194,9 @@ impl Default for TreeId {
         TreeId(MADE.get())
     }
 }
+
+/// How far from its parent's last an element can be for a rule of the kit's to tell (`:nth-last-child(2)`), and one more.
+const FROM_THE_END: usize = 2;
 
 impl Tree {
     /// Which of its list's items `node` is: on from the last before it that says which it is (`<li value>`), else counted
@@ -362,9 +392,10 @@ impl Tree {
         }
         for at in std::iter::successors(Some(node), |at| self.node(*at).parent) {
             self.node(at).seen(false, hasher);
-            let beside = |way: fn(&Node) -> Option<u32>, drawn, hasher: &mut dyn Hasher| {
+            let beside = |way: fn(&Node) -> Option<u32>, drawn, most, hasher: &mut dyn Hasher| {
                 let mut count = 0u32;
-                for at in std::iter::successors(way(self.node(at)), |at| way(self.node(*at))) {
+                let all = std::iter::successors(way(self.node(at)), |at| way(self.node(*at)));
+                for at in all.take(most) {
                     // How many are beside it, and what the nearest are: no rule of the kit's asks more of one further off.
                     if count < 2 {
                         let mut own = DefaultHasher::new();
@@ -375,8 +406,10 @@ impl Tree {
                 }
                 hasher.write_u32(count);
             };
-            beside(|node| node.prev, true, hasher);
-            beside(|node| node.next, false, hasher);
+            beside(|node| node.prev, true, usize::MAX, hasher);
+            // Nor how many are after it, past the last few ([`FROM_THE_END`]): a row joining a long list is no other to
+            // those far above it.
+            beside(|node| node.next, false, FROM_THE_END, hasher);
         }
     }
 
@@ -491,6 +524,34 @@ impl<'a> Element<'a> for At<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A row that joins a long list is no other to those far above it, which are drawn as they were; it is to those a rule
+    /// can tell from the end.
+    #[test]
+    fn stands_as_it_did_while_a_list_grows_far_after_it() {
+        let stood = |rows: usize| {
+            let mut tree = Tree::default();
+            let list = tree.add(None, Node::new("ol"));
+            let rows: Vec<u32> = (0..rows)
+                .map(|_| tree.add(Some(list), Node::new("li")))
+                .collect();
+            rows.iter()
+                .map(|row| {
+                    let mut hasher = DefaultHasher::new();
+                    tree.stands(*row, &mut hasher);
+                    hasher.finish()
+                })
+                .collect::<Vec<_>>()
+        };
+        let (was, now) = (stood(10), stood(11));
+        let same: Vec<bool> = was.iter().zip(&now).map(|(was, now)| was == now).collect();
+        assert_eq!(same, [[true; 8].as_slice(), &[false; 2]].concat());
+        // No rule asks more.
+        for (at, _) in include_str!("compiled.txt").match_indices(":nth-last") {
+            let rule = &include_str!("compiled.txt")[at..][..20];
+            assert!(rule.starts_with(":nth-last-child(2)"), "{rule}");
+        }
+    }
 
     /// A list that goes on from another is numbered from where it says it starts, as a markdown list from `3.` is.
     #[test]

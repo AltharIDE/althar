@@ -13,7 +13,7 @@
  * Written to out/budget/feel.json, or feel-inside.json, each app's beside what is there of the other's, and printed as a table.
  */
 
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -21,6 +21,7 @@ import { parseArgs } from 'node:util'
 import { chooseDisplay, displayEnv, onPath, startXvfb } from '../../../desktop/scripts/display'
 import { insideElectron, insideNative, type Seen } from './inside'
 import { held, tree } from './memory'
+import { built, type Watcher, watched, windowOf } from './outside'
 import { scenarioNamed, TALKED_TASKS } from './scenarios'
 
 const ROWS = ['typing', 'flick', 'opening', 'finder', 'dragging', 'resizing', 'streaming'] as const
@@ -63,9 +64,7 @@ const MISSED = FRAME * 1.5
 const say = (what: string) => process.stdout.write(`${what}\n`)
 mkdirSync(out, { recursive: true })
 
-// The watcher, built each time: a second's work. Its libraries' headers are often not there, their files are.
-const seenAt = join(out, 'seen')
-if (!inside) execFileSync('cc', ['-O2', '-w', '-o', seenAt, join(import.meta.dir, 'seen.c'), '-lX11', '-lXext', '-l:libXtst.so.6'])
+const seenAt = inside ? '' : built(out)
 
 const display = chooseDisplay(process.platform, { ...process.env, DISPLAY: undefined }, (name) => onPath(name))
 if (process.platform === 'linux' && display.kind !== 'xvfb') throw new Error('feel.ts needs Xvfb: it takes the pointer and the keys')
@@ -387,9 +386,19 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
   })
 }
 
+/**
+ * Takes the bar's meter out of the profile, for both apps: it is read every 3 s, and a reading that moves fades its dots for
+ * a third of a second, which by chance falls in what is timed and is counted as its frames.
+ */
+const withoutMeter = (kept: string) => {
+  const was = existsSync(kept) ? (JSON.parse(readFileSync(kept, 'utf8')) as object) : {}
+  writeFileSync(kept, JSON.stringify({ ...was, showLoad: false }, null, 2))
+}
+
 /** Launches an app and gives it to `taken`. */
 const on = async (app: string) => {
   const facts = await seeded(full, out, false)
+  withoutMeter(join(facts.home, 'profile', 'desktop.json'))
   const size = { width, height }
   const electron = app === 'electron' ? electronDriver(facts, size) : undefined
   const driven = nativeDriver(facts, size, {
@@ -399,49 +408,7 @@ const on = async (app: string) => {
     ...(values.node === undefined ? {} : { node: values.node }),
   })
   const driver = electron ?? driven
-  let watcher: ReturnType<typeof spawn> | undefined
-  /** The window on an X display, at its corner and with the keys. */
-  const found = async () => {
-    const id = execFileSync('xdotool', ['search', '--onlyvisible', '--name', '.'], {
-      encoding: 'utf8',
-    })
-      .trim()
-      .split('\n')
-      .find((one) => execFileSync('xdotool', ['getwindowgeometry', one], { encoding: 'utf8' }).includes(`${width}x${height}`))
-    if (id === undefined) throw new Error(`${app}’s window isn’t on the display at ${width}x${height}`)
-    execFileSync('xdotool', ['windowmove', id, '0', '0', 'windowfocus', id])
-    await Bun.sleep(500)
-    return id
-  }
-  /** What watches so many of its first pixels. */
-  const outside = (id: string) => {
-    /** Watches the window's first `w` by `h` pixels, in place of what was watched. */
-    const watches = (w: number, h: number) => {
-      watcher?.kill()
-      const child = spawn(seenAt, ['0', '0', String(w), String(h)], {
-        stdio: ['pipe', 'pipe', 'inherit'],
-      })
-      watcher = child
-      child.setMaxListeners(0)
-      let heard = ''
-      let answer: ((seen: Seen) => void) | undefined
-      child.stdout.on('data', (chunk) => {
-        heard += String(chunk)
-        const end = heard.indexOf('\n')
-        if (end === -1) return
-        const line = heard.slice(0, end)
-        heard = heard.slice(end + 1)
-        answer?.(JSON.parse(line) as Seen)
-      })
-      return (what: string) =>
-        new Promise<Seen>((done, refused) => {
-          answer = done
-          child.once('exit', () => refused(new Error(`seen ended at ${what}`)))
-          child.stdin.write(`${what.replace('WINDOW', id)}\n`)
-        })
-    }
-    return watches
-  }
+  let watcher: Watcher | undefined
   try {
     await driver.launch()
     // What the runtime reads as it starts, and the window hears of, is over: each finds 2,000 rows to index.
@@ -449,13 +416,20 @@ const on = async (app: string) => {
     await driver.roles()
     if (electron === undefined) await driven.ask('motion full')
     // A window that isn't the active one is drawn 30 times a second at most by the native app, which isn't what is timed.
-    const id = process.platform === 'linux' ? await found() : undefined
+    const id = process.platform === 'linux' ? await windowOf(app, width, height) : undefined
     if (inside && electron === undefined) {
       if (id === undefined) await driven.ask('activate')
       await Bun.sleep(1000)
       say(`  its window: ${JSON.stringify(await driven.ask('window'))}`)
     }
-    const watches = inside || id === undefined ? undefined : outside(id)
+    const watches =
+      inside || id === undefined
+        ? undefined
+        : (w: number, h: number) => {
+            watcher?.stop()
+            watcher = watched(seenAt, id, w, h)
+            return watcher.act
+          }
     let told = watches?.(width, height) ?? (electron === undefined ? insideNative(driven) : await insideElectron(electron))
     const act = (what: string) => told(what)
     const hand: Hand = {
@@ -512,7 +486,7 @@ const on = async (app: string) => {
     say(app)
     await taken(app, hand, facts)
   } finally {
-    watcher?.kill()
+    watcher?.stop()
     await driver.close()
   }
 }

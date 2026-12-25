@@ -93,7 +93,7 @@ use super::{
 };
 use crate::{
     ActiveTheme,
-    control::{Pointer, Premultiplied, outline},
+    control::{Pointer, Premultiplied, outline, round_what_holds_it},
     dom::Unsaid,
     foundations::{
         ByScene, MovedByScene,
@@ -275,6 +275,13 @@ impl El {
     /// by, for it and for the elements under it that have no id of their own.
     pub fn id(mut self, id: impl Into<ElementId>) -> El {
         self.id = Some(id.into());
+        self
+    }
+
+    /// [`El::id`], where it has none of its own yet: for one of many of which only some are drawn, who else would be known
+    /// by how many are drawn before it.
+    pub fn known_by(mut self, id: impl Into<ElementId>) -> El {
+        self.id = self.id.or_else(|| Some(id.into()));
         self
     }
 
@@ -1828,7 +1835,8 @@ enum Spot {
 /// A container's size as last measured. Until it is known, that of the last one of its classes ([`CONTAINERS`]), or the
 /// viewport's.
 struct Measured {
-    size: (f32, f32),
+    /// Told anew without a word to what read it, where it is the same to all it holds ([`resolve::as_container`]).
+    size: Cell<(f32, f32)>,
     known: bool,
 }
 
@@ -2152,13 +2160,15 @@ impl Build {
                             ElementId::from((key, "css-container")),
                             cx,
                             |_, _| Measured {
-                                size: CONTAINERS
-                                    .with_borrow(|all| all.get(classes).copied())
-                                    .unwrap_or(viewport),
+                                size: Cell::new(
+                                    CONTAINERS
+                                        .with_borrow(|all| all.get(classes).copied())
+                                        .unwrap_or(viewport),
+                                ),
                                 known: false,
                             },
                         );
-                        let size = measured.read(cx).size;
+                        let size = measured.read(cx).size.get();
                         self.parts[at].measured = Some(measured);
                         size
                     }
@@ -2178,6 +2188,7 @@ impl Build {
                     _ => None,
                 };
                 if let (Some((most, right)), Some((_, left))) = (share(1), share(3)) {
+                    resolve::reads_size(&self.tree.node(node).classes);
                     let css = Rc::make_mut(&mut css);
                     for (side, share) in [(1, right), (3, left)] {
                         css.padding[side] =
@@ -3790,6 +3801,8 @@ impl Build {
             let shares = &mut ring.style().corner_shares;
             (shares.top_left, shares.top_right) = (share(0), share(1));
             (shares.bottom_right, shares.bottom_left) = (share(2), share(3));
+            // Nor of what holds the box: a ring at its edge isn't scrolled to.
+            let ring = round_what_holds_it(ring, offset + width);
             // An outline is none of what the box holds: one that cuts or scrolls what it holds still shows it whole.
             match cuts {
                 true => over.push(ring.into_any_element()),
@@ -3808,6 +3821,7 @@ impl Build {
             // holds is as it was to them.
             let block = css.extra.container_block == Some(true);
             let classes = self.tree.node(part.node).classes.clone();
+            let name = css.extra.container_name.clone();
             held.push(
                 canvas(
                     move |bounds, window, cx| {
@@ -3816,12 +3830,26 @@ impl Build {
                             (across, down),
                         );
                         let was = measured.read(cx);
-                        let stands = was.size.0 == size.0 && (!block || was.size.1 == size.1);
+                        let had = was.size.get();
+                        // To what it holds, as its queries go by it.
+                        let to_them = |(across, down): (f32, f32)| {
+                            let size = (across, if block { down } else { had.1 });
+                            let mut hasher = DefaultHasher::new();
+                            resolve::as_container(&classes, (name.as_deref(), size), &mut hasher);
+                            hasher.finish()
+                        };
+                        let stands = had == size || to_them(had) == to_them(size);
                         if stands && was.known {
+                            was.size.set(size);
                             return;
                         }
-                        let steps = was.known && is_a_step(was.size.0, size.0);
-                        measured.update(cx, |was, _| *was = Measured { size, known: true });
+                        let steps = was.known && is_a_step(had.0, size.0);
+                        measured.update(cx, |was, _| {
+                            *was = Measured {
+                                size: Cell::new(size),
+                                known: true,
+                            }
+                        });
                         CONTAINERS.with_borrow_mut(|all| all.insert(classes, size));
                         match (stands, steps) {
                             (true, _) => {}
@@ -9411,6 +9439,43 @@ mod tests {
                 .reduce(|one, two| one.union(&two))
                 .expect("a band");
             assert_eq!(shown, ring, "overflow: {overflow}");
+        }
+    }
+
+    /// The ring of what a box holds is none of what it scrolls to, on any side, as an outline is of no box's overflow.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_a_box_holds_has_a_ring_that_does_not_scroll_it() {
+        for overflow in ["auto", "visible"] {
+            let mut app = app();
+            let handle = gpui_kit::ScrollHandle::new();
+            let held = handle.clone();
+            let cx = open(&mut app, move |_, _| {
+                use gpui_kit::StatefulInteractiveElement as _;
+                let ringed = El::new()
+                    .style("width", "24px")
+                    .style("height", "12px")
+                    .style("outline", "2px solid #f00")
+                    .style("outline-offset", "3px");
+                let scrolls = El::new()
+                    .id("scrolls")
+                    .on(div().id("scrolls").track_scroll(&held))
+                    .style("width", "24px")
+                    .style("max-height", "36px")
+                    .style("overflow", overflow)
+                    .child(ringed);
+                (El::new().style("padding", "20px").child(scrolls)).into_any_element()
+            });
+            assert_eq!(handle.max_offset(), point(px(0.), px(0.)));
+            // It is drawn round it all the same, where the box doesn't cut it away.
+            let quads = cx.update(|window, _| window.painted_quads());
+            let scale = cx.update(|window, _| window.scale_factor());
+            let ring =
+                (quads.first()).map(|quad| quad.bounds.size.map(|side| side.as_f32() / scale));
+            if overflow == "visible" {
+                let ring = ring.expect("the ring");
+                assert_eq!((ring.width, ring.height), (34., 22.));
+            }
         }
     }
 

@@ -185,8 +185,9 @@ impl TerminalBackend for Terminal {
 }
 
 /// The window's root moves the focus by Tab and copies by the system's key: in a terminal they are the shell's, or
-/// copy what is selected in it.
-fn bind_keys(cx: &mut App) {
+/// copy what is selected in it. Said as the app starts: keys bound have every window drawn whole, which the first terminal
+/// opened would wait for.
+pub fn bind_keys(cx: &mut App) {
     struct Bound;
     impl gpui_kit::Global for Bound {}
     if cx.has_global::<Bound>() {

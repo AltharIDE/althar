@@ -12,11 +12,11 @@
 //! rail have one focus, so it goes with the lane as it folds or opens; where the board does either by itself from under
 //! the focus, the fold takes it.
 
-use std::{rc::Rc, time::Instant};
+use std::{cell::Cell, rc::Rc, time::Instant};
 
 use althar_kit::{
     control::focus_handle,
-    css::{self, El, el},
+    css::{self, El, Room, el},
     forced::{self, Kind},
     foundations::{Icon, IconName, board_lane_text, vocabulary::BoardLane},
     motion::{
@@ -157,7 +157,8 @@ type Fold = Rc<dyn Fn(BoardLane, bool, &mut Window, &mut App)>;
 /// drawn, and the columns easing to theirs.
 struct Kept {
     folds: BoardFolds,
-    width: f32,
+    /// Kept without a word where the board is the same at the new one.
+    width: Cell<f32>,
     rails: Option<Vec<BoardLane>>,
     ease: Option<ColumnsEase>,
     /// The lane last said to have the pointer, so each crossing is said once.
@@ -302,9 +303,12 @@ impl Board {
 impl RenderOnce for Board {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let defaults = self.default_folds.clone();
+        // As wide as it was when it last showed, where it did: come back to, its rails are there from its first frame.
+        let room = Room::of((self.id.clone(), "width"), window);
+        let was = room.was(cx).map_or(0., |(width, _)| width);
         let kept = window.use_keyed_state((self.id.clone(), "board"), cx, move |_, _| Kept {
             folds: defaults,
-            width: 0.,
+            width: Cell::new(was),
             rails: None,
             ease: None,
             pointed: None,
@@ -312,7 +316,7 @@ impl RenderOnce for Board {
         let (folds, width) = {
             let kept = kept.read(cx);
             let folds = self.folds.clone().unwrap_or(kept.folds.clone());
-            (folds, kept.width)
+            (folds, kept.width.get())
         };
         let rails = rails_of(&self.lanes, &folds, width, self.narrowest);
         // Rails that change once the board has a width move its columns there.
@@ -338,7 +342,8 @@ impl RenderOnce for Board {
         // `safe center`: columns wider than the board start at its left edge (the engine centres what overflows).
         let least = |tracks: &[Track]| tracks.iter().map(|track| track[0]).sum::<f32>();
         // One with no width at all overflows too.
-        let overflows = least(eased.as_ref().unwrap_or(&to)) > width + 0.5;
+        let least = least(eased.as_ref().unwrap_or(&to));
+        let overflows = least > width + 0.5;
         let controlled = self.folds.is_some();
         let fold: Fold = {
             let (kept, folds, on) = (kept.clone(), folds.clone(), self.on_folds_change.clone());
@@ -409,17 +414,28 @@ impl RenderOnce for Board {
                 cx,
             ))
         });
-        let folding = Rc::new(Folding { rails, fold, point });
+        let folding = Rc::new(Folding {
+            rails: rails.clone(),
+            fold,
+            point,
+        });
         // Its width, measured as it is drawn: a new one draws it again where it changes its rails.
         let measure = {
-            let kept = kept.clone();
+            let (kept, lanes) = (kept.clone(), self.lanes.clone());
             canvas(
                 move |bounds: Bounds<Pixels>, window, cx| {
                     let width = f32::from(bounds.size.width);
-                    let was = kept.read(cx).width;
+                    let was = kept.read(cx).width.get();
                     if (was - width).abs() > 0.5 {
+                        room.tell((width, 0.), cx);
+                        let same = was > 0.
+                            && (least > width + 0.5) == overflows
+                            && rails_of(&lanes, &folds, width, narrowest) == rails;
+                        if same {
+                            return kept.read(cx).width.set(width);
+                        }
                         kept.update(cx, |kept, _| {
-                            kept.width = width;
+                            kept.width.set(width);
                             // The rails its first measure makes are where it starts: its columns don't ease to them.
                             if was <= 0. {
                                 kept.rails = None;

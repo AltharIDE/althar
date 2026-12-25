@@ -33,6 +33,7 @@ pub mod half_written;
 pub mod harness;
 pub mod links;
 pub mod motion;
+pub mod noted;
 pub mod observe;
 pub mod panicked;
 pub mod primitives;
@@ -50,4 +51,7 @@ pub fn init(cx: &mut gpui_kit::App) {
     fonts::load(cx);
     gpui_kit::find_words_with(text::words::word_breaks);
     Theme::set(Appearance::Light, cx);
+    // Said as the app starts: keys bound have every window drawn whole, which the first menu opened would wait for.
+    primitives::bind_tabs(cx);
+    primitives::leave_areas(cx);
 }

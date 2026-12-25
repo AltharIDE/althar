@@ -48,7 +48,9 @@ const versionOf = async (name: string): Promise<Version> => {
   const project = join(work, name, 'project')
   mkdirSync(join(app, 'resources'), { recursive: true })
   mkdirSync(project, { recursive: true })
-  copyFileSync(windows ? join(process.env.SystemRoot ?? '', 'System32', 'whoami.exe') : process.execPath, join(app, `${productName}.exe`))
+  // On Windows one that can show a window, for the update that finds Althar open.
+  const shell = join(process.env.SystemRoot ?? '', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  copyFileSync(windows ? shell : process.execPath, join(app, `${productName}.exe`))
   for (let at = 0; at < FILES; at += 1) {
     // Most are in both, and some in one alone.
     const file = at % 10 === 0 ? `${name}-${at}.bin` : `${at}.bin`
@@ -128,10 +130,19 @@ const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 const clean = await install(first)
 check('installed where nothing was', clean.code === 0 && thereIn(place) === first, `${nameOf(thereIn(place))}; ${why()}`)
 if (failed > 0) process.exit(1)
+/** Waits for the last thing written before the new one goes to its place. */
+const ready = async () => {
+  while (!existsSync(join(`${place}.new`, `Uninstall ${productName}.exe`))) await new Promise((next) => setImmediate(next))
+}
+const begun = Date.now()
+const written = ready().then(() => Date.now() - begun)
 const whole = await install(second)
 check('and the next put over it', whole.code === 0 && thereIn(place) === second, nameOf(thereIn(place)))
 check('with nothing left beside it', !existsSync(`${place}.old`) && !existsSync(`${place}.new`))
-process.stdout.write(`It takes ${whole.took} ms.\n`)
+if (failed > 0) process.exit(1)
+/** From the last file until it has ended: Althar looked for where it runs, and the one put in the other's place. */
+const last = whole.took - (await written)
+process.stdout.write(`It takes ${whole.took} ms, ${last} of them after the last file.\n`)
 
 const seen = new Map<string, number>()
 const cutAt = async (what: string, cut: () => Promise<void>) => {
@@ -150,13 +161,12 @@ const cutAt = async (what: string, cut: () => Promise<void>) => {
 const ROUNDS = 40
 for (let round = 0; round < ROUNDS; round += 1)
   await cutAt(`ended ${Math.round((100 * round) / ROUNDS)}% through`, () => sleep((whole.took * round) / ROUNDS))
-// The last thing written before the new one goes to its place.
-const ready = async () => {
-  while (!existsSync(join(`${place}.new`, `Uninstall ${productName}.exe`))) await new Promise((next) => setImmediate(next))
-}
 for (let round = 0; round < ROUNDS; round += 1)
-  await cutAt(`ended ${round * 25} ms from the last file`, () => ready().then(() => sleep(round * 25)))
+  await cutAt(`ended ${Math.round((100 * round) / ROUNDS)}% from the last file to the end`, () =>
+    ready().then(() => sleep((last * round) / ROUNDS)),
+  )
 check(`ended at ${2 * ROUNDS} moments, it left one of the two, whole`, failed === 0, JSON.stringify([...seen]))
+check('before the one took the other’s place, and after', seen.has('the old one') && seen.has('the new one'), JSON.stringify([...seen]))
 process.stdout.write(`${[...seen].map(([how, times]) => `${how} ${times} times`).join(', ')}.\n`)
 
 const settled = async (version: Version, after: string) =>
@@ -217,6 +227,19 @@ check(
 holds.kill()
 await sleep(1000)
 await settled(first, 'let go of')
+
+const form = `Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Add_Shown({ [Console]::WriteLine('shown') }); [void]$f.ShowDialog()`
+const open = spawn(join(place, `${productName}.exe`), ['-NoProfile', '-Command', form], { stdio: ['ignore', 'pipe', 'inherit'] })
+await new Promise((shown) => open.stdout.once('data', shown))
+const quiet = await install(second)
+check(
+  'open on the screen, it is let be, and the update waits',
+  quiet.code === 0 && open.exitCode === null && open.signalCode === null && thereIn(place) === first && !existsSync(`${place}.new`),
+  `${nameOf(thereIn(place))} (it ended with ${quiet.code}, and the open one with ${open.exitCode})`,
+)
+open.kill()
+await sleep(1000)
+await settled(second, 'quit')
 
 spawnSync(join(place, `Uninstall ${productName}.exe`), ['/S'], { stdio: 'inherit' })
 for (let tried = 0; tried < 240 && existsSync(place); tried += 1) await sleep(250)

@@ -32,8 +32,8 @@ use althar_kit::{
 };
 use althar_words::{types::QuestionText, words};
 use gpui_kit::{
-    App, ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, RenderOnce, Role, SharedString,
+    App, ElementId, Entity, EntityId, FocusHandle, Focusable as _, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit,
     base::input::{InputEditorStyle, InputEvent, InputState},
     div,
@@ -239,7 +239,7 @@ struct Kept {
     started: bool,
     brought: bool,
     /// The own-words fields' subscriptions, by question.
-    heard: HashMap<SharedString, Subscription>,
+    heard: HashMap<SharedString, (EntityId, Subscription)>,
     /// What Answer does, as this frame gives it: Enter in a field does it too.
     send: Option<Sends>,
 }
@@ -454,7 +454,9 @@ impl RenderOnce for Question {
                             ..InputEditorStyle::default()
                         })
                     });
-                    if !kept.read(cx).heard.contains_key(&part.id) {
+                    // The field drawn now: one drawn again, its answer undone or refused, is another.
+                    let hears = kept.read(cx).heard.get(&part.id).map(|(field, _)| *field);
+                    if hears != Some(state.entity_id()) {
                         let (kept_now, part_now) = (kept.downgrade(), part.clone());
                         let heard =
                             window.subscribe(&state, cx, move |state, event, window, cx| {
@@ -488,7 +490,8 @@ impl RenderOnce for Question {
                                 window.refresh();
                             });
                         kept.update(cx, |kept, _| {
-                            kept.heard.insert(part.id.clone(), heard);
+                            let field = state.entity_id();
+                            kept.heard.insert(part.id.clone(), (field, heard));
                         });
                     }
                     state
@@ -1613,6 +1616,30 @@ mod tests {
                     .node
                     .is_disabled()
             );
+        }
+
+        /// Asked again, its answer refused or undone, its own words are heard as they were: typed on, and sent by Enter.
+        #[test]
+        fn hears_its_own_words_once_asked_again() {
+            let (answers, undone) = (Log::default(), Log::default());
+            let mut app = app();
+            let given = props(&[part(OVER_LIMIT)], r#"{ "focusOnMount": true }"#);
+            let cx = open(&mut app, shown(&given, &answers, Some(&undone)));
+            frame(cx);
+            press(Role::TextInput, t().other_field, cx);
+            type_words("Queue", cx);
+            key("enter", cx);
+            frame(cx);
+            press(Role::Button, t().undo, cx);
+            frame(cx);
+            press(Role::TextInput, t().other_field, cx);
+            key("end", cx);
+            type_words(" it", cx);
+            key("enter", cx);
+            let answers = answers.borrow();
+            let said = answers.iter().map(|one| one["over-limit"].words.clone());
+            let said: Vec<_> = said.collect();
+            assert_eq!(said, [Some("Queue".into()), Some("Queue it".into())]);
         }
 
         /// One pick, several, words, and picks or words: each is asked for in its own words, the first with focus.

@@ -150,10 +150,8 @@ impl Squares {
         self.kept &= self.window == window;
         self.window = window;
 
-        // What a renderer shows of these isn't in the scene; and a blur shows what is round it.
-        let unknown = !scene.surfaces.is_empty()
-            || !scene.native_views.is_empty()
-            || (scene.backdrops.iter()).any(|backdrop| backdrop.kind == BackdropKind::Blur);
+        // What a renderer shows of these isn't in the scene.
+        let unknown = !scene.surfaces.is_empty() || !scene.native_views.is_empty();
         if unknown {
             self.kept = false;
             return Damage::All;
@@ -291,6 +289,10 @@ fn items_of(
         bounds
     };
     let nowhere = ContentMask::default;
+    // How many groups that fade as one what comes next is in: what is under them shows through all of it.
+    let mut groups = 0usize;
+    // Whether a blur came before: what is over one hides none of what is under it, which shows in the rest of its box.
+    let mut blurs = false;
     for batch in scene.batches() {
         match batch {
             PrimitiveBatch::Shadows(range) => items.extend(scene.shadows[range].iter().map(|it| {
@@ -328,16 +330,17 @@ fn items_of(
                     &it.content_mask,
                     it.rounding,
                 );
-                item.plain = (it.plain()).map(|(inside, colour)| {
-                    // The pixels all of which are.
-                    let [left, top, right, bottom] = sides(&inside);
-                    let corner = |x, y| point(ScaledPixels(x), ScaledPixels(y));
-                    let inside = Bounds::from_corners(
-                        corner(left.ceil(), top.ceil()),
-                        corner(right.floor(), bottom.floor()),
-                    );
-                    (inside, mix(9, bytes_of(&colour, 0)))
-                });
+                item.plain =
+                    (it.plain().filter(|_| groups == 0 && !blurs)).map(|(inside, colour)| {
+                        // The pixels all of which are.
+                        let [left, top, right, bottom] = sides(&inside);
+                        let corner = |x, y| point(ScaledPixels(x), ScaledPixels(y));
+                        let inside = Bounds::from_corners(
+                            corner(left.ceil(), top.ceil()),
+                            corner(right.floor(), bottom.floor()),
+                        );
+                        (inside, mix(9, bytes_of(&colour, 0)))
+                    });
                 item
             })),
             PrimitiveBatch::Paths(range) => items.extend(scene.paths[range].iter().map(|it| {
@@ -443,8 +446,27 @@ fn items_of(
             }
             PrimitiveBatch::Backdrop(index) => {
                 let backdrop = &scene.backdrops[index];
+                match backdrop.kind {
+                    BackdropKind::Blur => blurs = true,
+                    BackdropKind::Keep(_) => groups += 1,
+                    BackdropKind::LayBack { .. } => groups = groups.saturating_sub(1),
+                }
                 let mut number = match backdrop.kind {
-                    BackdropKind::Blur => 0,
+                    BackdropKind::Blur => {
+                        let cut = mix(
+                            bytes_of(&backdrop.content_mask, 0),
+                            bytes_of(&backdrop.rounding, 0),
+                        );
+                        let how = [
+                            backdrop.blur_radius.0,
+                            backdrop.saturation,
+                            backdrop.opacity,
+                        ];
+                        mix(
+                            mix(cut, bytes_of(&how, 0)),
+                            bytes_of(&backdrop.corner_radii, 0),
+                        )
+                    }
                     BackdropKind::Keep(_) => 1,
                     BackdropKind::LayBack { .. } => 2,
                 };
@@ -785,8 +807,8 @@ fn touches(bounds: Bounds<ScaledPixels>, part: &[u32; 4]) -> bool {
         || bounds.bottom().0 <= y)
 }
 
-/// A group that fades as one is drawn from a copy of what is under it, which is made as the frame is drawn: where any of it
-/// changes, all of it is drawn again.
+/// A group that fades as one is drawn from a copy of what is under it, which is made as the frame is drawn, and a blur from
+/// all that is under its box: where any of it changes, all of it is drawn again.
 fn whole_groups(changed: &mut [bool], scene: &Scene, window: Size<DevicePixels>, grid: Grid) {
     let groups: Vec<[i32; 4]> = (scene.backdrops.iter())
         .filter_map(|backdrop: &Backdrop| {
@@ -1082,6 +1104,64 @@ mod tests {
         assert_eq!(
             after(with(black()), with(crate::red())),
             parts(&[[64, 64, 256, 128]])
+        );
+    }
+
+    /// A blur shows what is under all of its box, and nothing round it: a change there has all of the box drawn again, though
+    /// something opaque over it hides where it was; one beside it, only itself.
+    #[test]
+    fn a_blur_is_drawn_again_whole_for_what_is_under_it_alone() {
+        let region = boxed(64., 64., 256., 128.);
+        let with = |under, beside| {
+            vec![
+                quad(boxed(70., 70., 10., 10.), under),
+                quad(boxed(400., 300., 10., 10.), beside),
+                Primitive::Backdrop(Backdrop {
+                    blur_radius: 8f32.into(),
+                    bounds: region,
+                    content_mask: ContentMask { bounds: region },
+                    ..Backdrop::default()
+                }),
+                quad(boxed(64., 64., 64., 64.), crate::blue()),
+            ]
+        };
+        assert_eq!(
+            after(with(black(), black()), with(crate::red(), black())),
+            parts(&[[64, 64, 256, 128]])
+        );
+        assert_eq!(
+            after(with(black(), black()), with(black(), crate::red())),
+            parts(&[[384, 256, 64, 64]])
+        );
+    }
+
+    /// What is under a group shows through it, an opaque box in it too: as opaque as the group is.
+    #[test]
+    fn what_changes_under_an_opaque_box_of_a_group_is_drawn_again() {
+        let region = boxed(64., 64., 128., 128.);
+        let group = |kind| {
+            Primitive::Backdrop(Backdrop {
+                kind,
+                bounds: region,
+                content_mask: ContentMask { bounds: region },
+                ..Backdrop::default()
+            })
+        };
+        let with = |color| {
+            vec![
+                quad(boxed(80., 80., 10., 10.), color),
+                group(BackdropKind::Keep(0)),
+                quad(region, crate::blue()),
+                group(BackdropKind::LayBack {
+                    group: 0,
+                    from: 0,
+                    to: 0,
+                }),
+            ]
+        };
+        assert_eq!(
+            after(with(black()), with(crate::red())),
+            parts(&[[64, 64, 128, 128]])
         );
     }
 

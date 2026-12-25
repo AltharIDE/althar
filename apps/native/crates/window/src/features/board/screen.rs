@@ -86,6 +86,7 @@ pub struct BoardScreen {
     saved: Saved,
     /// Whether it stands alone or beside the conversation: each keeps its own folds, and beside it the lanes are narrower.
     place: BoardPlace,
+    appears: bool,
     scrolls: LaneScrolls,
     /// Which of Settled's shelves shows: what settled, or what was kept for later.
     shelf: Shelf,
@@ -149,6 +150,7 @@ impl BoardScreen {
             saved,
             shelf: Shelf::default(),
             place: BoardPlace::Alone,
+            appears: false,
             scrolls: LaneScrolls::default(),
             room,
             models: Models::of(&workspace),
@@ -188,6 +190,12 @@ impl BoardScreen {
     }
 
     /// Where it stands on its project's screen.
+    /// The board is shown again beside or in place of the conversation: its cards come in as it is next drawn.
+    pub fn appear(&mut self, cx: &mut Context<BoardScreen>) {
+        self.appears = true;
+        cx.notify();
+    }
+
     pub fn set_place(&mut self, place: BoardPlace, cx: &mut Context<BoardScreen>) {
         if self.place != place {
             self.place = place;
@@ -586,6 +594,7 @@ impl BoardScreen {
                     more_settled: self.model.more_settled(),
                     titles,
                     revision,
+                    appear: std::mem::take(&mut self.appears),
                     landing: self.landing.clone(),
                     line_failed: line_failed.as_deref(),
                     current: None,

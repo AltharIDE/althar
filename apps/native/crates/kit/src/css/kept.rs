@@ -341,6 +341,58 @@ mod tests {
         }
     }
 
+    /// A part in a container as wide as it is given, and how often it was drawn.
+    struct Within {
+        width: f32,
+        part: &'static str,
+        drawn: Rc<Cell<usize>>,
+    }
+
+    impl Render for Within {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Within>) -> impl IntoElement {
+            let (drawn, width) = (self.drawn.clone(), self.part);
+            let part = kept("part", (), move |_, _| {
+                drawn.set(drawn.get() + 1);
+                El::new().style("height", "10px").style("width", width)
+            });
+            let container = El::new()
+                .id("container")
+                .style("container-type", "inline-size");
+            div().w(px(self.width)).child(container.element(part))
+        }
+    }
+
+    /// Text made larger, or a panel dragged, has each container another width, and what is in it draws again only where that
+    /// is something to it.
+    #[test]
+    fn a_part_is_drawn_by_what_its_containers_queries_answer_or_by_a_size_it_reads() {
+        let drawn_by = |part: &'static str| {
+            let mut app = app();
+            let drawn: Rc<Cell<usize>> = Rc::default();
+            let count = drawn.clone();
+            let (view, cx) = app.add_window_view(|_, _| Within {
+                width: 500.,
+                part,
+                drawn: count,
+            });
+            draw(cx);
+            [510., 530.].map(|width| {
+                drawn.set(0);
+                view.update(cx, |view, cx| {
+                    view.width = width;
+                    cx.notify();
+                });
+                draw(cx);
+                let anew = drawn.get() > 0;
+                nothing_is_stale(cx);
+                anew
+            })
+        };
+        // The kit asks whether one is wider than 520px, and nothing between 500 and 510.
+        assert_eq!(drawn_by("20px"), [false, true]);
+        assert_eq!(drawn_by("40cqi"), [true, true]);
+    }
+
     #[test]
     fn a_part_is_drawn_by_the_theme_the_zoom_less_motion_and_the_words_language() {
         let mut app = app();
@@ -879,6 +931,61 @@ mod tests {
             let [share, _, neither] = resized(width);
             assert!(share, "a share of {width}");
             assert!(!neither, "at {width}");
+        }
+    }
+
+    /// Two popovers beside a part that has nothing to do with them: opening the second shuts the first.
+    struct Two {
+        first: Rc<Cell<bool>>,
+        beside: Rc<Cell<usize>>,
+    }
+
+    impl Render for Two {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Two>) -> impl IntoElement {
+            let beside = self.beside.clone();
+            let kept_first = window.use_keyed_state("first", cx, |_, _| overlay::Kept::new(false));
+            let first = overlay::Changer::new(&kept_first, None, None);
+            self.first.set(first.shown(cx));
+            let kept_second =
+                window.use_keyed_state("second", cx, |_, _| overlay::Kept::new(false));
+            let second = overlay::Changer::new(&kept_second, None, {
+                let first = first.clone();
+                Some(Rc::new(
+                    move |open: bool, window: &mut Window, cx: &mut App| {
+                        first.change(!open, window, cx);
+                    },
+                ))
+            });
+            let part = kept("beside", (), move |_, _| {
+                beside.set(beside.get() + 1);
+                div().size(px(20.))
+            });
+            let press = div()
+                .id("press")
+                .size(px(20.))
+                .on_click(move |_, window, cx| second.change(!second.shown(cx), window, cx));
+            div().size_full().child(press).child(part)
+        }
+    }
+
+    /// One press that moves two overlays asks for the frame twice, with nothing changed between: what the two hold is drawn
+    /// again, and nothing else is.
+    #[test]
+    fn a_press_that_moves_two_overlays_draws_no_part_that_reads_neither() {
+        let mut app = app();
+        let (first, beside) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
+        let (_, cx) = app.add_window_view(|_, _| Two {
+            first: first.clone(),
+            beside: beside.clone(),
+        });
+        cx.run_until_parked();
+        for shown in [false, true] {
+            beside.set(0);
+            cx.simulate_click(point(px(10.), px(10.)), Modifiers::default());
+            cx.run_until_parked();
+            assert_eq!(first.get(), shown);
+            assert_eq!(beside.get(), 0);
+            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
         }
     }
 }

@@ -16,6 +16,7 @@ scenario's interaction where it has one.
 | `memory.ts` | What a process holds, as each platform counts it, and on Linux each page counted once |
 | `kinds.ts` | What the app holds by kind, from the list `--maps` keeps: its code, its heap, its threads', its graphics |
 | `result.ts` | A run's result, its table, and the two apps held to the budget |
+| `answers.ts`, `answersOf.ts` | How long every kind of press takes to show (Every press, below) |
 | `launch.ts`, `opening.ts` | How long each app takes to open, and to take a press |
 
 ## Running it
@@ -167,7 +168,7 @@ With no graphics card, as there, each app draws with the processor, Electron onl
 whole window through Mesa's software Vulkan, 13 to 17 ms of all four cores at 1440 by 900. So beside each of the native
 app's rows is its own work a frame, what its thread spends to ask, lay out and paint: all that is left of it where a
 card draws, and what to compare before and after a change. Where it is wheeled, so is how late each notch left: by what held
-the window's thread between frames, or by a timer the system stretched. Nothing is held to a limit yet.
+the window's thread between frames. Nothing is held to a limit yet.
 
 A computer with a graphics card is measured from inside each app (`inside.ts`, `--inside`; always so on macOS and Windows,
 where no program may press on a runner's display or look at it). The same acts come to the window as the system's events
@@ -177,8 +178,25 @@ not it changed anything, so a time to the whole is to the last of its fades and 
 it, not with Linux's from outside; and neither says when the screen showed it. A letter is timed in both to
 the frame it is in, which Chromium's trace follows it to, not to the next of something that moves already. It says what drew, and whether the native
 window was the active one: one that isn't draws 30 frames a second at most. Written to `out/budget/feel-inside.json`.
+The bar's CPU and memory meter is off in both apps: it fades for a third of a second every few, which by chance fell in
+what is timed.
 `native-budget`, run by hand with `feel` ticked, takes it on a Mac's runner, whose card is a virtual machine's share of one
 (Metal through its paravirtual device), and on Windows', which has none.
+
+## Every press
+
+`bun conformance/budget/answers.ts` times each kind of press a person makes, some 80 of them, in both apps on the `full`
+profile with ten agents talking: from the button or the key to the first frame that shows what it did, and to the last.
+DESIGN's promise is that a press shows its result at once, and this is where it is held to figures: native's first frame at
+50 ms at its middle and 100 at its worst, and no slower than Electron's by more than a frame. What is over is said beside its
+row, and nothing fails for it.
+
+`answersOf.ts` lists the presses and how each is come to, once for both apps, through the end-to-end specs' driver, by the
+names a screen reader hears. `seen.c` presses and looks: before each it watches the window with nothing done, and leaves out
+what moves by itself, so a word an agent says isn't taken for an answer; and a control's own pressed look isn't one either,
+unless what it does shows on it, as a switch's. `nothing` presses nothing, and has to say so. `--only menus,board` takes some
+kinds, `--rounds` how often each is pressed (10), `--shots` what each first press showed. Linux alone, on a display of its own,
+some 80 minutes an app: run nothing else meanwhile. Written to `out/budget/answers.json`.
 
 ## Launch
 

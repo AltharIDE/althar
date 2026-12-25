@@ -232,6 +232,8 @@ enum Refocus {
 #[derive(Default)]
 struct Editing {
     open: Vec<Open>,
+    /// How many were ever opened: each has a field of its own, which begins with its words alone.
+    opened: usize,
     refocus: Option<Refocus>,
 }
 
@@ -241,9 +243,21 @@ struct Open {
     draft: SharedString,
     /// The field takes the focus as it is first drawn.
     asked: bool,
+    /// Which opening it is.
+    nth: usize,
 }
 
 impl Editing {
+    fn opens(&mut self, note: SharedString, draft: SharedString) {
+        self.opened += 1;
+        self.open.push(Open {
+            note,
+            draft,
+            asked: false,
+            nth: self.opened,
+        });
+    }
+
     fn of(&self, note: &SharedString) -> Option<&Open> {
         self.open.iter().find(|open| open.note == *note)
     }
@@ -266,11 +280,7 @@ impl RenderOnce for ProjectNotes {
         editing.update(cx, |editing, _| {
             for (note, words) in &unsent {
                 if editing.of(note).is_none() {
-                    editing.open.push(Open {
-                        note: note.clone(),
-                        draft: words.clone(),
-                        asked: false,
-                    });
+                    editing.opens(note.clone(), words.clone());
                 }
             }
         });
@@ -336,12 +346,12 @@ impl RenderOnce for ProjectNotes {
                         .observed();
                     let note_id = sub(&id, format!("of-{}", note.id));
                     let open = (editing.read(cx).of(&note.id))
-                        .map(|open| (open.draft.clone(), open.asked));
+                        .map(|open| (open.draft.clone(), open.asked, open.nth));
                     let given = (unsent.iter())
                         .find(|(id, _)| *id == note.id)
                         .map(|(_, words)| words.clone());
                     match (&on_edit, open) {
-                        (Some(on_edit), Some((draft, asked))) => {
+                        (Some(on_edit), Some((draft, asked, nth))) => {
                             let kept = said(&draft);
                             let left =
                                 limit.map(|limit| limit as i64 - kept.chars().count() as i64);
@@ -387,7 +397,8 @@ impl RenderOnce for ProjectNotes {
                             };
                             let (typed, entered) = (editing.clone(), save.clone());
                             let of = note.id.clone();
-                            let mut field = Field::area(sub(&note_id, "field")).fixed();
+                            let mut field =
+                                Field::area(sub(&note_id, format!("field-{nth}"))).fixed();
                             if let Some(limit) = limit {
                                 field = field.max_length(limit);
                             }
@@ -508,11 +519,7 @@ impl RenderOnce for ProjectNotes {
                                                     editing
                                                         .open
                                                         .retain(|open| given.contains(&open.note));
-                                                    editing.open.push(Open {
-                                                        note: of.clone(),
-                                                        draft: body.clone(),
-                                                        asked: false,
-                                                    });
+                                                    editing.opens(of.clone(), body.clone());
                                                     editing.refocus = None;
                                                 });
                                                 window.refresh();
@@ -654,6 +661,44 @@ mod tests {
         press(cx, "Cancel");
         assert_eq!(*put_back.borrow(), ["note_2"]);
         assert!(fields(cx).is_empty());
+    }
+
+    /// Refused before a frame was drawn without its field, a note opens on its words alone, and Return says them again.
+    #[test]
+    fn one_refused_at_once_opens_on_what_was_said_without_its_return() {
+        let (edited, unsent) = (Log::default(), Rc::new(RefCell::new(Vec::new())));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let edited = edited.clone();
+            move |_, _| {
+                let (edited, refused) = (edited.clone(), unsent.clone());
+                let props = ProjectNotesProps {
+                    notes: vec![note("note_1", DRAFTS)],
+                    limit: Some(80),
+                    ..ProjectNotesProps::default()
+                };
+                ProjectNotes::new("notes", props)
+                    .unsent(unsent.borrow().clone())
+                    .on_edit(move |id, body, _, _| {
+                        *refused.borrow_mut() = vec![(id.clone(), body.clone())];
+                        edited.borrow_mut().push((id.to_string(), body.to_string()));
+                    })
+                    .into_any_element()
+            }
+        });
+        press(cx, "Edit “Issue drafts");
+        // Said twice: each is refused, and the note is open again on the words alone.
+        for nth in 1..=2 {
+            keys("end", cx);
+            keys("backspace", cx);
+            keys("enter", cx);
+            frame(cx);
+            frame(cx);
+            let words = &DRAFTS[..DRAFTS.len() - nth];
+            assert_eq!(edited.borrow().len(), nth);
+            assert_eq!(edited.borrow()[nth - 1].1, words);
+            assert_eq!(fields(cx).remove(0).node.value(), Some(words));
+        }
     }
 
     /// The notes kept by what holds them, as the web's `Kept` keeps them: one changed or taken out is so when next

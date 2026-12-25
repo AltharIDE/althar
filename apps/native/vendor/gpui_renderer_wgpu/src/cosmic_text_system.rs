@@ -1819,6 +1819,30 @@ mod tests {
         Ok(())
     }
 
+    /// A field finds its font's widths by a line of one figure, some thousands long: for each, the line was gone back over to
+    /// its start for a letter there isn't. A line four times as long is about four times the work, and was sixteen.
+    #[test]
+    fn a_long_line_of_figures_is_no_more_work_than_its_length() -> Result<()> {
+        let platform_text_system = text_system()?;
+        let mut font = gpui::font("IBM Plex Sans");
+        font.letter_spacing = gpui::px(1.);
+        let font_id = platform_text_system.font_id(&font)?;
+        let took = |length: usize| {
+            let words = "0".repeat(length);
+            let run = FontRun {
+                len: length,
+                font_id,
+            };
+            let began = std::time::Instant::now();
+            platform_text_system.layout_line(&words, gpui::px(10.), &[run]);
+            began.elapsed()
+        };
+        took(5_000);
+        let (short, long) = (took(5_000), took(20_000));
+        assert!(long < short * 9, "{short:?} then {long:?}");
+        Ok(())
+    }
+
     /// A face with no bold is thickened by a 24th to a 32nd of its size in all, as much on either side.
     #[test]
     fn a_face_drawn_bolder_grows_as_much_on_either_side() -> Result<()> {

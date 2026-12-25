@@ -154,6 +154,19 @@ pub(crate) fn say_modal() {
     }
 }
 
+/// Names the part observed next as the web's motion capture does where it is gone by the end ([`Said::part`]), beside
+/// whatever else is said of it.
+pub fn say_part(name: &'static str) {
+    #[cfg(feature = "test-support")]
+    {
+        let mut said = recording::SAID.take().unwrap_or_default();
+        said.part = Some(name);
+        recording::SAID.set(Some(said));
+    }
+    #[cfg(not(feature = "test-support"))]
+    let _ = name;
+}
+
 /// Says the colours the part observed next is painted in, of one that eases them itself, outside the CSS engine: the
 /// web's motion capture lists what a transition recolours.
 pub fn say_colours(background: Option<gpui_kit::Hsla>, ink: gpui_kit::Hsla) {
@@ -752,22 +765,6 @@ pub trait ObservePart: gpui_kit::Element + Sized {
         {
             let _ = name;
             self
-        }
-    }
-
-    /// A still copy of a part, going as the part itself has gone: another of its name, as the web's copy is.
-    fn going_part(self, name: &'static str) -> NamedPart<Self> {
-        #[cfg(feature = "test-support")]
-        {
-            let mut part = self.part(name);
-            let mut hasher = std::hash::DefaultHasher::new();
-            std::hash::Hash::hash(name, &mut hasher);
-            part.kept = Some(std::hash::Hasher::finish(&hasher));
-            part
-        }
-        #[cfg(not(feature = "test-support"))]
-        {
-            self.part(name)
         }
     }
 
@@ -1526,13 +1523,51 @@ mod recording {
 
     /// The named parts the window painted since [`begin_frame`], in the order they were painted.
     pub fn parts(window: &Window) -> Vec<Part> {
-        FRAMES.with(|frames| {
+        let mut parts = FRAMES.with(|frames| {
             frames
                 .borrow()
                 .get(&key(window))
                 .map(|frame| frame.parts.clone())
                 .unwrap_or_default()
-        })
+        });
+        // What is left of a modal's parts, each another of its name, as the web's copy is.
+        let left = window.left_behind().iter();
+        let page = Bounds::new(Default::default(), window.viewport_size_unasked());
+        parts.extend(left.filter_map(|left| {
+            let goes = left
+                .about
+                .downcast_ref::<crate::motion::leave_behind::Goes>()?;
+            let mut hasher = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(goes.part, &mut hasher);
+            let (opacity, scale) = (left.opacity, left.scale);
+            let middle = left.bounds.center();
+            let drawn = left.bounds.size.map(|side| side * scale);
+            Some(Part {
+                name: goes.part,
+                bounds: Bounds::centered_at(middle, drawn),
+                laid: left.bounds,
+                looped: None,
+                place: 0,
+                own: None,
+                kept: Some(std::hash::Hasher::finish(&hasher)),
+                colours: None,
+                moves: Some(super::Moves {
+                    opacity,
+                    scale,
+                    shift: [0., 0., goes.across, 0.],
+                    ..Default::default()
+                }),
+                styled: false,
+                above: None,
+                painted: true,
+                left: false,
+                opacity,
+                // Read once the frame is drawn: it is cut by the window alone.
+                visible: left.bounds.intersects(&page),
+                layer: 0,
+            })
+        }));
+        parts
     }
 
     /// The id GPUI gives the element's node in the AccessKit tree: its path's hash, which is all a `GlobalElementId`

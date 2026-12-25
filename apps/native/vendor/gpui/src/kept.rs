@@ -1002,6 +1002,13 @@ impl Window {
         (!self.keeping.cut && !open.is_empty()).then(|| open.iter().map(|part| part.view).collect())
     }
 
+    /// As [`Self::parts_open`], but for one drawn with nothing around it, those known here: enough for the next frame, which
+    /// finds one notified from those around it.
+    pub(crate) fn parts_known(&self) -> Option<Vec<EntityId>> {
+        let open = self.keeping.open.borrow();
+        (!open.is_empty()).then(|| open.iter().map(|part| part.view).collect())
+    }
+
     /// The part being drawn, for what it puts over the window, which reads for it.
     pub(crate) fn open_part(&self) -> Option<Rc<Facts>> {
         self.keeping.open.borrow().last().cloned()
@@ -2793,6 +2800,37 @@ mod tests {
             cx.set_global(Said);
         };
         assert_eq!(refreshed(cx, &both), [0, 1, 2]);
+        // What tells of a menu that shuts asks, and then the menu does, with nothing changed since: the same is asked twice.
+        let counted = rows.read_with(cx, |rows, _| rows.counted.clone());
+        let twice = move |window: &mut Window, cx: &mut App| {
+            counted.update(cx, |count, _| *count += 1);
+            window.refresh();
+        };
+        assert_eq!(refreshed(cx, &twice), [1]);
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        rows.read_with(cx, |rows, _| rows.drawn.borrow_mut().clear());
+        // What is put off, and each that waits for the next frame, is a handler of its own: what it changed, which GPUI can't
+        // see, wasn't told by the one before it.
+        let counted = rows.read_with(cx, |rows, _| rows.counted.clone());
+        let tells = move |window: &mut Window, cx: &mut App| {
+            counted.update(cx, |count, _| *count += 1);
+            window.refresh();
+        };
+        let drawn = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            rows.read_with(cx, |rows, _| std::mem::take(&mut *rows.drawn.borrow_mut()))
+        };
+        cx.update(|window, cx| {
+            tells(window, cx);
+            window.defer(cx, |window, _| window.refresh());
+        });
+        assert_eq!(drawn(cx), [0, 1, 2]);
+        cx.update(|window, _| {
+            window.on_next_frame(tells.clone());
+            window.on_next_frame(|window, _| window.refresh());
+        });
+        cx.update(|window, cx| assert_eq!(window.simulate_next_frame(cx), 2));
+        assert_eq!(drawn(cx), [0, 1, 2]);
     }
 
     #[gpui::test]

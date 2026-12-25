@@ -1,7 +1,7 @@
 //! The coordinator's conversation as the project's screen shows it (the renderer's `ProjectView`'s talk column): its
 //! thread, drawn in part, with the plans it proposed as cards, over the composer that tells it something.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -89,7 +89,7 @@ use crate::shared::composer::kit;
 use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
 use crate::shared::conversation::composer::Sending;
 use crate::shared::conversation::earlier::{Earlier, older_page};
-use crate::shared::conversation::moving::{messages_of, moving};
+use crate::shared::conversation::moving::{Folding, StandsOn, messages_of, moving};
 use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::conversation::{Composing, Hears};
 use crate::shared::dictation::view::dictating;
@@ -262,6 +262,12 @@ pub struct TalkScreen {
     /// The block a search found, by its id, and the focus it takes; and whether it has yet to take it.
     found: Option<(String, FocusHandle)>,
     focuses_found: bool,
+    /// What stands above the person's last message, which is what moves one.
+    stands: StandsOn<Block>,
+    /// The tasks' cards, one of which may fold under it.
+    folding: Folding,
+    /// Shown again from More: its messages come in as it is next drawn.
+    appears: bool,
     /// Hears an item a search wants shown.
     _wanted: HearsWanted,
     earlier: Earlier,
@@ -482,6 +488,9 @@ impl TalkScreen {
             saved: kept,
             found: None,
             focuses_found: false,
+            appears: false,
+            stands: StandsOn::default(),
+            folding: Folding::default(),
             _wanted: {
                 let told = scope.clone();
                 on_wanted(move || told.changed())
@@ -781,6 +790,12 @@ impl TalkScreen {
     }
 
     /// It shows, or no longer does: it holds its thread while it shows, and lets it go as it hides.
+    /// The conversation is shown again beside or in place of the board.
+    pub fn appear(&mut self, cx: &mut Context<TalkScreen>) {
+        self.appears = true;
+        cx.notify();
+    }
+
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<TalkScreen>) {
         if self.shown == shown {
             return;
@@ -1451,6 +1466,11 @@ impl Render for TalkScreen {
         let count = made.blocks.len();
         let moves = messages_of(made.blocks.iter().map(Rc::as_ref));
         let queued = self.model.queued(&head, &self.model.items());
+        let folding = self.folding.of(&self.model.items());
+        let stood = self
+            .stands
+            .of(&made.blocks, |block| matches!(block, Block::You(_)));
+        let appears = std::mem::take(&mut self.appears);
         let earlier = (
             self.earlier.reading(),
             self.earlier.failed().map(str::to_owned),
@@ -1635,7 +1655,10 @@ impl Render for TalkScreen {
             el(&STYLES, "coordinatorFace")
                 .element(ThreadShellProvider::new(
                     shell,
-                    moving(self.model.thread_id(), &queued, moves, face),
+                    moving(self.model.thread_id(), &queued, moves, face)
+                        .revision(stood)
+                        .under(folding)
+                        .appear(appears),
                 ))
                 .children(
                     self.opened
@@ -1932,7 +1955,7 @@ impl TalkComposer {
 
     /// What the composer sends: asking to clear the chat is not said to the coordinator; anything else goes with its
     /// images and comments, unless they can't go yet, when the composer says why and keeps it all.
-    fn submit(&mut self, body: &str, now: bool, cx: &mut Context<TalkComposer>) {
+    pub fn submit(&mut self, body: &str, now: bool, cx: &mut Context<TalkComposer>) {
         let Some(head) = self.model.head() else {
             return;
         };
@@ -1950,6 +1973,9 @@ impl TalkComposer {
             cx.notify();
             return;
         }
+        // Heard once it is taken: what can't go yet stays, and so does where the person is.
+        let taken = Rc::new(Cell::new(false));
+        let takes = taken.clone();
         let model = self.model.clone();
         self.model.composer().submit(
             body,
@@ -1958,11 +1984,13 @@ impl TalkComposer {
                 receiver: self.receiver(&head),
                 after: self.model.last_sequence(),
                 deliver: Box::new(move |words, now, outgoing| model.say(&words, now, &outgoing)),
-                taken: None,
+                taken: Some(Box::new(move || takes.set(true))),
                 lines_kept: None,
             },
         );
-        (self.sent)(cx);
+        if taken.get() {
+            (self.sent)(cx);
+        }
         cx.notify();
     }
 

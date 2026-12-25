@@ -51,6 +51,7 @@ use althar_kit::{
         provided, {ClickHandler, Menu},
     },
     slot::Slotted,
+    text::selection::copying_all,
     theme::{ActiveTheme as _, colour},
 };
 use althar_words::words;
@@ -221,6 +222,25 @@ struct State {
     landing: Option<Task<()>>,
     /// Whether a row was dragged as the line was last drawn.
     dragged: bool,
+    /// How many of the line's rows are drawn ([`coming`]).
+    came: usize,
+}
+
+/// How many rows more each frame has, once those that show at first do.
+const COME: usize = 10;
+/// How low a row is at the least, in px, for how many show at first; and how tall one not in yet is taken to be.
+const LOW: f32 = 60.;
+const TALL: f32 = 84.;
+
+/// How many of a line's `count` rows are drawn in this frame, `came` in the last: a lane come to shows its first rows at once
+/// and has the rest over the frames after, so a long one doesn't hold back the page it is on. All of them where it is
+/// scrolled, or read whole.
+fn coming(count: usize, came: usize, whole: bool, view: f32) -> usize {
+    let first = (view / LOW).ceil() as usize;
+    match whole || count <= first + COME {
+        true => count,
+        false => (came + COME).max(first).min(count),
+    }
 }
 
 fn same(a: &[SharedString], b: &[SharedString]) -> bool {
@@ -612,6 +632,7 @@ impl NextLine {
             settling: None,
             landing: None,
             dragged: false,
+            came: 0,
         });
         #[cfg(test)]
         if let Some(sink) = &self.sink {
@@ -750,8 +771,28 @@ impl NextLine {
         let pointed = state.read(cx).pointed.clone();
 
         let line = Rc::new(self);
+        let whole = window.is_read_whole()
+            || copying_all(cx)
+            || dragging.is_some()
+            || (line.scroller.as_ref()).is_some_and(|scroller| scroller.offset().y != px(0.));
+        let view = f32::from(window.viewport_size().height);
+        // Apart from what else the line keeps, which its rows may read: more coming in has those there stay as they are. Gone
+        // with the lane, so one come back to starts with its first again.
+        // Drawn larger or smaller, it is all drawn anew, and has its first rows first too.
+        let large = (window.scale_factor(), window.rem_size());
+        let coming_in = window.use_passing_state((id.clone(), "came"), cx, |_, _| (0usize, large));
+        let had = match *coming_in.read(cx) {
+            (came, was) if was == large => came,
+            _ => 0,
+        };
+        let came = coming(shown.len(), had, whole, view);
+        coming_in.update(cx, |kept, _| *kept = (came, large));
+        state.update(cx, |kept, _| kept.came = came);
+        if came < shown.len() {
+            window.on_next_frame(move |_, cx| coming_in.update(cx, |_, cx| cx.notify()));
+        }
         let mut rows = Vec::new();
-        for (index, row_id) in shown.iter().enumerate() {
+        for (index, row_id) in shown.iter().enumerate().take(came) {
             let Some(row) = given.get(row_id) else {
                 continue;
             };
@@ -883,6 +924,11 @@ impl NextLine {
                 .inset_0(),
             );
         let list = rows.into_iter().fold(list, |list, row| list.element(row));
+        // The room of those still to come, so what scrolls has its length.
+        let list = match shown.len() - came {
+            0 => list,
+            away => list.element(div().flex_none().h(px(away as f32 * TALL))),
+        };
         match outer {
             true => list.into_any_element(),
             false => lists.root(list).into_any_element(),
@@ -1162,8 +1208,8 @@ fn hear(
                 return;
             }
             let kept = state.read(cx);
-            // A menu, or a press outside the line, isn't a press on a row.
-            if kept.menu.is_some() {
+            // A menu, or a press outside the line, isn't a press on a row; nor can one be moved before all are there.
+            if kept.menu.is_some() || kept.came < kept.order.len() {
                 return;
             }
             let layout = kept.layout.clone();
@@ -1334,6 +1380,23 @@ mod tests {
     };
 
     #[test]
+    fn a_long_line_shows_its_first_rows_and_has_the_rest_over_the_frames_after() {
+        let mut came = 0;
+        let frames: Vec<usize> = std::iter::from_fn(|| {
+            (came < 60).then(|| {
+                came = coming(60, came, false, 900.);
+                came
+            })
+        })
+        .collect();
+        assert_eq!(frames, [15, 25, 35, 45, 55, 60]);
+        assert_eq!(coming(20, 0, false, 900.), 20);
+        assert_eq!(coming(60, 0, true, 900.), 60);
+        // One that joins a line that is all there is in with it.
+        assert_eq!(coming(61, 60, false, 900.), 61);
+    }
+
+    #[test]
     fn a_row_that_goes_after_one_it_stood_before_is_put_back() {
         let line = |ids: &str| -> Vec<gpui_kit::SharedString> {
             ids.chars().map(|id| id.to_string().into()).collect()
@@ -1361,7 +1424,9 @@ mod tests {
         StatefulInteractiveElement as _, Styled as _, VisualTestContext, Window, div, point, px,
     };
 
-    use super::{LAND, MoveAnswer, NextLine, NextLineProps, NextLineRow, NextLineSplit, SETTLE};
+    use super::{
+        LAND, MoveAnswer, NextLine, NextLineProps, NextLineRow, NextLineSplit, SETTLE, coming,
+    };
     use crate::harness::{after, app, click, frame, keys, open};
 
     const PLAIN: Modifiers = Modifiers {

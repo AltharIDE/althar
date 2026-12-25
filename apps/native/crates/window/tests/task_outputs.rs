@@ -350,3 +350,38 @@ fn makes_the_route_chosen_the_one_the_persons_ships_go() {
         merged
     );
 }
+
+/// Whether the first landed couldn't be read: the rest wait, and nothing goes on saying it merges.
+#[test]
+fn a_merge_whose_landing_couldnt_be_read_is_no_longer_under_way() {
+    let (view, both) = view();
+    view.opened.calls.accept("Merge");
+    view.opened.calls.refuse(
+        "GetThread",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    view.accept(&both);
+    view.opened.runtime.run();
+    assert_eq!(view.merged().len(), 1);
+    assert_eq!(view.outputs.merging(&both.task.changes), None);
+    assert!(!view.outputs.awaits(&both.task, &both.task.changes[1].url));
+}
+
+#[test]
+fn a_merge_its_queue_took_out_is_the_persons_to_press_again_before_its_answer() {
+    let (view, both) = view();
+    let mut one = both.clone();
+    one.task.changes.truncate(1);
+    view.opened.calls.hold("Merge");
+    view.accept(&one);
+    view.opened.runtime.run();
+    let busy = |head: &ThreadSnapshot| view.outputs.busy(&head.task.changes).contains("accept");
+    assert!(busy(&one));
+    let mut queued = one.clone();
+    queued.task.changes[0].queued = Some(true);
+    view.standing(&queued, 0);
+    assert!(busy(&queued));
+    // Out of it again.
+    assert_eq!(view.standing(&one, 0), None);
+    assert!(!busy(&one));
+}

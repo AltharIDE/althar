@@ -223,9 +223,59 @@ All but the first two were Electron's too, and are mended in both. The pages and
 | A row of Up next that left with its menu open or the pointer on it kept both. | Back in the line, its menu opened by itself. | It is a row like any other. |
 | A change in two repositories of one name (`acme/api`, `other/api`) told them apart by it. | The second's files never shown alone; in the native app, a core at work while the pointer was on either. | Each is told by its pull request too. |
 | An error dismissed over a project stayed so after it was mended. | The same failure later not said. | It is said again. |
+| An answer refused or undone came back to a card that no longer heard its own words (the native app alone). | Enter did nothing, and what was typed there was not kept. | The card hears whichever field it shows. |
+| A project's note refused before the next frame came back with the line break its Return had made (the native app alone). | A stray line in the field. | Each time it opens it has a field of its own. |
 
 The chat that doesn't start, the retried aside, what goes beside its first words, the two closings, Abandon's question and the two repositories were Electron's too, and are mended in both.
 
 `change_track`, `merge_needs`, `what_it_made` and `kit-board`'s cards were read whole after.
 
 The core was GPUI's: two elements of one id shared what they were last told of the pointer, so with it over one each frame drew the next. Each has its own since patch 212, so no list keyed by a value does it; and what the segmented control, the select, the choices and the file chips draw has an id of its own though a value comes twice. Left: a path that shortens keeps its room by its id, so two of one id and of different rooms would still draw each other's; nothing is known to give it that.
+
+## What is drawn in part, and what is kept
+
+The renderer's kept frame, GPUI's and the kit's kept parts, the overlays, the composer, the drafts, comments and state moved from Electron, and about twenty of the newest commits, read on 25 December 2026 by a session that wrote none of it. Each mend has a test that failed before it.
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| A long message, list, code or table, drawn in part, gave a copy of all only what was drawn of it. | Copied without its middle, and nothing said so: 324 of 400 paragraphs in a test. | All of it is drawn for the copy. |
+| The blocks of a long text were known by how many were drawn before them. | What was selected in it was other words as it scrolled. | Each is known by its place in the text. |
+| A table took its name after its cells, so each row added made it another, measured afresh and shorter meanwhile. | A table of over 120 rows being written threw whoever read its middle up the page. | It is the same table, and as tall while it is measured. |
+| The composer took its emptying, as its message went, for words put in from outside: a step to take back. | Undo brought the message back, to go twice. | Its history begins again there, as in Electron. |
+| In a group that fades as one, an opaque box was taken to hide what is under it. | Nobody was seen to meet it: a change behind the box stayed undrawn. | It hides nothing in one (vendor patch 220). |
+
+All are native's alone: by reading, not run, Electron's page draws and keeps these itself, and its composer has the rule.
+
+## The windows, the finder and the lists
+
+A second read the same day, of the menu, the select and the dialog, the shell's updates, quitting and windows, the finder, the board, part of Settings and the CSS engine's tree. Each mend has a test that failed before it, but for the window's, whose end-to-end spec was run only with the mend.
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| GPUI draws a window once as it opens, outside what catches a panic as it is drawn, so one there ended the opening and nobody was told. | Althar went on with no window, and by reading opened none again: a window that broke each time from its first frame never came to say that its screen stopped working. | It is caught there too (vendor patch 221), and the window opens again, then says so. |
+| Try again, on the notice of a finder's action that failed, ran what was chosen last. | A Stop that failed late, after a Resume was chosen, resumed again. | It runs what failed. |
+| The finder's rows, and those of the composer's commands, were known by their place. | A row that came in under a press, between down and up, was the one opened or picked: the finder reads again each second while it indexes. | They are known by what they are, as the web's keys have them. |
+| Any button's press on an open select's field was taken for the one it shuts by, which the field hears only of the first. | Shut by a right press, the select didn't open at the next press. | Only the first button's is. |
+| A searchable select opened again as it went kept its field, with what was typed. | All the options over the old words, and what was typed next went after them. | Its field is given nothing typed at each opening. |
+| Space chose a setting's choice in a menu while the letters typed to reach it still added up. | Typed to a choice and pressed Space at once, it was chosen, where Radix takes the Space for another letter. | It is a letter there too, as on the menu's items. |
+
+A third read, of Settings' code hosts, computers, account and dictation, and the shell's workspaces, runtime and WSL, found nothing more. What Windows and a Mac alone run there was read, not run.
+## The board, a project, a task and what it made, beside Electron's
+
+Their models, and the views where they ask or keep something, read handler by handler beside the renderer's on 25 December 2026 by a session that wrote none of it. Each mend has a test that failed before it, but where it says none.
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| Of several pull requests merged in turn, whether the first had landed couldn't be read, and it was never let go of. | Merging for ever, though nothing was. | The press is over, and why is said. |
+| Bringing a branch's work in, or settling a conflict, was asked from the outputs of a lead that had gone, and started none. | The message waited in the queue for nobody. | The lead chosen is started with it, and one picked to take over waits no more. |
+| Once a task was abandoned, its dialog offered every open pull request again; and it opened again where it had been closed meanwhile. | Those left open on purpose offered beside the one its host wouldn't close, and a dialog with nothing to do where only a branch was kept. | It offers those that wouldn't close, and ends where none is left. Which are left has a test; the dialog's use of it, and its staying closed, have none. |
+| An issue's part in the task switched twice, the second answered first, showed the first again. | The switch back where they had moved it from. | The later stands. |
+| Forgetting the conversation, pressed before a clear had answered, took the place of what the clear took. | What was cleared back in the thread meanwhile. | Both stay gone. |
+| A merge its queue took out again kept Merge busy until the press answered. | Nothing to press, though the pull request was theirs to merge. | Merge can be pressed. |
+| A comment waiting in the composer, on a file the change no longer has, opened that file. | A file that isn't there, in place of the one they were on. | It stays on a file the change has. |
+| An earlier answer on a review's verdict or comments, or an earlier refusal of when a small change is reviewed, let go of whatever was chosen since. | The choice they had moved off, shown again. | Each lets go of its own. |
+| An automation's page, asked for again by its address, as on the way back from a task or from its card, was opened anew; and the way back named the one last asked for, not the one open since. | What was half written on it gone, a new one's too, or another automation in its place. | The one open stays, and the way back names it. |
+| A message sent from under the board that waited on its image brought the conversation in the board's place. | Taken from the board, with nothing said. | It comes once the message is taken. |
+| A line's links, only some of which say where they start, were sorted by an order that doesn't hold. | Nobody was seen to meet it: over 20 of them at once can panic, as they do in a test. | Each that doesn't say goes after the one before it. |
+
+The one on a review's choices is Electron's too, by reading (`ReviewCard.tsx`, `SmallChangeOf.tsx`), and isn't mended there; the rest are native's alone. Read after, whole: the project's conversation, home and its chats, automations and artifacts, their models and what their views ask or keep. Read in part: a task's rounds and standing, the board's cards, the line comments and the question's card. Not read: a task's graph, the rest of `kit-outputs`, `kit-board` and `kit-thread`'s own cards, and `kit-files`' notebook, media and bar.

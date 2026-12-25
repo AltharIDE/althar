@@ -169,18 +169,20 @@ impl RenderOnce for Path {
 
         // The room as it was last laid out: shortened again on the next frame where it changed, as an observer of its
         // size would.
+        // One drawn before starts with the room it had.
+        let kept = crate::css::Room::of((self.id.clone(), "room"), window);
+        let was = kept.was(cx).map(|(width, _)| width);
         let room = window
             .use_keyed_state((self.id.clone(), "room"), cx, |_, _| {
-                Rc::new(Cell::new(None::<f32>))
+                Rc::new(Cell::new(was))
             })
             .read(cx)
             .clone();
-        let dropped = match room.get() {
-            Some(room) if !parts.folders.is_empty() => {
-                folders_to_drop(&folders, end, ellipsis, room)
-            }
+        let drops = move |room: Option<f32>| match room {
+            Some(room) if !folders.is_empty() => folders_to_drop(&folders, end, ellipsis, room),
             _ => 0,
         };
+        let dropped = drops(room.get());
         let out = dropped.min(parts.folders.len());
         // How many gave way, told to whoever names itself by the path ([`spoken_path`]).
         if let Some(told) = &self.told
@@ -269,11 +271,15 @@ impl RenderOnce for Path {
         }
         path.element(
             canvas(
-                move |bounds, window, _| {
+                move |bounds, window, cx| {
                     let now = f32::from(bounds.size.width);
                     let was = room.replace(Some(now));
                     if was != Some(now) {
-                        crate::css::measured_anew(was, now, window);
+                        kept.tell((now, 0.), cx);
+                        // As many give way in it: it is as it was drawn.
+                        if drops(Some(now)) != dropped {
+                            crate::css::measured_anew(was, now, window);
+                        }
                     }
                 },
                 |_, _, _, _| {},

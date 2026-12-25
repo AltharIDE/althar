@@ -131,8 +131,9 @@ struct ReadsFiles {
 /// Its abandoning, asked first.
 #[derive(Clone, Debug, Default)]
 struct Abandoning {
-    /// Abandoned, the pull requests it was to close may still be open, and are offered again.
-    abandoned: bool,
+    /// Abandoned, those of the pull requests it was to close that are still open, by address, offered again: none until
+    /// then.
+    left: Option<Vec<String>>,
 }
 
 /// Attaching it to a pull request asks which; then, where its branch isn't based on that one's head, whether to start it
@@ -223,6 +224,9 @@ pub struct TaskScreen {
     rounds_made: u64,
     /// Told how often anything it hears moved.
     heard: u64,
+    /// What stands above the person's last message, which is what moves one.
+    stands:
+        crate::shared::conversation::moving::StandsOn<crate::shared::thread::rounds::RoundBlock>,
     /// What streams on it, which it draws alone.
     streams: Entity<Streams>,
     /// Its composer's dictation: read there, each letter written would draw the thread too.
@@ -412,8 +416,10 @@ impl TaskScreen {
                         CommentOn::Canvas(spot) => spot,
                         CommentOn::Diff(spot) => {
                             let _ = me.update(cx, |this, _| {
-                                let changes = this.model.changes();
-                                changes.show_comment(&comment.id, Some(&spot.line.path));
+                                if let Some(head) = this.model.head() {
+                                    let changes = this.model.changes();
+                                    changes.show_waiting(&head, &comment.id, &spot.line.path);
+                                }
                             });
                             return;
                         }
@@ -536,6 +542,7 @@ impl TaskScreen {
             streams_in: None,
             rounds_made: 0,
             heard: 0,
+            stands: Default::default(),
             streams,
             parts,
             opened,
@@ -1025,7 +1032,7 @@ impl TaskScreen {
 
     /// Back where it was opened from: the home, or a project; else its own project. A project removed since it was opened
     /// from there is no way back. With its name, where it isn't its own project's.
-    fn back_to(&self) -> (Place, Option<String>) {
+    pub fn back_to(&self) -> (Place, Option<String>) {
         let own = || match &self.project {
             Some(project) => Place::project(project.clone()).in_workspace(self.workspace.clone()),
             None => Place::home().in_workspace(self.workspace.clone()),

@@ -1618,7 +1618,7 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
         .iter()
         .copied()
         .partition(|change| change.state == ChangeSummaryState::Closed);
-    let busy = shown.model.conversation().busy();
+    let busy = outputs.busy(&task.changes);
     let refused = outputs.refused();
     let parted: Vec<&str> = parted_of(&open, refused.as_deref())
         .iter()

@@ -39,6 +39,8 @@ use crate::views::{Bar, Goes, Going};
 const SAID_AFTER: Duration = Duration::from_millis(150);
 
 pub struct FinderOverlay {
+    /// Its box takes the keys as it opens; not over a dialog that keeps them.
+    takes_keys: bool,
     workspace: Rc<Workspace>,
     model: FinderModel,
     /// The editors here, and the one a file opens in.
@@ -116,6 +118,7 @@ impl FinderOverlay {
         // What is typed and found is its own view's to draw: what is behind it isn't drawn again for a letter.
         let model = FinderModel::new(workspace.clone(), &saved, open, &scope.clone().apart());
         FinderOverlay {
+            takes_keys: true,
             shown: Rc::new(model.shown()),
             reading: None,
             read_long: false,
@@ -187,6 +190,11 @@ impl FinderOverlay {
             self.model.close();
         }
         self.again(cx);
+    }
+
+    /// Whether its box takes the keys as it opens.
+    pub fn takes_keys(&mut self, takes: bool) {
+        self.takes_keys = takes;
     }
 
     /// Keeps what had the focus as it opens, and gives it back as it closes: where that still shows, and nothing it opened
@@ -275,10 +283,13 @@ impl FinderOverlay {
                 line: None,
             },
         );
+        // Another may be chosen before it is known.
+        let chosen = self.model.chosen();
         cx.spawn(async move |this, cx| {
             if !opened.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.model.fail(words().app.projects.finder_view.not_opened);
+                    let text = &words().app.projects.finder_view;
+                    this.model.fail(chosen, text.not_opened);
                     this.again(cx);
                 });
             }
@@ -294,7 +305,7 @@ impl FinderOverlay {
             FinderIntent::First => model.first(),
             FinderIntent::Last => model.last(),
             FinderIntent::Enter => model.enter(),
-            FinderIntent::Pick(index) => model.pick(index),
+            FinderIntent::Pick(key) => model.pick(&key),
             FinderIntent::Hover(index) => model.hover(index),
             FinderIntent::Close => model.close(),
             FinderIntent::Escape => model.escape(),
@@ -319,7 +330,11 @@ impl Render for FinderOverlay {
         let on: On = Rc::new(move |intent: FinderIntent, _: &mut Window, cx: &mut App| {
             let _ = me.update(cx, |this, cx| this.asked(intent, cx));
         });
-        finder(&FinderShown { shown: &self.shown }, on)
+        let shown = FinderShown {
+            shown: &self.shown,
+            takes_keys: self.takes_keys,
+        };
+        finder(&shown, on)
     }
 }
 
