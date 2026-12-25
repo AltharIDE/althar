@@ -255,7 +255,7 @@ export const useRunDialogs = (projectId: string, runnables: ReadonlyArray<Runnab
     runs,
     showing,
     show: (next) => {
-      runs.dismissError()
+      runs.leave()
       setShowing(next)
       if (next?.kind === 'add') void runs.readScripts()
     },
