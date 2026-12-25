@@ -261,6 +261,17 @@ export const shortest = async <T>(
   return kept
 }
 
+/**
+ * Whether what was drawn stale is only of when it was looked at: a clock that turned in between ("1m ago", "for 21s"), or the
+ * idea in Home's heading going for the next, a motion the check doesn't hear of.
+ */
+export const onlyLater = (where: string): boolean => {
+  if (where.includes('"Ask Althar to ')) return true
+  const [was, whole] = where.split('; whole at ').map((one) => one.replace(/^.*?: /, ''))
+  const timeless = (one: string | undefined) => one?.replace(/just now|\b\d+[smhd]\b( ago)?/g, '…')
+  return was !== whole && timeless(was) === timeless(whole)
+}
+
 /** What stands in the window where something was drawn stale, as the app's log says it (settling.rs): as it was, and drawn whole. */
 export const whereStale = (said: string, before: Tree, after: Tree): string => {
   const places = [...said.matchAll(/bounds: Bounds \{ origin: Point \{ x: (-?[\d.]+)px \(scaled\), y: (-?[\d.]+)px \(scaled\)/g)]

@@ -375,14 +375,19 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::views::init(cx);
+            // It rises in: there at once.
+            cx.set_reduce_motion(true);
         });
         let (_, cx) = cx.add_window_view(|_, _| Over);
         cx.simulate_resize(size(px(900.), px(600.)));
         cx.run_until_parked();
         let corners = cx.update(|window, _| {
+            // The tray's alone: the ground is as wide as the window.
+            let wide = 430. ..460.;
+            let scale = window.scale_factor();
             let quads = window.painted_quads().into_iter();
-            (quads.filter(|quad| f32::from(quad.bounds.size.width) >= 430.))
-                .map(|quad| f32::from(quad.corner_radii.bottom_left))
+            (quads.filter(|quad| wide.contains(&(quad.bounds.size.width.as_f32() / scale))))
+                .map(|quad| quad.corner_radii.bottom_left.as_f32() / scale)
                 .collect::<Vec<_>>()
         });
         assert!(
