@@ -162,6 +162,10 @@ pub struct DisplayLinkDebugState {
     pub woken: bool,
 }
 
+/// How many beats with nothing to draw the link goes on for: a wheel's or a drag's next event comes within a few, and a
+/// link that has to start again keeps it waiting for longer than a beat.
+const LINGERS: u8 = 15;
+
 #[derive(Default)]
 struct FrameDemand {
     /// Whether the owner currently permits display-link ticks (e.g. visible and
@@ -171,12 +175,15 @@ struct FrameDemand {
     woken: Cell<bool>,
     /// Whether GPUI has presented since the previous tick began.
     presented: Cell<bool>,
+    /// How many ticks in a row GPUI has had nothing for.
+    idle: Cell<u8>,
 }
 
 impl FrameDemand {
     fn stop(&self) {
         self.active.set(false);
         self.presented.set(false);
+        self.idle.set(0);
     }
 
     fn wake(&self) -> bool {
@@ -193,16 +200,27 @@ impl FrameDemand {
         self.presented.set(false);
     }
 
-    fn should_pause_after_frame(&self) -> bool {
+    /// Whether the tick that ends had nothing to draw.
+    fn was_idle(&self) -> bool {
         !self.presented.get() && !self.woken.get()
+    }
+
+    /// Whether as many in a row had none, with the one that ends, as the link goes on for.
+    fn should_pause_after_frame(&self) -> bool {
+        let idle = match self.was_idle() {
+            true => self.idle.get().saturating_add(1),
+            false => 0,
+        };
+        self.idle.set(idle);
+        idle > LINGERS
     }
 }
 
 /// Demand-driven `CADisplayLink` frame state shared with GPUI's frame waker so
 /// that waking a paused link does not need to acquire a platform window lock.
 ///
-/// The link pauses after any tick in which GPUI neither presented nor asked for
-/// another frame, so an idle window receives no callbacks.
+/// The link pauses once GPUI has neither presented nor asked for another frame
+/// for [`LINGERS`] ticks in a row, so an idle window receives no callbacks.
 pub struct DisplayLinkFrames {
     link: RefCell<DisplayLink>,
     demand: FrameDemand,
@@ -269,8 +287,8 @@ impl DisplayLinkFrames {
         self.demand.begin_frame();
     }
 
-    /// Ends a tick, pausing the link if GPUI neither presented nor asked for
-    /// another frame while it ran. Returns whether it paused.
+    /// Ends a tick, pausing the link if GPUI has neither presented nor asked for
+    /// another frame for a while. Returns whether it paused.
     pub fn end_frame(&self) -> bool {
         let pause = self.demand.should_pause_after_frame();
         if pause {
@@ -294,42 +312,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frames_pause_only_when_gpui_neither_presents_nor_asks_again() {
+    fn a_tick_is_idle_only_when_gpui_neither_presents_nor_asks_again() {
         let demand = FrameDemand::default();
 
         demand.begin_frame();
         demand.presented.set(true);
         assert!(
-            !demand.should_pause_after_frame(),
+            !demand.was_idle(),
             "a frame that presented keeps the link running"
         );
 
         demand.begin_frame();
         demand.wake();
         assert!(
-            !demand.should_pause_after_frame(),
+            !demand.was_idle(),
             "a wake during the tick, like a throttled frame's retry, keeps it running"
         );
 
         demand.wake();
         demand.begin_frame();
-        assert!(
-            demand.should_pause_after_frame(),
-            "a wake before the tick was served by it"
-        );
+        assert!(demand.was_idle(), "a wake before the tick was served by it");
 
         demand.presented.set(true);
         demand.begin_frame();
         assert!(
-            demand.should_pause_after_frame(),
+            demand.was_idle(),
             "a present before the tick, like an input-driven frame, was not this tick's"
         );
 
         demand.begin_frame();
-        assert!(
-            demand.should_pause_after_frame(),
-            "an idle tick pauses the link"
-        );
+        assert!(demand.was_idle(), "nothing came of it");
+    }
+
+    #[test]
+    fn the_link_pauses_once_enough_ticks_in_a_row_were_idle() {
+        let demand = FrameDemand::default();
+        let tick = |presents: bool| {
+            demand.begin_frame();
+            demand.presented.set(presents);
+            demand.should_pause_after_frame()
+        };
+        assert!(!tick(true));
+        for _ in 0..LINGERS {
+            assert!(!tick(false), "the next notch of a wheel may be on its way");
+        }
+        assert!(tick(false), "an idle window receives no callbacks");
+
+        assert!(!tick(true));
+        assert!(!tick(false), "each frame begins the count again");
     }
 
     #[test]
