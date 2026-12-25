@@ -4263,7 +4263,8 @@ fn placed_still(element: AnyElement, css: &Css, look: &Look) -> AnyElement {
     let scrolls = (css.overflow).is_some_and(|(x, y)| [x, y].contains(&gpui_kit::Overflow::Scroll));
     Moved::new(element, point(px(look.dx), px(look.dy)), look.scale)
         .by_share(point(look.sx, look.sy))
-        .by_whole_pixels(scrolls && look.scale == 1.)
+        // Not while it is on its way, as Chromium doesn't then.
+        .by_whole_pixels(scrolls && look.scale == 1. && !look.ran)
         .from_a_pixel(look.whole)
         .origin(point(x, y))
         .into_any_element()
@@ -9164,6 +9165,82 @@ mod tests {
         let texts: Vec<String> = painted.iter().map(|line| line.text.to_string()).collect();
         assert_eq!(texts[0], "Opened draft pull request #2.");
         assert!(texts[1].ends_with('…'));
+    }
+
+    /// A long name in a list that wraps keeps to its column, and the column to its page.
+    #[test]
+    fn a_long_name_in_a_wrapping_list_keeps_to_its_column() {
+        let name = "northwind-invoicing-partner-export-service-with-a-long-name";
+        for (justify, repo, scroll) in [
+            ("start", "inline-flex", "auto"),
+            ("stretch", "inline-flex", "auto"),
+            ("start", "block", "auto"),
+            ("start", "inline-flex", "visible"),
+        ] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                El::new()
+                    .style("display", "flex")
+                    .style("justify-content", "center")
+                    .style("width", "299px")
+                    .style("padding", "40px")
+                    .style("box-sizing", "border-box")
+                    .style("overflow-y", scroll)
+                    .child(
+                        El::new()
+                            .style("display", "grid")
+                            .style("justify-items", justify)
+                            .style("width", "100%")
+                            .style("max-width", "380px")
+                            .style("min-width", "0")
+                            .child(El::new().text("Top"))
+                            .child(
+                                El::new()
+                                    .style("display", "flex")
+                                    .style("flex-wrap", "wrap")
+                                    .style("min-width", "0")
+                                    .style("gap", "6px 14px")
+                                    .child(
+                                        El::new()
+                                            .style("display", repo)
+                                            .style("min-width", "0")
+                                            .text("northwind-app"),
+                                    )
+                                    .child(
+                                        El::new()
+                                            .style("display", repo)
+                                            .style("align-items", "center")
+                                            .style("gap", "6px")
+                                            .child(
+                                                El::new()
+                                                    .style("width", "12px")
+                                                    .style("height", "12px")
+                                                    .style("flex", "none"),
+                                            )
+                                            .style("min-width", "0")
+                                            .style("overflow-wrap", "anywhere")
+                                            .text(name),
+                                    ),
+                            ),
+                    )
+                    .into_any_element()
+            });
+            cx.update(|window, _| window.keep_painted_text(true));
+            frame(cx);
+            let lines = cx.update(|window, _| crate::observe::painted_text(window));
+            let said: Vec<_> = (lines.iter())
+                .map(|line| {
+                    let (x, width) = (line.bounds.origin.x, line.bounds.size.width);
+                    (line.text.to_string(), f32::from(x), f32::from(width))
+                })
+                .collect();
+            // Within the 219px its padding leaves, in the page's 16px.
+            let within = |(_, x, width): &(String, f32, f32)| *x >= 56. && x + width <= 275.;
+            assert!(
+                said.iter().all(within),
+                "{justify} {repo} {scroll}: {said:?}"
+            );
+        }
     }
 
     /// What `@media` asks of the theme is answered by the window's, whatever its tokens are laid over with.
