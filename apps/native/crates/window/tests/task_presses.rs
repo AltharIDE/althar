@@ -8,7 +8,8 @@ use std::rc::Rc;
 use althar_client::Failed;
 use althar_client::reads::keys;
 use althar_contract::{
-    ApiError, ErrorCode, ErrorCodeDraftChanged, ErrorCodeDraftChangedWhat, ThreadSnapshot,
+    ApiError, ErrorCode, ErrorCodeDraftChanged, ErrorCodeDraftChangedWhat, ErrorCodeNotFound,
+    ThreadSnapshot,
 };
 use althar_window::features::task::model::TaskModel;
 use althar_window::shared::conversation::Composing;
@@ -291,4 +292,24 @@ fn a_task_nothing_was_said_in_yet_is_thinking_only_while_an_agent_is_on_its_way(
     // Its agent stopped twice, and its step waits on the person.
     assert!(!thinks("waiting"));
     assert!(!thinks("stopped"));
+}
+
+#[test]
+fn what_a_goal_was_changed_to_is_there_again_where_it_didnt_hold() {
+    let view = view(json!({ "goal": {
+        "objective": "Verify staging", "status": "active", "rounds": 0, "roundLimit": 12,
+        "progress": null, "detail": null, "waiting": false,
+    } }));
+    view.opened.calls.refuse(
+        "SetThreadGoal",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    view.model.edit_goal("Verify both");
+    let objective = || view.task().goal.expect("a goal").objective;
+    assert_eq!(objective(), "Verify both", "at once");
+    view.opened.runtime.run();
+    assert_eq!(objective(), "Verify staging");
+    assert_eq!(view.model.goal_unsent().as_deref(), Some("Verify both"));
+    view.model.put_goal_back();
+    assert_eq!(view.model.goal_unsent(), None);
 }
