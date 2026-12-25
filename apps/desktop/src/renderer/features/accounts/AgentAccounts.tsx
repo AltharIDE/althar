@@ -170,7 +170,7 @@ export function AgentAccounts({
             // the person removed it, which brings it back.
             ...(agent.addsAccounts || agent.accounts.length === 0 ? { onAdd: () => signIn.add(agent.id) } : {}),
             onSignIn: (accountId: string) => signIn.again(agent.id, accountId),
-            onRename: (accountId: string, name: string) => void start.renameAccount(accountId, name),
+            onRename: start.renameAccount,
             onMove: (accountId: string, to: 'up' | 'down') => void start.moveAccount(agent.id, accountId, to),
             onPause: (accountId: string, paused: boolean) => void start.pauseAccount(accountId, paused),
             onRemove: (accountId: string) =>

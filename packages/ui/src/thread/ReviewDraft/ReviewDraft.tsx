@@ -8,6 +8,7 @@ import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { Outside, ReviewDraftState, ReviewVerdict, unreachable } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
+import { forgetHalfWritten, halfWritten, useHalfWritten } from '../../lib/dom/halfWritten'
 import type { RootProps } from '../../lib/dom/props'
 import { useRefocus } from '../../lib/dom/refocus'
 import { Rhythm } from '../../lib/dom/rhythm'
@@ -102,7 +103,11 @@ export type ReviewDraftProps = RootProps<
     onReach?: () => void
     /** A save is under way: the form's save button shows it. */
     saving?: boolean
+    /** The change that was being saved didn't go through: the form stays, on what the person wrote. */
+    refused?: boolean
     headingLevel?: HeadingLevel
+    /** What is half written in it is kept under this name while it isn't drawn, its own among every card's. */
+    memory?: string
     text?: Partial<ReviewDraftText>
   }
 >
@@ -136,7 +141,9 @@ export function ReviewDraft({
   onPostFromNow,
   onDiscard,
   onReach,
+  memory,
   saving = false,
+  refused = false,
   headingLevel = 3,
   text,
   ref,
@@ -213,7 +220,9 @@ export function ReviewDraft({
           }}
           state={state}
           actions={{ onVerdict, onKeep, onChange, onPost, onPostFromNow, onDiscard, onReach }}
+          {...(memory === undefined ? {} : { memory })}
           saving={saving}
+          refused={refused}
           headingLevel={headingLevel}
           t={t}
         />
@@ -260,13 +269,15 @@ interface CardProps {
   >
   state: ReviewDraftState
   actions: Pick<ReviewDraftProps, 'onVerdict' | 'onKeep' | 'onChange' | 'onPost' | 'onPostFromNow' | 'onDiscard' | 'onReach'>
+  memory?: string
   saving: boolean
+  refused: boolean
   headingLevel: HeadingLevel
   t: ReviewDraftText
 }
 
 /** The draft before it is posted: the verdict, the summary, each comment kept or dropped, and the buttons. */
-function DraftCard({ root, draft, state, actions, saving, headingLevel, t }: CardProps) {
+function DraftCard({ root, draft, state, actions, memory, saving, refused, headingLevel, t }: CardProps) {
   const {
     mark,
     source,
@@ -290,7 +301,10 @@ function DraftCard({ root, draft, state, actions, saving, headingLevel, t }: Car
   const titleId = useId()
   const verdictId = useId()
   const missingId = useId()
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState(() => halfWritten(memory) !== undefined)
+  useEffect(() => {
+    if (!editing) forgetHalfWritten(memory)
+  }, [editing, memory])
   const [sent, setSent] = useState(false)
   const [missing, setMissing] = useState(false)
   const choice = useRef<HTMLDivElement>(null)
@@ -298,10 +312,10 @@ function DraftCard({ root, draft, state, actions, saving, headingLevel, t }: Car
   const failed = state === ReviewDraftState.Failed
   const unsure = state === ReviewDraftState.Uncertain
   const open = editing && !posting
-  /* saved: the form stays while the save is under way, and closes once it isn't */
+  /* saved: the form stays while the save is under way, and closes once it isn't, unless it didn't go through */
   if (sent && !saving) {
     setSent(false)
-    setEditing(false)
+    if (!refused) setEditing(false)
   }
   /* a verdict chosen answers what was missing */
   if (missing && verdict !== null) setMissing(false)
@@ -341,6 +355,7 @@ function DraftCard({ root, draft, state, actions, saving, headingLevel, t }: Car
           summary={summary}
           comments={comments}
           saving={saving}
+          {...(memory === undefined ? {} : { memory })}
           t={t}
           onSave={(next) => {
             onChange(next)
@@ -447,28 +462,40 @@ function DraftCard({ root, draft, state, actions, saving, headingLevel, t }: Car
   )
 }
 
+/** The form's words, half written: each comment's by its id. */
+interface HalfEdit {
+  readonly summary: string
+  readonly bodies: Readonly<Record<string, string>>
+}
+
 interface EditFormProps {
   summary: string
   comments: readonly ReviewDraftComment[]
   saving: boolean
+  memory?: string
   onSave: (edit: ReviewDraftEdit) => void
   onCancel: () => void
   t: ReviewDraftText
 }
 
 /** The draft as a form: its summary, and each comment's words. */
-function EditForm({ summary: initialSummary, comments, saving, onSave, onCancel, t }: EditFormProps) {
-  const [summary, setSummary] = useState(initialSummary)
-  const [bodies, setBodies] = useState<Readonly<Record<string, string>>>(() =>
-    Object.fromEntries(comments.map((comment) => [comment.id, comment.body])),
-  )
+function EditForm({ summary: initialSummary, comments, saving, memory, onSave, onCancel, t }: EditFormProps) {
+  const [was] = useState(() => halfWritten<HalfEdit>(memory))
+  const [summary, setSummary] = useState(was?.summary ?? initialSummary)
+  const [bodies, setBodies] = useState<Readonly<Record<string, string>>>(() => ({
+    ...Object.fromEntries(comments.map((comment) => [comment.id, comment.body])),
+    ...was?.bodies,
+  }))
+  useHalfWritten(memory, { summary, bodies } satisfies HalfEdit)
   const [missing, setMissing] = useState<string | null>(null)
   const summaryField = useRef<HTMLTextAreaElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const summaryId = useId()
   const errorId = useId()
+  // Come back to, it takes no focus from where the person is.
+  const focuses = useRef(was === undefined)
   useEffect(() => {
-    summaryField.current?.focus()
+    if (focuses.current) summaryField.current?.focus()
   }, [])
   return (
     <form

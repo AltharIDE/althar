@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { type DraftLink, THREAD_LINK_FEATURE } from '@althar/contracts'
 import { app, BrowserWindow, nativeImage, nativeTheme, protocol, shell, systemPreferences, type WebContents } from 'electron'
 
-import { APP_VERSION_ARG, NO_SETUP_ARG, type WindowWorkspace } from '../../workspaces/workspaces'
+import { APP_VERSION_ARG, LICENCES_ARG, NO_SETUP_ARG, type WindowWorkspace } from '../../workspaces/workspaces'
 import { availableWindows, bringForward, focusedLast } from './bringForward'
 import { CHROME_ARG, decideChrome, type DesktopChrome, parseHexAccent } from './desktop'
 import { chromeOf, type FollowedChrome, followDesktopChrome, systemSources } from './desktopChrome'
@@ -19,6 +19,7 @@ import { serveViewerCode } from '../files/viewerCode'
 import { PICTURE_SCHEME } from '../places/pictureAddress'
 import { type FetchPicture, type Resize, servePicture } from '../places/pictures'
 import { PAGE, windowOptions } from './windowOptions'
+import { carriesLicences } from '../places/licences'
 import { takePlace, windowPlaces } from './windowPlaces'
 
 /*
@@ -143,12 +144,14 @@ export const startWindows = (options: WindowsOptions) => {
     return framed
   }
 
+  const carried = carriesLicences()
   const chromeArgs = () => {
     const chrome = chromeNow()
     return [
       ...(chrome === undefined ? [] : [CHROME_ARG + JSON.stringify(chrome)]),
       ...(canSetUp() ? [] : [NO_SETUP_ARG]),
       APP_VERSION_ARG + app.getVersion(),
+      ...(carried ? [LICENCES_ARG] : []),
     ]
   }
 

@@ -253,6 +253,8 @@ export const useWorkerUpdates = (): WorkerUpdatesModel => {
         client.updateWorker({ workerId, ...(anyway ? { anyway: true } : {}) }).then(
           () => settle(workerId, pressed),
           (error: unknown) => {
+            // Pressed again since: what became of this one says nothing of that.
+            if (presses.get(workerId) !== pressed) return
             change((was) => ({ refused: new Map(was.refused).set(workerId, error instanceof Error ? error.message : updateText.refused) }))
             settle(workerId, pressed)
           },
@@ -269,6 +271,7 @@ export const useWorkerUpdates = (): WorkerUpdatesModel => {
       client.cancelWorkerUpdate({ workerId }).then(
         () => settle(workerId, pressed),
         () => {
+          if (presses.get(workerId) !== pressed) return
           // Told already: it goes on, and says so where Cancel was pressed.
           change((was) => ({
             intents: without(was.intents, workerId),

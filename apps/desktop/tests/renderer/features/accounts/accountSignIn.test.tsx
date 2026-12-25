@@ -39,7 +39,7 @@ const startOf = (status: Status | null, checkedAt = 1): StartModel => ({
   install: vi.fn(async () => {}),
   installFailed: {},
   checkedAt,
-  renameAccount: vi.fn(async () => {}),
+  renameAccount: vi.fn(async () => true),
   pauseAccount: vi.fn(async () => {}),
   moveAccount: vi.fn(async () => {}),
   removeAccount: vi.fn(async () => {}),

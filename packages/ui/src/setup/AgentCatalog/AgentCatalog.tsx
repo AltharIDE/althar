@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { words } from '@althar/words'
 
@@ -204,7 +204,7 @@ export function AgentCatalog({
           saving={saving}
           error={error}
           onClose={() => setDraft(null)}
-          onSave={(connection) => onSave(connection, () => setDraft(null))}
+          onSave={onSave}
         />
       )}
     </SettingGroup>
@@ -224,7 +224,7 @@ function ConnectionForm({
   saving: boolean
   error: string | null | undefined
   onClose: () => void
-  onSave: (draft: AcpConnectionDraft) => void
+  onSave: (draft: AcpConnectionDraft, saved: () => void) => void
 }) {
   const id = useId()
   const [draft, setDraft] = useState(initial)
@@ -233,6 +233,13 @@ function ConnectionForm({
   const [environment, setEnvironment] = useState(JSON.stringify(initial.env ?? {}))
   const [invalid, setInvalid] = useState<{ field: string; message: string } | null>(null)
   const field = (name: string) => `${id}-${name}`
+  // As it is written now, for the save's end: none once it is closed, and another may be open.
+  const written = useRef<string | null>(null)
+  const writing = JSON.stringify([draft, args, held, environment])
+  useEffect(() => {
+    written.current = writing
+    return () => void (written.current = null)
+  }, [writing])
   const submit = () => {
     const fail = (name: string, message: string) => {
       setInvalid({ field: name, message })
@@ -293,14 +300,20 @@ function ConnectionForm({
       fail('env', said.envInvalid)
       return
     }
-    onSave({
-      ...draft,
-      name: draft.name.trim(),
-      command: draft.command.trim(),
-      args: argv as string[],
-      env: env as Record<string, string>,
-      held: holds as Record<string, string>,
-    })
+    onSave(
+      {
+        ...draft,
+        name: draft.name.trim(),
+        command: draft.command.trim(),
+        args: argv as string[],
+        env: env as Record<string, string>,
+        held: holds as Record<string, string>,
+      },
+      // Written in since, it stays open, to be saved too.
+      () => {
+        if (written.current === writing) onClose()
+      },
+    )
   }
   const input = (key: 'name' | 'command' | 'mode' | 'readerMode' | 'modeOption' | 'modelOption' | 'effortOption', label: string) => (
     <label className={s.field} htmlFor={field(key)}>

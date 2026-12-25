@@ -33,7 +33,8 @@ export interface StartModel {
   readonly installFailed: Readonly<Record<string, string>>
   /** When the agents were last read, as a time: a read that found nothing changed moves it on too. */
   readonly checkedAt: number
-  readonly renameAccount: (accountId: string, name: string) => Promise<void>
+  /** Whether it went through. */
+  readonly renameAccount: (accountId: string, name: string) => Promise<boolean>
   /** Pauses an account, or resumes it: its row shows it at once, and no new work goes to a paused one. */
   readonly pauseAccount: (accountId: string, paused: boolean) => Promise<void>
   readonly moveAccount: (agentId: string, accountId: string, to: 'up' | 'down') => Promise<void>
@@ -111,7 +112,8 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
    * Runs an account change, shown first as it will be (`shows`, each agent as it changes it), says what went wrong if it
    * did, and shows the agents as they are after it.
    */
-  const changing = useCallback(
+  /** Makes a change, shown at once: whether it went through. */
+  const tried = useCallback(
     async (change: () => Promise<unknown>, shows?: AccountChange) => {
       setError(null)
       const press = ++pressed.current
@@ -131,9 +133,11 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
         const left = [...now].filter(([one, it]) => one !== press && (of === undefined || one > press || it.of !== of))
         return left.length === now.size ? now : new Map(left)
       })
+      return !failed
     },
     [reloadStatus],
   )
+  const changing = useCallback(async (...change: Parameters<typeof tried>) => void (await tried(...change)), [tried])
 
   const moveAccount = useCallback(
     (agentId: string, accountId: string, to: 'up' | 'down') => {
@@ -176,7 +180,7 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
     installFailed,
     checkedAt: statusRead.dataUpdatedAt,
     renameAccount: (accountId, name) =>
-      changing(() => client.renameAccount({ accountId, name }), {
+      tried(() => client.renameAccount({ accountId, name }), {
         of: `name ${accountId}`,
         show: (agent) => ({
           ...agent,

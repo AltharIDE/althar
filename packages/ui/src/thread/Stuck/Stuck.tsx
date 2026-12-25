@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
+import { halfWritten } from '../../lib/dom/halfWritten'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { Menu, MenuItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import { StuckAnswer, unreachable } from '../../foundations/vocabulary'
@@ -84,6 +85,10 @@ export interface StuckProps {
   handOn?: StuckHandOn
   /** Tell the lead what to do instead. Without it, no Tell the lead. */
   onTell?: (note: string) => void
+  /** What the person told the lead, where it didn't go through: there again to send. */
+  unsent?: string
+  /** What is half written in it is kept under this name while it isn't drawn, its own among every card's. */
+  memory?: string
   /** Run the step again as it was, on the agent it was on, or Althar's own, such as opening the pull request. Without it, no Try again. */
   onAgain?: () => void
   /**
@@ -126,6 +131,8 @@ export function Stuck({
   output,
   handOn,
   onTell,
+  unsent: given,
+  memory,
   onAgain,
   primary,
   fix,
@@ -140,7 +147,9 @@ export function Stuck({
 }: StuckProps) {
   const t = { ...stuckText, ...text }
   const [result, setResult] = useControlled<StuckResult | null>(resultProp, defaultResult)
-  const [telling, setTelling] = useState(false)
+  // What didn't go through is in the note again, until it is put away.
+  const [unsent, setUnsent] = useState(given)
+  const [telling, setTelling] = useState(() => unsent !== undefined || halfWritten(memory) !== undefined)
   const tellRef = useRefocus<HTMLButtonElement>(telling)
   const [answeredHere, setAnsweredHere] = useState(false)
   const give = (r: StuckResult) => {
@@ -306,13 +315,18 @@ export function Stuck({
       {telling && onTell ? (
         <div className={s.tell}>
           <NoteForm
+            {...(unsent === undefined ? {} : { unsent })}
+            {...(memory === undefined ? {} : { memory })}
             text={{ placeholder: t.tellPlaceholder, submit: t.send, cancel: t.cancel, empty: t.empty }}
             onSubmit={(note) => {
               setTelling(false)
               onTell(note)
               give({ kind: StuckAnswer.Told, note })
             }}
-            onCancel={() => setTelling(false)}
+            onCancel={() => {
+              setUnsent(undefined)
+              setTelling(false)
+            }}
           />
         </div>
       ) : (

@@ -6,6 +6,7 @@ import { Brand } from '../../foundations/brands/brands'
 import { CanState } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
+import { LONG_WORD, keepsIn } from '../../storybook/longWord'
 import { States } from '../../storybook/States'
 import { ConnectCard, ConnectWays } from './ConnectCard'
 import {
@@ -412,6 +413,14 @@ export const FocusMovesOn: Story = {
     const c = within(canvasElement)
     await userEvent.click(c.getByRole('button', { name: 'Open GitHub’s token page' }))
     await expect(c.getByRole('heading', { name: 'Paste the token' })).toHaveFocus()
+  },
+}
+
+/** A project whose name has nowhere to break: it breaks within the card. */
+export const LongName: Story = {
+  args: { title: `Connect ${LONG_WORD}`, line: `For ${LONG_WORD}`, children: <ConnectText>Approve in your browser.</ConnectText> },
+  play: async ({ canvas }) => {
+    await keepsIn(canvas.getByRole('heading').parentElement!)
   },
 }
 

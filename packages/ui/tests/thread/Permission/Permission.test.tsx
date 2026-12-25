@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { REQUESTS, STAGING } from '../../../src/fixtures/world/kestrel'
 import { Decision, PermissionScope } from '../../../src/foundations/vocabulary'
-import { Permission, Permissions } from '../../../src/thread/Permission/Permission'
+import { Permission, type PermissionRequest, Permissions } from '../../../src/thread/Permission/Permission'
 
 const project = 'Kestrel'
 /* Past the yes beat and the fold. */
@@ -111,6 +111,21 @@ describe('Permission', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     expect(onUndo).toHaveBeenCalledWith({ decision: Decision.Deny, cmd: STAGING.cmd, note: 'Use the snapshot' })
     expect(form()).toBeInTheDocument()
+  })
+
+  it('has the words of a no that didn’t go through there again to send, taking focus from nothing', () => {
+    const onAnswer = vi.fn()
+    render(
+      <>
+        <input aria-label="Elsewhere" autoFocus />
+        <Permission {...STAGING} project={project} onAnswer={onAnswer} unsent="Use the snapshot" focusOnMount="idle" />
+      </>,
+    )
+    settle()
+    expect(screen.getByRole('textbox', { name: 'Elsewhere' })).toHaveFocus()
+    expect(screen.getByRole('textbox', { name: 'What to do instead' })).toHaveValue('Use the snapshot')
+    fireEvent.submit(form())
+    expect(onAnswer).toHaveBeenCalledWith({ decision: Decision.Deny, cmd: STAGING.cmd, note: 'Use the snapshot' })
   })
 
   it('has no Undo when the consumer cannot take an answer back', () => {
@@ -290,5 +305,36 @@ describe('Permissions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Allow all 2' }))
     settle()
     expect(screen.getByText('Allowed 2')).toBeInTheDocument()
+  })
+
+  it('has one whose answer didn’t go through wait again behind the card in front, whose note stays', () => {
+    const [first, second] = REQUESTS as [PermissionRequest, PermissionRequest]
+    const onAnswer = vi.fn()
+    const shown = (refused?: number) => (
+      <Permissions
+        items={[{ ...first, ...(refused === undefined ? {} : { refused, unsent: 'Not there' }) }, second]}
+        project={project}
+        onAnswer={onAnswer}
+      />
+    )
+    const { rerender } = render(shown())
+    fireEvent.click(screen.getByRole('radio', { name: /No, and say/ }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'What to do instead' }), { target: { value: 'Not there' } })
+    fireEvent.submit(form())
+    settle()
+    fireEvent.click(screen.getByRole('radio', { name: /No, and say/ }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'What to do instead' }), { target: { value: 'Use the snapshot' } })
+    rerender(shown(1))
+    expect(screen.getByRole('textbox', { name: 'What to do instead' })).toHaveValue('Use the snapshot')
+    expect(screen.getByRole('textbox', { name: 'What to do instead' })).toHaveFocus()
+    fireEvent.submit(form())
+    settle()
+    expect(onAnswer).toHaveBeenLastCalledWith(second, { decision: Decision.Deny, cmd: second.cmd, note: 'Use the snapshot' })
+    // Then the first again, with what was written with it.
+    expect(screen.getByRole('textbox', { name: 'What to do instead' })).toHaveValue('Not there')
+    fireEvent.submit(form())
+    settle()
+    expect(onAnswer).toHaveBeenCalledTimes(3)
+    expect(screen.queryByRole('form')).toBeNull()
   })
 })

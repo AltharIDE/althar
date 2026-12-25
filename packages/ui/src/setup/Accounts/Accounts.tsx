@@ -2,6 +2,7 @@ import { type FormEvent, Fragment, type ReactNode, useEffect, useId, useRef, use
 
 import { type Words, words } from '@althar/words'
 
+import { useUnsent, type Went } from '../../lib/dom/unsent'
 import { Icon } from '../../foundations/Icon/Icon'
 import { unreachable } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -112,7 +113,7 @@ export type AccountsProps = RootProps<
     accounts: readonly AccountEntry[]
     /** Signs a signed-out account in, or one again: the consumer starts the sign-in and passes it as `signIn`. */
     onSignIn?: (id: string) => void
-    onRename?: (id: string, name: string) => void
+    onRename?: (id: string, name: string) => Went
     onMove?: (id: string, to: 'up' | 'down') => void
     /** Pauses it, or resumes it: it stays signed in and in its place, and takes no new work while paused. */
     onPause?: (id: string, paused: boolean) => void
@@ -254,6 +255,8 @@ interface RowProps extends Pick<AccountsProps, 'onSignIn' | 'onRename' | 'onMove
 /** An account as a module: its place in the order, its name and who it is, a word at its end, and its menu on hover. */
 function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename, onMove, onPause, onRemove, onSignOut }: RowProps) {
   const [renaming, setRenaming] = useState(false)
+  // A name that didn't go through is what the next rename opens on.
+  const [unsent, follow] = useUnsent()
   const { state, place } = account
   // Who it is when the agent says; a folder another tool made, by where it is.
   const who = account.who ?? (place.kind === 'adopted' ? [place.folder, place.from].filter(Boolean).join(' · ') : null)
@@ -411,10 +414,10 @@ function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename,
       name={
         renaming && onRename ? (
           <Rename
-            name={account.name}
+            name={unsent ?? account.name}
             t={t}
             onSave={(name) => {
-              onRename(account.id, name)
+              follow(name, onRename(account.id, name))
               setRenaming(false)
             }}
             onCancel={() => setRenaming(false)}

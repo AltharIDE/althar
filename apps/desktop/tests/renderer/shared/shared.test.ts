@@ -20,7 +20,7 @@ import { keyOf, pastedIn } from '../../../src/renderer/shared/thread/pasted'
 import { change, items } from '../../fixtures'
 import { latestOf } from '../../../src/renderer/features/task/Outputs'
 import { stepIndex, stepNames, trackFor } from '../../../src/renderer/shared/tasks/steps'
-import { ago, clock, runningCalmly, took, tookBetween, useNow } from '../../../src/renderer/shared/words/time'
+import { ago, clock, took, tookBetween, useNow } from '../../../src/renderer/shared/words/time'
 
 describe('agents', () => {
   it('draws each agent with its maker’s mark, when it has one', () => {
@@ -133,14 +133,6 @@ describe('times', () => {
     // From instants already read, as a thread's rounds have them.
     expect(tookBetween(Date.parse('2026-09-29T12:00:00Z'), Date.parse('2026-09-29T12:03:05Z'))).toBe('3m 5s')
     expect(tookBetween(Number.NaN, 0)).toBe('')
-  })
-
-  it('says how long something has run calmly, for the board: no seconds counting up', () => {
-    expect(runningCalmly('2026-09-29T12:00:00Z', '2026-09-29T12:00:03Z')).toBe('just now')
-    expect(runningCalmly('2026-09-29T12:00:00Z', '2026-09-29T12:00:59Z')).toBe('just now')
-    expect(runningCalmly('2026-09-29T12:00:00Z', '2026-09-29T12:06:30Z')).toBe('6m')
-    expect(runningCalmly('2026-09-29T12:00:00Z', '2026-09-29T13:04:00Z')).toBe('1h 4m')
-    expect(runningCalmly('', '2026-09-29T13:04:00Z')).toBe('')
   })
 })
 

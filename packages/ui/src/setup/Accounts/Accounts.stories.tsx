@@ -394,7 +394,7 @@ function Editable(args: AccountsProps) {
       {...args}
       accounts={accounts}
       onRename={(id, name) => {
-        args.onRename?.(id, name)
+        void args.onRename?.(id, name)
         setAccounts((now) => now.map((account) => (account.id === id ? { ...account, name } : account)))
       }}
       onMove={(id, to) => {

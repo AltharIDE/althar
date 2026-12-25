@@ -317,6 +317,11 @@ CREATE TABLE board_card_views (
   view TEXT NOT NULL CHECK (json_valid(view))
 ) STRICT;
 
+CREATE TABLE board_cards_as_of (
+  one INTEGER PRIMARY KEY NOT NULL CHECK (one = 1),
+  cursor INTEGER NOT NULL
+) STRICT;
+
 CREATE TABLE brought_in (
   project_id TEXT NOT NULL REFERENCES projects (id),
   key TEXT NOT NULL CHECK (length(key) > 0),
