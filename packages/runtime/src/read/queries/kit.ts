@@ -209,8 +209,11 @@ export const queriesKit = Effect.gen(function* () {
    * on the card it moved. Each is kept until a round of the watcher that read the feed past it has said its card.
    */
   const causedBy = new Map<string, Array<{ readonly cursor: number; readonly actorId: string; readonly commandId: string }>>()
-  /** How far the feed is read for what it moved (`readUpTo`), and its latest change of no project. */
-  const feed = { readTo: 0, anyMovedAt: 0 }
+  /**
+   * How far the feed is read for what it moved (`readUpTo`), its latest change of no project, and how far the watcher has
+   * worked out, and written, the cards it moved.
+   */
+  const feed = { readTo: 0, anyMovedAt: 0, shownTo: 0 }
   const reading = yield* Semaphore.make(1)
   const readUpTo = (to: number) =>
     to <= feed.readTo

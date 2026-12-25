@@ -100,6 +100,20 @@ describe('the home’s ask', () => {
     await waitFor(() => expect(ask.value).toBe('Why does the build take so long?'))
   })
 
+  it('brings them back after what is written in the ask since', async () => {
+    const { client } = fakeClient({ getHome: vi.fn(async () => home({ projects: [project, halyard] })) })
+    function Failed() {
+      useCoordinatorShown('p1', true)
+      return null
+    }
+    withServices(<Home />, client)
+    const ask = await field('Ask anything in kestrel')
+    await userEvent.type(ask, 'Why does the build take so long?{Enter}')
+    await userEvent.type(ask, 'And the tests?')
+    withServices(<Failed />, client)
+    await waitFor(() => expect(ask.value).toBe('And the tests?\n\nWhy does the build take so long?'))
+  })
+
   it('goes where the person picks, and asks there again next time', async () => {
     const heard = vi.fn()
     const { client } = fakeClient({

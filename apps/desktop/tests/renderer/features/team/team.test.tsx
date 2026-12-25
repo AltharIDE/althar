@@ -1,5 +1,6 @@
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type BoardSnapshot, type BoardTask } from '@althar/contracts'
@@ -367,6 +368,29 @@ describe('changing a plan’s team before it begins', () => {
     expect(abandon).toHaveBeenCalledWith('h')
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(await screen.findByText('It started meanwhile.')).toBeTruthy()
+  })
+
+  it('takes back the question to abandon a plan that begins while it is asked', async () => {
+    const team = {
+      projectId: 'p1',
+      start: vi.fn(async () => {}),
+      hold: vi.fn(async () => {}),
+      change: vi.fn(),
+      abandon: vi.fn(async () => true),
+    }
+    let begin: () => void = () => undefined
+    const Board = () => {
+      const [task, setTask] = useState<BoardTask>(held)
+      begin = () => setTask({ ...held, phase: 'running' })
+      return <BoardView lanes={lanesOf(board([task]))} agents={agents} now={NOW} onOpen={vi.fn()} team={team} />
+    }
+    withServices(<Board />, fakeClient().client)
+    await userEvent.click(rowOf(held.title).getByRole('button', { name: 'The team' }))
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Abandon' }))
+    expect(await screen.findByRole('dialog')).toBeTruthy()
+    act(() => begin())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(team.abandon).not.toHaveBeenCalled()
   })
 
   it('offers no Abandon in a row’s menu without the board’s way to abandon', async () => {
