@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { budget } from '@althar/testing/budget'
 import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
@@ -68,13 +69,13 @@ test('says how long ago by the clock as it is now, put on and put back', async (
     const later = page.getByText('3h ago', { exact: true }).filter({ visible: true })
     const back = MAC ? clockHeld(3) : (clockMoves(3), () => clockMoves(-3))
     try {
-      // Said at once by the native app; Chromium reads Windows' clock again within the minute.
-      await expect(later.first()).toBeVisible()
+      // Times are said again each minute, and Chromium reads Windows’ clock again within another.
+      await expect(later.first()).toBeVisible({ timeout: budget.large })
       await shot(page, 'clock-on')
     } finally {
       back()
     }
-    await expect(later).toHaveCount(0)
+    await expect(later).toHaveCount(0, { timeout: budget.large })
     await goesOn(app)
   } finally {
     await app.close()
