@@ -7,15 +7,12 @@ A fade or a blur takes textures of the window's size. Let go of, they stood in b
 which kept their pages for as long as the app was open. Blocks are 4 MB now, the least wgpu makes, so one empties and goes
 back whole; the glyphs' first texture is made with the atlas, not in the middle of a window's first fade; and what draws a
 blur, some 2 MB with a software driver, goes once none has shown for ten seconds.
-A software driver's kept frame moves what scrolls through a texture as large as it, which went with the window: it goes once
-eight frames have come in which nothing does.
 ---
- gpui_renderer_wgpu/src/backdrop.rs      | 26 +++++++++++++--
- gpui_renderer_wgpu/src/kept_frame.rs    | 23 ++++++++++++-
- gpui_renderer_wgpu/src/wgpu_atlas.rs    | 13 ++++++--
- gpui_renderer_wgpu/src/wgpu_context.rs  |  9 +++++-
- gpui_renderer_wgpu/src/wgpu_renderer.rs | 43 +++++++++++++++++++++++--
- 5 files changed, 105 insertions(+), 9 deletions(-)
+ gpui_renderer_wgpu/src/backdrop.rs      | 26 +++++++++++++++++++---
+ gpui_renderer_wgpu/src/wgpu_atlas.rs    | 13 +++++++++--
+ gpui_renderer_wgpu/src/wgpu_context.rs  |  9 +++++++-
+ gpui_renderer_wgpu/src/wgpu_renderer.rs | 29 +++++++++++++++++++++++--
+ 4 files changed, 69 insertions(+), 8 deletions(-)
 
 diff --git a/gpui_renderer_wgpu/src/backdrop.rs b/gpui_renderer_wgpu/src/backdrop.rs
 index c904c40..dec6a06 100644
@@ -94,57 +91,6 @@ index c904c40..dec6a06 100644
          self.levels.truncate(count);
          self.levels.resize_with(count, Levels::default);
          self.kept.truncate(kept);
-diff --git a/gpui_renderer_wgpu/src/kept_frame.rs b/gpui_renderer_wgpu/src/kept_frame.rs
-index 16601dd..adbdc56 100644
---- a/gpui_renderer_wgpu/src/kept_frame.rs
-+++ b/gpui_renderer_wgpu/src/kept_frame.rs
-@@ -11,10 +11,17 @@ pub(crate) struct KeptFrame {
-     /// What of a scene is drawn again, kept for its room.
-     pub(crate) part: Scene,
-     empties: Empties,
--    /// What a part that moves goes through, as a texture can't be copied over itself.
-+    /// What a part that moves goes through, as a texture can't be copied over itself: as large as a list or a thread that
-+    /// scrolls, and let go of once frames have come for a while in which none does.
-     through: Option<wgpu::Texture>,
-+    /// How many frames have moved nothing since the last that did.
-+    still: u8,
- }
- 
-+/// After how many frames in a row that move nothing what a part goes through is let go of: past those between two notches of
-+/// a wheel, and fewer than a scrollbar takes to fade once a list is left.
-+const STILL: u8 = 8;
-+
- /// Sets what is in the scissor to one colour, whatever was there, as clearing a target does all of it.
- struct Empties(wgpu::RenderPipeline);
- 
-@@ -62,6 +69,7 @@ impl KeptFrame {
-             part: Scene::default(),
-             empties: Empties::new(device, format, depth),
-             through: None,
-+            still: 0,
-         }
-     }
- 
-@@ -71,6 +79,19 @@ impl KeptFrame {
-             && self.texture.format() == format
-     }
- 
-+    /// Hears of each frame, and whether it moves a part.
-+    pub(crate) fn drawn(&mut self, moves: bool) {
-+        self.still = if moves { 0 } else { self.still.saturating_add(1) };
-+        if self.still >= STILL {
-+            self.through = None;
-+        }
-+    }
-+
-+    #[cfg(test)]
-+    pub(crate) fn has_way(&self) -> bool {
-+        self.through.is_some()
-+    }
-+
-     /// Has what a part this large goes through.
-     pub(crate) fn make_way(&mut self, device: &wgpu::Device, moved: &Moved) {
-         let [width, height] = moved.size;
 diff --git a/gpui_renderer_wgpu/src/wgpu_atlas.rs b/gpui_renderer_wgpu/src/wgpu_atlas.rs
 index 78fc581..14183fc 100644
 --- a/gpui_renderer_wgpu/src/wgpu_atlas.rs
@@ -200,18 +146,10 @@ index 59521b5..c2eb49e 100644
                  experimental_features: wgpu::ExperimentalFeatures::disabled(),
                  default_queue: wgpu::QueueDescriptor::default(),
 diff --git a/gpui_renderer_wgpu/src/wgpu_renderer.rs b/gpui_renderer_wgpu/src/wgpu_renderer.rs
-index b187a9d..da06bf0 100644
+index b187a9d..71ef43c 100644
 --- a/gpui_renderer_wgpu/src/wgpu_renderer.rs
 +++ b/gpui_renderer_wgpu/src/wgpu_renderer.rs
-@@ -1541,6 +1541,7 @@ impl WgpuRendererCore {
-         {
-             self.redrawn = damage.clone();
-         }
-+        kept.drawn(matches!(&damage, Damage::Parts { moved: Some(_), .. }));
-         let view = kept.view.clone();
-         match &damage {
-             Damage::Nothing => {
-@@ -1958,8 +1959,8 @@ impl WgpuRendererCore {
+@@ -1958,8 +1958,8 @@ impl WgpuRendererCore {
      /// none.
      fn backdrops_for(&mut self, scene: &Scene) -> Option<Backdrops> {
          if scene.backdrops.is_empty() {
@@ -222,7 +160,7 @@ index b187a9d..da06bf0 100644
              }
              return None;
          }
-@@ -3870,6 +3871,31 @@ mod tests {
+@@ -3870,6 +3870,31 @@ mod tests {
          Ok(())
      }
  
@@ -254,35 +192,3 @@ index b187a9d..da06bf0 100644
      /// Its corners and its opacity, and one over another, which shows the first's blur.
      #[cfg(target_os = "linux")]
      #[test]
-@@ -4142,6 +4168,7 @@ mod tests {
-         let mut shares = Vec::new();
-         let mut scrolled = 0.;
-         let mut moves = 0;
-+        let mut went_through = false;
-         for frame in 0..240 {
-             match any(8) {
-                 0 if things.len() > 3 => {
-@@ -4227,11 +4254,23 @@ mod tests {
-                 &renderer.core.redrawn,
-                 Damage::Parts { moved: Some(_), .. }
-             ));
-+            went_through |= (renderer.core.kept.as_ref()).is_some_and(|kept| kept.has_way());
-         }
-         assert_eq!(shares[0], 1., "the first is drawn whole");
-         shares.sort_by(f32::total_cmp);
-         assert!(shares[120] < 0.35, "half of them draw little: {shares:?}");
-         assert!(moves > 30, "{moves} of them moved what scrolled");
-+        assert!(went_through, "what moves goes through a texture of its own");
-+        // Nothing scrolls for a while: what it went through is let go of.
-+        let mut still = Scene::default();
-+        still.insert_primitive(solid_quad(0., 0., 700., 500., gpui::white()));
-+        still.finish();
-+        renderer.render(&still, size, false)?;
-+        for _ in 0..9 {
-+            renderer.check_kept(&still, size)?;
-+        }
-+        let kept = renderer.core.kept.as_ref().context("a frame kept")?;
-+        assert!(!kept.has_way());
-         Ok(())
-     }
- }
