@@ -47,9 +47,9 @@ About 10 parts in 255 apart, in a few pixels; in the switch, four pixels of its 
 All 3,040 stories in light, native at 0fa707710 and the web's pictures taken anew: 42 failed at 1.25x and 56 at 1.5x, 31 of them at both; two at 1.5x are mended since. Many are at 1x
 too. At 1.1x, 139 failed at a head of the night before; it wasn't counted again. What differs there and not at 1x or 2x:
 
-- Seen by a person: a mermaid diagram is 14 px taller at 1.25x (`thread-markdown--diagram-dark`, `--sequence-diagram`, `thread-docpanel--with-diagrams`).
-  The stories' was recorded at 1x, and the app asks for every one at 1x too (`crates/web/src/diagrams.rs`, `scale: 1.0`), where Chromium measures its
-  words at the display's scale. To mend: open its page at the window's scale, and anew when that changes.
+- In the gallery alone: a mermaid sequence is 14 px taller (`thread-markdown--diagram-dark`, `--sequence-diagram`, `thread-docpanel--with-diagrams`, at
+  1.25x and 1.5x), as the stories' drawings were recorded at 1x and Chromium measures words at the display's scale. The app draws its own at the
+  window's, 537 px as the web does (`crates/web-helper/tests/live.rs`).
 - Barely seen: the focus ring of a branch's button in `coordinator-tasklaunch--toward-the-only-branch` and `--toward-a-new-branch` has round corners
   and ends a device pixel lower (1.5x).
 - `coordinator-tasklaunch--waits-for-other-tasks` (1.25x) and `screens-projectrules--choosing-the-rest` (1.5x): the menu comes in from the other side. In
