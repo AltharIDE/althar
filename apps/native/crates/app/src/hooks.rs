@@ -126,6 +126,7 @@
 //! - `fault`: a fault of the app's own, which ends it, unanswered: it reads what isn't there;
 //! - `panic <message>`: a panic on a thread of its own, as a bug in the app would be one;
 //! - `break draw <times>`: what a task's conversation says can't be drawn, the next so many times;
+//! - `break window <times>`: nor a window, whatever it shows;
 //! - `break press`, `break task`: a panic as the window answers a press, halfway through what it does, and in a task of it.
 //!
 //! `ALTHAR_WINDOW_CLOCK` fixes the window's clock from its first screen (watch.rs).
@@ -817,6 +818,14 @@ async fn run(
         ["break", "draw", times] => match times.parse() {
             Ok(times) => {
                 althar_window::views::breaking::draws(times);
+                cx.update(|cx| cx.refresh_windows());
+                Ok(json!({}))
+            }
+            Err(_) => Err(format!("how many times, not {times}")),
+        },
+        ["break", "window", times] => match times.parse() {
+            Ok(times) => {
+                althar_window::views::breaking::windows(times);
                 cx.update(|cx| cx.refresh_windows());
                 Ok(json!({}))
             }
