@@ -158,6 +158,8 @@ impl Finder {
 struct Kept {
     /// The task the arrows are on (as the pointer puts it too).
     active: usize,
+    /// That task, once moved to: it stays on it where the list changes under it.
+    on: Option<String>,
     /// Enter pressed on words not searched yet: open the first of what they find, once it comes.
     opening: bool,
     /// What the field holds: told by its changes, since the field's own state is kept under the layer's ids.
@@ -198,6 +200,7 @@ impl RenderOnce for Finder {
         let first = self.props.default_query.clone();
         let kept = window.use_keyed_state((id.clone(), "finder"), cx, move |_, _| Kept {
             active: 0,
+            on: None,
             opening: false,
             words: first,
             focus: Rc::new(Cell::new(true)),
@@ -206,7 +209,14 @@ impl RenderOnce for Finder {
         let typed_words = kept.read(cx).words.clone();
         let typed = !typed_words.trim().is_empty();
         let rows: &[FoundRow] = self.props.results.as_deref().unwrap_or(&[]);
-        let at = kept.read(cx).active.min(rows.len().saturating_sub(1));
+        let at = kept.update(cx, |kept, _| {
+            let moved = (kept.on.as_ref()).and_then(|on| rows.iter().position(|row| row.id == *on));
+            if moved.is_none() && !rows.is_empty() {
+                kept.on = None;
+            }
+            kept.active = (moved.unwrap_or(kept.active)).min(rows.len().saturating_sub(1));
+            kept.active
+        });
         let searching = self.props.searching;
         let answered = self.props.results.is_some() && !searching;
         let search_label: SharedString =
@@ -232,8 +242,15 @@ impl RenderOnce for Finder {
                 let last = ids.len().saturating_sub(1);
                 let at = kept.read(cx).active.min(last);
                 match key.key.as_str() {
-                    "down" => kept.update(cx, |kept, _| kept.active = (at + 1).min(last)),
-                    "up" => kept.update(cx, |kept, _| kept.active = at.saturating_sub(1)),
+                    "down" | "up" => {
+                        let to = match key.key.as_str() {
+                            "down" => (at + 1).min(last),
+                            _ => at.saturating_sub(1),
+                        };
+                        kept.update(cx, |kept, _| {
+                            (kept.active, kept.on) = (to, ids.get(to).cloned());
+                        });
+                    }
                     "enter" => {
                         if searching {
                             kept.update(cx, |kept, _| kept.opening = true);
@@ -282,7 +299,7 @@ impl RenderOnce for Finder {
                 let query = state.read(cx).value().to_string();
                 if let Some(kept) = changed.upgrade() {
                     kept.update(cx, |kept, _| {
-                        kept.active = 0;
+                        (kept.active, kept.on) = (0, None);
                         kept.words = query.clone();
                     });
                 }
@@ -523,6 +540,7 @@ fn row_of(
         name = format!("{name} {words}");
     }
     let (hover, press, chosen) = (kept.clone(), open.clone(), row.id.clone());
+    let pointed = row.id.clone();
     let host = div()
         .id((id.clone(), format!("row-{index}")))
         .role(Role::ListBoxOption)
@@ -532,7 +550,9 @@ fn row_of(
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_mouse_move(move |_, window, cx| {
             if hover.read(cx).active != index {
-                hover.update(cx, |kept, _| kept.active = index);
+                hover.update(cx, |kept, _| {
+                    (kept.active, kept.on) = (index, Some(pointed.clone()));
+                });
                 window.refresh();
             }
         })
@@ -982,5 +1002,24 @@ mod tests {
         assert_eq!(shown.borrow().closed, 0);
         harness::click(gpui_kit::point(gpui_kit::px(8.), gpui_kit::px(8.)), cx);
         assert_eq!(shown.borrow().closed, 1);
+    }
+
+    /// Moved to with the arrows, a task stays the one Enter opens where the list changes under it.
+    #[test]
+    fn stays_on_the_task_moved_to_where_the_list_changes() {
+        let (shown, mut app) = (consumer(Some(recent())), harness::app());
+        let cx = harness::open(&mut app, show(&shown));
+        harness::keys("down", cx);
+        let on = recent()[1].id.clone();
+        {
+            let mut now = shown.borrow_mut();
+            let mut rows = recent();
+            rows.swap(0, 1);
+            now.results = Some(rows);
+        }
+        harness::frame(cx);
+        assert_eq!(selected(cx), 0);
+        harness::keys("enter", cx);
+        assert_eq!(shown.borrow().opened, [on]);
     }
 }
