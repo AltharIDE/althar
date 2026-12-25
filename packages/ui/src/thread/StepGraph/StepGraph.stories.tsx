@@ -273,7 +273,7 @@ export const NothingToOpen: Story = {
 /** Drawn smaller, as in the welcome’s picture, its markers have the room their words take. */
 export const DrawnSmaller: Story = {
   args: { rounds: [{ ...ASKED, after: '17h later' }] },
-  decorators: [(Story) => <div style={{ height: '100%', transform: 'scale(0.6)', transformOrigin: '0 0' }}>{Story()}</div>],
+  decorators: [(Story) => <div style={{ height: '100%', scale: '0.6' }}>{Story()}</div>],
   play: async ({ canvasElement }) => {
     const by = await within(canvasElement).findByText('You asked')
     await expect(by.scrollWidth).toBeLessThanOrEqual(by.clientWidth)
