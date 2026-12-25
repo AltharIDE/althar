@@ -223,8 +223,11 @@ export const wrongIn = (tree: Tree): ReadonlyArray<string> => {
       tree.texts.some((line) => (line.at ?? 0) >= (layer.from ?? 0) && (line.at ?? 0) < (layer.to ?? Infinity))
     if (!holds) wrong.push(`a ${layer.role} with nothing in it: ${JSON.stringify(layer.label)} at ${box(layer.bounds)}`)
   }
-  // A task's graph is moved about under the window, as a map is: what is past its edge is come to.
-  const moved = tree.elements.some((one) => one.visible && one.role === 'button' && one.label === 'Fit')
+  // A task's graph is moved about under the window, as a map is, and a board's lanes are scrolled across: what is past
+  // the edge is come to.
+  const moved = tree.elements.some(
+    (one) => one.visible && ((one.role === 'button' && one.label === 'Fit') || (one.role === 'region' && one.label === 'Up next')),
+  )
   if (moved) return wrong
   for (const line of tree.texts)
     if (outOf(tree, line)) wrong.push(`words past the window’s edge: ${JSON.stringify(line.text.slice(0, 60))} at ${box(line.bounds)}`)
@@ -259,6 +262,22 @@ export const shortest = async <T>(
     }
   }
   return kept
+}
+
+/**
+ * Whether what was drawn stale is only of when it was looked at: a clock that turned in between ("1m ago", "for 21s"), or the
+ * idea in Home's heading going for the next, a motion the check doesn't hear of.
+ */
+export const onlyLater = (where: string): boolean => {
+  if (where.includes('"Ask Althar to ')) return true
+  // Each side's parts and words, a time as any other: which is over which may differ too.
+  const [was, whole] = where.split('; whole at ').map((one) => one.replace(/^.*?: /, '').split(' › '))
+  const timeless = (one: ReadonlyArray<string> | undefined) =>
+    one
+      ?.map((part) => part.replace(/just now|\b\d+[smhd]\b( \d+s\b)?( ago)?/g, '…'))
+      .toSorted()
+      .join(' › ')
+  return was?.join(' › ') !== whole?.join(' › ') && timeless(was) === timeless(whole)
 }
 
 /** What stands in the window where something was drawn stale, as the app's log says it (settling.rs): as it was, and drawn whole. */

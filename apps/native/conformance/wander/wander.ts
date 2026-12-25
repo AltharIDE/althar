@@ -27,7 +27,7 @@ import { connectGitHub, openFirstProject, say, startTask } from '../../../deskto
 import { launchNative, NATIVE, PROCESS } from '../../../desktop/e2e/driver/native'
 import { keystroke, nameOf, type Tree } from '../../../desktop/e2e/driver/nativeTree'
 import { author, repository } from '../../../desktop/tests/repository'
-import { chanceOf, chosen, partsOf, saidOf, shortest, type Step, whereStale, wrongIn } from './steps'
+import { chanceOf, chosen, onlyLater, partsOf, saidOf, shortest, type Step, whereStale, wrongIn } from './steps'
 
 const { values } = parseArgs({
   options: {
@@ -263,12 +263,11 @@ const native = async (
       const before = now
       now = await tree()
       if (now !== undefined) for (const what of wrongIn(now)) found(what)
-      for (const line of heard())
-        found(
-          /stale in the window/.test(line)
-            ? `stale in the window: ${whereStale(line, before, now ?? before)}; ${line.trim().slice(0, 60)}`
-            : line.trim(),
-        )
+      for (const line of heard()) {
+        const where = /stale in the window/.test(line) ? whereStale(line, before, now ?? before) : undefined
+        if (where === undefined) found(line.trim())
+        else if (!onlyLater(where)) found(`stale in the window: ${where}; ${line.trim().slice(0, 4000)}`)
+      }
       if (steps.length % RESTS === 0 && !gone && !stopped) {
         await resting()
         if (steps.length % HOMES === 0) memory.push(await held())
