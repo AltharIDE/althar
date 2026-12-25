@@ -230,7 +230,7 @@ impl BarEnd {
         let meter = load_meter(
             &self.load,
             &self.preferences,
-            &self.workspace.id,
+            &self.workspace,
             &self.quick.goes,
             now,
         );

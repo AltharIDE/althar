@@ -10,7 +10,9 @@ use althar_client::elsewhere::model::{
     ConnectionState, Reach, RemoteWorkspace, WindowWorkspace, WorkspaceState, WorkspacesOverview,
 };
 use althar_contract::transport::ssh::SshTarget;
-use althar_window::features::workspaces::manage::{Liveness, Manage, WorkspacesHost, opened_ago};
+use althar_window::features::workspaces::manage::{
+    Liveness, Manage, WorkspacesHost, opened_ago, where_of,
+};
 use futures_lite::future::{BoxedLocal, block_on};
 
 fn saved(digit: &str, name: &str) -> RemoteWorkspace {
@@ -441,4 +443,14 @@ mod report {
         assert_eq!(remotes[0].path, "acme/app");
         assert_eq!(remotes[0].product.as_deref(), Some("github"));
     }
+}
+
+#[test]
+fn says_where_a_workspace_is_by_its_target_or_that_it_is_in_wsl_here() {
+    let mut runner = saved("1", "runner-1");
+    assert_eq!(where_of(&runner), "runner-1.example");
+    runner.reach =
+        serde_json::from_value(serde_json::json!({ "wsl": { "distro": "Ubuntu" } })).unwrap();
+    let this = althar_window::shared::words::device().this;
+    assert_eq!(where_of(&runner), format!("WSL on {this}"));
 }

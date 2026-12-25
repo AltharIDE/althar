@@ -113,6 +113,21 @@ describe('Permission', () => {
     expect(form()).toBeInTheDocument()
   })
 
+  it('has the words of a no that didn’t go through there again to send, taking focus from nothing', () => {
+    const onAnswer = vi.fn()
+    render(
+      <>
+        <input aria-label="Elsewhere" autoFocus />
+        <Permission {...STAGING} project={project} onAnswer={onAnswer} unsent="Use the snapshot" focusOnMount="idle" />
+      </>,
+    )
+    settle()
+    expect(screen.getByRole('textbox', { name: 'Elsewhere' })).toHaveFocus()
+    expect(screen.getByRole('textbox', { name: 'What to do instead' })).toHaveValue('Use the snapshot')
+    fireEvent.submit(form())
+    expect(onAnswer).toHaveBeenCalledWith({ decision: Decision.Deny, cmd: STAGING.cmd, note: 'Use the snapshot' })
+  })
+
   it('has no Undo when the consumer cannot take an answer back', () => {
     render(<Permission {...STAGING} project={project} defaultAnswer={{ decision: Decision.AllowOnce, cmd: STAGING.cmd }} />)
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()

@@ -19,7 +19,7 @@ import { Select } from '../../primitives/Select/Select'
 import { AskAnswered, AskCard, AskFoot, AskNote } from '../../primitives/Ask/Ask'
 import s from './Permission.module.css'
 import { Rhythm } from '../../lib/dom/rhythm'
-import { focusQuietly } from '../../lib/dom/focusQuietly'
+import { focusIsIdle, focusQuietly } from '../../lib/dom/focusQuietly'
 import { MOTION, reducedMotion } from '../../lib/motion/motion'
 
 /*
@@ -100,6 +100,8 @@ export interface PermissionRequest {
    * "always": it asks each time.
    */
   irreversible?: IrreversibleWords
+  /** What the person wrote with a no that didn't go through: the no picked again, the words there to send. */
+  unsent?: string
 }
 
 /** Where a call that can't be undone goes: one of the person's MCP servers, by name and mark, and its tool; or a command. */
@@ -189,12 +191,6 @@ type Phase = null | 'beat' | 'out' | 'outNo'
  */
 export type PermissionFocus = boolean | 'idle'
 
-/** Focus is on the page itself, with no dialog open and no text selected: nothing the person is at that a card would take focus from. */
-const focusIsIdle = () =>
-  (document.activeElement === null || document.activeElement === document.body) &&
-  document.querySelector('dialog[open], [aria-modal="true"]') === null &&
-  (window.getSelection()?.isCollapsed ?? true)
-
 interface CardProps extends PermissionRequest {
   project: string
   defaultDecision?: Decision
@@ -221,6 +217,7 @@ function Card({
   offers: asked,
   scopes: allowed,
   irreversible,
+  unsent,
   project,
   defaultDecision,
   defaultScope = PermissionScope.Exact,
@@ -233,11 +230,10 @@ function Card({
   t,
 }: CardProps) {
   const offers = offersFor({ prefix, kind, ...(asked ? { offers: asked } : {}), ...(allowed ? { scopes: allowed } : {}) })
-  const [pick, setPick] = useState<Decision>(
-    defaultDecision !== undefined && offers.includes(defaultDecision) ? defaultDecision : (offers[0] ?? Decision.AllowOnce),
-  )
+  const starts = unsent === undefined ? defaultDecision : Decision.Deny
+  const [pick, setPick] = useState<Decision>(starts !== undefined && offers.includes(starts) ? starts : (offers[0] ?? Decision.AllowOnce))
   const [scope, setScope] = useState(defaultScope)
-  const [note, setNote] = useState('')
+  const [note, setNote] = useState(unsent ?? '')
   const name = useId()
   const title = useId()
   const noteField = useRef<HTMLInputElement>(null)
@@ -245,8 +241,11 @@ function Card({
   const denying = pick === Decision.Deny
   const no = refuses(pick)
 
+  // Its field takes focus as the no is picked; with the words given back, only while nothing else has it.
+  const givenBack = useRef(unsent !== undefined)
   useEffect(() => {
-    if (denying) focusQuietly(noteField.current)
+    if (!denying) givenBack.current = false
+    else if (!givenBack.current || focusIsIdle()) focusQuietly(noteField.current)
   }, [denying])
 
   // Once, as it first shows: on the answer picked, so Enter gives it. Just after the commit, as AskAnswered focuses.

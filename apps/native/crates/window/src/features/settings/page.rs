@@ -841,7 +841,7 @@ impl SettingsScreen {
                 }
                 let lit = self.own.read(|own| own.lit);
                 let folders = (self.folders.as_ref())
-                    .and_then(|model| task_folders(model, lit, &self.goes, &state.workspace.id));
+                    .and_then(|model| task_folders(model, lit, &self.goes, &state.workspace));
                 let mut parts = draws::this_mac(
                     model,
                     &state.choices,
@@ -885,6 +885,7 @@ impl SettingsScreen {
                 draws::editor_and_browser(
                     model,
                     &state.editors,
+                    state.remote().then(|| state.name()).as_deref(),
                     |id| state.host.editor_picture(id),
                     clearing,
                     move |_, cx| {

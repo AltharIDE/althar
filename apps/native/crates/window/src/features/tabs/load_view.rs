@@ -14,8 +14,10 @@ use jiff::Timestamp;
 use super::load::{Glance, LoadModel, Row, SLOTS};
 use crate::shared::computers::workers::{LoadWorker, WorkerState};
 use crate::shared::window::preferences::PreferencesModel;
+use crate::shared::words::name_of;
 use crate::views::brands::model_mark;
 use crate::views::{Goes, Going};
+use althar_client::Workspace;
 
 fn row_of(row: Row) -> LoadRow {
     LoadRow {
@@ -101,20 +103,21 @@ fn worker_of(worker: LoadWorker) -> KitWorker {
 pub fn load_meter(
     model: &Rc<LoadModel>,
     preferences: &Rc<PreferencesModel>,
-    workspace: &str,
+    workspace: &Workspace,
     goes: &Goes,
     now: Timestamp,
 ) -> Option<LoadMeter> {
     let glance = drawn_glance(model.glance()?);
     let (peeks, opens, closes) = (model.clone(), model.clone(), model.clone());
     let hides = preferences.clone();
-    let (goes, shows, on) = (goes.clone(), goes.clone(), workspace.to_owned());
+    let (goes, shows, on) = (goes.clone(), goes.clone(), workspace.id.clone());
     let workers = model.workers(now);
     Some(
         LoadMeter::new("load-meter", glance)
             .agents(model.agents().map(|places| agents_of(&places)))
             .workers(workers.map(|all| all.into_iter().map(worker_of).collect()))
             .slots(SLOTS)
+            .machine(name_of(workspace).title)
             .open(*model.open.get())
             .on_open_change(move |open, _, _| {
                 peeks.open.update(|was| *was = open);
