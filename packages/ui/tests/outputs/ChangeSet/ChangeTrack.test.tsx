@@ -168,4 +168,13 @@ describe('its files, by repository', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open the diff of engine/schema.graphql' }))
     expect(onOpenFile).toHaveBeenCalledWith('schema.graphql')
   })
+
+  it('tells two repositories of one name apart by their pull requests, each showing its own files', () => {
+    const [engine, frontend] = TRACK_READY as [TrackStop, TrackStop]
+    render(<ChangeTrack stops={[engine, { ...frontend, name: engine.name }]} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'engine !27' }))
+    expect(screen.getByRole('radio', { name: 'engine !27' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'engine !52' })).not.toBeChecked()
+    expect(screen.getByText(`${frontend.files.length} files`)).toBeInTheDocument()
+  })
 })

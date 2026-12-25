@@ -140,7 +140,11 @@ pub fn line(
     let host = if typed.is_empty() {
         host
     } else {
-        host.aria_value(typed)
+        // A password is a bullet a letter, as Chromium's tree says it.
+        host.aria_value(match options.masked {
+            true => SharedString::from("•".repeat(typed.chars().count())),
+            false => typed,
+        })
     };
     let words = div()
         .flex()
