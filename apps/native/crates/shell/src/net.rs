@@ -3,6 +3,7 @@
 //! (`system/proxies`), and trusting the system's own certificates, as Chromium
 //! did; signed in to a proxy that asks as the system's own account ([`crate::net_sign_in`]). Blocking: each caller is a thread of the shell's own, never one that answers the person.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs as _};
@@ -12,8 +13,10 @@ use std::time::{Duration, Instant, SystemTime};
 use ureq::config::ConfigBuilder;
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
 use ureq::typestate::AgentScope;
-use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::{Connector as _, NextTimeout, RustlsConnector};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{
+    ConnectionDetails, Connector, DefaultConnector, NextTimeout, RustlsConnector, Transport,
+};
 use ureq::{Agent, Proxy, ProxyProtocol};
 
 use crate::net_sign_in::ThroughProxy;
@@ -315,10 +318,14 @@ fn agent_with(
         // The proxy finds where it goes: a name only it knows isn't looked up here.
         Some(through) => Agent::with_parts(
             config,
-            through.chain(RustlsConnector::default()),
+            through.chain(RustlsConnector::default()).chain(Wanted),
             LeftToTheProxy,
         ),
-        None => config.new_agent(),
+        None => Agent::with_parts(
+            config,
+            DefaultConnector::new().chain(Wanted),
+            DefaultResolver::default(),
+        ),
     }
 }
 
@@ -341,6 +348,40 @@ fn through(proxy: &Proxy) -> ThroughProxy {
             }
             Err(why)
         }),
+    }
+}
+
+thread_local! {
+    /// Whether what this thread asks is still wanted, while it asks.
+    static WANTED: RefCell<Option<Box<dyn Fn() -> bool>>> = const { RefCell::new(None) };
+}
+
+/// Does `asks`, whose request isn't sent where `wanted` says no once its connection is made: finding a proxy, connecting and
+/// signing in may take longer than whoever asked waits.
+pub(crate) fn while_wanted<T>(wanted: impl Fn() -> bool + 'static, asks: impl FnOnce() -> T) -> T {
+    WANTED.set(Some(Box::new(wanted)));
+    let done = asks();
+    WANTED.set(None);
+    done
+}
+
+/// The last thing before a request goes: whether it is wanted still.
+#[derive(Debug)]
+struct Wanted;
+
+impl<In: Transport> Connector<In> for Wanted {
+    type Out = In;
+
+    fn connect(
+        &self,
+        _: &ConnectionDetails,
+        chained: Option<In>,
+    ) -> Result<Option<In>, ureq::Error> {
+        let wanted = WANTED.with_borrow(|wanted| wanted.as_ref().is_none_or(|wanted| wanted()));
+        match wanted {
+            true => Ok(chained),
+            false => Err(io::Error::from(io::ErrorKind::Interrupted).into()),
+        }
     }
 }
 
@@ -388,6 +429,21 @@ pub fn why(error: &ureq::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_not_wanted_once_its_connection_is_made_never_goes() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/merge", server.local_addr().unwrap());
+        let asked = while_wanted(
+            || false,
+            || Agents::new().for_url(&url).post(&url).send("now"),
+        );
+        assert!(asked.is_err());
+        let (mut came, _) = server.accept().unwrap();
+        let mut said = Vec::new();
+        std::io::Read::read_to_end(&mut came, &mut said).unwrap();
+        assert!(said.is_empty(), "{}", String::from_utf8_lossy(&said));
+    }
 
     #[test]
     fn waits_no_longer_than_a_moment_for_a_server_that_says_nothing() {

@@ -2,7 +2,7 @@
 //! own sign-in says them. Once over, the worker says again who is signed in, which shows at once and is held until a read
 //! of the workspace says so too, so an older read never takes it back.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -62,6 +62,8 @@ pub struct WorkerSignIns {
     state: State<Inner>,
     /// The worker a sign-in is under way on, by its SSH address, for Check.
     address: RefCell<Option<String>>,
+    /// Which sign-in is under way, by a number of its own: what became of one before it, or taken back, says nothing.
+    under_way: Rc<Cell<u64>>,
     scope: Scope,
     _hears: Rc<HearsSignIn>,
 }
@@ -137,6 +139,7 @@ impl WorkerSignIns {
             host,
             state,
             address: RefCell::default(),
+            under_way: Rc::default(),
             scope: scope.clone(),
             _hears: hears,
         })
@@ -182,8 +185,11 @@ impl WorkerSignIns {
         // Codex signs in with a one-time code on another device; Claude Code's page shows a code to paste back.
         let started = host.sign_in(ssh, agent, agent == "codex");
         let (state, failed) = (self.state.clone(), at(Step::Starting));
+        let (under_way, this) = (self.under_way.clone(), self.another());
         self.scope.detach(async move {
-            if let Err(why) = started.await {
+            if let Err(why) = started.await
+                && under_way.get() == this
+            {
                 let message = if why.is_empty() {
                     words().app.connections.workers.sign_in_failed.to_owned()
                 } else {
@@ -256,7 +262,13 @@ impl WorkerSignIns {
         });
     }
 
+    fn another(&self) -> u64 {
+        self.under_way.set(self.under_way.get() + 1);
+        self.under_way.get()
+    }
+
     pub fn cancel(&self) {
+        self.another();
         self.state.update(|state| state.signing_in = None);
         if let Some(host) = &self.host {
             host.sign_in_act(SignInAct::Cancel);

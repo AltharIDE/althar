@@ -2,7 +2,7 @@
 //! their own. A built-in one names no model; the person can tune its lead, reviewer, their efforts and its brief as their
 //! own, and reset it. Their own, saved from a task or kept from the coordinator's offer, can be edited here and removed.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -84,6 +84,8 @@ pub struct PresetsModel {
     gone: Rc<GoneAtOnce>,
     /// Built-in ones the person reset, shown as built in until a read with it untuned lands.
     reset: Rc<RefCell<HashSet<String>>>,
+    /// How many times the open row was written in, for a save to know of what came after it.
+    wrote: Cell<u64>,
     inner: State<Inner>,
 }
 
@@ -97,6 +99,7 @@ impl PresetsModel {
                 .watch(&read, false, move || told.changed()),
             gone: Rc::default(),
             reset: Rc::default(),
+            wrote: Cell::new(0),
             inner: State::new(Inner::default(), scope),
             scope: scope.clone(),
             workspace,
@@ -197,6 +200,7 @@ impl PresetsModel {
     }
 
     pub fn tune(&self, change: impl FnOnce(&mut Tuning)) {
+        self.wrote.set(self.wrote.get() + 1);
         self.inner.update(|inner| {
             if let Some(Open::Tune(tuning)) = inner.opened.as_mut().map(|one| &mut one.open) {
                 change(tuning);
@@ -205,6 +209,7 @@ impl PresetsModel {
     }
 
     pub fn edit(&self, change: impl FnOnce(&mut Editing)) {
+        self.wrote.set(self.wrote.get() + 1);
         self.inner.update(|inner| {
             if let Some(Open::Edit(editing)) = inner.opened.as_mut().map(|one| &mut one.open) {
                 change(editing);
@@ -231,6 +236,12 @@ impl PresetsModel {
     /// that came from a task.
     pub fn save(self: &Rc<Self>) {
         let Some(opened) = self.opened() else { return };
+        let wrote = self.wrote.get();
+        self.inner.update(|inner| {
+            if let Some(now) = &mut inner.opened {
+                now.failed = None;
+            }
+        });
         let me = self.clone();
         let from = self
             .shown()
@@ -265,7 +276,9 @@ impl PresetsModel {
             match went {
                 Ok(()) => {
                     me.read_again().await;
-                    if let Some(now) = me.opened().filter(|now| now.id == opened.id) {
+                    // Written in since: it stays open, with what was written, to be kept too.
+                    let more = me.wrote.get() != wrote;
+                    if let Some(now) = me.opened().filter(|now| now.id == opened.id && !more) {
                         me.close();
                         me.inner.update(|inner| inner.kept = Some(now));
                     }

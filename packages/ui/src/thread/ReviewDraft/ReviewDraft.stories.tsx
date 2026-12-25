@@ -4,6 +4,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { POSTED_REVIEW, REVIEW_DRAFT } from '../../fixtures/thread/reviews'
 import { Outside, ReviewDraftState, ReviewVerdict } from '../../foundations/vocabulary'
+import { LONG_WORD, keepsIn } from '../../storybook/longWord'
 import { States, statesOn } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { Markdown } from '../Markdown/Markdown'
@@ -49,6 +50,14 @@ export const Pending: Story = {
     await expect(args.onReach).toHaveBeenCalled()
     await userEvent.click(c.getByRole('button', { name: 'Post review' }))
     await expect(args.onPost).toHaveBeenCalled()
+  },
+}
+
+/** A summary with a word that has nowhere to break, such as a link: it breaks within the card. */
+export const LongWord: Story = {
+  args: { summaryView: <Markdown source={`See ${LONG_WORD} first.`} /> },
+  play: async ({ canvas }) => {
+    await keepsIn(canvas.getByRole('article'))
   },
 }
 

@@ -82,6 +82,20 @@ describe('adding a worker over SSH', () => {
     expect(result.current.addressError).toBe('Another worker is being added.')
   })
 
+  it('takes nothing from a setup asked for since, where the one before it won’t start', async () => {
+    const main = mainAdding()
+    const first = Promise.withResolvers<void>()
+    vi.mocked(main.host.setUp).mockReturnValueOnce(first.promise)
+    const { result } = await adding(fakeClient().client, main.host)
+    act(() => result.current.setAddress('build@box'))
+    act(() => result.current.add())
+    act(() => result.current.setAddress('build@bench'))
+    act(() => result.current.add())
+    await act(async () => first.reject(new Error('It couldn’t be reached.')))
+    expect(result.current.setup).toMatchObject({ name: 'bench', phase: 'running' })
+    expect(result.current.addressError).toBeNull()
+  })
+
   it('fails in the workspace’s words where it won’t sign the worker’s key, and tells main for its log', async () => {
     const main = mainAdding()
     const addWorker = vi.fn(async () => {

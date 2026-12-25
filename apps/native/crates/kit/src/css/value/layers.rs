@@ -394,6 +394,8 @@ struct Tiled {
     tile: [f32; 2],
     place: [f32; 2],
     repeat: [bool; 2],
+    /// Whether it says how long it is each way, or is the box's own size.
+    sized: [bool; 2],
 }
 
 impl Tiled {
@@ -411,6 +413,31 @@ impl Tiled {
             }
         });
         inside.then(|| self.image.at(within))
+    }
+
+    /// Its colour in the device pixel round `point`. A tile that isn't repeated starts on the whole pixel it is placed
+    /// nearest and is as long as it is, cut at its length in whole ones: a line 1px thick is one pixel at a scale of 1.25,
+    /// and one and a half at 1.5, as Chromium draws it. `border` is how far the box is in, where its pixels are counted from.
+    fn shade(&self, point: [f32; 2], border: [f32; 2], per_px: f32) -> Option<[f32; 4]> {
+        let mut covered = 1.;
+        let point = std::array::from_fn(|axis| {
+            if self.repeat[axis] || !self.sized[axis] {
+                return point[axis];
+            }
+            let starts = ((self.place[axis] + border[axis]) * per_px + 0.5).floor();
+            let long = self.tile[axis] * per_px;
+            let ends = starts + long.min((long + 0.5).floor());
+            let pixel = (point[axis] + border[axis]) * per_px - 0.5;
+            covered *= (ends.min(pixel + 1.) - starts.max(pixel)).clamp(0., 1.);
+            // Where it is in the tile, as laid from there.
+            let within = (pixel + 0.5 - starts).clamp(0., (long - 0.001).max(0.));
+            self.place[axis] + within / per_px
+        });
+        if covered <= 0. {
+            return None;
+        }
+        // Premultiplied, as what a layer comes to is.
+        Some(self.at(point)?.map(|channel| channel * covered))
     }
 }
 
@@ -442,6 +469,7 @@ pub fn pixels(
                     tile,
                     place,
                     repeat: layer.repeat,
+                    sized: layer.size.map(|size| size.is_some()),
                 }
             })
             .collect()
@@ -457,7 +485,7 @@ pub fn pixels(
             // The first layer is the top one.
             let mut shade = [0.; 4];
             for layer in &laid {
-                if let Some(under) = layer.at(point) {
+                if let Some(under) = layer.shade(point, border, per_px) {
                     let left = 1. - shade[3];
                     for channel in 0..4 {
                         shade[channel] += under[channel] * left;
@@ -468,7 +496,7 @@ pub fn pixels(
                 }
             }
             for mask in &masks {
-                let left = mask.at(point).map_or(0., |mask| mask[3]);
+                let left = mask.shade(point, border, per_px).map_or(0., |mask| mask[3]);
                 shade = shade.map(|channel| channel * left);
             }
             let [red, green, blue, alpha] = shade;
@@ -706,6 +734,38 @@ mod tests {
         let mut css = Css::default();
         css.declare(name, value, &reading);
         css
+    }
+
+    /// A line across the middle of a box 20px tall, by how thick it is, as Chromium draws it at a scale of 1.25: how much
+    /// of each pixel down it covers, in percent, from the first it is in.
+    #[test]
+    fn a_thin_layer_is_laid_from_a_whole_pixel() {
+        for (thick, rows) in [
+            (0.6, vec![75]),
+            (1., vec![100]),
+            (1.2, vec![100, 50]),
+            (1.4, vec![100, 75]),
+            (2., vec![100, 100, 50]),
+            (2.6, vec![100, 100, 100]),
+        ] {
+            let mut css = css("background-image", "linear-gradient(#000, #000)");
+            let reading = Reading {
+                theme: &althar_tokens::Theme::LIGHT,
+                var: &|_| None,
+                viewport: (800., 600.),
+            };
+            css.declare("background-size", &format!("100% {thick}px"), &reading);
+            css.declare("background-position", "0 50%", &reading);
+            css.declare("background-repeat", "no-repeat", &reading);
+            let layers = css.extra.layers.expect("the layers");
+            let drawn = pixels(&layers, &[], [4., 20.], [0.; 2], 13., 1.25, (5, 25));
+            let down = drawn.as_chunks::<4>().0.iter().step_by(5);
+            let covered: Vec<i32> = down
+                .map(|pixel| (f32::from(pixel[3]) / 2.55).round() as i32)
+                .filter(|share| *share > 0)
+                .collect();
+            assert_eq!(covered, rows, "{thick}px");
+        }
     }
 
     #[test]
