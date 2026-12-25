@@ -30,7 +30,7 @@ use althar_kit_thread::virtual_blocks::{Block as KitBlock, Ending};
 use althar_kit_thread::work_line::{WorkLine, WorkNote, WorkSaid, WorkShots};
 use althar_kit_thread::work_step::{Tone, WorkStep as StepRow};
 use althar_words::{Part as WordPart, words};
-use gpui_kit::{App, IntoElement, SharedString, Window};
+use gpui_kit::{App, IntoElement, Role, SharedString, Window, div, prelude::*};
 
 use super::helper_work::{HelperWork, LineKind, Shows};
 use super::outcome::Outcome;
@@ -924,7 +924,11 @@ fn helper_work(id: &str, work: &Shows) -> El {
         Shows::Work(lines) => lines.iter().fold(
             quiet
                 .tag("ol")
-                .attr("aria-label", words().app.task.helper_work.label),
+                .on(div()
+                    .id(id_of("helper-work-list", id))
+                    .role(Role::List)
+                    .aria_label(words().app.task.helper_work.label))
+                .observed(),
             |list, line| {
                 let class = match line.kind {
                     LineKind::Spoke => "spoke",
@@ -934,7 +938,10 @@ fn helper_work(id: &str, work: &Shows) -> El {
                 list.child(
                     el(&HELPER, class)
                         .tag("li")
-                        .id(id_of("helper-line", &line.id))
+                        .on(div()
+                            .id(id_of("helper-line", &line.id))
+                            .role(Role::ListItem))
+                        .observed()
                         .text(line.words.clone()),
                 )
             },

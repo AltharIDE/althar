@@ -73,6 +73,7 @@ use crate::shared::tasks::TITLE;
 use crate::shared::tasks::kit_status::kit_status;
 use crate::shared::tasks::standing::{NextThing, doing_words, done_here, label_words, next_words};
 use crate::shared::tasks::waiting::kind_words;
+use crate::shared::ticks::{Pace, Ticks};
 use crate::shared::window::preferences::PreferenceStore;
 use crate::shared::words::short_folder;
 use crate::state::Saved;
@@ -85,9 +86,6 @@ use althar_kit_board::{Fact, FactTone};
 use althar_kit_home::Brief;
 
 static STYLES: Module = styles::module("renderer/features/home/Home.module.css");
-
-/// A minute: the home says only minutes and times of day, so it is drawn again once a minute, not each second.
-const MINUTE: u64 = 60_000;
 
 /// A kit name for one of the model's, by the name data gives it.
 fn kit<T: DeserializeOwned>(name: &str) -> Option<T> {
@@ -169,7 +167,8 @@ pub struct HomeScreen {
     scope: crate::model::Scope,
     _telling: Task<()>,
     _opening: Task<()>,
-    _minutes: crate::model::Task,
+    /// The home says only minutes and times of day, so it is drawn again once a minute, not each second.
+    _minutes: Ticks,
     _observing: Subscription,
     /// Its own reads landing.
     _reading: Subscription,
@@ -196,15 +195,9 @@ impl HomeScreen {
             let scope = scope.clone();
             move || scope.changed()
         };
-        let minutes = {
-            let ticking = scope.clone();
-            scope.spawn(async move {
-                loop {
-                    ticking.sleep(MINUTE).await;
-                    ticking.changed();
-                }
-            })
-        };
+        // Its minute says that the time moved, and nothing else: told as a change, it laid out every row of the thread on show.
+        let minutes = Ticks::new(&scope);
+        minutes.at(Pace::Minutes);
         let (opens, asked) = async_channel::unbounded::<Option<String>>();
         let opening = cx.spawn(async move |this, cx| {
             while let Ok(chat) = asked.recv().await {

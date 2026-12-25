@@ -259,6 +259,8 @@
   font-size: 13px;
   font-weight: 500;
   color: var(--t-1);
+  /* What was looked for, a long word too, stays in the picker. */
+  overflow-wrap: anywhere;
 }
 .emptyLine {
   margin: 0;
