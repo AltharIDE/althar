@@ -11,10 +11,10 @@ Most were found by reading. The run's secret given to a page was also seen on th
 | The window's state (`window-state.json`: drafts, tabs, lanes) that couldn't be read for a moment was taken for a first launch: Electron's copy, as old as the move, was read again and written over it. One that was damaged was written over with nothing. | Every draft and tab since the move gone, without a word. | Tried again, then put beside as `….damaged-<when>`, said in main.log, and never taken for a first launch (`window/src/state/disk.rs`). |
 | Electron's storage that couldn't be read at the first launch was never read again. | Drafts and tabs not moved, for good. | Tried at each launch until it is read, what was written here since kept over it. |
 | A write of the state that failed (a full disk, a file another program holds) was dropped. | The last words typed gone at the next launch. | Kept, tried again, and said once in the log. Writes rest half a second between them, which is the most a crash loses. |
-| `desktop.json` that couldn't be read was written anew with the one key changed. | Every other preference gone. | Left alone where it can't be read; put beside where it is damaged. Electron's main still writes over it: not changed. |
+| `desktop.json` that couldn't be read was written anew with the one key changed. | Every other preference gone. | Left alone where it can't be read; put beside where it is damaged. So does Electron's main now. |
 | Small files took their name before their bytes were on the disk: the state, `desktop.json`, and on Windows the key that opens every secret. | After a power cut, an empty file. | One way to write them, `althar_client::kept`. |
 | A page beside a conversation could give its own navigation a run's secret, by `window.open` or `history.back()` to an address the person had typed. | A site they went on to could send the run on their worker a request, though not read its answer. | Only what Althar itself asked for carries it (`web-helper/src/schemes.rs`). |
-| Trusting a worker's host key read `known_hosts` and wrote it anew. One that couldn't be read was replaced by one line. | Every host trusted before unknown again; with no `~/.ssh`, "Running" for ever. | Added to its end, and said where it can't be. |
+| Trusting a worker's host key read `known_hosts` and wrote it anew. One that couldn't be read was replaced by one line. | Every host trusted before unknown again; with no `~/.ssh`, "Running" for ever. | Added to its end, and said where it can't be. So does Electron now. |
 
 ## Stops, or never starts
 
@@ -69,13 +69,38 @@ The package is made and opens on all three.
 
 Windows showed one fault reading had not: a copied socket there keeps a time limit of its own.
 
+## Mended after
+
+- **A worker's preview whose page crashed** kept its last frame. Both apps say it stopped, in the words the page beside a conversation has, with Reload.
+- **A terminal's repeat escape** (`CSI n b`) turned eight bytes into 65,535 letters on the window's thread. A letter is repeated to a row at most, as tmux has it.
+- **A call called off while it connects** was still sent. It is asked once more, the last thing before it goes.
+- **Quitting on a full disk** took ten seconds, waiting for room. One last try, and it goes.
+
+## Which Electron has too
+
+Read in its code, but where it says otherwise. The commits are on this branch and go onto main as it stood on 25 December by cherry-pick, their tests passing there, with no conflict but the one count named.
+
+| Fault | In Electron | For main |
+| --- | --- | --- |
+| Preferences that can't be read written over, and put in place before they are on the disk | Yes | `c82d7b9cb` |
+| `known_hosts` written anew; a key that can't be kept leaves "Running" for ever | Yes | `9516ce823` |
+| A worker's preview whose page crashed says nothing | Yes: a blank window | `00fe474b0` |
+| Quitting on a full disk waits ten seconds | Yes, once it has the reserve | `bf62996d3`, after `20a47e0a0` and `bf14d1e89`; the count pinned in `errorSentences.test.ts` is 98 there |
+| Trying again on a profile in use starts nothing once the runtime that said so has gone | Yes | None yet: `runtimeProcess.ts` has no test to hold it by |
+| Althar opened while it quits: heard by the one quitting, and nothing opens | Yes; never a second one, as Chromium keeps the lock | None yet: the first would have to open itself again, by each package's own way |
+| A screenshot's or a canvas's page that crashes is waited for until its time runs out | Yes | None yet |
+| Two profiles share the updater's folder | Yes | None: electron-updater's own |
+| A restart into an update that can't go in opens nothing | Not looked into: electron-updater's own | |
+| The runtime left holding the profile after a crash | Taken not to: its process is Electron's, and ends with it. Not tried | |
+| Notifications before the desktop's server is up; a file manager that hangs; a failed read on a hidden screen; the terminal's marks and repeats | Not looked into | |
+
+The rest are native's alone. The window's state is Chromium's to keep, and so are its frames, its helper and `/dev/shm`; Node reads what isn't UTF-8 with a letter lost; Chromium makes the runtime's calls and checks the spelling; main has one thread, so two of a thing at once don't meet; and a page's own `window.open` and `history.back` are told from Althar's by who started them.
+
 ## Left
 
-- **A worker's preview whose page crashes** keeps its last frame, with no word and no way to load it again. It needs words and a look.
-- **A terminal's repeat escape** (`CSI n b`) turns eight bytes into 65,535 letters on the window's thread. Not measured.
-- **A call called off after its connection is made** may still be sent, so a comment said to have failed can arrive.
-- **Two profiles share the updater's folder**: one's download can take away the other's. Electron does the same.
+- **Two profiles share the updater's folder**: one's download can take away the other's.
 - **An AppImage's install as Althar quits** is waited for with no limit.
+- **A call called off as its request goes out** is sent: nothing can call back what has left. One called off before is never sent, though its connection was made.
 
 ## The window and the kits
 
