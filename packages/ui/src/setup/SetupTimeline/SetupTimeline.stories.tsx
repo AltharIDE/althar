@@ -93,6 +93,16 @@ export const Failed: Story = {
   },
 }
 
+/** Letting an agent record it again asks first, as this one goes. */
+export const AskingToRecordAgain: Story = {
+  play: async ({ args, canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'Let an agent record it again' }))
+    await expect(c.queryByRole('button', { name: 'Let an agent record it again' })).toBeNull()
+    await expect(args.onClear).not.toHaveBeenCalled()
+  },
+}
+
 /** A line pressed is a field: Enter keeps it, and the setup is the person's from then on. */
 export const EditingALine: Story = {
   play: async ({ args, canvasElement }) => {

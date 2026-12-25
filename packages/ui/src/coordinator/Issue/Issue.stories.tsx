@@ -42,6 +42,9 @@ export const Jira: Story = {
   },
 }
 
+/** Without its page: the same card, and nothing to open. */
+export const WithoutItsPage: Story = { args: { href: '' } }
+
 /** The tracker is not connected: what went wrong, and a way to fix it. */
 export const Unread: Story = {
   render: () => (

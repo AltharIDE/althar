@@ -36,7 +36,7 @@ use gpui::{
     Bounds, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontMetrics, FontRun,
     FontStyle, FontWeight, GlyphId, LineLayout, Pixels, PlatformTextSystem, RenderGlyphParams,
     Result, SUBPIXEL_VARIANTS_X, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString, Size,
-    TextRenderingMode, letter_start, letters_join, point, px, size, swap_rgba_pa_to_bgra,
+    TextRenderingMode, letter_start, letters_join, places_as_drawn, point, px, size, swap_rgba_pa_to_bgra,
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use objc2_core_text::{CTParagraphStyle, CTParagraphStyleSetting, CTParagraphStyleSpecifier};
@@ -777,6 +777,7 @@ impl AppleTextSystemState {
                 _ => 0.0,
             }
         });
+        let from_left = !gpui::has_right_to_left(text);
         for run in glyph_runs.into_iter() {
             let attributes = run.attributes().unwrap();
             let font = unsafe {
@@ -809,14 +810,19 @@ impl AppleTextSystemState {
                 .skip(1)
                 .map(|next| next.x)
                 .chain(std::iter::once(run_end));
-            for (((&glyph_id, position), end), &glyph_utf16_ix) in run
+            let mut places: Vec<usize> = (run.string_indices().iter())
+                .map(|&place| usize::try_from(place).unwrap())
+                .collect();
+            if from_left {
+                places_as_drawn(&mut places);
+            }
+            for (((&glyph_id, position), end), glyph_utf16_ix) in run
                 .glyphs()
                 .iter()
                 .zip(positions.iter())
                 .zip(ends)
-                .zip(run.string_indices().iter())
+                .zip(places)
             {
-                let glyph_utf16_ix = usize::try_from(glyph_utf16_ix).unwrap();
                 if ix_converter.utf16_ix > glyph_utf16_ix {
                     // We cannot reuse current index converter, as it can only seek forward. Restart the search.
                     ix_converter = StringIndexConverter::new(text);
@@ -1481,6 +1487,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_layout_line_places_a_sign_drawn_first_at_its_letters() {
+        let fonts = AppleTextSystem::new();
+        let font_id = fonts.font_id(&font("Helvetica")).unwrap();
+        let text = "क्षि ह";
+        let runs = [FontRun {
+            font_id,
+            len: text.len(),
+        }];
+        let layout = fonts.layout_line(text, px(16.), &runs);
+        assert_eq!(layout.closest_index_for_x(px(0.)), 0);
+        assert_eq!(layout.runs[0].glyphs[0].index, 0);
     }
 
     #[test]

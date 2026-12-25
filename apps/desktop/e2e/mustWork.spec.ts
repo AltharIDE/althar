@@ -12,7 +12,7 @@ import { copyPicture } from './driver/clipboard'
 import { terminalKeys } from './driver/edges'
 import { launchWithFiles } from './driver/files'
 import { openFirstProject, pastTheTour, say, shown, startTask, toConversation } from './driver/flows'
-import { doubleClickByPointer, frameOf, pressByKeyboard } from './driver/frame'
+import { clicksWhileHeld, doubleClickByPointer, frameOf, pressByKeyboard } from './driver/frame'
 import { settingsPortal } from './driver/settingsPortal'
 
 /*
@@ -67,6 +67,29 @@ test('a double-click on the bar maximizes the window, and another restores it', 
     // Elsewhere on the bar: at the same place its clicks could be the third and the fourth of the first.
     doubleClickByPointer(app, x + 80, y)
     await expect.poll(() => app.buttons()).toEqual(['maximize', 'unmaximize'])
+  })
+})
+
+test('a double-click is told by when it was made, however late the window hears of it', async () => {
+  test.skip(appKind() === 'electron', 'Chromium hands it to the window manager, which a test’s display has none of')
+  test.skip(process.platform !== 'linux' || process.env.ALTHAR_E2E_DESKTOP === 'wayland', 'by the X display’s own pointer')
+  const { app, home } = await opened()
+  await closing(app, async () => {
+    await openFirstProject(app, repository(home))
+    const page = app.window
+    await page.still()
+    await app.catchButtons()
+    const last = await page.getByRole('button', { name: 'New project' }).boundingBox()
+    if (last === null) throw new Error('No bar')
+    const [x, y] = [last.x + last.width + 120, last.y + last.height / 2]
+    // The second click is heard long after the first, though made soon after it.
+    clicksWhileHeld(app, x, y, 200, false)
+    await expect.poll(() => app.buttons()).toEqual(['maximize'])
+    await expect(page.getByRole('button', { name: 'Restore the window' })).toBeVisible()
+    // Two clicks heard one right after the other, though made apart: no double-click.
+    clicksWhileHeld(app, x + 80, y, 700, true)
+    await page.still()
+    expect(await app.buttons()).toEqual(['maximize'])
   })
 })
 

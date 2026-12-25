@@ -103,6 +103,25 @@ export const Some: Story = {
   },
 }
 
+/** One new since it was last looked at, marked on its glyph; and what went wrong with the last thing done here, under the title. */
+export const NewAndRefused: Story = {
+  args: {
+    error: 'Althar couldn’t delete Sign-in page. Check you’re online.',
+    canvases: meta.args.canvases.map((one, at) => (at === 0 ? { ...one, fresh: true } : one)),
+  },
+}
+
+/** Saved in git, being saved, and one whose last save failed, as each card's foot says. */
+export const CardsInGit: Story = {
+  args: {
+    layout: 'cards',
+    canvases: meta.args.canvases.map((one, at) => ({
+      ...one,
+      saved: at > 2 ? null : { repository: 'web', path: 'docs/artifacts', state: (['saved', 'saving', 'failed'] as const)[at] ?? 'saved' },
+    })),
+  },
+}
+
 /** The reads haven't answered: card-shaped placeholders, never the empty state. */
 export const Loading: Story = {
   args: { canvases: [], loading: true },
