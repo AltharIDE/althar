@@ -218,6 +218,11 @@ jobs:
           New-ItemProperty -Force $key -Name DumpFolder -PropertyType ExpandString -Value "$env:RUNNER_TEMP\crashed" | Out-Null
           New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 1 | Out-Null
       # The running apps beside each other, their homes saying what is hard to draw (conformance/windows).
+      # They are seeded and read with node:sqlite, which the Bun the workspace is on hasn't.
+      - if: inputs.words
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
       - name: The windows, with hard words
         if: inputs.words
         working-directory: apps/native
