@@ -21,6 +21,7 @@ import { GeneralSection } from './GeneralSection'
 import { InstructionsSection } from '../../shared/instructions/InstructionsSection'
 import { type InstructionsModel, useInstructions } from '../../shared/instructions/useInstructions'
 import { NotesSection } from './NotesSection'
+import { AgentSettingsPart } from './AgentSettingsPart'
 import { RunningSection } from './RunningSection'
 import { TasksSection } from './TasksSection'
 import { HEADING, PROJECT_GROUPS, type ProjectSection, projectSectionText } from './sections'
@@ -202,9 +203,15 @@ function SectionBody({
       return <CodeSection projectId={projectId} trackers={trackers} list={list} onConnect={onConnect} onManage={onConnections} />
     case 'rules':
       return (
-        <WorkspaceHolds reads={['GetProjectRules']} changes={['SetProjectRules']} unshown={unshown.rules}>
-          <RulesSection model={rules} />
-        </WorkspaceHolds>
+        <>
+          <WorkspaceHolds reads={['GetProjectRules']} changes={['SetProjectRules']} unshown={unshown.rules}>
+            <RulesSection model={rules} />
+          </WorkspaceHolds>
+          {/* Its own calls: a workspace that can't read them shows none of it, one that can't change them shows it as it stands. */}
+          <WorkspaceHolds changes={['DecideAgentSettings']} unshown={unshown.rules}>
+            <AgentSettingsPart projectId={projectId} />
+          </WorkspaceHolds>
+        </>
       )
     case 'running':
       return (

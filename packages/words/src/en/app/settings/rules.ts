@@ -157,6 +157,11 @@ export const rules = {
     },
   },
   /** The names of the groups a sandbox list is sorted into, by the name each is kept by. */
+  /** A project's repositories' own agent settings, in its Rules (AgentSettingsPart). */
+  agentSettings: {
+    title: 'Repositories’ agent settings',
+    note: 'Hooks, helpers and plugins a repository brings for its agents. A lead starts without them until you trust them as they are.',
+  },
   sandboxGroups: {
     Tests: 'Tests',
     'Servers and apps': 'Servers and apps',
