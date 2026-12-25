@@ -529,7 +529,8 @@ impl ProjectSettingsScreen {
         };
         let kept = &words().app.settings.notes.kept;
         let now = althar_words::clock::now();
-        let (editing, dropping) = (self.model.clone(), self.model.clone());
+        let (editing, dropping, putting_back) =
+            (self.model.clone(), self.model.clone(), self.model.clone());
         let notes = notes
             .iter()
             .rev()
@@ -560,6 +561,10 @@ impl ProjectSettingsScreen {
                 },
             )
             .on_edit(move |id, body, _, _| editing.edit_note(id, body))
+            .unsent(
+                (self.model.notes_unsent().into_iter()).map(|(id, said)| (id.into(), said.into())),
+            )
+            .on_put_back(move |id, _, _| putting_back.put_note_back(id))
             .on_remove(move |id, _, _| dropping.drop_note(id))
             .into_any_element(),
         ]
