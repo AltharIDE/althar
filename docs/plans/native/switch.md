@@ -103,7 +103,7 @@ Then 0.14.0, the native app with a task run and other words half written, and ba
 
 | Seconds, on CI's computers | Linux | Windows | A Mac |
 | --- | --- | --- | --- |
-| Restart in 0.13.0, until 0.14.0 is in its place | 3 | 16 to 23 | 2, dragged |
+| Restart in 0.13.0, until 0.14.0 is in its place | 3 | 16 to 38 | 2, dragged |
 | 0.14.0 finds the native app, brings it down and tries it, unseen | 17 | 12 to 13, not tried yet | 27 to 31 |
 | **Restart, until the native app has drawn** | 8 | **37 to 62** | 11 to 16 |
 | Quit in the native app, until 0.14.0 is in its place | 5 | 22 to 41 | 6 |
@@ -111,8 +111,17 @@ Then 0.14.0, the native app with a task run and other words half written, and ba
 - **All of it is there at each step, with nothing asked again,** and a task run in the native app is there in 0.14.0.
 - **What is lost is one thing:** a message half written in one app isn't in the other after going back. Each keeps its own, so Electron's is as
   it was left. Tabs too.
-- **On Windows nothing is on the screen for those 37 to 62 seconds:** the installer, silent, unpacks the native app to try it, takes it away and unpacks
-  it again. Between two Electron versions it is 16 to 30. A person may think it gone and open Althar meanwhile. Not mended; the release's notes can say it.
+- **On Windows a window of Althar's is on the screen meanwhile,** "Updating Althar. It opens by itself.", with a bar: from 2 seconds after Restart until
+  the native app's own, 45 in all (`e2e/switchOnWindows.spec.ts`, which films it). Before, nothing was. Of the 45, on a runner: 1 for Electron to end, 1 for
+  the installer to start, 2 to look round, 27 to unpack, 7 to have the disk keep each file, 2 for the trial, 1 to look for an Althar still open, 3 to
+  trade the two folders and take the old one away, 1 to open. It unpacked twice, 10 seconds and 19; it does once now, where the app goes. That took a runner no less time: its first copy went to
+  another disk, probably a faster one. A person has one disk, so should gain the ten seconds or more; nobody has measured it. The runner's scanner took no time at all, and a
+  person's Defender will take some.
+- **Althar opened again meanwhile breaks nothing.** After Restart it opens, is closed and the native one opens, tried by opening it every second and a
+  half. After a plain quit it stays open, and the update goes in the next time it is quit.
+- **0.14.0's own side:** the same window as it is put in after a Restart, which showed nothing for 16 to 38 seconds, is `customInit` in
+  `apps/desktop/resources/installer.nsh`. The native app's installer needs it there too. It goes to main with the packages, before 0.14.0. It says electron-builder's
+  "Installing, please wait". Built and walked here, not filmed. An Electron version opened again after a plain quit is closed as its update goes in, as today.
 
 - **deb and rpm** don't update themselves, before or after: they are downloaded again. The native deb takes the Electron one's place.
 - **A beta person: there is none.** Althar has no beta channel, and `release.yml` takes no version such as 0.15.0-beta.1. A tester is
@@ -127,7 +136,7 @@ message half written, pinned to the Dock or the taskbar.
 1. *A Mac:* let 0.13.0 update to 0.14.0 by itself, and 0.14.0 to the native app: the only try of Althar's real signature. Nothing is asked for: no
    keychain, no microphone, no folder.
 2. *Windows:* open 0.14.0's installer from the browser, unsigned as today: what SmartScreen says, and that "Run anyway" installs it. Then the update to
-   the native app: count the seconds with nothing on the screen.
+   the native app: count the seconds, with "Updating Althar" on the screen all through.
 3. The pin opens the native app; the project, the sign-in and the message are there.
 4. *Windows:* dictate a sentence by the microphone. A runner has none; a Mac's and Linux's are heard in CI, the speech model stood in for.
 5. *Windows:* a task finishing while another app is in front shows a banner, and a press on it opens the task. A runner keeps it in its notification centre.

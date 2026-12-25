@@ -157,7 +157,6 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/links.rs", "OpenedBy", Event),
     ("kit/src/links.rs", "OutsideBy", Event),
     ("kit/src/motion/arrive.rs", "Openings", Event),
-    ("kit/src/motion/leave_behind.rs", "Modals", Event),
     ("kit/src/motion/named.rs", "Names", Noted),
     ("kit/src/primitives/filtered.rs", "Kept", Cache),
     ("kit/src/primitives/hover_card.rs", "PressedFocus", Event),
@@ -209,6 +208,12 @@ fn statics(text: &str) -> Vec<String> {
     found.extend((text.lines()).filter_map(|line| {
         let of = line.strip_prefix("impl ")?.split_once("Global for ")?.1;
         Some(of.split([' ', '<']).next()?.to_owned())
+    }));
+    found.extend((text.split("noted::<").skip(1)).filter_map(|of| {
+        let name = of.split([',', '>']).next()?;
+        name.chars()
+            .all(char::is_alphanumeric)
+            .then(|| name.to_owned())
     }));
     found
 }

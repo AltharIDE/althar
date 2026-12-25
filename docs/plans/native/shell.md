@@ -139,8 +139,10 @@ until the new one is in its place. So it is tried first, by what the last Electr
   folder to try in, which says nothing of whether it can. Anything else, a crash too, means it can't. It doesn't draw a frame, nor
   open the person's own store.
 - **An AppImage** is run where it came down. **A Mac's zip** is unpacked beside it and run once its signature meets the running
-  app's requirement; Squirrel is asked for it only after. **Windows' installer** unpacks and tries the app before it removes the old
-  one (`scripts/package/installer.nsh`), and opens the old one again where it was asked to open the new.
+  app's requirement; Squirrel is asked for it only after. **Windows' installer** unpacks the app beside the old one, once,
+  and tries it there before it ends or removes that one (`scripts/package/installer.nsh`), and opens the old one again where it was
+  asked to open the new. At a Restart its window is on the screen all through. Althar opened again meanwhile is closed, and the new one
+  opened; where the person had only quit, it stays open, and the update goes in the next time they quit (`e2e/switchOnWindows.spec.ts`).
 - **Windows' installer puts the new files in one step** (`scripts/package/inPlace.nsh`): unpacked beside the old folder and weighed,
   then the two folders are renamed, and the old one is removed last. Ended before, or on a full disk, it leaves the Althar that was
   there; why is in `%LOCALAPPDATA%\althar-updater\not-installed.log`. Only ended in the milliseconds between the two renames does it

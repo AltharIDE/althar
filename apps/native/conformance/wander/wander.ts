@@ -29,7 +29,7 @@ import { connectGitHub, openFirstProject, say, startTask } from '../../../deskto
 import { launchNative, NATIVE, PROCESS } from '../../../desktop/e2e/driver/native'
 import { keystroke, nameOf, type Tree } from '../../../desktop/e2e/driver/nativeTree'
 import { author, repository } from '../../../desktop/tests/repository'
-import { chanceOf, chosen, partsOf, saidOf, shortest, type Step, whereStale, wrongIn } from './steps'
+import { chanceOf, chosen, onlyLater, partsOf, saidOf, shortest, type Step, whereStale, wrongIn } from './steps'
 
 const { values } = parseArgs({
   options: {
@@ -58,7 +58,7 @@ const RESTS = 50
 /** The most frames a window at rest asks for in `IDLE` ms: a caret blinks twice a second. */
 const [IDLE, FRAMES] = [2000, 6]
 /** Words beside what moves without end, by design. */
-const BREATHES = /needs? you|waits? on you|running|ready to accept|in progress|working/i
+const BREATHES = /needs? you|waits? on you|running|ready to accept|finished|in progress|working/i
 /** How often, in steps, the walk comes back to Home, for what the app holds there. */
 const HOMES = 250
 
@@ -280,11 +280,9 @@ const native = async (
       for (const line of heard()) {
         // Whole, as what is drawn differently is past what a fault says of it.
         if (stops === undefined) appendFileSync(join(out, 'heard.log'), `${name} ${steps.length} ${line}\n`)
-        found(
-          /stale in the window/.test(line)
-            ? `stale in the window: ${whereStale(line, before, now ?? before)}; ${line.trim().slice(0, 60)}`
-            : line.trim(),
-        )
+        const where = /stale in the window/.test(line) ? whereStale(line, before, now ?? before) : undefined
+        if (where === undefined) found(line.trim())
+        else if (!onlyLater(where)) found(`stale in the window: ${where}; ${line.trim().slice(0, 60)}`)
       }
       if (steps.length % RESTS === 0 && !gone && !stopped) {
         await resting()

@@ -108,6 +108,8 @@ pub struct Longs {
     kept: Rc<RefCell<HashMap<ElementId, Rc<RefCell<Long>>>>>,
     /// Whether some of what a frame drew is still to be measured.
     pub unmeasured: Rc<Cell<bool>>,
+    /// Whether all of them are drawn whatever shows, for their words to be copied.
+    pub all: Rc<Cell<bool>>,
 }
 
 impl Longs {
@@ -122,6 +124,9 @@ impl Longs {
         guess: impl Fn(usize) -> f32,
         mut draw: impl FnMut(El, usize) -> El,
     ) -> El {
+        if self.all.get() {
+            return (0..count).fold(out, draw).on(host);
+        }
         let long = (self.kept.borrow_mut().entry(id).or_default()).clone();
         let (parts, unmeasured) = long.borrow_mut().parts(count, guess);
         if unmeasured {
