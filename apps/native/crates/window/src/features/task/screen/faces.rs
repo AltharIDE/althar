@@ -566,10 +566,7 @@ impl TaskScreen {
         let me = cx.entity().downgrade();
         let tell = Rc::new(move |words: String, _: &mut Window, cx: &mut App| {
             let _ = me.update(cx, |this, cx| {
-                let sending = this.model.send(&words, false, None, Default::default());
-                this.model.scope().detach(async move {
-                    sending.await;
-                });
+                this.model.say_to_lead(&words);
                 cx.notify();
             });
         });
