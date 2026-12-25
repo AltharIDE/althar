@@ -48,6 +48,9 @@
   box-shadow: none;
   color: var(--on-ink);
 }
+.text {
+  overflow-wrap: anywhere;
+}
 .done .text {
   color: var(--t-3);
 }
