@@ -177,3 +177,42 @@ test('a new aside’s picker is its own: its first words go on what it shows, an
     await app.close()
   }
 })
+
+test('words the coordinator said, selected, start an aside that quotes them and says so', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const projects = join(home, 'Projects')
+  mkdirSync(projects)
+  const app = await launch(home)
+  const page = app.window
+  try {
+    await openFirstProject(app, repository(projects))
+    const pills = page.getByRole('tablist', { name: 'Conversations' }).filter({ visible: true })
+    await say(page, 'What does the checkout retry do?')
+    const answer = page.getByRole('article', { name: 'Coordinator' }).filter({ visible: true }).last()
+    await expect(answer.getByRole('button', { name: 'Copy' })).toBeAttached()
+    await page.still()
+
+    // Dragged over, as a person selects them.
+    const box = await answer.getByText('What does the checkout retry do?').boundingBox()
+    if (box === null) throw new Error('The answer has no words')
+    await page.mouse.move(box.x + 1, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2)
+    await page.mouse.up()
+    await page.getByRole('button', { name: 'Ask in an aside' }).click()
+    await expect(pills.getByRole('tab', { name: 'New aside' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('button', { name: 'Drop the quote' })).toBeVisible()
+    await shoot(page, 'quote-over-composer')
+    const words = page.getByRole('textbox', { name: 'Ask about this, on the side' })
+    await words.click()
+    await words.fill('Why twice?')
+    await words.press('Enter')
+    await expect(pills.getByRole('tab', { name: 'Why twice?' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('button', { name: 'Drop the quote' })).toHaveCount(0)
+    await expect(shown(page, 'Quoting the coordinator').first()).toBeVisible()
+    await shoot(page, 'quoting')
+  } finally {
+    await app.close()
+  }
+})

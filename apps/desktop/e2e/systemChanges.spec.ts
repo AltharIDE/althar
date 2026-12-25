@@ -1,4 +1,5 @@
-import { mkdtempSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -9,14 +10,17 @@ import { repository } from '../tests/repository'
 import { type App, appKind, expect, launch, type Win } from './driver/driver'
 import { openFirstProject, say, shown, startTask, toConversation } from './driver/flows'
 import {
+  adapterGoes,
   clockHeld,
   clockMoves,
   macWindow,
   networkGoes,
+  otherAdapters,
   processOf,
   scaleSteps,
   secondScreen,
   setScaleStep,
+  standInNetworks,
   textSize,
   windowsSleeps,
   windowsWindow,
@@ -102,6 +106,50 @@ test('says it is offline while the network is gone, and that it is back', async 
   }
 })
 
+test('says it is offline by Windows’ own word, and not as another adapter comes and goes', async () => {
+  test.skip(MAC, 'the network itself goes there')
+  const made = mkdtempSync(join(tmpdir(), 'althar-networks-'))
+  const gone = join(made, 'gone')
+  // A runner is heard through its one network, so Windows' list of them has a stand-in, which Chromium doesn't ask: it reads another.
+  if (appKind() === 'native') {
+    execFileSync('rustc', [
+      ...['--edition', '2024', '--crate-type', 'cdylib', '--crate-name', 'networks', '-O', '--out-dir', made],
+      join('..', 'native', 'scripts', 'standIns', 'networks.rs'),
+    ])
+  }
+  const app = await opened()
+  const offline = app.window.getByRole('status').filter({ hasText: /^Offline$/ })
+  try {
+    for (const name of otherAdapters()) {
+      const back = adapterGoes(name)
+      await goesOn(app)
+      await expect(offline).toHaveCount(0)
+      back()
+    }
+  } finally {
+    await app.close()
+  }
+  if (appKind() !== 'native') return
+  const away = standInNetworks(join(made, 'networks.dll'))
+  try {
+    const again = await opened({ LOSE_NETWORK: gone })
+    const said = again.window.getByRole('status').filter({ hasText: /^Offline$/ })
+    try {
+      await expect(said).toHaveCount(0)
+      writeFileSync(gone, '')
+      await expect(said).toBeVisible()
+      await shot(again.window, 'network-gone')
+      rmSync(gone)
+      await expect(said).toHaveCount(0)
+      await goesOn(again)
+    } finally {
+      await again.close()
+    }
+  } finally {
+    away()
+  }
+})
+
 test('stops an agent using the computer as Windows says it goes to sleep, and goes on after', async () => {
   test.skip(MAC, 'only its kernel tells a Mac’s programs')
   test.skip(
@@ -176,6 +224,7 @@ test('goes to a second screen, as sharp as that is, and back to the first as it 
   const app = await opened()
   const of = processOf(app)
   const where = () => macWindow(of).split(', ').map(Number)
+  const opens = where()
   try {
     const second = await secondScreen()
     try {
@@ -187,8 +236,8 @@ test('goes to a second screen, as sharp as that is, and back to the first as it 
     } finally {
       second.unplug()
     }
-    // Whole on the screen left, under its menu bar.
-    await expect.poll(() => where().every((part, index) => part >= [0, 24, 1280, 840][index]!)).toBe(true)
+    // As AppKit does with a window whose screen goes: where it first opened.
+    await expect.poll(where).toEqual(opens)
     await shot(app.window, 'second-screen-gone')
     await goesOn(app)
   } finally {

@@ -113,6 +113,14 @@ CRATES = [
         ["examples"],
         [],
     ),
+    # What reads Markdown (kit-reads).
+    (
+        "markdown",
+        "1.0.0",
+        "a5cab8f2cadc416a82d2e783a1946388b31654d391d1c7d92cc1f03e295b1deb",
+        [],
+        [],
+    ),
     # What a screen reader is told on Linux and on a Mac, from GPUI's tree.
     (
         "accesskit_atspi_common",
