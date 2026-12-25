@@ -11,6 +11,7 @@ use gpui_kit::{
     px,
 };
 
+use crate::half_written::{half_written, keep_half_written};
 use crate::primitives::{
     Button, ButtonVariant, Field, FieldError, Form,
     handlers::{On, Then},
@@ -24,6 +25,8 @@ struct Draft {
     text: String,
     missing: bool,
     shown: bool,
+    /// Sent, or put away.
+    over: bool,
 }
 
 /// The words a note form says, where the consumer's differ from the kit's.
@@ -47,6 +50,7 @@ pub struct NoteForm {
     on_cancel: Then,
     default_value: Option<SharedString>,
     given_back: bool,
+    memory: Option<SharedString>,
     pending: bool,
     text: NoteFormText,
     style: StyleRefinement,
@@ -64,6 +68,7 @@ impl NoteForm {
             on_cancel: Rc::new(on_cancel),
             default_value: None,
             given_back: false,
+            memory: None,
             pending: false,
             text: NoteFormText::default(),
             style: StyleRefinement::default(),
@@ -85,6 +90,12 @@ impl NoteForm {
         }
     }
 
+    /// What is half written in it is kept under this name while it isn't drawn, its own among every form's.
+    pub fn memory(mut self, memory: Option<SharedString>) -> NoteForm {
+        self.memory = memory;
+        self
+    }
+
     /// Sending: the button says so and ignores presses.
     pub fn pending(mut self, pending: bool) -> NoteForm {
         self.pending = pending;
@@ -103,8 +114,14 @@ impl Styled for NoteForm {
     }
 }
 
+/// Sent, or put away: what was in it isn't kept.
+fn over(draft: &gpui_kit::Entity<Draft>, memory: Option<&SharedString>, cx: &mut App) {
+    draft.update(cx, |draft, _| draft.over = true);
+    keep_half_written::<SharedString>(memory, None);
+}
+
 impl RenderOnce for NoteForm {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
         let kit = &words().kit.primitives.note_form;
         let placeholder = self
@@ -113,6 +130,14 @@ impl RenderOnce for NoteForm {
             .clone()
             .unwrap_or(kit.placeholder.into());
         let empty = self.text.empty.clone().unwrap_or(kit.empty.into());
+        // Come back to, it is as it was left, for as long as it is drawn.
+        let memory = self.memory.clone();
+        let left = window.use_keyed_state((id.clone(), "left"), cx, |_, _| {
+            half_written::<SharedString>(memory.as_ref())
+        });
+        if let Some(left) = left.read(cx).clone().filter(|_| !self.given_back) {
+            self = self.unsent(left);
+        }
         let default = self.default_value.clone().unwrap_or_default();
         let draft = window.use_keyed_state((id.clone(), "draft"), cx, |_, _| Draft {
             text: default.to_string(),
@@ -131,9 +156,13 @@ impl RenderOnce for NoteForm {
             });
         }
         let missing = draft.read(cx).missing;
+        let written = SharedString::from(draft.read(cx).text.clone());
+        let half = !draft.read(cx).over && !written.trim().is_empty();
+        keep_half_written(memory.as_ref(), half.then_some(written));
 
         let submit: Then = {
             let (draft, on_submit, focus) = (draft.clone(), self.on_submit.clone(), focus.clone());
+            let memory = memory.clone();
             Rc::new(move |window, cx| {
                 let said = draft.read(cx).text.trim().to_owned();
                 if said.is_empty() {
@@ -145,6 +174,7 @@ impl RenderOnce for NoteForm {
                     });
                     window.refresh();
                 } else {
+                    over(&draft, memory.as_ref(), cx);
                     on_submit(said.into(), window, cx);
                 }
             })
@@ -170,8 +200,14 @@ impl RenderOnce for NoteForm {
             .when(missing, |field| field.description(empty.clone()))
             .on_change(on_change)
             .w_full();
-        let (cancel, pressed) = (self.on_cancel.clone(), submit.clone());
-        let escape = self.on_cancel.clone();
+        let cancel: Then = {
+            let (draft, on_cancel) = (draft.clone(), self.on_cancel.clone());
+            Rc::new(move |window, cx| {
+                over(&draft, memory.as_ref(), cx);
+                on_cancel(window, cx);
+            })
+        };
+        let (escape, pressed) = (cancel.clone(), submit.clone());
         let mut form = div()
             .id(id.clone())
             .track_focus(&focus)

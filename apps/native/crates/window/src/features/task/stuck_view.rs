@@ -375,7 +375,7 @@ pub fn stuck_card(
     }
     if ways.offers(Way::Tell) {
         let (on, id) = (on.clone(), call.id.clone());
-        card = card.unsent(refused.note.map(Into::into));
+        card = (card.unsent(refused.note.map(Into::into))).memory(format!("stuck:{}", call.id));
         card = card.on_tell(move |note, window, cx| {
             on(
                 CallAct::Stuck {

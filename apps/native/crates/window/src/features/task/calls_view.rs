@@ -142,6 +142,7 @@ fn glance(command: &str) -> Glance {
 pub fn request_of<'a>(call: impl Into<Asks<'a>>) -> KitRequest {
     let request = permission_of(call, &glance);
     KitRequest {
+        memory: Some(format!("permission:{}", request.id).into()),
         id: request.id.into(),
         what: request.what.into(),
         cmd: request.cmd.into(),
