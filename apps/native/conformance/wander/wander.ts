@@ -5,8 +5,10 @@
  * seed and its last steps, and cut down to the shortest walk that still shows it.
  *
  *   bun run wander [--seed 1] [--steps 1000 | --minutes 60] [--quiet] [--app native|electron] [--take <file>]
- *     [--shrink <minutes>] [--out <dir>]
+ *     [--shrink <minutes>] [--out <dir>] [--no-stale] [--less-motion] [--dark] [--size <w>x<h>] [--zoom <steps>]
  *
+ * --no-stale doesn't look for what is drawn stale; --less-motion, --dark, --size and --zoom (steps of the View menu's, out
+ * where negative) start the native window so, which the walk's own steps may then change.
  * --quiet has no agent at work, so that a window at rest can be held to asking for no frame; --minutes walks one seed after
  * another, `--steps` each, until its time is up; --take takes the steps of a file this wrote again, in either app, to see
  * whether a fault is Electron's too, or is gone; --shrink is how long a fault may be cut down for (0 to leave it).
@@ -16,7 +18,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -39,6 +41,11 @@ const { values } = parseArgs({
     take: { type: 'string' },
     shrink: { type: 'string', default: '5' },
     out: { type: 'string' },
+    'no-stale': { type: 'boolean', default: false },
+    'less-motion': { type: 'boolean', default: false },
+    dark: { type: 'boolean', default: false },
+    size: { type: 'string', default: '1280x840' },
+    zoom: { type: 'string', default: '0' },
   },
 })
 const out = resolve(values.out ?? join(import.meta.dir, '../out/wander'))
@@ -61,7 +68,7 @@ const HOME = join(PLACE, 'home')
 const KEPT = join(PLACE, 'kept')
 const REMOTE = join(HOME, 'api.git')
 const env = {
-  ALTHAR_STALE: '1',
+  ...(values['no-stale'] ? {} : { ALTHAR_STALE: process.env.ALTHAR_STALE ?? '1' }),
   ALTHAR_FAKE_LOAD: '0.35',
   ALTHAR_FAKE_REMOTE: REMOTE,
 }
@@ -130,9 +137,11 @@ const kindOf = (what: string) =>
     .slice(0, 160)
 
 /** What a line of a log that says something went wrong has in it; and those that say so of what the walk
- * asked for: the sound library's, where there is no sound, a worker added that isn’t there, the speech model removed. */
+ * asked for: the sound library's, where there is no sound, the computer not kept awake where there is no bus, a worker
+ * added that isn’t there, the speech model removed. */
 const WRONG = /panicked|\bpanic\b|stale in the window|\berror\b/i
-const OTHERS = /^ALSA lib |name="Althar speech" reason=killed|Adding a worker stopped|find out whether a release can add a worker/
+const OTHERS =
+  /^ALSA lib |name="Althar speech" reason=killed|This computer can’t be kept awake|Adding a worker stopped|find out whether a release can add a worker/
 
 /** Panics, errors and what was drawn stale, of what was logged since it was last asked. */
 const logs = () => {
@@ -233,7 +242,12 @@ const native = async (
   }
   const memory: Array<number> = []
   try {
-    await app.window.setSize(1280, 840)
+    const [width, height] = values.size.split('x').map(Number)
+    await app.window.setSize(width!, height!)
+    if (values['less-motion']) await asked('motion reduce')
+    if (values.dark) await asked('appearance dark')
+    const zoom = Number(values.zoom)
+    for (let time = 0; time < Math.abs(zoom); time++) await asked(`zoom ${zoom > 0 ? 'in' : 'out'}`)
     // What would leave the window is caught, and the system's pickers answer at once.
     const [picked, saved] = [join(HOME, 'kestrel'), join(HOME, 'saved')]
     mkdirSync(saved, { recursive: true })
@@ -263,12 +277,15 @@ const native = async (
       const before = now
       now = await tree()
       if (now !== undefined) for (const what of wrongIn(now)) found(what)
-      for (const line of heard())
+      for (const line of heard()) {
+        // Whole, as what is drawn differently is past what a fault says of it.
+        if (stops === undefined) appendFileSync(join(out, 'heard.log'), `${name} ${steps.length} ${line}\n`)
         found(
           /stale in the window/.test(line)
             ? `stale in the window: ${whereStale(line, before, now ?? before)}; ${line.trim().slice(0, 60)}`
             : line.trim(),
         )
+      }
       if (steps.length % RESTS === 0 && !gone && !stopped) {
         await resting()
         if (steps.length % HOMES === 0) memory.push(await held())
