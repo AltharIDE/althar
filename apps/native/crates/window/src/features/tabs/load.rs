@@ -258,13 +258,15 @@ impl LoadModel {
         }
         let reading = shown.then(|| {
             let reads = self.workspace.reads().clone();
+            // Read every few seconds, for the meter alone: the bar's end draws it, and nothing else is another for it.
+            let alone = self.scope.clone().apart();
             let told = || {
-                let scope = self.scope.clone();
+                let scope = alone.clone();
                 move || scope.changed()
             };
             let (load, workers) = (keys::load(), keys::workers());
             let moved = {
-                let (scope, open) = (self.scope.clone(), self.open.clone());
+                let (scope, open) = (alone.clone(), self.open.clone());
                 let (held, key) = (Rc::downgrade(&self.workspace), load.key.clone());
                 let drawn = Cell::new(None::<Shut>);
                 move || {

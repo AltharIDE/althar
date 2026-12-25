@@ -491,6 +491,7 @@ impl RenderOnce for SetupMethod {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         el(&STYLES, "method")
             .style("display", "inline-flex")
+            .holding()
             .styling(self.segmented)
     }
 }
@@ -782,7 +783,7 @@ impl RenderOnce for SetupHostKey {
                 // The card's own line, which the note's words stand on: a span among a block's children.
                 card.child(El::new().child(el(&STYLES, "note").tag("span").child(note)))
             });
-        el(&STYLES, "ask").styling(card)
+        el(&STYLES, "ask").holding().styling(card)
     }
 }
 

@@ -1305,7 +1305,9 @@ fn catalog_picker(picker: Picker, window: &mut Window, cx: &mut App) -> El {
             Problem::new((id, "problem"), SharedString::from(problem)).size(ProblemSize::Small),
         ));
     }
-    el(&PICKER, "dialog").styling(dialog.child(results))
+    el(&PICKER, "dialog")
+        .holding()
+        .styling(dialog.child(results))
 }
 
 #[cfg(test)]

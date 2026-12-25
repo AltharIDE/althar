@@ -162,6 +162,8 @@ export type StoreFailure =
       readonly backup: string | null
       readonly reason: string
     }
+  /** A newer Althar moved it on: `version` opened it last, null where none said. */
+  | { readonly stopped: 'newer'; readonly backup: null; readonly reason: string; readonly version: string | null }
   | { readonly stopped: 'held'; readonly backup: null; readonly reason: string }
 
 /**
@@ -256,6 +258,8 @@ export interface Host {
   readonly platform: string
   /** This app's version: on another computer's workspace, its runtime says the workspace's own, not this. */
   readonly appVersion?: string
+  /** Opens the licences of what Althar is made with; absent where this app carries none, as a build from source. */
+  readonly licences?: () => Promise<void>
   /** The locale the main process chose for the words, which the page puts in use as it loads; English without. */
   readonly language?: () => string
   /** The languages the person can choose, by tag, as main offers them; the locales there are without. */
@@ -321,6 +325,8 @@ export interface Host {
   readonly preferences: () => Promise<AppPreferences>
   /** Changes one, kept and acted on at once; all of them as they now stand. */
   readonly setPreference: <K extends PreferenceKey>(key: K, value: AppPreferences[K]) => Promise<AppPreferences>
+  /** Told of them all as each change is kept, whichever window made it, until what it gives is called. */
+  readonly onPreferences: (listener: (now: AppPreferences) => void) => () => void
   /** Workspaces are still experimental: true for the one dialog in the profile, in any window, that says it first (main's claimOnce). */
   readonly claimHomesExperimental?: () => Promise<boolean>
   /** An editor's icon as a picture's address, by its id (`ListEditors`); null where it can't be drawn. */

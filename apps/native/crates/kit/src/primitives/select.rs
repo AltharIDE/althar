@@ -600,7 +600,7 @@ impl RenderOnce for Select {
             .inert(!shown)
             .into_any_element()
         });
-        WithOverlay::new(trigger, content, tokens::Z_TIP).into_any_element()
+        WithOverlay::new(id.clone(), trigger, content, tokens::Z_TIP).into_any_element()
     }
 }
 
@@ -1294,6 +1294,57 @@ mod tests {
         click(third.center(), cx);
         after(Duration::from_secs(1), cx);
         assert_eq!(chosen.get(), 1);
+    }
+
+    /// Opened and chosen from by presses, it gives its field the focus back shown where a key was pressed before, as
+    /// Chromium's does: the press that opens it moves no focus.
+    #[test]
+    fn a_choice_pressed_after_typing_shows_the_focus_it_gives_back() {
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, |_, _| {
+            // Kept from frame to frame, as in the app: it is drawn again only as something it asked changes.
+            let select = crate::css::kept("kept", (), |_, _| {
+                Select::new("choice", options(5), Some("1".into())).label("Choice")
+            });
+            div()
+                .flex()
+                .flex_col()
+                .child(crate::primitives::Button::new("before", "Before"))
+                .child(select)
+                .into_any_element()
+        });
+        for typed in [false, true] {
+            let before = named(accesskit::Role::Button, "Before", cx).bounds;
+            click(before.center(), cx);
+            if typed {
+                keys("x", cx);
+            }
+            let field = named(accesskit::Role::ComboBox, "Choice", cx).bounds;
+            click(field.center(), cx);
+            after(Duration::from_secs(1), cx);
+            // The pointer comes over it first, which gives it the focus.
+            let third = named(accesskit::Role::ListBoxOption, "Choice 3", cx).bounds;
+            cx.simulate_mouse_move(third.center(), None, gpui_kit::Modifiers::none());
+            after(Duration::from_millis(100), cx);
+            cx.simulate_click(third.center(), gpui_kit::Modifiers::none());
+            // Only what asked for a frame draws one, as in the app, till it has gone and the field has the focus.
+            for _ in 0..40 {
+                cx.executor().advance_clock(Duration::from_millis(16));
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                });
+            }
+            assert_eq!(
+                cx.update(|window, cx| window.stale_in_frame(cx)),
+                None,
+                "typed: {typed}"
+            );
+            after(Duration::from_millis(16), cx);
+            assert!(cx.update(|window, cx| window.focused(cx)).is_some());
+            let shows = cx.update(|window, _| crate::control::focus_shows(window));
+            assert_eq!(shows, typed);
+        }
     }
 
     /// Tab stays in the open list, as Radix's select content prevents it, in the app's window too.

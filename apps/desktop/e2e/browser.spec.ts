@@ -260,7 +260,8 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
     await field.fill('https://github.com/login')
     await field.press('Enter')
     await expect(panel.getByText('GitHub’s sign-in opened in your browser.')).toBeVisible()
-    expect(await inside.outside()).toEqual(['https://github.com/login'])
+    // Said as it is pressed, a moment before the browser has it.
+    await expect.poll(() => inside.outside()).toEqual(['https://github.com/login'])
     // Open in your browser hands it the page's own address.
     await panel.getByRole('button', { name: 'Open in your browser' }).click()
     await expect.poll(() => inside.outside()).toEqual(['https://github.com/login', `http://${address}/`])

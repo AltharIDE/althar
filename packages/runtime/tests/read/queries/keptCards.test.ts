@@ -195,6 +195,19 @@ describe('a board read after one task moved', () => {
     }).pipe(Effect.provide(keeping)),
   )
 
+  it.live('looks at a card a screen shows of a task at work first, then one that is either, then the rest as they were asked for', () =>
+    Effect.gen(function* () {
+      const projections = yield* boardProjections
+      const row = (id: string) => ({ id, state: 'open', createdAt: '', settledAt: null })
+      yield* projections.movedSince(['quiet', 'working'])
+      for (const id of ['shown', 'shown and working', 'quiet too'])
+        yield* projections.read(row(id), Effect.succeed([]), id.startsWith('shown'))
+      const pressing = (id: string) => id.endsWith('working')
+      const order = Array.from({ length: 6 }, () => projections.next(pressing))
+      assert.deepEqual(order, ['shown and working', 'working', 'shown', 'quiet', 'quiet too', undefined])
+    }),
+  )
+
   it.live('serves completed projections and publishes a replacement when one task changes', () => {
     const traced = cardsWorkedOut()
     return Effect.gen(function* () {

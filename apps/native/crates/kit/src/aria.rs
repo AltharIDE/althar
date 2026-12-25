@@ -37,6 +37,9 @@ pub struct Aria {
     pub live: Option<Live>,
     pub has_popup: Option<HasPopup>,
     pub current: Option<AriaCurrent>,
+    /// `rowspan` and `colspan`: how many rows and columns of its table a cell stands in.
+    pub row_span: Option<usize>,
+    pub column_span: Option<usize>,
 }
 
 /// A part's root with what it says of itself written on its node: see [`AriaExt::aria`].
@@ -204,6 +207,12 @@ impl<E: Element> Element for WithAria<E> {
         }
         if let Some(current) = aria.current {
             node.set_aria_current(current);
+        }
+        if let Some(rows) = aria.row_span {
+            node.set_row_span(rows);
+        }
+        if let Some(columns) = aria.column_span {
+            node.set_column_span(columns);
         }
     }
 

@@ -1,6 +1,6 @@
 //! The app's own preferences, as Settings changes them and the window uses them (`shared/window/usePreferences.ts`), such
-//! as the editor files open in. One store for the window, read once and kept until a change. A change shows at once, on
-//! every screen; changes are ordered across the window, wherever they were made: only the latest one's answer is shown.
+//! as the editor files open in. One store for the app's windows, read once and kept until a change. A change shows at
+//! once, on every screen of each; changes are ordered across them, wherever they were made: only the latest one's answer is shown.
 //! Any change the app can't keep is said by `failed` where it was made, and what it kept is read again.
 
 use std::cell::{Cell, RefCell};
@@ -85,7 +85,7 @@ impl Preferences {
     }
 }
 
-/// The preferences as the window has them, one for its screens.
+/// The preferences as the app's windows have them, one for all their screens: a change made in one shows in every other's.
 pub struct PreferenceStore {
     host: Hosted,
     now: RefCell<Preferences>,

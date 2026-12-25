@@ -26,6 +26,7 @@
 //! them (it has its paper, not its stack).
 
 use std::{
+    any::Any,
     cell::RefCell,
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -54,10 +55,10 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, Bounds, DispatchPhase, ElementId, Entity, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, point,
+    AnyElement, App, Bounds, CursorStyle, DispatchPhase, ElementId, Entity,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, point,
     prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
@@ -457,6 +458,8 @@ impl RenderOnce for Grip {
     }
 }
 
+type TellsRow = Rc<dyn Fn(&str, usize) -> Rc<dyn Tells>>;
+
 /// The line up next.
 #[derive(Clone, IntoElement)]
 pub struct NextLine {
@@ -471,6 +474,7 @@ pub struct NextLine {
     lists: Option<Lists>,
     /// Which line it is of those given: its rows are drawn anew with each.
     given: Rc<()>,
+    told_by: Option<TellsRow>,
     #[cfg(test)]
     sink: Option<Grips>,
 }
@@ -494,9 +498,20 @@ impl NextLine {
             scroller: None,
             lists: None,
             given: Rc::new(()),
+            told_by: None,
             #[cfg(test)]
             sink: None,
         }
+    }
+
+    /// All that its `render` draws a row from at its place, but for what its own parts and handlers ask for themselves: a row is
+    /// drawn again only as that changes, where without it each is with every line given.
+    pub fn told_by<K: PartialEq + 'static>(
+        mut self,
+        told: impl Fn(&str, usize) -> K + 'static,
+    ) -> NextLine {
+        self.told_by = Some(Rc::new(move |id, place| Rc::new(told(id, place))));
+        self
     }
 
     /// The lists it is in, as the board's, which hold its rows' keys among theirs: they move its rows, to another lane too.
@@ -751,10 +766,14 @@ impl NextLine {
             };
             let open = open_menu.as_ref() == Some(row_id);
             let says = RowSays {
-                given: line.given.clone(),
+                told: match &line.told_by {
+                    Some(told) => Told::Row(told(row_id, index + 1)),
+                    None => Told::Line(line.given.clone()),
+                },
                 id: row_id.clone(),
                 index,
                 head: head.is_some().then_some(group).flatten(),
+                sorting: dragging.is_some(),
                 lifted,
                 settling: lifted && dragging.as_ref().is_some_and(|drag| drag.settling),
                 shift: match &dragging {
@@ -832,13 +851,18 @@ impl NextLine {
         let hearing = {
             let (ctx, state, scroller) = (ctx.clone(), state.clone(), line.scroller.clone());
             move |bounds: Bounds<Pixels>, window: &mut Window| {
+                if sorting {
+                    window.set_window_cursor_style(CursorStyle::ClosedHand);
+                }
                 hear(&ctx, &state, scroller.as_ref(), bounds, window)
             }
         };
         let gather = layout.clone();
         let list = el(&BOARD, "list")
             .class(&STYLES, "list")
-            .when(sorting, |list| list.class(&STYLES, "sorting"))
+            // Of a row it says the rule over it and how it moves, which each is drawn anew for ([`RowSays`]); of what is in one,
+            // the grip, shown of the row held alone as it is, and the pointer, which the window has while a row is held.
+            .when(sorting, |list| list.class_aside(&STYLES, "sorting"))
             .tag("ol")
             .on(div().id(id.clone()).role(Role::List))
             .observed()
@@ -862,15 +886,45 @@ impl NextLine {
     }
 }
 
+/// What a row is told by, whoever draws it: what [`NextLine::told_by`] gave for it, or the line it was given with.
+#[derive(Clone)]
+enum Told {
+    Line(Rc<()>),
+    Row(Rc<dyn Tells>),
+}
+
+impl PartialEq for Told {
+    fn eq(&self, other: &Told) -> bool {
+        match (self, other) {
+            (Told::Line(one), Told::Line(other)) => Rc::ptr_eq(one, other),
+            (Told::Row(one), Told::Row(other)) => one.same(&**other),
+            _ => false,
+        }
+    }
+}
+
+/// Something of any type compared with another of the same.
+trait Tells: Any {
+    fn same(&self, other: &dyn Tells) -> bool;
+}
+
+impl<T: PartialEq + 'static> Tells for T {
+    fn same(&self, other: &dyn Tells) -> bool {
+        (other as &dyn Any).downcast_ref::<T>() == Some(self)
+    }
+}
+
 /// What a row is drawn from: drawn again only as this isn't what it was, so a drag draws the row held and those that make
 /// way for it, as they do.
 #[derive(Clone)]
 struct RowSays {
-    given: Rc<()>,
+    told: Told,
     id: SharedString,
     index: usize,
     /// The group whose heading it has over it.
     head: Option<SharedString>,
+    /// Whether a row of the line is held.
+    sorting: bool,
     lifted: bool,
     settling: bool,
     shift: f32,
@@ -880,10 +934,11 @@ struct RowSays {
 
 impl PartialEq for RowSays {
     fn eq(&self, other: &RowSays) -> bool {
-        Rc::ptr_eq(&self.given, &other.given)
+        self.told == other.told
             && self.id == other.id
             && self.index == other.index
             && self.head == other.head
+            && self.sorting == other.sorting
             && self.lifted == other.lifted
             && self.settling == other.settling
             && self.shift == other.shift
@@ -1939,6 +1994,101 @@ mod tests {
             base(&["b", "c", "d", "a"], cx),
             vec![tops[0], tops[1], tops[2], tops[3]]
         );
+    }
+
+    /// What is in a row that neither is held nor makes way, as its card, is drawn for none of a drag: not as the one held is
+    /// taken, nor as it is put.
+    #[test]
+    fn a_row_taken_and_put_draws_what_is_in_none_that_stays() {
+        let drawn = Rc::new(RefCell::new(Vec::<String>::new()));
+        let told = drawn.clone();
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            let told = told.clone();
+            let rows = ["a", "b", "c", "d", "e", "f"].map(row).to_vec();
+            let line = NextLine::new(
+                "line",
+                NextLineProps { rows, split: None },
+                move |id, _, _, _| {
+                    let (told, id) = (told.clone(), id.to_string());
+                    let kept_as = SharedString::from(format!("card-{id}"));
+                    althar_kit::css::kept(kept_as, (), move |_, _| {
+                        told.borrow_mut().push(id.clone());
+                        div()
+                            .id(SharedString::from(format!("p-{id}")))
+                            .role(Role::Paragraph)
+                            .aria_label(format!("Task {id}"))
+                            .h(px(40.))
+                            .w(px(300.))
+                            .observe()
+                    })
+                    .into_any_element()
+                },
+            );
+            line.on_move(|_, _, _| None).into_any_element()
+        });
+        let from = at("a", cx);
+        settle(cx);
+        press(from, cx);
+        drawn.borrow_mut().clear();
+        cx.simulate_mouse_move(below(from, 90.), MouseButton::Left, PLAIN);
+        for _ in 0..4 {
+            cx.executor().advance_clock(Duration::from_millis(16));
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        cx.simulate_mouse_move(from, MouseButton::Left, PLAIN);
+        cx.simulate_mouse_up(from, MouseButton::Left, PLAIN);
+        for _ in 0..40 {
+            cx.executor().advance_clock(Duration::from_millis(16));
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        let others: Vec<_> = (drawn.borrow().iter())
+            .filter(|one| one.as_str() > "c")
+            .cloned()
+            .collect();
+        assert!(others.is_empty(), "{others:?}");
+        assert!(
+            drawn.borrow().iter().any(|one| one == "a"),
+            "the one held is"
+        );
+    }
+
+    /// Given again, as what the line is in is drawn, a row is drawn only where what it is told by changed.
+    #[test]
+    fn a_line_given_again_draws_the_rows_told_of_something_else() {
+        let drawn = Rc::new(RefCell::new(Vec::<String>::new()));
+        let says = Rc::new(Cell::new(0));
+        let (told, now) = (drawn.clone(), says.clone());
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            let (told, now) = (told.clone(), now.get());
+            let rows = ["a", "b", "c"].map(row).to_vec();
+            NextLine::new(
+                "line",
+                NextLineProps { rows, split: None },
+                move |id, _, _, _| {
+                    told.borrow_mut().push(id.to_string());
+                    div().h(px(40.)).w(px(300.)).into_any_element()
+                },
+            )
+            .told_by(move |id, place| (place, (id == "b").then_some(now)))
+            .into_any_element()
+        });
+        let mut again = || {
+            drawn.borrow_mut().clear();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            drawn.borrow().clone()
+        };
+        again();
+        assert!(again().is_empty());
+        says.set(1);
+        assert_eq!(again(), ["b"]);
     }
 
     #[test]

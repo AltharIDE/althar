@@ -65,7 +65,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/observe.rs", "FRAMES", Observed),
     ("kit/src/observe.rs", "GLIDE", Observed),
     ("kit/src/observe.rs", "LAST", Observed),
-    ("kit/src/observe.rs", "LAYER", Observed),
+    ("kit/src/observe.rs", "LAYER", Around),
     ("kit/src/observe.rs", "LEFT", Observed),
     ("kit/src/observe.rs", "MADE_UP", Observed),
     ("kit/src/observe.rs", "NAMES", Cache),
@@ -181,6 +181,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("window/src/shared/computer.rs", "Host", Event),
     ("window/src/shared/dictation/mod.rs", "Host", Event),
     ("window/src/views/mod.rs", "KeptHost", Event),
+    ("window/src/views/mod.rs", "SharedPreferences", Event),
     ("window/src/views/opens.rs", "Shows", Stays),
 ];
 

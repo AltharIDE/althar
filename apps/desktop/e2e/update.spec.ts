@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -15,6 +15,9 @@ import { pastTheTour } from './driver/flows'
  * opening, the copy from before is in the profile's backups, Report this
  * opens Report a problem over it, and both the store and the copy are still
  * at the migration the version before left.
+ *
+ * And an Althar older than the data, as one gone back to is: it says which to
+ * install.
  */
 
 /** The migration a database is at, read with SQLite alone, as nothing of Althar's would change it. */
@@ -80,4 +83,38 @@ test('an update that can’t move the data keeps a copy from before, leaves the 
   // The store and the copy are both at the migration the version before left, and whole.
   expect(migrationOf(join(profile, 'althar.sqlite'))).toEqual(was)
   expect(migrationOf(copy)).toEqual(was)
+})
+
+test('an Althar older than the data says which version opened it last, and leaves the data as it is', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-older-'))
+  const profile = join(home, 'profile')
+  const store = join(profile, 'althar.sqlite')
+  const before = await launch(home)
+  await pastTheTour(before.window)
+  await expect(before.window.getByText('Claude Code').first()).toBeVisible()
+  await before.close()
+
+  // As a newer Althar leaves it: a migration on, and its version beside it.
+  const database = new DatabaseSync(store)
+  database.exec("INSERT INTO schema_migrations (migration_id, name) SELECT max(migration_id) + 1, 'from_later' FROM schema_migrations")
+  database.close()
+  writeFileSync(join(profile, 'opened-by.json'), '{"version":"99.1.0"}')
+  const was = migrationOf(store)
+
+  const app = await launch(home)
+  const page = app.window
+  try {
+    await expect(page.getByRole('heading', { name: 'This Althar is older than your data', level: 1 })).toBeVisible()
+    await expect(page.getByRole('alert')).toContainText('Install 99.1.0 or later to open it.')
+    await expect(page.getByRole('button', { name: 'Report this' })).toHaveCount(0)
+    await page.still()
+    await page.screenshot({ path: 'test-results/older-than-the-data.png' })
+    // In the person's browser, caught so that nothing opens on the computer running this.
+    await app.catchOutside()
+    await page.getByRole('button', { name: 'Download Althar 99.1.0' }).click()
+    await expect.poll(() => app.outside()).toEqual(['https://github.com/AltharIDE/althar/releases/tag/v99.1.0'])
+  } finally {
+    await app.close()
+  }
+  expect(migrationOf(store)).toEqual(was)
 })

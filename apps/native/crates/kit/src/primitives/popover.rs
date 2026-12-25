@@ -614,7 +614,7 @@ impl RenderOnce for Popover {
                 .into_any_element()
         });
 
-        WithOverlay::new(trigger, panel, tokens::Z_POPOVER)
+        WithOverlay::new(id.clone(), trigger, panel, tokens::Z_POPOVER)
     }
 }
 
@@ -832,7 +832,7 @@ mod tests {
         assert_eq!(focused(cx), None);
     }
 
-    /// Shut by Escape, its button shows its focus, and goes on as the pointer moves: a press hides it.
+    /// Shut by Escape, its button shows its focus, and goes on as the pointer moves, and as it is pressed itself: a press elsewhere hides it.
     #[test]
     fn a_focus_ring_outlasts_the_pointers_moves() {
         let shows =
@@ -848,7 +848,12 @@ mod tests {
         assert!(shows(cx));
         leave(cx);
         assert!(shows(cx));
+        // It has the focus already, so a press on it moves nothing, and Chromium goes on showing it.
         click(at, cx);
+        assert!(shows(cx));
+        cx.simulate_keystrokes("escape");
+        after(SETTLE, cx);
+        click(gpui_kit::point(gpui_kit::px(700.), gpui_kit::px(500.)), cx);
         assert!(!shows(cx));
     }
 

@@ -358,7 +358,7 @@ mod tests {
     use gpui_kit::Role;
 
     use super::*;
-    use crate::offline::harness;
+    use crate::harness;
 
     fn kestrel() -> ProjectHeaderProps {
         ProjectHeaderProps {

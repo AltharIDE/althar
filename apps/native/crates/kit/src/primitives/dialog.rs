@@ -439,7 +439,7 @@ impl RenderOnce for Dialog {
             cx,
         );
         let Some(leaving) = leaving else {
-            return WithOverlay::new(div().absolute(), None, tokens::Z_DIALOG);
+            return WithOverlay::new(id.clone(), div().absolute(), None, tokens::Z_DIALOG);
         };
         let live = leaving.box_.live;
         let (scale, opacity, scrim) = match live {
@@ -755,6 +755,7 @@ impl RenderOnce for Dialog {
         let overlay = InLayer::new(layer, overlay);
         // A portal leaves nothing where it was drawn from, nor a gap beside it.
         WithOverlay::new(
+            id.clone(),
             div().absolute(),
             Some(overlay.into_any_element()),
             tokens::Z_DIALOG,

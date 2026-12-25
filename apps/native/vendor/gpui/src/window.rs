@@ -1395,12 +1395,21 @@ impl Frame {
     }
 
     pub(crate) fn finish(&mut self, prev_frame: &mut Self) {
-        for element_state_key in &self.accessed_element_states {
-            if let Some((element_state_key, element_state)) =
-                prev_frame.element_states.remove_entry(element_state_key)
-            {
-                self.element_states.insert(element_state_key, element_state);
+        // Most states stay from frame to frame: they stay in the last frame's table, which becomes this one's, and only what
+        // came goes in it, and what is no longer asked for out of it.
+        let states = &mut prev_frame.element_states;
+        if !states.is_empty() {
+            for key in &self.accessed_element_states {
+                if let Some(state) = states.get_mut(key) {
+                    state.kept = true;
+                }
             }
+            let gone: FxHashMap<_, _> = states
+                .extract_if(|_, state| !mem::take(&mut state.kept))
+                .collect();
+            states.extend(self.element_states.drain());
+            mem::swap(states, &mut self.element_states);
+            prev_frame.element_states = gone;
         }
 
         self.scene.finish();
@@ -1842,6 +1851,8 @@ pub struct Window {
     pub(crate) last_input_modality: InputModality,
     /// Whether a key was pressed since the last press of a pointer, or nothing was pressed yet.
     pub(crate) keyed_since_press: bool,
+    /// Whether a press is being heard: what it gives the focus itself doesn't show it.
+    hearing_press: bool,
     /// Whether the person moves by Tab: lists draw the rows of their overdraw for it to reach ([`Window::focus_next`]).
     tabbing: bool,
     /// Whether a list only measured rows of its overdraw, since the window was last drawn whole.
@@ -2358,6 +2369,8 @@ pub(crate) struct ElementStateBox {
     pub(crate) inner: Box<dyn Any>,
     /// It goes with the first frame it isn't in, whoever holds the others ([`Window::use_passing_state`]).
     pub(crate) passing: bool,
+    /// Said only while a frame is finished: it is in it ([`Frame::finish`]).
+    kept: bool,
     #[cfg(debug_assertions)]
     pub(crate) type_name: &'static str,
 }
@@ -3315,6 +3328,7 @@ impl Window {
             last_input_modality: InputModality::Mouse,
             // Nothing was pressed yet: what takes the focus by itself as it opens shows it, as in a page just opened.
             keyed_since_press: true,
+            hearing_press: false,
             tabbing: false,
             measured_rows: false,
             tabs_waiting: SmallVec::new(),
@@ -3669,6 +3683,10 @@ impl Window {
 
         self.end_composition_before_focusing_native_view(handle.id, cx);
         self.focus = Some(handle.id);
+        // What prevents a press's default moves the focus itself, which shows as it did.
+        if self.hearing_press && !self.default_prevented {
+            self.keyed_since_press = false;
+        }
         self.sync_native_view_focus();
         self.focus_generation = self.focus_generation.wrapping_add(1);
         self.clear_pending_keystrokes(cx);
@@ -5149,8 +5167,9 @@ impl Window {
         self.asked_focus(crate::kept::Asked::Keyboard)
     }
 
-    /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since the last press,
-    /// or nothing was pressed in the window yet.
+    /// Returns whether what has the focus shows that it does, as `:focus-visible`: a key was pressed since a press last gave
+    /// something the focus, or none has yet. A press whose default is prevented, or on what has the focus already, keeps it:
+    /// so a menu opened by a press after typing gives the focus back to a button that shows it.
     /// Unlike [`Window::last_input_was_keyboard`], moving the mouse keeps it.
     pub fn focus_is_visible(&self) -> bool {
         self.asked_focus(crate::kept::Asked::Visible)
@@ -5275,6 +5294,8 @@ impl Window {
             } else if self.sprite_atlas.take_glyphs_invalidated() {
                 self.glyph_cache.clear();
             }
+            self.next_frame.scene.put_together_once =
+                self.rendered_frame.scene.was_put_together_again();
             self.draw_roots(cx);
             #[cfg(feature = "profiler")]
             {
@@ -6955,6 +6976,7 @@ impl Window {
             let ElementStateBox {
                 inner,
                 passing: was_passing,
+                kept: _,
                 #[cfg(debug_assertions)]
                 type_name,
             } = any;
@@ -6991,6 +7013,7 @@ impl Window {
                 ElementStateBox {
                     inner: state_box,
                     passing: was_passing,
+                    kept: false,
                     #[cfg(debug_assertions)]
                     type_name,
                 },
@@ -7003,6 +7026,7 @@ impl Window {
                 ElementStateBox {
                     inner: Box::new(Some(state)),
                     passing,
+                    kept: false,
                     #[cfg(debug_assertions)]
                     type_name: std::any::type_name::<S>(),
                 },
@@ -8765,7 +8789,7 @@ impl Window {
         let was_keyed = self.keyed_since_press;
         match &event {
             PlatformInput::KeyDown(_) => self.keyed_since_press = true,
-            PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => self.keyed_since_press = false,
+            PlatformInput::Touch(_) => self.keyed_since_press = false,
             _ => {}
         }
         // Moving by Tab ends at a press, or at a key that isn't it.
@@ -8897,6 +8921,13 @@ impl Window {
 
         if let Some(any_mouse_event) = event.mouse_event() {
             self.dispatch_mouse_event(any_mouse_event, cx);
+            // Heard by nothing that takes the focus, a browser's takes it from what has it.
+            if std::mem::take(&mut self.hearing_press)
+                && !self.default_prevented
+                && std::mem::take(&mut self.keyed_since_press)
+            {
+                self.draw_what_changed();
+            }
         } else if let Some(any_key_event) = event.keyboard_event() {
             self.dispatch_key_event(any_key_event, cx);
         } else if let Some(touch_event) = event.touch_event() {
@@ -9150,6 +9181,7 @@ impl Window {
         if event.is::<crate::MouseDownEvent>() && self.invalidator.is_dirty() {
             self.draw(cx).clear(cx);
         }
+        self.hearing_press = event.is::<crate::MouseDownEvent>();
         self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -12200,6 +12232,66 @@ mod tests {
     /// Visibility transitions reach observers exactly once each, with the new
     /// state already stored on the window, and never wake the platform for a
     /// frame: the platform requests one itself when it resumes presenting.
+    /// What an element keeps from frame to frame stays as others come and go around it, goes with the first frame the element
+    /// isn't in, and is made anew as it comes back.
+    #[gpui::test]
+    fn test_element_states_stay_and_go_with_their_elements(cx: &mut TestAppContext) {
+        struct Rows {
+            shown: Vec<usize>,
+            made: Rc<Cell<usize>>,
+            held: Rc<RefCell<Vec<(usize, usize)>>>,
+        }
+        impl Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (made, held) = (self.made.clone(), self.held.clone());
+                let shown = self.shown.clone();
+                canvas(
+                    move |_, window, _| {
+                        for row in shown {
+                            window.with_id(row, |window| {
+                                window.with_global_id("state".into(), |id, window| {
+                                    window.with_element_state(id, |state, _| {
+                                        let state = state.unwrap_or_else(|| {
+                                            made.set(made.get() + 1);
+                                            made.get()
+                                        });
+                                        held.borrow_mut().push((row, state));
+                                        ((), state)
+                                    })
+                                })
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+            }
+        }
+        let held = Rc::new(RefCell::new(Vec::new()));
+        let into = held.clone();
+        let window = cx.add_window(|_, _| Rows {
+            shown: vec![1, 2, 3],
+            made: Rc::default(),
+            held: into,
+        });
+        let frame = |shown: &[usize], cx: &mut TestAppContext| {
+            held.borrow_mut().clear();
+            let drawn = window.update(cx, |rows, window, cx| {
+                rows.shown = shown.to_vec();
+                cx.notify();
+                window.refresh();
+            });
+            drawn.expect("it is open");
+            cx.run_until_parked();
+            held.borrow().clone()
+        };
+        assert_eq!(frame(&[1, 2, 3], cx), [(1, 1), (2, 2), (3, 3)]);
+        assert_eq!(frame(&[3, 1, 4], cx), [(3, 3), (1, 1), (4, 4)]);
+        assert_eq!(frame(&[1, 2], cx), [(1, 1), (2, 5)]);
+        assert_eq!(frame(&[], cx), []);
+        assert_eq!(frame(&[1, 2], cx), [(1, 6), (2, 7)]);
+        assert_eq!(frame(&[1, 2], cx), [(1, 6), (2, 7)]);
+    }
+
     #[gpui::test]
     fn test_window_visibility(cx: &mut TestAppContext) {
         use crate::WindowVisibility;
@@ -13257,6 +13349,52 @@ mod tests {
         })
         .unwrap();
         assert_eq!(scroll.offset().y, px(0.));
+    }
+
+    /// Two things a press gives the focus, one that keeps it where it is, and room for nothing.
+    struct Takers([FocusHandle; 2]);
+
+    impl Render for Takers {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let row = || div().w_full().h(px(20.));
+            div()
+                .size_full()
+                .child(row().id("a").track_focus(&self.0[0]))
+                .child(row().id("b").track_focus(&self.0[1]))
+                .child(row().id("keeps").on_mouse_down(crate::MouseButton::Left, |_, window, _| {
+                    window.prevent_default()
+                }))
+        }
+    }
+
+    /// As Chromium's `:focus-visible`, measured: a key shows the focus, and a press puts that away as it moves the focus.
+    #[gpui::test]
+    fn a_press_puts_away_what_shows_the_focus_only_as_it_moves_it(cx: &mut TestAppContext) {
+        let handles = cx.update(|cx| [cx.focus_handle(), cx.focus_handle()]);
+        let given = handles.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Takers(given));
+        let [a, b] = handles;
+        let press = |y: f32, cx: &mut crate::VisualTestContext| {
+            cx.simulate_click(point(px(5.), px(y)), crate::Modifiers::none());
+            cx.update(|window, _| window.focus_is_visible())
+        };
+        let by_app = |to: &FocusHandle, cx: &mut crate::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.focus(to, cx);
+                window.focus_is_visible()
+            })
+        };
+        let (first, second, keeps, nothing) = (10., 30., 50., 90.);
+        assert!(!press(first, cx), "a press moved it");
+        assert!(!press(keeps, cx));
+        assert!(!by_app(&b, cx), "the app's own move shows as what was there did");
+        cx.simulate_keystrokes("x");
+        assert!(press(keeps, cx), "a press that moves nothing keeps it");
+        assert!(by_app(&a, cx));
+        assert!(press(first, cx), "on what has it already");
+        assert!(!press(second, cx));
+        cx.simulate_keystrokes("x");
+        assert!(!press(nothing, cx), "a browser takes it away there");
     }
 
     #[gpui::test]
