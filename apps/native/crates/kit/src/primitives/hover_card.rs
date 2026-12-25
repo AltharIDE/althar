@@ -477,6 +477,11 @@ impl RenderOnce for HoverCard {
             (kept.focused, kept.pressed)
         };
         let mut pressed = pressed;
+        // A press that brought it no focus, as one that opens a menu, says nothing of the focus given to it later.
+        if pressed && !focused && !was_focused {
+            card_kept.update(cx, |kept, _| kept.pressed = false);
+            pressed = false;
+        }
         if focused
             && !was_focused
             && cx.default_global::<PressedFocus>().0.as_ref() == Some(&trigger_focus)
