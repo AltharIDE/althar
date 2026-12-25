@@ -49,6 +49,13 @@ const foldersOf = (threadId: string) =>
 const names = (text: string) => text.split('\0').filter((path) => path !== '')
 const isAlthars = (path: string) => path === ALTHAR_FOLDER || path.startsWith(`${ALTHAR_FOLDER}/`)
 
+/** Whether a lead was given a turn before: until it was, it last saw nothing, and git needn't be asked. */
+export const hadTurn = (threadId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    return (yield* sql`SELECT 1 FROM turn_deliveries WHERE thread_id = ${threadId} LIMIT 1`).length > 0
+  })
+
 /** What a lead's folders hold as its turn ends, kept as what it last saw. Each folder on its own: one that fails is left as it was. */
 export const markSeen = (threadId: string) =>
   Effect.gen(function* () {

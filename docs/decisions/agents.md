@@ -194,7 +194,11 @@ nothing said to it, still carries it before the brief's closing.
   was given the turn. Each folder's files are kept as a commit under
   `refs/althar/seen/<thread>/<folder>`. Untracked files are included and
   ignored ones left out, and Althar's own folder is never staged, so a clone
-  kept there can't stop the read. A compaction moves nothing. As the next turn
+  kept there can't stop the read. A compaction moves nothing. Nor does a turn
+  that failed before its agent said or did anything: it saw nothing, and what
+  carries its step on isn't kept waiting for its end. A lead's first turn has
+  nothing to compare with, so git isn't asked, and a removed project's
+  repositories are neither read nor written. As the next turn
   is made, before its prompt, the folder now is compared with that. This costs
   one snapshot in git's own processes, about 40 to 60 ms for a 6,000-file
   worktree, and nothing on a thread that answers the person.

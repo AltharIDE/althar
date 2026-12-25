@@ -51,7 +51,7 @@ import { endGoalRound, goalBrief, runnableGoal, startGoalRound } from '../thread
 import { toolClock } from './times'
 import type { BackgroundService } from '../../kit/background/background'
 import { checkpointAfterTurn, checkpointBeforeTurn } from './undo'
-import { changedLine, changedWhileAway, markSeen } from './whileAway'
+import { changedLine, changedWhileAway, hadTurn, markSeen } from './whileAway'
 
 /**
  * Whether a waiting input is the person's word: what they said from their window or a paired device. A socket's message,
@@ -637,10 +637,11 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
                 : instructionsChanged(instructionsNow)
       // A task's lead is told what changed in its folders since its last turn ended, which it didn't change: the person's edits
       // while it was stopped at a usage limit, lost, restarted or between turns (whileAway.ts). Read before the prompt is made,
-      // a snapshot of each folder in git's own processes, as the turn's checkpoint is.
+      // a snapshot of each folder in git's own processes, as the turn's checkpoint is. Its first turn has nothing before it to
+      // compare with, and waits for none.
       const leads = thread.role === 'task' && thread.helper === undefined && thread.review === null
       const awayNews =
-        leads && !compacting
+        leads && !compacting && (yield* hadTurn(thread.threadId))
           ? changedLine(
               yield* changedWhileAway(thread.threadId, thread.cwd).pipe(
                 Effect.catchCause((cause) =>
@@ -1070,7 +1071,10 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           Effect.catchCause((cause) => Effect.logWarning('Could not finish a chat checkpoint', cause)),
         )
       // What its folders hold as a turn it was given ends is what its lead last saw: one it never got, its news is told again.
-      if (leads && !compacting && received) yield* markSeen(thread.threadId)
+      // So is one that failed before its agent said or did anything, which saw nothing: its end isn't held up for a snapshot,
+      // as what carries its step on reads that end (workflow/runs).
+      const sawNothing = first === undefined && (Exit.isFailure(streamed) || ended?.failure !== undefined)
+      if (leads && !compacting && received && !sawNothing) yield* markSeen(thread.threadId)
       running.turnRunning = false
       running.promptSent = null
       running.goalRoundTurn = undefined
