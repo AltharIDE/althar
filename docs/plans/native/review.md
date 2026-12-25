@@ -122,6 +122,9 @@ The rest are native's alone. The window's state is Chromium's to keep, and so ar
 | A stack of permissions started afresh, on the first that waits, where one answer didn't go through. | A note being written on another by then, gone. | The one refused waits again behind the card in front. |
 | A comment being written on a file's lines went as another file was opened. | The comment gone. | Each file has its own, there on coming back to it, or to what the task changed. |
 | A card of a task's thread is drawn only near the view, and only with the conversation. What was half done in it went as the person looked at the outputs or the graph, or scrolled far from it. | A question half answered, a note to a permission or a stuck step, an issue, a review or an automation's prompt half reworded, gone. | Each is as it was left, and takes no focus as it comes back. |
+| A checkout's question, and the card of a step held for a usage limit, stayed folded as answered where the answer was refused. | The task waited on them still, and the card said it didn't. | It starts afresh, to be answered again. |
+| Asking the lead from a task's outputs, to bring a branch's work in or settle a conflict, emptied the composer; so did asking it from a page that had stopped. | A message half written, gone. The first only in Electron, the second only in the native app, which also sent the pictures and comments gathered there. | What the person is writing stays, and only the ask goes. |
+| The short forms under a task's Add, for a review, an issue, a page or a pull request, forgot what was typed as the task moved. | Ask did nothing. Only the native app. | It asks with what is in the field. |
 
 Each was Electron's too, and is mended in both, but where its row says otherwise and for the first, which was only native.
 
@@ -141,6 +144,9 @@ Read by kind of fault: `kit-chrome` and `kit-screens` searched whole for slices,
 
 Read since, for the same faults: the kit's composer, outputs, chrome and screens, whole where they keep something between frames. A press is never made twice by two presses before a frame: the vendored GPUI draws a window that has changed before it hears the next.
 
+The task's views and the project's conversation's were read after, whole, for the same faults.
+
 Left:
 
+- **Pictures and comments** in the project's composer as a new aside is started aren't sent with its first words, in both apps, and nothing says so: they wait there for the coordinator.
 - **The launch's mark, at once onto projects,** asks for a frame each refresh though nothing in it moves until the window is ready. Those frames are also what ends its wait, so it needs a timer in their place.
