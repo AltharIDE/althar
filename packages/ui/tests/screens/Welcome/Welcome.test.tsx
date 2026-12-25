@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Brand } from '../../../src/foundations/brands/brands'
 import { RuntimeState } from '../../../src/foundations/vocabulary'
 import type { RuntimeEntry } from '../../../src/setup/Runtimes/Runtimes'
+import { Launch } from '../../../src/screens/Launch/Launch'
 import { Welcome, type WelcomeProps, type WelcomeStep } from '../../../src/screens/Welcome/Welcome'
 
 const READY: RuntimeEntry = { id: 'claude-code', name: 'Claude Code', brand: Brand.ClaudeCode, state: RuntimeState.Ready, version: '2.4.1' }
@@ -80,6 +81,22 @@ describe('the welcome’s tour', () => {
     // In the setup the arrows are the page's: they move nothing.
     fireEvent.keyDown(screen.getByRole('button', { name: 'Continue' }), { key: 'ArrowLeft' })
     expect(heading('Your agents')).toBeInTheDocument()
+  })
+
+  it('has Next take focus once the launch over it opens, as nothing under it can before', () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] })
+    const under = (ready: boolean) => (
+      <Launch ready={ready} quick>
+        <FirstRun />
+      </Launch>
+    )
+    const { rerender } = render(under(false))
+    act(() => void vi.advanceTimersByTime(1000))
+    expect(document.activeElement).toBe(document.body)
+    rerender(under(true))
+    act(() => void vi.advanceTimersByTime(1000))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Next' }))
+    vi.useRealTimers()
   })
 
   it('names every agent Althar runs on the makers’ page, by its mark or, without one, by its name', () => {
