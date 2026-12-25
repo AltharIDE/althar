@@ -685,9 +685,6 @@ impl TextMeasure {
         let unit = 1. / 64. / self.scale_factor;
         let hair = 1. / 2048. / self.scale_factor;
         let slack = Pixels(unit + hair);
-        // It cuts one by the same rule. A share of a row that gives way is truncated to a
-        // LayoutUnit here, and rounded to one there: one more, so what was whole isn't cut.
-        let cut_slack = Pixels(2. * unit + hair);
         let wrap_width = if text_style.white_space == WhiteSpace::Normal {
             known_dimensions
                 .width
@@ -715,7 +712,7 @@ impl TextMeasure {
                     _ => None,
                 });
 
-                let width = width.map(|width| width + cut_slack);
+                let width = width.map(|width| width + slack);
                 match text_overflow {
                     TextOverflow::Truncate(s) => (width, s, TruncateFrom::End),
                     TextOverflow::TruncateStart(s) => (width, s, TruncateFrom::Start),
@@ -1661,7 +1658,7 @@ mod tests {
     }
 
     /// As Chromium has it: a line is whole up to a LayoutUnit over its room, and goes to a second
-    /// one past that. One that is cut is given a LayoutUnit more, as layout truncates its share.
+    /// one past that, or is cut.
     #[crate::test]
     fn a_line_a_hair_over_its_room_is_whole(cx: &mut crate::TestAppContext) {
         let cx = cx.add_empty_window();
@@ -1698,8 +1695,8 @@ mod tests {
             };
             assert_eq!(said_at(false, -1.).0, 10.);
             assert_eq!(said_at(false, -2.).0, 20.);
-            assert_eq!(said_at(true, -2.).1, "ab cd");
-            assert!(said_at(true, -3.).1.ends_with('…'));
+            assert_eq!(said_at(true, -1.).1, "ab cd");
+            assert!(said_at(true, -2.).1.ends_with('…'));
         });
     }
 
