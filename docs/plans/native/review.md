@@ -157,9 +157,7 @@ Read since, for the same faults: the kit's composer, outputs, chrome and screens
 
 The task's views and the project's conversation's were read after, whole, for the same faults.
 
-Left:
-
-- **A host or command for the sandbox's lists** refused late loses its words. Electron does the same.
+A host or command for the sandbox's lists that was refused late lost its words, in both apps. It is in the field again, though the list was closed meanwhile, or next there once what has been typed since is done with.
 
 ## The changes, the board, home and a project
 
