@@ -85,6 +85,8 @@ struct State {
     /// The matches under the field are put away, and which is lit.
     away: bool,
     lit: usize,
+    /// That one, once moved to: it stays lit where the matches change under it.
+    lit_on: Option<SharedString>,
     sort: Sort,
     /// While something is typed, the cards put the best match first, until another order is picked in View.
     best_first: bool,
@@ -259,6 +261,7 @@ impl RenderOnce for Artifacts {
             typed: SharedString::default(),
             away: false,
             lit: 0,
+            lit_on: None,
             sort: Sort {
                 key: SortKey::Updated,
                 descending: true,
@@ -665,4 +668,68 @@ fn warning(id: &ElementId, row: ArtifactRow, on_delete: Opens, kept: &Entity<Sta
                 })
                 .into_any_element(),
         ])
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use althar_kit::harness;
+    use gpui_kit::{Styled as _, px};
+
+    use super::*;
+
+    /// Moved to with the arrows, a match stays the one Return opens where another takes its place.
+    #[test]
+    fn the_match_moved_to_stays_lit_where_the_matches_change() {
+        let row = |id: &'static str, at: &'static str| ArtifactRow {
+            id: id.into(),
+            name: "".into(),
+            title: "Plan".into(),
+            kind: CanvasKind::Html,
+            version: 1.,
+            by: "".into(),
+            when: "now".into(),
+            at: at.into(),
+            open_comments: 0.,
+            picture: None,
+            saved: None,
+            drawing: false,
+            stalled: false,
+            fresh: false,
+        };
+        let rows = Rc::new(RefCell::new(vec![
+            row("a", "2026-03-03T10:00:00Z"),
+            row("b", "2026-03-02T10:00:00Z"),
+        ]));
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let (now, opens) = (rows.clone(), opened.clone());
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, move |_, _| {
+            let opens = opens.clone();
+            let props = ArtifactsProps {
+                canvases: now.borrow().clone(),
+                layout: None,
+                filter: None,
+                loading: false,
+                unanswered: false,
+                error: None,
+            };
+            let artifacts = Artifacts::new("artifacts", props)
+                .on_open(move |row, _, _| opens.borrow_mut().push(row.id.to_string()));
+            div().w(px(1000.)).child(artifacts).into_any_element()
+        });
+        harness::frame(cx);
+        let field = (harness::nodes(cx).into_iter())
+            .find(|node| node.node.role() == gpui_kit::Role::ComboBox)
+            .expect("the field");
+        harness::click(field.bounds.center(), cx);
+        harness::typed("Plan", cx);
+        harness::keys("down", cx);
+        rows.borrow_mut()
+            .insert(0, row("c", "2026-03-04T10:00:00Z"));
+        harness::frame(cx);
+        harness::keys("enter", cx);
+        assert_eq!(*opened.borrow(), ["b"]);
+    }
 }

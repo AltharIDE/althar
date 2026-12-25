@@ -37,7 +37,8 @@ struct Pending {
 struct Inner {
     pending: IndexMap<String, Pending>,
     error: Option<String>,
-    saving: bool,
+    /// The change that is a command being saved: another's answer leaves it under way.
+    saving: Option<u64>,
     refreshing: bool,
     tokens: u64,
 }
@@ -162,7 +163,7 @@ impl AgentCatalogModel {
     }
 
     pub fn saving(&self) -> bool {
-        self.state.read(|state| state.saving)
+        self.state.read(|state| state.saving.is_some())
     }
 
     pub fn refreshing(&self) -> bool {
@@ -205,7 +206,7 @@ impl AgentCatalogModel {
         self.scope.detach(async move {
             let kept = sent.await;
             state.update(|state| {
-                state.saving = false;
+                state.saving = state.saving.filter(|saving| *saving != token);
                 let mine = (state.pending.get_mut(&id)).filter(|one| one.token == token);
                 match &kept {
                     Ok(revision) => {
@@ -230,7 +231,9 @@ impl AgentCatalogModel {
 
     /// Saves a command; `done` once it is kept, which closes its form.
     pub fn save(&self, connection: AcpConnection, done: impl FnOnce() + 'static) {
-        self.state.update(|state| state.saving = true);
+        // The change below is the next.
+        self.state
+            .update(|state| state.saving = Some(state.tokens + 1));
         let id = connection.id.clone();
         let shown = AcpSavedConnection {
             connection: connection.clone(),
