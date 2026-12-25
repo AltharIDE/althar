@@ -801,8 +801,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     from a thread of their own there, and what one took is freed before the next is submitted, as Mesa's software driver has
     both wait for the drawing. They go
     without waiting for the screen's beat, at once where the window can, which takes a picture less than `Mailbox`; a
-    device made after one is lost has the way the window asked for, not the lost one's. `GPUI_KEEP_FRAME` says `1` or `0` over the
-    adapter, and `GPUI_CHECK_KEPT_FRAME=<file>` has the headless renderer draw every frame both ways and write whether
+    device made after one is lost has the way the window asked for, not the lost one's. Telling what changed is itself done
+    every frame: the bytes are read in four chains at once, a path's shape once for all the frames that share it, and what
+    scrolled is looked for in room that is kept; and a scene put together again takes what nothing is around as it is.
+    `GPUI_KEEP_FRAME` says `1` or `0` over the adapter, and `GPUI_CHECK_KEPT_FRAME=<file>` has the headless renderer draw every frame both ways and write whether
     they are the same, to the pixel: `GPUI_CHECK_KEPT_FRAME=out.log althar-gallery capture …` does that over the stories.
 185. **An old software Vulkan comes after OpenGL** (`gpui_renderer_wgpu`). Mesa's Vulkan on the processor before 25, as
     Ubuntu 22.04 and Debian 12 have it, opens a window and shows nothing in it, while the same Mesa's OpenGL draws it whole.
@@ -865,11 +867,14 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 203. **Scrollbars and a growing field are measured in the display's whole pixels** (`gpui`, `gpui-base`). A scrollbar's
     thickness and how far in its thumb is are rounded to them, as Chromium's theme has them: 10px are 13 of them at a
     scale of 1.25, which moved what was centred beside one. A field that grows can be held at a browser's `scrollHeight`,
-    no more than some height, as a page's script holds one (`grow_by_scroll_height`).
-204. **A line a LayoutUnit over its room is whole** (`gpui`). Chromium wraps and cuts a line where it is more than a 64th of a
-    device pixel over the width it has (`LineBreaker::AvailableWidthToFit`); GPUI's text did a 2048th over. A title beside
-    words that give way first lost its last letter to "…" though it fitted, as a flex item's share is truncated to a
-    LayoutUnit here and rounded to one there: a line that is cut has one more.
+    no more than some height, as a page's script holds one (`grow_by_scroll_height`). And a box can be drawn from the whole
+    pixel its corner is nearest, though nothing scales it, as Chromium draws one under `will-change: transform`
+    (`Window::with_paint_on_pixel`): a square of 12.5 pixels is 13 wherever it stands, not 12 at every other place.
+204. **A line a LayoutUnit over its room is whole, and a flex share is rounded** (`gpui`, `taffy`). Chromium wraps and cuts a
+    line where it is more than a 64th of a device pixel over the width it has (`LineBreaker::AvailableWidthToFit`); GPUI's
+    text did a 2048th over. And a flexed item's share of the free space is rounded to a LayoutUnit there
+    (`LayoutUnit::FromFloatRound`), where it was truncated here (patch 6): a title beside words that give way first lost
+    its last letter to "…" though it fitted.
 205. **A window resized draws what goes by its size** (`gpui`, `gpui-base`). A new size drew the whole window anew. A kept part
     now says it went by the window's size, or by where the window is, as it says what else it asked (`Window::viewport_size`,
     `bounds`), and one that didn't is copied where it stands; `viewport_size_unasked` is for what says so itself. What is
@@ -891,6 +896,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     `gpui_renderer_wgpu`). 1️⃣ was the words' own 1 in an empty box, and ✍🏾 a hand and a swatch: DirectWrite took each
     character from the first font that has it. What Linux draws as one emoji (patches 132 and 197) is asked of Segoe UI
     Emoji there, by the same rule, now `gpui::emoji_clusters`.
+212. **Each element of one id is told of the pointer by itself** (`gpui`). What an element was last told of the pointer is
+   kept by its id, and two of one id in a frame shared it: with the pointer over one, each frame found that wrong for one
+   of them and told it (`on_hover`), which drew the next, a core at work for as long as the pointer stayed. Each has its
+   own now, by the order they are painted in, as a browser's `:hover` is the element's and not its name's. Its test
+   (`elements::div`) puts the pointer on one, the other and neither, and draws on: each hears of it once. What else is kept
+   by an id, such as the focus and a press, two still share.
 
 ### What the patches don't do yet
 

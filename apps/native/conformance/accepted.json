@@ -72,27 +72,11 @@
     "by": "native-window-rooms"
   },
   {
-    "case": "screens-home--busy/dark@1",
-    "component": "Home",
-    "rules": ["pixels"],
-    "saying": ["0.5?% of the pixels judged differ *"],
-    "reason": "ours: the play presses Decide, which is scrolled to first: Chromium goes on to the next whole pixel and the gallery's play stops at the one before, so the column stands a pixel lower natively",
-    "by": "native-window-rooms"
-  },
-  {
     "case": "thread-thread--hands-back/dark@1",
     "component": "Thread",
     "rules": ["pixels"],
     "saying": ["a spot at 130, 680, *", "a spot at 485, 680, *", "a spot at 115, 680, *", "a spot at 470, 680, *"],
     "reason": "ours: a picture whose box starts at 682.59 is drawn from there natively and from half a pixel over it by Chromium, so its smallest letters are smoothed otherwise; in light it is under what may differ",
-    "by": "native-window-rooms"
-  },
-  {
-    "case": "thread-threadnavigator--with-screenshots-in-narrow-pane/*@1",
-    "component": "TaskFace",
-    "rules": ["pixels"],
-    "saying": ["a spot at 45, 815, *"],
-    "reason": "ours: The play scrolls the pictures to the middle, which falls a quarter of a pixel from half of one: the thread stands a pixel lower on the web, and a line cut by the composer shows a row less",
     "by": "native-window-rooms"
   },
   {
@@ -398,14 +382,6 @@
     "by": "native-p3-shell"
   },
   {
-    "case": "board-chips--pictures/*@1",
-    "component": "Chips",
-    "threshold": 0.0065,
-    "reason": "Every pixel that differs is of a letter under 4 px tall, in an SVG picture of an app drawn as a thumbnail: resvg smooths such letters otherwise than Skia; its boxes and colours agree",
-    "by": "native-p3-window-home",
-    "whole": "The letters are in every picture, none of them over the limit in a spot of its own: only all of them together say it"
-  },
-  {
     "case": "composer-mergingpill--many-in-a-short-window/*@*",
     "component": "MergingPill",
     "rules": ["motion"],
@@ -523,6 +499,22 @@
     "saying": ["at * ms, part \"sign span*\": color *", "at * ms, part \"line span*\": color *"],
     "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later",
     "by": "native-engine-paint"
+  },
+  {
+    "case": "thread-diff--long*",
+    "component": "Diff",
+    "rules": ["tree"],
+    "saying": ["button \"Show * unchanged lines\" * is missing on native"],
+    "reason": "The web lays a long diff out in chunks of 200 lines, each once it is near the view, so a fold up to 200 lines past what is seen can be reached there; native draws the lines in view (and a screen and a half past them for these pictures), and the fold is there once it is scrolled to. The same fold, words and place when it is seen; drawing as far as the web does would lay out lines nobody sees",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "outputs-changeview--findings-in-one-file/*@*",
+    "component": "ChangeView",
+    "rules": ["tree"],
+    "saying": ["button \"Show * unchanged lines\" * is missing on native"],
+    "reason": "The web lays a long diff out in chunks of 200 lines, each once it is near the view, so a fold up to 200 lines past what is seen can be reached there; native draws the lines in view (and a screen and a half past them for these pictures), and the fold is there once it is scrolled to. The same fold, words and place when it is seen; drawing as far as the web does would lay out lines nobody sees",
+    "by": "native-p3-engine-paint"
   },
   {
     "case": "setup-firstconnections--walking/*@*",
