@@ -51,7 +51,7 @@ const RESTS = 50
 /** The most frames a window at rest asks for in `IDLE` ms: a caret blinks twice a second. */
 const [IDLE, FRAMES] = [2000, 6]
 /** Words beside what moves without end, by design. */
-const BREATHES = /needs? you|waits? on you|running|ready to accept|in progress|working/i
+const BREATHES = /needs? you|waits? on you|running|ready to accept|finished|in progress|working/i
 /** How often, in steps, the walk comes back to Home, for what the app holds there. */
 const HOMES = 250
 
