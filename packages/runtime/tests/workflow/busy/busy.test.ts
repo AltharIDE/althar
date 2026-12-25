@@ -269,8 +269,20 @@ const queuedOn = (projectId: string, taskId: string) =>
     (rows) => rows.length === 1,
   )
 
-/** Waits until the task's first step is running on its lead. */
-const working = (taskId: string) => until(attempts(taskId), (rows) => rows.at(-1)?.state === 'running')
+/**
+ * Waits until the task's latest step is running, and its agent has been given its turn: a step reads as running while the turn is
+ * still being readied, and a task no agent was ever given a turn of waits as new work after a restart, behind work under way.
+ */
+const working = (taskId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* until(attempts(taskId), (rows) => rows.at(-1)?.state === 'running')
+    yield* until(
+      sql<{ state: string }>`
+        SELECT d.state FROM turn_deliveries d JOIN threads h ON h.id = d.thread_id WHERE h.task_id = ${taskId} ORDER BY d.requested_at, d.rowid`,
+      (rows) => rows.length > 0 && rows.at(-1)?.state !== 'pending',
+    )
+  })
 
 /** Waits until the task's latest step waits for a place. */
 const waiting = (taskId: string) =>
@@ -1448,7 +1460,10 @@ describe('Agents at once, across a restart', () => {
         assert.isNotNull(yield* waitsOn(first.threadId))
         // The second stops: what waited is delivered, and nothing of it waits any more, on the card or the thread.
         yield* tasks.stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: second.taskId })
-        yield* until(turnsOn(first.threadId), (rows) => rows.length === turns + 1 && rows.every((row) => row.state !== 'delivered'))
+        yield* until(
+          turnsOn(first.threadId),
+          (rows) => rows.length === turns + 1 && rows.every((row) => row.state !== 'pending' && row.state !== 'delivered'),
+        )
         assert.isNull(yield* waitsOn(first.threadId))
         assert.isNull((yield* cardOf(projectId, first.taskId))?.queued)
         return { projectId, first, turns: turns + 1, sessions: (yield* sessionsOn(first.threadId)).length }

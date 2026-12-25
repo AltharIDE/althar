@@ -62,6 +62,24 @@ export const clock = (iso: string, now: Date = new Date()): string => {
 }
 
 /**
+ * When something was, as a line that looks back says it: the time today, yesterday's with the word, a weekday's within
+ * the week past, and its date before that. A past weekday reads as the last one, looking back.
+ */
+export const past = (iso: string, now: Date = new Date()): string => {
+  if (!known(iso)) return ''
+  const at = new Date(iso)
+  const time = at.toLocaleTimeString(datesIn, { hour: 'numeric', minute: '2-digit' })
+  const midnight = new Date(now)
+  midnight.setHours(0, 0, 0, 0)
+  const day = 24 * 60 * 60 * 1000
+  const said = words.app.shared.time
+  if (at.getTime() >= midnight.getTime()) return time
+  if (at.getTime() >= midnight.getTime() - day) return said.yesterdayAt(time)
+  if (at.getTime() >= midnight.getTime() - 6 * day) return said.dayAt(at.toLocaleDateString(datesIn, { weekday: 'long' }), time)
+  return said.dayAt(at.toLocaleDateString(datesIn, { day: 'numeric', month: 'short' }), time)
+}
+
+/**
  * How long until a time, as a plan window's reset says it: "in 45m", "in 2h 10m", "in 1d 3h". Whole minutes, rounded up so
  * it never says 0 before it arrives; from a day, days and hours. Null for a time that isn't one or has passed.
  */

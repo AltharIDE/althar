@@ -166,4 +166,35 @@ const screenshots = {
     `a comment on ${change.repository} ${change.prefix}${change.number}`,
 }
 
-export const made = { outputs, failure, shipControl, noOutputs, screenshots }
+/**
+ * What the task's diff is measured from, as its Changes view says it (outputs/diffRange.ts): each round by what it was
+ * asked, in the menu (`label`) and as the "since" of the line that says how much the diff holds (`since`); and why a
+ * point isn't offered.
+ */
+const findings = (count: number) => plural(count, { one: '1 finding', other: `${number(count)} findings` })
+const lineComments = (count: number) => plural(count, { one: '1 comment', other: `${number(count)} comments` })
+const diffRange = {
+  /** The person's comments on lines, sent with no words of their own. */
+  yourComments: (count: number) => `You: ${lineComments(count)} on lines`,
+  sinceYourComments: (count: number) => `since your ${lineComments(count)}`,
+  /** What the person asked. */
+  yourWords: (text: string) => `You: ${text}`,
+  sinceWords: (text: string) => `since “${text}”`,
+  review: 'Review',
+  sinceReview: 'since the review',
+  reviewFindings: (count: number) => `Review: ${findings(count)}`,
+  sinceReviewFindings: (count: number) => `since the review’s ${findings(count)}`,
+  /** A round of a kind this window doesn't know. */
+  round: 'A round',
+  sinceRound: 'since a round',
+  /** Why a point isn't offered. */
+  missing: {
+    local: 'Only the whole change: Althar keeps no turns’ files in a folder of your own.',
+    unkept: 'Some points aren’t offered: Althar didn’t keep the files of their turns.',
+    moved: 'Some points aren’t offered: the task’s folders moved since.',
+    gone: 'Only the whole change: one of the task’s folders is gone, so what changed in it since can’t be read.',
+    other: 'Some points aren’t offered here.',
+  },
+}
+
+export const made = { outputs, failure, shipControl, noOutputs, screenshots, diffRange }

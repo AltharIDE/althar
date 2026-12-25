@@ -105,10 +105,11 @@ const command = (type: string) => Runtime.envelope(type, {})
  * A gate on one of the runtime's own git commands, for a race that needs
  * something to wait in the middle: armed, the `nth` command from then whose
  * words include `words` waits until the gate opens, says it was caught, and
- * says when it is done. Git is found through a wrapper put first on the
+ * says when it is done. Given `after`, it is armed only once a command with
+ * those words has run. Git is found through a wrapper put first on the
  * path, which runs the real one; the path is put back when the test ends.
  */
-const gitGate = (words: string) =>
+const gitGate = (words: string, after?: string) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const dir = mkdtempSync(join(tmpdir(), 'althar-git-gate-'))
@@ -117,6 +118,9 @@ const gitGate = (words: string) =>
         join(dir, 'git'),
         [
           '#!/bin/sh',
+          ...(after === undefined
+            ? []
+            : [`case "$*" in *"${after}"*) if [ -e "${dir}/after" ]; then mv "${dir}/after" "${dir}/armed"; fi ;; esac`]),
           `case "$*" in *"${words}"*)`,
           `  if [ -e "${dir}/armed" ]; then`,
           `    n=$(($(cat "${dir}/armed") - 1))`,
@@ -137,7 +141,7 @@ const gitGate = (words: string) =>
       process.env.PATH = `${dir}:${path ?? ''}`
       return {
         path,
-        arm: (nth = 1) => writeFileSync(join(dir, 'armed'), String(nth)),
+        arm: (nth = 1) => writeFileSync(join(dir, after === undefined ? 'armed' : 'after'), String(nth)),
         caught: () => existsSync(join(dir, 'caught')),
         open: () => writeFileSync(join(dir, 'open'), ''),
         done: () => existsSync(join(dir, 'done')),
@@ -832,11 +836,12 @@ describe('a task’s course', () => {
       const plans = yield* Plans
       const tasks = yield* Tasks
       const sql = yield* SqlClient.SqlClient
-      // The review finds something; the lead settles it, and Althar's look at what settling changed, the third look at the
-      // worktree's tree (after the review's copy and settling's start), waits: the task is stopped and resumed meanwhile.
-      const gate = yield* gitGate('write-tree')
+      // The review finds something; the lead settles it, and Althar's look at what settling changed, the first look at the
+      // worktree's tree once the lead has committed its fix, waits: the task is stopped and resumed meanwhile. Counted from
+      // the fix, not from the start, as each turn of the lead keeps the worktree's tree too, as it starts and as it ends.
+      const gate = yield* gitGate('write-tree', 'Settle the review')
       const { task, planId, actor } = yield* planned('Tighten the types [lead:finish] [review:findings]', [implement(), reviewBy()])
-      gate.arm(3)
+      gate.arm()
       yield* plans.start(planId, actor)
       yield* until(
         Effect.sync(() => (gate.caught() ? [true] : [])),

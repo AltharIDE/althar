@@ -723,14 +723,15 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       }
       if (readsCopies) copiesState(thread.projectId).told = copiesNote
       running.goalRoundTurn = goalRound ? turnId : undefined
-      // System-only plan turns before the person speaks have no chat message to undo.
-      // Once chat undo is available, keep later system turns in the same restorable suffix.
-      if (
-        thread.role === 'task' &&
-        (inputs.some((input) => input.author === 'person' && input.shown === 1) ||
-          (yield* sql`SELECT 1 FROM turn_deliveries WHERE thread_id = ${thread.threadId} AND checkpoints IS NOT NULL AND undone_at IS NULL LIMIT 1`)
-            .length > 0)
-      )
+      // Claimed, it can be stopped, though what readies it comes first (its files kept, which takes git a while): a message
+      // sent now or Stop meanwhile waits for its prompt to go out and stops it then, rather than being lost.
+      const promptSent = yield* Deferred.make<void>()
+      running.stoppedBy = undefined
+      running.promptSent = promptSent
+      // Every turn of a task's lead keeps its worktrees' files as it starts and ends: what Undo puts back from a message,
+      // and what the task's diff is measured from since the person looked, or since a round (desktop-app § A diff since
+      // you looked), the plan's own turns before the person speaks too.
+      if (thread.role === 'task')
         yield* checkpointBeforeTurn(thread.threadId, turnId).pipe(
           Effect.catchCause((cause) => Effect.logWarning('Could not checkpoint a chat turn', cause)),
         )
@@ -755,7 +756,6 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         if (instructionsNow !== undefined) running.instructionsTold = instructionsNow
       } else if (!autoCompact && contextFull(before, thread.role === 'task')) running.compactAttempted = true
       running.turnRunning = true
-      running.stoppedBy = undefined
       running.turnStartedAt = yield* Clock.currentTimeMillis
       const ready = running.turnStartedAt - readying
       // The agent's first word, thought or call: how long the model took before it said anything.
@@ -790,8 +790,6 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       // opened for the person's words (ADR-034), before this, says it isn't.
       if (thread.role !== 'coordinator') yield* touchTask(thread.taskId)
       // Said once the agent has the prompt and its turn can be stopped: what hears it may stop it at once, as a spent budget of turns does.
-      const promptSent = yield* Deferred.make<void>()
-      running.promptSent = promptSent
       let received = false
       // Recorded and given in one step that nothing interrupts: a stop landing between the two would leave what is owed held, for
       // the next launch to give again.

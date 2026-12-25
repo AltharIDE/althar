@@ -67,11 +67,13 @@ describe('undo from a task message', () => {
         const original = readFileSync(join(path, 'README.md'), 'utf8')
         yield* sessions.start({ threadId: created.threadId, agentId: 'codex' })
         yield* idle(created.threadId, 1)
-        // A plan's system-only brief has no delivered chat message to undo and must not snapshot its repositories.
-        assert.isNull(
+        // A plan's system-only brief has no chat message to undo, but its files are kept all the same: the task's diff is
+        // measured from them since the person looked (desktop-app § A diff since you looked).
+        assert.isNotNull(
           (yield* sql<{ checkpoints: string | null }>`SELECT checkpoints FROM turn_deliveries WHERE thread_id = ${created.threadId}`)[0]
             ?.checkpoints,
         )
+        assert.deepStrictEqual((yield* queries.thread(created.threadId)).undoable ?? [], [])
         yield* say(created.threadId, 'Keep this earlier decision: retries stay bounded.')
         yield* idle(created.threadId, 2)
         const input = yield* say(created.threadId, '[answers-after:5s] Raise the retry limit to twenty.')
