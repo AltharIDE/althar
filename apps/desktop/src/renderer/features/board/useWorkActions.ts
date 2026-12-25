@@ -81,7 +81,8 @@ export interface WorkActions {
   readonly openChange: (taskId: string) => Promise<boolean>
   /** Answers a call; with `always`, kept in the project's rules by that scope. Whether it went through. */
   readonly answer: (attentionId: string, decision: 'allow' | 'reject', reason?: string, always?: AlwaysScope) => Promise<boolean>
-  readonly answerStuck: (attentionId: string, answer: StuckAnswer) => Promise<void>
+  /** Answers a stuck step's card. Whether it went through. */
+  readonly answerStuck: (attentionId: string, answer: StuckAnswer) => Promise<boolean>
   readonly fixWithCoordinator: (attentionId: string) => Promise<boolean>
   /** Says what went wrong reading what the actions act on. */
   readonly fail: (failure: unknown) => void
@@ -391,7 +392,17 @@ export const useWorkActions = (tasks: ReadonlyArray<BoardTask> | null = null): W
           ),
       [client, fail, pressed],
     ),
-    answerStuck: useCallback((attentionId, answer) => client.answerStuck({ attentionId, answer }).catch(fail), [client, fail]),
+    answerStuck: useCallback(
+      (attentionId, answer) =>
+        client.answerStuck({ attentionId, answer }).then(
+          () => true,
+          (failure: unknown) => {
+            fail(failure)
+            return false
+          },
+        ),
+      [client, fail],
+    ),
     fixWithCoordinator: useCallback(
       (attentionId) =>
         client.fixWithCoordinator({ attentionId }).then(

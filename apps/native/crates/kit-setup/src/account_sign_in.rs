@@ -1,7 +1,11 @@
 //! `setup/Accounts/AccountSignIn`: signing an account in, in its line of the list: the ways there are, then the one
 //! taken as it goes (the browser, a terminal, a code, a key, a folder found), then its name.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    mem::{Discriminant, discriminant},
+    rc::Rc,
+};
 
 use althar_kit::{
     control::focus_handle,
@@ -158,6 +162,20 @@ type Do = Rc<dyn Fn(&mut Window, &mut App)>;
 type Say = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 type Way = Rc<dyn Fn(SignInWay, &mut Window, &mut App)>;
 
+/// What was done in a step's own form, for as long as the step is there: come back to, it starts afresh, and holds no
+/// key or code typed before.
+#[derive(Clone, Default)]
+struct StepForm {
+    step: Option<Discriminant<AccountSignInStep>>,
+    enterprise: Option<bool>,
+    host: SharedString,
+    pasting: bool,
+    code: SharedString,
+    key: SharedString,
+    /// It was sent empty.
+    empty: bool,
+}
+
 /// What the sheet's own forms keep: the name being given, the server's address, the code pasted, the key, and which
 /// of them was sent empty.
 #[derive(Clone, Default)]
@@ -165,12 +183,9 @@ struct Kept {
     name: SharedString,
     /// The name the step last gave: a new one replaces what was typed.
     given: Option<SharedString>,
-    enterprise: Option<bool>,
-    host: SharedString,
-    pasting: bool,
-    code: SharedString,
-    key: SharedString,
-    empty: bool,
+    /// The name was sent empty.
+    nameless: bool,
+    form: StepForm,
     /// The form just opened asks for the focus: its field takes it as it is first drawn, as the web's does.
     asked: Rc<Cell<bool>>,
     /// What is under the line, and how many have been there: each is an element of its own, as React mounts it.
@@ -318,8 +333,6 @@ impl RenderOnce for AccountSignIn {
         let kept = window.use_keyed_state((id.clone(), "kept"), cx, |_, _| Kept {
             name: first_name.clone().unwrap_or_default(),
             given: first_name,
-            enterprise: None,
-            host: first_enterprise.clone().unwrap_or_default(),
             ..Kept::default()
         });
         // A name the step gives anew replaces what was typed.
@@ -333,10 +346,21 @@ impl RenderOnce for AccountSignIn {
                 }
             });
         }
+        let step_now = Some(discriminant(&step));
+        if kept.read(cx).form.step != step_now {
+            let host = first_enterprise.unwrap_or_default();
+            kept.update(cx, |kept, _| {
+                kept.form = StepForm {
+                    step: step_now,
+                    host,
+                    ..StepForm::default()
+                }
+            });
+        }
         let focus = focus_handle(&ElementId::from((id.clone(), "sheet")), window, cx);
         let stepped = follows_steps(
             (id.clone(), "steps"),
-            std::mem::discriminant(&step),
+            discriminant(&step),
             true,
             &focus,
             window,
@@ -352,7 +376,7 @@ impl RenderOnce for AccountSignIn {
             kept.read(cx).asked.set(true);
         }
         let now = kept.read(cx).clone();
-        let empty = now.empty;
+        let (nameless, empty) = (now.nameless, now.form.empty);
         let update = |change: fn(&mut Kept)| -> Do {
             let kept = kept.clone();
             Rc::new(move |_: &mut Window, cx: &mut App| {
@@ -380,7 +404,7 @@ impl RenderOnce for AccountSignIn {
                 let name: SharedString = kept.read(cx).name.trim().to_owned().into();
                 if name.is_empty() {
                     return kept.update(cx, |kept, cx| {
-                        kept.empty = true;
+                        kept.nameless = true;
                         cx.notify();
                     });
                 }
@@ -426,21 +450,21 @@ impl RenderOnce for AccountSignIn {
                     .child(
                         el(&STYLES, "nameField")
                             .tag("input")
-                            .when(empty, |field| field.attr("aria-invalid", "true"))
+                            .when(nameless, |field| field.attr("aria-invalid", "true"))
                             .styling({
                                 let scale = window.scale_factor();
                                 let mut field = Field::new((id.clone(), "name"))
                                     .spell_check(false)
                                     .aria_label(said.name_field)
                                     .default_value(now.name.to_string())
-                                    .invalid(empty)
+                                    .invalid(nameless)
                                     .focus_when(now.asked.clone())
                                     .selects_on_focus()
                                     .on_change(move |value, _, cx| {
                                         let value = value.clone();
                                         typing.update(cx, |kept, cx| {
                                             kept.name = value;
-                                            kept.empty = false;
+                                            kept.nameless = false;
                                             cx.notify();
                                         })
                                     });
@@ -474,7 +498,7 @@ impl RenderOnce for AccountSignIn {
             .tag("span")
             .class(&STYLES, "status")
             .live((id.clone(), "status"));
-        let status_part = match (empty && naming.is_some(), status) {
+        let status_part = match (nameless && naming.is_some(), status) {
             (true, _) => {
                 status_part.element(FieldError::new((id.clone(), "name-error"), said.empty_name))
             }
@@ -514,13 +538,13 @@ impl RenderOnce for AccountSignIn {
         // that are components of their own (a browser's, a key's, GitHub's choice), and a `div` that turns into a
         // `form` is another again.
         let made = match &step {
-            AccountSignInStep::Browser { .. } if now.pasting && self.on_paste.is_some() => {
+            AccountSignInStep::Browser { .. } if now.form.pasting && self.on_paste.is_some() => {
                 "browser-form"
             }
             AccountSignInStep::Browser { .. } => "browser",
             AccountSignInStep::Key { .. } => "key",
             AccountSignInStep::Choose { enterprise, .. } if ways.enterprise => {
-                match now.enterprise.unwrap_or(enterprise.is_some()) {
+                match now.form.enterprise.unwrap_or(enterprise.is_some()) {
                     true => "github-form",
                     false => "github",
                 }
@@ -578,7 +602,7 @@ impl RenderOnce for AccountSignIn {
                         let value = value.clone();
                         typing.update(cx, |kept, cx| {
                             change(kept, value);
-                            kept.empty = false;
+                            kept.form.empty = false;
                             cx.notify();
                         })
                     }),
@@ -590,7 +614,7 @@ impl RenderOnce for AccountSignIn {
                 let value: SharedString = read(kept.read(cx)).trim().to_owned().into();
                 if value.is_empty() {
                     return kept.update(cx, |kept, cx| {
-                        kept.empty = true;
+                        kept.form.empty = true;
                         cx.notify();
                     });
                 }
@@ -607,7 +631,7 @@ impl RenderOnce for AccountSignIn {
         let under: Option<El> = match step {
             AccountSignInStep::Choose { enterprise, error } if ways.enterprise => {
                 let terminal = ways.browser.is_none();
-                let using = now.enterprise.unwrap_or(enterprise.is_some());
+                let using = now.form.enterprise.unwrap_or(enterprise.is_some());
                 Some(match using {
                     false => under
                         .child(
@@ -632,7 +656,7 @@ impl RenderOnce for AccountSignIn {
                                     (id.clone(), "enterprise"),
                                     git_hub.use_enterprise,
                                     Some(update(|kept| {
-                                        kept.enterprise = Some(true);
+                                        kept.form.enterprise = Some(true);
                                         kept.asked.set(true);
                                     })),
                                 )),
@@ -646,7 +670,7 @@ impl RenderOnce for AccountSignIn {
                             .into(),
                         )),
                     true => {
-                        let send = sends(|kept| &kept.host, self.on_enterprise.clone());
+                        let send = sends(|kept| &kept.form.host, self.on_enterprise.clone());
                         form = Some(send.clone());
                         let wrong = empty || error.is_some();
                         under
@@ -659,20 +683,20 @@ impl RenderOnce for AccountSignIn {
                                             masked: false,
                                             label: git_hub.address.into(),
                                             placeholder: git_hub.placeholder.into(),
-                                            value: now.host.clone(),
+                                            value: now.form.host.clone(),
                                             class: "field",
                                             invalid: wrong,
                                             error: wrong.then(|| {
                                                 error.clone().unwrap_or(git_hub.empty.into())
                                             }),
                                         },
-                                        |kept, value| kept.host = value,
+                                        |kept, value| kept.form.host = value,
                                     ))
                                     .element(submit("submit", git_hub.submit, &send))
                                     .element(link(
                                         (id.clone(), "github"),
                                         git_hub.use_git_hub,
-                                        Some(update(|kept| kept.enterprise = Some(false))),
+                                        Some(update(|kept| kept.form.enterprise = Some(false))),
                                     )),
                             )
                             .map(|under| match wrong {
@@ -758,9 +782,9 @@ impl RenderOnce for AccountSignIn {
                 link: address,
                 paste,
                 paste_error,
-            } => Some(match (now.pasting, self.on_paste.clone()) {
+            } => Some(match (now.form.pasting, self.on_paste.clone()) {
                 (true, Some(on_paste)) => {
-                    let send = sends(|kept| &kept.code, Some(on_paste));
+                    let send = sends(|kept| &kept.form.code, Some(on_paste));
                     form = Some(send.clone());
                     let wrong = empty || paste_error.is_some();
                     let label: SharedString = said.paste_field(&host).into();
@@ -774,7 +798,7 @@ impl RenderOnce for AccountSignIn {
                                         masked: false,
                                         label: label.clone(),
                                         placeholder: label,
-                                        value: now.code.clone(),
+                                        value: now.form.code.clone(),
                                         class: "field",
                                         invalid: wrong,
                                         error: wrong.then(|| match empty {
@@ -782,7 +806,7 @@ impl RenderOnce for AccountSignIn {
                                             false => paste_error.clone().unwrap_or_default(),
                                         }),
                                     },
-                                    |kept, value| kept.code = value,
+                                    |kept, value| kept.form.code = value,
                                 ))
                                 .element(submit("continue", said.r#continue, &send))
                                 .when_some(another("another"), |row, another| row.element(another)),
@@ -813,7 +837,7 @@ impl RenderOnce for AccountSignIn {
                                 (id.clone(), "paste"),
                                 said.paste_code,
                                 Some(update(|kept| {
-                                    kept.pasting = true;
+                                    kept.form.pasting = true;
                                     kept.asked.set(true);
                                 })),
                             ))
@@ -901,7 +925,7 @@ impl RenderOnce for AccountSignIn {
                 ),
             ),
             AccountSignInStep::Key { saving, error } => {
-                let send = sends(|kept| &kept.key, self.on_key.clone());
+                let send = sends(|kept| &kept.form.key, self.on_key.clone());
                 form = Some(send.clone());
                 let wrong = empty || error.is_some();
                 let label: SharedString = said
@@ -918,7 +942,7 @@ impl RenderOnce for AccountSignIn {
                                         masked: true,
                                         label: label.clone(),
                                         placeholder: label,
-                                        value: now.key.clone(),
+                                        value: now.form.key.clone(),
                                         class: "field mono",
                                         invalid: wrong,
                                         error: wrong.then(|| match empty {
@@ -926,7 +950,7 @@ impl RenderOnce for AccountSignIn {
                                             false => error.clone().unwrap_or_default(),
                                         }),
                                     },
-                                    |kept, value| kept.key = value,
+                                    |kept, value| kept.form.key = value,
                                 ))
                                 .element(submit("add-key", said.add_key, &send).busy(saving))
                                 .when_some(another("another"), |row, another| row.element(another)),
@@ -1195,6 +1219,53 @@ mod tests {
         let another = named(cx, Role::Button, "Another folder…").expect("another folder");
         click(another.bounds.center(), cx);
         assert_eq!(*chosen.borrow(), 1);
+    }
+
+    /// A step come back to starts afresh, as each of the web's is a component of its own: a key typed isn't there again, and
+    /// what was wrong with one form is not said of the next.
+    #[test]
+    fn a_step_come_back_to_holds_nothing_typed_before() {
+        let key = || json!({ "kind": "key" });
+        let step = Rc::new(RefCell::new(key()));
+        let mut app = app();
+        let at = step.clone();
+        let cx = open(&mut app, move |_, _| {
+            let ways = json!({ "key": "API key" });
+            AccountSignIn::new("sign-in", props(at.borrow().clone(), ways))
+                .on_key(|_, _, _| {})
+                .on_done(|_, _, _| {})
+                .into_any_element()
+        });
+        let go = |next: serde_json::Value, cx: &mut VisualTestContext| {
+            *step.borrow_mut() = next;
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+        };
+        let field = |cx: &mut VisualTestContext| {
+            (nodes(cx).into_iter())
+                .find(|one| {
+                    one.node
+                        .label()
+                        .is_some_and(|name| name.contains("API key"))
+                })
+                .expect("the key's field")
+        };
+        let said = &althar_words::words().kit.setup.account_sign_in;
+        let add = named(cx, Role::Button, said.add_key).expect("Add");
+        click(add.bounds.center(), cx);
+        assert!(painted(cx).iter().any(|line| line == said.empty_key));
+        // Named next, its name is there: nothing is wrong with it.
+        go(json!({ "kind": "named", "name": "Work" }), cx);
+        assert!(!painted(cx).iter().any(|line| line == said.empty_name));
+        go(key(), cx);
+        assert!(!painted(cx).iter().any(|line| line == said.empty_key));
+        click(field(cx).bounds.center(), cx);
+        cx.simulate_input("sk-secret");
+        frame(cx);
+        assert!(!field(cx).node.value().unwrap_or_default().is_empty());
+        go(json!({ "kind": "choose" }), cx);
+        go(key(), cx);
+        assert_eq!(field(cx).node.value().unwrap_or_default(), "");
     }
 
     // "starts again from the name it comes with when it is signed in again after it stopped".

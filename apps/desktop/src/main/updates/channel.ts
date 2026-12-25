@@ -27,10 +27,22 @@ export const follow = (updater: Follows): void => {
 /** The feed that names the last Electron version once Althar is the native app. */
 const ELECTRONS = 'latest'
 
-/** Asks for the newest version, and where that can't be on this computer, for a patch of the Electron app's. */
+/** Whether an ask failed as the newest release has no feed by our name. */
+const unnamed = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && (error as { readonly code?: unknown }).code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND'
+
+/**
+ * Asks for the newest version, and where that can't be on this computer, for a patch of the Electron app's. A release with no feed
+ * by our name, as one cut before the release names both, is read by the name every one has: else nobody on this app would hear
+ * of it, nor of any after it.
+ */
 export const orPatches = async <T>(updater: Follows, ask: () => Promise<T>, cantBeHere: () => boolean): Promise<T> => {
-  const newest = await ask()
-  if (!cantBeHere()) return newest
+  try {
+    const newest = await ask()
+    if (!cantBeHere()) return newest
+  } catch (error) {
+    if (!unnamed(error)) throw error
+  }
   updater.channel = ELECTRONS
   updater.allowDowngrade = false
   try {

@@ -246,7 +246,7 @@ export const nativeDriver = (
           ALTHAR_WINDOW_SIZE: `${size.width}x${size.height}`,
           ALTHAR_DRIVER: windows ? 'stdin' : `socket:${socket}`,
           // Under the light and the mark, as a person's and as Electron's here: a driven app goes without them unasked.
-          ALTHAR_LAUNCH: 'play',
+          ALTHAR_LAUNCH: process.env.ALTHAR_LAUNCH ?? 'play',
         },
         stdio: [windows ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         // A group of its own, so what it starts ends with it.

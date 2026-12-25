@@ -22,6 +22,7 @@ use std::task::{Context, Poll, Waker};
 
 use althar_contract::{Call, Lane};
 use althar_store::sync::Runtime;
+use async_channel::Sender;
 use futures_lite::future::{BoxedLocal, FutureExt};
 
 use crate::api::Calls;
@@ -92,6 +93,8 @@ pub struct Read<T> {
     pub kept_for: Option<u64>,
     /// Whether two answers say the same: a screen is told only of one that says something else.
     same: Option<Same>,
+    /// Whether it is given up under way once nobody wants it ([`Read::given_up`]).
+    given_up: bool,
     _of: PhantomData<fn() -> T>,
 }
 
@@ -103,6 +106,7 @@ impl<T> Clone for Read<T> {
             stale_after: self.stale_after,
             kept_for: self.kept_for,
             same: self.same.clone(),
+            given_up: self.given_up,
             _of: PhantomData,
         }
     }
@@ -124,6 +128,7 @@ impl<T: 'static> Read<T> {
             stale_after: None,
             kept_for: Some(KEPT_FOR),
             same: None,
+            given_up: false,
             _of: PhantomData,
         }
     }
@@ -169,6 +174,13 @@ impl<T: 'static> Read<T> {
 
     pub fn kept_for(mut self, ms: Option<u64>) -> Read<T> {
         self.kept_for = ms;
+        self
+    }
+
+    /// Given up while it is under way once nobody watches it or waits on it, its call taken back from the workspace, as a
+    /// `queryFn` that takes TanStack's `signal` is: a search for each letter typed would hold back the last one's.
+    pub fn given_up(mut self) -> Read<T> {
+        self.given_up = true;
         self
     }
 }
@@ -231,6 +243,9 @@ struct Entry {
     stale_after: Option<u64>,
     kept_for: Option<u64>,
     same: Option<Same>,
+    given_up: bool,
+    /// Held for as long as the read under way is wanted: let go of, a read that is given up ends where it is.
+    wanted: Option<Sender<()>>,
     watchers: Vec<Watcher>,
     /// Who waits on the read under way, or the first.
     waiting: Vec<Rc<Slot>>,
@@ -242,6 +257,7 @@ impl Entry {
     fn read<T>(read: &Read<T>) -> Entry {
         Entry {
             same: read.same.clone(),
+            given_up: read.given_up,
             ..Entry::new(Some(read.fetch.clone()), read.stale_after, read.kept_for)
         }
     }
@@ -250,6 +266,8 @@ impl Entry {
         Entry {
             fetch,
             same: None,
+            given_up: false,
+            wanted: None,
             data: None,
             read_at: 0,
             failed: None,
@@ -381,6 +399,7 @@ impl Reads {
             if entry.fetch.is_none() {
                 entry.fetch = Some(read.fetch.clone());
                 entry.same = read.same.clone();
+                entry.given_up = read.given_up;
             }
             entry.watchers.push(Watcher {
                 id,
@@ -644,6 +663,7 @@ impl Reads {
             if entry.fetch.is_none() {
                 entry.fetch = Some(read.fetch.clone());
                 entry.same = read.same.clone();
+                entry.given_up = read.given_up;
             }
             entry.waiting.push(slot.clone());
             !entry.reading && (again || entry.data.is_none())
@@ -667,7 +687,7 @@ impl Reads {
 
     /// Begins a read of `key`, which nothing is reading.
     fn read_now(&self, key: &ReadKey, lane: Lane) {
-        let (fetch, turn, following) = {
+        let (fetch, turn, following, given_up) = {
             let mut entries = self.inner.entries.borrow_mut();
             let Some(entry) = entries.get_mut(key) else {
                 return;
@@ -677,7 +697,12 @@ impl Reads {
             };
             entry.reading = true;
             entry.behind = lane == Lane::Background;
-            (fetch, entry.turn, entry.following())
+            let given_up = entry.given_up.then(|| {
+                let (wanted, given_up) = async_channel::bounded(1);
+                entry.wanted = Some(wanted);
+                given_up
+            });
+            (fetch, entry.turn, entry.following(), given_up)
         };
         self.tell(&ReadEvent::Began(key.clone()));
         for told in following {
@@ -702,7 +727,20 @@ impl Reads {
                         fetch(&inner.calls, lane)
                     }
                 };
-                let answer = read.await;
+                let answer = match given_up {
+                    None => read.await,
+                    // Nothing is ever sent: it ends as what wants the read is let go of, and the read is dropped with it.
+                    Some(given_up) => {
+                        let given_up = async move { given_up.recv().await.ok() };
+                        match async { Some(read.await) }
+                            .or(async { given_up.await.and(None) })
+                            .await
+                        {
+                            Some(answer) => answer,
+                            None => return,
+                        }
+                    }
+                };
                 let Some(inner) = me.upgrade() else { return };
                 let reads = Reads { inner };
                 reads.landed(&key, turn, answer);
@@ -789,6 +827,12 @@ impl Reads {
                 return;
             };
             entry.watchers.retain(|watcher| watcher.id != id);
+            let wanted = !entry.watchers.is_empty() || !entry.waiting.is_empty();
+            if entry.given_up && entry.reading && !wanted {
+                entry.reading = false;
+                entry.turn += 1;
+                entry.wanted = None;
+            }
         }
         self.let_go_later(key);
     }
@@ -804,11 +848,15 @@ impl Reads {
             };
             let was = watcher.shown;
             watcher.shown = shown;
-            // Shown again: what the feed marked meanwhile is read now.
+            // Shown again: what the feed marked meanwhile is read now, and what failed, as only what shows is read again when
+            // the workspace is back.
             let comes = shown && !was;
             (
                 comes,
-                comes && entry.stale && !entry.reading && entry.fetch.is_some(),
+                comes
+                    && (entry.stale || entry.failed.is_some())
+                    && !entry.reading
+                    && entry.fetch.is_some(),
             )
         };
         if read {

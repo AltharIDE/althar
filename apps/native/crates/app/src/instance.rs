@@ -19,6 +19,7 @@ use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
 use std::path::Path;
 #[cfg(any(unix, test))]
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long either waits for the other's words, and a second launch for a first that is only starting to listen.
@@ -26,6 +27,16 @@ const SAID_WITHIN: Duration = Duration::from_secs(5);
 /// How long the first's window may take to answer before it is taken to have hung: longer than its runtime has to stop
 /// as it quits.
 const HUNG_AFTER: Duration = Duration::from_secs(25);
+/// How long one that says it is quitting may take to: an update's administrator's password among it, which nothing may cut short.
+const QUITS_WITHIN: Duration = Duration::from_secs(3 * 60);
+/// Whether this Althar is quitting: no launch is heard any more, and each waits for it to go.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// This Althar quits: each launch from now waits for it to go, and opens in its place.
+pub fn quits() {
+    QUITTING.store(true, Ordering::SeqCst);
+}
+
 /// The longest path a Unix socket's address holds.
 #[cfg(unix)]
 const MOST_SOCKET_PATH: usize = 100;
@@ -54,18 +65,20 @@ pub enum Claimed {
 
 /// Claims the profile whose window keeps its things in `folder`, or hands `arguments` to the launch that holds it.
 pub fn claim(folder: &Path, arguments: &[String]) -> io::Result<Claimed> {
-    claim_within(folder, arguments, HUNG_AFTER, &end)
+    claim_within(folder, arguments, (HUNG_AFTER, QUITS_WITHIN), &end)
 }
 
 /// [`claim`], with how long the first has to answer and what ends it, by its process's number, where it doesn't.
 fn claim_within(
     folder: &Path,
     arguments: &[String],
-    hung_after: Duration,
+    (hung_after, quits_within): (Duration, Duration),
     end: &dyn Fn(u32) -> io::Result<()>,
 ) -> io::Result<Claimed> {
     althar_web::frames::private_folder(folder)?;
-    let (began, mut ended) = (Instant::now(), None);
+    let began = Instant::now();
+    // Since when it has said nothing at all.
+    let (mut since, mut ended) = (began, false);
     loop {
         let mut lock = OpenOptions::new()
             .create(true)
@@ -79,9 +92,14 @@ fn claim_within(
             Err(TryLockError::Error(error)) => return Err(error),
         }
         match hand_over(folder, arguments, hung_after) {
-            Ok(true) => return Ok(Claimed::Second),
+            Ok(Handed::Heard) => return Ok(Claimed::Second),
+            // It is quitting, for as long as its runtime takes to stop or an update to go in: its lock is about to go.
+            Ok(Handed::Went) if began.elapsed() < quits_within => {
+                since = Instant::now();
+                std::thread::sleep(Duration::from_millis(50));
+            }
             // It took the arguments, and its window never said so. It holds the lock still, so the number is its own.
-            Ok(false) if ended.is_none() => {
+            Ok(Handed::Unheard | Handed::Went) if !ended => {
                 let mut said = String::new();
                 // Windows keeps what is locked from being read, so it is written beside it.
                 let read = match cfg!(windows) {
@@ -90,11 +108,13 @@ fn claim_within(
                 };
                 let first: u32 = read?.trim().parse().map_err(io::Error::other)?;
                 end(first)?;
-                ended = Some(Instant::now());
+                (ended, since) = (true, Instant::now());
             }
-            Ok(false) => return Err(io::Error::other("the Althar already open has hung")),
+            Ok(Handed::Unheard | Handed::Went) => {
+                return Err(io::Error::other("the Althar already open has hung"));
+            }
             // It is starting this moment and doesn't listen yet, or is only just gone.
-            Err(_) if ended.unwrap_or(began).elapsed() < SAID_WITHIN => {
+            Err(_) if since.elapsed() < SAID_WITHIN => {
                 std::thread::sleep(Duration::from_millis(50));
             }
             Err(error) => return Err(error),
@@ -174,7 +194,9 @@ fn first(folder: &Path, mut lock: File) -> io::Result<async_channel::Receiver<La
                         if launched
                             .send_blocking(Launched { arguments, heard })
                             .is_ok()
-                            && hears.recv_blocking().is_ok()
+                            && hears_in(&hears, || {
+                                QUITTING.load(Ordering::SeqCst) || launched.is_closed()
+                            })
                         {
                             let _ = (&stream).write_all(b"heard\n");
                         }
@@ -182,6 +204,20 @@ fn first(folder: &Path, mut lock: File) -> io::Result<async_channel::Receiver<La
             }
         })?;
     Ok(launches)
+}
+
+/// Waits for the window to say it heard: false where it never will, as `off` says or it was passed over.
+fn hears_in(hears: &async_channel::Receiver<()>, off: impl Fn() -> bool) -> bool {
+    loop {
+        match hears.try_recv() {
+            Ok(()) => return true,
+            Err(async_channel::TryRecvError::Closed) => return false,
+            Err(async_channel::TryRecvError::Empty) if off() => return false,
+            Err(async_channel::TryRecvError::Empty) => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
 }
 
 fn read_arguments(stream: &Stream, secret: &str) -> Option<Vec<String>> {
@@ -197,8 +233,18 @@ fn read_arguments(stream: &Stream, secret: &str) -> Option<Vec<String>> {
     serde_json::from_str(&line).ok()
 }
 
-/// Gives the launch that holds the profile this one's arguments: whether its window said it heard them in time.
-fn hand_over(folder: &Path, arguments: &[String], within: Duration) -> io::Result<bool> {
+/// What came of giving the launch that holds the profile this one's arguments.
+enum Handed {
+    /// Its window said it heard them.
+    Heard,
+    /// It said nothing for as long as it may take.
+    Unheard,
+    /// It went before it answered, as one quitting does.
+    Went,
+}
+
+/// Gives the launch that holds the profile this one's arguments.
+fn hand_over(folder: &Path, arguments: &[String], within: Duration) -> io::Result<Handed> {
     #[cfg(unix)]
     let (mut stream, secret) = (Stream::connect(socket_path(folder)?)?, "");
     #[cfg(windows)]
@@ -215,18 +261,16 @@ fn hand_over(folder: &Path, arguments: &[String], within: Duration) -> io::Resul
     stream.write_all(line.as_bytes())?;
     let mut answer = String::new();
     match BufReader::new(&stream).read_line(&mut answer) {
-        Ok(_) if answer.trim() == "heard" => Ok(true),
-        // It went before it answered, as one quitting does.
-        Ok(_) => Err(io::Error::other(
-            "the Althar already open didn't hear this launch",
-        )),
+        Ok(_) if answer.trim() == "heard" => Ok(Handed::Heard),
+        Ok(_) => Ok(Handed::Went),
+        Err(error) if error.kind() == io::ErrorKind::ConnectionReset => Ok(Handed::Went),
         Err(error)
             if matches!(
                 error.kind(),
                 io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
             ) =>
         {
-            Ok(false)
+            Ok(Handed::Unheard)
         }
         Err(error) => Err(error),
     }
@@ -320,7 +364,7 @@ mod tests {
             Err(io::Error::other("this test's own process"))
         };
         let within = Duration::from_millis(200);
-        assert!(claim_within(&folder, &[], within, &end).is_err());
+        assert!(claim_within(&folder, &[], (within, within), &end).is_err());
         assert_eq!(ended.get(), Some(std::process::id()));
         drop(launches);
         let _ = std::fs::remove_dir_all(&folder);
@@ -341,6 +385,54 @@ mod tests {
         let second = claim(&folder, &["one".to_owned()]).expect("handed over");
         assert!(matches!(second, Claimed::Second));
         assert_eq!(starting.join().unwrap(), ["one"]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_launch_one_quitting_passes_over_takes_its_place() {
+        let folder = folder("passed-over");
+        std::fs::create_dir_all(&folder).unwrap();
+        let lock = File::create(folder.join("instance.lock")).unwrap();
+        lock.lock().unwrap();
+        // The lock goes with the process: here, another's thread lets it go a moment after it passed the launch over.
+        let held = lock.try_clone().unwrap();
+        let launches = first(&folder, lock).unwrap();
+        let quitting = std::thread::spawn(move || {
+            drop(launches.recv_blocking().unwrap());
+            std::thread::sleep(Duration::from_millis(200));
+            held.unlock().unwrap();
+        });
+        assert!(matches!(claim(&folder, &[]), Ok(Claimed::First(_))));
+        quitting.join().unwrap();
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_launch_that_waited_for_one_to_quit_takes_its_place() {
+        let folder = folder("quitting");
+        std::fs::create_dir_all(&folder).unwrap();
+        let lock = File::create(folder.join("instance.lock")).unwrap();
+        lock.lock().unwrap();
+        // It hears nothing as it quits, for longer than a launch waits for one that says nothing at all, and goes, its lock a
+        // moment after its last word.
+        #[cfg(unix)]
+        let listener = Listener::bind(socket_path(&folder).unwrap()).unwrap();
+        #[cfg(windows)]
+        let listener = {
+            let listener = Listener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            std::fs::write(folder.join("instance.port"), format!("{port} secret\n")).unwrap();
+            listener
+        };
+        let quitting = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            std::thread::sleep(SAID_WITHIN + Duration::from_millis(500));
+            drop((stream, listener));
+            std::thread::sleep(Duration::from_millis(200));
+            drop(lock);
+        });
+        assert!(matches!(claim(&folder, &[]), Ok(Claimed::First(_))));
+        quitting.join().unwrap();
         let _ = std::fs::remove_dir_all(&folder);
     }
 

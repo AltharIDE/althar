@@ -9,8 +9,10 @@ use std::rc::Rc;
 use althar_contract::{Load, MemoryPressure, WorkspaceWorker};
 use althar_window::features::tabs::load::{LoadModel, glance_of, memory_of, opened_by};
 use althar_window::navigation::Place;
+use althar_window::shared::computers::chat_place::chat_place;
 use althar_window::shared::computers::workers::{WorkerState, load_worker_of, worker_state_of};
 use althar_window::shared::models::agents::brand_of;
+use althar_window::shared::words::{device, name_of};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use support::opened;
@@ -300,4 +302,25 @@ fn closed_it_draws_again_only_as_what_it_shows_moves() {
     reading.set(0.81);
     on.runtime.adjust(3_000);
     assert_eq!(on.told.get(), told + 1);
+}
+
+#[test]
+fn a_workspace_elsewhere_is_called_what_it_is_saved_as() {
+    let far = support::opened_as("far", Default::default());
+    let title = |workspace: &althar_client::Workspace| name_of(workspace).title;
+    assert_eq!(title(&far.workspace), "This workspace");
+    far.workspace.name(Some("runner-1".into()));
+    assert_eq!(title(&far.workspace), "runner-1");
+    // This computer's own is called so whatever it is told.
+    let here = opened();
+    here.workspace.name(Some("runner-1".into()));
+    assert_eq!(title(&here.workspace), device().This);
+    // The person's chats go by the same name.
+    let machine = serde_json::from_value(json!({
+        "chats": { "computer": "runner", "projectId": "p0" }, "cores": 8, "disk": null, "git": null,
+        "memory": 32. * GIB, "system": "linux",
+    }))
+    .unwrap();
+    let place = chat_place(&far.workspace, Some(&machine)).unwrap();
+    assert_eq!(place.computer, "runner-1");
 }

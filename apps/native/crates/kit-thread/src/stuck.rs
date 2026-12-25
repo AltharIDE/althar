@@ -20,6 +20,7 @@ use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -75,8 +76,12 @@ impl StuckResult {
     }
 }
 
+/// How a step handed to an agent says so, by the agent's short name.
+#[derive(Clone, Copy, Debug)]
+pub struct Retried(pub fn(&str) -> String);
+
 /// The words a stuck step says, where the consumer's differ from the kit's.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StuckWords {
     pub kicker: Option<SharedString>,
@@ -90,6 +95,9 @@ pub struct StuckWords {
     pub tell: Option<SharedString>,
     pub abandoned: Option<SharedString>,
     pub told: Option<SharedString>,
+    /// Handed to an agent, by its short name.
+    #[serde(skip)]
+    pub retried: Option<Retried>,
 }
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -123,6 +131,7 @@ pub struct Stuck {
     output: Option<StuckOutput>,
     hand_on: Option<StuckHandOn>,
     on_tell: Option<OnTell>,
+    unsent: Option<SharedString>,
     on_again: Option<Then>,
     primary: Option<StuckWay>,
     fix: Option<(SharedString, Then)>,
@@ -153,6 +162,7 @@ impl Stuck {
             output: None,
             hand_on: None,
             on_tell: None,
+            unsent: None,
             on_again: None,
             primary: None,
             fix: None,
@@ -202,6 +212,12 @@ impl Stuck {
 
     pub fn on_tell(mut self, on: impl Fn(SharedString, &mut Window, &mut App) + 'static) -> Stuck {
         self.on_tell = Some(Rc::new(on));
+        self
+    }
+
+    /// What the person told the agent, where it didn't go through: there again, to be sent.
+    pub fn unsent(mut self, note: Option<SharedString>) -> Stuck {
+        self.unsent = note;
         self
     }
 
@@ -319,9 +335,10 @@ impl RenderOnce for Stuck {
         let kit = words().kit.thread.stuck;
         let id = self.id.clone();
         let default_result = self.default_result.clone();
+        let telling = self.unsent.is_some();
         let kept = window.use_keyed_state((id.clone(), "stuck"), cx, move |_, _| Kept {
             result: default_result,
-            telling: false,
+            telling,
             answered_here: false,
         });
         let controlled = self.result.is_some();
@@ -337,7 +354,10 @@ impl RenderOnce for Stuck {
         if let Some(result) = result {
             let said: SharedString = match &result {
                 StuckResult::Told { .. } => say(&text.told, kit.told),
-                StuckResult::Retried { agent } => kit.retried(&agent.short).into(),
+                StuckResult::Retried { agent } => match text.retried {
+                    Some(Retried(own)) => own(&agent.short).into(),
+                    None => kit.retried(&agent.short).into(),
+                },
                 StuckResult::Again => say(&text.trying_again, kit.trying_again),
                 StuckResult::Abandoned => say(&text.abandoned, kit.abandoned),
             };
@@ -584,6 +604,7 @@ impl RenderOnce for Stuck {
                                 window.refresh();
                             },
                         )
+                        .when_some(self.unsent, |form, note| form.unsent(note))
                         .text(NoteFormText {
                             placeholder: Some(say(&text.tell_placeholder, kit.tell_placeholder)),
                             submit: Some(say(&text.send, kit.send)),
@@ -614,7 +635,12 @@ impl RenderOnce for Stuck {
                     );
                 }
                 // `.foot`: the row wraps where its buttons don't fit.
-                card = card.child(el(&STYLES, "foot").style("display", "flex").styling(foot));
+                card = card.child(
+                    el(&STYLES, "foot")
+                        .style("display", "flex")
+                        .holding()
+                        .styling(foot),
+                );
             }
             _ => {}
         }
@@ -743,6 +769,30 @@ mod window_tests {
     }
 
     #[test]
+    fn what_was_told_and_did_not_go_through_is_there_again() {
+        use std::{cell::RefCell, rc::Rc};
+        let told: Rc<RefCell<Vec<String>>> = Rc::default();
+        let mut app = app();
+        let cx = open(&mut app, {
+            let told = told.clone();
+            move |_, _| {
+                let told = told.clone();
+                div()
+                    .w(px(700.))
+                    .child(
+                        Stuck::new("stuck", "Verify", "The checkout tests keep failing.")
+                            .on_tell(move |note, _, _| told.borrow_mut().push(note.to_string()))
+                            .unsent(Some("Keep the old cache".into())),
+                    )
+                    .into_any_element()
+            }
+        });
+        let send = althar_words::words().kit.thread.stuck.send;
+        press(Role::Button, send, cx);
+        assert_eq!(*told.borrow(), ["Keep the old cache"]);
+    }
+
+    #[test]
     fn answered_it_folds_to_a_line_and_undo_brings_the_card_back() {
         let mut app = app();
         let (again, undone) = (Count::default(), Count::default());
@@ -790,5 +840,35 @@ mod window_tests {
             crate::flow_test::frame(cx);
             assert_eq!(noting(cx), open, "{key}");
         }
+    }
+
+    /// `StuckCall.tsx`: a review handed to another agent is reviewed with it, not continued.
+    #[test]
+    fn a_step_handed_on_says_so_in_the_consumers_words() {
+        use althar_kit::primitives::ModelInfo;
+        use gpui_kit::IntoElement as _;
+
+        use super::{Retried, Stuck, StuckResult, StuckWords};
+        let said = |words: StuckWords| {
+            let mut app = crate::harness::app();
+            let cx = crate::harness::open(&mut app, move |_, _| {
+                Stuck::new("stuck", "Review", "It stopped.")
+                    .result(Some(StuckResult::Retried {
+                        agent: ModelInfo {
+                            short: "Codex".into(),
+                            ..ModelInfo::default()
+                        },
+                    }))
+                    .text(words.clone())
+                    .into_any_element()
+            });
+            crate::harness::page(cx)
+        };
+        let own = said(StuckWords {
+            retried: Some(Retried(|agent| format!("Reviewing with {agent}"))),
+            ..StuckWords::default()
+        });
+        assert!(own.contains("Reviewing with Codex"), "{own}");
+        assert!(said(StuckWords::default()).contains("Continuing with Codex"));
     }
 }
