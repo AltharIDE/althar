@@ -14,7 +14,7 @@ Most were found by reading. The run's secret given to a page was also seen on th
 | `desktop.json` that couldn't be read was written anew with the one key changed. | Every other preference gone. | Left alone where it can't be read; put beside where it is damaged. Electron's main still writes over it: not changed. |
 | Small files took their name before their bytes were on the disk: the state, `desktop.json`, and on Windows the key that opens every secret. | After a power cut, an empty file. | One way to write them, `althar_client::kept`. |
 | A page beside a conversation could give its own navigation a run's secret, by `window.open` or `history.back()` to an address the person had typed. | A site they went on to could send the run on their worker a request, though not read its answer. | Only what Althar itself asked for carries it (`web-helper/src/schemes.rs`). |
-| Trusting a worker's host key read `known_hosts` and wrote it anew. One that couldn't be read was replaced by one line. | Every host trusted before unknown again; with no `~/.ssh`, "Running" for ever. | Added to its end, and said where it can't be. Electron does the same: not changed. |
+| Trusting a worker's host key read `known_hosts` and wrote it anew. One that couldn't be read was replaced by one line. | Every host trusted before unknown again; with no `~/.ssh`, "Running" for ever. | Added to its end, and said where it can't be. |
 
 ## Stops, or never starts
 
@@ -76,12 +76,24 @@ Most were found by reading. The run's secret given to a page was also seen on th
 | What was wrong | What the person met | Now |
 | --- | --- | --- |
 | Selecting words with the pointer held past a conversation that had gone out of sight, squeezed by the window or a panel, looked for a place in it to scroll. | Althar ended. | It scrolls nothing. |
-| An answer that didn't go through made its card afresh, without the words sent with it: what to do instead of what was denied, and what a stuck step's lead was told. | What they wrote gone. Electron does the same: not changed. | The card has them again to send, and takes focus only where nothing has it. |
-| Home's composer, and a project's for an aside, took back words that didn't go only where nothing had been written since. | The message gone, once another was begun. Home's is the same in Electron: not changed. | Both are there, the one that came back after. |
-| Instructions whose save was refused went back over what had been written since. | The later words gone. Electron does the same: not changed. | The later ones stay, with why the save failed. |
-| A project's run dragged in the list kept its place, not which it was. | One added or dropped meanwhile, another run moved, and was kept so. Electron does the same: not changed. | It goes back, and nothing moves. |
+| An answer that didn't go through made its card afresh, without the words sent with it: what to do instead of what was denied, and what a stuck step's lead was told. | What they wrote gone. | The card has them again to send, and takes focus only where nothing has it. |
+| Home's composer, and a project's for an aside, took back words that didn't go only where nothing had been written since. | The message gone, once another was begun. | Both are there, the one that came back after. |
+| Instructions whose save was refused went back over what had been written since. | The later words gone. | The later ones stay, with why the save failed. |
+| A project's run dragged in the list kept its place, not which it was. | One added or dropped meanwhile, another run moved, and was kept so. | It goes back, and nothing moves. |
+| A file's diff is read again whenever an agent changes any file of the task, and the box a comment on its lines was being written in went with it. | The comment gone, half written, as often as the agent worked. | It follows its lines where they are now, stands over the file where they are gone, and is made of the lines it showed. Taken to other lines, it goes with its words. |
+| An issue's or a review's draft being reworded closed its form as the save ended, whatever came of it. | The issue or the review rewritten, gone. | The form stays on what they wrote. |
+| A project's note, or a goal, changed where it stands and refused went back as it was. | Their words gone. | It is open again on them, until said again or put back. |
+| A field opened on words had its caret before them. | A gathered comment opened to change took what was typed in front. Only the native app. | The caret is after them. |
+| Searching a PDF's pages took its places from the words in small letters, which a letter such as İ makes longer; and a command's option was cut by its name's length, not as typed. | Althar would end. Only the native app; only the gallery draws those pages. | Places are the words' own. |
 
-Left:
+All but the last two were Electron's too, and are mended in both, but for the first, which was only native.
 
-- **A project's note** changed and refused goes back as it was, with why, and without what was written.
-- **Searching a PDF's pages** in the kit takes its places from the words in lower case, which a letter such as İ makes longer, and would end the app. Only the gallery draws those pages.
+Read since, for the same faults: the kit's composer, outputs, chrome and screens, whole where they keep something between frames. A press is never made twice by two presses before a frame: the vendored GPUI draws a window that has changed before it hears the next.
+
+Left, the same in Electron:
+
+- **A name refused** (a task's, a project's, an account's, an automation's) goes back as it was, with why, and without what was typed: one line.
+- **A stack of permissions** starts afresh where one answer didn't go through, on the first that waits: a note being written on another by then is gone.
+- **A comment half written on one file's lines** goes as another file is opened.
+
+Not read closely: the window's own views past what they send and what they index; of those, the task's, the project's conversation's, the board's and the home's are the longest.
