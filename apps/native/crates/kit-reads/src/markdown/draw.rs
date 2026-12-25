@@ -568,6 +568,20 @@ impl Drawing<'_> {
         }
     }
 
+    /// The text's block `at`, in its root: its parts are known by its place in the text, and so is it, however many of those
+    /// before it are drawn, or words selected in it would be another's as it scrolls.
+    pub fn top_block(&mut self, parent: El, at: usize, node: &Node) -> El {
+        self.made = at << PLACES;
+        if matches!(node, Node::Html(_)) && self.file.is_some() {
+            return self.block_in(parent, node);
+        }
+        let id = ElementId::NamedChild(Arc::new(self.id.clone()), format!("block-{at}").into());
+        match self.block(node) {
+            Drawn::El(el) => parent.child(el.known_by(id)),
+            drawn => drawn.add_to(parent),
+        }
+    }
+
     /// Adds a list's item to it, told which it is where those before it may not be drawn.
     fn item(&mut self, out: El, item: &Node, loose: bool, which: Option<usize>) -> El {
         let Node::ListItem(item) = item else {
@@ -710,6 +724,8 @@ impl Drawing<'_> {
                 out
             }
             Node::Table(table) => {
+                // Before its cells' parts, each of which takes some: as a row is added, it is the same table.
+                let id = self.next_id("table");
                 let mut rows = table.children.iter().filter_map(|row| match row {
                     Node::TableRow(row) => Some(&row.children),
                     _ => None,
@@ -729,7 +745,6 @@ impl Drawing<'_> {
                         AlignKind::None => None,
                     })
                     .collect();
-                let id = self.next_id("table");
                 return Drawn::Any(
                     Table::new(id, head, body)
                         .align(align)
@@ -960,7 +975,10 @@ pub(super) fn code_block(copy: ElementId, text: &str, longs: Option<&Longs>) -> 
                 host,
                 (parts.len(), 0.),
                 guess,
-                |pre, at| pre.child(code(&text[parts[at].clone()]).style("display", "block")),
+                |pre, at| {
+                    let part = code(&text[parts[at].clone()]).style("display", "block");
+                    pre.child(part.id((copy.clone(), format!("part-{at}"))))
+                },
             )
         }
     };

@@ -169,13 +169,14 @@ impl Field {
             kept.history = history.cloned();
         });
         if let Some(value) = from_outside {
-            put_words(
-                &field,
-                history::ComposerWords::caret_at_end(value.to_string()),
-                true,
-                window,
-                cx,
-            );
+            let words = history::ComposerWords::caret_at_end(value.to_string());
+            // Emptied as its message is sent, the history knows no words: these are where it begins, and Undo brings
+            // back none of those that went.
+            let sent = history.filter(|history| history.borrow().known().is_none());
+            put_words(&field, words.clone(), sent.is_none(), window, cx);
+            if let Some(history) = sent {
+                history.borrow_mut().wrote(words.clone(), words, None);
+            }
         } else if let Some(history) = history {
             // Where the caret is in the words, for what is put in from outside the field to go there, as the web
             // keeps it as the field is left.

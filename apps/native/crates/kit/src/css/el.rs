@@ -278,6 +278,13 @@ impl El {
         self
     }
 
+    /// [`El::id`], where it has none of its own yet: for one of many of which only some are drawn, who else would be known
+    /// by how many are drawn before it.
+    pub fn known_by(mut self, id: impl Into<ElementId>) -> El {
+        self.id = self.id.or_else(|| Some(id.into()));
+        self
+    }
+
     /// Draws it on `host`, an element the component made with its role, its focus and its handlers. The host's id
     /// is its own, as [`El::id`] says it, unless it is given another.
     pub fn on(mut self, host: Stateful<Div>) -> El {
