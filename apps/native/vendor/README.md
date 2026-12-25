@@ -924,6 +924,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    drawn over the window (a popover's content) has the part that put it there drawn, not all, and a focus that moved as a
    frame was drawn has drawn what asked where it is (`Window::draw_what_changed`). A handler that tells of one change and
    then asks for another nothing sees, as a `Cell`, has to update an entity or ask for all (`refresh_whole`).
+   What a handler puts off, and each that waits for the next frame, begins as a handler of its own, and has told nothing yet.
 218. **A sign drawn before its letters is where they start, on a Mac too** (`gpui`, `gpui_platform_apple`). CoreText names the
     vowel sign of क्षि by its own place and draws it first, so words selected from their line's left edge were copied
     without its letters. Each glyph of what reads from the left is now at no later a place than those drawn after it, as
