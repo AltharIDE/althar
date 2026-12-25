@@ -109,7 +109,7 @@ const SHORTCUTS = [
 const SIZES = [
   [1280, 840],
   [880, 600],
-  [720, 520],
+  [900, 640],
   [1440, 900],
   [1000, 700],
 ] as const
@@ -257,4 +257,30 @@ export const shortest = async <T>(
     }
   }
   return kept
+}
+
+/** What stands in the window where something was drawn stale, as the app's log says it (settling.rs): as it was, and drawn whole. */
+export const whereStale = (said: string, before: Tree, after: Tree): string => {
+  const places = [...said.matchAll(/bounds: Bounds \{ origin: Point \{ x: (-?[\d.]+)px \(scaled\), y: (-?[\d.]+)px \(scaled\)/g)]
+  // The first of each side is its own box; the rest are what cuts it.
+  const [first, last] = [
+    places[0],
+    said.includes('drawn whole') ? places.find((one) => one.index > said.indexOf('drawn whole')) : undefined,
+  ]
+  return [
+    ['it was', before, first],
+    ['whole', after, last],
+  ]
+    .flatMap(([when, tree, at]) => {
+      if (at === undefined) return []
+      const { scale, elements, texts } = tree as Tree
+      const [x, y] = [Number((at as RegExpExecArray)[1]) / scale + 1, Number((at as RegExpExecArray)[2]) / scale + 1]
+      const holds = (one: Box) => x >= one.x && x < one.x + one.width && y >= one.y && y < one.y + one.height
+      const around = elements.filter((one) => one.visible && holds(one.bounds)).slice(-3)
+      const words = texts.filter((one) => one.visible && holds(one.bounds)).map((one) => JSON.stringify(one.text.slice(0, 60)))
+      return [
+        `${when as string} at ${Math.round(x)}, ${Math.round(y)}: ${[...around.map((one) => `${one.role} ${JSON.stringify(one.label)}`), ...words].join(' › ')}`,
+      ]
+    })
+    .join('; ')
 }

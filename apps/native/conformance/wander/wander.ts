@@ -23,11 +23,11 @@ import { parseArgs } from 'node:util'
 
 import { type App, expect, type Loc } from '../../../desktop/e2e/driver/driver'
 import { ELECTRON, launchElectron } from '../../../desktop/e2e/driver/electron'
-import { connectGitHub, openFirstProject, startTask } from '../../../desktop/e2e/driver/flows'
+import { connectGitHub, openFirstProject, say, startTask } from '../../../desktop/e2e/driver/flows'
 import { launchNative, NATIVE, PROCESS } from '../../../desktop/e2e/driver/native'
 import { keystroke, nameOf, type Tree } from '../../../desktop/e2e/driver/nativeTree'
 import { author, repository } from '../../../desktop/tests/repository'
-import { chanceOf, chosen, partsOf, saidOf, shortest, type Step, wrongIn } from './steps'
+import { chanceOf, chosen, partsOf, saidOf, shortest, type Step, whereStale, wrongIn } from './steps'
 
 const { values } = parseArgs({
   options: {
@@ -42,7 +42,7 @@ const { values } = parseArgs({
   },
 })
 const out = resolve(values.out ?? join(import.meta.dir, '../out/wander'))
-const say = (words: string) => void process.stdout.write(`${words}\n`)
+const print = (words: string) => void process.stdout.write(`${words}\n`)
 
 /** How long a step may take to be answered, and the window drawn after it, in ms. */
 const ANSWERS = 2000
@@ -50,6 +50,8 @@ const ANSWERS = 2000
 const RESTS = 50
 /** The most frames a window at rest asks for in `IDLE` ms: a caret blinks twice a second. */
 const [IDLE, FRAMES] = [2000, 6]
+/** Words beside what moves without end, by design. */
+const BREATHES = /needs? you|waits? on you|running|ready to accept|in progress|working/i
 /** How often, in steps, the walk comes back to Home, for what the app holds there. */
 const HOMES = 250
 
@@ -66,7 +68,10 @@ const env = {
 
 const launched = (kind: string) => (kind === 'electron' ? launchElectron : launchNative)(HOME, env, {})
 
-/** The home walked through: a project with a task done and its pull request, one that asks the person, and one at work. */
+/**
+ * The home walked through: a project with a task done and its pull request, one that asks the person, and one at work; or,
+ * quiet, one where nothing works and nothing waits.
+ */
 const seeded = async (kind: string) => {
   rmSync(HOME, { recursive: true, force: true })
   mkdirSync(HOME, { recursive: true })
@@ -84,10 +89,13 @@ const seeded = async (kind: string) => {
     await window.setSize(1280, 840)
     await openFirstProject(app, repo)
     await connectGitHub(window)
-    await startTask(window, 'Round refunds to the cent', '[lead:finish] [lead:edit]')
-    await expect(window.getByText('PR #1')).toBeVisible({ timeout: 120_000 })
-    await startTask(window, 'Ask before a partial refund', '[lead:ask] [lead:finish]')
-    if (!values.quiet) await startTask(window, 'Count what the partners owe', '[lead:wait]')
+    if (values.quiet) await say(window, 'What does this repository do?')
+    else {
+      await startTask(window, 'Round refunds to the cent', '[lead:finish] [lead:edit]')
+      await expect(window.getByText('PR #1')).toBeVisible({ timeout: 120_000 })
+      await startTask(window, 'Ask before a partial refund', '[lead:ask] [lead:finish]')
+      await startTask(window, 'Count what the partners owe', '[lead:wait]')
+    }
     await window.still()
   } finally {
     await app.close()
@@ -201,7 +209,10 @@ const native = async (
     const now = await tree()
     const layer = now?.elements.find((one) => one.visible && ['dialog', 'alertdialog', 'menu'].includes(one.role ?? ''))
     if (layer !== undefined) found(`a ${layer.role} stays after Escape: ${JSON.stringify(layer.label)}`)
-    if (!values.quiet) return
+    if (!values.quiet || now === undefined) return
+    // What waits on the person, or works, breathes for as long as it does (`LiveDot`), and what the walk asked for may.
+    const breathes = (one: string | null) => one !== null && BREATHES.test(one)
+    if (now.elements.some((one) => one.visible && breathes(one.label)) || now.texts.some((one) => one.visible && breathes(one.text))) return
     let idle: Record<string, unknown> | undefined
     // Whatever it was doing has a while to end.
     for (let time = 0; time < 6; time++) {
@@ -237,11 +248,27 @@ const native = async (
       if (step === undefined) break
       steps.push(step)
       await take(step, now, asked)
+      if (name === 'taken' && !gone) {
+        // As the step leaves it, and once it has been drawn whole: what isn't the same was stale (`tree` draws it whole too).
+        for (const [when, ms] of [
+          ['', 250],
+          ['-rested', 900],
+        ] as const) {
+          await wait(ms)
+          await app.window.screenshot({ path: join(out, 'native', `${String(steps.length).padStart(3, '0')}${when}.png`) }).catch(() => {})
+        }
+      }
       // A moment, as a person takes; now and then long enough for the window to be drawn whole (settling.rs).
       await wait(steps.length % 5 === 0 ? 600 : 40)
+      const before = now
       now = await tree()
       if (now !== undefined) for (const what of wrongIn(now)) found(what)
-      for (const line of heard()) found(line.trim())
+      for (const line of heard())
+        found(
+          /stale in the window/.test(line)
+            ? `stale in the window: ${whereStale(line, before, now ?? before)}; ${line.trim().slice(0, 60)}`
+            : line.trim(),
+        )
       if (steps.length % RESTS === 0 && !gone && !stopped) {
         await resting()
         if (steps.length % HOMES === 0) memory.push(await held())
@@ -297,6 +324,7 @@ const inElectron = async (steps: ReadonlyArray<Step>) => {
   try {
     await window.setSize(1280, 840)
     await window.go('#/')
+    await window.still()
     let size: readonly [number, number] = [1280, 840]
     for (const [at, step] of steps.entries()) {
       const place = ([x, y]: readonly [number, number]) => [x * size[0], y * size[1]] as const
@@ -329,7 +357,7 @@ const inElectron = async (steps: ReadonlyArray<Step>) => {
         (error: unknown) => `  — ${String(error).split('\n')[0]}`,
       )
       await wait(300)
-      say(`${String(at + 1).padStart(4)}  ${saidOf(step)}${went}`)
+      print(`${String(at + 1).padStart(4)}  ${saidOf(step)}${went}`)
       await window.screenshot({ path: join(out, 'electron', `${String(at + 1).padStart(3, '0')}.png`) })
     }
   } finally {
@@ -342,22 +370,24 @@ const again = (steps: ReadonlyArray<Step>) => (_: Tree, taken: number) => steps[
 
 /** Says what a walk came to, each fault with its steps, cut down where there is time. */
 const reported = async (label: string, walk: Walk, until: number) => {
-  say(`${label}: ${walk.steps.length} steps, ${walk.faults.length} faults; on Home it held ${walk.memory.join(', ')} MB`)
+  print(`${label}: ${walk.steps.length} steps, ${walk.faults.length} faults; on Home it held ${walk.memory.join(', ')} MB`)
   for (const [index, fault] of walk.faults.entries()) {
     const name = `${values.quiet ? 'quiet-' : ''}${label}-${index + 1}`
     let steps = walk.steps.slice(0, fault.at)
     writeFileSync(join(out, `${name}.json`), `${JSON.stringify(steps)}\n`)
-    say(`\n${name}, after ${fault.at} steps: ${fault.what}`)
-    const [kind, by] = [kindOf(fault.what), Math.min(until, Date.now() + Number(values.shrink) * 60_000)]
-    const shows = async (some: ReadonlyArray<Step>) =>
-      (await native('', again(some), (one) => kindOf(one.what) === kind)).faults.some((one) => kindOf(one.what) === kind)
+    print(`\n${name}, after ${fault.at} steps: ${fault.what}`)
+    const by = Math.min(until, Date.now() + Number(values.shrink) * 60_000)
+    // What is stale is of when it is looked at, and seldom in the same place: anything stale is the same fault.
+    const kind = (what: string) => (what.startsWith('stale') ? 'stale' : kindOf(what))
+    const same = (one: Fault) => kind(one.what) === kind(fault.what)
+    const shows = async (some: ReadonlyArray<Step>) => (await native('', again(some), same)).faults.some(same)
     if (Date.now() < by) {
       if (await shows(steps)) {
         steps = [...(await shortest(steps, shows, () => Date.now() > by))]
         writeFileSync(join(out, `${name}.short.json`), `${JSON.stringify(steps)}\n`)
-      } else say('  Not again from the same steps: it is of when they came.')
+      } else print('  Not again from the same steps: it is of when they came.')
     }
-    for (const step of steps.slice(-20)) say(`  ${saidOf(step)}`)
+    for (const step of steps.slice(-20)) print(`  ${saidOf(step)}`)
   }
   return walk.faults.length
 }
@@ -370,7 +400,7 @@ const walked = async (seed: number, most: number, until: number) => {
   return reported(String(seed), walk, until)
 }
 
-mkdirSync(join(out, 'electron'), { recursive: true })
+for (const app of ['electron', 'native']) mkdirSync(join(out, app), { recursive: true })
 // What is seeded is by the app walked, and kept while this runs.
 await seeded(values.app)
 if (values.take !== undefined) {
