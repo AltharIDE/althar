@@ -13,6 +13,7 @@ const ELSEWHERE: Readonly<Record<string, string>> = {
   real: 'by hand, with a real agent',
   realArtifact: 'by hand, with a real agent',
   realDay: 'by hand, on a repository of the person’s own',
+  screenProbe: 'by hand',
   realDesktop: 'native-specs.yml, on a desktop of its own',
   realDictation: 'by hand, with a real model and voice',
   realTimings: 'by hand, with a real agent',
