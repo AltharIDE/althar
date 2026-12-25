@@ -13,7 +13,7 @@
  *
  *   bun conformance/budget/budget.ts <scenario…|all> [--app electron|native] [--window 1100x800] [--settle 45]
  *     [--samples 5] [--every 5] [--wait 600] [--reseed] [--build] [--shots] [--undriven] [--cold] [--runtime <regex>]
- *     [--node <path>] [--out <dir>] [-- <the native app's command…>]
+ *     [--node <path>] [--out <dir>] [--maps] [-- <the native app's command…>]
  *   bun conformance/budget/budget.ts --compare [<scenario…>] [--out <dir>]
  *   bun conformance/budget/budget.ts --list
  *
@@ -23,7 +23,8 @@
  * executable (another agent's end-to-end run, from the same build) makes it read low: a phase waits up to --wait
  * seconds for there to be none, and the result says where there was one all the same. --reseed seeds the profiles again rather than putting back the kept ones; --build builds
  * the desktop app first, as `bun run test:e2e` does; --shots saves what the window shows after each phase beside the
- * result. --cold skips the warm launch and launches with neither cache, as the first launch of a version.
+ * result, and --maps, on Linux, the kernel's list of what the app's first process has mapped, for kinds.ts to say by kind.
+ * --cold skips the warm launch and launches with neither cache, as the first launch of a version.
  * The native app's command is, unless given, `althar-native` in Cargo's folder of what ships, `dist` (CARGO_TARGET_DIR, or
  * apps/native/target); --runtime picks its runtime by its command line, and --node gives it the Node to run its runtime
  * on (`ALTHAR_NODE`). --undriven measures the native app's window as it opens where its driver can't take the
@@ -34,7 +35,7 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { cpus, release, tmpdir, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -87,6 +88,7 @@ const { values, positionals } = parseArgs({
     out: { type: 'string' },
     compare: { type: 'boolean', default: false },
     list: { type: 'boolean', default: false },
+    maps: { type: 'boolean', default: false },
   },
 })
 const out = resolve(values.out ?? join(native, 'conformance/out/budget'))
@@ -242,6 +244,11 @@ const phase = async (name: string, on: Driver, taken = count, settling = settle 
   return summarise(name, samples)
 }
 
+/** Keeps what the app's first process has mapped as a phase ends, for kinds.ts to read. */
+const keepMaps = (folder: string, name: string, on: Driver) => {
+  if (values.maps && process.platform === 'linux') copyFileSync(`/proc/${on.root()}/smaps`, join(folder, `${app}-${name}.smaps`))
+}
+
 const run = async (scenario: Scenario) => {
   const startedAt = new Date().toISOString()
   const ran = build()
@@ -319,12 +326,14 @@ const run = async (scenario: Scenario) => {
     const reached = await taking(on, scenario.screen)
     if (reached !== undefined) timings.screen = reached
     phases.push(await phase('settled', on))
+    keepMaps(folder, 'settled', on)
     if (values.shots) await on.shot(join(folder, `${app}-settled.png`))
     if (scenario.interaction !== undefined && driven) {
       const took = await taking(on, scenario.interaction.steps)
       if (took !== undefined) {
         timings[scenario.interaction.name] = took
         phases.push(await phase(scenario.interaction.name, on))
+        keepMaps(folder, scenario.interaction.name, on)
         if (values.shots) await on.shot(join(folder, `${app}-${scenario.interaction.name}.png`))
       }
     }

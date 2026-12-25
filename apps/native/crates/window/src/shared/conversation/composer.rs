@@ -187,10 +187,23 @@ impl<S: Head> Composer<S> {
         self.picks_now().sources()
     }
 
-    /// The words with each pick in them as the agent names it, for what the screen sends itself (a new aside's first
-    /// words).
+    /// The words with each pick in them as the agent names it.
     pub fn said_as(&self, words: &str) -> String {
         self.picks_now().said(words)
+    }
+
+    /// What the composer holds with `body`, taken from it as one message for what the screen sends itself (a new aside's
+    /// first words), its picks as the agent names them; none where some of it can't go yet, when the composer says why and
+    /// keeps it all.
+    pub fn take(&self, receiver: &Receiver, body: &str) -> Option<Message> {
+        take_message(
+            &self.draft,
+            &self.images,
+            &self.comments,
+            &self.previews,
+            receiver,
+            &self.said_as(body),
+        )
     }
 
     /// Sends what the composer holds, to the agent picked to take over where one is, else as `sending` says. One Althar

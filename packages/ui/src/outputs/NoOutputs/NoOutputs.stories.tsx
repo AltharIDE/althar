@@ -51,7 +51,7 @@ export const Working: Story = {
 }
 /** A file's name longer than its line is cut with …, and its title says the whole of it. */
 export const LongName: Story = {
-  args: { looked: [`src/${LONG_WORD}.ts`, ...LOOKED] },
+  args: { looked: [`${LONG_WORD}.ts`, ...LOOKED] },
   play: async ({ canvas }) => {
     await keepsIn(canvas.getByRole('list'))
   },
