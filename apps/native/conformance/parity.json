@@ -10,14 +10,14 @@
       "native": 30
     },
     "channels": {
-      "all": 163,
-      "native": 159,
+      "all": 165,
+      "native": 161,
       "bySpecs": 111,
-      "byTests": 49
+      "byTests": 50
     },
     "classes": {
-      "all": 5439,
-      "named": 5179,
+      "all": 5441,
+      "named": 5181,
       "drawn": 4809
     },
     "motions": {
@@ -257,6 +257,10 @@
     "althar:storage-show": {
       "to": "app/src/window_host.rs#show_storage",
       "test": "window/tests/settings_host.rs"
+    },
+    "althar:licences": {
+      "to": "app/src/window_host.rs#licences",
+      "unreached": "No test opens the notices, which a packaged app alone has"
     },
     "althar:task-folders": {
       "to": "app/src/task_folders.rs#read",
@@ -613,6 +617,10 @@
     "althar:quit-ask": {
       "to": "window/src/features/quit/mod.rs#ask",
       "specs": ["inTray", "quit", "terminal"]
+    },
+    "althar:preferences-kept": {
+      "to": "window/src/shared/window/preferences.rs#set",
+      "test": "window/tests/settings_preferences.rs"
     },
     "althar:feature-flags": {
       "to": "shell/src/preferences/flags.rs#now",
@@ -1817,10 +1825,10 @@
       "unreached": ["field"]
     },
     "chrome/BackCrumb/BackCrumb.module.css": {
-      "classes": 10,
+      "classes": 11,
       "specs": ["abandon", "abandonMerged", "about"],
       "stories": true,
-      "unreached": ["field"]
+      "unreached": ["to", "field"]
     },
     "home/WorkTicks/WorkTicks.module.css": {
       "classes": 4,
@@ -2104,9 +2112,10 @@
       "stories": true
     },
     "setup/FirstConnections/FirstConnections.module.css": {
-      "classes": 14,
+      "classes": 15,
       "specs": ["abandon", "abandonMerged", "abandonUpNext"],
-      "stories": true
+      "stories": true,
+      "unreached": ["names"]
     },
     "setup/AgentInstall/AgentInstall.module.css": {
       "classes": 8,
