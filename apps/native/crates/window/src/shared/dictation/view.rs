@@ -381,18 +381,28 @@ mod tests {
         let (_, cx) = cx.add_window_view(|_, _| Over);
         cx.simulate_resize(size(px(900.), px(600.)));
         cx.run_until_parked();
-        let corners = cx.update(|window, _| {
-            // The tray's alone: the ground is as wide as the window.
-            let wide = 430. ..460.;
+        // Each box is painted in pieces, cut where its corners bend: the tray's, and not the ground, as wide as the window.
+        let (round, square) = cx.update(|window, _| {
             let scale = window.scale_factor();
+            let tray = |quad: &gpui_kit::Quad| {
+                (430. ..460.).contains(&(quad.bounds.size.width.as_f32() / scale))
+            };
+            let at_the_foot = |quad: &gpui_kit::Quad| {
+                let mask = quad.content_mask.bounds;
+                let of = |bounds: gpui_kit::Bounds<gpui_kit::ScaledPixels>| {
+                    let (origin, size) = (bounds.origin, bounds.size);
+                    (origin.x.as_f32(), origin.y.as_f32() + size.height.as_f32())
+                };
+                let ((left, foot), (from, to)) = (of(quad.bounds), of(mask));
+                from <= left && to >= foot
+            };
             let quads = window.painted_quads().into_iter();
-            (quads.filter(|quad| wide.contains(&(quad.bounds.size.width.as_f32() / scale))))
-                .map(|quad| quad.corner_radii.bottom_left.as_f32() / scale)
-                .collect::<Vec<_>>()
+            (quads.filter(|quad| tray(quad) && at_the_foot(quad)))
+                .partition::<Vec<_>, _>(|quad| quad.corner_radii.bottom_left.as_f32() / scale > 8.)
         });
         assert!(
-            !corners.is_empty() && corners.iter().all(|radius| *radius > 8.),
-            "{corners:?}"
+            !round.is_empty() && square.is_empty(),
+            "{round:?} {square:?}"
         );
     }
 }
