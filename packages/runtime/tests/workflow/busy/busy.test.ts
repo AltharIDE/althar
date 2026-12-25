@@ -1448,7 +1448,10 @@ describe('Agents at once, across a restart', () => {
         assert.isNotNull(yield* waitsOn(first.threadId))
         // The second stops: what waited is delivered, and nothing of it waits any more, on the card or the thread.
         yield* tasks.stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: second.taskId })
-        yield* until(turnsOn(first.threadId), (rows) => rows.length === turns + 1 && rows.every((row) => row.state !== 'delivered'))
+        yield* until(
+          turnsOn(first.threadId),
+          (rows) => rows.length === turns + 1 && rows.every((row) => row.state !== 'pending' && row.state !== 'delivered'),
+        )
         assert.isNull(yield* waitsOn(first.threadId))
         assert.isNull((yield* cardOf(projectId, first.taskId))?.queued)
         return { projectId, first, turns: turns + 1, sessions: (yield* sessionsOn(first.threadId)).length }

@@ -30,7 +30,10 @@ describe('a conflict merging here, its lead spoken to as its turn ends', () => {
       // The lead commits the merge, and its turn ends; the person thanks it at once, before Althar has looked.
       yield* mergedHere(taskId)
       const before = (yield* turns(threadId)).length
-      yield* until(turns(threadId), (all) => all.length >= before && all.every((turn) => turn.state !== 'delivered'))
+      yield* until(
+        turns(threadId),
+        (all) => all.length >= before && all.every((turn) => turn.state !== 'pending' && turn.state !== 'delivered'),
+      )
       const sessions = yield* Sessions
       yield* sessions.send({ envelope: yield* Runtime.envelope('thread.send', { threadId }), threadId, body: 'Thanks.' })
       yield* titled(threadId, 'The lead resolved the conflict with main, in change.txt')
@@ -55,7 +58,7 @@ describe('a conflict merging here, its lead spoken to as its turn ends', () => {
       moveMainOn(working)
       assert.strictEqual(cantOf(yield* Effect.flip(mergeHere(taskId)))[1], 'resolving')
       yield* mergedHere(taskId)
-      yield* until(turns(threadId), (all) => all.every((turn) => turn.state !== 'delivered'))
+      yield* until(turns(threadId), (all) => all.every((turn) => turn.state !== 'pending' && turn.state !== 'delivered'))
       // Stopped while Althar waits to look: the round is looked at as the session ends, and the merge it committed stands.
       yield* (yield* Sessions).stop(threadId)
       const said = yield* until(notices(threadId), (all) =>

@@ -673,21 +673,23 @@ export class Sessions extends Context.Service<
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
               return (
-                (yield* sql`SELECT id FROM user_inputs WHERE thread_id = ${threadId} AND state = 'queued'
-            AND disposition = 'interrupt_and_continue' LIMIT 1`).length > 0
+                // Not what the turn being readied already carries: it waits as queued until that turn is delivered.
+                (yield* sql`SELECT i.id FROM user_inputs i WHERE i.thread_id = ${threadId} AND i.state = 'queued'
+            AND i.disposition = 'interrupt_and_continue' AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di
+              JOIN turn_deliveries d ON d.id = di.delivery_id WHERE di.user_input_id = i.id AND d.state = 'pending') LIMIT 1`).length > 0
               )
             }),
           ).pipe(Effect.orElseSucceed(() => false))
           // Said in the turn it is at, where its agent takes that, the turn goes on: held here, so no turn after it takes the
           // words meanwhile (turns/steering.ts). Otherwise, or where the agent didn't take them, it is stopped, to be told them.
           const steered = interrupting && running.turnRunning && (yield* run(steering.steer(running)))
-          if (interrupting && running.turnRunning && !steered) {
-            const sent = running.promptSent
+          // A turn claimed and still being readied, its files being kept, is stopped as one running is.
+          const sent = running.promptSent
+          if (interrupting && (running.turnRunning || sent !== null) && !steered) {
             // Keep cancellation off the delivery path: an agent may not acknowledge it. Stop only this turn,
             // once its prompt has gone out, never a later turn that started while cancellation was waiting.
             yield* Effect.forkIn(
               (sent === null ? Effect.void : Deferred.await(sent)).pipe(
-                Effect.timeoutOption(Duration.seconds(5)),
                 Effect.andThen(
                   Effect.suspend(() =>
                     running.turnRunning && running.promptSent === sent ? Effect.ignore(running.agent.interrupt) : Effect.void,
@@ -3517,7 +3519,6 @@ export class Sessions extends Context.Service<
                 const running = threads.get(threadId)
                 if (running?.goalRoundTurn !== turnId || running.promptSent === null) return Effect.void
                 return Deferred.await(running.promptSent).pipe(
-                  Effect.timeoutOption(Duration.seconds(5)),
                   Effect.andThen(
                     Effect.suspend(() =>
                       running.goalRoundTurn === turnId && threads.get(threadId) === running
@@ -3798,29 +3799,30 @@ export class Sessions extends Context.Service<
           Effect.suspend(() => {
             const running = threads.get(threadId)
             if (running === undefined) return Effect.fail(new NoSession({ threadId }))
-            // Who stops a turn running: its end says so, and the person's stop in the thread. The first stop's cancellation is
-            // the one the agent answers, so a stop asked while it is still answering it (the person's Stop after a stall's,
-            // or the other way about) never takes its cause.
-            if (by !== undefined && running.turnRunning && running.stoppedBy === undefined) running.stoppedBy = by
+            const sent = running.promptSent
+            // Who stops a turn, running or claimed and being readied: its end says so, and the person's stop in the thread. The
+            // first stop's cancellation is the one the agent answers, so a stop asked while it is still answering it (the
+            // person's Stop after a stall's, or the other way about) never takes its cause.
+            if (by !== undefined && (running.turnRunning || sent !== null) && running.stoppedBy === undefined) running.stoppedBy = by
             // Asked to stop before the prompt has reached the agent, there is nothing to cancel yet: the agent would take
             // the stop for the turn before this one, or lose it, while its prompt goes on. Wait until it has the prompt.
-            const sent = running.promptSent
-            const wasRunning = running.turnRunning
-            const cancel = (sent === null ? Effect.void : Deferred.await(sent)).pipe(
-              // A stop never waits longer than a turn's start would: a prompt that never went out has nothing to cancel.
-              Effect.timeoutOption(Duration.seconds(5)),
-              Effect.flatMap((ready) =>
-                Effect.suspend(() =>
-                  Option.isSome(ready) &&
-                  threads.get(threadId) === running &&
-                  running.promptSent === sent &&
-                  running.turnRunning === wasRunning
-                    ? Effect.ignore(running.agent.interrupt)
-                    : Effect.void,
+            const prompted = sent === null ? Effect.void : Deferred.await(sent)
+            return Effect.gen(function* () {
+              const stopping = yield* Effect.forkIn(
+                Effect.andThen(
+                  prompted,
+                  Effect.suspend(() =>
+                    threads.get(threadId) === running && running.promptSent === sent && (sent === null || running.turnRunning)
+                      ? Effect.ignore(running.agent.interrupt)
+                      : Effect.void,
+                  ),
                 ),
-              ),
-            )
-            return background ? Effect.asVoid(Effect.forkIn(cancel, running.scope)) : cancel
+                running.scope,
+              )
+              // Whoever asked never waits longer than a turn's start would: one still being readied then, as a big
+              // repository's files are kept, is stopped behind them once its prompt has gone out.
+              if (!background && Option.isSome(yield* Effect.timeoutOption(prompted, Duration.seconds(5)))) yield* Fiber.await(stopping)
+            })
           }),
         stop: (threadId) =>
           Effect.gen(function* () {

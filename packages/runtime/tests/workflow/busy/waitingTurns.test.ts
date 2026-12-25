@@ -339,7 +339,7 @@ describe('an answer kept for a place, as answers once were', () => {
       // Its first turn stopped, its lead asks the person something.
       yield* until(turnsOn(first.threadId), (rows) => rows.some((row) => row.state === 'delivered'))
       yield* sessions.interrupt(first.threadId)
-      yield* until(turnsOn(first.threadId), (rows) => rows.every((row) => row.state !== 'delivered'))
+      yield* until(turnsOn(first.threadId), (rows) => rows.every((row) => row.state !== 'pending' && row.state !== 'delivered'))
       yield* sessions.send({
         envelope: yield* Runtime.envelope('thread.send', {}),
         threadId: first.threadId,
