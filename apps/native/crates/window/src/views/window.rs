@@ -1248,10 +1248,9 @@ impl WindowView {
         if self.told.as_ref().is_some_and(same) {
             return;
         }
-        // The window's bar shows them, and what waits.
-        if !(self.told.as_ref())
-            .is_some_and(|(told, waiting)| *told == projects && *waiting == self.waiting)
-        {
+        // The window's bar shows them.
+        let shown = |(told, waiting): &ProjectsTold| *told == projects && *waiting == self.waiting;
+        if !self.told.as_ref().is_some_and(shown) {
             cx.notify();
         }
         if self.on == HERE
