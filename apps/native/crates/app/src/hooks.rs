@@ -2253,8 +2253,23 @@ fn laid(window: AnyWindowHandle, cx: &mut App) -> Vec<[i32; 4]> {
     read.unwrap_or_default()
 }
 
-/// Answered once the window awaits nothing and what it draws has come to rest. What moves for as long as it shows is
-/// waited for no longer than [`MOVES`].
+/// Whether a frame is asked for by what moves and ends, a fade as a turn: what is painted moves no part, and Electron's
+/// waits for every animation of the page's but an endless one.
+fn moves(window: AnyWindowHandle, cx: &App) -> bool {
+    let id = window.window_id();
+    let state = cx.debug_state();
+    let windows = state["windows"].as_array().map_or(&[][..], Vec::as_slice);
+    let Some(one) = windows.iter().find(|one| one["id"] == id.as_u64()) else {
+        return false;
+    };
+    let asked = one["frame"]["next_frame_callbacks"].as_u64();
+    let asked = asked.expect("GPUI says how many wait for a window's next frame");
+    asked > althar_kit::observe::awaited_for_ever(id) as u64
+}
+
+/// Answered once the window awaits nothing and what it draws has come to rest, as Electron's `still` is
+/// (apps/desktop/e2e/support.ts): with no light over it, and nothing that ends still moving. What moves for as long as it
+/// shows is waited for no longer than [`MOVES`].
 async fn still(
     view: &Entity<WindowView>,
     window: AnyWindowHandle,
@@ -2278,7 +2293,8 @@ async fn still(
     while same < STILL_LOOKS && cx.background_executor().now() < by {
         cx.background_executor().timer(LOOK).await;
         let now = cx.update(|cx| laid(window, cx));
-        same = if now == before { same + 1 } else { 0 };
+        let rests = now == before && !cx.update(|cx| moves(window, cx));
+        same = if rests { same + 1 } else { 0 };
         before = now;
     }
     let waited = cx
