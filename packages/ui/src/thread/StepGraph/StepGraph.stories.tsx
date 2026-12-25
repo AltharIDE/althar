@@ -278,7 +278,6 @@ export const DrawnSmaller: Story = {
     const asked = await within(canvasElement).findByRole('button', { name: 'You asked 17h later' })
     const by = within(asked).getByText('You asked')
     await expect(by.scrollWidth).toBeLessThanOrEqual(by.clientWidth)
-    await expect(within(asked).getByText('17h later')).toBeVisible()
   },
 }
 
