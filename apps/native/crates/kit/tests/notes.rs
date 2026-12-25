@@ -51,6 +51,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/css/sticky.rs", "HOLDING", Around),
     ("kit/src/css/tree.rs", "MADE", Stays),
     ("kit/src/css/value.rs", "DEVICE", Within),
+    ("kit/src/css/value.rs", "VIEWPORT_READ", Within),
     ("kit/src/editing.rs", "Editing", Stays),
     ("kit/src/files/picker.rs", "INPUTS", Observed),
     ("kit/src/forced.rs", "FORCERS", Observed),

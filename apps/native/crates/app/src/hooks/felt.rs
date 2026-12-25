@@ -80,7 +80,8 @@ impl Hand<'_> {
         self.sends(pointer(does, point(px(x), px(y)), button)?)
     }
 
-    fn presses(&mut self, key: &str) -> Result<(), String> {
+    /// Presses `key`; whether as the system does, by the window's own view.
+    fn presses(&mut self, key: &str) -> Result<bool, String> {
         let mut chars = key.chars();
         let keystroke = match (chars.next(), chars.next()) {
             (Some(letter), None) => Keystroke {
@@ -105,10 +106,11 @@ impl Hand<'_> {
                 window.dispatch_keystroke(keystroke, cx);
             }
         })?;
+        let by_the_system = pressed.is_some();
         if let Some(pressed) = pressed {
             pressed.sent();
         }
-        Ok(())
+        Ok(by_the_system)
     }
 
     async fn waits(&self, lasts: Duration) {
@@ -156,6 +158,7 @@ pub(super) async fn answer(
     crate::slow_frames::presses();
     let mut began = begin();
     let mut letters = Vec::new();
+    let mut sent = Vec::new();
     match (does, numbers.as_slice()) {
         ("keys" | "send", _) => {
             let keys: Vec<String> =
@@ -169,7 +172,10 @@ pub(super) async fn answer(
             let every = Duration::from_secs_f32(every / 1000.);
             for (n, letter) in (0u32..).zip(typed.chars()) {
                 hand.until(began + every * n).await;
-                hand.presses(&letter.to_string())?;
+                let at = Instant::now();
+                if hand.presses(&letter.to_string())? {
+                    sent.push(at);
+                }
             }
         }
         ("click", &[x, y]) => {
@@ -232,6 +238,15 @@ pub(super) async fn answer(
             .collect();
     }
     let frames = FRAMES.lock().ok().and_then(|mut frames| frames.take());
+    // A Mac gives the field its letter once the key's own event is over, which the engine then says showed nothing: from
+    // the key to the first frame after it.
+    if !sent.is_empty() {
+        let frames = frames.as_deref().unwrap_or_default();
+        letters = (sent.into_iter())
+            .filter_map(|at| Some(*frames.iter().find(|frame| **frame >= at)? - at))
+            .map(|lasted| lasted.as_secs_f64() * 1000.)
+            .collect();
+    }
     // Put back, so nothing comes of the drag.
     if let ("drag", &[.., x, y, _]) = (does, numbers.as_slice()) {
         hand.presses("escape")?;

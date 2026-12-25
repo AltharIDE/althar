@@ -870,6 +870,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     device pixel over the width it has (`LineBreaker::AvailableWidthToFit`); GPUI's text did a 2048th over. A title beside
     words that give way first lost its last letter to "…" though it fitted, as a flex item's share is truncated to a
     LayoutUnit here and rounded to one there: a line that is cut has one more.
+205. **A window resized draws what goes by its size** (`gpui`, `gpui-base`). A new size drew the whole window anew. A kept part
+    now says it went by the window's size, or by where the window is, as it says what else it asked (`Window::viewport_size`,
+    `bounds`), and one that didn't is copied where it stands; `viewport_size_unasked` is for what says so itself. What is
+    around a part can end elsewhere, as the box that scrolls it does: it stands where all that comes near it of that cut,
+    square and round, is the same. The check for what is stale compares each thing drawn by its cut as far as that reaches it.
 206. **What the window takes for a moment goes back to the system** (`gpui_renderer_wgpu`). A fade or a blur takes textures of
     the window's size, which, let go of, stood in blocks of up to 64 MB among what stays: their pages were kept until
     Althar quit. Blocks are 4 MB, the least wgpu makes, and go back whole; the glyphs' first texture is made with the atlas;
