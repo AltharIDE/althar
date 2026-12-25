@@ -58,7 +58,7 @@ pub fn seal_glyph(facts: &SealFacts, size: f32, cx: &App) -> El {
         .style("width", format!("{size}px"))
         .style("height", format!("{size}px"));
     match seal_svg(SealStyle::Ring, facts, ink) {
-        Ok(svg) => glyph.element(Picture::new(svg)),
+        Ok(svg) => glyph.element(Picture::new(svg).image()),
         Err(_) => glyph,
     }
 }

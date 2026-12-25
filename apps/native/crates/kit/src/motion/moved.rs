@@ -152,25 +152,18 @@ impl Moved {
         self
     }
 
-    /// How far the whole pixel its corner is nearest is from it, where it is put on one.
-    fn corner(&self, bounds: Bounds<Pixels>, scale_factor: f32) -> Point<Pixels> {
-        if !self.from_a_pixel {
-            return Point::default();
-        }
-        bounds.origin.map(|at| {
-            // To the 64th of a pixel it is laid out by, a half up.
-            let laid = (f32::from(at) * scale_factor * 64.).round() / 64.;
-            px((laid + 0.5).floor() / scale_factor) - at
-        })
+    /// How far it is moved, in bounds `bounds`.
+    fn offset(&self, bounds: Bounds<Pixels>) -> Point<Pixels> {
+        self.offset
+            + point(
+                bounds.size.width * self.share.x,
+                bounds.size.height * self.share.y,
+            )
     }
 
     /// How far it is moved, in bounds `bounds`: the whole device pixels, and what is left.
     fn moved(&self, bounds: Bounds<Pixels>, scale_factor: f32) -> (Point<Pixels>, Point<Pixels>) {
-        let offset = self.offset
-            + point(
-                bounds.size.width * self.share.x,
-                bounds.size.height * self.share.y,
-            );
+        let offset = self.offset(bounds);
         if self.whole_pixels {
             let whole = offset.map(|at| px((f32::from(at) * scale_factor).round() / scale_factor));
             return (whole, Point::default());
@@ -259,12 +252,13 @@ impl Element for Moved {
             self.offset = placed(bounds);
         }
         let (whole, rest) = self.moved(bounds, window.scale_factor());
-        let corner = self.corner(bounds, window.scale_factor());
-        let origin = self.origin_in(bounds, corner + whole);
+        let origin = self.origin_in(bounds, whole);
+        let short = match self.whole_pixels {
+            true => self.offset(bounds) - whole,
+            false => Point::default(),
+        };
         let (scale, child) = (self.scale, &mut self.child);
-        // It goes by whole pixels, but for the fraction of one that puts its corner on one.
-        let base = window.element_offset() + corner;
-        window.with_absolute_element_offset(base, |window| {
+        crate::observe::snapped(short, || {
             window.with_element_offset(whole, |window| {
                 Moved::painted(scale, rest, origin, window, |window| {
                     child.prepaint(window, cx)
@@ -284,14 +278,21 @@ impl Element for Moved {
         cx: &mut App,
     ) {
         let (whole, rest) = self.moved(bounds, window.scale_factor());
-        let whole = self.corner(bounds, window.scale_factor()) + whole;
         let origin = self.origin_in(bounds, whole);
         let (scale, child) = (self.scale, &mut self.child);
-        window.with_paint_corner(bounds.origin + whole, |window| {
+        let draw = |window: &mut Window| {
             Moved::painted(scale, rest, origin, window, |window| {
                 child.paint(window, cx)
             })
-        });
+        };
+        let corner = bounds.origin + whole;
+        match scale {
+            _ if self.from_a_pixel => window.with_paint_on_pixel(corner, draw),
+            // Only moved, it is snapped where it is laid out and then moved, as Chromium has it; scaled, it is drawn from
+            // the whole pixel its corner is nearest.
+            1. => window.with_paint_corner(Point::default(), draw),
+            _ => window.with_paint_corner(corner, draw),
+        }
     }
 }
 
@@ -360,10 +361,6 @@ mod tests {
             || Moved::new(div().into_any_element(), Point::default(), 1.).by_share(point(0., -0.5));
         let dy = |(whole, rest): (Point<Pixels>, Point<Pixels>)| (whole.y * 1.25, rest.y * 1.25);
         assert_eq!(dy(centred().moved(bounds, 1.25)), (px(-20.), px(-0.625)));
-        let bounds_at = |x: f32| Bounds::new(point(px(x), px(0.)), size(px(10.), px(10.)));
-        let still = Moved::new(div().into_any_element(), Point::default(), 1.).from_a_pixel(true);
-        let put = |x: f32| (f32::from(still.corner(bounds_at(x), 1.25).x) * 100.).round();
-        assert_eq!((put(26.), put(24.)), (40., 0.));
         let scrolls = centred().by_whole_pixels(true);
         assert_eq!(dy(scrolls.moved(bounds, 1.25)), (px(-21.), px(0.)));
     }

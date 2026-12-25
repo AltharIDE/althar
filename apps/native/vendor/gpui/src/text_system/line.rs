@@ -895,6 +895,7 @@ fn paint_line(
                             run.font_id,
                             glyph.id,
                             layout.font_size,
+                            color.a,
                         )?;
                     } else {
                         window.paint_glyph(
@@ -2061,6 +2062,68 @@ mod tests {
 
             assert_eq!(underline_x, Some(origin.x + last_glyph_x));
         });
+    }
+
+    /// An emoji is as faint as its text, as a browser draws one: clear text has none.
+    #[test]
+    fn an_emoji_is_as_faint_as_its_text() {
+        let platform = Arc::new(crate::text_system::font_resolution_tests::CountingTextSystem::new(3));
+        let mut cx = TestAppContext::build_with_text_system(
+            crate::TestDispatcher::new(0),
+            None,
+            platform,
+        );
+        let cx = cx.add_empty_window();
+        let drawn = |alpha: f32, cx: &mut crate::VisualTestContext| {
+            cx.draw(
+                point(px(0.), px(0.)),
+                crate::size(px(100.), px(40.)).map(crate::AvailableSpace::Definite),
+                move |_, _| {
+                    canvas(
+                        |_, _, _| (),
+                        move |_, _, window, cx| {
+                            let mut line = make_shaped_line(
+                                "a",
+                                &[(0, 0.)],
+                                10.,
+                                &[DecorationRun {
+                                    len: 1,
+                                    color: hsla(0., 0., 0., alpha),
+                                    background_color: None,
+                                    underline: None,
+                                    strikethrough: None,
+                                }],
+                            );
+                            let layout = LineLayout {
+                                runs: vec![ShapedRun {
+                                    font_id: FontId(0),
+                                    glyphs: ShapedGlyphs::from_vec(vec![ShapedGlyph {
+                                        id: GlyphId(1),
+                                        position: point(px(0.), px(0.)),
+                                        index: 0,
+                                        is_emoji: true,
+                                    }]),
+                                }],
+                                len: 1,
+                                font_size: px(16.),
+                                width: px(10.),
+                                ..Default::default()
+                            };
+                            line.layout = Arc::new(layout);
+                            let origin = point(px(5.), px(5.));
+                            line.paint(origin, px(20.), TextAlign::Left, None, window, cx)
+                                .unwrap();
+                            let sprites = &window.next_frame.scene.polychrome_sprites;
+                            assert_eq!(sprites.last().unwrap().opacity, alpha);
+                        },
+                    )
+                    .size_full()
+                },
+            );
+        };
+        for alpha in [1., 0.5, 0.] {
+            drawn(alpha, cx);
+        }
     }
 
     #[test]

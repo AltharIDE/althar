@@ -75,6 +75,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/observe.rs", "RECORDS", Observed),
     ("kit/src/observe.rs", "SAID_X", Observed),
     ("kit/src/observe.rs", "SLIDES", Observed),
+    ("kit/src/observe.rs", "SNAPPED", Observed),
     ("kit/src/observe.rs", "SPANS", Observed),
     ("kit/src/observe.rs", "TRAVELS", Observed),
     ("kit/src/observe.rs", "WRITTEN", Observed),
