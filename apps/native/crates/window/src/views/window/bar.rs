@@ -345,7 +345,7 @@ impl WindowView {
     pub(super) fn tabs(&self, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
         let asked = self.navigator.asked();
         let workspace = asked.workspace.clone();
-        let projects = self.projects_of(&workspace, cx).unwrap_or_default();
+        let projects = self.projects_of(&workspace).unwrap_or_default();
         // One not read yet has its tab, nameless until it is.
         let tab_of = |id: &str| {
             let project = projects.iter().find(|project| project.id == id);
@@ -504,7 +504,7 @@ impl WindowView {
         let mut menu = self.workspaces_menu.as_ref()?(workspace, cx)?;
         let goes = self.goes.clone();
         // A phone pairs only where the workspace takes that from this window.
-        if self.pairs_phones(cx) {
+        if self.pairs_phones() {
             let goes = goes.clone();
             menu.pair = Some(Rc::new(move |_, cx| goes.tell(Going::PairPhone, cx)));
         }

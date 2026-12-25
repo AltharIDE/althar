@@ -234,7 +234,11 @@ mod tests {
     //! pointer and the keys; and what a browser does of its own: a drag past the edge, words copied, and words that
     //! stay selected while more of a message comes in.
 
-    use std::{cell::RefCell, rc::Rc, time::Duration};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        time::Duration,
+    };
 
     use althar_kit::text::Selection;
     use althar_kit_reads::markdown::Markdown;
@@ -261,6 +265,7 @@ mod tests {
         said: Rc<RefCell<String>>,
         quoted: Rc<RefCell<Vec<String>>>,
         asked: Rc<RefCell<Vec<String>>>,
+        height: Rc<Cell<f32>>,
     }
 
     impl Conversation {
@@ -270,6 +275,7 @@ mod tests {
                 said: Rc::new(RefCell::new(said.to_owned())),
                 quoted: Rc::default(),
                 asked: Rc::default(),
+                height: Rc::new(Cell::new(300.)),
             }
         }
 
@@ -296,7 +302,12 @@ mod tests {
                     .selecting(this.selecting())
                     .composer(div().h(px(40.)))
                     .held([Held::El(thread)]);
-                div().w(px(600.)).h(px(300.)).child(face).into_any_element()
+                div()
+                    .w(px(600.))
+                    .h(px(this.height.get()))
+                    .overflow_hidden()
+                    .child(face)
+                    .into_any_element()
             })
         }
     }
@@ -334,6 +345,28 @@ mod tests {
 
     const SAID: &str =
         "Three ways:\n\n1. Back off in the client.\n2. Queue them.\n3. Both, after two tries.\n";
+
+    /// Squeezed out of sight as the pointer drags on, as by a panel that opens over it: there is nowhere in it to scroll.
+    #[test]
+    fn dragging_on_past_a_conversation_no_longer_in_sight_scrolls_nothing() {
+        let mut app = app();
+        let talk = Conversation::new(&mut app, SAID);
+        let cx = talk.show(false, &mut app);
+        let words = line("Queue them", cx);
+        cx.simulate_mouse_down(start(words), MouseButton::Left, Modifiers::none());
+        frame(cx);
+        cx.simulate_mouse_move(end(words), MouseButton::Left, Modifiers::none());
+        frame(cx);
+        cx.update(|_, cx| assert!(talk.selection.read(cx).is_dragging()));
+        talk.height.set(0.);
+        let below = point(end(words).x, px(500.));
+        for _ in 0..3 {
+            cx.simulate_mouse_move(below, MouseButton::Left, Modifiers::none());
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+        }
+        cx.update(|_, cx| assert!(talk.selection.read(cx).is_dragging()));
+    }
 
     #[test]
     fn it_quotes_the_words_and_lets_the_selection_go() {

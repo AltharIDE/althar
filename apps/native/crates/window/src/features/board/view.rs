@@ -1387,6 +1387,10 @@ fn scratch(shown: &BoardShown<'_>, draw: &Draw) -> AnyElement {
             default_open: None,
         },
     )
+    .called(
+        |count| words().app.projects.board_view.scratch(count),
+        words().app.projects.board_view.scratch_label,
+    )
     .on_open(move |id, window, cx| {
         if let Some(thread_id) = threads.get(id) {
             open(

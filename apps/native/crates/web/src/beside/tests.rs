@@ -1,5 +1,5 @@
 use super::{kept::LETS_GO, *};
-use crate::cookies::{CookieKeep, owner_of_str};
+use crate::cookies::CookieKeep;
 
 /// A page closed while its engine was still coming doesn't open once it is here; another owner's does.
 #[test]
@@ -73,7 +73,7 @@ fn a_page_asked_for_twice_at_once_is_one() {
     );
     web.set_cef(cache.clone());
     let beside = Beside::new(web.clone(), String::new());
-    let owner = owner_of_str("task_0123456789abcdef0123456789abcdef").unwrap();
+    let owner = crate::cookies::owner_of_str("task_0123456789abcdef0123456789abcdef").unwrap();
     let opened: Vec<_> = std::thread::scope(|scope| {
         let asks: Vec<_> = (0..8)
             .map(|_| scope.spawn(|| beside.open(&owner, BLANK).map(|(page, _)| page)))

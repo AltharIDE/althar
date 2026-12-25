@@ -116,7 +116,14 @@ type Order = Rc<dyn Fn(usize, usize, &mut Window, &mut App)>;
 type Rows = Rc<RefCell<Vec<Bounds<Pixels>>>>;
 
 /// Picks up the row at `from` as the pointer goes down at `y`.
-fn pick_up(kept: &Entity<Kept>, rows: &Rows, from: usize, y: f32, cx: &mut App) {
+fn pick_up(
+    kept: &Entity<Kept>,
+    rows: &Rows,
+    ids: &[SharedString],
+    from: usize,
+    y: f32,
+    cx: &mut App,
+) {
     let rows: Vec<(f32, f32)> = rows
         .borrow()
         .iter()
@@ -125,6 +132,7 @@ fn pick_up(kept: &Entity<Kept>, rows: &Rows, from: usize, y: f32, cx: &mut App) 
     kept.update(cx, |kept, cx| {
         kept.dragged = Some(Dragged {
             pointer: 0,
+            ids: ids.to_vec(),
             from,
             y,
             rows,
@@ -271,8 +279,7 @@ impl RenderOnce for RunnableList {
         let id = self.id;
         let props = self.props;
         let kept = window.use_keyed_state((id.clone(), "kept"), cx, |_, _| Kept::default());
-        let now = kept.read(cx).clone();
-        self.holding.set(now.dragged.is_some());
+        let mut now = kept.read(cx).clone();
 
         // The order it was put in shows until the list it is given changes, or says what went wrong.
         let given = props
@@ -290,6 +297,12 @@ impl RenderOnce for RunnableList {
             _ => props.runnables.iter().collect(),
         };
         let ids: Vec<SharedString> = shown.iter().map(|one| one.id.clone()).collect();
+        // One added, dropped or put elsewhere while a row is held: it goes back where it is now, so no other is moved in
+        // its place.
+        if now.dragged.take_if(|dragged| dragged.ids != ids).is_some() {
+            kept.update(cx, |kept, _| kept.dragged = None);
+        }
+        self.holding.set(now.dragged.is_some());
         let long = shown.len() > LONG_LIST;
         // The kinds there are: sorting by who added each is offered where there are two or more.
         let kinds: Vec<RunKind> = [RunKind::Person, RunKind::Repository, RunKind::Agents]
@@ -489,11 +502,11 @@ impl RenderOnce for RunnableList {
                 };
                 // A row is picked up by its grip or its words, not by its buttons.
                 let press = {
-                    let (kept, rows) = (kept.clone(), rows.clone());
+                    let (kept, rows, ids) = (kept.clone(), rows.clone(), ids.clone());
                     move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
                         if !narrowed {
                             window.prevent_default();
-                            pick_up(&kept, &rows, at, event.position.y.into(), cx);
+                            pick_up(&kept, &rows, &ids, at, event.position.y.into(), cx);
                         }
                     }
                 };

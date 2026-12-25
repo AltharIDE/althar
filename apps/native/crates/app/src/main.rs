@@ -1078,7 +1078,7 @@ impl Shell {
             return;
         };
         let window = window.read(cx);
-        let Some(projects) = window.projects_of(id, cx) else {
+        let Some(projects) = window.projects_of(id) else {
             return;
         };
         // Only this computer's projects say where their code is: another workspace's are cloned there already.
