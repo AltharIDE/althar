@@ -373,7 +373,10 @@ export function useAsides({
         const again = await client.startTask({ projectId, title: asideTitle(words), description: said, steps: [lead], chat: true })
         await cache.ensureQueryData(reads(client).thread(again.threadId))
         setSent(again.id)
-        setOpened({ kind: 'aside', taskId: again.id, threadId: again.threadId })
+        // Where they are still on it: they may have gone to another meanwhile.
+        setOpened((current) =>
+          current.kind === 'new' && current.taskId === taskId ? { kind: 'aside', taskId: again.id, threadId: again.threadId } : current,
+        )
         return true
       }
       // On the lead the composer has picked now: where it changed since +, the words go to that one, as a task's composer hands over.
