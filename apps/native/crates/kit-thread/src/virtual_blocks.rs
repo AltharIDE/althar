@@ -1412,6 +1412,28 @@ mod tests {
         }
     }
 
+    /// It finds that it is at its end only as it is laid out: the way down, drawn by where it was, goes with the next frame.
+    #[test]
+    fn come_to_its_end_the_way_down_goes() {
+        let mut app = app();
+        let mut thread = Scrolled::over(&mut app, None);
+        thread.by(-400.);
+        thread.rests();
+        assert!(!thread.thread.follows());
+        thread.by(100_000.);
+        assert!(thread.thread.follows());
+        // No more than the frame it asks for itself.
+        thread.cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        thread.cx.run_until_parked();
+        let said = |node: &althar_kit::observe::Node| node.node.label() == Some("Latest");
+        thread.nothing_stale("at its end");
+        frame(thread.cx);
+        assert!(!nodes(thread.cx).iter().any(said));
+    }
+
     #[test]
     fn words_selected_go_with_a_thread_that_scrolls() {
         let mut app = app();

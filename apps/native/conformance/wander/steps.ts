@@ -64,6 +64,8 @@ const KEPT_OUT = [
   /\bdelete (the |this )?(workspace|everything|project)\b/i,
   /\b(open|show|reveal|view|see) (it |this |them )?(in|on) (your |the )?(browser|github|finder|files|file manager|editor|terminal)\b/i,
   /\b(report a problem|send report|record)\b/i,
+  // The speech model, some 670 MB of it.
+  /^download( .*)?$/i,
 ]
 
 /** What is written in fields: long, right to left, of several scripts, of several lines, and what a form takes for its own. */
