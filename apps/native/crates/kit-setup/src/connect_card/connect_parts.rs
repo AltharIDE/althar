@@ -801,6 +801,8 @@ impl RenderOnce for ConnectField {
             .aria_label(name)
             .masked(self.kind == ConnectFieldType::Password)
             .default_value(self.value.to_string())
+            // The flow's to change while it shows: a token sent is wiped, an email found fills it.
+            .given_again_on(self.value.to_string())
             .invalid(said)
             .focus_when(asked);
         if let Some(placeholder) = &self.placeholder {
@@ -1026,6 +1028,29 @@ mod tests {
         let check = named(&nodes(cx), Role::Button, "Check").bounds.center();
         click(check, cx);
         assert_eq!(*sent.borrow(), 0);
+    }
+
+    /// A token sent is wiped from its field, and an email found after the field came is in it.
+    #[test]
+    fn its_field_holds_what_the_flow_says_as_it_changes() {
+        let said = Rc::new(RefCell::new("ghp_x"));
+        let mut app = app();
+        let now = said.clone();
+        let cx = open(&mut app, move |_, _| {
+            ConnectField::new("field", "Token", *now.borrow()).into_any_element()
+        });
+        let held = |cx: &mut gpui_kit::VisualTestContext| {
+            let nodes = nodes(cx);
+            let field = named(&nodes, Role::TextInput, "Token");
+            field.node.value().unwrap_or_default().to_owned()
+        };
+        assert_eq!(held(cx), "ghp_x");
+        *said.borrow_mut() = "";
+        crate::harness::frame(cx);
+        assert_eq!(held(cx), "");
+        *said.borrow_mut() = "robin@example.com";
+        crate::harness::frame(cx);
+        assert_eq!(held(cx), "robin@example.com");
     }
 
     #[test]

@@ -65,11 +65,13 @@ impl ConnectHost for Host {
         Ok(())
     }
     fn pairing_info(&self, code: &str) -> Result<PairingInfo, String> {
-        if code != "good" {
-            return Err("Use a new pairing code from the host.".into());
-        }
+        let origin = match code {
+            "good" => "https://studio.example.com:8443",
+            "other" => "https://attic.example.com:8443",
+            _ => return Err("Use a new pairing code from the host.".into()),
+        };
         Ok(PairingInfo {
-            origin: "https://studio.example.com:8443".into(),
+            origin: origin.into(),
             workspace_id: identity("home", "1"),
             expires_at: 0,
             relayed: Some(false),
@@ -357,4 +359,38 @@ fn wsl_offered_by_itself_turns_nothing() {
     });
     let (_on, connect) = form(&host, false);
     assert_eq!(connect.turned(), None);
+}
+
+/// The name in its field is the one it connects under: another code's, where the person gave it none.
+#[cfg(feature = "views")]
+#[gpui_kit::test]
+fn the_name_shown_follows_the_code(cx: &mut gpui_kit::TestAppContext) {
+    use althar_window::features::workspaces::connect_view::ConnectWorkspace;
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        althar_kit::init(cx);
+    });
+    let host = Rc::new(Host::default());
+    let (_on, form) = form(&host, false);
+    form.set_code("good");
+    let model = form.clone();
+    let (_, cx) = cx.add_window_view(|_, _| {
+        let telling = gpui_kit::Task::ready(());
+        ConnectWorkspace::new(model, false, |_, _| {}, Rc::new(|_, _| {}), telling)
+    });
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(700.)));
+    let shows = |name: &str, cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let tree = cx.update(|window, cx| window.read_accessibility_tree(cx));
+        (tree.expect("the tree").nodes.iter()).any(|(_, node)| node.value() == Some(name))
+    };
+    assert!(shows("studio", cx));
+    form.set_code("other");
+    assert_eq!(form.name(), "attic");
+    assert!(shows("attic", cx), "the name it would connect under");
+    form.set_name("Mine");
+    form.set_code("good");
+    assert!(shows("Mine", cx), "what the person typed stays");
 }
