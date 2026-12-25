@@ -398,6 +398,11 @@ async fn heard_once(
     cx: &mut AsyncApp,
 ) -> String {
     let (name, line) = named(line);
+    if line == "tree"
+        && let Some(wait) = althar_window::views::settling::read_in()
+    {
+        cx.background_executor().timer(wait).await;
+    }
     if let Some(answer) = app::answer(line, shell, cx) {
         return said(answer);
     }
@@ -1293,6 +1298,7 @@ fn copy_picture(line: &str, cx: &mut AsyncApp) -> Result<Value, String> {
 fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
     cx.update(|cx| {
         window.update(cx, |_, window, cx| {
+            althar_window::views::settling::before_read(window, cx);
             // Lines a cached view replays aren't painted again: `render_frame` refreshes the window first.
             window.keep_painted_text(true);
             observe::record(true);

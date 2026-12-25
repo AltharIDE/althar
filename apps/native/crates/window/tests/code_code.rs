@@ -9,6 +9,7 @@ mod support;
 use std::rc::Rc;
 
 use althar_contract::{CodeFile, CodeFound, CodePlace, ErrorCode, ErrorCodeNotFound};
+use althar_window::model::{Scope, moved};
 use althar_window::shared::code::bench::{BENCH, BenchWidth, PAGE_BENCH};
 use althar_window::shared::code::code_host::{
     CodeHost, CodeMode, CodeOpen, CodeReading, first_mode, mark_of, where_of,
@@ -481,6 +482,20 @@ fn opens_lines_rewritten_since_as_they_were_when_said() {
     let still = since(json!("nothing said"));
     assert_eq!(opens(&still), CodeMode::Now);
     assert_eq!(mark_of(&still, CodeMode::Now), Some((2, 2)));
+}
+
+/// Said by the screen that draws it, just before it reads it: a view told as well would be drawn again for nothing, and every
+/// other with it.
+#[test]
+fn a_benchs_window_is_said_to_no_view() {
+    let opened = opened();
+    let (scope, told) = Scope::counted(opened.runtime.runtime());
+    let bench = BenchWidth::unmeasured(Saved::in_memory(), BENCH, &scope);
+    let before = moved();
+    bench.resized(1_440.0);
+    bench.resized(900.0);
+    assert_eq!(bench.max(None), 480.0);
+    assert_eq!((told.get(), moved()), (0, before));
 }
 
 /// Nothing kept, a panel starts by the window it is first drawn in, and stays as the window is made wider.

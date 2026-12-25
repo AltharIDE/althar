@@ -8,6 +8,7 @@
   "scripts": {
     "windows": "bun conformance/windows/windows.ts",
     "steps": "bun conformance/steps/steps.ts",
+    "wander": "bun conformance/wander/wander.ts",
     "budget": "bun conformance/budget/budget.ts",
     "budget:frames": "bun conformance/budget/frames.ts",
     "budget:feel": "bun conformance/budget/feel.ts",

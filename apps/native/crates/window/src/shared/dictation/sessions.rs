@@ -306,7 +306,7 @@ impl Dictations {
         }
     }
 
-    /// Hears `key`'s dictation change, or, with none, any's, and composers coming and going.
+    /// Hears `key`'s dictation change, or, with none, any's, and composers coming and going under what is carried.
     pub fn listen(&self, key: Option<&str>, listener: impl Fn() + 'static) -> Hears {
         let id = self.number();
         let mut listeners = self.0.listeners.borrow_mut();
@@ -328,6 +328,7 @@ impl Dictations {
     /// A thread's composer shows, or stops showing. Leaving it goes on listening, or writing down, carried with the
     /// person.
     pub(super) fn composer_shown(&self, key: &str, shown: bool) {
+        let was = self.carried();
         {
             let mut showing = self.0.showing.borrow_mut();
             if let Some(at) = showing.iter().rposition(|one| one == key) {
@@ -354,7 +355,16 @@ impl Dictations {
             }
             self.let_go_if_idle(key);
         }
-        self.told(None);
+        // Which composers show is seen only by what one left carries: with nothing carried, a composer that comes or goes, as
+        // with each task opened, has no view drawn again.
+        if self.carried() != was {
+            self.told(None);
+        }
+    }
+
+    /// What is carried and over which composer, where anything is.
+    fn carried(&self) -> Option<Carrying> {
+        Some(self.carrying()).filter(|carrying| carrying.key.is_some())
     }
 
     /// The dictation carried away from its composer, and the composer on screen.
