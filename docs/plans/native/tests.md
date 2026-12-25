@@ -460,7 +460,7 @@ The app's hooks exist only in a build with `__ALTHAR_TEST_HOOKS__` (`apps/deskto
 | `ALTHAR_TRELLO_CLIENT_ID` | runtime (also a build define) | Trello signs in through Althar's app | trello |
 | `ALTHAR_FAKE_POSTHOG` (URL) | main | Usage/crash events go to a local server | crashes, usage |
 | `ALTHAR_REPORT_URL` | main (and a build define) | Report a problem goes to a local stand-in Worker | report |
-| `ALTHAR_FAKE_SPEECH`, `ALTHAR_FAKE_SPEECH_SLOW` | main + speech process | Stand-in speech model; slow writing | dictation, drafts, looseDictation |
+| `ALTHAR_FAKE_SPEECH`, `ALTHAR_FAKE_SPEECH_SLOW`, `ALTHAR_FAKE_SPEECH_SAYS` | main + speech process | Stand-in speech model; slow writing; what it heard | dictation, drafts, looseDictation, hardWords |
 | `ALTHAR_FAKE_MICROPHONE` | main | Chromium's fake microphone, no OS prompt | realDictation (implied by `FAKE_SPEECH`) |
 | `ALTHAR_NO_RUNTIME` | main | Runtime never starts: the failure screen | screenshots, window |
 | `ALTHAR_OFFER_PSEUDO` | main | Offer the pseudo-locale beside English | language |

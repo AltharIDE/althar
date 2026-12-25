@@ -215,7 +215,7 @@ impl ImageView {
                         .on(div().id(id).role(Role::Image).aria_label(alt))
                         .observed()
                         .map(|img| match drawn {
-                            Drawn::Document(svg) => img.element(Picture::new(svg)),
+                            Drawn::Document(svg) => img.element(Picture::new(svg).image()),
                             Drawn::Shot(shot) => {
                                 img.element(shot.size_full().object_fit(if fit == Fit::Cover {
                                     ObjectFit::Cover

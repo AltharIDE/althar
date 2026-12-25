@@ -139,14 +139,19 @@ const open = async (home: string, scheme?: 'system') => {
   return { app, page, panel }
 }
 
-/** The pointer over a board until its button shows: the boards may still be coming to rest under its first move. */
-const overBoard = (app: App, index: number, name: string) =>
-  expect
+/** The pointer over a board that has come to rest, its button showing: one still moving would leave from under it after. */
+const overBoard = async (app: App, index: number, name: string) => {
+  let was = ''
+  await expect
     .poll(async () => {
-      await hoverIn(app, await boardAt(app, index))
-      return controlAt(app, `^Download ${name}$`)
+      const at = await boardAt(app, index)
+      const rests = JSON.stringify(at) === was
+      was = JSON.stringify(at)
+      await hoverIn(app, at)
+      return rests && (await controlAt(app, `^Download ${name}$`)) !== null
     })
-    .not.toBeNull()
+    .toBe(true)
+}
 
 /** Opens the download menu of a board: the pointer over it, then on its button. */
 const menuOf = async (app: App, index: number, name: string) => {
