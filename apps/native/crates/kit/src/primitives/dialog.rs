@@ -1150,8 +1150,8 @@ mod tests {
             .filter(|part| ["overlay", "dialog"].contains(&part.name));
         modal
             .map(|part| {
-                let moves = part.moves.unwrap_or_else(|| panic!("{} moves", part.name));
-                (part.name, moves.opacity, moves.scale)
+                let scale = part.moves.map_or(1., |moves| moves.scale);
+                (part.name, part.opacity, scale)
             })
             .collect()
     }
@@ -1276,6 +1276,34 @@ mod tests {
             change(cx);
             assert_eq!(gone(cx), left, "{stays} stays");
             after(Duration::from_millis(600), cx);
+        }
+    }
+
+    /// Closed as it still comes in, it goes from what it last showed: not from what was drawn at that very instant and never
+    /// shown.
+    #[test]
+    fn closed_as_it_comes_in_it_goes_from_what_it_showed() {
+        let mut app = app();
+        let (asked, cx) = asked(&mut app, &[]);
+        *asked.borrow_mut() = vec!["one"];
+        change(cx);
+        after(Duration::from_millis(30), cx);
+        let showed = modals(cx);
+        assert!(
+            showed
+                .iter()
+                .all(|(_, opacity, _)| *opacity > 0. && *opacity < 1.)
+        );
+        after(Duration::from_millis(20), cx);
+        let never_shown = modals(cx);
+        asked.borrow_mut().clear();
+        change(cx);
+        let goes = modals(cx);
+        assert_eq!(goes.len(), 2);
+        // The box came in as opaque as the scrim.
+        for (part, opacity, _) in goes {
+            assert_eq!(opacity, showed[0].1, "{part}");
+            assert!(never_shown[0].1 > opacity, "{part}");
         }
     }
 

@@ -78,9 +78,11 @@ fn opened(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let lightbox = open
         .read(cx)
         .then(|| Lightbox::new((id.clone(), "lightbox"), images, closes));
+    // The web's is a fragment, whose one element in the page is the button: as wide as it is.
     div()
-        .flex()
-        .items_start()
+        .absolute()
+        .top_0()
+        .left_0()
         .child(
             Button::new((id, "again"), "Look again")
                 .on_click(move |_, window, cx| shows(window, cx)),

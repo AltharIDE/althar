@@ -845,10 +845,7 @@ impl RenderOnce for ModelBrowser {
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()))
             // A modal dialog hides the page under it from assistive technology, as Radix's does.
             .finish(move |host| {
-                althar_kit::observe::say(althar_kit::observe::Said {
-                    modal: true,
-                    ..Default::default()
-                });
+                althar_kit::observe::say_part("dialog");
                 let host = althar_kit::aria::AriaExt::aria(
                     host,
                     althar_kit::aria::Aria {

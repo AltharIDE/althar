@@ -164,12 +164,14 @@ pub fn modal_part(
     element: impl IntoElement,
 ) -> gpui_kit::Leaving {
     let shrinks_to = match goes.shrinks {
-        true => tokens::SCALE_POP / goes.scale,
-        false => 1.,
+        true => tokens::SCALE_POP,
+        false => goes.scale,
     };
     let how = gpui_kit::Leaves {
         lasts: EXIT.duration,
         eases: |passed| EXIT.easing.sample(passed),
+        part: goes.part,
+        shows: (goes.opacity, goes.scale),
         shrinks_to,
         priority: tokens::Z_DIALOG as usize,
         about: Rc::new(goes),

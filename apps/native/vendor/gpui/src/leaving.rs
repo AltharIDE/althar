@@ -31,7 +31,11 @@ pub struct Leaves {
     pub lasts: Duration,
     /// How far it has gone, from how much of that has passed, both from 0 to 1.
     pub eases: fn(f32) -> f32,
-    /// How large it is by its end, of what it was as it was last painted, about its middle.
+    /// Which part of the thing it is.
+    pub part: &'static str,
+    /// How opaque and how large it is painted now: it goes from there.
+    pub shows: (f32, f32),
+    /// How large it is by its end, about its middle.
     pub shrinks_to: f32,
     /// The priority it is drawn over the window at ([`crate::Deferred::with_priority`]): what is over that stays over it.
     pub priority: usize,
@@ -46,9 +50,9 @@ pub struct LeftBehind {
     pub about: Rc<dyn Any>,
     /// Its box as it was last painted itself.
     pub bounds: Bounds<Pixels>,
-    /// How opaque it is, of what it was then.
+    /// How opaque it is.
     pub opacity: f32,
-    /// How large it is, of what it was then.
+    /// How large it is, of its box.
     pub scale: f32,
 }
 
@@ -60,7 +64,19 @@ pub(crate) struct LeavingMark {
     images: Vec<RenderImageParams>,
 }
 
+/// A frame's time, and a little: one painted longer ago isn't the one just before.
+const FRAME: Duration = Duration::from_millis(20);
+
+#[derive(Clone, Copy)]
+struct Shown {
+    at: Instant,
+    now: (f32, f32),
+    before: (Instant, (f32, f32)),
+}
+
 struct Going {
+    /// How it showed as it went.
+    from: (f32, f32),
     mark: Rc<LeavingMark>,
     still: Scene,
     since: Instant,
@@ -73,6 +89,8 @@ struct Going {
 pub(crate) struct Departures {
     came: u64,
     here: FxHashMap<u64, u64>,
+    /// How each part showed in the last frame, and in the last of an instant before that one's.
+    shown: FxHashMap<(u64, &'static str), Shown>,
     going: Vec<Going>,
     drawn: Vec<LeftBehind>,
 }
@@ -200,7 +218,11 @@ impl Window {
         let gone_from = |mark: &LeavingMark| below.is_none_or(|below| mark.how.priority < below);
         let now = cx.background_executor().now();
         let Departures {
-            came, here, going, ..
+            came,
+            here,
+            shown,
+            going,
+            ..
         } = &mut self.departures;
         let live: FxHashSet<u64> = (self.next_frame.scene.leaving().iter())
             .map(|(mark, _)| mark.of)
@@ -212,6 +234,19 @@ impl Window {
                 *came += 1;
                 *came
             });
+        }
+        for (mark, _) in self.next_frame.scene.leaving() {
+            let shows = mark.how.shows;
+            let shown = shown.entry((mark.of, mark.how.part)).or_insert(Shown {
+                at: now,
+                now: shows,
+                before: (now, shows),
+            });
+            if shown.at != now {
+                shown.before = (shown.at, shown.now);
+                shown.at = now;
+            }
+            shown.now = shows;
         }
         let was = &self.rendered_frame.scene;
         let mut left: SmallVec<[u64; 2]> = SmallVec::new();
@@ -225,8 +260,19 @@ impl Window {
             let replaced = here
                 .iter()
                 .any(|(other, came)| came > since && live.contains(other));
+            // One painted at this very instant never showed so: it goes from what the frame just before it showed.
+            let from = match shown.remove(&(mark.of, mark.how.part)) {
+                Some(shown)
+                    if shown.at == now
+                        && now.saturating_duration_since(shown.before.0) <= FRAME =>
+                {
+                    shown.before.1
+                }
+                _ => mark.how.shows,
+            };
             if !replaced {
                 going.push(Going {
+                    from,
                     mark: mark.clone(),
                     still: was.still(range.clone()),
                     since: now,
@@ -237,6 +283,7 @@ impl Window {
         }
         for of in left {
             here.remove(&of);
+            shown.retain(|(shown, _), _| *shown != of);
         }
         if going.is_empty() {
             return;
@@ -250,12 +297,18 @@ impl Window {
             let how = &one.mark.how;
             let passed = now.saturating_duration_since(one.since);
             let gone = (how.eases)(passed.as_secs_f32() / how.lasts.as_secs_f32()).clamp(0., 1.);
-            let opacity = 1. - gone;
-            let scale = 1. + (how.shrinks_to - 1.) * gone;
+            let (opacity, scale) = one.from;
+            let opacity = opacity * (1. - gone);
+            let scale = scale + (how.shrinks_to - scale) * gone;
+            // It is painted already as it showed then.
+            let of = |now: f32, painted: f32| if painted > 0. { now / painted } else { 1. };
+            let as_painted = of(opacity, how.shows.0).min(1.);
             let middle = one.mark.bounds.center().scale(scale_factor);
-            self.next_frame
-                .scene
-                .paint_still(&one.still, opacity, about(middle, scale));
+            self.next_frame.scene.paint_still(
+                &one.still,
+                as_painted,
+                about(middle, of(scale, how.shows.1)),
+            );
             self.next_frame
                 .painted_images
                 .extend_from_slice(&one.mark.images);
@@ -311,6 +364,8 @@ mod tests {
         Leaves {
             lasts: LASTS,
             eases: |passed| passed,
+            part: "box",
+            shows: (1., 1.),
             shrinks_to: 0.5,
             priority: MODAL,
             about: Rc::new(()),
