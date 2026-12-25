@@ -228,6 +228,7 @@ pub struct LoadMeter {
     on_open: Option<OnId>,
     on_hide: Option<OnPress>,
     on_open_change: Option<crate::OnBool>,
+    machine: Option<SharedString>,
     /// What the gallery forces on its button, taken as it is made.
     forced: Forced,
     style: StyleRefinement,
@@ -257,6 +258,7 @@ impl LoadMeter {
             on_open: None,
             on_hide: None,
             on_open_change: None,
+            machine: None,
             forced: forced::take(Kind::new("button")),
             style: StyleRefinement::default(),
         }
@@ -269,6 +271,12 @@ impl LoadMeter {
 
     pub fn workers(mut self, workers: Option<Vec<LoadWorker>>) -> LoadMeter {
         self.props.workers = workers;
+        self
+    }
+
+    /// The computer it reads, by its name, where that isn't this one.
+    pub fn machine(mut self, name: impl Into<SharedString>) -> LoadMeter {
+        self.machine = Some(name.into());
         self
     }
 
@@ -436,19 +444,24 @@ impl RenderOnce for LoadMeter {
                 heading_level: props.heading_level,
             },
         )
+        .machine(self.machine.clone())
         .on_worker_rc(closing(self.on_worker))
         .on_open_rc(closing(self.on_open))
         .on_hide_rc(self.on_hide);
 
-        let popover = Popover::new((id.clone(), "popover"), trigger, t.peek(device().This))
-            .placement(Placement::Below)
-            .align(Align::End)
-            .width(300.)
-            .padded(false)
-            .initial_focus(InitialFocus::Panel)
-            .open(shown)
-            .on_open_change(move |open, window, cx| set(open, window, cx))
-            .child(peek);
+        let popover = Popover::new(
+            (id.clone(), "popover"),
+            trigger,
+            t.peek(self.machine.as_deref().unwrap_or(device().This)),
+        )
+        .placement(Placement::Below)
+        .align(Align::End)
+        .width(300.)
+        .padded(false)
+        .initial_focus(InitialFocus::Panel)
+        .open(shown)
+        .on_open_change(move |open, window, cx| set(open, window, cx))
+        .child(peek);
         el(&STYLES, "meter")
             .tag("span")
             .style("flex-shrink", "0")

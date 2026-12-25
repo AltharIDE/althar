@@ -9061,6 +9061,48 @@ mod tests {
         assert_eq!(drawn(cx), (rest, unlit));
     }
 
+    /// A name beside what gives way ten thousand times as readily, as a finder's row has them, is whole where it fits.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_name_beside_what_gives_way_first_is_whole() {
+        let mut app = app();
+        let facts = "LimitRefundsForPartnersWhoNeverPickUpThePhone".repeat(5);
+        let cx = open(&mut app, move |_, _| {
+            let cut = |name: &'static str| {
+                El::new()
+                    .id(name)
+                    .tag("span")
+                    .style("min-width", "0")
+                    .style("overflow", "hidden")
+                    .style("text-overflow", "ellipsis")
+                    .style("white-space", "nowrap")
+            };
+            El::new()
+                .id("row")
+                .style("display", "flex")
+                .style("gap", "8px")
+                .style("width", "560px")
+                .child(
+                    cut("name")
+                        .style("flex", "0 1 auto")
+                        .text("Opened draft pull request #2."),
+                )
+                .child(
+                    cut("facts")
+                        .style("flex", "0 10000 auto")
+                        .text(facts.clone()),
+                )
+                .into_any_element()
+        });
+        cx.simulate_scale_factor_change(1.);
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let painted = cx.update(|window, _| crate::observe::painted_text(window));
+        let texts: Vec<String> = painted.iter().map(|line| line.text.to_string()).collect();
+        assert_eq!(texts[0], "Opened draft pull request #2.");
+        assert!(texts[1].ends_with('…'));
+    }
+
     /// What `@media` asks of the theme is answered by the window's, whatever its tokens are laid over with.
     #[test]
     fn media_is_dark_in_the_dark_theme() {

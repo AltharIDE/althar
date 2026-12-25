@@ -233,11 +233,12 @@ impl TaskScreen {
                 let answering =
                     self.model
                         .answer(&id, reply.allow, reply.reason.as_deref(), reply.always);
-                self.afresh_where_refused(id, answering, cx);
+                self.afresh_where_refused(id, reply.reason, answering, cx);
             }
             CallAct::Stuck { id, answer } => {
+                let note = answer["note"].as_str().map(str::to_owned);
                 let answering = self.model.answer_stuck(&id, answer);
-                self.afresh_where_refused(id, answering, cx);
+                self.afresh_where_refused(id, note, answering, cx);
             }
             CallAct::FixWithCoordinator(id) => {
                 let asking = self.model.fix_with_coordinator(&id);

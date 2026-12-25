@@ -75,7 +75,7 @@ impl TaskScreen {
     }
 
     fn make_runs(&self, head: &ThreadSnapshot, cx: &mut Context<TaskScreen>) -> RunsView {
-        let workspace = self.live.read(cx).workspace().clone();
+        let workspace = self.model.workspace().clone();
         let project_id = head.project.id.clone();
         let (goes, at, saved) = (
             self.goes.clone(),
@@ -434,7 +434,7 @@ impl TaskScreen {
         if self.copying {
             return;
         }
-        let calls = self.live.read(cx).workspace().calls().clone();
+        let calls = self.model.workspace().calls().clone();
         let saving = copies.save(calls, &head.project.id, &head.task.id);
         self.copying = true;
         // Its own from here: the task's tab closed, the copy goes on, and says how it ended.
@@ -646,7 +646,7 @@ impl TaskScreen {
             .unwrap_or_else(|| head.project.name.clone());
         // An agent's rename types itself into the title; the person's own shows at once.
         let title = SharedString::from(head.task.title.clone());
-        let by_agent = self.live.read(cx).agent_rename(&head.task.id);
+        let by_agent = self.renames.of(Some(&head.task.id));
         let named = SharedString::from(format!("task-title:{}", head.task.id));
         let typed = typed_title(named, &title, by_agent.as_deref(), window, cx);
         let crumb = BackCrumb::new("task-crumb", back_to.clone(), move |_, cx| {

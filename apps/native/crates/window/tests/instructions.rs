@@ -125,6 +125,26 @@ fn a_refused_save_comes_back_into_the_field_with_why_and_what_is_kept_is_read_ag
 }
 
 #[test]
+fn a_refused_save_leaves_what_was_written_since() {
+    let opened = opened();
+    opened
+        .calls
+        .answer("GetInstructions", |_| Ok(sets("Be brief.", None)));
+    opened.calls.refuse(
+        <calls::SetInstructions as althar_contract::Call>::RULES.tag,
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    let model = InstructionsModel::new(opened.workspace.clone(), None, &opened.scope, true);
+    opened.runtime.run();
+    model.write("Be kind.");
+    model.save();
+    model.write("Be kind. Use tabs.");
+    opened.runtime.run();
+    assert_eq!(model.value(), "Be kind. Use tabs.");
+    assert!(model.failed().is_some_and(|why| !why.is_empty()));
+}
+
+#[test]
 fn said_is_as_the_runtime_keeps_words() {
     assert_eq!(said(" a\r\nb\rc \n"), "a\nb\nc");
 }
