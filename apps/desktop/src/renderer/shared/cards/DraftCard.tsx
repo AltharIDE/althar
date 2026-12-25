@@ -93,6 +93,7 @@ export function DraftCard({ draft, actions }: { draft: IssueDraftContent; action
       // Filed at once from now on: this one too, and the rest only once it went.
       onAlwaysAtOnce={() => actions.onFile(draft.draftId, draft.revision, true)}
       onAlwaysAsk={() => actions.onPrefer(false)}
+      memory={`issue:${draft.draftId}`}
       saving={saving}
       refused={refused}
     />

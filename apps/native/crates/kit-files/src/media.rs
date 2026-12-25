@@ -105,7 +105,7 @@ impl PictureView {
             Skeleton::new((self.id.clone(), "waiting"))
                 .shape(althar_kit::primitives::SkeletonShape::Block),
         );
-        let drawn = drawing.map(|drawing| Picture::new(drawing.svg).into_any_element());
+        let drawn = drawing.map(|drawing| Picture::new(drawing.svg).image().into_any_element());
         framed(
             self.id,
             self.name,

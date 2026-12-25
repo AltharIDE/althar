@@ -158,4 +158,31 @@ mod tests {
         (0..3).for_each(|_| frame(cx));
         assert_eq!(scroll.offset().y, px(-440.));
     }
+
+    /// A turn's work folding up moves the scroller up of its own, which isn't the reader leaving: what comes next is
+    /// followed still.
+    #[test]
+    fn what_folds_up_is_not_the_reader_going() {
+        let scroll = ScrollHandle::new();
+        let tall = std::rc::Rc::new(std::cell::Cell::new(900.));
+        let mut app = app();
+        let (handle, height) = (scroll.clone(), tall.clone());
+        let cx = open(&mut app, move |window, cx| {
+            stick_to_bottom("stick", &handle, super::SLACK, window, cx);
+            div()
+                .id("scroller")
+                .h(px(100.))
+                .overflow_y_scroll()
+                .track_scroll(&handle)
+                .child(div().h(px(height.get())))
+                .into_any_element()
+        });
+        (0..2).for_each(|_| frame(cx));
+        // Folded and grown again with one frame between, then with several.
+        for (to, frames) in [(300., 1), (800., 1), (200., 1), (90., 1), (700., 3)] {
+            tall.set(to);
+            (0..frames).for_each(|_| frame(cx));
+        }
+        assert_eq!(scroll.offset().y, px(-600.));
+    }
 }

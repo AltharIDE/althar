@@ -12,13 +12,13 @@
     "channels": {
       "all": 165,
       "native": 161,
-      "bySpecs": 111,
-      "byTests": 50
+      "bySpecs": 112,
+      "byTests": 49
     },
     "classes": {
       "all": 5441,
       "named": 5181,
-      "drawn": 4809
+      "drawn": 4820
     },
     "motions": {
       "all": 158,
@@ -620,7 +620,7 @@
     },
     "althar:preferences-kept": {
       "to": "window/src/shared/window/preferences.rs#set",
-      "test": "window/tests/settings_preferences.rs"
+      "spec": "workspaceTools"
     },
     "althar:feature-flags": {
       "to": "shell/src/preferences/flags.rs#now",
@@ -715,7 +715,7 @@
       "classes": 45,
       "specs": ["automations", "movesFromElectron"],
       "stories": true,
-      "unreached": ["and", "field", "match", "value", "another", "days", "day", "at", "time", "anotherEnd", "whenError"]
+      "unreached": ["field", "match", "value"]
     },
     "coordinator/SettingChange/SettingChange.module.css": {
       "classes": 3,
@@ -1475,8 +1475,8 @@
     "primitives/Field/Field.module.css": {
       "classes": 3,
       "specs": [],
-      "stories": false,
-      "unreached": ["field", "invalid", "error"]
+      "stories": true,
+      "unreached": ["invalid", "error"]
     },
     "primitives/ActionButton/ActionButton.module.css": {
       "classes": 8,
@@ -1828,7 +1828,7 @@
       "classes": 11,
       "specs": ["abandon", "abandonMerged", "about"],
       "stories": true,
-      "unreached": ["to", "field"]
+      "unreached": ["field"]
     },
     "home/WorkTicks/WorkTicks.module.css": {
       "classes": 4,
@@ -2114,8 +2114,7 @@
     "setup/FirstConnections/FirstConnections.module.css": {
       "classes": 15,
       "specs": ["abandon", "abandonMerged", "abandonUpNext"],
-      "stories": true,
-      "unreached": ["names"]
+      "stories": true
     },
     "setup/AgentInstall/AgentInstall.module.css": {
       "classes": 8,

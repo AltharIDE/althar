@@ -305,6 +305,32 @@ describe('a comment being written on a file’s lines', () => {
     expect(field()).toBeNull()
   })
 
+  it('is there on opening what changed again, until it is put away', () => {
+    const open = () =>
+      render(
+        <ChangeView
+          memory="changes:1"
+          branch="b"
+          files={FILES}
+          selected="src/refunds/router.ts"
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+          onComment={vi.fn()}
+          view={read('a', 'b', 'c')}
+        />,
+      )
+    const first = open()
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 2' }))
+    write('Rename it')
+    first.unmount()
+    const again = open()
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Comment on line 2' }).value).toBe('Rename it')
+    fireEvent.keyDown(field() as HTMLElement, { key: 'Escape' })
+    again.unmount()
+    open()
+    expect(field()).toBeNull()
+  })
+
   it('keeps what one gathered before is changed to, though its lines are gone', () => {
     const one = { id: 'c1', path: 'src/refunds/router.ts', note: 'Was', state: 'draft', side: 'new', start: 2, end: 2, n: 1 } as const
     const code = [{ kind: 'added', text: 'b' }] as const

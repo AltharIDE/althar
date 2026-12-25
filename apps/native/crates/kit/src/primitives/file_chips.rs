@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use crate::{
     ActiveTheme,
-    control::edge,
+    control::{edge, own_ids},
     fonts::Family,
     foundations::{Icon, IconName},
     observe::Observe as _,
@@ -62,8 +62,8 @@ impl RenderOnce for FileChips {
             .flex_col()
             .gap(px(4.));
         list.style().refine(&self.style);
-        let chips = self.files.into_iter().map(|file| {
-            let id = ElementId::from((self.id.clone(), file.path.clone()));
+        let ids = own_ids(&self.id, "file", self.files.iter().map(|file| &file.path));
+        let chips = self.files.into_iter().zip(ids).map(|(file, id)| {
             div()
                 .id(id.clone())
                 .role(Role::ListItem)

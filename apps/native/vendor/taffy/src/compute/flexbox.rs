@@ -1547,7 +1547,8 @@ fn determine_container_main_size(
                     return f32_max(size, f32_min(max_content_size, main_axis_available_space));
                 }
 
-                if lines.len() > 1 {
+                let wrapped = lines.len() > 1;
+                if wrapped && (!constants.is_row || size <= main_axis_available_space) {
                     return f32_max(size, main_axis_available_space);
                 }
                 // Fit-content (https://www.w3.org/TR/css-sizing-3/#fit-content-size): a row whose items are wider than
@@ -1558,13 +1559,18 @@ fn determine_container_main_size(
                 }
                 let cross_axis_available_space = available_space.cross(dir);
                 let mut min_content_size = main_content_box_inset;
+                // A row that wraps is as narrow as its widest item, each on a line of its own.
+                let mut widest: f32 = 0.0;
+                let mut take = |length: f32| if wrapped { widest = widest.max(length) } else { min_content_size += length };
                 for line in lines.iter() {
-                    min_content_size += sum_axis_gaps(main_axis_gap, line.items.len());
+                    if !wrapped {
+                        take(sum_axis_gaps(main_axis_gap, line.items.len()));
+                    }
                     for item in line.items.iter() {
                         let length = item_main_length(item);
                         // One that can't shrink, or whose width is said, gives its base size.
                         if item.flex_shrink == 0.0 || item.size.main(dir).is_some() {
-                            min_content_size += length;
+                            take(length);
                             continue;
                         }
                         let narrowest = tree.measure_child_size(
@@ -1580,10 +1586,10 @@ fn determine_container_main_size(
                             .maybe_clamp(item.min_size.main(dir), item.max_size.main(dir))
                             .max((item.padding + item.border).main_axis_sum(dir))
                             + item.margin.main_axis_sum(dir);
-                        min_content_size += contribution.min(length);
+                        take(contribution.min(length));
                     }
                 }
-                f32_min(size, f32_max(main_axis_available_space, min_content_size))
+                f32_min(size, f32_max(main_axis_available_space, min_content_size + widest))
             }
             AvailableSpace::MinContent if constants.is_wrap => {
                 let longest_line_length: f32 = lines
