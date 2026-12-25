@@ -159,7 +159,8 @@ impl AutomationsModel {
 #[derive(Default)]
 struct Inner {
     failed: Option<String>,
-    pending: bool,
+    /// How many asked of it that hold its buttons are on their way.
+    pending: u32,
     /// A review's choices, held over reads that started before the write.
     options: Option<ReviewOptions>,
 }
@@ -172,8 +173,7 @@ pub struct AutomationModel {
     inner: State<Inner>,
     /// The name the person gave it, where that didn't hold.
     unsent: Unsent,
-    /// Changes in the order they were made: only the latest failing reads again.
-    made: Rc<Cell<u64>>,
+    /// Changes in the order they were made: only the latest failing says so.
     writes: Rc<Cell<u64>>,
     changing: Changing,
     scope: Scope,
@@ -202,7 +202,6 @@ impl AutomationModel {
             read: workspace.reads().watch(&read, true, move || told.changed()),
             inner: State::new(Inner::default(), scope),
             unsent: Unsent::new(scope),
-            made: Rc::default(),
             writes: Rc::default(),
             changing: Changing::default(),
             scope: scope.clone(),
@@ -237,7 +236,7 @@ impl AutomationModel {
 
     /// Something asked of it is on its way, short of a change, which shows at once and holds nothing.
     pub fn pending(&self) -> bool {
-        self.inner.read(|inner| inner.pending)
+        self.inner.read(|inner| inner.pending > 0)
     }
 
     /// Shows a change at once, as the window keeps the automation.
@@ -254,8 +253,9 @@ impl AutomationModel {
             });
     }
 
-    /// Sends it. What it changes is read again as the feed says it changed; one that couldn't be done, and is still the
-    /// latest, says why, and reads again what the runtime kept: the page and the tab.
+    /// Sends it. What it changes is read again as the feed says it changed; one that couldn't be done says why, and reads
+    /// again what the runtime kept: the page and the tab. But a change made again since, whose whole definition is the
+    /// later one's to say.
     fn send<C: Call + 'static>(
         &self,
         how: Sends,
@@ -265,18 +265,17 @@ impl AutomationModel {
         C::Success: 'static,
         C::Payload: 'static,
     {
-        let at = self.made.get() + 1;
-        self.made.set(at);
+        let at = self.writes.get();
         self.inner.update(|inner| {
             inner.failed = None;
-            inner.pending |= how != Sends::Change;
+            inner.pending += u32::from(how != Sends::Change);
         });
         let changed = (how == Sends::Runs).then(|| self.changing.over());
         let change = (how == Sends::Change).then(|| self.changing.sends());
-        let (workspace, inner, made) = (
+        let (workspace, inner, writes) = (
             self.workspace.clone(),
             self.inner.clone(),
-            self.made.clone(),
+            self.writes.clone(),
         );
         let key = keys::automation(&self.automation_id).key;
         self.scope.detach(async move {
@@ -291,25 +290,26 @@ impl AutomationModel {
             if let Some(change) = change {
                 change.over(&kept);
             }
-            let (latest, went) = (made.get() == at, kept.is_ok());
-            if latest {
-                inner.update(|inner| {
-                    inner.pending = false;
-                    inner.failed = kept.err().map(|failure| failure.words());
-                });
-                if !went {
-                    let reads = workspace.reads();
-                    let project = reads
-                        .get::<AutomationSnapshot>(&key)
-                        .map(|read| read.automation.project_id.clone());
-                    reads.invalidate(&key, Again::Shown, Lane::Immediate);
-                    if let Some(project) = project {
-                        reads.invalidate(
-                            &keys::automations(&project).key,
-                            Again::Shown,
-                            Lane::Immediate,
-                        );
-                    }
+            let went = kept.is_ok();
+            let says = how != Sends::Change || writes.get() == at;
+            inner.update(|inner| {
+                inner.pending -= u32::from(how != Sends::Change);
+                if let (Err(failure), true) = (&kept, says) {
+                    inner.failed = Some(failure.words());
+                }
+            });
+            if says && !went {
+                let reads = workspace.reads();
+                let project = reads
+                    .get::<AutomationSnapshot>(&key)
+                    .map(|read| read.automation.project_id.clone());
+                reads.invalidate(&key, Again::Shown, Lane::Immediate);
+                if let Some(project) = project {
+                    reads.invalidate(
+                        &keys::automations(&project).key,
+                        Again::Shown,
+                        Lane::Immediate,
+                    );
                 }
             }
             then(went);
@@ -321,10 +321,17 @@ impl AutomationModel {
         self.unsent.of("name")
     }
 
+    /// The prompt that didn't go through, to edit it from.
+    pub fn prompt_unsent(&self) -> Option<String> {
+        self.unsent.of("prompt")
+    }
+
     /// The whole of what it is, changed: its name, prompt, schedule, lead, work or limits.
     pub fn change(&self, definition: AutomationDefinition) {
         let options = review_options(&definition.work);
-        let renamed = (self.view()).is_some_and(|view| view.name != definition.name);
+        let view = self.view();
+        let renamed = (view.as_ref()).is_some_and(|view| view.name != definition.name);
+        let rewritten = view.is_some_and(|view| view.prompt != definition.prompt);
         let previous = self
             .view()
             .map(|view| review_options(&view.definition.work))
@@ -354,7 +361,13 @@ impl AutomationModel {
             self.writes.clone(),
         );
         let (read, scope) = (keys::automation(&self.automation_id), self.scope.clone());
-        let sending = renamed.then(|| self.unsent.say("name", &definition.name));
+        let sending: Vec<_> = [
+            renamed.then(|| self.unsent.say("name", &definition.name)),
+            rewritten.then(|| self.unsent.say("prompt", &definition.prompt)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         self.send::<calls::ChangeAutomation>(
             Sends::Change,
             ChangeAutomationPayload {
@@ -364,7 +377,7 @@ impl AutomationModel {
                 extra: Default::default(),
             },
             move |went| {
-                if let Some(sending) = sending {
+                for sending in sending {
                     sending.went(went);
                 }
                 if !chosen || writes.get() != write {

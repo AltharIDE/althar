@@ -85,6 +85,8 @@ pub struct CardOf<'a> {
     pub writing: bool,
     /// Asked to be made with no prompt: said under it.
     pub prompt_missing: bool,
+    /// The prompt last given it, where that didn't go through.
+    pub prompt_unsent: Option<String>,
     pub busy: bool,
     /// The whole definition, changed. Without it, or on a schedule this window doesn't know, nothing on the card can be.
     pub on_change: Option<OnDefinition>,
@@ -256,6 +258,7 @@ impl CardOf<'_> {
             holds: self.holds,
             writing: self.writing,
             prompt_missing: self.prompt_missing,
+            prompt_unsent: self.prompt_unsent.clone().map(Into::into),
             when: when_starts(&when)
                 .into_iter()
                 .map(|start| AutomationStart {

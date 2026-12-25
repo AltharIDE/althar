@@ -12,7 +12,7 @@ use althar_window::features::rules::lists::{
     with_command,
 };
 use althar_window::features::rules::model::{Change, RulesModel, one, with_change};
-use althar_window::features::runs::model::RunsModel;
+use althar_window::features::runs::model::{Keeping, RunsModel};
 use althar_window::shared::words::names::NameKind;
 use serde_json::{Value, json};
 
@@ -425,4 +425,33 @@ fn a_name_that_didnt_hold_is_there_again_to_send() {
     model.rename("Kite");
     opened.runtime.run();
     assert_eq!(model.name_unsent(), None);
+}
+
+#[test]
+fn a_dialog_opened_since_is_neither_closed_nor_spoken_in_by_what_the_last_was_keeping() {
+    let opened = opened();
+    let model = RunsModel::new(opened.workspace.clone(), "p1", &opened.scope);
+    let closed = std::rc::Rc::new(std::cell::Cell::new(0));
+    let keep = || {
+        let told = closed.clone();
+        model.keep(Keeping::default(), move || told.set(told.get() + 1));
+        opened.runtime.run();
+    };
+    opened.calls.hold("KeepRunnable");
+    opened.calls.accept("KeepRunnable");
+    keep();
+    model.leave();
+    assert!(!model.busy(), "another has its own to keep");
+    assert!(opened.calls.let_go("KeepRunnable"));
+    opened.runtime.run();
+    assert_eq!(closed.get(), 0);
+    opened.calls.refuse(
+        "KeepRunnable",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    keep();
+    model.leave();
+    assert!(opened.calls.let_go("KeepRunnable"));
+    opened.runtime.run();
+    assert_eq!(model.error(), None);
 }

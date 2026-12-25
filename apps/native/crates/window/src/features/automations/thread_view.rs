@@ -164,6 +164,7 @@ pub fn automation(item_id: &str, one: &Rc<AutomationInThread>, with: &CardsWith)
                 holds: changed && !proposed,
                 writing: false,
                 prompt_missing: false,
+                prompt_unsent: None,
                 busy: one.busy(),
                 on_change: (!changed).then(|| {
                     Rc::new(move |definition: AutomationDefinition| {
