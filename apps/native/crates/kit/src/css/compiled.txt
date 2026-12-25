@@ -17004,6 +17004,7 @@ D color var(--t-3)
 D font-size 12px
 D line-height 1.45
 R - .made
+D min-width 0
 D display flex
 D flex-wrap wrap
 D align-items center

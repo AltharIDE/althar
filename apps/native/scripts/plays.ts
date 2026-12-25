@@ -1159,6 +1159,8 @@ const expected = (node: TS.Expression, env: Env, run: Run, out: Step[]): Json =>
 /** The name a storybook/test import goes by in this file (`expect`, or what it was imported as). */
 const libName = (name: string, run: Run, wanted: string) => {
   const imported = run.story.file.imports.get(name)
+  // A helper of another module's own (`keepsIn`) has imported it there.
+  if (!imported) return name === wanted && wanted === 'expect' && !run.story.file.declarations.has(name) ? name : undefined
   return imported && TESTING.has(imported.from) && imported.name === wanted ? name : undefined
 }
 
@@ -1544,6 +1546,11 @@ const resolveName = (name: string, env: Env, run: Run): V => {
   const file = run.story.file
   const imported = file.imports.get(name)
   if (imported && TESTING.has(imported.from)) return { k: 'lib', name: imported.name }
+  // One of a module of the kit's own is run so too (`keepsIn`).
+  if (imported?.from.startsWith('.')) {
+    const node = moduleFunction(imported, run)
+    if (node?.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return { k: 'fn', node, env: new Env(null) }
+  }
   const declared = file.declarations.get(name)
   // A function of the file's is run step by step where it's called with what the page has (a whole call of it on known
   // values is worked out before it gets here).
@@ -2136,18 +2143,21 @@ const byFunction = (method: string, matcher: TS.ArrowFunction, scope: 'story' | 
   return method.includes('All') ? all : { one: all }
 }
 
+/** A function a module of the kit declares, by its source, where it has one of the name. */
+const moduleFunction = (imported: { readonly from: string; readonly name: string }, run: Run): TS.FunctionDeclaration | undefined => {
+  const path = [imported.from, `${imported.from}.tsx`, `${imported.from}.ts`, join(imported.from, 'index.ts')]
+    .map((one) => join(kit, dirname(run.story.file.file), one))
+    .find((one) => /\.tsx?$/.test(one) && existsSync(one))
+  if (!path) return undefined
+  const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  return source.statements.find((one): one is TS.FunctionDeclaration => ts.isFunctionDeclaration(one) && one.name?.text === imported.name)
+}
+
 /** A function of a module the stories file imports, from its source: what it reads must be its own. */
 const importedOf = (name: string, run: Run): Json => {
   const imported = run.story.file.imports.get(name)
   if (!imported?.from.startsWith('.')) return unported(`calling ${name}`)
-  const path = [imported.from, `${imported.from}.tsx`, `${imported.from}.ts`, join(imported.from, 'index.ts')]
-    .map((one) => join(kit, dirname(run.story.file.file), one))
-    .find((one) => /\.tsx?$/.test(one) && existsSync(one))
-  if (!path) return unported(`calling ${name}`)
-  const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-  const declared = source.statements.find(
-    (one): one is TS.FunctionDeclaration => ts.isFunctionDeclaration(one) && one.name?.text === imported.name,
-  )
+  const declared = moduleFunction(imported, run)
   return declared ? functionOf(declared, new Env(null), run) : unported(`calling ${name}`)
 }
 
