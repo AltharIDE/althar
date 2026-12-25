@@ -487,7 +487,8 @@ impl Global for Environment {}
 
 /// What `@media` asks of `window`.
 pub fn media(window: &Window, cx: &App) -> Media {
-    let size = window.viewport_size();
+    // Not asked for here: what a style goes by it says ([`Build::draw`]).
+    let size = window.viewport_size_unasked();
     let environment = cx.try_global::<Environment>();
     Media {
         theme: cx.theme().tokens,
@@ -1888,6 +1889,15 @@ struct Build {
 
 impl Build {
     fn draw(el: El, window: &mut Window, cx: &mut App) -> AnyElement {
+        let (drawn, by_size) = value::by_viewport(|| Build::make(el, window, cx));
+        if by_size {
+            // Drawn again as the window is resized, and else not for that.
+            window.viewport_size();
+        }
+        drawn
+    }
+
+    fn make(el: El, window: &mut Window, cx: &mut App) -> AnyElement {
         value::drawn_at(window.scale_factor());
         let media = media(window, cx);
         let above = ABOVE.with_borrow(|above| above.last().cloned());
@@ -2129,7 +2139,7 @@ impl Build {
                             "container-type (a container with no id, nor under one: its queries measure the viewport)"
                                 .to_owned(),
                         );
-                        self.media.viewport
+                        value::viewport_read(self.media.viewport)
                     }
                 };
                 // `padding-inline: min(14px, 12%)`: a share of the room it is given, which it fills, no more than a length.

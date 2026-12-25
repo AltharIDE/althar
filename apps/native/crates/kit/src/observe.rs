@@ -1557,7 +1557,7 @@ mod recording {
     fn shows(bounds: Bounds<Pixels>, window: &Window) -> bool {
         let clipped = bounds
             .intersect(&window.shown_mask().bounds)
-            .intersect(&Bounds::new(Default::default(), window.viewport_size()));
+            .intersect(&Bounds::new(Default::default(), window.viewport_size_unasked()));
         clipped.size.width > px(0.) && clipped.size.height > px(0.)
     }
 

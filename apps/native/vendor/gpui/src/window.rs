@@ -1744,6 +1744,8 @@ pub struct Window {
     /// a given rem size.
     rem_size_override_stack: SmallVec<[Pixels; 8]>,
     pub(crate) viewport_size: Size<Pixels>,
+    /// Whether it is maximized and fullscreen, and how it is framed, as it last changed its size.
+    looks: Option<(bool, bool, Decorations)>,
     pub(crate) layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: ElementIdStack,
@@ -3255,6 +3257,7 @@ impl Window {
             rem_size: px(16.),
             rem_size_override_stack: SmallVec::new(),
             viewport_size: content_size,
+            looks: None,
             layout_engine: Some(TaffyLayoutEngine::new()),
             root: None,
             element_id_stack: ElementIdStack::default(),
@@ -3917,6 +3920,7 @@ impl Window {
     /// Return the `WindowBounds` to indicate that how a window should be opened
     /// after it has been closed
     pub fn window_bounds(&self) -> WindowBounds {
+        self.bounds();
         self.platform_window.window_bounds()
     }
 
@@ -3935,6 +3939,7 @@ impl Window {
 
     /// Return the `WindowBounds` excluding insets (Wayland and X11)
     pub fn inner_window_bounds(&self) -> WindowBounds {
+        self.bounds();
         self.platform_window.inner_window_bounds()
     }
 
@@ -4308,7 +4313,15 @@ impl Window {
     pub fn bounds_changed(&mut self, cx: &mut App) {
         let zoom = self.page_zoom;
         let scale_factor = self.platform_window.scale_factor() * zoom;
+        // What is asked of the window with no word of it kept, else than how large it is and where.
+        let looks = (
+            self.platform_window.is_maximized(),
+            self.platform_window.is_fullscreen(),
+            self.platform_window.window_decorations(),
+        );
+        let mut only_sized = self.looks.replace(looks) == Some(looks);
         if self.scale_factor != scale_factor {
+            only_sized = false;
             self.scale_factor = scale_factor;
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
@@ -4318,7 +4331,11 @@ impl Window {
         cx.sync_window_update_display(self);
         self.mouse_position = self.platform_window.mouse_position() / zoom;
 
-        self.refresh_whole();
+        // A part of it that stays as large, and asked for none of that, comes from the last frame.
+        match only_sized {
+            true => self.draw_what_changed(),
+            false => self.refresh_whole(),
+        }
 
         self.bounds_observers
             .clone()
@@ -4393,7 +4410,9 @@ impl Window {
 
     /// Returns the bounds of the current window in the global coordinate space, which could span across multiple displays.
     pub fn bounds(&self) -> Bounds<Pixels> {
-        self.platform_window.bounds()
+        let bounds = self.platform_window.bounds();
+        self.asked_focus(crate::kept::Asked::Stands(bounds));
+        bounds
     }
 
     /// Returns the regions of this window obscured by system UI and the keyboard.
@@ -4514,6 +4533,13 @@ impl Window {
 
     /// Returns the size of the drawable area within the window.
     pub fn viewport_size(&self) -> Size<Pixels> {
+        self.asked_focus(crate::kept::Asked::Viewport(self.viewport_size));
+        self.viewport_size
+    }
+
+    /// [`Self::viewport_size`], for what says itself, by asking for that, whether what it draws went by it: a kept part that
+    /// asked is drawn anew as the window is resized.
+    pub fn viewport_size_unasked(&self) -> Size<Pixels> {
         self.viewport_size
     }
 
@@ -4523,6 +4549,7 @@ impl Window {
     /// During drawing this is a consistent frame snapshot. Outside drawing it
     /// reflects the latest platform sample, not a synchronous geometry query.
     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
+        self.viewport_size();
         let shows = self.platform_window.visual_viewport_bounds();
         shows.map(|at| at / self.page_zoom)
     }
