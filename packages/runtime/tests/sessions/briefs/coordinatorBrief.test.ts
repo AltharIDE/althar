@@ -8,6 +8,7 @@ import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { snapshotColumns } from '../../../src/store/records/linkSnapshots'
+import { thisDevice } from '../../../src/store/words/device'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { conversation, EARLIER_PERSON, EARLIER_REST, FINISHED_SHOWN, recentlyFinished } from '../../../src/sessions/briefs/handover'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -89,6 +90,9 @@ describe("a coordinator session's brief", () => {
       )
       const brief = first?.prompt ?? ''
       assert.match(brief, /^You are the coordinator of the project /)
+      // This computer by its system's name, filled in: a placeholder left in a plain string reaches the agent as written.
+      assert.include(brief, `merges into each default branch on ${thisDevice()}, up to the head`)
+      assert.notInclude(brief, '${')
       // A later step ("I'll tag it once it merges") is kept as an errand in the same turn, or asked about first: host-v0.3.4's wasn't.
       assert.include(brief, KEPT_OR_NOT_PROMISED)
       assert.include(brief, 'Tag host-v0.3.4 once #1395 merges?')

@@ -3,6 +3,7 @@ import { type ReactNode, type Ref, useId, useLayoutEffect, useRef, useState } fr
 import { type Words, words } from '@althar/words'
 
 import { inOrder } from '../../lib/dom/inOrder'
+import { keys } from '../../foundations/keys'
 import { Icon } from '../../foundations/Icon/Icon'
 import { CommandMatch } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -285,9 +286,9 @@ export function NewCommand({ value, invalid = false, className, ...rest }: NewCo
   )
 }
 
-export type NewCommandHintText = Words['kit']['setup']['newCommandHint']
+export type NewCommandHintText = ReturnType<Words['kit']['setup']['newCommandHint']>
 
-export const newCommandHintText: NewCommandHintText = words.kit.setup.newCommandHint
+export const newCommandHintText: NewCommandHintText = words.kit.setup.newCommandHint(keys.enter)
 
 export type NewCommandHintProps = RootProps<
   'div',

@@ -14,23 +14,37 @@
 
 import { words } from '@althar/words'
 
+import { device } from '../../shared/words/device'
+
 export interface Group {
   readonly name: string
   readonly items: ReadonlyArray<string>
 }
+
+/** The group of what acts on the computer itself, kept by this name and shown by the system's: This Mac, This PC, This computer. */
+const THIS_COMPUTER = 'This computer'
 
 /**
  * A group's name as it shows. The groups are kept by their English names, which also sort and match them; a site's
  * group named by its owner or its domain shows as it is.
  */
 export const groupName = (name: string): string => {
+  if (name === THIS_COMPUTER) return device.This
   const names: Readonly<Record<string, string>> = words.app.settings.sandboxGroups
   return Object.hasOwn(names, name) ? names[name]! : name
 }
 
 /* ---- commands ----------------------------------------------------------------------------------------------------- */
 
-export const COMMAND_GROUPS = ['Tests', 'Servers and apps', 'Builds and packages', 'Apple and Android', 'Git', 'This Mac', 'Other'] as const
+export const COMMAND_GROUPS = [
+  'Tests',
+  'Servers and apps',
+  'Builds and packages',
+  'Apple and Android',
+  'Git',
+  THIS_COMPUTER,
+  'Other',
+] as const
 export type CommandGroup = (typeof COMMAND_GROUPS)[number]
 
 /** A package manager's own word: `npm test` tests, `yarn dev` serves, `npm install` builds. */
@@ -89,19 +103,19 @@ const PROGRAMS: Record<string, CommandGroup | ((next: string) => CommandGroup)> 
   'react-native': 'Apple and Android',
   git: 'Git',
   gh: 'Git',
-  open: 'This Mac',
-  osascript: 'This Mac',
-  ps: 'This Mac',
-  env: 'This Mac',
-  rm: 'This Mac',
-  kill: 'This Mac',
-  pkill: 'This Mac',
-  lsof: 'This Mac',
-  defaults: 'This Mac',
-  launchctl: 'This Mac',
-  caffeinate: 'This Mac',
-  pbcopy: 'This Mac',
-  pbpaste: 'This Mac',
+  open: THIS_COMPUTER,
+  osascript: THIS_COMPUTER,
+  ps: THIS_COMPUTER,
+  env: THIS_COMPUTER,
+  rm: THIS_COMPUTER,
+  kill: THIS_COMPUTER,
+  pkill: THIS_COMPUTER,
+  lsof: THIS_COMPUTER,
+  defaults: THIS_COMPUTER,
+  launchctl: THIS_COMPUTER,
+  caffeinate: THIS_COMPUTER,
+  pbcopy: THIS_COMPUTER,
+  pbpaste: THIS_COMPUTER,
 }
 
 /** Runners that start the program named after them, with the flags they take before it. */
@@ -218,7 +232,7 @@ const OWNERS: ReadonlyArray<readonly [suffix: string, owner: string]> = [
   ['atlassian.com', 'Jira'],
   ['gitlab.com', 'GitLab'],
   ['bitbucket.org', 'Bitbucket'],
-  ['localhost', 'This Mac'],
+  ['localhost', THIS_COMPUTER],
 ]
 
 /** Names under which each customer has a domain of its own: `you.vercel.app` is yours, not Vercel's. */
@@ -237,7 +251,7 @@ export const domainOf = (host: string): string => {
 /** Who runs a site, where it's one known; null for one that isn't. */
 export const ownerOf = (host: string): string | null => {
   const name = host.toLowerCase().replace(/^\*\./, '').replace(/\.$/, '')
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(name)) return name.startsWith('127.') ? 'This Mac' : null
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(name)) return name.startsWith('127.') ? THIS_COMPUTER : null
   const fits = OWNERS.filter(([suffix]) => name === suffix || name.endsWith(`.${suffix}`))
   return fits.toSorted((a, b) => b[0].length - a[0].length)[0]?.[1] ?? null
 }
@@ -254,7 +268,7 @@ export const siteGroups = (hosts: ReadonlyArray<string>): ReadonlyArray<Group> =
   }
   const other = [...domains.values()].filter((items) => items.length === 1).flat()
   const named = [...owned, ...[...domains].filter(([, items]) => items.length > 1)].toSorted(([a], [b]) =>
-    a === 'This Mac' ? 1 : b === 'This Mac' ? -1 : a.localeCompare(b),
+    a === THIS_COMPUTER ? 1 : b === THIS_COMPUTER ? -1 : a.localeCompare(b),
   )
   return [
     ...named.map(([name, items]) => ({ name, items: items.toSorted(bySite) })),

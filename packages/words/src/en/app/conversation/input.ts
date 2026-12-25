@@ -235,9 +235,6 @@ export const input = {
         'The system refused the microphone. Allow it in your desktop’s privacy or sound settings, then press the microphone again.',
       noMicrophoneNote: 'Connect one, or choose an input in your desktop’s sound settings.',
     },
-    /** This computer by its own name, in the Settings section's lines. */
-    thisPc: 'this PC',
-    thisMac: 'this Mac',
     absent: (name: string, here: string, size: string) => `${name} isn’t on ${here}. Dictating downloads it first (${size}).`,
     partial: (name: string, here: string, onDisk: string, size: string) =>
       `${name} is only partly on ${here}: ${onDisk} of ${size} on disk.`,

@@ -9,6 +9,7 @@ import { exportedWhereMade } from './exports.js'
 import { noHostNames } from './hosts.js'
 import { systemKeys } from './keys.js'
 import { layers } from './layers.js'
+import { macOnly } from './mac.js'
 import { fileNames } from './names.js'
 import { pressAtOnce } from './press.js'
 import { oneRemoval } from './removal.js'
@@ -28,6 +29,7 @@ export default definePlugin({
     'test-time': testTime,
     'spec-time': specTime,
     'system-keys': systemKeys,
+    'mac-only': macOnly,
     'no-future-dates': noFutureDates,
     layers,
     'exported-where-made': exportedWhereMade,

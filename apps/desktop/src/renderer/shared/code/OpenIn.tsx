@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 
+import { deviceWords } from '@althar/ui/device'
 import { Button, Menu, MenuItem, SplitButton } from '@althar/ui/primitives'
 import { words } from '@althar/words'
 
@@ -20,7 +21,7 @@ import { usePreferences } from '../window/usePreferences'
  */
 
 /** The system's file managers, by the names they are listed by: they show a file rather than open it. */
-const FILE_MANAGERS: ReadonlyArray<string> = ['Finder', 'File Explorer', 'Files']
+const FILE_MANAGERS: ReadonlyArray<string> = ['darwin', 'win32', 'linux'].map((platform) => deviceWords(platform).files)
 
 export const text = {
   in: (name: string) =>

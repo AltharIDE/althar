@@ -3,7 +3,7 @@ import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement
 
 import { type Words, words } from '@althar/words'
 
-import { modKey, commandDown } from '../../foundations/keys'
+import { modKey, commandDown, keys } from '../../foundations/keys'
 import { unreachable } from '../../foundations/vocabulary'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import type { Brand } from '../../foundations/brands/brands'
@@ -30,7 +30,7 @@ export interface RuntimeInfo {
 
 export type ModelBrowserText = ReturnType<Words['kit']['composer']['modelBrowser']>
 
-export const modelBrowserText: ModelBrowserText = words.kit.composer.modelBrowser(modKey('P'))
+export const modelBrowserText: ModelBrowserText = words.kit.composer.modelBrowser({ enter: keys.enter, pin: modKey('P') })
 
 export interface ModelBrowserProps {
   models: readonly ModelInfo[]

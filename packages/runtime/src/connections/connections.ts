@@ -52,6 +52,7 @@ import { reachedRemote } from '../kit/git/sshHosts'
 import { Instance } from '../store/instance/instance'
 import { change, fact, timestamp } from '../store/records/records'
 import { Secrets, SecretsUnavailable } from './secrets'
+import { keychainName } from '../store/words/device'
 
 /*
  * Connections to code hosts and trackers (docs/architecture/06, ADR-011): a
@@ -505,12 +506,12 @@ export class Connections extends Context.Service<
             .get(row.credentialRef)
             .pipe(
               Effect.mapError((error) =>
-                error.unreadable === true ? new NoToken({ message: 'The keychain can no longer open the token' }) : error,
+                error.unreadable === true ? new NoToken({ message: `The ${keychainName()} can no longer open the token` }) : error,
               ),
             )
-          if (raw === null) return yield* new NoToken({ message: 'No token in the keychain' })
+          if (raw === null) return yield* new NoToken({ message: `No token in the ${keychainName()}` })
           return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Stored))(raw).pipe(
-            Effect.mapError(() => new NoToken({ message: 'The keychain’s token is unreadable' })),
+            Effect.mapError(() => new NoToken({ message: `The ${keychainName()}’s token is unreadable` })),
           )
         })
 

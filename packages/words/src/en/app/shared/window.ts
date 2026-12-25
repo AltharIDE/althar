@@ -24,7 +24,9 @@ const menuNote = 'Click Althar’s mark to open it.'
 
 const spots: Record<'island' | 'menuBesideNotch' | 'menuBar' | 'windowsTray' | 'linuxTray' | 'windowOnly', EdgeSpotText> = {
   island: { word: 'Round the notch', title: 'Round the notch', note: 'Point at it to open it.' },
+  // oxlint-disable-next-line althar/mac-only -- only a Mac offers this place (main's edgeSpotOf)
   menuBesideNotch: { word: 'Menu bar', title: 'In the menu bar', note: menuNote },
+  // oxlint-disable-next-line althar/mac-only -- only a Mac offers this place (main's edgeSpotOf)
   menuBar: { word: 'Menu bar', title: 'In the menu bar', note: menuNote, why: 'This screen has no notch.' },
   windowsTray: {
     word: 'System tray',
@@ -39,6 +41,7 @@ const spots: Record<'island' | 'menuBesideNotch' | 'menuBar' | 'windowsTray' | '
 const edge = {
   places: {
     island: { title: 'Round the notch', note: 'Point at it to open it.' },
+    // oxlint-disable-next-line althar/mac-only -- only a Mac offers this place (main's edgeSpotOf)
     menu: { title: 'In the menu bar', note: 'Click Althar’s mark to see what needs you and what runs.' },
   },
   spots,

@@ -12,12 +12,21 @@ interface DeviceWords {
   readonly count: string | null
   /** The system's file manager: Finder, File Explorer, Files. */
   readonly files: string
+  /** What keeps sign-ins sealed: keychain, sign-in store, keyring. */
+  readonly keychain: string
 }
 
 const devices: Record<'mac' | 'windows' | 'linux', DeviceWords> = {
-  mac: { this: 'this Mac', This: 'This Mac', the: 'the Mac', count: 'the Dock icon', files: 'Finder' },
-  windows: { this: 'this PC', This: 'This PC', the: 'the PC', count: null, files: 'File Explorer' },
-  linux: { this: 'this computer', This: 'This computer', the: 'the computer', count: 'the launcher icon', files: 'Files' },
+  mac: { this: 'this Mac', This: 'This Mac', the: 'the Mac', count: 'the Dock icon', files: 'Finder', keychain: 'keychain' },
+  windows: { this: 'this PC', This: 'This PC', the: 'the PC', count: null, files: 'File Explorer', keychain: 'sign-in store' },
+  linux: {
+    this: 'this computer',
+    This: 'This computer',
+    the: 'the computer',
+    count: 'the launcher icon',
+    files: 'Files',
+    keychain: 'keyring',
+  },
 }
 
 /** A choice several parts offer: its name, and what choosing it means, in a line. */

@@ -3,6 +3,7 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { keys } from '../../foundations/keys'
 import { Icon } from '../../foundations/Icon/Icon'
 import type { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
@@ -47,9 +48,9 @@ export interface FoundRow {
   matched?: readonly FoundPart[]
 }
 
-export type FinderText = Words['kit']['chrome']['finder']
+export type FinderText = ReturnType<Words['kit']['chrome']['finder']>
 
-export const finderText: FinderText = words.kit.chrome.finder
+export const finderText: FinderText = words.kit.chrome.finder(keys.enter)
 
 export interface FinderProps {
   /** What was found for the words, or with none typed the tasks changed last; null before the first answer. */

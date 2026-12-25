@@ -144,7 +144,8 @@ interface AgentTabListText {
   off: string
 }
 
-const agentTabList: AgentTabListText = { yours: 'needs you', away: 'not on this Mac', off: 'off' }
+/** `here` is what this computer is called: this Mac. */
+const agentTabList = (here: string): AgentTabListText => ({ yours: 'needs you', away: `not on ${here}`, off: 'off' })
 
 /** The chosen agent's panel. */
 interface AgentTabPanelText {

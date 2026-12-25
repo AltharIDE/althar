@@ -151,9 +151,11 @@ export const sealWithPortal = async (
   }
 }
 
-/** What the window says when secrets can't be sealed here: on Linux, what to install; elsewhere, that the keychain is missing. */
-export const keyringUnavailable = (platform: NodeJS.Platform): string =>
-  platform === 'linux' ? words.main.app.keyring.noKeyring : words.main.app.keyring.noKeychain
+/** What the window says when secrets can't be sealed here: on Linux, what to install; elsewhere, that the system's store is missing. */
+export const keyringUnavailable = (platform: NodeJS.Platform): string => {
+  const { noKeyring, unavailable } = words.main.app.keyring
+  return platform === 'linux' ? noKeyring : platform === 'win32' ? unavailable.windows : unavailable.mac
+}
 
 /**
  * What main answers the runtime when safeStorage throws. A failed open is not the keychain being away (that is answered before,

@@ -356,7 +356,7 @@ const program = Effect.gen(function* () {
   // This computer is the person's own, theirs alone: its home keeps a place for their chats with no project. The end-to-end
   // tests' is named as a test says, else Test Mac, never the computer running them.
   const ownComputer = {
-    name: fake === undefined ? yield* Effect.promise(() => computerName) : (process.env.ALTHAR_COMPUTER_NAME ?? 'Test Mac'),
+    name: fake === undefined ? yield* Effect.promise(() => computerName) : (process.env.ALTHAR_COMPUTER_NAME ?? 'Test computer'),
   }
   const host = yield* startup(
     'services',

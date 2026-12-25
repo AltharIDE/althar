@@ -5,7 +5,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import type { Edit, KeptObject } from '@althar/client-store'
 import type { BoardSnapshot, BoardTask, CardObject, PlanStep, SearchDocument, ThreadItem, ThreadSnapshot } from '@althar/contracts'
 import { asQuote } from '@althar/ui/composer'
-import { Icon } from '@althar/ui/foundations'
+import { Icon, modKey } from '@althar/ui/foundations'
 import { MOTION } from '@althar/ui/lib'
 import { IconButton, LinkButton, Problem } from '@althar/ui/primitives'
 import { type Aside, AsideMoves, AsidePill } from '@althar/ui/thread'
@@ -549,7 +549,7 @@ export function AsidesPill({
       onSearchingChange={setSearching}
       {...(onSearch === undefined ? {} : { onSearch })}
       {...(passages?.get(null) === undefined ? {} : { coordinatorWords: passages.get(null)! })}
-      searchKbd="⌘J"
+      searchKbd={modKey('J')}
       current={open.kind === 'coordinator' ? null : open.taskId}
       onPick={onPick}
       onNew={onNew}

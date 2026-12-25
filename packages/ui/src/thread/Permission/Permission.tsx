@@ -5,6 +5,7 @@ import { type Words, words } from '@althar/words'
 import { inOrder } from '../../lib/dom/inOrder'
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
+import { keys } from '../../foundations/keys'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { AllowedBy, Decision, PermissionScope, unreachable } from '../../foundations/vocabulary'
@@ -427,7 +428,7 @@ function Card({
         )}
         {held && <p className={s.why}>{held}</p>}
         <AskFoot>
-          <Button type="submit" variant="signal" kbd="↵">
+          <Button type="submit" variant="signal" kbd={keys.enter}>
             {no ? t.deny : t.allow}
           </Button>
           {total > 1 && onAll && (
@@ -538,7 +539,7 @@ function IrreversibleCard({
         <Button variant="quiet" disabled={phase !== null} onClick={() => onAnswer(Decision.Deny)}>
           {t.notNow}
         </Button>
-        <Button ref={act} variant="signal" kbd="↵" disabled={phase !== null} onClick={() => onAnswer(Decision.AllowOnce)}>
+        <Button ref={act} variant="signal" kbd={keys.enter} disabled={phase !== null} onClick={() => onAnswer(Decision.AllowOnce)}>
           {words.verb}
         </Button>
         {total > 1 && onAll && (

@@ -14,6 +14,20 @@ import { type ComputerOwner, computerCallOf, computerCallProblem, computerInput 
 import { keepPicture } from '../../store/artifacts/handed'
 import { addItem } from '../../store/threads/threads'
 
+/** The computer tool, as an agent reads it: what is on the display, and how an app is brought to the front, differ by system. */
+export const computerDescription = (platform: NodeJS.Platform): string =>
+  [
+    'Use this computer’s apps as a person would. Start with status, then request access with a short reason saying what you will do: the person allows this computer once for the turn, every app and window, foreground input, and the primary display where it can be shared. Request again later in the turn to find windows opened since; it doesn’t ask again.',
+    platform === 'darwin'
+      ? 'Launch opens any installed app by its name ("Akiflow"), bundle id or path, or by an app id from the list, whether it is running or not, and brings back its window: the windows it returns have ids to observe. Observe a window for its elements and, with screenshot, a picture; observe "desktop" for a picture of the whole primary display (the Dock, the menu bar, Spotlight, dialogs), whose pixels are the coordinates for input to "desktop".'
+      : 'Launch opens any installed app by its name ("Akiflow") or path, or by an app id from the list, whether it is running or not, and brings back its window: the windows it returns have ids to observe. Observe a window for its elements and, with screenshot, a picture; observe "desktop" for a picture of the whole primary display (the system’s bars, its launcher, dialogs), whose pixels are the coordinates for input to "desktop".',
+    'Every input acts on the latest observation of its target: click an element or a point, type, key',
+    platform === 'darwin'
+      ? '(one key such as ["return"], or a chord such as ["cmd","space"]), scroll or drag; then observe again to check what happened. Keys and typing to "desktop" go to the app in front; while Althar’s window is in front only cmd+space (Spotlight) and cmd+tab reach it, so bring the app forward first: click it in the Dock or open it from Spotlight (launch opens an app in the background), or send the input to the app’s window with foreground: true, which also helps where background input to a window doesn’t land. The menu bar and system security prompts (granting a permission, a password) are the person’s: tell them what waits.'
+      : '(one key such as ["return"], or a chord such as ["ctrl","l"]), scroll or drag; then observe again to check what happened. Keys and typing to "desktop" go to the app in front; while Althar’s window is in front they don’t reach it, so bring the app forward first: click it in the system’s bar (launch opens an app in the background), or send the input to the app’s window with foreground: true, which also helps where background input to a window doesn’t land. System security prompts (granting a permission, a password) are the person’s: tell them what waits.',
+    'Get past what a person would, within this grant: close what’s new and onboarding screens, dismiss prompts and banners, open menus. Leave passwords and secure fields to the person. An app another task is using stays with it until its turn ends; input to the whole display waits while another task holds an app, and once sent, holds every app until this turn ends. Evidence keeps a selected screenshot in the task. Release returns control. Use page_* for the browser beside the conversation.',
+  ].join(' ')
+
 export class ComputerTools extends Context.Service<ComputerTools, object>()('@althar/runtime/ComputerTools') {
   static readonly layer = Layer.effect(
     ComputerTools,
@@ -53,8 +67,7 @@ export class ComputerTools extends Context.Service<ComputerTools, object>()('@al
           name: 'computer',
           roles: ['lead', 'reviewer'],
           inChat: true,
-          description:
-            'Use this computer’s apps as a person would. Start with status, then request access with a short reason saying what you will do: the person allows this computer once for the turn, every app and window, foreground input, and the primary display where it can be shared. Request again later in the turn to find windows opened since; it doesn’t ask again. Launch opens any installed app by its name ("Akiflow"), bundle id or path, or by an app id from the list, whether it is running or not, and brings back its window: the windows it returns have ids to observe. Observe a window for its elements and, with screenshot, a picture; observe "desktop" for a picture of the whole primary display (the Dock, the menu bar, Spotlight, dialogs), whose pixels are the coordinates for input to "desktop". Every input acts on the latest observation of its target: click an element or a point, type, key (one key such as ["return"], or a chord such as ["cmd","space"]), scroll or drag; then observe again to check what happened. Keys and typing to "desktop" go to the app in front; while Althar’s window is in front only cmd+space (Spotlight) and cmd+tab reach it, so bring the app forward first: click it in the Dock or open it from Spotlight (launch opens an app in the background), or send the input to the app’s window with foreground: true, which also helps where background input to a window doesn’t land. The menu bar and system security prompts (granting a permission, a password) are the person’s: tell them what waits. Get past what a person would, within this grant: close what’s new and onboarding screens, dismiss prompts and banners, open menus. Leave passwords and secure fields to the person. An app another task is using stays with it until its turn ends; input to the whole display waits while another task holds an app, and once sent, holds every app until this turn ends. Evidence keeps a selected screenshot in the task. Release returns control. Use page_* for the browser beside the conversation.',
+          description: computerDescription(process.platform),
           input: computerInput,
           privateInput: true,
           cancelWithRequest: true,

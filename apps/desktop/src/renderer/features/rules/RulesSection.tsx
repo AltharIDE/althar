@@ -17,6 +17,7 @@ import {
 import { words } from '@althar/words'
 
 import { PartPending, pendingText } from '../../shared/window/Pending'
+import { device } from '../../shared/words/device'
 import { HEADING } from '../projectSettings/sections'
 import { type CommandAdded, CommandComposer } from './CommandComposer'
 import {
@@ -56,6 +57,7 @@ export const text = {
   ...w,
   allowAll: { ...w.allowAll, more: (project: string) => w.allowAll.more(t.allowAll.note(project)) },
   checked: w.checked(t.fixed),
+  sandbox: { ...w.sandbox, commands: { name: w.sandbox.commands.name, more: w.sandbox.commands.more(device.this) } },
   /** What an agent may want to do, named as a person would. */
   kinds: w.kinds satisfies Record<(typeof KINDS)[number], string>,
   /** While everything is allowed, what still asks: what can't be undone, in three kinds. */

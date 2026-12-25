@@ -4,6 +4,7 @@ import { type Words, words } from '@althar/words'
 
 import { isShownFormat } from '../../lib/files/formats'
 import { Icon } from '../../foundations/Icon/Icon'
+import { chord, keys } from '../../foundations/keys'
 import { DiffLineKind } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
 import { CopyButton } from '../../primitives/CopyButton/CopyButton'
@@ -469,7 +470,7 @@ export function CodePeek({ found, where, read, onBeside, editor, onGo, text }: C
             </Button>
           )}
           {file !== null && editor !== undefined && (
-            <Tooltip label={t.orClick} placement="below" align="end">
+            <Tooltip label={t.orClick(keys.mod)} placement="below" align="end">
               <Button size="small" onClick={editor.onOpen}>
                 {t.inEditor(editor.name)}
               </Button>
@@ -549,9 +550,23 @@ export function CodePanel({
         <>
           {nav !== undefined && nav.of > 1 && (
             <span className={s.nav}>
-              <IconButton icon="chevronU" label={t.before} kbd="⌥↑" size="small" tooltip="below" onClick={() => nav.onStep(-1)} />
+              <IconButton
+                icon="chevronU"
+                label={t.before}
+                kbd={chord(keys.alt, '↑')}
+                size="small"
+                tooltip="below"
+                onClick={() => nav.onStep(-1)}
+              />
               {!compact && <span>{t.at(nav.at, nav.of)}</span>}
-              <IconButton icon="chevronD" label={t.next} kbd="⌥↓" size="small" tooltip="below" onClick={() => nav.onStep(1)} />
+              <IconButton
+                icon="chevronD"
+                label={t.next}
+                kbd={chord(keys.alt, '↓')}
+                size="small"
+                tooltip="below"
+                onClick={() => nav.onStep(1)}
+              />
             </span>
           )}
           {actions}

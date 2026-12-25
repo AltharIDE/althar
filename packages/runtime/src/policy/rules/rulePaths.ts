@@ -5,6 +5,7 @@ import { SECRET_PLACES, type PermissionRequest } from '@althar/provider-adapters
 import { realpathSync, statSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { posix } from 'node:path'
+import { keychainName } from '../../store/words/device'
 
 // ---- Code hosts --------------------------------------------------------------
 
@@ -14,8 +15,7 @@ import { posix } from 'node:path'
  * reads, including the keychain, remain refused in every role.
  */
 
-const CREDENTIALS_REFUSED =
-  "Agents don't read the person's credentials or the keychain. Althar reaches the code host for the task; tell the person what's needed."
+const CREDENTIALS_REFUSED = `Agents don't read the person's credentials or the ${keychainName()}. Althar reaches the code host for the task; tell the person what's needed.`
 
 /**
  * What of `security` reads no secret, and changes nothing: the identities a

@@ -311,7 +311,8 @@ interface FinderText {
   open: string
 }
 
-const finder: FinderText = {
+/** `enter` is the system's Enter, as it is drawn. */
+const finder = (enter: string): FinderText => ({
   title: 'Find a task',
   search: 'Find a task',
   results: 'Tasks found',
@@ -329,10 +330,10 @@ const finder: FinderText = {
     done: 'Done',
     abandoned: 'Abandoned',
   },
-  keys: { up: '↑', down: '↓', enter: '↵' },
+  keys: { up: '↑', down: '↓', enter },
   move: 'move',
   open: 'open',
-}
+})
 
 /** The project's work in two words, at the right of the bar. */
 interface WorkStatusText {

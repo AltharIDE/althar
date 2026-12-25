@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import type { CommandRule, ProjectRulesView } from '@althar/contracts'
 import { inOrder } from '@althar/ui/lib'
-import { CommandMatch, Icon, type IconName, RulePlace } from '@althar/ui/foundations'
+import { CommandMatch, Icon, type IconName, keys, RulePlace } from '@althar/ui/foundations'
 import { Button, Field, Segmented } from '@althar/ui/primitives'
 import type { CommandPlace } from '@althar/ui/screens'
 import { words } from '@althar/words'
@@ -188,7 +188,7 @@ export function CommandComposer({
         )}
       </div>
       <div className={s.foot}>
-        <Button type="submit" variant="ink" disabled={!ready} kbd="↵">
+        <Button type="submit" variant="ink" disabled={!ready} kbd={keys.enter}>
           {t.add}
         </Button>
         <Button type="button" variant="quiet" onClick={onCancel}>
