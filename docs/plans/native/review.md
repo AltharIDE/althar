@@ -80,8 +80,18 @@ Most were found by reading. The run's secret given to a page was also seen on th
 | Home's composer, and a project's for an aside, took back words that didn't go only where nothing had been written since. | The message gone, once another was begun. Home's is the same in Electron: not changed. | Both are there, the one that came back after. |
 | Instructions whose save was refused went back over what had been written since. | The later words gone. Electron does the same: not changed. | The later ones stay, with why the save failed. |
 | A project's run dragged in the list kept its place, not which it was. | One added or dropped meanwhile, another run moved, and was kept so. Electron does the same: not changed. | It goes back, and nothing moves. |
+| What a task's part asks before an action that loses something was kept by the action's place. | One added or gone meanwhile, another action asked, and done at the press. | It is asked of that action, and gone with it. |
+| The task, branch, artifact or thing to run the arrows were on was kept by its place. | A list that changed as they pressed Enter opened another, or ran it. Electron does the same: not changed. | It is the one Enter opens, wherever it is by then. |
+| A name or handle in Your account was put back over what was being typed, where the account changed or the last one was refused. | What they typed gone. Electron does the same: not changed. | It stays, and is kept as they leave the field. |
+| A preset written in after Save closed as the save went through. | The later words gone. Electron does the same: not changed. | It stays open, to be saved too. |
+| A worker's sign-in, setup, update or Cancel refused late spoke for whichever came after it; so did why a branch was refused, and why a skill wasn't removed. | A sign-in called off back as failed, a setup under way gone from the dialog, a press taken back. Electron does the same: not changed. | Each speaks for itself alone. |
+| Any answer on the saved agent commands said the save under way was over. | Save could be pressed twice. Electron does the same: not changed. | It is over at its own answer. |
+| The welcome's scene, in a frame with no height left, was scaled below nothing. | It was drawn upside down. Electron does the same: not changed. | It is drawn at no size. |
+
+Read by kind of fault: `kit-chrome` and `kit-screens` searched whole for slices, unwraps, clamps, borrows held, frames asked for and what is kept between frames, and the parts that keep something read. In `window`, what Settings and Computers ask for, keep and do with an answer read whole; their views only where they ask or keep something. Not read: how any of them draws what it is given, the timings of the launch, the welcome's turn and Your workers, `kit-setup`'s own forms, the account's model behind Your account, and what a project's rules do with a refusal that comes once they took the words.
 
 Left:
 
 - **A project's note** changed and refused goes back as it was, with why, and without what was written.
 - **Searching a PDF's pages** in the kit takes its places from the words in lower case, which a letter such as İ makes longer, and would end the app. Only the gallery draws those pages.
+- **The launch's mark, at once onto projects,** asks for a frame each refresh though nothing in it moves until the window is ready. Those frames are also what ends its wait, so it needs a timer in their place.
