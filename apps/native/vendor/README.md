@@ -902,6 +902,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 
     is; one that wraps still took its longest line, though a line's one item may be wider than that. New project's column
     was pushed out of its page by a repository's long name.
+213. **A Mac's window is created where it opens** (`gpui_platform_macos`). Its top edge was given as its bottom one, and put right a
+    moment later. But AppKit puts a window back where it was created whenever a screen comes or goes, so there it went up under
+    the menu bar, wherever the person had it.
 
 ### What the patches don't do yet
 

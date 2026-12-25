@@ -201,29 +201,18 @@ pub fn without_frame(window: &Window) {
 #[cfg(not(target_os = "linux"))]
 pub fn without_frame(_window: &Window) {}
 
-/// Puts a window where AppKit centres one, a little above the middle, as Electron asks it to: GPUI centres by the middle.
-#[cfg(target_os = "macos")]
-pub fn centre(window: &Window) {
-    use objc2::{msg_send, runtime::AnyObject};
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-    let Ok(RawWindowHandle::AppKit(handle)) =
-        HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
-    else {
-        return;
-    };
-    let view = handle.ns_view.as_ptr().cast::<AnyObject>();
-    // SAFETY: the view of a window that is open, asked on the main thread, where GPUI's windows live.
-    unsafe {
-        let window: *mut AnyObject = msg_send![view, window];
-        if !window.is_null() {
-            let _: () = msg_send![window, center];
-        }
+/// Where a window of `size` opens beside no other: in the middle, or on a Mac where AppKit centres one, as Electron asks it to,
+/// with a quarter of the room left over it. Said as the window is made, as AppKit puts it back there when a screen comes or goes.
+pub fn centred(size: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
+    let mut bounds = Bounds::centered(None, size, cx);
+    if cfg!(target_os = "macos")
+        && let Some(display) = cx.primary_display()
+    {
+        let room = display.visible_bounds();
+        bounds.origin.y = room.origin.y + ((room.size.height - bounds.size.height) / 4.).floor();
     }
+    bounds
 }
-
-#[cfg(not(target_os = "macos"))]
-pub fn centre(_window: &Window) {}
 
 /// The edge or corner `at` is on, in a window of `size`; none inside it.
 fn edge_at(at: Point<Pixels>, size: Size<Pixels>) -> Option<ResizeEdge> {
