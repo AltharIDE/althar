@@ -33,6 +33,8 @@ const mac = process.platform === 'darwin'
 const apps = join(import.meta.dirname, '..', '..', '..')
 export const ELECTRONS = process.env.ALTHAR_ELECTRON_PACKAGES ?? join(apps, 'desktop', 'out', 'dist')
 export const NATIVES = process.env.ALTHAR_NATIVE_PACKAGES ?? join(apps, 'native', 'out', 'dist')
+/** Electron's again, as what the native app updates back into: on a Mac one that says it is newer, as its updater asks the app itself. */
+export const BACK = process.env.ALTHAR_BACK_PACKAGES ?? ELECTRONS
 /** The Electron version most people have, as published, where the way from it is tried too. */
 export const PUBLISHED = process.env.ALTHAR_PUBLISHED_PACKAGES
 /** The native packages built to fail their trial (ALTHAR_TRIAL_FAILS=1), for a Mac and Windows. */
