@@ -1,0 +1,265 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 07:23:05 +0000
+Subject: [PATCH] A double-click is told by when it was made
+
+X11, Wayland and Windows counted a second press by when the window came to hear it: a long frame between two quick clicks made
+them two, and two slow ones heard together a double-click. They go by the time the system gave each.
+---
+ gpui_platform_linux/src/linux/platform.rs     | 16 +++++++++++++
+ .../src/linux/wayland/client.rs               | 22 ++++++++---------
+ gpui_platform_linux/src/linux/x11/client.rs   | 24 ++++++++++++-------
+ gpui_platform_windows/src/window.rs           | 21 +++++++++-------
+ 4 files changed, 55 insertions(+), 28 deletions(-)
+
+diff --git a/gpui_platform_linux/src/linux/platform.rs b/gpui_platform_linux/src/linux/platform.rs
+index 91c8733..05eb665 100644
+--- a/gpui_platform_linux/src/linux/platform.rs
++++ b/gpui_platform_linux/src/linux/platform.rs
+@@ -1435,6 +1435,13 @@ pub(super) fn reveal_path_internal(
+         .detach();
+ }
+ 
++/// Whether a press at `now` came soon enough after the one at `last` to be its second, by the times the display server gave them,
++/// in ms that begin again at 0 after 49 days: however late either is heard, as where a long frame stood between them.
++#[cfg(any(feature = "wayland", feature = "x11"))]
++pub(super) fn is_within_click_interval(last: Option<u32>, now: u32) -> bool {
++    last.is_some_and(|last| u128::from(now.wrapping_sub(last)) < DOUBLE_CLICK_INTERVAL.as_millis())
++}
++
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ pub(super) fn is_within_click_distance(a: Point<Pixels>, b: Point<Pixels>) -> bool {
+     let diff = a - b;
+@@ -2045,6 +2052,15 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn a_second_press_is_told_by_when_it_was_made() {
++        assert!(!is_within_click_interval(None, 60));
++        assert!(is_within_click_interval(Some(1000), 1060));
++        assert!(!is_within_click_interval(Some(1000), 1400));
++        // As the server's clock begins again.
++        assert!(is_within_click_interval(Some(u32::MAX - 20), 40));
++    }
++
+     #[test]
+     fn test_is_within_click_distance() {
+         let zero = Point::new(px(0.0), px(0.0));
+diff --git a/gpui_platform_linux/src/linux/wayland/client.rs b/gpui_platform_linux/src/linux/wayland/client.rs
+index c3aed39..c43b68c 100644
+--- a/gpui_platform_linux/src/linux/wayland/client.rs
++++ b/gpui_platform_linux/src/linux/wayland/client.rs
+@@ -90,11 +90,11 @@ use super::{
+ };
+ 
+ use crate::linux::{
+-    DOUBLE_CLICK_INTERVAL, LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES,
+-    capslock_from_xkb, cursor_style_to_icon_names, dragged_in, dragged_out, get_xkb_compose_state,
+-    is_within_click_distance, keystroke_from_xkb, keystroke_underlying_dead_key,
+-    modifiers_from_xkb, new_xkb_context, open_uri_internal, read_fd_with_timeout,
+-    reveal_path_internal,
++    LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES, capslock_from_xkb,
++    cursor_style_to_icon_names, dragged_in, dragged_out, get_xkb_compose_state,
++    is_within_click_distance, is_within_click_interval, keystroke_from_xkb,
++    keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context, open_uri_internal,
++    read_fd_with_timeout, reveal_path_internal,
+     wayland::{
+         clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES, offered_as},
+         cursor::Cursor,
+@@ -554,7 +554,8 @@ pub(crate) struct ExternalDrag {
+ 
+ pub struct ClickState {
+     last_mouse_button: Option<MouseButton>,
+-    last_click: Instant,
++    /// When the last press was made, by the compositor.
++    last_click: Option<u32>,
+     last_location: Point<Pixels>,
+     current_count: usize,
+ }
+@@ -1118,7 +1119,7 @@ impl WaylandConnection {
+             },
+             external_drag: None,
+             click: ClickState {
+-                last_click: Instant::now(),
++                last_click: None,
+                 last_mouse_button: None,
+                 last_location: Point::default(),
+                 current_count: 0,
+@@ -2608,6 +2609,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
+             }
+             wl_pointer::Event::Button {
+                 serial,
++                time,
+                 button,
+                 state: WEnum::Value(button_state),
+                 ..
+@@ -2649,9 +2651,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
+                                 state = client.borrow_mut();
+                             }
+                         }
+-                        let click_elapsed = state.click.last_click.elapsed();
+-
+-                        if click_elapsed < DOUBLE_CLICK_INTERVAL
++                        if is_within_click_interval(state.click.last_click, time)
+                             && state
+                                 .click
+                                 .last_mouse_button
+@@ -2666,7 +2666,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
+                             state.click.current_count = 1;
+                         }
+ 
+-                        state.click.last_click = Instant::now();
++                        state.click.last_click = Some(time);
+                         state.click.last_mouse_button = Some(button);
+                         state.click.last_location = state.mouse_location.unwrap();
+ 
+diff --git a/gpui_platform_linux/src/linux/x11/client.rs b/gpui_platform_linux/src/linux/x11/client.rs
+index c924d32..29b1c2b 100644
+--- a/gpui_platform_linux/src/linux/x11/client.rs
++++ b/gpui_platform_linux/src/linux/x11/client.rs
+@@ -50,10 +50,10 @@ use super::{
+ 
+ use crate::linux::{
+     DEFAULT_CURSOR_ICON_NAME, capslock_from_xkb, cursor_style_to_icon_names, dragged_in,
+-    get_xkb_compose_state, is_within_click_distance, keystroke_from_xkb,
++    get_xkb_compose_state, is_within_click_distance, is_within_click_interval, keystroke_from_xkb,
+     keystroke_underlying_dead_key, log_cursor_icon_warning, modifiers_from_xkb, new_xkb_context,
+     open_uri_internal,
+-    platform::{DOUBLE_CLICK_INTERVAL, SCROLL_LINES},
++    platform::SCROLL_LINES,
+     reveal_path_internal,
+     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
+ };
+@@ -228,7 +228,8 @@ pub struct X11ClientState {
+     /// The environment this connection was made in, without its activation token.
+     graphical_environment: GraphicalEnvironment,
+ 
+-    pub(crate) last_click: Instant,
++    /// When the last press was made, by the server.
++    pub(crate) last_click: Option<u32>,
+     pub(crate) last_mouse_button: Option<MouseButton>,
+     pub(crate) last_location: Point<Pixels>,
+     pub(crate) current_count: usize,
+@@ -564,7 +565,7 @@ impl X11Connection {
+                 last_capslock_changed_event: Capslock::default(),
+                 loop_handle: handle.clone(),
+                 common,
+-                last_click: Instant::now(),
++                last_click: None,
+                 last_mouse_button: None,
+                 last_location: Point::new(px(0.0), px(0.0)),
+                 current_count: 0,
+@@ -946,7 +947,8 @@ impl X11Client {
+                 state.x_root_index,
+             );
+             state.resource_database = resource_database;
+-            if (scale_factor - state.scale_factor).abs() < 0.001 || !valid_scale_factor(scale_factor)
++            if (scale_factor - state.scale_factor).abs() < 0.001
++                || !valid_scale_factor(scale_factor)
+             {
+                 return;
+             }
+@@ -978,7 +980,12 @@ impl X11Client {
+             return;
+         }
+         let waiting: Vec<X11WindowStatePtr> = (self.0.borrow().windows.values())
+-            .filter(|window| matches!(window.refresh_state, Some(RefreshState::PeriodicRefresh { .. })))
++            .filter(|window| {
++                matches!(
++                    window.refresh_state,
++                    Some(RefreshState::PeriodicRefresh { .. })
++                )
++            })
+             .filter(|window| unshown(now, window.window.shown(), *looked))
+             .map(|window| window.window.clone())
+             .collect();
+@@ -1402,8 +1409,7 @@ impl X11Client {
+                 }
+                 match button_or_scroll_from_event_detail(event.detail) {
+                     Some(ButtonOrScroll::Button(button)) => {
+-                        let click_elapsed = state.last_click.elapsed();
+-                        if click_elapsed < DOUBLE_CLICK_INTERVAL
++                        if is_within_click_interval(state.last_click, event.time)
+                             && state
+                                 .last_mouse_button
+                                 .is_some_and(|prev_button| prev_button == button)
+@@ -1414,7 +1420,7 @@ impl X11Client {
+                             state.current_count = 1;
+                         }
+ 
+-                        state.last_click = Instant::now();
++                        state.last_click = Some(event.time);
+                         state.last_mouse_button = Some(button);
+                         state.last_location = position;
+                         let current_count = state.current_count;
+diff --git a/gpui_platform_windows/src/window.rs b/gpui_platform_windows/src/window.rs
+index d4d9d8a..fc9ea1d 100644
+--- a/gpui_platform_windows/src/window.rs
++++ b/gpui_platform_windows/src/window.rs
+@@ -7,7 +7,7 @@ use std::{
+     rc::{Rc, Weak},
+     str::FromStr,
+     sync::{Arc, Once, atomic::AtomicBool},
+-    time::{Duration, Instant},
++    time::Duration,
+ };
+ 
+ use anyhow::{Context as _, Result};
+@@ -1438,10 +1438,16 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+     }
+ }
+ 
++/// When what is handled now was done, in ms that begin again at 0 after 49 days: a press's own time, however late it is heard.
++fn made_at() -> u32 {
++    unsafe { GetMessageTime() as u32 }
++}
++
+ #[derive(Debug, Clone)]
+ pub(crate) struct ClickState {
+     button: Cell<MouseButton>,
+-    last_click: Cell<Instant>,
++    /// When the last press was made, by the system's ms.
++    last_click: Cell<u32>,
+     last_position: Cell<Point<DevicePixels>>,
+     double_click_spatial_tolerance_width: Cell<i32>,
+     double_click_spatial_tolerance_height: Cell<i32>,
+@@ -1457,7 +1463,7 @@ impl ClickState {
+ 
+         ClickState {
+             button: Cell::new(MouseButton::Left),
+-            last_click: Cell::new(Instant::now()),
++            last_click: Cell::new(made_at()),
+             last_position: Cell::new(Point::default()),
+             double_click_spatial_tolerance_width: Cell::new(double_click_spatial_tolerance_width),
+             double_click_spatial_tolerance_height: Cell::new(double_click_spatial_tolerance_height),
+@@ -1473,7 +1479,7 @@ impl ClickState {
+         } else {
+             self.current_count.set(1);
+         }
+-        self.last_click.set(Instant::now());
++        self.last_click.set(made_at());
+         self.last_position.set(new_position);
+         self.button.set(button);
+ 
+@@ -1502,7 +1508,8 @@ impl ClickState {
+     fn is_double_click(&self, new_position: Point<DevicePixels>) -> bool {
+         let diff = self.last_position.get() - new_position;
+ 
+-        self.last_click.get().elapsed() < self.double_click_interval.get()
++        let since = made_at().wrapping_sub(self.last_click.get());
++        Duration::from_millis(since.into()) < self.double_click_interval.get()
+             && diff.x.0.abs() <= self.double_click_spatial_tolerance_width.get()
+             && diff.y.0.abs() <= self.double_click_spatial_tolerance_height.get()
+     }
+@@ -2043,9 +2050,7 @@ mod tests {
+             state.update(MouseButton::Left, point(DevicePixels(0), DevicePixels(0))),
+             2
+         );
+-        state
+-            .last_click
+-            .update(|it| it - Duration::from_millis(700));
++        state.last_click.update(|it| it.wrapping_sub(700));
+         assert_eq!(
+             state.update(MouseButton::Left, point(DevicePixels(0), DevicePixels(0))),
+             1

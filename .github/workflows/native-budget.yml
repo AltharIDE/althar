@@ -240,6 +240,9 @@ jobs:
           run-id: ${{ inputs.sampled }}
           github-token: ${{ github.token }}
       - run: tar -xzf native-specs.tgz
+      # Electron's app too, which the harness makes the profile with.
+      - run: bun run build
+        working-directory: apps/desktop
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
