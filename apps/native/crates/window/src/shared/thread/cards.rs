@@ -11,7 +11,7 @@ use althar_client::{Failed, Workspace};
 use althar_contract::{
     Call, IssueChangesCard, IssueDraftCard, NoticeItemContentOfferBringIn, ReviewVerdict, calls,
 };
-use futures_lite::future::{BoxedLocal, FutureExt};
+use futures_lite::future::BoxedLocal;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
