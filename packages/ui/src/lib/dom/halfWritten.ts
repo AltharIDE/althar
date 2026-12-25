@@ -21,6 +21,9 @@ export const forgetHalfWritten = (memory: string | undefined) => {
   if (memory !== undefined) kept.delete(memory)
 }
 
+/** Lets go of them all, as each test starts with none. */
+export const forgetAllHalfWritten = () => kept.clear()
+
 /** Keeps `now` under `memory` as it is written; undefined where nothing is. */
 export function useHalfWritten(memory: string | undefined, now: unknown) {
   useEffect(() => {
