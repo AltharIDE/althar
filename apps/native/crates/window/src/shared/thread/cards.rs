@@ -11,7 +11,7 @@ use althar_client::{Failed, Workspace};
 use althar_contract::{
     Call, IssueChangesCard, IssueDraftCard, NoticeItemContentOfferBringIn, ReviewVerdict, calls,
 };
-use futures_lite::future::{BoxedLocal, FutureExt};
+use futures_lite::future::BoxedLocal;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -30,12 +30,8 @@ impl<T: Head> DraftActions for Conversation<T> {
         self.file_issue_draft(draft_id, revision, at_once);
     }
 
-    fn on_change(&self, draft_id: &str, edit: DraftEdit) -> BoxedLocal<()> {
-        let sent = self.change_issue_draft(draft_id, &edit.title, &edit.body, &edit.labels);
-        async move {
-            sent.await;
-        }
-        .boxed_local()
+    fn on_change(&self, draft_id: &str, edit: DraftEdit) -> BoxedLocal<bool> {
+        self.change_issue_draft(draft_id, &edit.title, &edit.body, &edit.labels)
     }
 
     fn on_discard(&self, draft_id: &str) {
@@ -90,6 +86,8 @@ pub struct Reviewing {
     pub kept: HashMap<String, bool>,
     /// Its words are being saved.
     pub saving: bool,
+    /// The last of them saved didn't go through: the form stays on what the person wrote.
+    pub refused: bool,
 }
 
 /// Auto's move of a lead to a lighter model, as the person last pressed it.
@@ -240,7 +238,7 @@ impl Cards {
         draft_id: &str,
         edit: Value,
         show: impl FnOnce(&mut Reviewing),
-        back: impl FnOnce(&mut Reviewing) + 'static,
+        back: impl FnOnce(&mut Reviewing, bool) + 'static,
     ) {
         self.0
             .reviews
@@ -248,10 +246,10 @@ impl Cards {
         let sent = self.0.reviewing.change(draft_id, edit);
         let (reviews, id) = (self.0.reviews.clone(), draft_id.to_owned());
         self.0.scope.detach(async move {
-            sent.await;
+            let through = sent.await;
             reviews.update(|reviews| {
                 if let Some(one) = reviews.get_mut(&id) {
-                    back(one);
+                    back(one, through);
                     if *one == Reviewing::default() {
                         reviews.remove(&id);
                     }
@@ -265,7 +263,7 @@ impl Cards {
             draft_id,
             json!({ "verdict": verdict }),
             |one| one.verdict = Some(verdict),
-            |one| one.verdict = None,
+            |one, _| one.verdict = None,
         );
     }
 
@@ -278,7 +276,7 @@ impl Cards {
             |one| {
                 one.kept.insert(comment.to_owned(), kept);
             },
-            move |one| {
+            move |one, _| {
                 one.kept.remove(&id);
             },
         );
@@ -294,7 +292,7 @@ impl Cards {
             draft_id,
             json!({ "summary": summary, "comments": comments }),
             |one| one.saving = true,
-            |one| one.saving = false,
+            |one, through| (one.saving, one.refused) = (false, !through),
         );
     }
 

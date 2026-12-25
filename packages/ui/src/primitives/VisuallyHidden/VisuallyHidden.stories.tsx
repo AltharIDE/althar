@@ -41,12 +41,12 @@ export const AsShownAndAsRead: Story = {
   render: (args) => (
     <>
       <Heard>
-        <code>
+        <code style={{ fontFamily: 'var(--mono)' }}>
           +<VisuallyHidden {...args} /> retryAfter: &apos;seconds&apos;,
         </code>
       </Heard>
       <Heard>
-        <code>
+        <code style={{ fontFamily: 'var(--mono)' }}>
           −<VisuallyHidden>removed</VisuallyHidden> idempotent(createRefund))
         </code>
       </Heard>

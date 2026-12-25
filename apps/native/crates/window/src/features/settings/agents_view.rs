@@ -118,6 +118,7 @@ fn account_entry(account: &AccountStatus, signed_out: bool, now: Timestamp) -> A
     AccountEntry {
         id: account.id.clone().into(),
         name: account.name.clone().into(),
+        unsent: None,
         place: match (&account.home, &account.adopted_from) {
             (None, _) => AccountPlace::Usual,
             (Some(_), None) => AccountPlace::Own,
@@ -467,7 +468,10 @@ impl Agents<'_> {
             .map(|one| {
                 let out = one.sign_in == SignIn::SignedOut
                     || (direct && (!agent.installed || one.sign_in == SignIn::Unknown));
-                account_entry(one, out, now)
+                AccountEntry {
+                    unsent: self.start.name_unsent(&one.id).map(Into::into),
+                    ..account_entry(one, out, now)
+                }
             })
             .collect();
         let mut accounts = Accounts::new("accounts", agent.name.clone(), entries);

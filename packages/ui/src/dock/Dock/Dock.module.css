@@ -79,6 +79,7 @@
   border-top: 1px solid var(--line);
   font-size: 12px;
   color: var(--t-3);
+  overflow-wrap: anywhere;
 }
 @media (prefers-reduced-motion: reduce) {
   .body {

@@ -3,7 +3,7 @@ import { existsSync, unlinkSync } from 'node:fs'
 import { statfs, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import { Context, Duration, Effect, Layer } from 'effect'
+import { Context, Deferred, Duration, Effect, Layer } from 'effect'
 
 import { outOfRoom } from '../../kit/errors/diskFull'
 import { Background } from '../../kit/background/background'
@@ -17,7 +17,8 @@ import { RuntimeConfig } from './config'
  * once the disk has plenty.
  *
  * Where that room is gone too, as with a build beside Althar taking all there is, what must be written is held here and tried
- * again until it is (`kept`); Althar opened again before then finds it as it finds any turn left open (reconcile.ts).
+ * again until it is (`kept`); Althar opened again before then finds it as it finds any turn left open (reconcile.ts), as it
+ * does what had no room as it quit, which waits for none.
  */
 
 /** How much is kept: what says how the turns under way ended, many times over. */
@@ -41,6 +42,8 @@ export class Reserve extends Context.Service<
     readonly written: <A, E, R>(write: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     /** The same for what can't be left unwritten: tried again while there is no room, until it is. */
     readonly kept: <A, E, R>(write: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+    /** Althar quits: what waits for room, and what would, is tried once more and no longer waited for. */
+    readonly leaving: Effect.Effect<void>
     /** Lets the room go after a write that isn't run again, for those that come after it. */
     readonly letGo: Effect.Effect<void>
   }
@@ -75,16 +78,16 @@ export class Reserve extends Context.Service<
           Effect.catchCause(write, (cause) =>
             outOfRoom(cause) ? Effect.flatMap(freed, (room) => (room ? write : Effect.failCause(cause))) : Effect.failCause(cause),
           )
+        const left = yield* Deferred.make<void>()
         const kept = <A, E, R>(write: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
           Effect.catchCause(written(write), (cause) =>
-            outOfRoom(cause)
-              ? Effect.andThen(
-                  Effect.sleep(every),
-                  Effect.suspend(() => kept(write)),
-                )
-              : Effect.failCause(cause),
+            Effect.gen(function* () {
+              if (!outOfRoom(cause) || (yield* Deferred.isDone(left))) return yield* Effect.failCause(cause)
+              yield* Effect.race(Effect.sleep(every), Deferred.await(left))
+              return yield* kept(write)
+            }),
           )
-        return Reserve.of({ written, kept, letGo: Effect.asVoid(freed) })
+        return Reserve.of({ written, kept, leaving: Effect.asVoid(Deferred.succeed(left, undefined)), letGo: Effect.asVoid(freed) })
       }),
     )
 }

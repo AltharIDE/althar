@@ -225,6 +225,8 @@ pub struct ProfileHead {
     id: ElementId,
     person: ProfilePerson,
     problems: ProfileProblems,
+    /// The name, and the handle, given that didn't go through: each stays in its field, to send again.
+    unsent: (Option<SharedString>, Option<SharedString>),
     on_name: OnKeep,
     on_handle: OnKeep,
     changes: Changes,
@@ -240,6 +242,7 @@ impl ProfileHead {
             id: id.into(),
             person,
             problems,
+            unsent: (None, None),
             on_name: Rc::new(|_, _, _| {}),
             on_handle: Rc::new(|_, _, _| {}),
             changes: Changes {
@@ -248,6 +251,16 @@ impl ProfileHead {
                 remove: nothing(),
             },
         }
+    }
+
+    /// The name, and the handle, given that didn't go through: each stays in its field, to send again.
+    pub fn unsent(
+        mut self,
+        name: Option<SharedString>,
+        handle: Option<SharedString>,
+    ) -> ProfileHead {
+        self.unsent = (name, handle);
+        self
     }
 
     pub fn on_name(mut self, on: impl Fn(String, &mut Window, &mut App) + 'static) -> ProfileHead {
@@ -311,6 +324,7 @@ impl RenderOnce for ProfileHead {
             id: sub(&id, "name"),
             label: t.name.clone().into(),
             value: person.name,
+            unsent: self.unsent.0,
             on_keep: self.on_name,
             problem_of: name_problem,
             refused: self.problems.name,
@@ -321,6 +335,7 @@ impl RenderOnce for ProfileHead {
             id: sub(&id, "handle"),
             label: t.handle.clone().into(),
             value: person.handle.unwrap_or_default(),
+            unsent: self.unsent.1,
             on_keep: self.on_handle,
             problem_of: handle_problem,
             refused: self.problems.handle,
@@ -917,5 +932,115 @@ mod tests {
         assert_eq!(name_problem("  "), Some(text().name_empty));
         assert_eq!(name_problem("Mara\u{7}"), Some(text().name_empty));
         assert_eq!(name_problem(&"a".repeat(201)), Some(text().name_long));
+    }
+
+    /// Refused, or changed elsewhere, while it is typed in again: what is typed stays, and is kept as the field is left.
+    #[test]
+    fn what_is_being_typed_stays_where_the_name_changes_under_it() {
+        use std::cell::RefCell;
+
+        use althar_kit::harness;
+        use gpui_kit::Role;
+
+        let (name, kept) = (
+            Rc::new(RefCell::new(String::from("Mara"))),
+            Rc::new(RefCell::new(Vec::new())),
+        );
+        let (now, keeps) = (name.clone(), kept.clone());
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, move |_, _| {
+            let keeps = keeps.clone();
+            let person = ProfilePerson {
+                name: now.borrow().clone().into(),
+                handle: None,
+                picture: None,
+            };
+            ProfileHead::new("profile", person, ProfileProblems::default())
+                .on_name(move |name, _, _| keeps.borrow_mut().push(name))
+                .into_any_element()
+        });
+        // It hears its field left only in the window in front.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        harness::frame(cx);
+        let field = (harness::nodes(cx).into_iter())
+            .find(|node| node.node.role() == Role::TextInput)
+            .expect("the name's field");
+        harness::click(field.bounds.center(), cx);
+        harness::keys("end", cx);
+        harness::typed(" O", cx);
+        *name.borrow_mut() = "Maria".to_owned();
+        harness::frame(cx);
+        harness::typed("k", cx);
+        harness::keys("enter", cx);
+        harness::frame(cx);
+        assert_eq!(kept.borrow().len(), 1);
+        assert_eq!(kept.borrow()[0].to_string(), "Mara Ok");
+        // Changed while nothing is typed, the field shows it.
+        *name.borrow_mut() = "Mara Okafor".to_owned();
+        harness::frame(cx);
+        harness::frame(cx);
+        let field = (harness::nodes(cx).into_iter())
+            .find(|node| node.node.role() == Role::TextInput)
+            .expect("the name's field");
+        assert_eq!(field.node.value().unwrap_or_default(), "Mara Okafor");
+    }
+
+    /// A name refused stays in its field with why under it, to send again; Escape puts back the one kept.
+    #[test]
+    fn a_name_that_didnt_go_through_stays_in_its_field() {
+        use althar_kit::harness;
+        use gpui_kit::Role;
+        use std::cell::RefCell;
+        let unsent = Rc::new(RefCell::new(None));
+        let kept = Rc::new(RefCell::new(Vec::new()));
+        let mut app = harness::app();
+        let (given, keeps) = (unsent.clone(), kept.clone());
+        let cx = harness::open(&mut app, move |_, _| {
+            let keeps = keeps.clone();
+            let person = ProfilePerson {
+                name: "Mara".into(),
+                handle: Some("mara".into()),
+                picture: None,
+            };
+            ProfileHead::new("profile", person, ProfileProblems::default())
+                .unsent(given.borrow().clone(), None)
+                .on_name(move |name, _, _| keeps.borrow_mut().push(name))
+                .into_any_element()
+        });
+        cx.update(|window, _| window.activate_window());
+        let give = |name: Option<&str>, cx: &mut gpui_kit::VisualTestContext| {
+            *unsent.borrow_mut() = name.map(|name| SharedString::from(name.to_owned()));
+            cx.update(|window, _| window.refresh());
+            harness::frame(cx);
+            harness::frame(cx);
+        };
+        let name = text().name;
+        let value = |cx: &mut gpui_kit::VisualTestContext| {
+            let node = harness::node(cx, Role::TextInput, &name).node;
+            node.value().map(str::to_owned)
+        };
+        give(Some("Mara O."), cx);
+        assert_eq!(value(cx).as_deref(), Some("Mara O."));
+        let field = harness::node(cx, Role::TextInput, &name);
+        harness::click(field.bounds.center(), cx);
+        harness::keys("enter", cx);
+        harness::frame(cx);
+        assert_eq!(*kept.borrow(), ["Mara O."], "sent again");
+        let field = harness::node(cx, Role::TextInput, &name);
+        harness::click(field.bounds.center(), cx);
+        harness::keys("escape", cx);
+        harness::frame(cx);
+        assert_eq!(value(cx).as_deref(), Some("Mara"));
+        assert_eq!(kept.borrow().len(), 1);
+        // More typed since stays.
+        give(None, cx);
+        let field = harness::node(cx, Role::TextInput, &name);
+        harness::click(field.bounds.center(), cx);
+        harness::keys("ctrl-a", cx);
+        cx.simulate_input("Mar");
+        harness::frame(cx);
+        give(Some("Mara O."), cx);
+        assert_eq!(value(cx).as_deref(), Some("Mar"));
     }
 }

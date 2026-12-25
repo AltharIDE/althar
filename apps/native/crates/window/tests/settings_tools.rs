@@ -183,3 +183,18 @@ fn says_which_skill_one_of_the_same_name_from_elsewhere_replaces() {
     let card = serde_json::from_value(card(installed("other/skills"))).expect("a card");
     assert_eq!(installs_over(&card), (false, Some("other/skills".into())));
 }
+
+#[test]
+fn why_one_couldnt_be_removed_isnt_said_of_the_next_one_added() {
+    let opened = opened_on(None);
+    opened.calls.refuse(
+        "UninstallSkill",
+        althar_contract::ErrorCode::NotFound(Default::default()),
+    );
+    let model = SkillsModel::new(opened.workspace.clone(), &opened.scope);
+    model.remove("dataviz");
+    opened.runtime.run();
+    assert!(model.error().is_some(), "said on the page");
+    model.start_adding();
+    assert_eq!(model.error(), None);
+}

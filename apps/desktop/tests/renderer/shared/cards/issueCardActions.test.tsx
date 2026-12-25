@@ -43,7 +43,11 @@ describe('tracker changes from their cards', () => {
     await userEvent.clear(title)
     await userEvent.type(title, 'Keep the retry')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(actions.onChange).toHaveBeenCalledWith('idr_1', expect.objectContaining({ title: 'Keep the retry', labels: ['payments'] }))
+    expect(actions.onChange).toHaveBeenCalledWith(
+      'idr_1',
+      expect.objectContaining({ title: 'Keep the retry', labels: ['payments'] }),
+      expect.any(Function),
+    )
   })
 
   it('applies the current changes when choosing to change later issues at once', async () => {

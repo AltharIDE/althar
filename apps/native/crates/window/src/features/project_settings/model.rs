@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::data::in_turn::InTurn;
 use crate::model::{Scope, State};
+use crate::shared::unsent::Unsent;
 
 /// One of the three permissions for skill and OpenSpec files in its repositories, as the rule names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +89,8 @@ pub struct ProjectSettingsModel {
     notes: Watch<Vec<ProjectNote>>,
     pulse: Watch<ProjectPulse>,
     inner: State<Inner>,
+    /// The name the person gave it, where that didn't hold.
+    unsent: Unsent,
     /// One change after another, so the last one chosen is the one kept.
     queue: InTurn,
     made: Rc<Cell<u64>>,
@@ -120,6 +123,7 @@ impl ProjectSettingsModel {
             notes: reads.watch(&keys::notes(project_id), true, told()),
             pulse: reads.watch(&keys::pulse(project_id), true, told()),
             inner: State::new(Inner::default(), scope),
+            unsent: Unsent::new(scope),
             queue: InTurn::new(scope),
             made: Rc::default(),
             scope: scope.clone(),
@@ -227,8 +231,14 @@ impl ProjectSettingsModel {
         });
     }
 
+    /// The name that didn't go through, there to send again.
+    pub fn name_unsent(&self) -> Option<String> {
+        self.unsent.of("name")
+    }
+
     pub fn rename(&self, name: &str) {
         let mine = self.next();
+        let sending = self.unsent.say("name", name);
         self.inner.update(|inner| {
             inner.name = Some(Chosen {
                 value: name.to_owned(),
@@ -242,8 +252,8 @@ impl ProjectSettingsModel {
         );
         self.choose(
             mine,
-            move || {
-                workspace
+            move || async move {
+                let renamed = workspace
                     .calls()
                     .call::<calls::RenameProject>(RenameProjectPayload {
                         command_id: command_id(),
@@ -251,6 +261,9 @@ impl ProjectSettingsModel {
                         name,
                         ..Default::default()
                     })
+                    .await;
+                sending.went(renamed.is_ok());
+                renamed
             },
             |inner, mine| {
                 inner.name.take_if(|chosen| chosen.change == mine);

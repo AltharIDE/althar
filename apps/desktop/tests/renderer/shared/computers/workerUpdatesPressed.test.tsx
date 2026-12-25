@@ -251,4 +251,26 @@ describe('what was pressed, over the reads', () => {
     await waitFor(() => expect(screen.getByTestId('held').textContent).toBe('0'))
     expect(state('a')).toBe('offer')
   })
+
+  it('says nothing of a press refused once another was made after it', async () => {
+    const update = later<void>()
+    const cancel = later<void>()
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => workspace(worker('a'), worker('b'))),
+      updateWorker: vi.fn(() => update.promise),
+      cancelWorkerUpdate: vi.fn(() => cancel.promise),
+    })
+    withServices(<Probe />, client)
+    await waitFor(() => expect(state('a')).toBe('offer'))
+    await userEvent.click(screen.getByRole('button', { name: 'Update a anyway' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel a' }))
+    // Taken back: why the update was refused is nobody's to hear.
+    await act(async () => update.refuse(new Error('It is offline.')))
+    expect(state('a')).toBe('offer')
+    // Asked again: the Cancel refused late takes nothing from it.
+    vi.mocked(client.updateWorker).mockReturnValue(new Promise(() => undefined))
+    await userEvent.click(screen.getByRole('button', { name: 'Update a anyway' }))
+    await act(async () => cancel.refuse(new Error('Too late.')))
+    expect(state('a')).toBe('running')
+  })
 })

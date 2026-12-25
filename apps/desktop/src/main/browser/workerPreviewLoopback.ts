@@ -15,13 +15,13 @@ const escaped = (text: string) => text.replace(/[&<>"']/g, (character) => `&#${c
 /** Why a preview didn't open, in a line: the workspace's words where it answered, else that it isn't answering. */
 export const reasonOf = (error: unknown): string => (error instanceof ApiError ? errorWords(error) : unavailable())
 
-/** A page of one line, in place of a blank window, saying why the preview didn't open. */
-export const reasonPage = (line: string): string =>
+/** A page of one line, in place of a blank window, saying why the preview isn't there, and a way on from it, where there is one. */
+export const reasonPage = (line: string, on?: { readonly label: string; readonly url: string }): string =>
   `<!doctype html><html><head><meta charset="utf-8"><title>${escaped(words.main.app.preview.title)}</title><style>` +
   'html{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;' +
   'font:14px/1.5 system-ui,-apple-system,sans-serif;color:CanvasText;background:Canvas}' +
-  'p{max-width:32rem;margin:24px;text-align:center;opacity:.75}</style></head>' +
-  `<body><p>${escaped(line)}</p></body></html>`
+  'main{max-width:32rem;margin:24px;text-align:center}p{margin:0 0 12px;opacity:.75}</style></head>' +
+  `<body><main><p>${escaped(line)}</p>${on === undefined ? '' : `<a href="${escaped(on.url)}">${escaped(on.label)}</a>`}</main></body></html>`
 
 /** Answers a page that couldn't be reached with why, or, begun already, cuts it off. */
 const refuse = (response: ServerResponse, line: string) => {
