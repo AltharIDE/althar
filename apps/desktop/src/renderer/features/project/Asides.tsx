@@ -94,7 +94,7 @@ export function useAsideMoves(board: BoardSnapshot | null) {
       next.delete(taskId)
       return next
     })
-  const moveOne = async (move: 'clear' | 'task', task: Moved, refused?: () => void) => {
+  const moveOne = async (move: 'clear' | 'task', task: Moved, refused?: () => void, words?: Promise<string | null>) => {
     const title = asidesText.named(task.title)
     const say = (why: string) => setFailed((move === 'clear' ? asidesText.clearFailed : asidesText.taskFailed)(title, why))
     // Cleared before it began, waiting for its checkout, it is held on the board: shown so from the press.
@@ -108,19 +108,28 @@ export function useAsideMoves(board: BoardSnapshot | null) {
       ...(move === 'clear' ? { until: leftScratch } : {}),
     }
     setMoving((now) => new Set([...now, task.taskId]))
+    // Where its first words went, once they have: this aside, or another started with them.
+    const went = { to: task.taskId }
     try {
       let lost: unknown
       await synced
-        .press({ commandId, edits: [edit] }, () =>
-          move === 'clear'
+        .press({ commandId, edits: [edit] }, async () => {
+          if (words !== undefined) went.to = (await words) ?? task.taskId
+          if (went.to !== task.taskId) return undefined
+          return move === 'clear'
             ? client.markTaskDone({ commandId, taskId: task.taskId })
-            : client.shelveTask({ commandId, taskId: task.taskId, shelf: null }),
-        )
+            : client.shelveTask({ commandId, taskId: task.taskId, shelf: null })
+        })
         .catch((failure: unknown) => {
           // Refused, the store took it back; lost on the way, it holds it until the workspace says whether it ran.
           if (!synced.screens.pressesHeld().getSnapshot().has(commandId)) throw failure
           lost = failure
         })
+      // Its words went with another start: the move goes with them, to that one, shown from its own press.
+      if (went.to !== task.taskId) {
+        void moveOne(move, { taskId: went.to, title: task.title }, refused)
+        return
+      }
       // As the workspace has it once the press is let go, by its task's state: a clear it answered leaves the aside on Scratch where
       // something of it opened meanwhile, and a move lost on the way that it never made leaves it there too.
       const now = (await settledCard(synced, commandId, task.taskId))?.task
@@ -135,17 +144,29 @@ export function useAsideMoves(board: BoardSnapshot | null) {
       drop(task.taskId)
     }
   }
-  const act = (move: 'clear' | 'task', tasks: ReadonlyArray<Moved>, refused?: () => void) => {
+  /**
+   * `after`, by id, is what a move waits on before the runtime is told: an aside's first words, still on their way from here,
+   * and the aside they went to once the runtime has them. Told first, it would settle the aside before them, and take them for
+   * new work after (#941). Words that went with another start, as an aside that couldn't start when + was pressed is started
+   * again with them, take the move with them; words that didn't go leave it as the person cleared it, so it is cleared all the
+   * same. Either way the move shows from the press. `refused`, where the runtime doesn't take it, takes back what else the press showed.
+   */
+  const act = (
+    move: 'clear' | 'task',
+    tasks: ReadonlyArray<Moved>,
+    after?: ReadonlyMap<string, Promise<string | null>>,
+    refused?: () => void,
+  ) => {
     if (tasks.length === 0) return
     setFailed(null)
-    for (const task of tasks) void moveOne(move, task, refused)
+    for (const task of tasks) void moveOne(move, task, refused, after?.get(task.taskId))
   }
   return {
     /** The asides being moved, by id, from the press until the store lets it go. */
     moving,
-    clear: (tasks: ReadonlyArray<BoardTask>) => act('clear', tasks),
+    clear: (tasks: ReadonlyArray<Moved>, after?: ReadonlyMap<string, Promise<string | null>>) => act('clear', tasks, after),
     /** Makes one a task; `refused`, where the runtime doesn't, takes back what else the press showed. */
-    makeTask: (task: Pick<BoardTask, 'taskId' | 'title'>, refused?: () => void) => act('task', [task], refused),
+    makeTask: (task: Moved, refused?: () => void) => act('task', [task], undefined, refused),
     failed,
     /** Says why an aside's own start didn't go through, as a move's failure is said. */
     startFailed: (error: unknown) => setFailed(asidesText.startFailed(messageOf(error))),
@@ -275,6 +296,10 @@ export function useAsides({
   const [sent, setSent] = useState<string | null>(null)
   const [said, setSaid] = useState<{ taskId: string; title: string; items: ReadonlyArray<ThreadItem> } | null>(null)
   const saying = useRef(new Set<string>())
+  // Each one's first words while they are on their way from here: the aside they went to once the runtime has them, null where
+  // they didn't go. And those cleared here, so a start that lands after never opens one again.
+  const landing = useRef(new Map<string, Promise<string | null>>())
+  const gone = useRef(new Set<string>())
   // Each one started here, as its start lands: its thread, or null where it couldn't start; and the lead it started on.
   const starts = useRef(new Map<string, Promise<string | null>>())
   const leads = useRef(new Map<string, PlanStep>())
@@ -364,6 +389,8 @@ export function useAsides({
     const said = asideWords(words, quote)
     const optimistic = sending([], { text: said, queued: false, interrupting: false })
     saying.current.add(taskId)
+    let landed = (_to: string | null) => {}
+    landing.current.set(taskId, new Promise<string | null>((resolve) => (landed = resolve)))
     setSaid({ taskId, title: asideTitle(words), items: optimistic.items })
     let sentTo: string | null = null
     try {
@@ -371,6 +398,9 @@ export function useAsides({
       if (threadId === null) {
         // It couldn't start as + was pressed: once more, now, started with the words themselves.
         const again = await client.startTask({ projectId, title: asideTitle(words), description: said, steps: [lead], chat: true })
+        // Its words are the new one's: a clear pressed meanwhile is carried to it, and it never opens (#941).
+        landed(again.id)
+        if (gone.current.has(taskId)) return true
         await cache.ensureQueryData(reads(client).thread(again.threadId))
         setSent(again.id)
         setOpened({ kind: 'aside', taskId: again.id, threadId: again.threadId })
@@ -386,7 +416,10 @@ export function useAsides({
         current === undefined ? current : { ...current, items: mergeItems(current.items, optimistic.items) },
       )
       const titled = asideTitle(words)
-      await Promise.all([client.renameTask({ taskId, title: titled }).catch(() => undefined), sendOn(threadId, said, was, lead)])
+      await Promise.all([
+        client.renameTask({ taskId, title: titled }).catch(() => undefined),
+        sendOn(threadId, said, was, lead).then(() => landed(taskId)),
+      ])
       // Keep the person's message on screen until its stored copy arrives. A failed refresh never sends it twice.
       await cache.fetchQuery({ ...reads(client).thread(threadId), staleTime: 0 }).catch(() => undefined)
       leads.current.set(taskId, lead)
@@ -401,17 +434,32 @@ export function useAsides({
         )
       throw error
     } finally {
+      // Where they went with another start, or not at all, this one is left without them.
+      landed(null)
+      landing.current.delete(taskId)
       saying.current.delete(taskId)
+      gone.current.delete(taskId)
     }
   }
 
   /**
    * Clears asides, by their ×s or "N older": they leave the pills at once, and the pane goes back to the coordinator where one
-   * was open. A new one, nothing said in it, is only closed: it waits, ready, for the next +.
+   * was open. A new one, nothing said in it, is only closed: it waits, ready, for the next +. One whose first words went from
+   * here is said, whether the board has it yet or still reads it unsaid: it is cleared, the runtime told once it has those
+   * words, so the clear never lands before them (#941).
    */
   const clear = (taskIds: ReadonlyArray<string>) => {
     if (open.kind !== 'coordinator' && taskIds.includes(open.taskId)) setOpened(COORDINATOR)
-    moves.clear(taskIds.flatMap((taskId) => held(taskId) ?? []).filter((one) => one.unsaid !== true))
+    const saidHere = (taskId: string) => landing.current.has(taskId) || taskId === sent || taskId === said?.taskId
+    const cleared = taskIds.flatMap((taskId) => {
+      const one = held(taskId)
+      if (!saidHere(taskId)) return one === undefined || one.unsaid === true ? [] : [one]
+      const title = one !== undefined && one.title !== '' ? one.title : said?.taskId === taskId ? said.title : ''
+      return [{ taskId, title }]
+    })
+    // Read only while its first words are on their way (`say`), which forgets it once they land.
+    for (const one of cleared) if (landing.current.has(one.taskId)) gone.current.add(one.taskId)
+    moves.clear(cleared, landing.current)
   }
 
   /**
