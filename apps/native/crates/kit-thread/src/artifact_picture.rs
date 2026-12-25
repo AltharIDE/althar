@@ -284,6 +284,7 @@ impl RenderOnce for ArtifactPicture {
                     press("name", "foldedName", name, window, cx)
                         .child(
                             el(&STYLES, "foldedTitle")
+                                .attr("dir", "auto")
                                 .tag("span")
                                 .text(props.title.clone()),
                         )
@@ -413,6 +414,7 @@ impl RenderOnce for ArtifactPicture {
             .child(
                 el(&STYLES, "title")
                     .tag("span")
+                    .attr("dir", "auto")
                     .attr("title", props.title.clone())
                     .text(props.title.clone()),
             )

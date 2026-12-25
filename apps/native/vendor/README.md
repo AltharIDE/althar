@@ -883,6 +883,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     own event is over, so `Window::on_took` said each letter had shown at once, and the log of slow presses never had one. A
     key that leaves nothing to draw is said a turn of the main thread later, by when its letter has asked for its frame.
 
+207. **An emoji is as faint as its text** (`gpui`). Its colours are its own, but Chromium draws it by its text's alpha; GPUI drew
+    it whole. In the composer, whose field goes clear under the words being heard, an emoji after the caret stayed under them.
+
+208. **A row that wraps is no wider than what there is** (`taffy`). Patch 33 had a row sized to its content take what there
+    is; one that wraps still took its longest line, though a line's one item may be wider than that. New project's column
+    was pushed out of its page by a repository's long name.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,
