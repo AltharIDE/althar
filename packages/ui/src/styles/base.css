@@ -21,6 +21,9 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  /* A word wider than its line (a link, a path, a name with no space in it) breaks, rather than run out of its card or
+     have the page scroll sideways. */
+  overflow-wrap: break-word;
 }
 
 :where(.ch-root) :where(button, input, textarea, select) {
