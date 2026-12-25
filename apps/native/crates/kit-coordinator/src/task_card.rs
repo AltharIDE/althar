@@ -192,6 +192,7 @@ impl RenderOnce for TaskCard {
                     el(&STYLES, "nowText")
                         .attr("dir", "auto")
                         .tag("span")
+                        .attr("dir", "auto")
                         .attr("title", now.clone())
                         .text(now),
                 )
