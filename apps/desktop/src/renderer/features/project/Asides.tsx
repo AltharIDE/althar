@@ -15,6 +15,7 @@ import { useServices } from '../../data/Services'
 import { settledCard } from '../../data/synced'
 import { useAgentRenames } from '../../data/agentRenames'
 import { keys, reads } from '../../data/reads'
+import { type Outgoing, sentWith } from '../../shared/composer/useAttachments'
 import { mergeItems, sending, unsent } from '../../shared/items/items'
 import { asideTitle } from '../../shared/tasks/asideTitle'
 import { coordinatorSigned } from '../../shared/thread/signed'
@@ -94,7 +95,7 @@ export function useAsideMoves(board: BoardSnapshot | null) {
       next.delete(taskId)
       return next
     })
-  const moveOne = async (move: 'clear' | 'task', task: Moved, refused?: () => void, words?: Promise<string | null>) => {
+  const moveOne = async (move: 'clear' | 'task', task: Moved, refused?: () => void, words?: Promise<string>) => {
     const title = asidesText.named(task.title)
     const say = (why: string) => setFailed((move === 'clear' ? asidesText.clearFailed : asidesText.taskFailed)(title, why))
     // Cleared before it began, waiting for its checkout, it is held on the board: shown so from the press.
@@ -114,7 +115,7 @@ export function useAsideMoves(board: BoardSnapshot | null) {
       let lost: unknown
       await synced
         .press({ commandId, edits: [edit] }, async () => {
-          if (words !== undefined) went.to = (await words) ?? task.taskId
+          if (words !== undefined) went.to = await words
           if (went.to !== task.taskId) return undefined
           return move === 'clear'
             ? client.markTaskDone({ commandId, taskId: task.taskId })
@@ -151,12 +152,7 @@ export function useAsideMoves(board: BoardSnapshot | null) {
    * again with them, take the move with them; words that didn't go leave it as the person cleared it, so it is cleared all the
    * same. Either way the move shows from the press. `refused`, where the runtime doesn't take it, takes back what else the press showed.
    */
-  const act = (
-    move: 'clear' | 'task',
-    tasks: ReadonlyArray<Moved>,
-    after?: ReadonlyMap<string, Promise<string | null>>,
-    refused?: () => void,
-  ) => {
+  const act = (move: 'clear' | 'task', tasks: ReadonlyArray<Moved>, after?: ReadonlyMap<string, Promise<string>>, refused?: () => void) => {
     if (tasks.length === 0) return
     setFailed(null)
     for (const task of tasks) void moveOne(move, task, refused, after?.get(task.taskId))
@@ -164,7 +160,7 @@ export function useAsideMoves(board: BoardSnapshot | null) {
   return {
     /** The asides being moved, by id, from the press until the store lets it go. */
     moving,
-    clear: (tasks: ReadonlyArray<Moved>, after?: ReadonlyMap<string, Promise<string | null>>) => act('clear', tasks, after),
+    clear: (tasks: ReadonlyArray<Moved>, after?: ReadonlyMap<string, Promise<string>>) => act('clear', tasks, after),
     /** Makes one a task; `refused`, where the runtime doesn't, takes back what else the press showed. */
     makeTask: (task: Moved, refused?: () => void) => act('task', [task], undefined, refused),
     failed,
@@ -296,9 +292,9 @@ export function useAsides({
   const [sent, setSent] = useState<string | null>(null)
   const [said, setSaid] = useState<{ taskId: string; title: string; items: ReadonlyArray<ThreadItem> } | null>(null)
   const saying = useRef(new Set<string>())
-  // Each one's first words while they are on their way from here: the aside they went to once the runtime has them, null where
-  // they didn't go. And those cleared here, so a start that lands after never opens one again.
-  const landing = useRef(new Map<string, Promise<string | null>>())
+  // Each one's first words while they are on their way from here: the aside they went to once the runtime has them, or
+  // were for where they didn't go. And those cleared here, so a start that lands after never opens one again.
+  const landing = useRef(new Map<string, Promise<string>>())
   const gone = useRef(new Set<string>())
   // Each one started here, as its start lands: its thread, or null where it couldn't start; and the lead it started on.
   const starts = useRef(new Map<string, Promise<string | null>>())
@@ -362,9 +358,15 @@ export function useAsides({
     )
   }
 
-  /** Words to a thread whose lead was `was`, on `lead`, picked now: another agent takes the thread, another model or effort it. */
-  const sendOn = async (threadId: string, body: string, was: PlanStep | undefined, lead: PlanStep) => {
-    if (was === undefined || sameLead(was, lead)) return await client.send({ threadId, body, disposition: 'after_current' })
+  /** Words, with what they carry, to a thread whose lead was `was`, on `lead`, picked now: another agent takes the thread, another model or effort it. */
+  const sendOn = async (
+    threadId: string,
+    body: string,
+    was: PlanStep | undefined,
+    lead: PlanStep,
+    carried: ReturnType<typeof sentWith>,
+  ) => {
+    if (was === undefined || sameLead(was, lead)) return await client.send({ threadId, body, disposition: 'after_current', ...carried })
     if (was.agentId !== lead.agentId)
       return void (await client.switchAgent({
         threadId,
@@ -372,38 +374,73 @@ export function useAsides({
         ...(lead.model === null ? {} : { model: lead.model }),
         ...(lead.effort == null ? {} : { effort: lead.effort }),
         body,
+        ...carried,
       }))
     if (lead.model !== null && lead.model !== was.model) await client.setModel({ threadId, model: lead.model })
     if (lead.effort != null && lead.effort !== was.effort) await client.setEffort({ threadId, effort: lead.effort })
-    await client.send({ threadId, body, disposition: 'after_current' })
+    await client.send({ threadId, body, disposition: 'after_current', ...carried })
   }
 
-  /** The person's first words in the new aside: to its thread, under what it quotes, naming it; it opens. False for no words. */
-  const say = async (body: string) => {
+  /**
+   * The person's first words in the new aside, with what goes with them (`outgoing`): to its thread, under what it quotes, naming
+   * it by what they wrote themselves (`titled`); it opens. False where there is nothing to say.
+   */
+  const say = async (body: string, { outgoing, titled = body }: { outgoing?: Outgoing; titled?: string } = {}) => {
     const lead = own
     if (open.kind !== 'new' || projectId === null || lead === null) return false
     const words = body.trim()
-    if (words === '') return false
-    const { taskId, quote } = open
-    if (saying.current.has(taskId)) return false
+    const carried = sentWith(outgoing)
+    const plain = Object.keys(carried).length === 0
+    if (words === '' && plain) return false
+    const { quote } = open
+    let { taskId } = open
+    const began = taskId
+    if (saying.current.has(began)) return false
     const said = asideWords(words, quote)
-    const optimistic = sending([], { text: said, queued: false, interrupting: false })
-    saying.current.add(taskId)
-    let landed = (_to: string | null) => {}
-    landing.current.set(taskId, new Promise<string | null>((resolve) => (landed = resolve)))
-    setSaid({ taskId, title: asideTitle(words), items: optimistic.items })
+    // Named by the first of what goes, where nothing is written.
+    const title = asideTitle(titled) || asideTitle(words) || (outgoing?.pictures[0]?.name ?? outgoing?.attached[0]?.name ?? '')
+    const optimistic = sending([], {
+      text: said,
+      queued: false,
+      interrupting: false,
+      ...(outgoing === undefined ? {} : { pictures: outgoing.pictures, files: outgoing.attached }),
+      ...(outgoing?.comments === undefined ? {} : { comments: outgoing.comments }),
+      ...(outgoing?.dictated === true ? { dictated: true } : {}),
+    })
+    saying.current.add(began)
+    const { promise: landed, resolve: land } = Promise.withResolvers<string>()
+    landing.current.set(began, landed)
+    setSaid({ taskId, title, items: optimistic.items })
     let sentTo: string | null = null
     try {
-      const threadId = open.threadId ?? (await starts.current.get(taskId)) ?? null
+      let threadId = open.threadId ?? (await starts.current.get(taskId)) ?? null
+      if (threadId === null && !plain) {
+        // It couldn't start as + was pressed: once more, now, and what a start can't carry goes to it after, as it would have.
+        const again = await client.startTask({ projectId, title, steps: [lead], chat: true })
+        const { id, threadId: thread } = again
+        threadId = thread
+        leads.current.set(id, lead)
+        starts.current.set(id, Promise.resolve(thread))
+        setSaid((current) => (current?.taskId === began ? { ...current, taskId: id } : current))
+        setOpened((current) =>
+          current.kind === 'new' && current.taskId === began ? { ...current, taskId: id, threadId: thread } : current,
+        )
+        taskId = id
+        // Its pill is this one's from here: a clear of it waits on the same words (#941).
+        landing.current.set(id, landed)
+      }
       if (threadId === null) {
-        // It couldn't start as + was pressed: once more, now, started with the words themselves.
-        const again = await client.startTask({ projectId, title: asideTitle(words), description: said, steps: [lead], chat: true })
+        // The same, started with the words themselves.
+        const again = await client.startTask({ projectId, title, description: said, steps: [lead], chat: true })
         // Its words are the new one's: a clear pressed meanwhile is carried to it, and it never opens (#941).
-        landed(again.id)
-        if (gone.current.has(taskId)) return true
+        land(again.id)
+        if (gone.current.has(began)) return true
         await cache.ensureQueryData(reads(client).thread(again.threadId))
         setSent(again.id)
-        setOpened({ kind: 'aside', taskId: again.id, threadId: again.threadId })
+        // Where they are still on it: they may have gone to another meanwhile.
+        setOpened((current) =>
+          current.kind === 'new' && current.taskId === taskId ? { kind: 'aside', taskId: again.id, threadId: again.threadId } : current,
+        )
         return true
       }
       // On the lead the composer has picked now: where it changed since +, the words go to that one, as a task's composer hands over.
@@ -415,16 +452,17 @@ export function useAsides({
       cache.setQueryData<ThreadSnapshot>(keys.thread(threadId), (current) =>
         current === undefined ? current : { ...current, items: mergeItems(current.items, optimistic.items) },
       )
-      const titled = asideTitle(words)
       await Promise.all([
-        client.renameTask({ taskId, title: titled }).catch(() => undefined),
-        sendOn(threadId, said, was, lead).then(() => landed(taskId)),
+        client.renameTask({ taskId, title }).catch(() => undefined),
+        sendOn(threadId, said, was, lead, carried).then(() => land(taskId)),
       ])
+      outgoing?.onAccepted?.()
       // Keep the person's message on screen until its stored copy arrives. A failed refresh never sends it twice.
       await cache.fetchQuery({ ...reads(client).thread(threadId), staleTime: 0 }).catch(() => undefined)
       leads.current.set(taskId, lead)
       setSent(taskId)
-      setOpened((current) => (current.kind === 'new' && current.taskId === taskId ? { kind: 'aside', taskId, threadId } : current))
+      const to = { kind: 'aside' as const, taskId, threadId }
+      setOpened((current) => (current.kind === 'new' && current.taskId === taskId ? to : current))
       return true
     } catch (error) {
       setSaid((current) => (current?.taskId === taskId ? null : current))
@@ -434,11 +472,13 @@ export function useAsides({
         )
       throw error
     } finally {
-      // Where they went with another start, or not at all, this one is left without them.
-      landed(null)
-      landing.current.delete(taskId)
-      saying.current.delete(taskId)
-      gone.current.delete(taskId)
+      // Where they didn't go, a clear waiting on them is of the one they were for.
+      land(taskId)
+      for (const id of [began, taskId]) {
+        landing.current.delete(id)
+        gone.current.delete(id)
+      }
+      saying.current.delete(began)
     }
   }
 

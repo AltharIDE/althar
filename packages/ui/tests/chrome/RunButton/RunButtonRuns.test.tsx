@@ -121,6 +121,18 @@ describe('its list', () => {
     expect(screen.getByText('Running on Linux worker 3f9a2c')).toBeInTheDocument()
   })
 
+  it('runs the one pointed at where one above it goes', () => {
+    const on = handlers()
+    const many = Array.from({ length: 12 }, (_, n) => target(`app${n}`))
+    const { rerender } = render(<RunButton targets={many} defaultOpen {...on} />)
+    const field = screen.getByRole('textbox', { name: 'Find something to run' })
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    rerender(<RunButton targets={many.slice(1)} defaultOpen {...on} />)
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(on.onRun).toHaveBeenCalledWith('app2')
+  })
+
   it('opens a long list on a field: it finds, and Enter runs the one pointed at', async () => {
     const on = handlers()
     const many = Array.from({ length: 12 }, (_, n) => target(`app${n}`))

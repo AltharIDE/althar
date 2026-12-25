@@ -867,3 +867,68 @@
 @media (prefers-reduced-motion: reduce) {
   .stLine { animation: none; }
 }
+
+/* ---- 0.13.0: automations, supercharged ---- */
+
+/* Events land in a feed on the left, newest on top; a pulse runs down a wire to the automation each starts. Every height is fixed, so the wires meet what they join. */
+.auBody { display: grid; grid-template-columns: 17em 5em minmax(0, 1fr); padding: 1.4em 1.6em 1.6em; transition: opacity 0.6s; }
+.auBody[data-out='true'] { opacity: 0; }
+.auHead { display: flex; align-items: center; height: 1.4em; margin-bottom: 0.8em; color: var(--t3); }
+.auHead > span { font-size: 0.78em; font-weight: 550; letter-spacing: 0.02em; }
+.auSlots { position: relative; overflow: hidden; height: 14em; }
+.auEvent {
+  position: absolute;
+  inset: 0 0 auto;
+  display: grid;
+  grid-template-columns: 1.4em minmax(0, 1fr);
+  align-items: center;
+  gap: 0.6em;
+  height: 3.2em;
+  padding: 0 0.8em;
+  border-radius: 0.5em;
+  color: var(--t3);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transform: translateY(calc(var(--slot) * 3.6em));
+  transition: transform 0.6s var(--ease-out), opacity 0.5s, color 0.6s, box-shadow 0.6s, background 0.6s;
+}
+.auEvent[data-slot='-1'] { opacity: 0; }
+.auEvent > span { display: grid; min-width: 0; }
+.auEvent b, .auEvent > span > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.auEvent b { font-size: 0.9em; font-weight: 550; color: var(--t2); }
+.auEvent > span > span { font-size: 0.76em; color: var(--t4); }
+.auEvent[data-new='true'] { color: var(--live); background: rgba(90, 104, 255, 0.1); box-shadow: inset 0 0 0 1px rgba(150, 160, 255, 0.35), 0 0 1.6em -0.4em rgba(90, 104, 255, 0.6); }
+.auEvent[data-new='true'] b { color: var(--t1); }
+
+.auWires { width: 5em; height: 16.6em; overflow: visible; }
+.auWire { fill: none; stroke: var(--line-3); stroke-width: 0.9; transition: stroke 0.6s; }
+.auWire[data-live='true'] { stroke: rgba(138, 149, 255, 0.45); }
+.auPulse { fill: none; stroke: var(--live); stroke-width: 1.8; stroke-linecap: round; stroke-dasharray: 24 100; filter: drop-shadow(0 0 0.25em var(--live)); animation: auRun 0.75s var(--ease-out) both; }
+@keyframes auRun { from { stroke-dashoffset: 24; } to { stroke-dashoffset: -100; opacity: 0.2; } }
+.auEnd { fill: var(--line-3); transition: fill 0.6s; }
+.auEnd[data-live='true'] { fill: var(--live); }
+
+.auCards { display: grid; grid-template-rows: auto repeat(3, 4.4em); row-gap: 0.6em; align-content: start; }
+.auCards .auHead { margin-bottom: 0.2em; }
+.auCard { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1em; padding: 0 1em; border-radius: 0.6em; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-2); }
+.auName { display: grid; grid-template-columns: 1.4em minmax(0, 1fr); align-items: center; gap: 0.6em; min-width: 0; color: var(--t3); }
+.auName > span { display: grid; min-width: 0; }
+.auName b, .auName > span > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.auName b { font-size: 0.94em; font-weight: 550; color: var(--t1); }
+.auName > span > span { font-size: 0.76em; color: var(--t4); }
+.auCard .stLine { animation-delay: 0.45s; }
+.stLine[data-mark='found'] i { background: #e2a85a; }
+/* Where the pulse lands: the card lights, and lets go. */
+.auHit { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px rgba(150, 160, 255, 0.6), 0 0 2em -0.3em rgba(90, 104, 255, 0.7); opacity: 0; animation: auFlash 1.4s 0.4s var(--ease-out) both; }
+@keyframes auFlash { 15% { opacity: 1; } to { opacity: 0; } }
+
+@container (max-width: 560px) {
+  .auBody { grid-template-columns: minmax(0, 1fr); row-gap: 1.2em; padding: 1em 1.1em 1.2em; }
+  .auWires { display: none; }
+  .auCards { grid-template-rows: auto repeat(3, 4.8em); }
+  .auCard { grid-template-columns: minmax(0, 1fr); align-content: center; gap: 0.3em; }
+  .auCard .stLine { padding-left: 2.25em; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auPulse, .auHit { display: none; }
+  .auEvent { transition: none; }
+}

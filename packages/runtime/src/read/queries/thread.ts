@@ -125,7 +125,7 @@ export interface LookedAt {
 /** A thread as its screen shows it: a task's, with its head, or a project's coordinator's; each a page of its items at a time. */
 export const threadReads = (
   { run, onReaders, instance, readAt, live, launches, itemRows, linksOf, gitOf, worktreesOf }: QueriesKit,
-  { keptCard, cardOf }: Cards,
+  { keptCard, cardOfAtOnce }: Cards,
 ) => {
   /** The session working on a thread now, as a screen shows it. */
   const sessionOf = (threadId: string) =>
@@ -487,7 +487,7 @@ export const threadReads = (
         limit: page.limit ?? PAGE,
       })
       const { items, earlier } = rounds ? yield* fromRound(threadId, read) : read
-      const shown = yield* Effect.forEach(items, (row) => (row.kind === 'task' ? cardOf(row) : Effect.succeed(itemOf(row))), {
+      const shown = yield* Effect.forEach(items, (row) => (row.kind === 'task' ? cardOfAtOnce(row) : Effect.succeed(itemOf(row))), {
         concurrency: AT_ONCE,
       })
       // A small change's card opens its thread, where the person meets it first: read from the task, so it is current.
@@ -738,7 +738,7 @@ export const threadReads = (
           k.allow_everything, ${sql.unsafe(PROJECT_ALLOWS('p.id'))} AS project_allows
         FROM threads t JOIN tasks k ON k.id = t.task_id JOIN projects p ON p.id = t.project_id
         LEFT JOIN folders w ON w.id = (SELECT f.id FROM folders f JOIN repository_bindings fb ON fb.id = f.binding_id WHERE f.task_id = k.id AND f.device_id = ${instance.deviceId} ORDER BY fb.created_at, fb.rowid LIMIT 1)
-        WHERE t.id = ${threadId} AND t.kind = 'task'`
+        WHERE t.id = ${threadId} AND (t.kind = 'task' OR EXISTS (SELECT 1 FROM helpers h WHERE h.thread_id = t.id))`
       if (head === undefined) return yield* new NotFound({ kind: 'task thread', id: threadId })
       const sentWith = yield* sql<{ content: string }>`
         SELECT ti.content FROM task_request_inputs r JOIN thread_items ti ON ti.user_input_id = r.user_input_id AND ti.kind = 'user_message'

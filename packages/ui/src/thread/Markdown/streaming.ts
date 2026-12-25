@@ -84,7 +84,9 @@ const openMarks = (text: string): { readonly marks: ReadonlyArray<string>; reado
     if (char === '*') {
       const top = marks.at(-1)
       // A list's marker isn't emphasis, however far in; nor is a star with space after it.
-      const marker = text.slice(text.lastIndexOf('\n', at - 1) + 1, at).trim() === ''
+      let before = at - 1
+      while (before >= 0 && text[before] !== '\n' && /\s/.test(text[before] ?? '')) before -= 1
+      const marker = before < 0 || text[before] === '\n'
       if (top?.mark === '*') marks.pop()
       else if (!marker && /\S/.test(text[at + 1] ?? ' ')) marks.push({ mark: '*', at })
     }

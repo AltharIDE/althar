@@ -142,6 +142,21 @@ const row = (title: string) => {
 }
 
 describe('the chats at the home’s side', () => {
+  it('brings what was written in a chat that doesn’t start back to the home’s composer, after the words it began with', async () => {
+    let refuse: (failure: unknown) => void = () => undefined
+    const startTask = vi.fn(() => new Promise<never>((_, reject) => (refuse = reject)))
+    withServices(<Home />, ours({ startTask }).client)
+    await screen.findByRole('region', { name: 'Chats' })
+    const main = within(screen.getByRole('main'))
+    await userEvent.type(await main.findByRole('textbox'), 'Which file is biggest?{Enter}')
+    await waitFor(() => expect(startTask).toHaveBeenCalledOnce())
+    // Open on its words, its own composer takes the next.
+    await userEvent.type(await main.findByRole('textbox'), 'And which is oldest?')
+    await act(async () => refuse(new ApiError({ reason: 'conflict', message: 'The agent is signed out.' })))
+    await screen.findByText(/The agent is signed out\./)
+    expect(main.getByRole('textbox')).toHaveProperty('value', 'Which file is biggest?\n\nAnd which is oldest?')
+  })
+
   it('lists the pinned first, then the latest, says which work or wait on the person, and folds the archived apart', async () => {
     withServices(<Home />, ours().client)
     await screen.findByRole('region', { name: 'Chats' })
@@ -276,6 +291,12 @@ describe('the chats at the home’s side', () => {
     await act(async () => refuse(new ApiError({ reason: 'Invalid', message: 'It went.' })))
     expect(await screen.findByText('Couldn’t rename “Why is my Mac slow?”. It went.')).toBeTruthy()
     expect(middle.getByRole('heading', { level: 2, name: 'Why is my Mac slow?' })).toBeTruthy()
+    // What was typed is what the next rename opens on, until one goes through.
+    await userEvent.click(middle.getByRole('button', { name: 'Rename: Why is my Mac slow?' }))
+    expect(middle.getByRole('textbox', { name: 'Rename' })).toHaveProperty('value', 'Spotlight indexing')
+    await userEvent.keyboard('{Enter}')
+    expect(renameTask).toHaveBeenCalledTimes(2)
+    expect(middle.getByRole('heading', { level: 2, name: 'Spotlight indexing' })).toBeTruthy()
   })
 
   it('archives the chat open from its options, and goes back home', async () => {

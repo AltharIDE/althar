@@ -708,6 +708,44 @@ describe('an aside’s first words', () => {
     expect(result.current.moves.failed).toBeNull()
   })
 
+  it.each(['before', 'after'] as const)(
+    'carries a clear pressed %s it is started again to the one its words and files go to, once they have',
+    async (when) => {
+      const retry = Promise.withResolvers<never>()
+      const sends = Promise.withResolvers<never>()
+      const startTask = vi.fn<Client['startTask']>().mockRejectedValueOnce(new Error('Offline')).mockReturnValueOnce(retry.promise)
+      const view = await screenOf(boardOf([]), { startTask, send: vi.fn(() => sends.promise) })
+      const { client, result } = view
+      act(() => result.current.asides.begin(null))
+      const id = result.current.asides.open.kind === 'new' ? result.current.asides.open.taskId : ''
+      // It couldn't start at +, and a start can't carry a file: it is started again, and the words go to it after.
+      let said!: Promise<boolean>
+      act(() => {
+        said = result.current.asides.say('Read this', {
+          outgoing: { sent: [], pictures: [], files: [{ grant: 'g1' }], attached: [] },
+        })
+      })
+      await waitFor(() => expect(startTask).toHaveBeenCalledTimes(2))
+      if (when === 'before') act(() => result.current.asides.clear([id]))
+      await act(async () => retry.resolve({ id: 'a2', threadId: 'th-a2' } as never))
+      await waitFor(() => expect(client.send).toHaveBeenCalled())
+      if (when === 'after') act(() => result.current.asides.clear(['a2']))
+      expect(result.current.pills).toEqual([])
+      expect(result.current.asides.open).toEqual({ kind: 'coordinator' })
+      expect(client.markTaskDone).not.toHaveBeenCalled()
+      await act(async () => {
+        sends.resolve(undefined as never)
+        await said
+      })
+      // Its words first, then the clear, of the one they went to (#941).
+      await waitFor(() => expect(client.markTaskDone).toHaveBeenCalledWith({ ...pressed, taskId: 'a2' }))
+      expect(client.markTaskDone).toHaveBeenCalledTimes(1)
+      expect(result.current.asides.open).toEqual({ kind: 'coordinator' })
+      await view.read(boardOf([boardTask({ taskId: 'a2', title: 'Read this', phase: 'running' })]))
+      expect(result.current.pills).toEqual([])
+    },
+  )
+
   it('clears one cleared while its first words were on their way, where they never went, as the × said', async () => {
     const view = await screenOf(boardOf([]), {
       startTask: vi.fn(async () => ({ id: 'n1', threadId: 'th-n1' }) as never),
@@ -808,5 +846,24 @@ describe('an aside’s first words', () => {
     // The next + starts on the coordinator's pick, not the last aside's.
     act(() => result.current.asides.begin(null))
     expect(result.current.asides.lead).toEqual(LEAD)
+  })
+  it('leave the person where they went, where one that couldn’t start starts again with its words', async () => {
+    const other = boardTask({ taskId: 'a1', title: 'Hi', phase: 'ready', latest: { at: ago(0), by: 'lead', said: 'Hello.' } })
+    let start: (task: never) => void = () => undefined
+    const startTask = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError({ reason: 'conflict', message: 'Codex is signed out.' }))
+      .mockImplementationOnce(() => new Promise((resolve) => (start = resolve)))
+    const { result } = await screenOf(boardOf([other]), { startTask })
+    await act(async () => result.current.asides.begin(null))
+    let went: Promise<unknown> = Promise.resolve()
+    await act(async () => void (went = result.current.asides.say('Which file?')))
+    await waitFor(() => expect(startTask).toHaveBeenCalledTimes(2))
+    act(() => result.current.asides.pick('a1'))
+    await act(async () => {
+      start({ id: 'n1', threadId: 'th-n1' } as never)
+      await went
+    })
+    expect(result.current.asides.open).toMatchObject({ kind: 'aside', taskId: 'a1' })
   })
 })

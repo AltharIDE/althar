@@ -5,6 +5,7 @@ import { type Words, words } from '@althar/words'
 import { Icon } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
+import { useKeptRow } from '../../lib/dom/keptRow'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Button } from '../../primitives/Button/Button'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -324,7 +325,6 @@ function RunList({
   const [order] = useState(() => [...targets.filter(busy), ...targets.filter((target) => !busy(target))].map((target) => target.id))
   const long = targets.length > LONG
   const [words, setWords] = useState('')
-  const [at, setAt] = useState(0)
   const typed = words.trim().toLowerCase()
   const place = (target: RunTarget) => {
     const n = order.indexOf(target.id)
@@ -334,12 +334,12 @@ function RunList({
   const shown = [...targets]
     .sort((one, other) => place(one) - place(other))
     .filter((target) => typed === '' || `${target.name ?? ''} ${target.command}`.toLowerCase().includes(typed))
-  const point = Math.min(at, Math.max(shown.length - 1, 0))
+  const { at: point, moveTo, toFirst } = useKeptRow(shown.map((target) => target.id))
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return
-    if (event.key === 'ArrowDown') setAt(Math.min(point + 1, shown.length - 1))
-    else if (event.key === 'ArrowUp') setAt(Math.max(point - 1, 0))
+    if (event.key === 'ArrowDown') moveTo(Math.min(point + 1, shown.length - 1))
+    else if (event.key === 'ArrowUp') moveTo(Math.max(point - 1, 0))
     else if (event.key === 'Enter') {
       const target = shown[point]
       const act = target === undefined ? null : primary(target)
@@ -363,7 +363,7 @@ function RunList({
             autoComplete="off"
             onChange={(event) => {
               setWords(event.target.value)
-              setAt(0)
+              toFirst()
             }}
             onKeyDown={onKeyDown}
           />
@@ -377,7 +377,7 @@ function RunList({
               target={target}
               t={t}
               at={long && n === point}
-              {...(long ? { onPoint: () => setAt(n) } : {})}
+              {...(long ? { onPoint: () => moveTo(n) } : {})}
               onRun={() => onRun(target.id)}
               onStop={() => onStop(target.id)}
               onOpen={() => onOpen(target.id)}

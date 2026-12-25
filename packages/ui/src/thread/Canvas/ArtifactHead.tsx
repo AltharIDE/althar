@@ -63,7 +63,9 @@ export function ArtifactHead({ current, title, by, artifacts, onPick, onBack, kb
         width={300}
         trigger={
           <button type="button" className={s.name}>
-            <span className={s.title}>{title}</span>
+            <span dir="auto" className={s.title}>
+              {title}
+            </span>
             <Icon name="chevronD" size={14} />
           </button>
         }

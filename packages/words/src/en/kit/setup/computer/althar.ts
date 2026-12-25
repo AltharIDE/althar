@@ -8,6 +8,8 @@ interface AboutHeaderText {
   website: string
   notes: string
   community: string
+  /** Opens the licences of what Althar is made with. */
+  licences: string
   report: string
   check: string
   checking: string
@@ -19,6 +21,7 @@ const aboutHeader: AboutHeaderText = {
   website: 'Website',
   notes: 'What’s new',
   community: 'Discord',
+  licences: 'Licences',
   report: 'Report a problem',
   check: 'Check for updates',
   checking: 'Checking…',

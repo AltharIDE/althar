@@ -95,11 +95,46 @@ const automationWords = {
   /* A schedule of a kind a newer Althar has, and why nothing of its automation changes here. */
   unknownSchedule: 'A newer kind of schedule',
   unknownScheduleNote: 'Update this Althar to change it.',
-  /** The When menu's events, under what they happen to. */
-  eventGroups: { pullRequest: 'Pull requests', branch: 'Default branch', issue: 'Issues' },
-  /** The When menu's last event: an issue labelled, its label asked for once picked. */
-  labelled: 'When an issue is labelled…',
-  /** The times the When menu offers. */
+  /** What starts it, picked first: a time, or what something happens to. Read on with one of `presets` or `events`. */
+  starts: { time: 'On a schedule', pullRequest: 'A pull request', branch: 'The default branch', issue: 'An issue' },
+  /** What happens to it, by its kind (`AutomationEvent`), read after what it happens to: A pull request · opens. */
+  events: {
+    pullRequestOpened: 'opens',
+    reviewRequested: 'asks for my review',
+    pullRequestPushed: 'gets new commits',
+    checksFailed: 'has failing checks',
+    pullRequestConflicted: 'has conflicts',
+    pullRequestApproved: 'is approved',
+    changesRequested: 'has changes requested',
+    pullRequestCommented: 'gets a comment',
+    mentioned: 'mentions me',
+    pullRequestMerged: 'merges',
+    pullRequestClosed: 'closes unmerged',
+    branchPushed: 'gets new commits',
+    branchChecksFailed: 'has failing checks',
+    issueOpened: 'opens',
+    issueAssigned: 'is assigned to me',
+    /** Its label follows. */
+    issueLabeled: 'gets a label',
+  },
+  /** What a filter reads, by its field (`FilterField`). */
+  fields: {
+    title: 'Title',
+    author: 'Author',
+    source: 'Branch',
+    target: 'Target branch',
+    check: 'Failed check',
+    comment: 'Comment',
+    commenter: 'Commenter',
+    label: 'Label',
+  },
+  /** How it compares, by its match (`FilterMatch`), read between the two: Title · contains · fix. */
+  matches: { contains: 'contains', excludes: 'doesn’t contain', is: 'is', isNot: 'isn’t', matches: 'matches regex' },
+  /** In place of a pattern not written yet: one as an example. */
+  pattern: '^(fix|feat)',
+  /** A pattern that doesn't read as one. */
+  badPattern: 'This isn’t a valid regex',
+  /** The times it offers. */
   presets: {
     weekdays: 'Every weekday at 9:00',
     daily: 'Every day at 9:00',

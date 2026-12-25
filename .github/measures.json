@@ -32,7 +32,7 @@
       "what": "Runtime tests on the real clock that sleep: an `it.live` in packages/runtime/tests whose body, up to the next `it.live` or `it.effect`, calls Effect.sleep, sleep( or setTimeout(. What waits for time to pass belongs on the test's clock (`it.effect` with onTestClock). Not every `it.live`: a test of real processes and git needs the real clock, and a new one would raise it. detail counts each kind of test.",
       "baseline": 177,
       "detail": {
-        "it.live": 3730,
+        "it.live": 3753,
         "it.effect": 759
       }
     },
@@ -86,7 +86,7 @@
     },
     "desktop-presses-that-wait": {
       "what": "Presses in the window that wait on their answer before they show it: a line `althar/press-at-once` lets go, as the comment on it says why (apps/desktop/src/renderer, tests and stories apart). Some wait because waiting is the point (a system dialog, a form the runtime checks, a read); the rest are presses not instant yet (docs/decisions/foundations.md, \"Not built yet\"). One made instant lowers it; a new one that waits raises it.",
-      "baseline": 137
+      "baseline": 136
     },
     "desktop-kinds-decided-by-hand": {
       "what": "Decisions by a change's kind written out in the window, apps/desktop/src/renderer, tests and stories apart: a change's `aggregateType` compared with ===, !==, == or !=, looked for among others (a set's has, a list's includes or indexOf) or switched on. What a change touches is the contract's one rule (`touches`, and `collectionsTouched` for the store's collections), which the window's feed and screens ask, so a kind added there moves every client (docs/plans/sync.md, 2.5). Those left decide what no place says: a thread's items, the store's, apart from the rest of its changes (useConversation.ts), a conversation rewritten under its coordinator (useProject.ts), a task's own card (useTask.ts) and what the finder searches (FinderView.tsx). Rough: a kind compared through a variable named otherwise isn't seen.",

@@ -396,6 +396,21 @@ describe('the home', () => {
     expect(within(needs).queryByText('Allowed')).toBeNull()
   })
 
+  it('brings back what the person wrote with a no that didn’t go through, to send again', async () => {
+    const { client } = fakeClient({ getHome: vi.fn(async () => ({ ...busy(), calls: [permission] })) })
+    vi.mocked(client.answer).mockRejectedValueOnce(new ApiError({ reason: 'SqlError', message: 'Althar couldn’t record that.' }))
+    withServices(<Home />, client)
+    const needs = await screen.findByRole('region', { name: 'Needs you' })
+    await userEvent.click(within(needs).getByRole('button', { name: 'More answers' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Deny, and say what to do instead' }))
+    await userEvent.type(within(needs).getByRole('textbox', { name: 'Say what to do instead' }), 'Publish from CI{Enter}')
+    expect(await screen.findByText('Althar couldn’t record that.')).toBeTruthy()
+    expect(await within(needs).findByRole('textbox', { name: 'Say what to do instead' })).toHaveProperty('value', 'Publish from CI')
+    await userEvent.click(within(needs).getByRole('button', { name: 'Deny' }))
+    expect(client.answer).toHaveBeenCalledTimes(2)
+    expect(client.answer).toHaveBeenLastCalledWith({ attentionId: 'a1', decision: 'reject', reason: 'Publish from CI' })
+  })
+
   it('says in a project’s row only what is off in its work, and nothing of the agents', async () => {
     const { client } = fakeClient({ getHome: vi.fn(async () => busy()) })
     withServices(<Home />, client)

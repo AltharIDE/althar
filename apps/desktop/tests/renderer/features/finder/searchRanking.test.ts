@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { recent, search, type Context, type Entry } from '../../../../src/renderer/features/finder/model'
-import { passageOf } from '../../../../src/renderer/features/finder/match'
+import { fold, passageOf, searchedChanged } from '../../../../src/renderer/features/finder/match'
 import { entriesFor } from '../../../../src/renderer/features/finder/entries'
 import type { SearchDocument } from '@althar/contracts'
 const context: Context = { project: 'p1', task: null, projects: [], usage: {} }
@@ -72,4 +72,20 @@ describe('search ranking', () => {
       undefined,
     ])
   })
+})
+
+it('a text still searched once what is searched changes is prepared once, and one that is gone is let go of', () => {
+  fold('Refunds are slow')
+  searchedChanged()
+  const folding = vi.spyOn(String.prototype, 'normalize')
+  try {
+    expect(fold('Refunds are slow')).toBe('refunds are slow')
+    expect(folding).not.toHaveBeenCalled()
+    searchedChanged()
+    searchedChanged()
+    fold('Refunds are slow')
+    expect(folding).toHaveBeenCalled()
+  } finally {
+    folding.mockRestore()
+  }
 })
