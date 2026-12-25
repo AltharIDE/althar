@@ -369,7 +369,7 @@ fn the_name_shown_follows_the_code(cx: &mut gpui_kit::TestAppContext) {
 
     cx.update(|cx| {
         gpui_kit::init(cx);
-        althar_kit::init(cx);
+        althar_window::views::init(cx);
     });
     let host = Rc::new(Host::default());
     let (_on, form) = form(&host, false);
