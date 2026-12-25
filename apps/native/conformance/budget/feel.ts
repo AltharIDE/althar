@@ -387,9 +387,19 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
   })
 }
 
+/**
+ * Takes the bar's meter out of the profile, for both apps: it is read every 3 s, and a reading that moves fades its dots for
+ * a third of a second, which by chance falls in what is timed and is counted as its frames.
+ */
+const withoutMeter = (kept: string) => {
+  const was = existsSync(kept) ? (JSON.parse(readFileSync(kept, 'utf8')) as object) : {}
+  writeFileSync(kept, JSON.stringify({ ...was, showLoad: false }, null, 2))
+}
+
 /** Launches an app and gives it to `taken`. */
 const on = async (app: string) => {
   const facts = await seeded(full, out, false)
+  withoutMeter(join(facts.home, 'profile', 'desktop.json'))
   const size = { width, height }
   const electron = app === 'electron' ? electronDriver(facts, size) : undefined
   const driven = nativeDriver(facts, size, {
