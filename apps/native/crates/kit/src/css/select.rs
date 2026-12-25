@@ -337,6 +337,11 @@ impl Test {
                     if !of_type || sibling.tag().eq_ignore_ascii_case(element.tag()) {
                         index += 1;
                     }
+                    // Past the one place it names, it is not the one, however many more there are: `:last-child` asked of each of
+                    // a list's items would count them all for each.
+                    if *a == 0 && index > *b {
+                        return false;
+                    }
                     other = step(sibling);
                 }
                 // index = a·n + b for some n ≥ 0.

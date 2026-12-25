@@ -60,7 +60,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     f32::consts::FRAC_PI_2,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
@@ -1816,10 +1816,19 @@ enum Spot {
     Hung(u32),
 }
 
-/// A container's size as last measured: the viewport's until it is known.
+/// A container's size as last measured. Until it is known, that of the last one of its classes ([`CONTAINERS`]), or the
+/// viewport's.
 struct Measured {
     size: (f32, f32),
     known: bool,
+}
+
+type Classes = Vec<(u16, &'static str)>;
+
+thread_local! {
+    /// The size last measured of a container of these classes. One that is new, as each of a task opened, is mostly that wide
+    /// too: gone by, its queries hold as it is first laid out, and it isn't laid out twice before it shows.
+    static CONTAINERS: RefCell<HashMap<Classes, (f32, f32)>> = RefCell::default();
 }
 
 /// Whether a box went from one width to the other by a step, as while an edge is dragged: what goes by its width can be a
@@ -2129,11 +2138,14 @@ impl Build {
                 let size = match self.parts[at].key() {
                     Some(key) => {
                         let viewport = self.media.viewport;
+                        let classes = &self.tree.node(node).classes;
                         let measured = window.use_keyed_state(
                             ElementId::from((key, "css-container")),
                             cx,
-                            move |_, _| Measured {
-                                size: viewport,
+                            |_, _| Measured {
+                                size: CONTAINERS
+                                    .with_borrow(|all| all.get(classes).copied())
+                                    .unwrap_or(viewport),
                                 known: false,
                             },
                         );
@@ -2283,7 +2295,8 @@ impl Build {
                 .use_keyed_state(key, cx, |window, cx| {
                     let handle = cx.focus_handle();
                     let (around, this) = (handle.clone(), cx.entity().downgrade());
-                    window.on_next_frame(move |window, cx| {
+                    // After this frame, not in one asked for: most have the focus nowhere in them.
+                    window.defer(cx, move |window, cx| {
                         if crate::primitives::overlay::focus_within(&around, window, cx) {
                             let _ = this.update(cx, |_, cx| cx.notify());
                         }
@@ -3779,6 +3792,10 @@ impl Build {
             let padding =
                 |side: usize| css.padding[side].and_then(|len| len.px(font)).unwrap_or(0.);
             let (across, down) = (padding(1) + padding(3), padding(0) + padding(2));
+            // Its queries, and shares of it, go by its height only where that is contained too: one that grows with what it
+            // holds is as it was to them.
+            let block = css.extra.container_block == Some(true);
+            let classes = self.tree.node(part.node).classes.clone();
             held.push(
                 canvas(
                     move |bounds, window, cx| {
@@ -3787,13 +3804,17 @@ impl Build {
                             (across, down),
                         );
                         let was = measured.read(cx);
-                        if was.size != size {
-                            let steps = was.known && is_a_step(was.size.0, size.0);
-                            measured.update(cx, |was, _| *was = Measured { size, known: true });
-                            match steps {
-                                true => window.refresh(),
-                                false => window.refresh_before_shown(),
-                            }
+                        let stands = was.size.0 == size.0 && (!block || was.size.1 == size.1);
+                        if stands && was.known {
+                            return;
+                        }
+                        let steps = was.known && is_a_step(was.size.0, size.0);
+                        measured.update(cx, |was, _| *was = Measured { size, known: true });
+                        CONTAINERS.with_borrow_mut(|all| all.insert(classes, size));
+                        match (stands, steps) {
+                            (true, _) => {}
+                            (_, true) => window.refresh(),
+                            (_, false) => window.refresh_before_shown(),
                         }
                     },
                     |_, _, _, _| {},
@@ -7074,6 +7095,43 @@ mod tests {
         };
         assert_eq!(inset("300px"), 14.);
         assert!((inset("50px") - 6.).abs() < 0.02, "{}", inset("50px"));
+    }
+
+    /// A container is laid out twice before it first shows, by its own width the second time; another of its classes is taken
+    /// to be as wide, so where it is it is laid out once. And one that only grows down the page isn't laid out again, as no
+    /// query of it goes by its height.
+    #[test]
+    fn a_new_container_starts_as_wide_as_the_last_of_its_classes() {
+        let at = Rc::new(Cell::new((0usize, 540., 100.)));
+        let drawn = Rc::new(Cell::new(0));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let (at, drawn) = (at.clone(), drawn.clone());
+            move |_, _| {
+                drawn.set(drawn.get() + 1);
+                let (which, width, height) = at.get();
+                El::new()
+                    .style("width", format!("{width}px"))
+                    .child(
+                        el(&TABS, "body")
+                            .id(("container", which))
+                            .style("container-type", "inline-size")
+                            .child(El::new().style("height", format!("{height}px"))),
+                    )
+                    .into_any_element()
+            }
+        });
+        let mut draws = |which, width, height| {
+            at.set((which, width, height));
+            let before = drawn.get();
+            frame(cx);
+            drawn.get() - before
+        };
+        draws(0, 540., 100.);
+        assert_eq!(draws(0, 540., 100.), 1);
+        assert_eq!(draws(1, 540., 100.), 1, "as wide as the one before");
+        assert_eq!(draws(2, 300., 100.), 2, "of another width");
+        assert_eq!(draws(2, 300., 400.), 1, "taller alone");
     }
 
     /// What is pressed is let go of though a control in it keeps the click to itself: RepositoryPick's row, with a

@@ -12,6 +12,7 @@ use althar_contract::{
     AttachedFile, AttachedFileKind, CoordinatorSnapshotAccepting, SentFile, SentFileGrant,
     SessionSummary,
 };
+use althar_window::model::{Scope, moved};
 use althar_window::shared::composer::attachments::{
     Attachments, Outgoing, ReadyFile, Receiver, Said, WaitingFile,
 };
@@ -250,6 +251,22 @@ fn lists_the_skills_and_commands_its_agent_has_and_sends_each_picked_as_the_agen
         c.drafts.text(DRAFT),
         "/review the change, then /init and/or /reviewer"
     );
+}
+
+/// They show in the composer alone: what it is in isn't drawn again as they are read, a moment after a task opens.
+#[test]
+fn what_it_picks_from_is_told_to_the_composer_alone_as_it_is_read() {
+    let c = composing(Some(held()), Some("claude-code"));
+    c.opened.calls.answer("ListAgentCommands", |_| {
+        Ok(json!({ "started": true, "said": true, "commands": [] }))
+    });
+    let (own, told) = Scope::counted(c.opened.runtime.runtime());
+    c.composer.picks_heard_by(&own.apart());
+    let before = moved();
+    c.composer.picks();
+    c.opened.runtime.run();
+    assert_eq!(c.opened.calls.made_of("ListAgentCommands").len(), 1);
+    assert_eq!((told.get(), moved()), (1, before));
 }
 
 #[test]

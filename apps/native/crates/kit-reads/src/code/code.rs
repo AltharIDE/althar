@@ -2,6 +2,7 @@
 //! works: what a name names, how a file was read, and the small words every view of it shares. The host reads and
 //! opens; the kit draws.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use althar_kit::files::formats::is_written_format;
@@ -407,7 +408,7 @@ fn js_trim(text: &str) -> &str {
 ///
 /// The web's `PLAIN_PATH`, whose look-behind and look-ahead, and the backtracking they make, `fancy-regex` matches as
 /// JavaScript's engine does. Its `\w` is ASCII's, as JavaScript's.
-pub static PLAIN_PATH: LazyLock<Lookaround> = LazyLock::new(|| {
+static PLAIN_PATH: LazyLock<Lookaround> = LazyLock::new(|| {
     Lookaround::new(concat!(
         r"(?<![A-Za-z0-9_/.@~-])((?:[A-Za-z0-9_@.-]+/)+[A-Za-z0-9_@.-]*[A-Za-z0-9_-]\.[A-Za-z][A-Za-z0-9]{0,6}",
         r"|[A-Za-z0-9_-]+\.(?:tsx?|mts|cts|jsx|mjs|cjs|json|md|mdx|css|scss|sql|ya?ml|toml|py|rs|go|swift|kt|sh))",
@@ -416,13 +417,36 @@ pub static PLAIN_PATH: LazyLock<Lookaround> = LazyLock::new(|| {
     .expect("a pattern")
 });
 
+/// The longest path looked for in a word: as long as a system takes.
+const LONGEST_PATH: usize = 4_096;
+
+/// Where the paths written into a text's words are, in order. A path is a part of one run of the letters it may have, with a dot
+/// in it, so only those are matched: over a whole text, the pattern goes on from each letter to the end of it.
+pub fn paths_in(text: &str) -> impl Iterator<Item = Range<usize>> {
+    let of_a_path = |letter: char| {
+        letter.is_ascii_alphanumeric()
+            || matches!(letter, '_' | '@' | '.' | '-' | '/' | ':' | '~' | '–')
+    };
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let start = from + text[from..].find(of_a_path)?;
+        let end =
+            (text[start..].find(|letter| !of_a_path(letter))).map_or(text.len(), |at| start + at);
+        from = end;
+        Some(start..end)
+    })
+    .filter(|run| run.len() <= LONGEST_PATH && text[run.clone()].contains('.'))
+    .flat_map(|run| {
+        PLAIN_PATH
+            .find_iter(&text[run.clone()])
+            .filter_map(Result::ok)
+            .map(move |found| run.start + found.start()..run.start + found.end())
+    })
+}
+
 /// The paths written into a text's words, in order (`plainPaths`).
 pub fn plain_paths(text: &str) -> Vec<&str> {
-    PLAIN_PATH
-        .find_iter(text)
-        .filter_map(Result::ok)
-        .map(|found| found.as_str())
-        .collect()
+    paths_in(text).map(|at| &text[at]).collect()
 }
 
 #[cfg(test)]
@@ -493,6 +517,14 @@ mod tests {
             vec!["src/thread/Markdown.tsx:12-30", "notes.md", "a/b.c"]
         );
         assert_eq!(plain_paths("x.tsx:12x"), vec!["x.tsx"]);
+        assert_eq!(
+            plain_paths("(a/b.ts), «c.md»—d/e.rs"),
+            vec!["a/b.ts", "c.md", "d/e.rs"]
+        );
+        // A megabyte of words is gone over once; matched whole, it took more than half a minute.
+        let long = format!("{} src/a.ts", "words that say something ".repeat(40_000));
+        assert_eq!(plain_paths(&long), vec!["src/a.ts"]);
+        assert!(plain_paths(&"a".repeat(1_000_000)).is_empty());
     }
 
     #[test]

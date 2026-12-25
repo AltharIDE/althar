@@ -15,8 +15,8 @@ pub use code_ref::{CodeRef, code_ref, where_of};
 pub use code_view::{CodePeek, Editor, OnGo, OnMode, Then, code_title};
 
 pub use code::{
-    Changed, CodeMode, CodeRead, CodeWhere, Content, FoundCode, FoundFile, LinesNow, PLAIN_PATH,
-    Since, WhereKind, code_key, copy_of, first_mode, folder_of, is_markdown, is_markdown_path,
-    is_written, line_to_open, lines_of, mark_of, may_be_code, name_of, panel_mode, plain_paths,
+    Changed, CodeMode, CodeRead, CodeWhere, Content, FoundCode, FoundFile, LinesNow, Since,
+    WhereKind, code_key, copy_of, first_mode, folder_of, is_markdown, is_markdown_path, is_written,
+    line_to_open, lines_of, mark_of, may_be_code, name_of, panel_mode, paths_in, plain_paths,
     size_of, without_lines,
 };
