@@ -2766,14 +2766,14 @@ export class Sessions extends Context.Service<
 
       // Quitting stops every session the way `stop` does: the turn ends, the process stops, and both are recorded.
       yield* Effect.addFinalizer(() =>
-        Effect.forEach(
-          [...threads.values()],
-          (running) =>
-            Effect.ignore(stopRunning(running, { state: 'completed', reason: 'shutdown' }).pipe(Effect.timeout(Duration.seconds(15)))),
-          {
-            concurrency: 'unbounded',
-            discard: true,
-          },
+        Effect.andThen(
+          reserve.leaving,
+          Effect.forEach(
+            [...threads.values()],
+            (running) =>
+              Effect.ignore(stopRunning(running, { state: 'completed', reason: 'shutdown' }).pipe(Effect.timeout(Duration.seconds(15)))),
+            { concurrency: 'unbounded', discard: true },
+          ),
         ),
       )
 

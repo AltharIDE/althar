@@ -657,6 +657,7 @@ impl TaskScreen {
             kbd: Some(words().app.task.view.back_key.into()),
             title: Some(head.task.title.clone().into()),
             shown: Some(typed),
+            unsent: self.model.title_unsent().map(Into::into),
             title_level: Some(1),
             max_length: Some(TITLE_LENGTH),
             editing: Some(self.renaming),

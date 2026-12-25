@@ -681,9 +681,11 @@ impl TaffyLayoutEngine {
     //    as Chromium computes it (`StyleBuilderConverter::ClampLineWidth`);
     //  - a measured leaf's size is rounded up to a LayoutUnit, as Chromium takes a shaped
     //    text's advance (`ShapeResult::SnappedWidth`, `LayoutUnit::FromFloatCeil`);
+    //  - a flexed item's share of the free space is rounded to a LayoutUnit, as Chromium rounds
+    //    it (`LayoutUnit::FromFloatRound`; taffy's `resolve_flexible_lengths`);
     //  - each box's offset from its parent and its size are truncated to LayoutUnits, as
-    //    Chromium's integer arithmetic leaves a flex share, a percentage or a centring (an odd
-    //    LayoutUnit halved loses its half), and its window position is the sum of its
+    //    Chromium's integer arithmetic leaves a percentage or a centring (an odd LayoutUnit
+    //    halved loses its half), and its window position is the sum of its
     //    ancestors' offsets, as Chromium's paint offset is.
     //
     // So a 10.5px line leaves the box after it at y 32.5, as Chromium does, rather than at 33,
@@ -1957,6 +1959,19 @@ mod tests {
                             .debug_selector(|| "measured".into())
                             .child(MeasuredLeaf::new(size(px(10.3), px(5.)))),
                     )
+                    // Two thirds of a row, to the nearest LayoutUnit.
+                    .child(
+                        div()
+                            .flex()
+                            .w(px(10.))
+                            .child(
+                                div()
+                                    .debug_selector(|| "share".into())
+                                    .flex_basis(px(0.))
+                                    .flex_grow(2.),
+                            )
+                            .child(div().flex_basis(px(0.)).flex_grow(1.)),
+                    )
                     .into_any_element()
             })
         };
@@ -1985,6 +2000,10 @@ mod tests {
             assert_eq!(
                 at("measured").size.width,
                 px((10.3 * scale * 64.).ceil() / 64. / scale)
+            );
+            assert_eq!(
+                at("share").size.width,
+                px((20. / 3. * scale * 64.).round() / 64. / scale)
             );
         }
     }

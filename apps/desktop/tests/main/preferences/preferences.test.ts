@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -106,6 +106,10 @@ describe('the app’s preferences kept in the profile', () => {
       crashReports: false,
       commandLine: false,
     })
+    // What it held is beside it, for whoever looks into it.
+    const beside = readdirSync(at).filter((name) => name !== 'desktop.json')
+    expect(beside).toEqual([expect.stringMatching(/^desktop\.json\.damaged-\d+$/)])
+    expect(readFileSync(join(at, beside[0]!), 'utf8')).toBe('{"usageData": false, "commandLine": false, "keepAwa')
     writeFileSync(join(at, 'desktop.json'), '[1, 2]')
     expect(await readAppPreferences(at)).toMatchObject({ usageData: false, crashReports: false, commandLine: false })
     // None at all is a new profile: everything where it starts.
@@ -125,6 +129,15 @@ describe('the app’s preferences kept in the profile', () => {
     // Only on or off: anything else kept reads as never said.
     expect(holds('commandLine', 'off')).toBe(false)
     expect(preferencesIn({ commandLine: 0 }).commandLine).toBe(true)
+  })
+
+  it('never write over a file the system doesn’t give', async () => {
+    const at = profile()
+    // A folder in its place is there and can't be read, whoever runs the test.
+    mkdirSync(join(at, 'desktop.json'))
+    await expect(writeAppPreference(at, 'badge', true)).rejects.toThrow()
+    expect(await readAppPreferences(at)).toMatchObject({ usageData: false })
+    expect(readdirSync(at)).toEqual(['desktop.json'])
   })
 
   it('write the file whole, leaving nothing beside it', async () => {

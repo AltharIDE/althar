@@ -75,6 +75,7 @@ pub fn draft(id: &str, draft: &IssueDraftCard, cards: &Cards, now: Timestamp) ->
             href: issue.url.clone().into(),
         }),
         saving: model.saving(),
+        refused: model.refused(),
     };
     let (files, changes, discards, at_once, asks) = (
         model.clone(),
@@ -418,6 +419,7 @@ pub fn review(id: &str, review: &ReviewDraftCard, cards: &Cards) -> Held {
             href: posted.url.clone().into(),
         }),
         saving: chosen.saving,
+        refused: chosen.refused,
     };
     let mut card = ReviewDraft::new(id_of("review-draft", id), props)
         .summary_view(Markdown::new(

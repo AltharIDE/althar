@@ -5,6 +5,7 @@ import { type Words, words } from '@althar/words'
 import { Icon } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
+import { useKeptRow } from '../../lib/dom/keptRow'
 import { branchNameable } from '../../primitives/BranchSelect/BranchSelect'
 import { Button } from '../../primitives/Button/Button'
 import { HoverCard } from '../../primitives/HoverCard/HoverCard'
@@ -278,7 +279,6 @@ function Places({
   t: RunPlaceText
 }) {
   const [words, setWords] = useControlled(query, defaultQuery, onQueryChange)
-  const [active, setActive] = useState(0)
   const field = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const ids = useId()
@@ -331,11 +331,11 @@ function Places({
         ]
   ).filter((group) => group.places.length > 0)
   const rows = groups.flatMap((group) => group.places)
-  const at = Math.min(active, Math.max(rows.length - 1, 0))
+  const { at, moveTo, toFirst } = useKeptRow(rows.map((place) => place.key))
   const optionId = (index: number) => `${ids}-${index}`
 
   const move = (to: number) => {
-    setActive(to)
+    moveTo(to)
     list.current?.querySelector(`#${CSS.escape(optionId(to))}`)?.scrollIntoView({ block: 'nearest' })
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -392,7 +392,7 @@ function Places({
         className={s.row}
         onMouseDown={(event) => event.preventDefault()}
         onMouseMove={() => {
-          if (index !== at) setActive(index)
+          if (index !== at) moveTo(index)
         }}
         onClick={() => onPick(place)}
       >
@@ -456,7 +456,7 @@ function Places({
           value={words}
           onChange={(event) => {
             setWords(event.target.value)
-            setActive(0)
+            toFirst()
           }}
           onKeyDown={onKeyDown}
         />

@@ -424,6 +424,8 @@ struct Inner {
     code_asking: bool,
     /// Asks for a code begun, in order: only the latest one's answer counts.
     code_asked: u64,
+    /// The setup asked for last, by a number of its own: one before it that didn't start says nothing of it.
+    set_up: u64,
     /// A code is being made.
     making: bool,
     /// The codes this dialog made, by their ids: the worker that joins with one of them is the one it added.
@@ -914,7 +916,8 @@ impl AddWorker {
             id: self.workspace.id.clone(),
             name: self.outside.workspace.clone(),
         };
-        self.state.update(|state| {
+        let this = self.state.update(|state| {
+            state.set_up += 1;
             state.address_error = None;
             state.enrolled = None;
             state.overdue = false;
@@ -939,14 +942,19 @@ impl AddWorker {
                 reaching: None,
                 log: Vec::new(),
             });
+            state.set_up
         });
         let started = host.set_up(target, self.outside.here, workspace);
         let state = self.state.clone();
         self.scope.detach(async move {
             if let Err(why) = started.await {
-                state.update(|state| {
-                    state.setup = None;
-                    state.address_error = Some(said_or(why, t.bad_address));
+                state.update_if(|state| {
+                    let still = state.set_up == this;
+                    if still {
+                        state.setup = None;
+                        state.address_error = Some(said_or(why, t.bad_address));
+                    }
+                    still
                 });
             }
         });

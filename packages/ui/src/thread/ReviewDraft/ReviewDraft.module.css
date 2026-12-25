@@ -64,6 +64,7 @@
   line-height: 1.55;
   color: var(--t-2);
   overflow-wrap: anywhere;
+  min-width: 0;
 }
 .plain {
   margin: 0;
@@ -160,6 +161,7 @@
   border-top: 1px solid var(--line);
   font-size: 12px;
   color: var(--t-3);
+  overflow-wrap: anywhere;
 }
 .lock {
   flex: none;
