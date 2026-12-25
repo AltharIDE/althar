@@ -1064,4 +1064,50 @@ mod tests {
             &route(true, ShipFar::Ready)
         ));
     }
+
+    /// How Ship works fades as it closes.
+    #[test]
+    fn how_ship_works_fades_as_it_closes() {
+        use althar_kit::harness::{after, app, click, middle, node, nodes, open};
+        use std::cell::Cell;
+        use std::time::Duration;
+        let (mut app, closed) = (app(), Rc::new(Cell::new(false)));
+        let shut = closed.clone();
+        let cx = open(&mut app, move |_, _| {
+            if shut.get() {
+                return gpui_kit::div().into_any_element();
+            }
+            let closes = shut.clone();
+            ShipGuide::new(
+                "guide",
+                route(false, ShipFar::Push),
+                about(),
+                move |window, _| {
+                    closes.set(true);
+                    window.refresh();
+                },
+            )
+            .into_any_element()
+        });
+        after(Duration::from_millis(600), cx);
+        let button = node(cx, Role::Button, "Got it");
+        click(middle(&button), cx);
+        assert!(closed.get());
+        let parts = |cx: &mut gpui_kit::VisualTestContext| {
+            let drawn = cx.update(|window, _| althar_kit::observe::parts(window));
+            drawn
+                .iter()
+                .filter(|part| part.name.contains("overlay"))
+                .count()
+        };
+        after(Duration::from_millis(40), cx);
+        assert!(
+            nodes(cx)
+                .iter()
+                .all(|node| node.node.label() != Some("Got it"))
+        );
+        assert!(parts(cx) > 0, "it fades");
+        after(Duration::from_millis(400), cx);
+        assert_eq!(parts(cx), 0, "it has gone");
+    }
 }

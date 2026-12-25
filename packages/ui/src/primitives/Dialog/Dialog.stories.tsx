@@ -110,6 +110,19 @@ export const GivingFocusBack: Story = {
   },
 }
 
+/** Closed once it is all there, it fades back to what it grew from, whoever takes it away. */
+export const Closing: Story = {
+  render: GivingFocusBack.render!,
+  play: async ({ canvasElement }) => {
+    const page = within(document.body)
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Hand it over' }))
+    await page.findByRole('dialog', { name: 'Hand the conversation over?' })
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    await userEvent.keyboard('{Escape}')
+    await expect(page.queryByRole('dialog')).toBeNull()
+  },
+}
+
 /** Pages of its own, each with its own button: a way back before the title from the second on, which Escape takes before it closes. */
 export const SteppingBack: Story = {
   args: { title: 'Connect GitHub', description: undefined, actions: undefined },
