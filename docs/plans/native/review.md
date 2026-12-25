@@ -255,3 +255,6 @@ A second read the same day, of the menu, the select and the dialog, the shell's 
 | The finder's rows, and those of the composer's commands, were known by their place. | A row that came in under a press, between down and up, was the one opened or picked: the finder reads again each second while it indexes. | They are known by what they are, as the web's keys have them. |
 | Any button's press on an open select's field was taken for the one it shuts by, which the field hears only of the first. | Shut by a right press, the select didn't open at the next press. | Only the first button's is. |
 | A searchable select opened again as it went kept its field, with what was typed. | All the options over the old words, and what was typed next went after them. | Its field is given nothing typed at each opening. |
+| Space chose a setting's choice in a menu while the letters typed to reach it still added up. | Typed to a choice and pressed Space at once, it was chosen, where Radix takes the Space for another letter. | It is a letter there too, as on the menu's items. |
+
+A third read, of Settings' code hosts, computers, account and dictation, and the shell's workspaces, runtime and WSL, found nothing more. What Windows and a Mac alone run there was read, not run.
