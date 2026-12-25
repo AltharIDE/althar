@@ -51,6 +51,20 @@ About 10 parts in 255 apart, in a few pixels; in the switch, four pixels of its 
 - `browser-pagepanel--in-a-tab`, `primitives-iconbutton--all-states` (light), `primitives-switch--turning`, `screens-whatsnew--from-two-before` (light): edges of
   small drawings and letters, smoothed otherwise.
 
+## At 1.1x, 1.25x and 1.5x
+
+What differs there and not at 1x or 2x, in light, from a list of the stories that failed there first; what the lists above name is left out.
+Of the 315 stories that failed at 1.25x or 1.5x, 65 still do at 1.25x, the 24 named above and 19 with a step graph, whose web pictures were from before
+the graph changed, among them. At 1.1x, 139 of 3,040 fail.
+
+- The dot in the tool tiles stands 0.1 px off its line at 1.1x (about 20 stories of `setup-tooltiles`).
+- `setup-tooltiles-*--removing`, `--turning-sync-off`, `--same-skills` (1.25x): the dialog's place is reported 0.4 px off while it comes in.
+- `setup-connectparts--all-states` (1.25x): one line wraps on native and not on the web; the two widths are a 64th of a pixel apart.
+- `thread-markdown--diagram-dark`, `--sequence-diagram`, `thread-docpanel--with-diagrams`, `thread-artifactpicture--drawing` (1.25x): a mermaid
+  diagram is 14 px taller, as its picture was made at 1x.
+- `files-fileviewer--workbook` (1.25x, both themes): 0.65% of the pixels differ, where 0.5% may.
+- Windows' and macOS' text is measured by the same rule, from Blink's shared code; no picture was taken there at these scales.
+
 ## Left as it is
 
 - The frame kept where the processor draws (patch 184) costs about 9 MB of shared memory for a window of 1440×900, hidden or not. Letting it go
