@@ -33,6 +33,21 @@ describe('the profile at the head of the account', () => {
     expect(document.activeElement).not.toBe(name)
   })
 
+  it('leaves the name being typed as it is where the account’s changes under it', async () => {
+    const ways = { onName: vi.fn(), onHandle: vi.fn(), onChoosePicture: vi.fn(), onRemovePicture: vi.fn() }
+    const profile = (name: string) => <ProfileHead person={{ ...MARA, name }} problems={{}} {...ways} />
+    const { rerender } = render(profile('Mara Okafor'))
+    const name = screen.getByRole('textbox', { name: 'Name' })
+    await userEvent.type(name, ' Jr')
+    rerender(profile('Maria Okafor'))
+    expect(name).toHaveProperty('value', 'Mara Okafor Jr')
+    await userEvent.keyboard('{Enter}')
+    expect(ways.onName).toHaveBeenCalledWith('Mara Okafor Jr')
+    // Changed while nothing is typed, the field shows it.
+    rerender(profile('Mara O.'))
+    expect(name).toHaveProperty('value', 'Mara O.')
+  })
+
   it('takes a handle in lowercase, without its @, and says under it what can’t be one, never keeping it', async () => {
     const { onHandle } = head()
     const handle = screen.getByRole('textbox', { name: 'Handle' })

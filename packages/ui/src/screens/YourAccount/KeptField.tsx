@@ -24,12 +24,12 @@ export interface KeptFieldProps {
 export function KeptField({ value, onKeep, problemOf, refused, prefix, shapeOf, labelledBy, describedBy }: KeptFieldProps) {
   const [draft, setDraft] = useState(value)
   const [was, setWas] = useState(value)
-  // Kept elsewhere, or put back: the field shows it.
+  const [typed, setTyped] = useState(false)
+  // Kept elsewhere, or put back: the field shows it, but never over what is being typed, which is kept as it is left.
   if (was !== value) {
     setWas(value)
-    setDraft(value)
+    if (!typed) setDraft(value)
   }
-  const [typed, setTyped] = useState(false)
   const problem = problemOf?.(draft) ?? (typed ? null : (refused ?? null))
   const errorId = useId()
   // Escape leaves the field as it was: the blur that follows keeps nothing.
