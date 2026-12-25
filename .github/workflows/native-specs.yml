@@ -233,7 +233,9 @@ jobs:
         # Git's own shell finds the git inside it first, which can't start a helper without the folders its command adds.
         run: |
           if [ "$RUNNER_OS" = Windows ]; then export PATH="/c/Program Files/Git/cmd:$PATH"; fi
-          bun run windows --words "$PART" --sizes 1280x840 --themes light
+          # `long@1.25` is those words at that many of the display's pixels to one of the window's.
+          scale=1; case $PART in *@*) scale=${PART#*@} ;; esac
+          bun run windows --words "${PART%@*}" --sizes 1280x840 --themes light --scales "$scale"
         env:
           PART: ${{ matrix.part }}
       - if: ${{ !cancelled() && inputs.words }}

@@ -64,6 +64,8 @@ export interface Result {
     readonly release: string
     readonly cpus: number
     readonly memoryMb: number
+    /** Its processor, and on a runner its image: two runs of one build on unlike machines may be megabytes apart. */
+    readonly kind?: string
     readonly display: string
   }
   readonly measure: string
@@ -263,9 +265,13 @@ export const table = (result: Result): string => {
       ? []
       : [`first launch, its caches cold (held to nothing): ${mb(held(result.first, result.first.alone !== undefined).median)}`]),
     ...(result.order === undefined ? [] : [saidOf(result.order)]),
+    `on ${machineOf(result)}`,
     ...result.notes.map((note) => `note: ${note}`),
   ].join('\n')
 }
+
+const machineOf = ({ machine }: Result) =>
+  `${machine.release}, ${machine.cpus} processors${machine.kind === undefined ? '' : `, ${machine.kind}`}`
 
 export interface Verdict {
   readonly passed: boolean
@@ -377,6 +383,7 @@ export const compare = (scenario: string, electron: Result | undefined, native: 
           `${scenario}, a version’s first launch, its caches cold (held to nothing): electron ${mb(held(electron.first, fair).median)}, native ${mb(held(native.first, fair).median)}, ${Math.round((held(native.first, fair).median / held(electron.first, fair).median) * 100)}%`,
         ]),
     ...(native.order === undefined ? [] : [`${scenario}: ${saidOf(native.order)}`]),
+    ...(native.machine.kind === undefined ? [] : [`${scenario}: measured on ${machineOf(native)}; compare it with a run on the like`]),
   ]
   return { passed: rows.every((one) => one.passed), rows: rows.map((one) => one.cells), beside, problems: [] }
 }
