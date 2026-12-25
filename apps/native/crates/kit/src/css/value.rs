@@ -333,6 +333,8 @@ pub const CURRENT: &str = "currentcolor";
 pub const CONTAINER: &str = "container-size";
 
 thread_local! {
+    /// Whether a style was read by the window's size ([`by_viewport`]).
+    static VIEWPORT_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The device pixels to a CSS pixel where what is drawn next is drawn.
     static DEVICE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
 }
@@ -2264,8 +2266,23 @@ fn number_in(term: &Term, reading: &Reading) -> Option<f32> {
     }
 }
 
+/// The window's size, where a style goes by it.
+pub(super) fn viewport_read(viewport: (f32, f32)) -> (f32, f32) {
+    VIEWPORT_READ.set(true);
+    viewport
+}
+
+/// What `reads` gives, and whether it went by the window's size: what it styles is then another as the window is resized, and
+/// nothing else is.
+pub(super) fn by_viewport<R>(reads: impl FnOnce() -> R) -> (R, bool) {
+    let around = VIEWPORT_READ.replace(false);
+    let read = reads();
+    let by_it = VIEWPORT_READ.replace(around);
+    (read, by_it)
+}
+
 fn length(term: &Term, reading: &Reading) -> Option<Len> {
-    let (width, height) = reading.viewport;
+    let viewport = || viewport_read(reading.viewport);
     // A container's size, asked only where a unit is a share of it: the viewport's where nothing says one
     // (css-contain-3, 6: "the small viewport size for that axis").
     let container = || {
@@ -2279,13 +2296,19 @@ fn length(term: &Term, reading: &Reading) -> Option<Len> {
             "px" => Len::Px(*number),
             "em" => Len::Em(*number),
             "rem" => Len::Px(number * 16.),
-            "vw" => Len::Px(number * width / 100.),
-            "vh" => Len::Px(number * height / 100.),
-            "vmin" => Len::Px(number * width.min(height) / 100.),
-            "vmax" => Len::Px(number * width.max(height) / 100.),
+            "vw" => Len::Px(number * viewport().0 / 100.),
+            "vh" => Len::Px(number * viewport().1 / 100.),
+            "vmin" => {
+                let (width, height) = viewport();
+                Len::Px(number * width.min(height) / 100.)
+            }
+            "vmax" => {
+                let (width, height) = viewport();
+                Len::Px(number * width.max(height) / 100.)
+            }
             // The kit writes across the page: its inline size is its width.
             "cqw" | "cqi" | "cqh" | "cqb" | "cqmin" | "cqmax" => {
-                let (across, down) = container().unwrap_or((width, height));
+                let (across, down) = container().unwrap_or_else(viewport);
                 let of = match unit.as_str() {
                     "cqw" | "cqi" => across,
                     "cqh" | "cqb" => down,
@@ -2305,7 +2328,7 @@ fn length(term: &Term, reading: &Reading) -> Option<Len> {
         Term::Ident(auto) if auto == "auto" => Len::Auto,
         Term::Token(Token::Length(px)) => Len::Px(*px),
         Term::Token(Token::Percent(share)) => Len::Percent(*share),
-        Term::Token(Token::Clamp(clamp)) => Len::Px(clamp.at(width)),
+        Term::Token(Token::Clamp(clamp)) => Len::Px(clamp.at(viewport().0)),
         Term::Token(Token::Number(zero)) if *zero == 0. => Len::Px(0.),
         Term::Function(name, inner) => return function_length(name, inner, reading),
         _ => return None,

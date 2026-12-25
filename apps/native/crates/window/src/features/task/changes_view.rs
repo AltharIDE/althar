@@ -285,6 +285,7 @@ pub fn changes(
         comment: changes.comment().map(Into::into),
         next_comment_number: Some(changes.gathered() as u32 + 1),
         sending_comments: sending,
+        memory: Some(format!("changes:{}", head.task.id).into()),
         // Under the window's bar everywhere, as the renderer has it.
         lights: Lights::Space,
     };

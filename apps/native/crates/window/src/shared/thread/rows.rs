@@ -110,10 +110,11 @@ impl Times {
     }
 }
 
-/// What a thread was last made of, for it to be made again only as any of it moves.
+/// What a thread was last made of, for it to be made again only as any of it moves. It knows its head and items as
+/// [`RowsOf`] does: another list made where one let go of was is another.
 pub struct MadeOf<H, I> {
-    pub head: *const H,
-    pub items: *const I,
+    pub head: Weak<H>,
+    pub items: Weak<I>,
     /// Counts each press shown and the like, and each word streamed or line printed.
     pub heard: (u64, u64),
     pub pending: bool,
@@ -123,7 +124,8 @@ pub struct MadeOf<H, I> {
 impl<H, I> MadeOf<H, I> {
     /// Whether all but what streams is as it was.
     pub fn but_streams(&self, now: &MadeOf<H, I>) -> bool {
-        (self.head, self.items) == (now.head, now.items)
+        Weak::ptr_eq(&self.head, &now.head)
+            && Weak::ptr_eq(&self.items, &now.items)
             && self.heard.0 == now.heard.0
             && (self.pending, self.tick) == (now.pending, now.tick)
     }
@@ -239,10 +241,10 @@ mod tests {
 
     #[test]
     fn a_thread_is_made_again_as_anything_moves_and_only_a_word_is_told_apart() {
-        let (head, items) = ("head", vec![1]);
+        let (head, items) = (Rc::new("head"), Rc::new(vec![1]));
         let made = |heard, pending, tick| MadeOf {
-            head: &raw const head,
-            items: &raw const items,
+            head: Rc::downgrade(&head),
+            items: Rc::downgrade(&items),
             heard,
             pending,
             tick,
@@ -253,5 +255,21 @@ mod tests {
         assert!(!was.but_streams(&made((2, 1), false, 7)));
         assert!(!was.but_streams(&made((1, 1), true, 7)));
         assert!(!was.but_streams(&made((1, 1), false, 8)));
+    }
+
+    #[test]
+    fn a_thread_is_made_again_of_items_where_others_were_let_go_of() {
+        let head = Rc::new("head");
+        let made = |items: &Rc<Vec<i32>>| MadeOf {
+            head: Rc::downgrade(&head),
+            items: Rc::downgrade(items),
+            heard: (1, 1),
+            pending: false,
+            tick: 7,
+        };
+        for at in 0..64 {
+            let was = made(&Rc::new(vec![at]));
+            assert!(was != made(&Rc::new(vec![at, at])));
+        }
     }
 }

@@ -2,6 +2,7 @@
 
 use std::{cell::Cell, rc::Rc};
 
+use althar_kit::half_written::{half_written, keep_half_written};
 use althar_kit::{
     css::{El, el},
     primitives::{Field, FieldError, LinkButton, after_frame},
@@ -22,6 +23,8 @@ const LINE: f32 = 1.55;
 struct Kept {
     editing: bool,
     draft: SharedString,
+    /// What it was left at, before it wasn't drawn: what the field starts from.
+    left: Option<SharedString>,
     /// Done on a blank prompt keeps it open, saying why.
     blank: bool,
     /// Which edit this is: the field starts at the prompt again with each.
@@ -43,6 +46,7 @@ pub(super) struct Prompt {
     pub kept: bool,
     pub writing: bool,
     pub missing: bool,
+    pub memory: Option<SharedString>,
     pub on_change: Option<ActWith<SharedString>>,
     pub text: AutomationCardText,
 }
@@ -68,8 +72,16 @@ impl Prompt {
     /// An element of the head's grid, so it is made in the card's own tree.
     pub(super) fn el(self, window: &mut Window, cx: &mut App) -> El {
         let (id, t, prompt) = (self.id, self.text, self.prompt);
-        let state: Entity<Kept> =
-            window.use_keyed_state(named(&id, "prompt"), cx, |_, _| Kept::default());
+        let state: Entity<Kept> = window.use_keyed_state(named(&id, "prompt"), cx, |_, _| {
+            // Come back to, it is as it was left, and takes no focus from where the person is.
+            let left = half_written::<SharedString>(self.memory.as_ref());
+            Kept {
+                editing: left.is_some(),
+                draft: left.clone().unwrap_or_default(),
+                left,
+                ..Kept::default()
+            }
+        });
         let edit = window.use_keyed_state(named(&id, "edit-focus"), cx, |_, cx| cx.focus_handle());
         let edit: FocusHandle = edit.read(cx).clone().tab_stop(true);
         let focus = state.read(cx).focus.clone();
@@ -117,9 +129,12 @@ impl Prompt {
             let kept = state.read(cx);
             (kept.editing, kept.blank, kept.opening, kept.back)
         };
+        let half = Some(&state.read(cx).draft).filter(|draft| editing && **draft != prompt);
+        keep_half_written(self.memory.as_ref(), half.cloned());
+        let starts = state.read(cx).left.clone().unwrap_or(prompt.clone());
         if editing && let Some(on) = self.on_change.clone() {
             let typing = state.clone();
-            let field = area(named(&id, format!("edit-{opening}")), &t, &prompt, blank)
+            let field = area(named(&id, format!("edit-{opening}")), &t, &starts, blank)
                 .attr("data-own-escape", "")
                 .focus_when(focus.clone())
                 .on_change(move |value, window, cx| {
@@ -210,6 +225,7 @@ impl Prompt {
                         state.update(cx, |kept, cx| {
                             kept.draft = prompt.clone();
                             kept.editing = true;
+                            kept.left = None;
                             kept.opening += 1;
                             kept.focus.set(true);
                             cx.notify();

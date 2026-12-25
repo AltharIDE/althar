@@ -31,13 +31,11 @@ use super::lanes::lanes_of;
 use super::model::BoardModel;
 use super::running_order::{keep_running_order, running_order};
 use super::runs_on::runs_on_of;
-use super::view::{
-    BoardIntent, BoardShown, Closing, LaneScrolls, On, OnMove, Shelf, Teams, Titles, board,
-};
+use super::view::{BoardIntent, BoardShown, LaneScrolls, On, OnMove, Shelf, Teams, Titles, board};
 use crate::data::merges::Merges;
 use crate::data::models::{Models, Watching};
 use crate::features::project::room::ProjectRoom;
-use crate::features::team::ChangesTeam;
+use crate::features::team::{ChangesTeam, yet_to_begin};
 use crate::model::{Scope, State};
 use crate::navigation::Place;
 use crate::shared::ticks::Ticks;
@@ -169,6 +167,7 @@ impl BoardScreen {
             _observing: cx.observe(&live, |this: &mut BoardScreen, _, cx| {
                 // Kept hidden, it reads nothing as the store moves; and what moved in another project's isn't its to draw.
                 if this.model.shown() && this.model.refresh() {
+                    this.pace();
                     cx.notify();
                 }
             }),
@@ -220,6 +219,10 @@ impl BoardScreen {
 
     /// It shows, or no longer does: what it holds of the store goes as it hides.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<BoardScreen>) {
+        // Told as the store moves: what it was told already is nothing to draw again for.
+        if shown == self.model.shown() {
+            return;
+        }
         self.status.set_shown(shown);
         self.canvases.set_shown(shown);
         self.model.set_shown(shown);
@@ -532,6 +535,11 @@ impl BoardScreen {
         });
         // Abandoning a row up next, asked first: nothing of it has begun, so there is no branch, worktree or pull request
         // to say.
+        // One that has begun since it was asked has work to lose, which its own screen says as it asks.
+        self.asking = (self.asking.take()).filter(|asked| {
+            let mut tasks = snapshot.tasks.iter();
+            tasks.any(|task| task.task_id == *asked && yet_to_begin(task))
+        });
         let asking = self.asking.clone().map(|task_id| {
             let (abandons, closes) = (on.clone(), cx.entity().downgrade());
             AbandonTask::new("board-abandon", AbandonTaskProps::default())
@@ -583,11 +591,7 @@ impl BoardScreen {
                     current: None,
                     can_sign_in: true,
                     shelf: self.shelf,
-                    closing: Some(Closing {
-                        busy: closing.busy.as_deref(),
-                        failed: (closing.failed.as_ref())
-                            .map(|(task, why)| (task.as_str(), why.as_str())),
-                    }),
+                    closing: Some(&closing),
                     can_talk: true,
                     can_see_places: self.preferences.now().show_load,
                     agents_off: &self.models.agents_off(),

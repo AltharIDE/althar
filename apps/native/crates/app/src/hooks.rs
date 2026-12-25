@@ -190,6 +190,8 @@ const WAIT: Duration = Duration::from_secs(30);
 const LONG_WAIT: Duration = Duration::from_secs(120);
 /// How often a wait looks again.
 const LOOK: Duration = Duration::from_millis(25);
+/// How long the window is given to hear of what was done by another client, which is told in ms, and to draw it.
+const HEARD: Duration = Duration::from_millis(1500);
 /// How many looks in a row must find the window still.
 const STILL_LOOKS: u32 = 4;
 
@@ -990,6 +992,18 @@ async fn run(
             Ok(ms) => still(view, window, Duration::from_millis(ms), cx).await,
             Err(_) => Err(format!("still waits a number of ms, not {ms}")),
         },
+        // What the window kept from its last frames that a whole one draws otherwise, once it has had the time to hear what
+        // was just done elsewhere: no frame says it has, as one it should have drawn and didn't is what is looked for.
+        ["stale"] => {
+            cx.background_executor().timer(HEARD).await;
+            cx.update(|cx| {
+                window.update(cx, |_, window, cx| {
+                    let stale = althar_words::clock::still(|| window.stale_in_frame(cx));
+                    json!({ "stale": stale })
+                })
+            })
+            .map_err(|_| "the window has closed".to_owned())
+        }
         ["state"] => Ok(cx.update(|cx| state(view, cx))),
         ["menu", "report"] => {
             cx.update(|cx| cx.dispatch_action(&crate::menus::Report));

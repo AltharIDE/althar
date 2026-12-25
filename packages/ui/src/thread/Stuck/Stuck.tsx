@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
+import { halfWritten } from '../../lib/dom/halfWritten'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { Menu, MenuItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import { StuckAnswer, unreachable } from '../../foundations/vocabulary'
@@ -86,6 +87,8 @@ export interface StuckProps {
   onTell?: (note: string) => void
   /** What the person told the lead, where it didn't go through: there again to send. */
   unsent?: string
+  /** What is half written in it is kept under this name while it isn't drawn, its own among every card's. */
+  memory?: string
   /** Run the step again as it was, on the agent it was on, or Althar's own, such as opening the pull request. Without it, no Try again. */
   onAgain?: () => void
   /**
@@ -129,6 +132,7 @@ export function Stuck({
   handOn,
   onTell,
   unsent: given,
+  memory,
   onAgain,
   primary,
   fix,
@@ -145,7 +149,7 @@ export function Stuck({
   const [result, setResult] = useControlled<StuckResult | null>(resultProp, defaultResult)
   // What didn't go through is in the note again, until it is put away.
   const [unsent, setUnsent] = useState(given)
-  const [telling, setTelling] = useState(unsent !== undefined)
+  const [telling, setTelling] = useState(() => unsent !== undefined || halfWritten(memory) !== undefined)
   const tellRef = useRefocus<HTMLButtonElement>(telling)
   const [answeredHere, setAnsweredHere] = useState(false)
   const give = (r: StuckResult) => {
@@ -312,6 +316,7 @@ export function Stuck({
         <div className={s.tell}>
           <NoteForm
             {...(unsent === undefined ? {} : { unsent })}
+            {...(memory === undefined ? {} : { memory })}
             text={{ placeholder: t.tellPlaceholder, submit: t.send, cancel: t.cancel, empty: t.empty }}
             onSubmit={(note) => {
               setTelling(false)
