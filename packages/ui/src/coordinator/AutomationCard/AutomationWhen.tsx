@@ -7,7 +7,7 @@ import { Field, FieldError } from '../../primitives/Field/Field'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Select } from '../../primitives/Select/Select'
-import type { AutomationCardText, AutomationChoice, AutomationTime } from './AutomationCard'
+import type { AutomationCardText, AutomationChoice, AutomationOnce, AutomationTime } from './AutomationCard'
 import { Pick } from './Pick'
 import { Row, Was } from './Row'
 import s from './AutomationCard.module.css'
@@ -21,7 +21,7 @@ import s from './AutomationCard.module.css'
  * which must hold.
  *
  * The picks always say what was picked last, though it isn't kept yet: a
- * label not named, or a time being set, holds nothing until it is said, and
+ * label not named, or a time or a date being set, holds nothing until it is said, and
  * picking anything else drops it. A line half written isn't kept either, and
  * says what it lacks once it is left.
  */
@@ -31,7 +31,7 @@ export interface AutomationStart {
   value: string
   label: string
   choices: readonly AutomationChoice[]
-  /** Its choices are times: it offers Another time… after them, where the card takes one. */
+  /** Its choices are times: it offers Another time… and Once… after them, where the card takes them. */
   timed?: boolean
 }
 
@@ -76,6 +76,10 @@ export interface AutomationWhenProps {
   onStart?: (start: string) => void
   time?: AutomationTime
   onTimeChange?: (time: AutomationTime) => void
+  once?: AutomationOnce
+  onOnceChange?: (once: AutomationOnce) => void
+  /** Said under When: a one-time schedule whose time has passed. */
+  whenNote?: string
   /** The label the choice that asks for one is on. */
   label?: AutomationLabel
   labelMatches?: readonly AutomationMatch[]
@@ -175,6 +179,114 @@ function AnotherTime({
             if (at !== '') onSet({ days, at })
           }}
         >
+          {t.set}
+        </Button>
+      </span>
+      {said !== undefined && (
+        <span className={s.whenError}>
+          <FieldError id={errorId}>{said}</FieldError>
+        </span>
+      )}
+    </li>
+  )
+}
+
+/** The zone furthest behind UTC, in ms: the last place a given clock time comes to. */
+const LATEST_ZONE = 12 * 60 * 60 * 1000
+
+/**
+ * Whether a date and a time have gone by wherever the home may be. A time is the home's, in its zone, which this window
+ * doesn't know: only one gone by even in the latest zone is refused here, and the rest the home says itself.
+ */
+const passedEverywhere = (date: string, at: string) => Date.parse(`${date}T${at}Z`) + LATEST_ZONE <= Date.now()
+
+/** A date and a time to run once, set in place under When: both, and Done, which takes only a time still to come. */
+function Once({
+  start,
+  asked,
+  onSet,
+  onCancel,
+  t,
+}: {
+  start: AutomationOnce
+  asked: boolean
+  onSet: (once: AutomationOnce) => void
+  onCancel: () => void
+  t: AutomationCardText
+}) {
+  const [date, setDate] = useState(start.date)
+  const [at, setAt] = useState(start.at)
+  // Why Done didn't take them, said at the field it is about.
+  const [wrong, setWrong] = useState<'noDate' | 'noTime' | 'passed' | null>(null)
+  const dateField = useRef<HTMLInputElement>(null)
+  const timeField = useRef<HTMLInputElement>(null)
+  const errorId = useId()
+  useEffect(() => {
+    dateField.current?.focus()
+  }, [])
+  const done = () => {
+    const found = date === '' ? 'noDate' : at === '' ? 'noTime' : passedEverywhere(date, at) ? 'passed' : null
+    if (found === null) {
+      onSet({ date, at })
+      return
+    }
+    setWrong(found)
+    const field = found === 'noTime' ? timeField : dateField
+    field.current?.focus()
+  }
+  const said = wrong !== null ? t[wrong] : asked ? t.unset : undefined
+  const dateWrong = wrong === 'noDate' || wrong === 'passed'
+  // Which field what is said is about: both, where it was turned on with neither set yet.
+  const about = (mine: boolean) => (said !== undefined && (mine || wrong === null) ? errorId : undefined)
+  // The date where the day began last: a time is the home's, and the home may be a zone behind this window's.
+  const today = new Date(Date.now() - LATEST_ZONE).toISOString().slice(0, 10)
+  return (
+    <li
+      className={s.another}
+      /* its Escape, not a panel's round it */
+      data-own-escape=""
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        event.stopPropagation()
+        onCancel()
+      }}
+    >
+      <Field
+        ref={dateField}
+        type="date"
+        aria-label={t.date}
+        className={s.date}
+        min={today}
+        value={date}
+        invalid={dateWrong || asked}
+        aria-describedby={about(dateWrong)}
+        onChange={(event) => {
+          setDate(event.target.value)
+          setWrong(null)
+        }}
+        required
+      />
+      <span className={s.at} aria-hidden="true">
+        {t.at}
+      </span>
+      <Field
+        ref={timeField}
+        type="time"
+        aria-label={t.time}
+        className={s.time}
+        value={at}
+        invalid={wrong === 'noTime' || asked}
+        aria-describedby={about(wrong === 'noTime')}
+        onChange={(event) => {
+          setAt(event.target.value)
+          setWrong(null)
+        }}
+        required
+      />
+      <span className={s.anotherEnd}>
+        <LinkButton onClick={onCancel}>{t.cancel}</LinkButton>
+        <Button size="small" onClick={done}>
           {t.set}
         </Button>
       </span>
@@ -401,6 +513,9 @@ export function AutomationWhen({
   onStart,
   time,
   onTimeChange,
+  once,
+  onOnceChange,
+  whenNote,
   label,
   labelMatches = [],
   onLabelChange,
@@ -412,11 +527,14 @@ export function AutomationWhen({
   onUnfinished,
   t,
 }: AutomationWhenProps) {
-  // What was picked and isn't kept yet: a time being set, or the choice that asks for a label, until it has one.
-  const [pending, setPending] = useState<'time' | { readonly asks: string } | null>(null)
-  if (pending !== null && pending !== 'time' && pending.asks === value) setPending(null)
-  const asks = pending !== null && pending !== 'time' && pending.asks !== value ? pending.asks : null
-  const setting = pending === 'time' && time !== undefined && onTimeChange !== undefined
+  // What was picked and isn't kept yet: a time or a date being set, or the choice that asks for a label, until it has one.
+  const [pending, setPending] = useState<'time' | 'once' | { readonly asks: string } | null>(null)
+  const picking = typeof pending === 'object' && pending !== null ? pending.asks : null
+  if (picking !== null && picking === value) setPending(null)
+  const asks = picking !== value ? picking : null
+  const settingTime = pending === 'time' && time !== undefined && onTimeChange !== undefined
+  const settingOnce = pending === 'once' && once !== undefined && onOnceChange !== undefined
+  const setting = settingTime || settingOnce
   const on = asks ?? value
 
   // A label as it is written: what is kept, until it is changed here, or elsewhere.
@@ -442,8 +560,14 @@ export function AutomationWhen({
   }, [unfinished, onUnfinished])
 
   const note = was !== undefined ? <Was value={was} t={t} /> : next !== undefined ? t.next(t.untimed(next, said)) : undefined
+  const noted = whenNote !== undefined && asks === null && !setting && <li className={s.whenNote}>{whenNote}</li>
   if (onChange === undefined || start === undefined)
-    return <Row icon="clock" label={t.when} who={<span className={s.plain}>{said}</span>} why={note} />
+    return (
+      <>
+        <Row icon="clock" label={t.when} who={<span className={s.plain}>{said}</span>} why={note} />
+        {noted}
+      </>
+    )
 
   const keepLabel = (compared: AutomationLabel) => {
     setHeld({ ...drafted, draft: compared })
@@ -451,7 +575,15 @@ export function AutomationWhen({
     if (lacks(changed) !== undefined || JSON.stringify(changed) === JSON.stringify(keptLabel)) return
     onLabelChange?.(changed)
   }
-  const takesTime = start.timed === true && time !== undefined && onTimeChange !== undefined
+  // Times of the person's own, set in place: days and a time, or one date and a time.
+  const others = [
+    ...(start.timed === true && time !== undefined && onTimeChange !== undefined
+      ? [{ label: t.another, onOpen: () => setPending('time') }]
+      : []),
+    ...(start.timed === true && once !== undefined && onOnceChange !== undefined
+      ? [{ label: t.once, onOpen: () => setPending('once') }]
+      : []),
+  ]
   return (
     <>
       <li
@@ -488,14 +620,14 @@ export function AutomationWhen({
           <Pick
             label={t.whenMenu}
             value={setting ? '' : on}
-            {...(setting ? { shown: t.another } : {})}
+            {...(setting ? { shown: settingTime ? t.another : t.once } : {})}
             options={start.choices}
             onChange={(picked) => {
               const asking = start.choices.find((one) => one.value === picked)?.asks !== undefined && picked !== value
               setPending(asking ? { asks: picked } : null)
               if (!asking && picked !== value) onChange(picked)
             }}
-            {...(takesTime ? { another: t.another, onAnother: () => setPending('time') } : {})}
+            others={others}
           />
           {labelled && (
             <Compared
@@ -522,7 +654,8 @@ export function AutomationWhen({
           </span>
         )}
       </li>
-      {setting && (
+      {noted}
+      {settingTime && (
         <AnotherTime
           start={time}
           asked={asked}
@@ -531,6 +664,18 @@ export function AutomationWhen({
           onSet={(chosen) => {
             setPending(null)
             onTimeChange(chosen)
+          }}
+        />
+      )}
+      {settingOnce && (
+        <Once
+          start={once}
+          asked={asked}
+          t={t}
+          onCancel={() => setPending(null)}
+          onSet={(chosen) => {
+            setPending(null)
+            onOnceChange(chosen)
           }}
         />
       )}

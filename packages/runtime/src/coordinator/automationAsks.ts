@@ -16,18 +16,47 @@ import { StepPick } from '../workflow/plans/stepPick'
  * proposal or a change of one names. The tools themselves are the coordinator's (coordinator.ts).
  */
 
-/* When an automation runs, as the coordinator says it: on days of the week at a time, every hour at a minute past, or on an event. */
+/* When an automation runs, as the coordinator says it: on days of the week at a time, every hour at a minute past, once on a date at a time, or on an event. */
 export const DAY_NAMES = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const
 export const EVENTS = [...PULL_REQUEST_EVENTS, ...BRANCH_EVENTS, ...ISSUE_EVENTS] as const
 export const When = Schema.Struct({
   days: Schema.optional(Schema.Array(Schema.Literals(DAY_NAMES))),
   at: Schema.optional(Schema.String),
   every_hour_at: Schema.optional(Schema.Int),
+  once_on: Schema.optional(Schema.String),
   on: Schema.optional(Schema.Literals(EVENTS)),
   label: Schema.optional(Schema.String),
   label_match: Schema.optional(Schema.Literals(LABEL_MATCHES)),
   only: Schema.optional(Schema.Array(EventFilter)),
 })
+/** What the coordinator is told when what it said isn't a schedule. */
+export const WHEN_REFUSED =
+  'Say when as days and a time, such as days ["monday", "friday"] and at "09:00" (leave days out for every day), as every_hour_at, the minutes past the hour, once only as once_on, a date such as "2026-12-04", with at and nothing else, or as on, an event (on issueLabeled with its label), narrowed with only by what that event has.'
+
+/** What it said as a schedule, still to be decoded. Once is a date and a time alone: with days or an hour beside it, it says nothing. */
+export const askedSchedule = (when: typeof When.Type): unknown => {
+  const at = /^\d:/.test(when.at ?? '') ? `0${when.at ?? ''}` : (when.at ?? '')
+  if (when.on !== undefined)
+    return {
+      every: when.on,
+      ...(when.on === 'issueLabeled' ? { label: when.label ?? '' } : {}),
+      ...(when.on === 'issueLabeled' && when.label_match !== undefined ? { match: when.label_match } : {}),
+      ...(when.only === undefined || when.only.length === 0 ? {} : { only: when.only }),
+    }
+  if (when.once_on !== undefined)
+    return when.days === undefined && when.every_hour_at === undefined ? { every: 'once', at: `${when.once_on}T${at}` } : null
+  if (when.every_hour_at !== undefined) return { every: 'hour', minute: when.every_hour_at }
+  return { every: 'week', days: (when.days ?? DAY_NAMES).map((day) => DAY_NAMES.indexOf(day) + 1), at }
+}
+
+/* The date a `when` may name instead of days: once only, at its time. */
+export const whenOnce = {
+  once_on: {
+    type: 'string',
+    description:
+      'Instead of days: once only, on this date where the computer is, such as "2026-12-04", at the time in at; a time still to come. After it runs, the automation is finished.',
+  },
+} as const
 /* The event a `when` may name instead of a time, as the tools offer it. */
 export const whenOn = {
   on: {

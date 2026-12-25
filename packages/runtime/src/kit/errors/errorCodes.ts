@@ -43,6 +43,7 @@ const gone: Readonly<Record<string, Gone>> = {
 
 /** The codes whose words need no fact: the error's tag is its code. */
 const BARE = [
+  'SchedulePassed',
   'SessionRunning',
   'NoSession',
   'RetryRefused',

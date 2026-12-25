@@ -9,7 +9,7 @@ import { messageOf } from '../../data/client'
 import type { AutomationCardContent } from '../../shared/thread/thread'
 import { AutomationCardOf } from './AutomationCardOf'
 import { type AutomationActions, definedAs, shownAs } from './useAutomations'
-import { nextWords, whenWords } from './words'
+import { nextWords, timePassed, whenWords } from './words'
 import s from './Automations.module.css'
 
 /*
@@ -106,8 +106,12 @@ export function AutomationInThread({
     )
   const said = error === null ? null : <Problem className={s.cardFailure}>{text.failed(error)}</Problem>
   const next = now.nextAt === null ? undefined : nextWords(now.nextAt)
+  const finished = now.finished === true
+  // Nothing is turned on for a time that has passed: its card says so, and offers another.
+  const offersOn = !timePassed(definition.schedule)
 
-  if (now.ask !== null) {
+  // A finished one isn't resumed: an ask to, still unanswered, folds as the rest of it does.
+  if (now.ask !== null && !(finished && now.ask.what === 'resume' && !now.ask.done)) {
     const ask = now.ask.what
     return (
       <>
@@ -140,7 +144,9 @@ export function AutomationInThread({
           nextAt={now.nextAt}
           agents={agents}
           stage="changed"
-          {...(now.state === 'proposed' ? { onTurnOn: turnOn } : { holds: true })}
+          finished={finished}
+          on={now.state === 'on'}
+          {...(now.state === 'proposed' ? (offersOn ? { onTurnOn: turnOn } : {}) : { holds: true })}
           // Undone, it is what it was before the coordinator changed it.
           onUndo={() =>
             act(
@@ -171,7 +177,7 @@ export function AutomationInThread({
             )
           }
           onTryOnce={() => act(afterChange(() => actions.runNow(id, itemId, seen)))}
-          onTurnOn={turnOn}
+          {...(offersOn ? { onTurnOn: turnOn } : {})}
           busy={pressed}
         />
         {said}
@@ -181,7 +187,7 @@ export function AutomationInThread({
     <>
       <AutomationNote
         name={definition.name}
-        state={now.state}
+        state={finished ? 'finished' : now.state}
         {...(next === undefined ? {} : { next })}
         onOpen={() => onOpen(id)}
         onTurnOff={() =>
@@ -190,7 +196,7 @@ export function AutomationInThread({
             (was) => ({ ...was, ...shownAs.paused }),
           )
         }
-        onTurnOn={turnOn}
+        {...(offersOn ? { onTurnOn: turnOn } : {})}
       />
       {said}
     </>

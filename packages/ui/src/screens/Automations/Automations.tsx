@@ -58,6 +58,8 @@ export interface AutomationTile {
   tone: AutomationTone
   /** Paused, by the person or by itself: its chip shows the pause. */
   paused: boolean
+  /** It ran once, and is done: its chip shows a check. */
+  finished?: boolean
   prompt: string
   /** Why it paused itself, in a sentence: shown in place of its prompt. */
   why?: string
@@ -113,7 +115,12 @@ function Tile({ one, onOpen, t }: { one: AutomationTile; onOpen: (id: string) =>
   return (
     <article className={cx(s.card, one.tone === 'yours' && s.cardYours, one.tone === 'paused' && s.cardPaused)}>
       <span className={s.cardTop}>
-        <AutomationChip tone={one.tone} paused={one.paused} {...(one.trigger === undefined ? {} : { trigger: one.trigger })} />
+        <AutomationChip
+          tone={one.tone}
+          paused={one.paused}
+          {...(one.finished === undefined ? {} : { finished: one.finished })}
+          {...(one.trigger === undefined ? {} : { trigger: one.trigger })}
+        />
         <span className={s.cardTitle}>
           <button type="button" className={s.cardName} onClick={() => onOpen(one.id)}>
             {one.name}

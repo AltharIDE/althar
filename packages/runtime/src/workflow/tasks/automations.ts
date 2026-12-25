@@ -25,7 +25,7 @@ import { Background, type Loop } from '../../kit/background/background'
 import { RuntimeConfig } from '../../store/instance/config'
 import { Connections } from '../../connections/connections'
 import { envelope } from '../../store/records/envelope'
-import { DraftChanged, NotFound } from '../../kit/errors/errors'
+import { DraftChanged, NotFound, SchedulePassed } from '../../kit/errors/errors'
 import { contained, keptGoing } from '../../store/instance/failures'
 import { Instance } from '../../store/instance/instance'
 import { Live } from '../../store/instance/live'
@@ -38,7 +38,18 @@ import { change, fact, timestamp } from '../../store/records/records'
 import { ReviewRefused, Reviews } from '../reviews/reviews'
 import { Runs } from '../runs/runs'
 import type { PlanStep } from '../../store/plans/parameters'
-import { instantOf, lastCome, localOf, localZone, nextToCome, type Slot, staggerOf, windowOf } from '../../kit/time/slots'
+import {
+  instantOf,
+  lastCome,
+  localOf,
+  localZone,
+  NO_SLOT_LEFT,
+  NO_SLOT_YET,
+  nextToCome,
+  type Slot,
+  staggerOf,
+  windowOf,
+} from '../../kit/time/slots'
 import { Tasks } from './tasks'
 import { addItem, updateItem } from '../../store/threads/threads'
 import { contentOf } from '../../store/threads/itemContent'
@@ -74,6 +85,10 @@ import { ofChange, passing as passingOf, PatternTooSlow } from './automationFilt
  * its automation, which says why. Its task allows everything where its
  * automation says, short of pushing to the default branch (`policy/permissions/permissions.ts`),
  * and what it posts is signed with its name.
+ *
+ * One that runs once is finished once its time has come, however that run went:
+ * it is never looked at again, until the person gives it another time. It can't
+ * be set, or turned on, for a time that has passed.
  */
 
 /** Runs a day, across every automation, at most: past that, a slot is skipped. */
@@ -149,7 +164,7 @@ interface Row {
   readonly id: string
   readonly projectId: ProjectId
   readonly deviceId: string
-  readonly state: 'proposed' | 'on' | 'paused' | 'deleted'
+  readonly state: 'proposed' | 'on' | 'paused' | 'finished' | 'deleted'
   readonly pausedBy: 'person' | 'itself' | null
   readonly pauseReason: string | null
   readonly definition: number
@@ -246,6 +261,13 @@ export const briefOf = (definition: AutomationDefinition, due: number, at: numbe
     'If there is nothing to do, say so in your report and change nothing.',
   ].join('\n\n')
 
+/** Where an automation stands as its card and its page read it: a finished one as paused, by nobody, saying it is finished. */
+const standsAs = (state: Row['state']) => (state === 'finished' ? ({ state: 'paused', finished: true } as const) : ({ state } as const))
+
+/** Both run once, at the same date and time: a change between them gives it no other time. */
+const sameOnce = (a: AutomationDefinition, b: AutomationDefinition) =>
+  a.schedule.every === 'once' && b.schedule.every === 'once' && a.schedule.at === b.schedule.at
+
 /** Whether a change to a definition reaches further than before, so it needs the person to turn it on again: anything but a shorter time. */
 export const widens = (before: AutomationDefinition, after: AutomationDefinition) => {
   const { minutes: was, ...rest } = before
@@ -286,19 +308,22 @@ export class Automations extends Context.Service<
       readonly definition: AutomationDefinition
       readonly actorId: ActorId
     }): Effect.Effect<string, unknown>
-    /** The person changes an automation: it holds from its next run, and stays on where it is. */
+    /**
+     * The person changes an automation: it holds from its next run, and stays on where it is. A finished one given another
+     * time to run is on again.
+     */
     change(automationId: string, definition: AutomationDefinition, actorId: ActorId): Effect.Effect<void, unknown>
     /**
      * The coordinator changes an automation, its card saying what it was: a
      * change that reaches further needs the person to turn it on again.
-     * Whether it does.
+     * Whether it does, and whether it stays finished, which nothing starts.
      */
     changeFor(input: {
       readonly automationId: string
       readonly threadId: string
       readonly definition: AutomationDefinition
       readonly actorId: ActorId
-    }): Effect.Effect<{ readonly again: boolean }, unknown>
+    }): Effect.Effect<{ readonly again: boolean; readonly finished?: true }, unknown>
     /**
      * Turns an automation on, or back on: no slot before now counts. `itemId`, the card it was asked on. `seen`, the
      * definition the person's window showed, by number: `DraftChanged` where it changed since, and nothing changes.
@@ -364,6 +389,16 @@ export class Automations extends Context.Service<
 
       const refused = (message: string) => new AutomationRefused({ message })
 
+      /** Whether a definition runs once at a time that has passed, where the computer is. */
+      const passed = (definition: AutomationDefinition) =>
+        definition.schedule.every === 'once' && instantOf(definition.schedule.at, zoneOf()) <= nowOf()
+
+      /** Refuses a time to run once that has passed: none is set, or turned on, in the past. */
+      const stillToCome = (definition: AutomationDefinition) =>
+        passed(definition) && definition.schedule.every === 'once'
+          ? Effect.fail(new SchedulePassed({ at: definition.schedule.at }))
+          : Effect.void
+
       /** A review takes a pull request: one at a time finds them, and an event can only give it one where it happens to one. */
       const fits = (definition: AutomationDefinition) =>
         definition.work.kind !== 'review' || isTimed(definition.schedule) || subjectOf(definition.schedule.every) === 'pullRequest'
@@ -401,7 +436,8 @@ export class Automations extends Context.Service<
         if ((row.state !== 'on' && row.state !== 'proposed') || paused || !isTimed(definition.schedule)) return null
         const at = nowOf()
         const stagger = staggered ? staggerOf(row.id) : 0
-        return new Date(instantOf(nextToCome(definition.schedule, at, zoneOf(), stagger), zoneOf()) + stagger).toISOString()
+        const slot = nextToCome(definition.schedule, at, zoneOf(), stagger)
+        return slot === NO_SLOT_LEFT ? null : new Date(instantOf(slot, zoneOf()) + stagger).toISOString()
       }
 
       /* ---- Cards in the coordinator's thread ---- */
@@ -424,11 +460,12 @@ export class Automations extends Context.Service<
           for (const item of items) {
             const content = contentOf('automation', item.content)
             if (content === undefined) continue
+            const { finished: _was, ...kept } = content
             yield* updateItem(item.projectId, item.id, 'automation', {
-              ...content,
+              ...kept,
               // A card showing what the coordinator changed keeps it; any other shows the automation as it is now.
               ...(content.was === null && definition !== null ? { definition, revision: row.definition } : {}),
-              state: row.state,
+              ...standsAs(row.state),
               nextAt: definition === null ? null : nextAtOf(row, definition, paused),
             })
           }
@@ -523,6 +560,7 @@ export class Automations extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const [project] = yield* sql<{ id: ProjectId }>`SELECT id FROM projects WHERE id = ${input.projectId} AND archived_at IS NULL`
           if (project === undefined) return yield* new NotFound({ kind: 'project', id: input.projectId })
+          yield* stillToCome(input.definition)
           if (!fits(input.definition)) return yield* refused(ONLY_PULL_REQUESTS)
           const automationId = yield* newId(Ids.automation)
           const at = yield* timestamp
@@ -595,6 +633,9 @@ export class Automations extends Context.Service<
 
       const turnOn = (automationId: string, actorId: ActorId, itemId?: string, seen?: number) =>
         Effect.gen(function* () {
+          const row = yield* load(automationId)
+          const definition = Option.getOrNull(definitionOf(row))
+          if (row.state !== 'on' && asSeen(row, seen) && definition !== null) yield* stillToCome(definition)
           const moved = yield* stand(
             automationId,
             (row) => row.state !== 'on' && asSeen(row, seen),
@@ -791,7 +832,44 @@ export class Automations extends Context.Service<
           )
         })
 
-      /** Records an occurrence, unless its slot and subject have one already: the store refuses a second. Its id, or null. */
+      /** One that runs once, where it is still on (or paused, where that is let be) by the definition its time came by: inside a transaction. */
+      const stillOnce = (automationId: string, definition: number, states: ReadonlyArray<Row['state']> = ['on', 'paused']) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [row] = yield* sql<{ projectId: ProjectId; state: Row['state']; definition: number }>`
+            SELECT project_id, state, definition FROM automations WHERE id = ${automationId}`
+          return row === undefined || !states.includes(row.state) || row.definition !== definition ? null : row
+        })
+
+      /**
+       * One that runs once is finished, its time having come: inside a transaction, and only while it is still on the
+       * definition that time came by. Whether it was.
+       */
+      const finish = (automationId: string, definition: number) =>
+        Effect.gen(function* () {
+          const row = yield* stillOnce(automationId, definition)
+          if (row === null) return false
+          const revision = yield* change('automations', automationId, {
+            state: 'finished',
+            pausedBy: null,
+            pauseReason: null,
+            updatedAt: yield* timestamp,
+          })
+          yield* fact({
+            projectId: row.projectId,
+            aggregateType: 'automation',
+            aggregateId: automationId,
+            revision,
+            type: 'automation.finished',
+            actorId: instance.systemId,
+          })
+          return true
+        })
+
+      /**
+       * Records an occurrence, unless its slot and subject have one already: the store refuses a second; nor, for the one time
+       * of an automation that runs once, where it is no longer on the definition that time came by. Its id, or null.
+       */
       const record = (input: {
         readonly row: Row
         readonly cause: 'schedule' | 'now'
@@ -801,6 +879,8 @@ export class Automations extends Context.Service<
         readonly state: 'starting' | 'skipped' | 'missed'
         readonly reason?: string | null
         readonly id?: string
+        /** The one time of an automation that runs once: recording it finishes the automation, in the same transaction. */
+        readonly finishes?: boolean
       }) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -809,6 +889,9 @@ export class Automations extends Context.Service<
           const ended = input.state !== 'starting'
           return yield* sql.withTransaction(
             Effect.gen(function* () {
+              // The clock read its definition before the checks that came between; if the person has rescheduled, turned it
+              // off or deleted it since, its one time isn't this one's to take: nothing is recorded, nothing starts.
+              if (input.finishes === true && (yield* stillOnce(input.row.id, input.row.definition, ['on'])) === null) return null
               const [taken] = yield* sql<{ id: string }>`
                 SELECT id FROM automation_occurrences
                 WHERE automation_id = ${input.row.id} AND slot = ${input.slot} AND subject = ${input.subject?.key ?? ''}`
@@ -842,6 +925,8 @@ export class Automations extends Context.Service<
                 },
                 actorId: instance.systemId,
               })
+              // Its cards say it is finished in the same transaction, so a stop between the two leaves none of them stale.
+              if (input.finishes === true && (yield* finish(input.row.id, input.row.definition))) yield* refreshCards(input.row.id)
               return id
             }),
           )
@@ -1180,6 +1265,7 @@ export class Automations extends Context.Service<
             const id = yield* newId(Ids.automationOccurrence)
             // A look that found pull requests it can't start is said once an hour, not at every look: they wait for the next.
             const at = slot === null ? `now:${id}` : stopped !== null && heard !== undefined ? hourOf(slot) : slot
+            const finishes = cause === 'schedule' && definition.schedule.every === 'once'
             const recorded = yield* record({
               row,
               cause,
@@ -1188,6 +1274,7 @@ export class Automations extends Context.Service<
               state: stopped === null ? 'starting' : 'skipped',
               reason: stopped?.why ?? instead?.line ?? null,
               id,
+              finishes,
             })
             if (recorded === null) return
             if (stopped !== null) return yield* askAfterTwoSkips(row, definition, stopped.unable)
@@ -1558,10 +1645,22 @@ export class Automations extends Context.Service<
             const slot: Slot = lastCome(schedule, at, zone, stagger)
             const time = instantOf(slot, zone)
             const coming = instantOf(nextToCome(schedule, at, zone, stagger), zone) + stagger
-            if (time < Date.parse(row.since)) return coming
+            const once = definition.schedule.every === 'once'
+            // One that repeats counts no slot from before it was turned on. One that runs once was set to a time still to
+            // come, so that time is owed once it has come, however the computer's clock or zone has moved since.
+            if (once ? slot === NO_SLOT_YET : time < Date.parse(row.since)) return coming
             const [had] = yield* sql<{ one: number }>`
               SELECT 1 AS one FROM automation_occurrences WHERE automation_id = ${row.id} AND slot = ${slot} AND subject = ''`
-            if (had !== undefined) return coming
+            if (had !== undefined) {
+              // Its one time is recorded already: it is done.
+              if (once)
+                yield* sql.withTransaction(
+                  Effect.gen(function* () {
+                    if (yield* finish(row.id, row.definition)) yield* refreshCards(row.id)
+                  }),
+                )
+              return coming
+            }
             const late = at - (time + stagger) > Duration.toMillis(LATE)
             if (at > time + windowOf(schedule, slot, zone) || (late && definition.late === 'skip')) {
               yield* record({
@@ -1571,6 +1670,7 @@ export class Automations extends Context.Service<
                 dueAt: time,
                 state: 'missed',
                 reason: `Missed ${clockOf(time, zone)}.`,
+                finishes: once,
               })
               return coming
             }
@@ -1726,7 +1826,8 @@ export class Automations extends Context.Service<
         for (const one of left)
           yield* Effect.gen(function* () {
             const row = yield* load(one.automationId).pipe(Effect.option)
-            if (Option.isNone(row) || row.value.state !== 'on' || one.subject !== '')
+            // One that runs once is finished from the moment it fired: its start is still owed.
+            if (Option.isNone(row) || (row.value.state !== 'on' && row.value.state !== 'finished') || one.subject !== '')
               return yield* end(one.id, 'failed', 'Althar stopped before its task started.')
             const definition = yield* definitionIn(row.value)
             // One on an event hadn't kept what its look found as seen: its next look finds it again.
@@ -1799,8 +1900,8 @@ export class Automations extends Context.Service<
         schedule: definition.schedule,
         work: definition.work.kind,
         ...(definition.work.kind === 'review' && definition.work.reviewRequested ? { reviewRequested: true } : {}),
+        ...standsAs(row.state),
         ...(definition.work.kind === 'review' && definition.work.newPushes ? { newPushes: true } : {}),
-        state: row.state,
         pausedBy: row.state === 'paused' ? row.pausedBy : null,
         pauseReason: row.state === 'paused' ? row.pauseReason : null,
         nextAt: nextAtOf(row, definition, paused),
@@ -1876,14 +1977,21 @@ export class Automations extends Context.Service<
           provide(
             Effect.gen(function* () {
               const row = yield* load(automationId)
+              const was = Option.getOrUndefined(definitionOf(row))
+              const kept = was !== undefined && sameOnce(was, definition)
+              if (!kept) yield* stillToCome(definition)
               // What is so already is so before it: only what comes after runs it.
-              const listens = listensAnew(Option.getOrUndefined(definitionOf(row)), definition)
+              const listens = listensAnew(was, definition)
               yield* define(
                 row,
                 definition,
                 actorId,
                 'automation.changed',
-                row.state === 'on' && listens ? { since: yield* timestamp } : {},
+                row.state === 'finished' && !kept
+                  ? { state: 'on', since: yield* timestamp }
+                  : row.state === 'on' && listens
+                    ? { since: yield* timestamp }
+                    : {},
               )
             }),
           ),
@@ -1892,8 +2000,11 @@ export class Automations extends Context.Service<
             Effect.gen(function* () {
               const row = yield* load(input.automationId)
               const was = yield* definitionIn(row)
-              // What reaches further needs the person to turn it on again; a shorter time doesn't.
-              const again = row.state !== 'proposed' && widens(was, input.definition)
+              const kept = sameOnce(was, input.definition)
+              if (!kept) yield* stillToCome(input.definition)
+              // What reaches further needs the person to turn it on again; a shorter time doesn't. A finished one starts nothing
+              // until it has another time to run.
+              const again = row.state === 'finished' ? !kept : row.state !== 'proposed' && widens(was, input.definition)
               yield* define(
                 row,
                 input.definition,
@@ -1912,7 +2023,7 @@ export class Automations extends Context.Service<
                 wasState: row.state,
               })
               yield* refreshCards(row.id)
-              return { again }
+              return { again, ...(row.state === 'finished' && !again ? { finished: true as const } : {}) }
             }),
           ),
         turnOn: (automationId, actorId, itemId, seen) => provide(turnOn(automationId, actorId, itemId, seen)),
@@ -1934,21 +2045,35 @@ export class Automations extends Context.Service<
               if (card === undefined || card.was === null) return
               const row = yield* load(card.automationId)
               // Back to what it was, and where it stood: the person had turned that one on.
-              const stood = card.wasState === 'on' || card.wasState === 'paused' ? card.wasState : row.state
+              const stood = card.wasState === 'on' || card.wasState === 'paused' || card.wasState === 'finished' ? card.wasState : row.state
+              // Only one that runs once is ever finished, and one that has run since stays so where its old time has passed.
+              const to =
+                card.was.schedule.every !== 'once'
+                  ? stood === 'finished'
+                    ? 'proposed'
+                    : stood
+                  : row.state === 'finished' && passed(card.was)
+                    ? 'finished'
+                    : stood
+              // Nothing is turned back on for a time that has passed.
+              const current = Option.getOrUndefined(definitionOf(row))
+              if (to === 'on' && (current === undefined || !sameOnce(current, card.was))) yield* stillToCome(card.was)
               // On all along, it starts over where it listens for something else, as a change of the person's does.
-              const listens = row.state === 'on' && listensAnew(Option.getOrUndefined(definitionOf(row)), card.was)
+              const listens = row.state === 'on' && listensAnew(current, card.was)
               yield* define(
                 row,
                 card.was,
                 actorId,
                 'automation.changed',
-                stood === row.state
+                to === row.state
                   ? listens
                     ? { since: yield* timestamp }
                     : {}
-                  : stood === 'on'
+                  : to === 'on'
                     ? { state: 'on', since: yield* timestamp, pausedBy: null, pauseReason: null }
-                    : { state: 'paused', pausedBy: 'person', pauseReason: null },
+                    : to === 'paused'
+                      ? { state: 'paused', pausedBy: 'person', pauseReason: null }
+                      : { state: to, since: null, pausedBy: null, pauseReason: null },
               )
             }),
           ),
@@ -1969,6 +2094,8 @@ export class Automations extends Context.Service<
             Effect.gen(function* () {
               const row = yield* load(input.automationId)
               const definition = yield* definitionIn(row)
+              // Nothing asks to resume one whose time has passed: pressed, it would be refused.
+              if (input.what === 'resume') yield* stillToCome(definition)
               yield* cardIn({
                 projectId: row.projectId,
                 threadId: input.threadId,

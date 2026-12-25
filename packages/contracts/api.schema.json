@@ -9735,6 +9735,17 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["SchedulePassed"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["SessionRunning"],
               "type": "string"
             }
@@ -12749,6 +12760,7 @@
                       "ChangedSinceSeen",
                       "DraftChanged",
                       "NoRoom",
+                      "SchedulePassed",
                       "SessionRunning",
                       "NoSession",
                       "RetryRefused",
@@ -14268,6 +14280,17 @@
         "definition": {
           "$ref": "#/$defs/HeardAutomationDefinition"
         },
+        "finished": {
+          "anyOf": [
+            {
+              "enum": [true],
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nextAt": {
           "anyOf": [
             {
@@ -14346,6 +14369,17 @@
     "HeardAutomationSummary": {
       "additionalProperties": true,
       "properties": {
+        "finished": {
+          "anyOf": [
+            {
+              "enum": [true],
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "type": "string"
         },
@@ -14451,6 +14485,17 @@
         },
         "definition": {
           "$ref": "#/$defs/HeardAutomationDefinition"
+        },
+        "finished": {
+          "anyOf": [
+            {
+              "enum": [true],
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "id": {
           "type": "string"
@@ -15398,6 +15443,20 @@
         {
           "additionalProperties": true,
           "properties": {
+            "at": {
+              "$ref": "#/$defs/LocalDateTime"
+            },
+            "every": {
+              "enum": ["once"],
+              "type": "string"
+            }
+          },
+          "required": ["every", "at"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
             "every": {
               "enum": ["pullRequestOpened"],
               "type": "string"
@@ -15820,6 +15879,7 @@
                     "enum": [
                       "week",
                       "hour",
+                      "once",
                       "pullRequestOpened",
                       "reviewRequested",
                       "pullRequestPushed",
@@ -19755,6 +19815,9 @@
       },
       "required": ["kind", "projectId", "project", "taskId", "threadId", "title", "agent", "cpu", "memory", "processes"],
       "type": "object"
+    },
+    "LocalDateTime": {
+      "type": "string"
     },
     "Machine": {
       "additionalProperties": true,
@@ -24564,6 +24627,20 @@
             }
           },
           "required": ["every", "minute"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/LocalDateTime"
+            },
+            "every": {
+              "enum": ["once"],
+              "type": "string"
+            }
+          },
+          "required": ["every", "at"],
           "type": "object"
         },
         {

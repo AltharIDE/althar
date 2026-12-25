@@ -570,6 +570,7 @@ export const expected = new Set([
   'ScreenshotsRefused',
   'DraftClosed',
   'DraftUntitled',
+  'SchedulePassed',
   'ChangesClosed',
   'ReviewDraftClosed',
   'ReviewDraftIncomplete',

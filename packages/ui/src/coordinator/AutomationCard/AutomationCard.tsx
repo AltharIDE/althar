@@ -49,6 +49,12 @@ export interface AutomationTime {
   at: string
 }
 
+/** The one date and time "Once…" sets: the date as 2026-12-04, the time on a 24-hour clock, 09:00. */
+export interface AutomationOnce {
+  date: string
+  at: string
+}
+
 /** Who a picker is for: the lead of each run, or its reviewer. */
 export interface AutomationPick {
   role: 'lead' | 'review'
@@ -103,6 +109,11 @@ export type AutomationCardProps = RootProps<
     /** Days and a time of the person's own, from "Another time…", starting from these. Without it, the menu doesn't offer one. */
     time?: AutomationTime
     onTimeChange?: (time: AutomationTime) => void
+    /** A date and a time to run once, from "Once…", starting from these. Without it, the menu doesn't offer one. */
+    once?: AutomationOnce
+    onOnceChange?: (once: AutomationOnce) => void
+    /** A note under When, said where the schedule is set: a one-time schedule whose time has passed. */
+    whenNote?: string
     /** The label it is on, where its choice asks for one, and how one can be compared. */
     label?: AutomationLabel
     labelMatches?: readonly AutomationMatch[]
@@ -269,6 +280,9 @@ export function AutomationCard({
   whenWas,
   time,
   onTimeChange,
+  once,
+  onOnceChange,
+  whenNote,
   label,
   labelMatches,
   onLabelChange,
@@ -306,7 +320,7 @@ export function AutomationCard({
     },
     [onUnfinished],
   )
-  const once = (then: () => void) => () => (unfinished ? setAsked(true) : then())
+  const whenWhole = (then: () => void) => () => (unfinished ? setAsked(true) : then())
   const kept = stage === 'kept'
   return (
     <div className={cx(l.launch, s.card, className)} data-rhythm={Rhythm.Card} {...rest}>
@@ -341,6 +355,9 @@ export function AutomationCard({
           {...(onStartChange === undefined ? {} : { onStart: onStartChange })}
           {...(time === undefined ? {} : { time })}
           {...(onTimeChange === undefined ? {} : { onTimeChange })}
+          {...(once === undefined ? {} : { once })}
+          {...(onOnceChange === undefined ? {} : { onOnceChange })}
+          {...(whenNote === undefined ? {} : { whenNote })}
           {...(label === undefined ? {} : { label })}
           {...(labelMatches === undefined ? {} : { labelMatches })}
           {...(onLabelChange === undefined ? {} : { onLabelChange })}
@@ -407,7 +424,7 @@ export function AutomationCard({
             </Button>
           )}
           {stage === 'proposed' && onTryOnce !== undefined && (
-            <Button variant="quiet" onClick={once(onTryOnce)} disabled={busy}>
+            <Button variant="quiet" onClick={whenWhole(onTryOnce)} disabled={busy}>
               {t.tryOnce}
             </Button>
           )}
@@ -418,7 +435,7 @@ export function AutomationCard({
                 </Button>
               )
             : onTurnOn !== undefined && (
-                <Button onClick={once(onTurnOn)} busy={busy}>
+                <Button onClick={whenWhole(onTurnOn)} busy={busy}>
                   {stage === 'changed' ? t.update : t.turnOn}
                 </Button>
               )}
@@ -438,8 +455,8 @@ export type AutomationNoteProps = RootProps<
   'p',
   {
     name: string
-    /** On, paused, or deleted since. */
-    state: 'on' | 'paused' | 'deleted'
+    /** On, paused, finished (it ran once), or deleted since. */
+    state: 'on' | 'paused' | 'finished' | 'deleted'
     /** When it runs next, in words: tomorrow at 9:00. */
     next?: string
     /** Opens it in the project's Automations. */
@@ -450,11 +467,18 @@ export type AutomationNoteProps = RootProps<
   }
 >
 
-/** An automation the conversation made, once it is on, paused or deleted: one line, with what can still be done to it. */
+/** An automation the conversation made, once it is on, paused, finished or deleted: one line, with what can still be done to it. */
 export function AutomationNote({ name, state, next, onOpen, onTurnOff, onTurnOn, text, className, ...rest }: AutomationNoteProps) {
   const t = { ...automationNoteText, ...text }
   const named = <b className={cx(s.name, state === 'deleted' && s.gone)}>{name}</b>
-  const line = state === 'on' ? t.on(named, next ?? null) : state === 'paused' ? t.paused(named) : t.deleted(named)
+  const line =
+    state === 'on'
+      ? t.on(named, next ?? null)
+      : state === 'paused'
+        ? t.paused(named)
+        : state === 'finished'
+          ? t.finished(named)
+          : t.deleted(named)
   return (
     <p className={cx(s.folded, className)} data-rhythm={Rhythm.Fold} {...rest}>
       <Icon name="automation" size={14} className={s.glyph} />
