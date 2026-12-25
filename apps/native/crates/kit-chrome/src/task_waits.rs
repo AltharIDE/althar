@@ -282,7 +282,7 @@ fn section(id: ElementId, label: &'static str, rows: Vec<El>) -> El {
         .id(id.clone())
         .on(div().id(id.clone()).role(Role::Region).aria_label(label))
         .observed()
-        .child(el(&STYLES, "head").text(label))
+        .child(el(&STYLES, "head").attr("aria-hidden", "true").text(label))
         .child(
             el(&STYLES, "rows")
                 .tag("ul")
