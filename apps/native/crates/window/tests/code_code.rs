@@ -70,15 +70,15 @@ fn what_messages_name_is_asked_before_their_thread_shows_in_one_question_and_not
     );
     asks.ahead(
         "th1",
-        &[("i1".into(), named.clone()), ("i2".into(), named.clone())],
+        &[(Some("i1".into()), named.clone()), (None, named.clone())],
     );
     opened.runtime.run();
     let host = host(&opened, &Rc::new(Choice::default()), "th1");
-    let said = host.use_found(Some("i2"), &named);
-    assert!(
-        said.data()
-            .is_some_and(|found| found.contains_key("src/retry.ts:2"))
-    );
+    for item in [Some("i1"), None] {
+        let said = host.use_found(item, &named);
+        let found = said.data().expect("found by then");
+        assert!(found.contains_key("src/retry.ts:2"));
+    }
     opened.runtime.run();
     let made = opened.calls.made_of("FindCode");
     assert_eq!(made.len(), 1);
