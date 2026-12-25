@@ -167,7 +167,7 @@ With no graphics card, as there, each app draws with the processor, Electron onl
 whole window through Mesa's software Vulkan, 13 to 17 ms of all four cores at 1440 by 900. So beside each of the native
 app's rows is its own work a frame, what its thread spends to ask, lay out and paint: all that is left of it where a
 card draws, and what to compare before and after a change. Where it is wheeled, so is how late each notch left: by what held
-the window's thread between frames, or by a timer the system stretched. Nothing is held to a limit yet.
+the window's thread between frames. Nothing is held to a limit yet.
 
 A computer with a graphics card is measured from inside each app (`inside.ts`, `--inside`; always so on macOS and Windows,
 where no program may press on a runner's display or look at it). The same acts come to the window as the system's events
