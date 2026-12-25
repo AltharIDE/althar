@@ -366,6 +366,7 @@ const run = async (scenario: Scenario) => {
       release: release(),
       cpus: cpus().length,
       memoryMb: Math.round(totalmem() / 1024 / 1024),
+      kind: [cpus()[0]?.model.trim(), process.env.ImageOS, process.env.ImageVersion].filter(Boolean).join(', '),
       display: shown,
     },
     measure: MEASURE,

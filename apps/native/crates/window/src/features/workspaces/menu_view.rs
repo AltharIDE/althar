@@ -28,6 +28,8 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Window, div,
 };
 
+use crate::shared::words::device;
+
 use super::manage::{opened_ago, where_of};
 use super::manage_view::reached;
 use super::menu::{AHome, Standing, goes_elsewhere, others_of, standing_of};
@@ -193,7 +195,7 @@ pub fn workspaces_menu(
     cx: &mut App,
 ) -> Placed {
     let text = words().app.connections.workspace_menu;
-    let this = words().app.connections.manage_workspaces.this_computer;
+    let this = device().This;
     let own = given
         .remote
         .as_ref()
