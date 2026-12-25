@@ -1299,16 +1299,24 @@ fn copy_picture(line: &str, cx: &mut AsyncApp) -> Result<Value, String> {
 }
 
 /// What a frame drawn now shows: each observed part and each line of text, as the specs' driver finds them.
+/// The lines of a frame drawn now, the frame's record left for the caller to read and then let go of.
+fn lines_drawn(window: &mut Window, cx: &mut App) -> Vec<PaintedText> {
+    // Drawn once before its lines are kept: what a change has it draw again before showing it (`refresh_before_shown`,
+    // as a thread does with what it has just measured) would otherwise be kept twice, the abandoned draw's and its own.
+    window.render_frame(cx);
+    // Lines a cached view replays aren't painted again: `render_frame` refreshes the window first.
+    window.keep_painted_text(true);
+    observe::record(true);
+    observe::begin_frame(window);
+    window.render_frame(cx);
+    observe::painted_text(window)
+}
+
 fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
     cx.update(|cx| {
         window.update(cx, |_, window, cx| {
             althar_window::views::settling::before_read(window, cx);
-            // Lines a cached view replays aren't painted again: `render_frame` refreshes the window first.
-            window.keep_painted_text(true);
-            observe::record(true);
-            observe::begin_frame(window);
-            window.render_frame(cx);
-            let lines = observe::painted_text(window);
+            let lines = lines_drawn(window, cx);
             let nodes = observe::nodes(window);
             let marks = marks(&observe::dom(window));
             // What is under a modal dialog is hidden from assistive technology, as a page's is.
@@ -2366,6 +2374,37 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
 mod tests {
     use super::*;
     use gpui_kit::{point, size};
+
+    /// A frame that is drawn anew before it shows, as one is that has just measured what it holds, is read once.
+    #[gpui_kit::test]
+    fn a_frame_drawn_anew_says_each_line_once(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Context, IntoElement, ParentElement as _, Render, Styled as _, canvas, div};
+
+        struct Anew(std::rc::Rc<std::cell::Cell<bool>>);
+        impl Render for Anew {
+            fn render(&mut self, _: &mut super::Window, _: &mut Context<Self>) -> impl IntoElement {
+                let measured = self.0.clone();
+                let measure = canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        if !measured.replace(true) {
+                            window.refresh_before_shown();
+                        }
+                    },
+                );
+                div().child("Once").child(measure.size_full())
+            }
+        }
+        let measured = std::rc::Rc::new(std::cell::Cell::new(true));
+        let changes = measured.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Anew(changes));
+        cx.run_until_parked();
+        // What it holds changed: the next draw measures it.
+        measured.set(false);
+        let lines = cx.update(|window, cx| super::lines_drawn(window, cx));
+        let said: Vec<&str> = lines.iter().map(|line| line.text.as_ref()).collect();
+        assert_eq!(said, ["Once"]);
+    }
 
     #[test]
     fn a_conversation_is_scrolled_to_a_place_whatever_of_it_is_measured() {
