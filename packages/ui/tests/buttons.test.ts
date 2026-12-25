@@ -124,7 +124,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   'thread/Code/CodeView.tsx': 'a file to open instead, as a path’s chip; the way to the other version, a word at the end of a note',
   'thread/You/You.tsx': 'an attachment’s chip',
   'setup/Charter/Charter.tsx': 'a built-in setting, as an underlined word inside a sentence',
-  'coordinator/AutomationCard/AutomationCard.tsx': 'a day of the week, toggled in a row of seven',
+  'coordinator/AutomationCard/AutomationWhen.tsx': 'a day of the week, toggled in a row of seven',
   'thread/Furniture/Furniture.tsx': 'the floating jump to the latest',
   'thread/RunCard/RunCard.tsx': 'the line that says why a run failed, in the card’s own words, which opens its console',
   'composer/Behind/Behind.tsx': 'the chip over a task’s composer, its parts parted by hairlines, which opens all of it',
