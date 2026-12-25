@@ -1,0 +1,146 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 03:56:42 +0000
+Subject: [PATCH] Each element of one id is told of the pointer by itself
+
+Two elements of one id in a frame shared what they were last told of the pointer. With it over one of them, each frame
+found that wrong for one and told it, which drew the next, for as long as the pointer stayed.
+---
+ gpui/src/elements/div.rs | 73 +++++++++++++++++++++++++++++++++++++---
+ gpui/src/window.rs       |  4 +++
+ 2 files changed, 73 insertions(+), 4 deletions(-)
+
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index 347d9c9..b4b0b06 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -3439,9 +3439,8 @@ impl Interactivity {
+ 
+             if let Some(hover_listener) = self.hover_listener.take() {
+                 let was_hovered = element_state
+-                    .hover_listener_state
+-                    .get_or_insert_with(Default::default)
+-                    .clone();
++                    .hover_listener_states
++                    .next_in(window.frame_serial);
+                 let has_mouse_down = element_state
+                     .pending_mouse_down
+                     .get_or_insert_with(Default::default)
+@@ -3938,7 +3937,7 @@ pub struct InteractiveElementState {
+     pub(crate) focus_handle: Option<FocusHandle>,
+     pub(crate) clicked_state: Option<Rc<RefCell<ElementClickedState>>>,
+     pub(crate) hover_state: Option<Rc<RefCell<ElementHoverState>>>,
+-    pub(crate) hover_listener_state: Option<Rc<RefCell<bool>>>,
++    pub(crate) hover_listener_states: HoverListenerStates,
+     pub(crate) pending_mouse_down: Option<Rc<RefCell<Option<MouseDownEvent>>>>,
+     /// Set to the window's [`focus_generation`](crate::Window::focus_generation)
+     /// when an Enter/Space keydown is received while this element is focused,
+@@ -3958,6 +3957,30 @@ pub struct InteractiveElementState {
+     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
+ }
+ 
++/// What each element of an id was last told of the pointer: one each, where several in a frame have the one id. Shared, each
++/// frame would find it wrong for one of them and tell it, which draws the next.
++#[derive(Default)]
++pub(crate) struct HoverListenerStates {
++    frame: u64,
++    used: usize,
++    states: Vec<Rc<RefCell<bool>>>,
++}
++
++impl HoverListenerStates {
++    /// The next element's of this id, in the order they are painted in `frame`.
++    fn next_in(&mut self, frame: u64) -> Rc<RefCell<bool>> {
++        if self.frame != frame {
++            self.states.truncate(self.used);
++            (self.frame, self.used) = (frame, 0);
++        }
++        if self.used == self.states.len() {
++            self.states.push(Rc::default());
++        }
++        self.used += 1;
++        self.states[self.used - 1].clone()
++    }
++}
++
+ /// Whether or not the element or a group that contains it is clicked by the mouse.
+ #[derive(Copy, Clone, Default, Eq, PartialEq)]
+ pub struct ElementClickedState {
+@@ -4787,6 +4810,48 @@ mod tests {
+     };
+     use std::{cell::Cell, rc::Weak};
+ 
++    /// Two elements of one id, side by side, each telling when the pointer comes onto it and leaves it.
++    struct OneIdTestView {
++        told: Rc<RefCell<Vec<(usize, bool)>>>,
++    }
++
++    impl Render for OneIdTestView {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            div().flex().children((0..2).map(|at| {
++                let told = self.told.clone();
++                div()
++                    .id("one")
++                    .size(px(50.))
++                    .on_hover(move |on, window, _| {
++                        told.borrow_mut().push((at, *on));
++                        assert!(told.borrow().len() < 10, "told for ever");
++                        window.refresh();
++                    })
++            }))
++        }
++    }
++
++    #[test]
++    fn elements_of_one_id_are_each_told_of_the_pointer_once() {
++        let mut cx = TestAppContext::single();
++        let told = Rc::default();
++        let heard = Rc::clone(&told);
++        let (_, cx) = cx.add_window_view(move |_, _| OneIdTestView { told: heard });
++        let mut over = |x: f32| {
++            cx.update(|window, cx| {
++                window.simulate_mouse_move(point(px(x), px(10.)), cx);
++            });
++            // Each frame told of is another: with one state for both, it never ends.
++            for _ in 0..8 {
++                cx.update(|window, cx| window.draw(cx).clear(cx));
++            }
++            std::mem::take(&mut *told.borrow_mut())
++        };
++        assert_eq!(over(10.), [(0, true)]);
++        assert_eq!(over(60.), [(1, true), (0, false)]);
++        assert_eq!(over(300.), [(1, false)]);
++    }
++
+     struct GroupHoverTestView {
+         render_count: Rc<Cell<usize>>,
+         anonymous_paint_count: Rc<Cell<usize>>,
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 8ac1e5c..a7cf114 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1877,6 +1877,8 @@ pub struct Window {
+     /// Incremented every time focus moves. Used to invalidate a
+     /// pending keyboard activation state when focus changes.
+     pub(crate) focus_generation: u64,
++    /// Which frame is being drawn, counted from the window's first.
++    pub(crate) frame_serial: u64,
+     pending_input: Option<PendingInput>,
+     pending_modifier: ModifierState,
+     pub(crate) pending_input_observers: SingleSubscriberSet<AnyObserver>,
+@@ -3349,6 +3351,7 @@ impl Window {
+             tab_place: None,
+             focus_enabled: true,
+             focus_generation: 0,
++            frame_serial: 0,
+             pending_input: None,
+             pending_modifier: ModifierState::default(),
+             pending_input_observers: SingleSubscriberSet::new(),
+@@ -5231,6 +5234,7 @@ impl Window {
+     }
+ 
+     fn draw_frame_now(&mut self, cx: &mut App) -> ArenaClearNeeded {
++        self.frame_serial += 1;
+         // Drain every draw in profiler builds so a previous frame's
+         // first-invalidation timestamp can't be attributed to this one.
+         #[cfg(feature = "profiler")]

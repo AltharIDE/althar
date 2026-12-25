@@ -14,6 +14,7 @@ scenario's interaction where it has one.
 | `electron.ts` | Electron's build, launched and driven as the end-to-end specs drive it, through Playwright |
 | `native.ts` | The native app, launched by its command and driven through its driver (`crates/app/src/hooks.rs`) |
 | `memory.ts` | What a process holds, as each platform counts it, and on Linux each page counted once |
+| `kinds.ts` | What the app holds by kind, from the list `--maps` keeps: its code, its heap, its threads', its graphics |
 | `result.ts` | A run's result, its table, and the two apps held to the budget |
 | `launch.ts`, `opening.ts` | How long each app takes to open, and to take a press |
 
