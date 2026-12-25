@@ -243,6 +243,7 @@ test.describe.serial('the switch, walked', () => {
       await timed('Restart, until 0.14.0 is in its place', async () => {
         await restarts(app)
         await isInPlace('electron')
+        await installerGone()
       })
       await endOpened(home, began)
     })
@@ -319,6 +320,7 @@ test('0.12.1 as published goes to the last Electron version', async () => {
     await app.page.evaluate('window.althar.update.restart()').catch(() => undefined)
     await app.gone()
     await expect.poll(() => inPlace(home), { timeout: budget.large }).toBe('electron')
+    await installerGone()
     await endOpened(home, began)
     // And opens on what that one had made.
     const last = await openElectron(home, 'http://127.0.0.1:47999/', ownKeyring())

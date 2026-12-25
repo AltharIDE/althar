@@ -103,16 +103,16 @@ Then 0.14.0, the native app with a task run and other words half written, and ba
 
 | Seconds, on CI's computers | Linux | Windows | A Mac |
 | --- | --- | --- | --- |
-| Restart in 0.13.0, until 0.14.0 is in its place | 3 | 16 | 2, dragged |
-| 0.14.0 finds the native app, brings it down and tries it, unseen | 17 | 12 | 27 to 31 |
-| **Restart, until the native app has drawn** | 8 | **37 to 40** | 11 to 15 |
-| Quit in the native app, until 0.14.0 is in its place | 5 | 22 | @MACBACK@ |
+| Restart in 0.13.0, until 0.14.0 is in its place | 3 | 16 to 23 | 2, dragged |
+| 0.14.0 finds the native app, brings it down and tries it, unseen | 17 | 12 to 13, not tried yet | 27 to 31 |
+| **Restart, until the native app has drawn** | 8 | **37 to 62** | 11 to 16 |
+| Quit in the native app, until 0.14.0 is in its place | 5 | 22 to 41 | 6 |
 
 - **All of it is there at each step, with nothing asked again,** and a task run in the native app is there in 0.14.0.
 - **What is lost is one thing:** a message half written in one app isn't in the other after going back. Each keeps its own, so Electron's is as
   it was left. Tabs too.
-- **On Windows nothing is on the screen for those 40 seconds,** 50 on a slower run: the installer, silent, unpacks the native app to try it, takes it away and unpacks
-  it again. Between two Electron versions it is 16 to 29. A person may think it gone and open Althar meanwhile. Not mended; the release's notes can say it.
+- **On Windows nothing is on the screen for those 37 to 62 seconds:** the installer, silent, unpacks the native app to try it, takes it away and unpacks
+  it again. Between two Electron versions it is 16 to 30. A person may think it gone and open Althar meanwhile. Not mended; the release's notes can say it.
 
 - **deb and rpm** don't update themselves, before or after: they are downloaded again. The native deb takes the Electron one's place.
 - **A beta person: there is none.** Althar has no beta channel, and `release.yml` takes no version such as 0.15.0-beta.1. A tester is
