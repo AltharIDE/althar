@@ -93,6 +93,7 @@
   line-height: 1.45;
 }
 .made {
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
