@@ -177,6 +177,27 @@ fn placed(blocks: &Blocks) -> impl IntoElement {
     .size_0()
 }
 
+/// Whether the thread is at its end, as its way down goes by.
+fn at_end(blocks: &Blocks) -> bool {
+    blocks.follows() || blocks.is_empty()
+}
+
+/// Hears, once the list is laid out, that it came to its end, or left it: it finds so only then, after the way down was
+/// drawn or not by where it was, and is drawn again.
+fn ended(blocks: &Blocks, was: bool) -> impl IntoElement {
+    let blocks = blocks.clone();
+    canvas(
+        move |_, window, _| {
+            if at_end(&blocks) != was {
+                window.request_animation_frame();
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_0()
+}
+
 impl RenderOnce for TaskFace {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         self.into_el(window, cx)
@@ -197,7 +218,7 @@ impl IntoEl for TaskFace {
                 None => scroll.offset().y < px(0.),
             };
         let at_bottom = match &self.blocks {
-            Some((blocks, _)) => blocks.follows() || blocks.is_empty(),
+            Some((blocks, _)) => at_end(blocks),
             None => stick.at_bottom,
         };
 
@@ -234,6 +255,9 @@ impl IntoEl for TaskFace {
                 // like the thread growing.
                 .child(clear()),
         });
+        if let Some(blocks) = &blocks {
+            area = area.element(ended(blocks, at_bottom));
+        }
         let navigator = match (self.navigator, &blocks) {
             (Some(navigator), _) => Some(navigator),
             (None, Some(blocks)) => {
