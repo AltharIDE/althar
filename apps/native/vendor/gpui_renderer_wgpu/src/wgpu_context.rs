@@ -128,6 +128,13 @@ pub struct CompositorGpuHint {
     pub device_id: u32,
 }
 
+/// Graphics memory comes in blocks of 4 MB, the least there are, and what is larger has one of its own. A texture of the
+/// window's size that a fade or a blur takes for a moment then goes back to the system with its block; `MemoryUsage`'s
+/// grow to 64 MB, and what went from among what stays there was held for as long as the app was open.
+const BLOCKS: wgpu::MemoryHints = wgpu::MemoryHints::Manual {
+    suballocated_device_memory_block_size: 4 * 1024 * 1024..4 * 1024 * 1024,
+};
+
 impl WgpuContext {
     #[cfg(not(target_family = "wasm"))]
     pub fn new(
@@ -477,7 +484,7 @@ impl WgpuContext {
                 label: Some("gpui_device"),
                 required_features,
                 required_limits,
-                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                memory_hints: BLOCKS,
                 trace: wgpu::Trace::Off,
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 default_queue: wgpu::QueueDescriptor::default(),

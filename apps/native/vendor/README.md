@@ -860,6 +860,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     device pixel over the width it has (`LineBreaker::AvailableWidthToFit`); GPUI's text did a 2048th over. A title beside
     words that give way first lost its last letter to "…" though it fitted, as a flex item's share is truncated to a
     LayoutUnit here and rounded to one there: a line that is cut has one more.
+206. **What the window takes for a moment goes back to the system** (`gpui_renderer_wgpu`). A fade or a blur takes textures of
+    the window's size, which, let go of, stood in blocks of up to 64 MB among what stays: their pages were kept until
+    Althar quit. Blocks are 4 MB, the least wgpu makes, and go back whole; the glyphs' first texture is made with the atlas;
+    and what draws a blur goes once none has shown for ten seconds. The launch had cost 5.1 MB for good, and costs 2.1.
 
 ### What the patches don't do yet
 

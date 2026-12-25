@@ -111,11 +111,20 @@ impl WgpuAtlas {
     }
 
     pub fn from_context(context: &WgpuContext) -> Self {
-        Self::new(
+        let atlas = Self::new(
             context.device.clone(),
             context.queue.clone(),
             context.color_texture_format(),
-        )
+        );
+        // Made first, beside what stays as long as it does. The glyphs' came as they were first drawn, which may be while
+        // the window fades in: it then held the memory of what that takes for a moment, whose block couldn't go.
+        atlas.state.lock().backend.push_texture(
+            DEFAULT_ATLAS_SIZE,
+            AtlasTextureKind::Monochrome,
+            false,
+            false,
+        );
+        atlas
     }
 
     /// Uploads what came since the last frame, and says into which tiles, in `uploaded`.
