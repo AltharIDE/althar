@@ -74,11 +74,11 @@ Var pid
 !macroend
 
 ; An update put in as Althar was quit shows nothing, so the person may have opened Althar again meanwhile: it isn't closed under
-; them, and the update goes in the next time it is quit.
+; them, and the update goes in the next time it is quit. Get-Process alone gives no path: this PowerShell is a 32-bit one.
 !macro altharPutOff
   ${if} ${isUpdated}
   ${andIfNot} ${isForceRun}
-    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "if (Get-Process | ? {$$_.MainWindowHandle -ne 0 -and $$_.Path -and $$_.Path.StartsWith('$INSTDIR\', 'CurrentCultureIgnoreCase')}) { exit 0 } else { exit 1 }"`
+    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "if (Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR\', 'CurrentCultureIgnoreCase') -and (Get-Process -Id $$_.ProcessId -ErrorAction SilentlyContinue).MainWindowHandle}) { exit 0 } else { exit 1 }"`
     Pop $R1
     ${if} $R1 == "0"
       RMDir /r "$INSTDIR.new"
