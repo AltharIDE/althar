@@ -461,11 +461,15 @@ pub fn linked_words(text: &str, links: &[Link]) -> Vec<LinkedPiece> {
         }
         (from..=units.len().checked_sub(label.len())?).find(|at| units[*at..].starts_with(label))
     };
-    let mut placed: Vec<(usize, &Link)> = links.iter().enumerate().collect();
-    placed.sort_by(|(a_order, a), (b_order, b)| match (a.at, b.at) {
-        (Some(a), Some(b)) => a.total_cmp(&b),
-        _ => a_order.cmp(b_order),
-    });
+    // One that doesn't say where it starts goes after what it was given after.
+    let mut after = 0.;
+    let mut placed: Vec<(f64, &Link)> = (links.iter())
+        .map(|link| {
+            after = link.at.unwrap_or(after);
+            (after, link)
+        })
+        .collect();
+    placed.sort_by(|(a, _), (b, _)| a.total_cmp(b));
     let mut pieces = Vec::new();
     let mut from = 0;
     for (_, link) in placed {
@@ -2251,6 +2255,24 @@ mod tests {
             }
         );
         assert_eq!(placed[0], LinkedPiece::Words("test / linux and ".into()));
+    }
+
+    /// Sorted by an order that holds for any three of them, or the sort itself panics.
+    #[test]
+    fn links_many_labels_where_only_some_say_where_they_start() {
+        let text: String = (0..64).map(|n| format!("l{n:02} ")).collect();
+        let links: Vec<Link> = (0..64)
+            .map(|n| {
+                let at = (n % 3 != 0).then(|| f64::from((n * 37) % 64 * 4));
+                link(&format!("l{:02}", (n * 37) % 64), "u", at)
+            })
+            .collect();
+        let pieces = linked_words(&text, &links);
+        assert!(
+            pieces
+                .iter()
+                .any(|piece| matches!(piece, LinkedPiece::Link { .. }))
+        );
     }
 
     #[test]
