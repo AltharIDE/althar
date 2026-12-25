@@ -238,8 +238,7 @@ test.describe.serial('the switch, walked', () => {
         await restarts(app)
         await isInPlace('electron')
       })
-      // It opens by itself, but for root, whose Chromium starts with no sandbox to have or not at all.
-      if (process.getuid?.() !== 0) await endOpened(home, began)
+      await endOpened(home, began)
     })
   })
 
