@@ -5,7 +5,12 @@
 //
 //   seen X Y WIDTH HEIGHT    then a line of stdin each time, answered by one of JSON:
 //   key NAME… | type EVERY_MS LETTERS X Y WIDTH HEIGHT | click X Y | wheel NOTCHES EVERY_MS X Y | drag X Y X Y MS | size WINDOW W H W H MS | wait MS |
-//   send NAME… | watch MS
+//   send NAME… | watch MS | still MS | hold X Y X Y | drop
+//
+// `still` leaves out from then on what moves by itself: each part of the box, TILE px a side, that changed in so long with
+// nothing done; `last` then says when what is left last changed. `hold` presses at X Y, waits, and moves to the other in one
+// go, holding it, and `drop` lets it go where it is. A click may name what is pressed, `click X Y X Y WIDTH HEIGHT`: `apart` is the first change outside it, as a
+// button's own look as it is pressed isn't what it does.
 //
 // Each ends once nothing changed for QUIET ms, but the last two: keys sent and left to do what they do, and so long watched. `first` is when the box first changed after the act began, `whole` when it first
 // was as it stayed, but for one pixel in 200, and `frames` when each change showed, in ms from the act's start. A press's
@@ -32,6 +37,15 @@ extern int XTestFakeMotionEvent(Display *, int, int, int, unsigned long);
 #define EVERY 3.
 #define QUIET 350.
 #define MOST_CARET 45
+#define TILE 16
+#define SHADES 4
+// How long an act is watched at most: where what goes on by itself is left out, no longer than an answer's own motion.
+#define LONGEST 15000.
+#define LONGEST_BESIDE 2500.
+#define GOES_ON 700.
+// How long nothing changes before an act is over there: a screen that takes long to draw comes after what the press itself showed.
+#define QUIET_BESIDE 900.
+#define ACROSS ((W + TILE - 1) / TILE)
 
 static Display *display;
 static int X, Y, W, H;
@@ -39,6 +53,9 @@ static XImage *image;
 static unsigned *kept[MOST], *before;
 static double at[MOST];
 static int count, over, typed;
+static char *moves;
+static int part[4];
+static double longest = LONGEST;
 static double letters[64];
 
 static double now(void) {
@@ -49,12 +66,24 @@ static double now(void) {
 
 static void look(unsigned *into) {
   XShmGetImage(display, DefaultRootWindow(display), image, X, Y, AllPlanes);
+  for (int row = 0; moves && row < H; row++)
+    for (int tile = 0; tile < ACROSS; tile++)
+      if (moves[row / TILE * ACROSS + tile])
+        memset((unsigned *)image->data + row * W + tile * TILE, 0, 4 * (size_t)(W - tile * TILE < TILE ? W - tile * TILE : TILE));
   if (into) memcpy(into, image->data, (size_t)W * H * 4);
+}
+
+// Whether two pixels are other than each other to an eye: a light that drifts moves most of a page by a shade or two.
+static int other(unsigned a, unsigned b) {
+  if (a == b) return 0;
+  for (int shift = 0; shift < 24; shift += 8)
+    if (abs((int)(a >> shift & 255) - (int)(b >> shift & 255)) > SHADES) return 1;
+  return 0;
 }
 
 static int differs(const unsigned *a, const unsigned *b, int enough) {
   int found = 0;
-  for (int i = 0; i < W * H && found < enough; i++) found += ((a[i] ^ b[i]) & 0xffffff) != 0;
+  for (int i = 0; i < W * H && found < enough; i++) found += other(a[i], b[i]);
   return found;
 }
 
@@ -64,6 +93,23 @@ static int within(const unsigned *a, const unsigned *b, int x, int y, int w, int
     for (int i = row * W + x; i < row * W + x + w && i < (row + 1) * W; i++)
       if ((a[i] ^ b[i]) & 0xffffff) return 1;
   return 0;
+}
+
+// Marks each part of the box that differs between two.
+static void moving(const unsigned *a, const unsigned *b) {
+  for (int i = 0; i < W * H; i++)
+    if (other(a[i], b[i])) moves[i / W / TILE * ACROSS + i % W / TILE] = 1;
+}
+
+// Whether more than a caret's worth differs outside what was pressed.
+static int beside(const unsigned *a, const unsigned *b) {
+  int found = 0;
+  for (int i = 0; i < W * H && found <= MOST_CARET; i++) {
+    int x = i % W, y = i / W;
+    if (x >= part[0] && x < part[0] + part[2] && y >= part[1] && y < part[1] + part[3]) continue;
+    found += other(a[i], b[i]);
+  }
+  return found > MOST_CARET;
 }
 
 // Keeps the box as it is now, where it isn't as it was.
@@ -105,7 +151,25 @@ static void key(const char *name) {
 }
 
 static void said(void) {
-  int first = -1, whole = -1;
+  int first = -1, whole = -1, apart = -1, last = -1;
+  for (int i = 0; i < count && apart < 0; i++)
+    if (beside(kept[i], before)) apart = i;
+  // What still moves as the watch ends goes on by itself: it isn't the answer's last.
+  if (moves && count && at[count - 1] > longest - 100) {
+    char *before_it = moves;
+    moves = calloc((size_t)ACROSS * ((H + TILE - 1) / TILE), 1);
+    for (int i = 1; i < count; i++)
+      if (at[i] > longest - GOES_ON) moving(kept[i], kept[i - 1]);
+    for (int i = 0; i <= count; i++) {
+      unsigned *one = i < count ? kept[i] : before;
+      for (int j = 0; j < W * H; j++)
+        if (moves[j / W / TILE * ACROSS + j % W / TILE]) one[j] = 0;
+    }
+    free(moves);
+    moves = before_it;
+  }
+  for (int i = count - 1; i >= 0 && last < 0; i--)
+    if (differs(kept[i], i ? kept[i - 1] : before, MOST_CARET + 1) > MOST_CARET) last = i;
   for (int i = 0; i < count && first < 0; i++)
     if (differs(kept[i], before, MOST_CARET + 1) > MOST_CARET) first = i;
   for (int i = 0; i < count && whole < 0; i++)
@@ -114,6 +178,10 @@ static void said(void) {
   first < 0 ? printf("null") : printf("%.2f", at[first]);
   printf(",\"whole\":");
   whole < 0 ? printf("null") : printf("%.2f", at[whole]);
+  printf(",\"apart\":");
+  apart < 0 ? printf("null") : printf("%.2f", at[apart]);
+  printf(",\"last\":");
+  last < 0 ? printf("null") : printf("%.2f", at[last]);
   printf(",\"over\":%s,\"frames\":[", over ? "true" : "false");
   for (int i = 0; i < count; i++) printf("%s%.2f", i ? "," : "", at[i]);
   printf("],\"letters\":[");
@@ -129,7 +197,6 @@ int main(int argc, char **argv) {
     return 1;
   }
   X = atoi(argv[1]), Y = atoi(argv[2]), W = atoi(argv[3]), H = atoi(argv[4]);
-  Window root = DefaultRootWindow(display);
   XShmSegmentInfo shared;
   image = XShmCreateImage(display, DefaultVisual(display, 0), DefaultDepth(display, 0), ZPixmap, NULL, &shared, W, H);
   if (image->bits_per_pixel != 32 || image->bytes_per_line != W * 4) {
@@ -148,6 +215,7 @@ int main(int argc, char **argv) {
     XSync(display, False);
     look(before);
     count = over = typed = 0;
+    memset(part, 0, sizeof part);
     double began = now(), last = began + 1500;
     int a, b, c, d;
     double ms;
@@ -181,7 +249,45 @@ int main(int argc, char **argv) {
         if (letter[1]) until(began, pressed + ms);
       }
       last = now();
-    } else if (sscanf(line, "click %d %d", &a, &b) == 2) {
+    } else if (sscanf(line, "still %lf", &ms) == 1) {
+      free(moves);
+      moves = NULL;
+      look(before);
+      until(began, began + ms);
+      char *none = calloc((size_t)ACROSS * ((H + TILE - 1) / TILE), 1);
+      moves = none;
+      for (int i = 0; i < count; i++) moving(kept[i], i ? kept[i - 1] : before);
+      // And beside it, as what drifts is a moment later.
+      int down = (H + TILE - 1) / TILE;
+      char *wide = calloc((size_t)ACROSS * down, 1);
+      for (int i = 0; i < ACROSS * down; i++)
+        for (int y = -1; y <= 1; y++)
+          for (int x = -1; x <= 1; x++) {
+            int row = i / ACROSS + y, tile = i % ACROSS + x;
+            if (row >= 0 && row < down && tile >= 0 && tile < ACROSS && moves[row * ACROSS + tile]) wide[i] = 1;
+          }
+      free(moves);
+      moves = wide;
+      ends = 1;
+      longest = LONGEST_BESIDE;
+    } else if (sscanf(line, "hold %d %d %d %d", &a, &b, &c, &d) == 4) {
+      XTestFakeMotionEvent(display, -1, a, b, 0);
+      XTestFakeButtonEvent(display, 1, True, 0);
+      XFlush(display);
+      until(began, began + 400);
+      look(before);
+      count = 0;
+      // In a few steps, as a hand's: one is less than a drag's least.
+      began = now();
+      for (int i = 1; i <= 4; i++) XTestFakeMotionEvent(display, -1, a + (c - a) * i / 4, b + (d - b) * i / 4, 0);
+      XFlush(display);
+      last = began + 1500;
+    } else if (!strncmp(line, "drop", 4)) {
+      began = now();
+      XTestFakeButtonEvent(display, 1, False, 0);
+      XFlush(display);
+      last = began + 1500;
+    } else if (sscanf(line, "click %d %d %d %d %d %d", &a, &b, &part[0], &part[1], &part[2], &part[3]) >= 2) {
       XTestFakeMotionEvent(display, -1, a, b, 0);
       XFlush(display);
       until(began, began + 400);
@@ -240,8 +346,8 @@ int main(int argc, char **argv) {
     // Until it stays: a second and a half for the first change, then a quiet while after each.
     while (!ends) {
       keep(began);
-      double t = now(), since = count ? began + at[count - 1] : began;
-      if (t > began + 15000 || (count ? t - since > QUIET && t >= (last < since ? last : since) + QUIET : t > last)) break;
+      double t = now(), since = count ? began + at[count - 1] : began, quiet = moves ? QUIET_BESIDE : QUIET;
+      if (t > began + longest || (count ? t - since > quiet && t >= (last < since ? last : since) + quiet : t > last)) break;
       usleep(300);
     }
     // Escape puts what is dragged back, so nothing comes of the drag.
