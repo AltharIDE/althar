@@ -13,7 +13,13 @@ import {
   filtersOf,
   narrowed,
 } from '@althar/contracts'
-import { AutomationCard, type AutomationCardProps, type AutomationLabel, type AutomationPick } from '@althar/ui/coordinator'
+import {
+  AutomationCard,
+  type AutomationCardProps,
+  type AutomationLabel,
+  type AutomationMonth,
+  type AutomationPick,
+} from '@althar/ui/coordinator'
 
 import { ModelChoice } from '../../shared/models/ModelChoice'
 import { useModelNames } from '../../shared/models/modelNames'
@@ -27,6 +33,8 @@ import {
   labelledOf,
   labelOf,
   limitWords,
+  monthlyOf,
+  monthOf,
   nextSlot,
   nextWords,
   onlyOf,
@@ -37,6 +45,7 @@ import {
   startedBy,
   timeOf,
   weeklyOf,
+  whenNoteOf,
   whenStarts,
   whenValueOf,
   whenWords,
@@ -169,6 +178,7 @@ export function AutomationCardOf({
       wrong={wrongOf}
       {...(next === null ? {} : { next: nextWords(next) })}
       {...(was === null || sameSchedule(was.schedule, definition.schedule) ? {} : { whenWas: whenWords(was.schedule) })}
+      {...(stage === 'kept' || whenNoteOf(definition.schedule) === undefined ? {} : { whenNote: whenNoteOf(definition.schedule) })}
       picker={picker}
       {...(was === null || sameStep(was.lead, definition.lead) ? {} : { leadWas: nameOf(was.lead) })}
       {...(work.kind === 'task'
@@ -201,6 +211,8 @@ export function AutomationCardOf({
               onSchedule(was?.schedule ?? firstOf(start), review)
             },
             time: timeOf(edit.known.schedule),
+            month: monthOf(edit.known.schedule),
+            onMonthChange: (month: AutomationMonth) => onSchedule(monthlyOf(month, edit.known.schedule)),
             onTimeChange: (time: { readonly days: ReadonlyArray<number>; readonly at: string }) => onSchedule(weeklyOf(time)),
             ...(label === undefined ? {} : { label }),
             onLabelChange: (label: AutomationLabel) => onSchedule(narrowed(labelledOf(label), filtersOf(edit.known.schedule))),

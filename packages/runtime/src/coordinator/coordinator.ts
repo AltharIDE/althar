@@ -141,6 +141,7 @@ import {
 } from '../store/threads/drafts'
 import { stepOf, StepPick } from '../workflow/plans/stepPick'
 import {
+  askedSchedule,
   ChangedAutomation,
   DAY_NAMES,
   type EndsIn,
@@ -149,7 +150,9 @@ import {
   ProposedAutomation,
   reviewRequested,
   type When,
-  whenOn,
+  WHEN_CHANGE_INPUT,
+  WHEN_INPUT,
+  WHEN_REFUSED,
 } from './automationAsks'
 import { describeModels, usableModels } from '../agents/models/usableModels'
 import { agentsOff } from '../agents/models/preferences'
@@ -2601,34 +2604,9 @@ export class Coordinator extends Context.Service<
           Effect.fail(error instanceof AutomationRefused ? new ToolRefused({ message: error.message }) : error),
         )
 
-      /** When it runs, from what the coordinator says: days at a time, every hour at a minute past, or an event. */
+      /** When it runs, from what the coordinator says: days at a time, a day of the month or the nth weekday of it at a time, every hour at a minute past, or an event. */
       const scheduleOf = (when: typeof When.Type) =>
-        Effect.gen(function* () {
-          const asked =
-            when.on !== undefined
-              ? {
-                  every: when.on,
-                  ...(when.on === 'issueLabeled' ? { label: when.label ?? '' } : {}),
-                  ...(when.on === 'issueLabeled' && when.label_match !== undefined ? { match: when.label_match } : {}),
-                  ...(when.only === undefined || when.only.length === 0 ? {} : { only: when.only }),
-                }
-              : when.every_hour_at !== undefined
-                ? { every: 'hour', minute: when.every_hour_at }
-                : {
-                    every: 'week',
-                    days: (when.days ?? DAY_NAMES).map((day) => DAY_NAMES.indexOf(day) + 1),
-                    at: /^\d:/.test(when.at ?? '') ? `0${when.at ?? ''}` : (when.at ?? ''),
-                  }
-          return yield* Schema.decodeUnknownEffect(Schedule)(asked).pipe(
-            Effect.mapError(
-              () =>
-                new ToolRefused({
-                  message:
-                    'Say when as days and a time, such as days ["monday", "friday"] and at "09:00" (leave days out for every day), as every_hour_at, the minutes past the hour, or as on, an event (on issueLabeled with its label), narrowed with only by what that event has.',
-                }),
-            ),
-          )
-        })
+        Schema.decodeUnknownEffect(Schedule)(askedSchedule(when)).pipe(Effect.mapError(() => new ToolRefused({ message: WHEN_REFUSED })))
 
       /** A step as an automation keeps it, from the model the coordinator names, as a plan's are named. */
       const keptStep = (projectId: string, pick: typeof StepPick.Type, use: string) =>
@@ -3583,25 +3561,7 @@ export class Coordinator extends Context.Service<
             properties: {
               name: { type: 'string', maxLength: 60, description: 'A few words: “Morning review”.' },
               prompt: { type: 'string', description: "What each run's lead is asked, as the person would say it." },
-              when: {
-                type: 'object',
-                description: 'Days and a time, every hour at a minute past, or an event.',
-                properties: {
-                  days: {
-                    type: 'array',
-                    items: { type: 'string', enum: [...DAY_NAMES] },
-                    description: 'The days it runs; every day when left out.',
-                  },
-                  at: { type: 'string', description: 'The time it runs on those days, on a 24-hour clock: "09:00".' },
-                  every_hour_at: {
-                    type: 'integer',
-                    minimum: 0,
-                    maximum: 59,
-                    description: 'Instead of days and a time: every hour, at these minutes past.',
-                  },
-                  ...whenOn,
-                },
-              },
+              when: WHEN_INPUT,
               lead: {
                 type: 'object',
                 properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort },
@@ -3634,15 +3594,7 @@ export class Coordinator extends Context.Service<
               automation: { type: 'string', description: 'Its id, as list_automations gives it, or its name.' },
               name: { type: 'string', maxLength: 60 },
               prompt: { type: 'string' },
-              when: {
-                type: 'object',
-                properties: {
-                  days: { type: 'array', items: { type: 'string', enum: [...DAY_NAMES] } },
-                  at: { type: 'string' },
-                  every_hour_at: { type: 'integer', minimum: 0, maximum: 59 },
-                  ...whenOn,
-                },
-              },
+              when: WHEN_CHANGE_INPUT,
               lead: { type: 'object', properties: { model: { type: 'string' }, effort }, required: ['model'] },
               review: { type: ['object', 'null'], properties: { model: { type: 'string' }, effort }, required: ['model'] },
               ends_in: { type: 'string', enum: ['nothing', 'draft', 'ready', 'reviews'] },

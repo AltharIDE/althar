@@ -12,8 +12,7 @@ export function Pick({
   shown,
   options,
   onChange,
-  another,
-  onAnother,
+  others = [],
 }: {
   label: string
   value: string
@@ -21,12 +20,11 @@ export function Pick({
   shown?: string
   options: readonly AutomationChoice[]
   onChange?: (value: string) => void
-  /** A last item, that opens something of its own. */
-  another?: string
-  onAnother?: () => void
+  /** Last items that each open something of their own. */
+  others?: readonly { readonly label: string; readonly onOpen: () => void }[]
 }) {
   const said = shown ?? options.find((option) => option.value === value)?.label ?? value
-  // Picking "Another time…", or a choice that asks for more, takes focus on to what it opens, not back to the button.
+  // Picking "Another time…" or "Monthly…", or a choice that asks for more, takes focus on to what it opens, not back to the button.
   const away = useRef(false)
   if (onChange === undefined) return <span className={s.plain}>{said}</span>
   return (
@@ -57,16 +55,17 @@ export function Pick({
             {option.label}
           </MenuRadioItem>
         ))}
-        {another !== undefined && onAnother !== undefined && (
+        {others.map((other) => (
           <MenuItem
+            key={other.label}
             onSelect={() => {
               away.current = true
-              onAnother()
+              other.onOpen()
             }}
           >
-            {another}
+            {other.label}
           </MenuItem>
-        )}
+        ))}
       </MenuRadioGroup>
     </Menu>
   )
