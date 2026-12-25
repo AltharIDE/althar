@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { type ElectronApplication, expect, type Page, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { launch, openFirstProject, still } from './support'
@@ -19,6 +19,45 @@ import { launch, openFirstProject, still } from './support'
 declare global {
   // What the window's own buttons reached, in the main process.
   var windowCalls: Array<string> | undefined
+}
+
+/** What main writes as it hears the window's own close asked of it, as each run's proof that the press landed. */
+const CLOSE_ASKED = 'althar-e2e: the window asked to close'
+
+/**
+ * Presses the window's own close and waits for the window to go, and the app with it, as it is the last window. The
+ * button closes the window as the mouse's release lands, so Playwright can hear the page close before it hears back
+ * from the release it sent: the click is then refused because its page has closed. A page that closed because the app
+ * died is refused in the same words, so the refusal is taken as the close only where main heard the window ask for it,
+ * and the app then ended cleanly. Any other refusal fails here, before the wait for a close that never comes.
+ */
+const closeTheWindow = async (electronApp: ElectronApplication, page: Page) => {
+  const app = electronApp.process()
+  // Main tells its stdout as it hears the window's own close, beside the handler that closes the window.
+  await electronApp.evaluate(({ ipcMain }, said) => {
+    ipcMain.on('althar:window', (_event, action: unknown) => {
+      if (action === 'close') process.stdout.write(`${said}\n`)
+    })
+  }, CLOSE_ASKED)
+  let out = ''
+  app.stdout?.on('data', (chunk: Buffer) => (out += chunk.toString()))
+  const closed = new Promise<void>((resolve) => page.on('close', () => resolve()))
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+    app.once('exit', (code, signal) => resolve({ code, signal })),
+  )
+  const refused = await page
+    .getByRole('button', { name: 'Close the window' })
+    .click({ noWaitAfter: true })
+    .then(
+      () => null,
+      (error: unknown) => error,
+    )
+  if (refused !== null && !(refused instanceof Error && refused.message.includes('Target page, context or browser has been closed')))
+    throw refused
+  await closed
+  expect(await exited).toEqual({ code: 0, signal: null })
+  // What it wrote before it exited is read from its output after.
+  await expect.poll(() => out).toContain(CLOSE_ASKED)
 }
 
 test('draws the window’s own chrome off a Mac, and its buttons reach the window', async () => {
@@ -73,11 +112,7 @@ test('draws the window’s own chrome off a Mac, and its buttons reach the windo
     await expect(page.getByRole('button', { name: 'Maximize the window' })).toBeVisible()
 
     // The close really closes: it is the last window, so the app goes with it.
-    const closed = new Promise<void>((resolve) => page.on('close', () => resolve()))
-    const exited = new Promise<void>((resolve) => electronApp.process().once('exit', () => resolve()))
-    await page.getByRole('button', { name: 'Close the window' }).click()
-    await closed
-    await exited
+    await closeTheWindow(electronApp, page)
   } finally {
     await electronApp.close().catch(() => undefined)
   }
@@ -134,19 +169,14 @@ test('closes from the first screen, before any project', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const { electronApp, page } = await launch(home)
   try {
-    // The close really closes: it is the last window and there is no project yet, so the app goes with it.
-    const closed = new Promise<void>((resolve) => page.on('close', () => resolve()))
-    const exited = new Promise<void>((resolve) => electronApp.process().once('exit', () => resolve()))
     // The launch's veil is decoration over the first screen until the launch has opened, then lets the pointer through.
     // Waiting for that is waiting for the window to be usable, as a person waits for the launch to open.
     await page.waitForFunction(() => {
       const veil = document.querySelector('[class*="veil"]')
       return veil === null || getComputedStyle(veil).pointerEvents === 'none'
     })
-    // The window goes as it is clicked, so there is nothing after the click to wait for.
-    await page.getByRole('button', { name: 'Close the window' }).click({ noWaitAfter: true })
-    await closed
-    await exited
+    // The close really closes: it is the last window and there is no project yet, so the app goes with it.
+    await closeTheWindow(electronApp, page)
   } finally {
     await electronApp.close().catch(() => undefined)
   }
