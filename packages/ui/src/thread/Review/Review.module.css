@@ -124,6 +124,7 @@
 .at {
   font: 11.5px var(--mono);
   color: var(--t-3);
+  max-width: 100%;
 }
 .by {
   display: inline-flex;
@@ -153,6 +154,7 @@
   font-size: 12px;
   line-height: 1.5;
   color: var(--t-2);
+  overflow-wrap: anywhere;
 }
 .line > svg {
   align-self: center;

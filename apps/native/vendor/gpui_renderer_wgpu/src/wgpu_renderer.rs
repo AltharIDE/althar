@@ -1958,8 +1958,8 @@ impl WgpuRendererCore {
     /// none.
     fn backdrops_for(&mut self, scene: &Scene) -> Option<Backdrops> {
         if scene.backdrops.is_empty() {
-            if let Some(backdrops) = &mut self.backdrops {
-                backdrops.release();
+            if (self.backdrops.as_mut()).is_some_and(|backdrops| backdrops.release()) {
+                self.backdrops = None;
             }
             return None;
         }
@@ -3867,6 +3867,31 @@ mod tests {
         assert_pixel(&image, 20, 20, [64, 0, 191, 255]);
         assert_pixel(&image, 20, 40, RED);
         assert_pixel(&image, 10, 50, RED);
+        Ok(())
+    }
+
+    /// What a box is blurred with stays for the next, goes once none has shown for a while, and is made again.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_draws_a_backdrop_goes_once_none_has_shown_for_a_while() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0., 0., 64., 64., gpui::red()));
+        scene.finish();
+        let mut blurred = Scene::default();
+        blurred.insert_primitive(solid_quad(0., 0., 64., 64., gpui::red()));
+        blurred.insert_primitive(backdrop(8., 8., 48., 48., 2.));
+        blurred.finish();
+        for _ in 0..2 {
+            let image = renderer.render_scene_to_image(&blurred, device_size(64, 64))?;
+            assert_pixel(&image, 32, 32, RED);
+            renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+            let rests = (renderer.core.backdrops.as_mut()).and_then(|kept| kept.rests.as_mut());
+            let rests = rests.context("kept for the next")?;
+            *rests = rests.checked_sub(crate::backdrop::KEPT_FOR).context("a while ago")?;
+            renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+            assert!(renderer.core.backdrops.is_none());
+        }
         Ok(())
     }
 

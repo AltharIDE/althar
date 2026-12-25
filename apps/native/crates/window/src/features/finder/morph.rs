@@ -250,6 +250,8 @@ struct Drew {
 pub struct Morph {
     /// Brings the row the keys moved to into sight.
     pub reveal: Reveal,
+    /// Where the field's caret is, for →.
+    pub ended: super::view::Ended,
     pub places: Rc<Places>,
     drew: Option<Drew>,
     flight: Option<Flight>,

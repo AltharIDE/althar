@@ -7,6 +7,7 @@ import {
   CommentExcerpt,
   LineCommentBox,
   LineCommentNote,
+  pickedAgain,
   pickedLines,
   QUOTED_LINE_TEXT,
   QUOTED_LINES,
@@ -58,6 +59,15 @@ describe('comments on lines of a diff', () => {
     const quoted = pickedLines(many, { from: 0, to: many.length - 1 })
     expect(quoted?.code).toHaveLength(QUOTED_LINES)
     expect(quoted?.code[0]?.text).toHaveLength(QUOTED_LINE_TEXT)
+  })
+
+  it('finds the lines picked in lines read again, the nearest of those alike, and says where they are gone', () => {
+    const was = [line(DiffLineKind.Hunk, '@@', 0), line(DiffLineKind.Added, 'a', 1), line(DiffLineKind.Added, 'b', 2)]
+    const now = [line(DiffLineKind.Hunk, '@@ more', 0), line(DiffLineKind.Added, 'new', 1), ...was.slice(1), ...was.slice(1)]
+    expect(pickedAgain(was, { from: 1, to: 2 }, now)).toEqual({ from: 2, to: 3 })
+    expect(pickedAgain(was, { from: 0, to: 0 }, now)).toEqual({ from: 0, to: 0 })
+    expect(pickedAgain(was, { from: 1, to: 2 }, was.slice(0, 2))).toBeNull()
+    expect(pickedAgain(was, { from: 1, to: 2 }, [])).toBeNull()
   })
 
   it('adds a comment on Enter, keeps a shifted line, and leaves on Escape', () => {

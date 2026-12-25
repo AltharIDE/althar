@@ -108,6 +108,8 @@ pub trait Sender {
 pub struct Workspace {
     /// Which it is, as `Workspaces` keeps it.
     pub id: String,
+    /// What it is saved as on this computer, where it is another's.
+    named: RefCell<Option<String>>,
     synced: Box<dyn Synced>,
     sender: Box<dyn Sender>,
     calls: Calls,
@@ -136,6 +138,7 @@ impl Workspace {
         let reads = Reads::new(calls.clone(), runtime.clone());
         Workspace {
             id: id.into(),
+            named: RefCell::default(),
             synced: Box::new(synced),
             sender: Box::new(sender),
             feed: Feed::new(&reads, &runtime),
@@ -145,6 +148,16 @@ impl Workspace {
             tasks: Tasks::new(runtime.spawn.clone()),
             runtime,
         }
+    }
+
+    /// What it is saved as on this computer; none for this computer's own, and until it is told.
+    pub fn named(&self) -> Option<String> {
+        self.named.borrow().clone()
+    }
+
+    /// It is saved as this.
+    pub fn name(&self, name: Option<String>) {
+        *self.named.borrow_mut() = name;
     }
 
     /// The store, as a screen reads it and holds what it shows.

@@ -5,7 +5,7 @@
 //! screen saves one, and a note dropped or said in other words. Removing it from Althar is asked in a dialog first.
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use althar_client::reads::{Again, Watch, keys};
@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::data::in_turn::InTurn;
 use crate::model::{Scope, State};
+use crate::shared::unsent::Unsent;
 
 /// One of the three permissions for skill and OpenSpec files in its repositories, as the rule names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +71,10 @@ struct Inner {
     rule_failed: Option<RuleFailed>,
     looked: Option<Looked>,
     note_failed: Option<String>,
+    /// What the person said of notes that didn't hold, by id, there again to say.
+    notes_unsent: Vec<(String, String)>,
+    /// What was last said of each note, so only the last comes back.
+    notes_said: HashMap<String, String>,
     removing: bool,
     busy: bool,
     error: Option<String>,
@@ -84,6 +89,8 @@ pub struct ProjectSettingsModel {
     notes: Watch<Vec<ProjectNote>>,
     pulse: Watch<ProjectPulse>,
     inner: State<Inner>,
+    /// The name the person gave it, where that didn't hold.
+    unsent: Unsent,
     /// One change after another, so the last one chosen is the one kept.
     queue: InTurn,
     made: Rc<Cell<u64>>,
@@ -116,6 +123,7 @@ impl ProjectSettingsModel {
             notes: reads.watch(&keys::notes(project_id), true, told()),
             pulse: reads.watch(&keys::pulse(project_id), true, told()),
             inner: State::new(Inner::default(), scope),
+            unsent: Unsent::new(scope),
             queue: InTurn::new(scope),
             made: Rc::default(),
             scope: scope.clone(),
@@ -223,8 +231,14 @@ impl ProjectSettingsModel {
         });
     }
 
+    /// The name that didn't go through, there to send again.
+    pub fn name_unsent(&self) -> Option<String> {
+        self.unsent.of("name")
+    }
+
     pub fn rename(&self, name: &str) {
         let mine = self.next();
+        let sending = self.unsent.say("name", name);
         self.inner.update(|inner| {
             inner.name = Some(Chosen {
                 value: name.to_owned(),
@@ -238,8 +252,8 @@ impl ProjectSettingsModel {
         );
         self.choose(
             mine,
-            move || {
-                workspace
+            move || async move {
+                let renamed = workspace
                     .calls()
                     .call::<calls::RenameProject>(RenameProjectPayload {
                         command_id: command_id(),
@@ -247,6 +261,9 @@ impl ProjectSettingsModel {
                         name,
                         ..Default::default()
                     })
+                    .await;
+                sending.went(renamed.is_ok());
+                renamed
             },
             |inner, mine| {
                 inner.name.take_if(|chosen| chosen.change == mine);
@@ -529,8 +546,15 @@ impl ProjectSettingsModel {
         &self,
         next: impl FnOnce(&[ProjectNote]) -> Vec<ProjectNote>,
         send: impl Future<Output = Result<(), Failed>> + 'static,
+        said: Option<(String, String)>,
     ) {
-        self.inner.update(|inner| inner.note_failed = None);
+        self.inner.update(|inner| {
+            inner.note_failed = None;
+            if let Some((note, body)) = &said {
+                inner.notes_unsent.retain(|(id, _)| id != note);
+                inner.notes_said.insert(note.clone(), body.clone());
+            }
+        });
         let read = keys::notes(&self.project_id);
         self.workspace
             .reads()
@@ -538,7 +562,15 @@ impl ProjectSettingsModel {
         let (inner, workspace) = (self.inner.clone(), self.workspace.clone());
         self.scope.detach(async move {
             if let Err(failure) = send.await {
-                inner.update(|inner| inner.note_failed = Some(failure.words()));
+                inner.update(|inner| {
+                    inner.note_failed = Some(failure.words());
+                    if let Some((note, body)) = said
+                        && inner.notes_said.get(&note) == Some(&body)
+                    {
+                        inner.notes_unsent.retain(|(id, _)| *id != note);
+                        inner.notes_unsent.push((note, body));
+                    }
+                });
             }
             workspace
                 .reads()
@@ -564,10 +596,23 @@ impl ProjectSettingsModel {
                     .collect()
             },
             send,
+            None,
         );
     }
 
-    /// Says a note in the person's words: shown at once, and back as it was, saying why, where that didn't hold.
+    /// What the person said of notes that didn't hold, by id: there again to say.
+    pub fn notes_unsent(&self) -> Vec<(String, String)> {
+        self.inner.get().notes_unsent.clone()
+    }
+
+    /// Lets go of what was said of one that didn't hold: it stays as it was.
+    pub fn put_note_back(&self, note_id: &str) {
+        self.inner
+            .update(|inner| inner.notes_unsent.retain(|(id, _)| id != note_id));
+    }
+
+    /// Says a note in the person's words: shown at once, and back as it was, saying why, where that didn't hold, with
+    /// what they said there to say again.
     pub fn edit_note(&self, note_id: &str, body: &str) {
         let send = self
             .workspace
@@ -588,6 +633,7 @@ impl ProjectSettingsModel {
                 notes
             },
             send,
+            Some((note_id.to_owned(), body.to_owned())),
         );
     }
 

@@ -4,6 +4,7 @@
 mod support;
 
 use althar_contract::{ConnectionList, ErrorCode, ErrorCodeNotFound, ProjectRulesView, RuleKind};
+use althar_window::features::project_settings::model::ProjectSettingsModel;
 use althar_window::features::project_settings::setups::{Lines, SetupsModel};
 use althar_window::features::project_settings::tracker::ProjectTrackerModel;
 use althar_window::features::rules::lists::{
@@ -223,6 +224,46 @@ fn a_pattern_that_cant_be_followed_isnt_saved() {
 }
 
 #[test]
+fn what_was_said_of_a_note_that_didnt_hold_is_there_again() {
+    let opened = opened();
+    for name in ["ListProjects", "GetProjectRules", "GetProjectPulse"] {
+        opened
+            .calls
+            .refuse(name, ErrorCode::NotFound(ErrorCodeNotFound::default()));
+    }
+    opened.calls.answer("GetProjectNotes", |_| {
+        Ok(json!([{
+            "id": "note_1", "body": "Drafts need a card.", "createdAt": "2026-10-01T09:00:00.000Z", "keptBy": "coordinator",
+        }]))
+    });
+    opened.calls.refuse(
+        "EditProjectNote",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    let model = ProjectSettingsModel::new(opened.workspace.clone(), "p1", &opened.scope);
+    opened.runtime.run();
+    let body = || model.notes().expect("read")[0].body.clone();
+    model.edit_note("note_1", "On Linear only.");
+    assert_eq!(body(), "On Linear only.", "at once");
+    opened.runtime.run();
+    assert_eq!(body(), "Drafts need a card.");
+    assert!(model.note_failed().is_some());
+    let unsent = [("note_1".to_owned(), "On Linear only.".to_owned())];
+    assert_eq!(model.notes_unsent(), unsent);
+    // Said again before the first is answered, only the last comes back.
+    model.edit_note("note_1", "On Jira only.");
+    model.edit_note("note_1", "On both.");
+    assert!(model.notes_unsent().is_empty());
+    opened.runtime.run();
+    assert_eq!(
+        model.notes_unsent(),
+        [("note_1".to_owned(), "On both.".to_owned())]
+    );
+    model.put_note_back("note_1");
+    assert!(model.notes_unsent().is_empty());
+}
+
+#[test]
 fn a_tracker_chosen_shows_at_once_and_goes_back_where_it_didnt_hold() {
     let list: ConnectionList = serde_json::from_value(json!({
         "cursor": 1,
@@ -365,4 +406,23 @@ fn what_runs_is_read_again_once_scripts_are_kept() {
         opened.calls.made_of("GetCoordinator").len() > before,
         "a project's settings show no conversation to read it for them"
     );
+}
+
+#[test]
+fn a_name_that_didnt_hold_is_there_again_to_send() {
+    let opened = opened();
+    opened.calls.refuse(
+        "RenameProject",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    let model = ProjectSettingsModel::new(opened.workspace.clone(), "p1", &opened.scope);
+    model.rename("Merlin");
+    assert_eq!(model.name_unsent(), None, "on its way");
+    opened.runtime.run();
+    assert!(model.failed().is_some());
+    assert_eq!(model.name_unsent().as_deref(), Some("Merlin"));
+    opened.calls.accept("RenameProject");
+    model.rename("Kite");
+    opened.runtime.run();
+    assert_eq!(model.name_unsent(), None);
 }

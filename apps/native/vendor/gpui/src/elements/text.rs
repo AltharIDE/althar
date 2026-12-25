@@ -663,7 +663,7 @@ impl TextMeasure {
         available_space: Size<crate::AvailableSpace>,
         final_layout: bool,
         window: &mut Window,
-        cx: &mut App,
+        _cx: &mut App,
     ) -> Size<Pixels> {
         let Self {
             text,
@@ -676,12 +676,15 @@ impl TextMeasure {
         } = self;
         let font_size = *font_size;
         let line_height = *line_height;
-        // Chromium wraps a line where its advance in LayoutUnits passes the width, both on
+        // Chromium wraps a line where its advance in LayoutUnits passes the width by more than
+        // one (`LineBreaker::AvailableWidthToFit` adds an epsilon to the width it has), both on
         // the same grid. Here the width comes back from layout in device pixels through the
         // scale factor, and the advance is a float; layout's rounding up to a LayoutUnit, read
         // with slack, can leave the width a hair short of the advance it came from, so the
         // comparison allows the same slack and more.
-        let slack = Pixels(1. / 2048. / self.scale_factor);
+        let unit = 1. / 64. / self.scale_factor;
+        let hair = 1. / 2048. / self.scale_factor;
+        let slack = Pixels(unit + hair);
         let wrap_width = if text_style.white_space == WhiteSpace::Normal {
             known_dimensions
                 .width
@@ -745,7 +748,9 @@ impl TextMeasure {
         let (text, runs) = if let Some(truncate_width) = truncate_width {
             // Taking a wrapper from the pool locks it twice and moves its
             // character width cache around, so only do it when truncating.
-            let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
+            let mut line_wrapper = window
+                .text_system()
+                .line_wrapper(text_style.font(), font_size);
             if let Some(max_lines) = text_style.line_clamp
                 && let Some(wrap_width) = wrap_width
             {
@@ -1651,6 +1656,49 @@ mod tests {
                 crate::px((23. + 6.) / 2.)
             );
             assert_eq!(measure_at(13., normal, 1.).height, crate::px(13. + 4.));
+        });
+    }
+
+    /// As Chromium has it: a line is whole up to a LayoutUnit over its room, and goes to a second
+    /// one past that, or is cut.
+    #[crate::test]
+    fn a_line_a_hair_over_its_room_is_whole(cx: &mut crate::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            window.set_scale_factor(1.);
+            let mut said_at = |cut: bool, units: f32| {
+                window.text_style_stack.push(crate::TextStyleRefinement {
+                    font_size: Some(crate::px(10.).into()),
+                    line_height: Some(crate::px(10.).into()),
+                    white_space: Some(if cut {
+                        crate::WhiteSpace::Nowrap
+                    } else {
+                        crate::WhiteSpace::Normal
+                    }),
+                    text_overflow: cut.then(|| crate::TextOverflow::Truncate("…".into())),
+                    ..Default::default()
+                });
+                // Five letters of 0.6em.
+                let known = Size {
+                    width: Some(crate::px(30. + units / 64.)),
+                    height: None,
+                };
+                let space = known.map(|width| {
+                    width.map_or(crate::AvailableSpace::MaxContent, |width| {
+                        crate::AvailableSpace::Definite(width)
+                    })
+                });
+                let layout = TextLayout::default();
+                let size = layout
+                    .measurement("ab cd".into(), None, window)
+                    .measure(known, space, true, window, cx);
+                window.text_style_stack.pop();
+                (f32::from(size.height), layout.wrapped_text())
+            };
+            assert_eq!(said_at(false, -1.).0, 10.);
+            assert_eq!(said_at(false, -2.).0, 20.);
+            assert_eq!(said_at(true, -1.).1, "ab cd");
+            assert!(said_at(true, -2.).1.ends_with('…'));
         });
     }
 

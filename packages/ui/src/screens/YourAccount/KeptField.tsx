@@ -1,13 +1,14 @@
 import { type KeyboardEvent, useId, useRef, useState } from 'react'
 
+import { type Went, whereRefused } from '../../lib/dom/unsent'
 import { cx } from '../../lib/dom/cx'
 import { Field, FieldError } from '../../primitives/Field/Field'
 import s from './YourAccount.module.css'
 
 export interface KeptFieldProps {
   value: string
-  /** What was typed, kept as the field is left or Enter is pressed, where it changed and nothing is wrong with it. */
-  onKeep: (value: string) => void
+  /** What was typed, kept as the field is left or Enter is pressed, where it changed and nothing is wrong with it; false where that didn't go through, which leaves it there. */
+  onKeep: (value: string) => Went
   /** What is wrong with what is typed, said under it as it is typed; null where nothing is. */
   problemOf?: (draft: string) => string | null
   /** What was refused of the last one kept, said under it until it is typed again. */
@@ -24,18 +25,29 @@ export interface KeptFieldProps {
 export function KeptField({ value, onKeep, problemOf, refused, prefix, shapeOf, labelledBy, describedBy }: KeptFieldProps) {
   const [draft, setDraft] = useState(value)
   const [was, setWas] = useState(value)
-  // Kept elsewhere, or put back: the field shows it.
+  const [typed, setTyped] = useState(false)
+  // What didn't go through, and stays in the field though what was kept is back.
+  const [stays, setStays] = useState<string | null>(null)
+  // Kept elsewhere, or put back: the field shows it, but never over what is being typed, which is kept as it is left.
   if (was !== value) {
     setWas(value)
-    setDraft(value)
+    if (!typed && (stays === null || stays !== was)) setDraft(value)
+    setStays(null)
   }
-  const [typed, setTyped] = useState(false)
   const problem = problemOf?.(draft) ?? (typed ? null : (refused ?? null))
   const errorId = useId()
+  const edits = useRef(0)
   // Escape leaves the field as it was: the blur that follows keeps nothing.
   const leaving = useRef(false)
   const keep = () => {
-    if (!leaving.current && problem === null && draft !== value) onKeep(draft)
+    if (!leaving.current && problem === null && draft !== value) {
+      const at = edits.current
+      whereRefused(onKeep(draft), () => {
+        if (at !== edits.current) return
+        setDraft(draft)
+        setStays(draft)
+      })
+    }
     leaving.current = false
     setTyped(false)
   }
@@ -59,6 +71,7 @@ export function KeptField({ value, onKeep, problemOf, refused, prefix, shapeOf, 
         <Field
           value={draft}
           onChange={(event) => {
+            edits.current++
             setTyped(true)
             setDraft(shapeOf === undefined ? event.target.value : shapeOf(event.target.value))
           }}

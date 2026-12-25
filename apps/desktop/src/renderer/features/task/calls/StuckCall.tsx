@@ -149,15 +149,19 @@ const onTheComputer: ReadonlyArray<Why> = ['failed_to_start', 'signed_out', 'sig
 /**
  * A stuck step's card, started afresh when an answer doesn't go through: the
  * kit's card shows an answer once given, the runtime only once it took it.
+ * What the person told its lead is there again to send.
  */
 export function StuckCall({ onAnswer, ...props }: StuckCallProps) {
   const [round, setRound] = useState(0)
+  const [unsent, setUnsent] = useState<string | undefined>(undefined)
   const send = (attentionId: string, answer: StuckAnswer) =>
     void Promise.resolve(onAnswer(attentionId, answer)).then((through) => {
-      if (through === false) setRound((now) => now + 1)
+      if (through !== false) return
+      setUnsent(answer.kind === 'tell' ? answer.note : undefined)
+      setRound((now) => now + 1)
     })
   // oxlint-disable-next-line althar/press-at-once -- The kit's card shows the answer from the press; the answer only starts it afresh where it didn't go through.
-  return <StuckCard key={round} {...props} onAnswer={send} />
+  return <StuckCard key={round} {...props} unsent={unsent} onAnswer={send} />
 }
 
 /** Failures that are one model's or its provider's: its agent's other models could go on. */
@@ -235,7 +239,12 @@ function StuckCard({
   onConnect,
   onFixWithCoordinator,
   worker,
-}: Omit<StuckCallProps, 'onAnswer'> & { onAnswer: (attentionId: string, answer: StuckAnswer) => void }) {
+  unsent,
+}: Omit<StuckCallProps, 'onAnswer'> & {
+  onAnswer: (attentionId: string, answer: StuckAnswer) => void
+  /** What the person told its lead, where it didn't go through. */
+  unsent: string | undefined
+}) {
   const named = useModelNames()
   // Asked at once on the press, the card saying so before the runtime does (DEV-285).
   const [asking, setAsking] = useState(false)
@@ -368,6 +377,7 @@ function StuckCard({
         tried={tried}
         {...(stuck.why === 'transient' ? { tries: text.waited.tries } : {})}
         {...(offers('retry') && handOn !== undefined ? { handOn } : {})}
+        {...(unsent === undefined ? {} : { unsent })}
         {...(offers('tell') ? { onTell: (note: string) => onAnswer(request.id, { kind: 'tell', note }) } : {})}
         {...(offers('again') && stuck.agentId !== null
           ? { onAgain: () => onAnswer(request.id, { kind: 'retry', agentId: stuck.agentId ?? '' }) }

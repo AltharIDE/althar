@@ -347,6 +347,11 @@ impl PlatformTextSystem for CosmicTextSystem {
         self.0.write().layout_line(text, font_size, runs)
     }
 
+    /// Skia cuts a size to the 64ths of a pixel that fonts are scaled by on Linux.
+    fn scaled_font_size(&self, device_size: f32) -> f32 {
+        (device_size * 64.).trunc() / 64.
+    }
+
     fn recommended_rendering_mode(
         &self,
         _font_id: FontId,

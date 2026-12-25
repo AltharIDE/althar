@@ -642,6 +642,7 @@ impl Css {
             "background-clip" | "-webkit-background-clip" => extra.filled = false,
             "translate" => extra.translate = None,
             "transform-origin" => extra.origin = None,
+            "will-change" => extra.whole = false,
             "outline" => (extra.outline, extra.outline_line) = (None, None),
             "outline-offset" => extra.outline_offset = None,
             "scroll-padding" => extra.scroll_padding = [None; 4],
@@ -1443,6 +1444,10 @@ impl Css {
                     _ => return false,
                 })
             }
+            "will-change" => {
+                self.extra.whole = (terms.iter())
+                    .any(|term| matches!(term, Term::Ident(what) if what == "transform"));
+            }
             // What changes nothing the gallery draws: a container's queries are its parts' measured widths, and the
             // pointer and selection aren't shown.
             "container-type"
@@ -1452,7 +1457,6 @@ impl Css {
             | "-webkit-box-orient"
             | "pointer-events"
             | "contain"
-            | "will-change"
             | "font-feature-settings"
             | "-webkit-font-smoothing"
             | "text-rendering"

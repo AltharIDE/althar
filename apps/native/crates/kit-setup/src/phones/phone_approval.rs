@@ -78,7 +78,12 @@ pub fn phone_approval_part(
             el(&STYLES, "line")
                 .tag("span")
                 .child(el(&STYLES, "waiting").tag("span").text(said.waiting(phone)))
-                .child(el(&STYLES, "left").tag("span").text(left))
+                .child(
+                    el(&STYLES, "left")
+                        .tag("span")
+                        .attr("aria-label", said.left(&left))
+                        .text(left),
+                )
         }
         PhoneApproval::On { since, place } => {
             el(&STYLES, "on").tag("span").text(said.on(since, place))

@@ -124,6 +124,7 @@
   font-size: 13.5px;
   font-weight: 600;
   color: var(--t-1);
+  overflow-wrap: anywhere;
 }
 .repoWhere {
   font: 11.5px/1.4 var(--mono);

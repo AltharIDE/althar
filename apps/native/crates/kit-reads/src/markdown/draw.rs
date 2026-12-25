@@ -331,6 +331,7 @@ impl Drawing<'_> {
         fill: impl FnOnce(&mut Self, El) -> El,
     ) -> El {
         let id = self.next_id("link");
+        let more = title.filter(|title| title.trim() != words.trim());
         let href: SharedString = url.trim().to_owned().into();
         let note = match (&self.link.open, &self.link.note) {
             (Some(_), Some(note)) => note.of(&href),
@@ -343,7 +344,8 @@ impl Drawing<'_> {
             .id(id)
             .role(Role::Link)
             .aria_label(format!("{words} {note}"))
-            .when_some(title.map(str::to_owned), |host, title| {
+            // What the name says already is no description, as Chromium has it.
+            .when_some(more.map(str::to_owned), |host, title| {
                 host.aria_description(title)
             })
             .tab_index(0)
@@ -379,6 +381,7 @@ impl Drawing<'_> {
         words: &str,
         fill: impl FnOnce(&mut Self, El) -> El,
     ) -> El {
+        let more = title.filter(|title| title.trim() != words.trim());
         if let (Some(anchors), Some(wanted)) = (&self.anchors, url.strip_prefix('#'))
             && !wanted.is_empty()
         {
@@ -387,7 +390,7 @@ impl Drawing<'_> {
                 .id(self.next_id("anchor"))
                 .role(Role::Link)
                 .aria_label(words.to_owned())
-                .when_some(title.map(str::to_owned), |host, title| {
+                .when_some(more.map(str::to_owned), |host, title| {
                     host.aria_description(title)
                 })
                 .tab_index(0)
@@ -421,7 +424,9 @@ impl Drawing<'_> {
             .id(id)
             .role(Role::Button)
             .aria_label(words.to_owned())
-            .aria_description(said.clone())
+            .when(said.trim() != words.trim(), |host| {
+                host.aria_description(said.clone())
+            })
             .tab_index(0)
             .on_click(move |_, window, cx| open(&path, window, cx));
         let in_link = std::mem::replace(&mut self.in_link, true);

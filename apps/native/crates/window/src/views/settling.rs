@@ -53,6 +53,13 @@ impl Hand {
 pub fn once_at_rest<V: 'static>(hand: &Hand, window: &Window, cx: &mut Context<V>) -> Task<()> {
     let hand = hand.clone();
     cx.spawn_in(window, async move |_, cx| {
+        // The specs that look for what is stale press again sooner than a person rests.
+        #[cfg(feature = "test-hooks")]
+        if checked() {
+            cx.background_executor().timer(MOMENT).await;
+            let _ = cx.update(whole);
+            return;
+        }
         let mut wait = RESTS;
         loop {
             cx.background_executor().timer(wait).await;

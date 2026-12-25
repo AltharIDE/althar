@@ -11,10 +11,10 @@ Most were found by reading. The run's secret given to a page was also seen on th
 | The window's state (`window-state.json`: drafts, tabs, lanes) that couldn't be read for a moment was taken for a first launch: Electron's copy, as old as the move, was read again and written over it. One that was damaged was written over with nothing. | Every draft and tab since the move gone, without a word. | Tried again, then put beside as `….damaged-<when>`, said in main.log, and never taken for a first launch (`window/src/state/disk.rs`). |
 | Electron's storage that couldn't be read at the first launch was never read again. | Drafts and tabs not moved, for good. | Tried at each launch until it is read, what was written here since kept over it. |
 | A write of the state that failed (a full disk, a file another program holds) was dropped. | The last words typed gone at the next launch. | Kept, tried again, and said once in the log. Writes rest half a second between them, which is the most a crash loses. |
-| `desktop.json` that couldn't be read was written anew with the one key changed. | Every other preference gone. | Left alone where it can't be read; put beside where it is damaged. Electron's main still writes over it: not changed. |
+| `desktop.json` that couldn't be read was written anew with the one key changed. | Every other preference gone. | Left alone where it can't be read; put beside where it is damaged. So does Electron's main now. |
 | Small files took their name before their bytes were on the disk: the state, `desktop.json`, and on Windows the key that opens every secret. | After a power cut, an empty file. | One way to write them, `althar_client::kept`. |
 | A page beside a conversation could give its own navigation a run's secret, by `window.open` or `history.back()` to an address the person had typed. | A site they went on to could send the run on their worker a request, though not read its answer. | Only what Althar itself asked for carries it (`web-helper/src/schemes.rs`). |
-| Trusting a worker's host key read `known_hosts` and wrote it anew. One that couldn't be read was replaced by one line. | Every host trusted before unknown again; with no `~/.ssh`, "Running" for ever. | Added to its end, and said where it can't be. Electron does the same: not changed. |
+| Trusting a worker's host key read `known_hosts` and wrote it anew. One that couldn't be read was replaced by one line. | Every host trusted before unknown again; with no `~/.ssh`, "Running" for ever. | Added to its end, and said where it can't be. So does Electron now. |
 
 ## Stops, or never starts
 
@@ -61,10 +61,90 @@ Most were found by reading. The run's secret given to a page was also seen on th
 - The key file on Windows and a Mac's reopening after an update that couldn't go in: read, never run there.
 - What a worker's setup called off may still say is checked under the setup's lock.
 
+## Tried on
+
+At `82be570b5` and the fixes after it: post-merge whole; the engine's live tests on Linux and Windows; the shell's tests, the app's move from Electron and its window's tests on all three systems; every spec on Linux and Windows, one of them (`diffColours`) after a field's limit lost elsewhere was put back. On a Mac, half the specs were still queued as this was written.
+
+The package is made and opens on all three.
+
+Windows showed one fault reading had not: a copied socket there keeps a time limit of its own.
+
+## Mended after
+
+- **A worker's preview whose page crashed** kept its last frame. Both apps say it stopped, in the words the page beside a conversation has, with Reload.
+- **A terminal's repeat escape** (`CSI n b`) turned eight bytes into 65,535 letters on the window's thread. A letter is repeated to a row at most, as tmux has it.
+- **A call called off while it connects** was still sent. It is asked once more, the last thing before it goes.
+- **Quitting on a full disk** took ten seconds, waiting for room. One last try, and it goes.
+
+## Which Electron has too
+
+Read in its code, but where it says otherwise. The commits are on this branch and go onto main as it stood on 25 December by cherry-pick, their tests passing there, with no conflict but the one count named.
+
+| Fault | In Electron | For main |
+| --- | --- | --- |
+| Preferences that can't be read written over, and put in place before they are on the disk | Yes | `c82d7b9cb` |
+| `known_hosts` written anew; a key that can't be kept leaves "Running" for ever | Yes | `9516ce823` |
+| A worker's preview whose page crashed says nothing | Yes: a blank window | `00fe474b0` |
+| Quitting on a full disk waits ten seconds | Yes, once it has the reserve | `bf62996d3`, after `20a47e0a0` and `bf14d1e89`; the count pinned in `errorSentences.test.ts` is 98 there |
+| Trying again on a profile in use starts nothing once the runtime that said so has gone | Yes | None yet: `runtimeProcess.ts` has no test to hold it by |
+| Althar opened while it quits: heard by the one quitting, and nothing opens | Yes; never a second one, as Chromium keeps the lock | None yet: the first would have to open itself again, by each package's own way |
+| A screenshot's or a canvas's page that crashes is waited for until its time runs out | Yes | None yet |
+| Two profiles share the updater's folder | Yes | None: electron-updater's own |
+| A restart into an update that can't go in opens nothing | Not looked into: electron-updater's own | |
+| The runtime left holding the profile after a crash | Taken not to: its process is Electron's, and ends with it. Not tried | |
+| Notifications before the desktop's server is up; a file manager that hangs; a failed read on a hidden screen; the terminal's marks and repeats | Not looked into | |
+
+The rest are native's alone. The window's state is Chromium's to keep, and so are its frames, its helper and `/dev/shm`; Node reads what isn't UTF-8 with a letter lost; Chromium makes the runtime's calls and checks the spelling; main has one thread, so two of a thing at once don't meet; and a page's own `window.open` and `history.back` are told from Althar's by who started them.
+
 ## Left
 
-- **A worker's preview whose page crashes** keeps its last frame, with no word and no way to load it again. It needs words and a look.
-- **A terminal's repeat escape** (`CSI n b`) turns eight bytes into 65,535 letters on the window's thread. Not measured.
-- **A call called off after its connection is made** may still be sent, so a comment said to have failed can arrive.
-- **Two profiles share the updater's folder**: one's download can take away the other's. Electron does the same.
+- **Two profiles share the updater's folder**: one's download can take away the other's.
 - **An AppImage's install as Althar quits** is waited for with no limit.
+- **A call called off as its request goes out** is sent: nothing can call back what has left. One called off before is never sent, though its connection was made.
+
+## The window and the kits
+
+`window` and the `kit` crates, read the same day by a session that wrote part of the window and none of what it mended: by kind of fault, not whole. Each mend has a test that fails without it, but an aside's, whose words go through a function that has its own.
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| Selecting words with the pointer held past a conversation that had gone out of sight, squeezed by the window or a panel, looked for a place in it to scroll. | Althar ended. | It scrolls nothing. |
+| An answer that didn't go through made its card afresh, without the words sent with it: what to do instead of what was denied, and what a stuck step's lead was told. | What they wrote gone. | The card has them again to send, and takes focus only where nothing has it. |
+| Home's composer, and a project's for an aside, took back words that didn't go only where nothing had been written since. | The message gone, once another was begun. | Both are there, the one that came back after. |
+| Instructions whose save was refused went back over what had been written since. | The later words gone. | The later ones stay, with why the save failed. |
+| A project's run dragged in the list kept its place, not which it was. | One added or dropped meanwhile, another run moved, and was kept so. | It goes back, and nothing moves. |
+| A file's diff is read again whenever an agent changes any file of the task, and the box a comment on its lines was being written in went with it. | The comment gone, half written, as often as the agent worked. | It follows its lines where they are now, stands over the file where they are gone, and is made of the lines it showed. Taken to other lines, it goes with its words. |
+| An issue's or a review's draft being reworded closed its form as the save ended, whatever came of it. | The issue or the review rewritten, gone. | The form stays on what they wrote. |
+| A project's note, or a goal, changed where it stands and refused went back as it was. | Their words gone. | It is open again on them, until said again or put back. |
+| A field opened on words had its caret before them. | A gathered comment opened to change took what was typed in front. Only the native app. | The caret is after them. |
+| Searching a PDF's pages took its places from the words in small letters, which a letter such as İ makes longer; and a command's option was cut by its name's length, not as typed. | Althar would end. Only the native app; only the gallery draws those pages. | Places are the words' own. |
+
+All but the last two were Electron's too, and are mended in both, but for the first, which was only native.
+
+Settings, Computers and the kits of the window's edge and its screens:
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| What a task's part asks before an action that loses something was kept by the action's place. | One added or gone meanwhile, another action asked, and done at the press. | It is asked of that action, and gone with it. |
+| The task, branch, artifact or thing to run the arrows were on was kept by its place. | A list that changed as they pressed Enter opened another, or ran it. Electron does the same: not changed. | It is the one Enter opens, wherever it is by then. |
+| A name or handle in Your account was put back over what was being typed, where the account changed or the last one was refused. | What they typed gone. Electron does the same: not changed. | It stays, and is kept as they leave the field. |
+| A preset written in after Save closed as the save went through. | The later words gone. Electron does the same: not changed. | It stays open, to be saved too. |
+| A worker's sign-in, setup, update or Cancel refused late spoke for whichever came after it; so did why a branch was refused, and why a skill wasn't removed. | A sign-in called off back as failed, a setup under way gone from the dialog, a press taken back. Electron does the same: not changed. | Each speaks for itself alone. |
+| Any answer on the saved agent commands said the save under way was over. | Save could be pressed twice. Electron does the same: not changed. | It is over at its own answer. |
+| The welcome's scene, in a frame with no height left, was scaled below nothing. | It was drawn upside down. Electron does the same: not changed. | It is drawn at no size. |
+
+Read by kind of fault: `kit-chrome` and `kit-screens` searched whole for slices, unwraps, clamps, borrows held, frames asked for and what is kept between frames, and the parts that keep something read. In `window`, what Settings and Computers ask for, keep and do with an answer read whole; their views only where they ask or keep something. Not read: how any of them draws what it is given, the timings of the launch, the welcome's turn and Your workers, `kit-setup`'s own forms, the account's model behind Your account, and what a project's rules do with a refusal that comes once they took the words.
+
+Read since, for the same faults: the kit's composer, outputs, chrome and screens, whole where they keep something between frames. A press is never made twice by two presses before a frame: the vendored GPUI draws a window that has changed before it hears the next.
+
+Left, the same in Electron:
+
+- **A name refused** (a task's, a project's, an account's, an automation's) goes back as it was, with why, and without what was typed: one line.
+- **A stack of permissions** starts afresh where one answer didn't go through, on the first that waits: a note being written on another by then is gone.
+- **A comment half written on one file's lines** goes as another file is opened.
+
+Left, the native app's own:
+
+- **The launch's mark, at once onto projects,** asks for a frame each refresh though nothing in it moves until the window is ready. Those frames are also what ends its wait, so it needs a timer in their place.
+
+Not read closely: the window's own views past what they send and what they index; of those, the task's, the project's conversation's, the board's and the home's are the longest.
