@@ -113,6 +113,15 @@ describe('Markdown diagrams', () => {
     expect(screen.queryByRole('img', { name: 'Diagram' })).toBeNull()
   })
 
+  it('shows one longer than anyone reads as its source, never drawn, and says how long it is', async () => {
+    const branches = Array.from({ length: 1_000 }, (_, at) => `    a${at}`).join('\n')
+    const { container } = render(<Markdown source={`\`\`\`mermaid\nmindmap\n  root\n${branches}\n\`\`\``} />)
+    const note = await screen.findByRole('note')
+    expect(note).toHaveTextContent('Couldn’t draw this diagram')
+    expect(note).toHaveTextContent('It has 1,002 lines. The most drawn is 300.')
+    expect(container.querySelector('pre code')).toHaveTextContent('a999')
+  })
+
   it('leaves other code blocks as code', async () => {
     const { container } = render(<Markdown source={'```ts\nconst a = 1\n```\n\n```\nflowchart LR\n  A --> B\n```'} />)
     await act(() => new Promise((done) => setTimeout(done, 50)))

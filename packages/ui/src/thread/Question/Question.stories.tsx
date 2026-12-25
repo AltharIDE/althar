@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { DATABASE, FIRST_PARTNER, OVER_LIMIT, QUEUE_QUESTIONS, WAITING, WHO_HEARS } from '../../fixtures/world/kestrel'
+import { LONG_WORD, keepsIn } from '../../storybook/longWord'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { States, statesOn } from '../../storybook/States'
 import { Question, type QuestionAnswer } from './Question'
@@ -67,6 +68,26 @@ export const AnsweringWithKeys: Story = {
     await userEvent.click(c.getByRole('button', { name: /Answer/ }))
     await expect(args.onAnswer).toHaveBeenCalledWith({ 'over-limit': { optionIds: ['refuse'] } })
     await waitFor(() => expect(document.activeElement).toHaveTextContent('Refuse with 429 and Retry-After'))
+  },
+}
+
+/** Words with nowhere to break, as an agent may give a path: each breaks where its line ends, within the card. */
+export const LongWords: Story = {
+  args: {
+    parts: [
+      {
+        id: 'long',
+        header: 'Path',
+        question: `Which file keeps ${LONG_WORD}?`,
+        options: [
+          { id: 'a', label: LONG_WORD, note: `It is read by ${LONG_WORD}` },
+          { id: 'b', label: 'Neither' },
+        ],
+      },
+    ],
+  },
+  play: async ({ canvas }) => {
+    await keepsIn(canvas.getAllByRole('radio')[0]!.closest('form')!)
   },
 }
 

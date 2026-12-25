@@ -65,6 +65,8 @@ import { Policies } from '../policy/policies'
 import { holding, portFor, type PortsPart, portsSeenBelow } from '../kit/machine/ports'
 import { Questions } from '../policy/permissions/questions'
 import { outputText } from './reading'
+import { makeNeverStarted, type Unstarted } from './neverStarted'
+import { Reserve } from '../store/instance/reserve'
 import { change, fact, timestamp } from '../store/records/records'
 import { reviewBaseOf, targetRefOf } from '../workspace/worktrees/diffs'
 import { MERGE_REVIEW, mergeCopyOf, reviewCopyOf } from '../workspace/worktrees/reviewCopy'
@@ -480,7 +482,7 @@ export class Sessions extends Context.Service<
     hostMoved(projectId: string): Effect.Effect<void>
   }
 >()('@althar/runtime/Sessions') {
-  static readonly layer: Layer.Layer<Sessions, never, Store> = Layer.effect(
+  static readonly layer: Layer.Layer<Sessions, never, Store | Reserve> = Layer.effect(
     Sessions,
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
@@ -576,6 +578,7 @@ export class Sessions extends Context.Service<
       )
       const setups = yield* Setups
       const runtimeConfig = yield* RuntimeConfig
+      const reserve = yield* Reserve
       // A task's folder a worker kept while the workspace was away reaches the workspace's tools again by their port here.
       runtimeConfig.workers?.workspaceTools?.(toolServer.port)
       // Told each look for where what an agent left running answers, where a test watches them.
@@ -1524,6 +1527,7 @@ export class Sessions extends Context.Service<
           return asideState
         },
         background: yield* Background,
+        reserve,
         betweenAgents,
         changeHeads,
         compactionIdle,
@@ -1689,6 +1693,14 @@ export class Sessions extends Context.Service<
           (rows) => rows.map((one) => one.id),
         )
 
+      const neverStarted = makeNeverStarted({
+        background: yield* Background,
+        reserve,
+        sessionFact,
+        sessionsScope,
+        holds: (threadId) => threads.get(threadId)?.sessionId,
+      })
+
       const startLocked = (
         input: {
           readonly threadId: string
@@ -1719,6 +1731,8 @@ export class Sessions extends Context.Service<
             let release: Effect.Effect<void> = Effect.void
             // Its stop's call-off, held from here until it ends (`startCall`).
             let done = () => {}
+            // The session this start made, until the thread is its own.
+            let unstarted: Unstarted | undefined
             return Effect.gen(function* () {
               const since = input.stopsSince ?? stopsOf(input.threadId)
               if (input.handedOn === true && stoppedSince(input.threadId, since)) return yield* stoppedStart(input.agentId)
@@ -1822,6 +1836,7 @@ export class Sessions extends Context.Service<
                 Effect.onError(() => (briefing === undefined ? Effect.void : Fiber.interrupt(briefing))),
               )
               if (created !== undefined) yield* Deferred.succeed(created, sessionId)
+              unstarted = { thread, sessionId, agent: entry.definition, model: input.model, effort: input.effort }
               const connected = yield* connectSession(thread, sessionId, entry, account, input.model, input.effort, call).pipe(
                 Effect.onError(() => (briefing === undefined ? Effect.void : Fiber.interrupt(briefing))),
               )
@@ -1845,9 +1860,11 @@ export class Sessions extends Context.Service<
                 undefined,
                 call,
               )
+              unstarted = undefined
               retired.delete(input.threadId)
               return activated
             }).pipe(
+              Effect.onError((cause) => Effect.suspend(() => (unstarted === undefined ? Effect.void : neverStarted(unstarted, cause)))),
               Effect.ensuring(
                 Effect.andThen(
                   Effect.sync(() => done()),
@@ -2749,14 +2766,14 @@ export class Sessions extends Context.Service<
 
       // Quitting stops every session the way `stop` does: the turn ends, the process stops, and both are recorded.
       yield* Effect.addFinalizer(() =>
-        Effect.forEach(
-          [...threads.values()],
-          (running) =>
-            Effect.ignore(stopRunning(running, { state: 'completed', reason: 'shutdown' }).pipe(Effect.timeout(Duration.seconds(15)))),
-          {
-            concurrency: 'unbounded',
-            discard: true,
-          },
+        Effect.andThen(
+          reserve.leaving,
+          Effect.forEach(
+            [...threads.values()],
+            (running) =>
+              Effect.ignore(stopRunning(running, { state: 'completed', reason: 'shutdown' }).pipe(Effect.timeout(Duration.seconds(15)))),
+            { concurrency: 'unbounded', discard: true },
+          ),
         ),
       )
 

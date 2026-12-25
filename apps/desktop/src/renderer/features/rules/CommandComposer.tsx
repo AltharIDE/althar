@@ -97,16 +97,19 @@ function Outcomes({ value, onChange }: { value: Decision; onChange: (value: Deci
 
 export function CommandComposer({
   rules,
+  starts,
   onAdd,
   onCancel,
 }: {
   rules: ProjectRulesView
+  /** One written before, which wasn't kept: it opens on it. */
+  starts?: CommandAdded | null
   onAdd: (added: CommandAdded) => void
   onCancel: () => void
 }) {
-  const [typed, setTyped] = useState('')
-  const [match, setMatch] = useState<CommandMatch>(CommandMatch.Prefix)
-  const [decision, setDecision] = useState<Decision>('ask')
+  const [typed, setTyped] = useState(starts?.typed ?? '')
+  const [match, setMatch] = useState<CommandMatch>(starts?.match ?? CommandMatch.Prefix)
+  const [decision, setDecision] = useState<Decision>(() => CHOICES.find(({ value }) => PLACE[value] === starts?.place)?.value ?? 'ask')
   const field = useRef<HTMLInputElement>(null)
   useEffect(() => field.current?.focus(), [])
   // Escape leaves it, from wherever in it the focus is.

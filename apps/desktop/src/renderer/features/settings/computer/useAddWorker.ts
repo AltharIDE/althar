@@ -491,6 +491,8 @@ export const useAddWorker = ({
     return () => clearInterval(timer)
   }, [open, way])
 
+  /** The setup asked for last, by a number of its own. */
+  const setUps = useRef(0)
   const add = useCallback(() => {
     if (bridge === undefined) return
     if (address.trim() === '') return setAddressError(text.emptyAddress)
@@ -502,7 +504,10 @@ export const useAddWorker = ({
     // Its first step shows in this frame; main's word follows.
     const name = target.target.split('@').at(-1) ?? target.target
     setSetup({ target, name, phase: 'running', at: 0, log: [] })
+    const started = ++setUps.current
     bridge.setUp(target, here).catch((error: unknown) => {
+      // One asked for since is under way: this one says nothing of it.
+      if (setUps.current !== started) return
       setSetup(null)
       setAddressError(error instanceof Error ? error.message : text.badAddress)
     })

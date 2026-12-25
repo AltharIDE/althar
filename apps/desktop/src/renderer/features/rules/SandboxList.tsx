@@ -12,10 +12,29 @@ import s from './SandboxList.module.css'
  * A sandbox list, opened: a field to add to it at the top, which says where what's typed will go before it goes (or
  * that it's there already, lighting it up), and why it can't go once Enter is pressed; then its entries by what
  * they're for (sandboxGroups.ts), each a token whose program or domain stands out, so what sorts them is what the eye
- * finds. What's added lights up where it landed.
+ * finds. What's added lights up where it landed. What wasn't kept is in the field again, or next there once what has been
+ * typed since is done with.
  */
 
 export type SandboxKind = 'commands' | 'hosts'
+
+/** What the field to add holds, and what was added that wasn't kept, waiting for it while it holds something else. */
+export interface Adding {
+  readonly typed: string
+  readonly unkept: ReadonlyArray<string>
+}
+
+export const NOTHING_ADDING: Adding = { typed: '', unkept: [] }
+
+/** The field done with what it held: empty, or the first of what wasn't kept. */
+const next = ({ unkept: [first = '', ...unkept] }: Adding): Adding => ({ typed: first, unkept })
+
+/** `value` wasn't kept: to add again, once the field is free. */
+export const notKept = (adding: Adding, value: string): Adding => {
+  if (adding.typed === value || adding.unkept.includes(value)) return adding
+  const waiting = { ...adding, unkept: [...adding.unkept, value] }
+  return adding.typed === '' ? next(waiting) : waiting
+}
 
 export const sandboxListText = words.app.settings.sandboxList
 
@@ -52,17 +71,21 @@ function Entry({ list, value }: { list: SandboxKind; value: string }): ReactNode
 export function SandboxList({
   list,
   values,
+  adding,
+  onAdding,
   onAdd,
   onRemove,
 }: {
   list: SandboxKind
   values: ReadonlyArray<string>
+  adding: Adding
+  onAdding: (change: (now: Adding) => Adding) => void
   onAdd: (value: string) => void
   onRemove: (value: string) => void
 }) {
   const t = sandboxListText
   const says = useId()
-  const [typed, setTyped] = useState('')
+  const { typed } = adding
   const [tried, setTried] = useState(false)
   // What was just added, or found there already: lit a moment where it is.
   const [lit, setLit] = useState<{ value: string; turn: number } | null>(null)
@@ -77,7 +100,7 @@ export function SandboxList({
     if (value === null) return
     if (!there) onAdd(value)
     setLit({ value, turn: (lit?.turn ?? 0) + 1 })
-    setTyped('')
+    onAdding((now) => next({ ...now, unkept: now.unkept.filter((each) => each !== value) }))
     setTried(false)
   }
   return (
@@ -93,13 +116,14 @@ export function SandboxList({
         <Field
           value={typed}
           onChange={(event) => {
-            setTyped(event.target.value)
+            const typed = event.target.value
+            onAdding((now) => ({ ...now, typed }))
             setTried(false)
           }}
           onKeyDown={(event) => {
             if (event.key === 'Escape' && typed !== '') {
               event.stopPropagation()
-              setTyped('')
+              onAdding(next)
               setTried(false)
             }
           }}

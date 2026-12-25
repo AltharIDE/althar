@@ -93,6 +93,7 @@ export interface AutomationCardOfProps extends Pick<
   | 'onOpen'
   | 'busy'
   | 'className'
+  | 'memory'
 > {
   definition: HeardAutomationDefinition
   /** What the coordinator changed it from. */
@@ -104,8 +105,8 @@ export interface AutomationCardOfProps extends Pick<
   fromSchedule?: boolean
   /** The agents its pickers offer. */
   agents: ReadonlyArray<AgentStatus>
-  /** The whole definition, changed. Without it, or on a schedule this window doesn't know, nothing on the card can be changed. */
-  onChange?: (definition: AutomationDefinition) => void
+  /** The whole definition, changed. Without it, or on a schedule this window doesn't know, nothing on the card can be changed. False where it didn't go through. */
+  onChange?: (definition: AutomationDefinition) => void | Promise<boolean>
   /** Its prompt can be edited, with Edit and Done, or as it is written. */
   editsPrompt?: boolean
 }
