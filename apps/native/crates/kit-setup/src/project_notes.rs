@@ -697,7 +697,7 @@ mod tests {
             let words = &DRAFTS[..DRAFTS.len() - nth];
             assert_eq!(edited.borrow().len(), nth);
             assert_eq!(edited.borrow()[nth - 1].1, words);
-            assert_eq!(fields(cx).remove(0).node.value().as_deref(), Some(words));
+            assert_eq!(fields(cx).remove(0).node.value(), Some(words));
         }
     }
 
