@@ -129,11 +129,13 @@ const evenness = (all: ReadonlyArray<Seen>, ms = Number.POSITIVE_INFINITY): Figu
     const whole = frames.filter((at, i) => at <= ms && (i === 0 || at - (frames[i - 1] ?? 0) > 4))
     return whole.slice(1).map((at, i) => at - (whole[i] ?? 0))
   })
+  const late = all.flatMap((one) => one.late ?? [])
   return {
     'frames shown': gaps.length,
     'median apart, ms': round(median(gaps)),
     'over 16.7 ms by half': gaps.filter((gap) => gap > MISSED).length,
     'worst, ms': round(worst(gaps)),
+    ...(late.length === 0 ? {} : { 'its wheel left late, ms': round(median(late)), 'at most, ms': round(worst(late)) }),
   }
 }
 

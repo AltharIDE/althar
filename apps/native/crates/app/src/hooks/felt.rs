@@ -166,6 +166,8 @@ pub(super) async fn answer(
     let mut hand = Hand { window, cx };
     let mut began = begin();
     let mut sent = Vec::new();
+    // How late each notch of the wheel left, in ms: what held the thread the window is drawn on, between frames too.
+    let mut late = Vec::new();
     match (does, numbers.as_slice()) {
         ("keys" | "send", _) => {
             let keys: Vec<String> =
@@ -195,8 +197,9 @@ pub(super) async fn answer(
             hand.waits(Duration::from_millis(300)).await;
             began = begin();
             for n in 0..times as u32 {
-                hand.until(began + Duration::from_secs_f32(every / 1000.) * n)
-                    .await;
+                let due = began + Duration::from_secs_f32(every / 1000.) * n;
+                hand.until(due).await;
+                late.push(due.elapsed().as_secs_f64() * 1000.);
                 hand.sends(PlatformInput::Scroll(ScrollEvent {
                     position: point(px(x), px(y)),
                     delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
@@ -245,7 +248,7 @@ pub(super) async fn answer(
     }
     let ms = |at: Instant| at.saturating_duration_since(began).as_secs_f64() * 1000.;
     let frames: Vec<f64> = frames.unwrap_or_default().into_iter().map(ms).collect();
-    Ok(json!({ "frames": frames, "letters": letters }))
+    Ok(json!({ "frames": frames, "letters": letters, "late": late }))
 }
 
 #[cfg(test)]
