@@ -74,6 +74,10 @@ pub struct Options {
     /// though the lists hold what they did. Not where a hand scrolled since the last frame, as what stands elsewhere then
     /// is moved by it; the web reads where each stands just before it changes the page, the scroll included.
     pub revision: u64,
+    /// What else stands under its items, such as what comes after them in a thread: another than the last frame's is an
+    /// update in which only what goes down slides. What goes up then goes with the view, as it goes on to the end after
+    /// what came; what comes down is held there at once, as what stands under it grew less.
+    pub under: u64,
     /// Drawn again where its room was not (a pane shown again): what it holds comes in as it is first drawn, where no more
     /// than [`FRESH`] of it is drawn, as the web's list around it has it.
     pub appear: bool,
@@ -181,6 +185,8 @@ struct Update {
     /// Drawn in the list they were in, after other items than before: they are to slide.
     pushed: HashSet<SharedString>,
     shifted: bool,
+    /// Only what stands under them changed: what goes up stays with the view.
+    down_only: bool,
 }
 
 #[derive(Default)]
@@ -203,6 +209,7 @@ struct State {
     gone: Vec<Gone>,
     copies: HashMap<SharedString, Copy>,
     revision: u64,
+    under: u64,
     /// A hand has turned the wheel, or moved while held, since the last frame.
     hand: bool,
     /// What it holds is coming in as it is first drawn, until it is counted.
@@ -291,7 +298,7 @@ impl State {
         self.notes.empty();
         let hand = std::mem::take(&mut self.hand);
         let Some(was) = self.version.replace(lists) else {
-            self.revision = options.revision;
+            (self.revision, self.under) = (options.revision, options.under);
             if options.appear {
                 self.appearing = true;
                 let keys = self.version.iter().flatten().flat_map(|(_, keys)| keys);
@@ -302,9 +309,11 @@ impl State {
             return;
         };
         let revised = std::mem::replace(&mut self.revision, options.revision) != options.revision;
-        let revised = revised && !hand;
+        let grown = std::mem::replace(&mut self.under, options.under) != options.under;
+        let (revised, grown) = (revised && !hand, grown && !hand);
         let lists = self.version.as_ref().expect("just put");
-        if (*lists == was && !revised) || still {
+        let down_only = *lists == was && !revised;
+        if (down_only && !grown) || still {
             return;
         }
         let list_of = |version: &Version| -> HashMap<SharedString, SharedString> {
@@ -377,6 +386,7 @@ impl State {
             travelled,
             pushed,
             shifted: false,
+            down_only,
         });
     }
 
@@ -451,6 +461,7 @@ impl State {
                 let goes = !(travel && seen)
                     && !self.reduced
                     && moved_from(from, laid)
+                    && !(update.down_only && laid.origin.y < from.origin.y)
                     && !resized(from, laid)
                     && !(offscreen(from, viewport) && offscreen(laid, viewport));
                 if goes {
@@ -1306,6 +1317,22 @@ mod tests {
         drawn.cx.simulate_event(ScrollEvent::default());
         drawn.set(|it| (it.top, it.options.revision) = (0., 3));
         assert_eq!(drawn.at("a"), (0., 0.), "there at once");
+    }
+
+    /// What comes under them in a thread has the view go on after it, which moves them up and is no move of theirs; what
+    /// shrinks under them brings them down, and they slide.
+    #[test]
+    fn slides_only_what_goes_down_as_what_is_under_it_changes() {
+        let under = Options {
+            under: 1,
+            ..Options::default()
+        };
+        let mut drawn = board_with(lanes(&[&["a"]]), false, under);
+        drawn.set(|it| (it.top, it.options.under) = (40., 2));
+        assert_eq!(drawn.at("a"), (0., 0.), "from where it stood, going down");
+        drawn.after(500);
+        drawn.set(|it| (it.top, it.options.under) = (0., 3));
+        assert_eq!(drawn.at("a"), (0., 0.), "there at once, going up");
     }
 
     /// A pane shown again brings in what it holds, but not more than [`FRESH`] of it.

@@ -89,7 +89,7 @@ use crate::shared::composer::kit;
 use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
 use crate::shared::conversation::composer::Sending;
 use crate::shared::conversation::earlier::{Earlier, older_page};
-use crate::shared::conversation::moving::{messages_of, moving, stands_on};
+use crate::shared::conversation::moving::{Folding, StandsOn, messages_of, moving};
 use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::conversation::{Composing, Hears};
 use crate::shared::dictation::view::dictating;
@@ -262,6 +262,10 @@ pub struct TalkScreen {
     /// The block a search found, by its id, and the focus it takes; and whether it has yet to take it.
     found: Option<(String, FocusHandle)>,
     focuses_found: bool,
+    /// What stands above the person's last message, which is what moves one.
+    stands: StandsOn<Block>,
+    /// The tasks' cards, one of which may fold under it.
+    folding: Folding,
     /// Shown again from More: its messages come in as it is next drawn.
     appears: bool,
     /// Hears an item a search wants shown.
@@ -485,6 +489,8 @@ impl TalkScreen {
             found: None,
             focuses_found: false,
             appears: false,
+            stands: StandsOn::default(),
+            folding: Folding::default(),
             _wanted: {
                 let told = scope.clone();
                 on_wanted(move || told.changed())
@@ -1460,8 +1466,10 @@ impl Render for TalkScreen {
         let count = made.blocks.len();
         let moves = messages_of(made.blocks.iter().map(Rc::as_ref));
         let queued = self.model.queued(&head, &self.model.items());
-        let pending = self.model.conversation().pending();
-        let stood = stands_on(&self.model.items(), self.heard, pending);
+        let folding = self.folding.of(&self.model.items());
+        let stood = self
+            .stands
+            .of(&made.blocks, |block| matches!(block, Block::You(_)));
         let appears = std::mem::take(&mut self.appears);
         let earlier = (
             self.earlier.reading(),
@@ -1649,6 +1657,7 @@ impl Render for TalkScreen {
                     shell,
                     moving(self.model.thread_id(), &queued, moves, face)
                         .revision(stood)
+                        .under(folding)
                         .appear(appears),
                 ))
                 .children(
