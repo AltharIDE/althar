@@ -452,6 +452,21 @@ describe('a task', () => {
     expect(client.discardReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1' })
   })
 
+  it('keeps the form of a review draft on what the person wrote where it didn’t take the save', async () => {
+    const { client } = fakeClient({ getThread: vi.fn(async () => thread({ items: [items.says('It needs a test.'), items.review()] })) })
+    vi.mocked(client.changeReviewDraft).mockRejectedValueOnce(new ApiError({ reason: 'SqlError', message: 'Althar couldn’t record that.' }))
+    withServices(<Task />, client)
+    const card = await screen.findByRole('article', { name: /Review draft/ })
+    await userEvent.click(within(card).getByRole('button', { name: 'Edit' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Summary' }), ' Soon.')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Althar couldn’t record that.')).toBeTruthy()
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Summary' }).value).toMatch(/ Soon\.$/)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Summary' })).toBeNull())
+    expect(client.changeReviewDraft).toHaveBeenCalledTimes(2)
+  })
+
   it('says a team’s review reads with the network, and posts once drafted where the person’s setting says so', () => {
     const team = {
       product: 'github' as const,
