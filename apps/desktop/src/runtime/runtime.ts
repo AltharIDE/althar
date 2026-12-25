@@ -441,13 +441,16 @@ const program = Effect.gen(function* () {
   yield* Effect.forkScoped(
     Stream.runForEach(host.failures, (failure) => Effect.sync(() => parent.post({ type: 'crash', crash: handledOf(failure) }))),
   )
+  // The calls a test has refused (refusals.ts).
+  const refuses = __ALTHAR_TEST_HOOKS__ ? process.env.ALTHAR_REFUSES : undefined
+  const refusing = refuses === undefined ? undefined : (yield* Effect.promise(() => import('./refusals'))).refusing
   const ports = yield* Queue.unbounded<ParentClient>()
   accept = (client) => void Queue.offerUnsafe(ports, client)
   for (const client of early.splice(0)) accept(client)
   for (;;) {
     const { port, role } = yield* Queue.take(ports)
     // Each window's connection lives until its port closes, as when it reloads.
-    yield* Effect.forkScoped(host.serve(port, role))
+    yield* Effect.forkScoped(host.serve(refusing === undefined || refuses === undefined ? port : refusing(port, refuses), role))
   }
 })
 
