@@ -5,7 +5,8 @@ emoji and combining accents, in titles, the board's cards, the tabs, a thread's 
 task's name, the finder and the terminal. On Linux under Xvfb and openbox, with Noto, WenQuanYi and DejaVu fonts. macOS and
 Windows choose fonts and drive input methods themselves, and weren't seen.
 
-`apps/desktop/e2e/otherWords.spec.ts` holds what a spec can: whole characters, what is sent, names, finding.
+`apps/desktop/e2e/otherWords.spec.ts` holds what a spec can: whole characters, what is sent, names, finding. `hardWords.spec.ts`
+goes on: a project renamed, words heard among others, and a file opened and searched.
 
 ## The same in both
 
@@ -51,11 +52,18 @@ Chromium makes of the same words. Stories: `thread-markdown--from-the-right`, `b
 | A tab in a field stopped every two spaces, not eight, and one in a heading wasn't a space | patch 198, the kit's `Heading` |
 | Ctrl with an arrow, Backspace or Delete took signs one at a time (`).`), `a.example` whole and Thai a letter at a time | patch 201 |
 | A comment on a line of a change drew a ring round the whole change from its first letter, and Tab after Escape went behind the view | the kit's `El::holding`, `ChangeView` |
+| A title that fitted was cut with "…", and one a hair too wide wasn't: a flex item's share was cut to a 64th of a pixel, where Chromium rounds it | patch 204 |
+| A file's name longer than its line ran past it, and left an empty line under it | the kit's inline text |
+| An emoji after the caret stayed under the words being heard | patch 207 |
+| A project's new name kept with Enter put the caret, and what a long one shows, back at its start | the kit's `Field` |
 
 ## Electron's own faults, mended in the kit both share
 
 - A project's name with no space in it ran over a task's whole header, its title gone.
 - A long word in an artifact's note made the thread scroll sideways.
+- A word longer than its line ran out of its card or scrolled the page sideways: a question, "Remove … from Althar?", a plan's
+  step, a review's summary, a call's option, a connection's name and more. The kit's root now breaks one
+  (`overflow-wrap: break-word`), and what stands in a row or a grid is told so itself. Stories: `--long-word`, `--long-name`.
 - An artifact's name, an automation's, what a task did and what the finder found were set from the left in Arabic and Hebrew.
 
 ## Native still differs
@@ -82,4 +90,7 @@ On 2026-12-24, Pinyin and kana again in the composer, a task's title and a comme
 letter and in the pictures. And every screen of both apps with four sets of hard words (`bun run windows --words`): 200 letters with
 no space, Chinese, Japanese, Korean and Thai, Arabic and Hebrew, and emoji, accents, tabs and quotes.
 
-Not walked: renaming a project, dictation, and an input method on Wayland.
+On 2026-12-25, with the same words: renaming a project, dictation between words of another script, and a Word file named by them,
+opened and searched. The same in both.
+
+Not walked: an input method on Wayland.
