@@ -103,13 +103,13 @@ describe('the profile', () => {
       return answers.at(-1)!.promise
     })
     const { model, kept } = mount({ changeCloudProfile })
-    act(() => model().setName('Mara O.'))
-    act(() => model().setHandle('mara-o'))
+    act(() => void model().setName('Mara O.'))
+    act(() => void model().setHandle('mara-o'))
     await act(async () => answers[0]!.resolve({ ...MARA, name: 'Mara O.' }))
     expect(kept()?.handle).toBe('mara-o')
     // Refused, the first name says nothing of the second; the second, refused, says why.
-    act(() => model().setName('Mara'))
-    act(() => model().setName('Mara Jr'))
+    act(() => void model().setName('Mara'))
+    act(() => void model().setName('Mara Jr'))
     await act(async () => answers[2]!.reject(new Error('Refused.')))
     expect(kept()?.name).toBe('Mara Jr')
     expect(model().problems.name).toBeUndefined()
