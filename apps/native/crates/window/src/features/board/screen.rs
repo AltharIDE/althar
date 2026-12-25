@@ -169,6 +169,7 @@ impl BoardScreen {
             _observing: cx.observe(&live, |this: &mut BoardScreen, _, cx| {
                 // Kept hidden, it reads nothing as the store moves; and what moved in another project's isn't its to draw.
                 if this.model.shown() && this.model.refresh() {
+                    this.pace();
                     cx.notify();
                 }
             }),
@@ -220,6 +221,10 @@ impl BoardScreen {
 
     /// It shows, or no longer does: what it holds of the store goes as it hides.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<BoardScreen>) {
+        // Told as the store moves: what it was told already is nothing to draw again for.
+        if shown == self.model.shown() {
+            return;
+        }
         self.status.set_shown(shown);
         self.canvases.set_shown(shown);
         self.model.set_shown(shown);
