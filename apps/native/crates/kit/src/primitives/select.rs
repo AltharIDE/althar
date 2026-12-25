@@ -382,8 +382,11 @@ impl RenderOnce for Select {
             );
             layer.on_outside(Rc::new(move |event: &MouseDownEvent, window, cx| {
                 let at = event.position;
-                // A press on the field closes it, as any press outside does, and does nothing more.
-                if anchor.get().is_some_and(|anchor| anchor.contains(&at)) {
+                // A press on the field closes it, as any press outside does, and does nothing more: the field hears only
+                // the first button's.
+                if event.button == MouseButton::Left
+                    && anchor.get().is_some_and(|anchor| anchor.contains(&at))
+                {
                     select_kept.update(cx, |kept, _| kept.swallow = true);
                 }
                 changer.change(false, window, cx);
@@ -607,6 +610,8 @@ impl RenderOnce for Select {
 struct Search {
     open: Option<bool>,
     query: String,
+    /// How many times it was opened: each time its field is given nothing typed, where it is there still from the last.
+    openings: usize,
     row: KeptRow<SharedString>,
     /// The list's scroll, which keeps the option the keys are on in sight.
     reveal: Reveal,
@@ -656,6 +661,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                 // It opens on the value chosen, with nothing typed.
                 if next {
                     search.query.clear();
+                    search.openings += 1;
                     let on = chosen.and_then(|at| values.get(at).cloned());
                     search.row.move_to(chosen.unwrap_or(0), on);
                     search.reveal.ask();
@@ -748,6 +754,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                     .combobox()
                     .placeholder(text.search)
                     .aria_label(text.search)
+                    .given_again_on(search.read(cx).openings.to_string())
                     .w_full()
                     .on_change({
                         let search = search.clone();
@@ -1353,6 +1360,64 @@ mod tests {
             let shows = cx.update(|window, _| crate::control::focus_shows(window));
             assert_eq!(shows, typed);
         }
+    }
+
+    /// A press of another button on its field shuts the open list, and the next press opens it: only the press that shuts
+    /// it is spent on that.
+    #[test]
+    fn shut_by_another_button_on_its_field_the_next_press_opens_it() {
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, |_, _| {
+            Select::new("choice", options(5), Some("1".into()))
+                .label("Choice")
+                .into_any_element()
+        });
+        let field = named(accesskit::Role::ComboBox, "Choice", cx).bounds;
+        let listed = |cx: &mut VisualTestContext| {
+            after(Duration::from_secs(1), cx);
+            (nodes(cx).iter()).any(|node| node.node.role() == accesskit::Role::ListBoxOption)
+        };
+        for button in [gpui_kit::MouseButton::Left, gpui_kit::MouseButton::Right] {
+            click(field.center(), cx);
+            assert!(listed(cx), "opened, before {button:?}");
+            cx.simulate_mouse_down(field.center(), button, gpui_kit::Modifiers::none());
+            cx.simulate_mouse_up(field.center(), button, gpui_kit::Modifiers::none());
+            assert!(!listed(cx), "shut by {button:?}");
+        }
+        click(field.center(), cx);
+        assert!(listed(cx), "opened after a press of another button shut it");
+    }
+
+    /// Searchable, opened again as it goes, it has nothing typed in it, as the web's controlled field hasn't: what is typed
+    /// then is all it looks for.
+    #[test]
+    fn opened_again_as_it_goes_nothing_is_typed_in_it() {
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, |_, _| {
+            Select::new("choice", options(5), Some("1".into()))
+                .label("Choice")
+                .searchable(true)
+                .into_any_element()
+        });
+        let listed = |cx: &mut VisualTestContext| {
+            (nodes(cx).iter())
+                .filter(|node| node.node.role() == accesskit::Role::ListBoxOption)
+                .count()
+        };
+        let field = named(accesskit::Role::Button, "Choice", cx).bounds;
+        click(field.center(), cx);
+        after(Duration::from_secs(1), cx);
+        crate::harness::typed("3", cx);
+        after(Duration::from_millis(16), cx);
+        assert_eq!(listed(cx), 1);
+        keys("escape", cx);
+        after(Duration::from_millis(16), cx);
+        click(field.center(), cx);
+        after(Duration::from_secs(1), cx);
+        assert_eq!(listed(cx), 5);
+        crate::harness::typed("4", cx);
+        after(Duration::from_millis(16), cx);
+        assert_eq!(listed(cx), 1, "it looks for 4 alone");
     }
 
     /// Tab stays in the open list, as Radix's select content prevents it, in the app's window too.
