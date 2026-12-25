@@ -226,6 +226,7 @@ pub fn said(note: &str) -> Option<String> {
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnNote = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+type OnWrite = Rc<dyn Fn(&SharedString, &mut App)>;
 
 /// The box a comment is written in, under the lines it is on.
 #[derive(Clone, IntoElement)]
@@ -238,6 +239,9 @@ pub struct LineCommentBox {
     on_submit: OnNote,
     on_cancel: Act,
     on_remove: Option<Act>,
+    on_write: Option<OnWrite>,
+    quiet: bool,
+    goes_on: bool,
     text: LineCommentsText,
 }
 
@@ -259,6 +263,9 @@ impl LineCommentBox {
             on_submit: Rc::new(on_submit),
             on_cancel: Rc::new(on_cancel),
             on_remove: None,
+            on_write: None,
+            quiet: false,
+            goes_on: false,
             text: words().kit.outputs.line_comments,
         }
     }
@@ -285,10 +292,29 @@ impl LineCommentBox {
         self
     }
 
-    /// The box as a part of its own, in the change of the file at `path`: a letter written in it draws it, and none of the
-    /// thousands of lines around it.
-    pub fn alone(self, path: SharedString) -> AnyElement {
-        let key = (path, self.lines.clone(), self.n, self.existing);
+    /// Drawn again as it is written in: what is written so far, its caret after it.
+    pub fn goes_on(mut self, written: impl Into<SharedString>) -> LineCommentBox {
+        self.default_value = written.into();
+        self.goes_on = true;
+        self
+    }
+
+    /// Hears each letter written, for whoever keeps what is written while the box can't be drawn.
+    pub fn on_write(mut self, on: impl Fn(&SharedString, &mut App) + 'static) -> LineCommentBox {
+        self.on_write = Some(Rc::new(on));
+        self
+    }
+
+    /// Drawn again where the person wasn't in it: it takes no focus as it appears.
+    pub fn quiet(mut self, quiet: bool) -> LineCommentBox {
+        self.quiet = quiet;
+        self
+    }
+
+    /// The box as a part of its own, on `of` in the change of the file at `path`: a letter written in it draws it, and none
+    /// of the thousands of lines around it.
+    pub fn alone(self, path: SharedString, of: CommentedLines) -> AnyElement {
+        let key = (path, of, self.lines.clone(), self.n, self.existing);
         css::kept((self.id.clone(), "alone"), key, move |_, _| self.clone()).into_any_element()
     }
 }
@@ -311,8 +337,10 @@ impl RenderOnce for LineCommentBox {
             }
         };
         // The field takes the focus as the box appears.
-        let asked =
-            window.use_keyed_state((id.clone(), "asked"), cx, |_, _| Rc::new(Cell::new(true)));
+        let quiet = self.quiet;
+        let asked = window.use_keyed_state((id.clone(), "asked"), cx, move |_, _| {
+            Rc::new(Cell::new(!quiet))
+        });
         let asked = asked.read(cx).clone();
         let field = Field::area((id.clone(), "field"))
             .focus_when(asked)
@@ -320,11 +348,15 @@ impl RenderOnce for LineCommentBox {
             .placeholder(t.placeholder)
             .default_value(self.default_value.to_string())
             .max_length(COMMENT_NOTE)
+            .goes_on(self.goes_on)
             .rows(2)
             .on_change({
-                let kept = kept.clone();
+                let (kept, on_write) = (kept.clone(), self.on_write.clone());
                 move |text, _, cx| {
                     let text = text.clone();
+                    if let Some(on_write) = &on_write {
+                        on_write(&text, cx);
+                    }
                     // Heard by the box alone, not by the change around it.
                     kept.update(cx, |note, cx| {
                         *note = text;
@@ -551,24 +583,15 @@ fn quote(comment: &CommentedLines, most: usize) -> El {
         CommentSide::Old => kind != QuotedKind::Added,
         CommentSide::New => kind != QuotedKind::Removed,
     };
-    let numbered: Vec<(&QuotedDiffLine, Option<u32>)> = comment
-        .code
-        .iter()
-        .enumerate()
-        .map(|(index, line)| {
-            let n = counts(line.kind).then(|| {
-                comment.start
-                    + comment.code[..index]
-                        .iter()
-                        .filter(|before| counts(before.kind))
-                        .count() as u32
-            });
-            (line, n)
-        })
-        .collect();
-    let shown = numbered.len().min(most);
+    let shown = comment.code.len().min(most);
+    let mut next = comment.start;
+    let numbered = comment.code.iter().take(shown).map(|line| {
+        let n = counts(line.kind).then_some(next);
+        next = next.saturating_add(n.is_some() as u32);
+        (line, n)
+    });
     el(&STYLES, "quote")
-        .children(numbered.iter().take(shown).map(|(line, n)| {
+        .children(numbered.map(|(line, n)| {
             el(&STYLES, "line")
                 .tag("span")
                 .when(line.kind == QuotedKind::Added, |row| {
@@ -589,11 +612,11 @@ fn quote(comment: &CommentedLines, most: usize) -> El {
                 }))
                 .child(el(&STYLES, "text").tag("span").text(line.text.clone()))
         }))
-        .when(numbered.len() > shown, |quote| {
+        .when(comment.code.len() > shown, |quote| {
             quote.child(
                 el(&STYLES, "more")
                     .tag("span")
-                    .text(t.more((numbered.len() - shown) as f64)),
+                    .text(t.more((comment.code.len() - shown) as f64)),
             )
         })
 }
