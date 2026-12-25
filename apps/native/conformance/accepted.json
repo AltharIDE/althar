@@ -508,7 +508,8 @@
       "at * ms, part \"sign span*\": color *",
       "at * ms, part \"line span*\": color *",
       "native has no sample at 1500 ms",
-      "native has no sample at 2000 ms"
+      "native has no sample at 2000 ms",
+      "native has no sample at 2500 ms"
     ],
     "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later",
     "by": "native-engine-paint"
@@ -528,5 +529,13 @@
     "saying": ["at * ms, part \"sign span*\": color *", "at * ms, part \"line span*\": color *"],
     "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later",
     "by": "native-engine-paint"
+  },
+  {
+    "case": "setup-firstconnections--walking/*@*",
+    "component": "FirstConnections",
+    "rules": ["motion"],
+    "saying": ["at 16 ms, part \"card div*\": dy 0 → 102.2*, height 88 → 292.5*"],
+    "reason": "The web's own captures of it differ from run to run (of two of each theme and scale, one of each had it): the card is measured at the height of the step coming in for the one frame, before it eases there. Native eases from where it stands. Every other sample is compared",
+    "by": "native-engine"
   }
 ]

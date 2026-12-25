@@ -531,7 +531,7 @@ impl ChoiceWord {
         let mut said = String::new();
         let drawn = parts
             .into_iter()
-            .fold(El::new().tag("span"), |drawn, part| match part {
+            .fold(el(&STYLES, "note").tag("span"), |drawn, part| match part {
                 althar_words::Part::Words(words) => {
                     said.push_str(&words);
                     drawn.text(words.into_owned())
