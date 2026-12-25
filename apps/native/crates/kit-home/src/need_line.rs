@@ -228,6 +228,7 @@ impl RenderOnce for NeedLine {
                 .build(window, cx);
                 el(&STYLES, "title")
                     .tag("h3")
+                    .attr("dir", "auto")
                     .attr("title", title.clone())
                     .on(heading)
                     .observed()
@@ -243,6 +244,7 @@ impl RenderOnce for NeedLine {
             }
             None => el(&STYLES, "title")
                 .tag("h3")
+                .attr("dir", "auto")
                 .attr("title", title.clone())
                 .on(heading)
                 .observed()
