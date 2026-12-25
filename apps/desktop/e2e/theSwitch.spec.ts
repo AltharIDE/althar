@@ -23,6 +23,7 @@ import {
   macSigner,
   NATIVES,
   NEWER,
+  OLDER,
   openElectron,
   PUBLISHED,
   serveRelease,
@@ -228,7 +229,7 @@ test.describe.serial('the switch, walked', () => {
       await sealToken(old, home)
       await expect.poll(() => written(home, WORDS)).toBe(true)
     })
-    await installElectron(home, 'published')
+    await installElectron(home, PUBLISHED)
   })
 
   test('0.13.0 as published goes to the last Electron version', async () => {
@@ -301,4 +302,27 @@ test.describe.serial('the switch, walked', () => {
     const back = await launchElectron(home, env, { scheme: 'system' })
     await during(back, async () => saw('back in 0.14.0', await has(back, ['Read my planner', MADE]), WORDS))
   })
+})
+
+test('0.12.1 as published goes to the last Electron version', async () => {
+  test.skip(process.platform === 'darwin' || OLDER === undefined, 'a Mac’s takes only what Althar signed')
+  const home = mkdtempSync(join(tmpdir(), 'althar-updates-'))
+  await installElectron(home, OLDER)
+  const release = await serveRelease(ELECTRONS, 'latest')
+  try {
+    const app = await openElectron(home, release.url, ownKeyring())
+    await expect.poll(async () => (await app.update())?.ready, { timeout: budget.large }).toBe(NEWER)
+    const began = logOf(home).length
+    // Before the first project no bar has its Restart, so what that asks is asked of the window's own bridge.
+    await app.page.evaluate('window.althar.update.restart()').catch(() => undefined)
+    await app.gone()
+    await expect.poll(() => inPlace(home), { timeout: budget.large }).toBe('electron')
+    await endOpened(home, began)
+    // And opens on what that one had made.
+    const last = await openElectron(home, 'http://127.0.0.1:47999/', ownKeyring())
+    await expect(last.page.getByRole('button', { name: 'Skip', exact: true })).toBeVisible()
+    await last.quit()
+  } finally {
+    release.close()
+  }
 })
