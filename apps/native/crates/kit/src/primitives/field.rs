@@ -549,7 +549,11 @@ impl RenderOnce for Field {
             });
             if again {
                 let value = default.unwrap_or_default();
-                area.update(cx, |area, cx| area.set_value(value, window, cx));
+                area.update(cx, |area, cx| {
+                    if area.value() != value {
+                        area.set_value(value, window, cx);
+                    }
+                });
             }
             Kept::Lines(area)
         } else {
@@ -561,7 +565,14 @@ impl RenderOnce for Field {
             let given = window.use_keyed_state((self.id.clone(), "given"), cx, |_, _| false);
             if again {
                 let value = default.clone().unwrap_or_default();
-                line.update(cx, |input, cx| input.set_value(value, window, cx));
+                line.update(cx, |input, cx| {
+                    // What it holds already moves no caret, and nothing it is scrolled to; anything else has it after it.
+                    if input.value() != value {
+                        let end = value.len();
+                        input.set_value(value, window, cx);
+                        input.set_selected_range(end..end, cx);
+                    }
+                });
             }
             if !*given.read(cx) {
                 given.update(cx, |given, _| *given = true);
