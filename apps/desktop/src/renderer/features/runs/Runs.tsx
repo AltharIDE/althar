@@ -239,6 +239,8 @@ export interface RunDialogsModel {
   readonly showing: RunDialog
   /** Opens one, or closes them with null: each says only what went wrong in it, and adding reads the repository's scripts. */
   readonly show: (next: RunDialog) => void
+  /** Has `from` give way to another, or to none, where it is still the one open: one kept late closes none opened since. */
+  readonly giveWay: (from: RunDialog, to: RunDialog) => void
   /**
    * Asks the coordinator to work out what the project runs: its conversation, at once, the ask in its composer unsent,
    * after what the person had written there, for them to change or send. Any dialog open closes.
@@ -250,14 +252,20 @@ export interface RunDialogsModel {
 export const useRunDialogs = (projectId: string, runnables: ReadonlyArray<Runnable> | null = null): RunDialogsModel => {
   const runs = useRuns({ projectId, runnables })
   const [showing, setShowing] = useState<RunDialog>(null)
+  const shown = useRef(showing)
+  shown.current = showing
   const navigate = useNavigate()
+  const show = (next: RunDialog) => {
+    runs.leave()
+    setShowing(next)
+    if (next?.kind === 'add') void runs.readScripts()
+  }
   return {
     runs,
     showing,
-    show: (next) => {
-      runs.leave()
-      setShowing(next)
-      if (next?.kind === 'add') void runs.readScripts()
+    show,
+    giveWay: (from, to) => {
+      if (shown.current === from) show(to)
     },
     ask: () => {
       setShowing(null)
@@ -290,7 +298,7 @@ export function RunDialogs({
 }) {
   const { client } = useServices()
   const repositories = (useQuery(reads(client).repositories(projectId)).data ?? []).map((one) => one.name)
-  const { runs: model, showing, show, ask } = dialogs
+  const { runs: model, showing, show, giveWay, ask } = dialogs
   const close = () => show(null)
   const error = model.error === null ? {} : { error: model.error }
   // As the person left them: one removed gone at once.
@@ -317,11 +325,11 @@ export function RunDialogs({
           }
           // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks: it stays open, busy, until kept, so a refusal lands at its field.
           onAdd={async ({ name, command, repository }) => {
-            if (await model.keep({ name, command, ...(repository === null ? {} : { repository }) })) close()
+            if (await model.keep({ name, command, ...(repository === null ? {} : { repository }) })) giveWay(showing, null)
           }}
           // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks: it stays open, busy, until kept, so a refusal lands at its field.
           onAddScripts={async (picked) => {
-            if (await model.keepScripts((fresh ?? []).filter((script) => picked.includes(scriptId(script))))) close()
+            if (await model.keepScripts((fresh ?? []).filter((script) => picked.includes(scriptId(script))))) giveWay(showing, null)
           }}
           // In the coordinator's composer, unsent: the person changes or sends it there.
           onAsk={ask}
@@ -353,7 +361,7 @@ export function RunDialogs({
           repositories={repositories.length > 0 ? repositories : [editing.repository]}
           // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks: it stays open, busy, until kept, so a refusal lands at its field.
           onSave={async ({ name, command, repository }) => {
-            if (await model.keep({ id: editing.id, name, command, repository })) show(afterEdit)
+            if (await model.keep({ id: editing.id, name, command, repository })) giveWay(showing, afterEdit)
           }}
           // Gone at once, and back to where it was opened from; where it couldn't be removed, that list says why.
           onRemove={() => {

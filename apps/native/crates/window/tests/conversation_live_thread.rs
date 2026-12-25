@@ -3,6 +3,7 @@
 
 mod support;
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use althar_client::reads::{Read, ReadKey};
@@ -229,6 +230,19 @@ fn what_was_sent_is_still_being_read_where_the_head_read_again_has_a_session() {
     // Nor is it put back later: the wait went with the absence.
     opened.runtime.adjust(WAIT * 2);
     assert!(drawn(&conversation, &live, &mut sendings));
+}
+
+#[test]
+fn a_thread_with_a_message_taken_back_has_the_same_items_until_they_move() {
+    let opened = opened();
+    let (conversation, live, mut sendings) = sent(&opened);
+    assert!(conversation.take_back("m-9", || {}));
+    let taken = live.shown(&conversation, None, &mut sendings);
+    let again = live.shown(&conversation, None, &mut sendings);
+    assert!(Rc::ptr_eq(&taken, &again), "nothing of it is drawn anew");
+    live.read(&said(&opened, "m-10", "queued"), false, None);
+    let moved = live.shown(&conversation, None, &mut sendings);
+    assert!(!Rc::ptr_eq(&taken, &moved));
 }
 
 #[test]

@@ -5,6 +5,7 @@ import { type Words, words } from '@althar/words'
 import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
+import { halfWritten, useHalfWritten } from '../../lib/dom/halfWritten'
 import type { RootProps } from '../../lib/dom/props'
 import { useUnsent, type Went } from '../../lib/dom/unsent'
 import { Rhythm } from '../../lib/dom/rhythm'
@@ -137,6 +138,8 @@ export type AutomationCardProps = RootProps<
     onOpen?: () => void
     /** Something it was asked to do is on its way. */
     busy?: boolean
+    /** What is half written in it is kept under this name while it isn't drawn, its own among every card's. */
+    memory?: string
     text?: Partial<AutomationCardText>
   }
 >
@@ -147,18 +150,22 @@ function Prompt({
   kept,
   writing,
   missing,
+  memory,
   onPromptChange,
   t,
 }: {
   prompt: string
+  memory?: string
   kept: boolean
   writing: boolean
   missing: boolean
   onPromptChange?: (prompt: string) => Went
   t: AutomationCardText
 }) {
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState(prompt)
+  const [again] = useState(() => halfWritten<string>(memory))
+  const [editing, setEditing] = useState(again !== undefined)
+  const [draft, setDraft] = useState(again ?? prompt)
+  useHalfWritten(memory, editing && draft !== prompt ? draft : undefined)
   // One that didn't go through is there again to edit.
   const [unsent, follow] = useUnsent()
   // Done on a blank prompt keeps it open, saying why.
@@ -167,8 +174,11 @@ function Prompt({
   const edit = useRef<HTMLButtonElement>(null)
   const errorId = useId()
   const was = useRef(editing)
+  // Come back to, it takes no focus from where the person is.
+  const quiet = useRef(again !== undefined)
   useEffect(() => {
-    if (editing || writing) field.current?.focus()
+    if (quiet.current) quiet.current = false
+    else if (editing || writing) field.current?.focus()
     // Done gives focus back to Edit.
     else if (was.current) edit.current?.focus()
     was.current = editing
@@ -261,6 +271,7 @@ export function AutomationCard({
   prompt,
   stage,
   holds = false,
+  memory,
   onPromptChange,
   writing = false,
   promptMissing = false,
@@ -329,6 +340,7 @@ export function AutomationCard({
           kept={kept}
           writing={writing}
           missing={promptMissing}
+          {...(memory === undefined ? {} : { memory })}
           t={t}
           {...(onPromptChange === undefined ? {} : { onPromptChange })}
         />

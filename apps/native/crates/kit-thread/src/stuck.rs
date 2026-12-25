@@ -6,6 +6,7 @@
 
 use std::rc::Rc;
 
+use althar_kit::half_written::half_written;
 use althar_kit::{
     control::focus_handle,
     css::{El, Module, el},
@@ -132,6 +133,7 @@ pub struct Stuck {
     hand_on: Option<StuckHandOn>,
     on_tell: Option<OnTell>,
     unsent: Option<SharedString>,
+    memory: Option<SharedString>,
     on_again: Option<Then>,
     primary: Option<StuckWay>,
     fix: Option<(SharedString, Then)>,
@@ -163,6 +165,7 @@ impl Stuck {
             hand_on: None,
             on_tell: None,
             unsent: None,
+            memory: None,
             on_again: None,
             primary: None,
             fix: None,
@@ -218,6 +221,12 @@ impl Stuck {
     /// What the person told the agent, where it didn't go through: there again, to be sent.
     pub fn unsent(mut self, note: Option<SharedString>) -> Stuck {
         self.unsent = note;
+        self
+    }
+
+    /// What is half written in it is kept under this name while it isn't drawn, its own among every card's.
+    pub fn memory(mut self, memory: impl Into<SharedString>) -> Stuck {
+        self.memory = Some(memory.into());
         self
     }
 
@@ -335,7 +344,8 @@ impl RenderOnce for Stuck {
         let kit = words().kit.thread.stuck;
         let id = self.id.clone();
         let default_result = self.default_result.clone();
-        let telling = self.unsent.is_some();
+        let half = half_written::<SharedString>(self.memory.as_ref());
+        let telling = self.unsent.is_some() || half.is_some();
         let kept = window.use_keyed_state((id.clone(), "stuck"), cx, move |_, _| Kept {
             result: default_result,
             telling,
@@ -605,6 +615,7 @@ impl RenderOnce for Stuck {
                             },
                         )
                         .when_some(self.unsent, |form, note| form.unsent(note))
+                        .memory(self.memory)
                         .text(NoteFormText {
                             placeholder: Some(say(&text.tell_placeholder, kit.tell_placeholder)),
                             submit: Some(say(&text.send, kit.send)),

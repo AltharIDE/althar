@@ -53,6 +53,11 @@ pub fn team_change_of(task: &BoardTask) -> Option<How> {
     }
 }
 
+/// Whether nothing of its plan has begun: its row offers to abandon it, asking without the work it would lose.
+pub fn yet_to_begin(task: &BoardTask) -> bool {
+    team_change_of(task).is_some_and(|change| change != How::Begun)
+}
+
 /// Whether its plan can be held, as its card does: on its countdown, or started with its first step still waiting for a
 /// free agent or, Local, its checkout, nothing of it begun.
 pub fn can_hold(task: &BoardTask) -> bool {

@@ -150,12 +150,14 @@ test('the window is moved by its bar', async () => {
     await expect.poll(() => swayWindow(pid).rect.x).toBe(100)
     const last = await page.getByRole('button', { name: 'New project' }).first().boundingBox()
     if (last === null) throw new Error('No bar')
-    const [x, y] = [last.x + 200, last.y + last.height / 2]
+    // From a whole pixel: the window is taken at the drag's first step, an eighth of the way, so how far it goes is then the
+    // same wherever the bar's words put its buttons.
+    const [x, y] = [Math.round(last.x + 200), Math.round(last.y + last.height / 2)]
     dragByPointer(app, [
       [x, y],
       [x + 90, y + 40],
     ])
-    await expect.poll(() => swayWindow(pid).rect).toEqual({ x: 178, y: 95, width: 1280, height: 840 })
+    await expect.poll(() => swayWindow(pid).rect).toEqual({ x: 179, y: 95, width: 1280, height: 840 })
     // The bar hears the pointer again after it.
     await press(app, pid, words(app))
     seat('type', 'moved')

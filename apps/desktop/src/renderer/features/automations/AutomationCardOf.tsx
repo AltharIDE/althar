@@ -84,6 +84,7 @@ export interface AutomationCardOfProps extends Pick<
   | 'onOpen'
   | 'busy'
   | 'className'
+  | 'memory'
 > {
   definition: HeardAutomationDefinition
   /** What the coordinator changed it from. */
@@ -197,7 +198,7 @@ export function AutomationCardOf({
               left.current.set(startedBy(edit.known.schedule), { schedule: edit.known.schedule, work })
               // A review only became a task because this start can't have one: back where it can, it is a review again.
               const review = was?.work.kind === 'review' && isFirst(work) ? was.work : work
-              onSchedule(was?.schedule ?? firstOf(start), review)
+              void onSchedule(was?.schedule ?? firstOf(start), review)
             },
             time: timeOf(edit.known.schedule),
             onTimeChange: (time: { readonly days: ReadonlyArray<number>; readonly at: string }) => onSchedule(weeklyOf(time)),

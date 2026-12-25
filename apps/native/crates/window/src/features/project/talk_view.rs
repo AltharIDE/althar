@@ -1261,8 +1261,8 @@ impl TalkScreen {
     ) -> Rc<Made> {
         let items = &placed.items;
         let made_of = MadeOf {
-            head: Rc::as_ptr(head),
-            items: Rc::as_ptr(items),
+            head: Rc::downgrade(head),
+            items: Rc::downgrade(items),
             heard: (self.heard, self.streams.read(cx).moves()),
             pending: self.model.conversation().pending(),
             tick: self.tick(head, now),
@@ -1417,7 +1417,7 @@ impl Render for TalkScreen {
         let open = self.asides.open();
         let now = althar_words::clock::now();
         let pill = self.pill(&open, now, cx);
-        if self.flights.landing().is_some() {
+        if self.flights.under_way() {
             window.request_animation_frame();
         }
         let every = self.browsing.over("plan-models");

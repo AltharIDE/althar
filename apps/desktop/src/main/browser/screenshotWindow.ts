@@ -1,6 +1,7 @@
 import { BrowserWindow, type Session, session } from 'electron'
 
 import { spareFromLanguageReload } from '../preferences/language'
+import { pageGone } from './pageGone'
 import type { Allowed, Blocked, PageWindow } from './screenshots'
 
 /*
@@ -76,13 +77,14 @@ export const pageWindow = (width: number, height: number, allowed: Allowed, bloc
   }
   window.webContents.on('will-frame-navigate', (event) => hold(event, event.url))
   window.webContents.on('will-redirect', (event) => hold(event, event.url))
+  const gone = pageGone(window.webContents)
   drawing += 1
   let closed = false
   return {
-    load: (url) => Promise.race([window.loadURL(url), refused]),
-    run: (script) => Promise.race([window.webContents.executeJavaScript(script, true), refused]),
+    load: (url) => Promise.race([window.loadURL(url), refused, gone]),
+    run: (script) => Promise.race([window.webContents.executeJavaScript(script, true), refused, gone]),
     resize: (w, h) => window.setContentSize(w, h),
-    capture: (rect) => (rect === undefined ? window.webContents.capturePage() : window.webContents.capturePage(rect)),
+    capture: (rect) => Promise.race([rect === undefined ? window.webContents.capturePage() : window.webContents.capturePage(rect), gone]),
     title: () => window.webContents.getTitle(),
     strayed: () => strayed,
     close: () => {

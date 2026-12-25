@@ -9,6 +9,7 @@ use althar_contract::{BoardTask, ErrorCode, ErrorCodeNotFound, PlanStep, PlanSte
 use althar_window::features::team::offer::{OfferStands, ReviewOffers, Reviewer};
 use althar_window::features::team::{
     Busy, ChangeTeam, How, TeamOf, TeamShown, TeamStands, can_hold, team_change_of, team_line,
+    yet_to_begin,
 };
 use althar_window::shared::models::Choice;
 use althar_window::shared::models::model_names::ModelNames;
@@ -101,6 +102,15 @@ fn starts_or_only_changes_while_it_hasnt_begun_and_changes_after_until_it_is_set
     assert_eq!(of(json!({ "phase": "settled" })), None);
     assert_eq!(of(json!({ "phase": "drafting" })), None);
     assert_eq!(team_change_of(&task(json!({ "plan": null }))), None);
+    // Asked to be abandoned from its row, it is asked again once it has work to lose.
+    assert!(yet_to_begin(&planned(
+        json!({ "phase": "held" }),
+        json!({})
+    )));
+    assert!(!yet_to_begin(&planned(
+        json!({ "phase": "running" }),
+        json!({})
+    )));
 }
 
 #[test]

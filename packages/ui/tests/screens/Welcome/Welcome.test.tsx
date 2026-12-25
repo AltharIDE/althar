@@ -280,7 +280,10 @@ describe('a scene in the welcome', () => {
     const stage = document.querySelector<HTMLElement>('[data-stop]')?.parentElement
     // As large as the frame's height lets it be, with room round it: (330 − 24) / 400.
     expect(stage?.style.transform).toBe('translate(-50%, -50%) scale(0.765)')
+    // With no height left it is at no size, never upside down.
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { get: () => 0, configurable: true })
     act(() => seen.forEach((f) => f()))
+    expect(stage?.style.transform).toBe('translate(-50%, -50%) scale(0)')
     act(() => {
       vi.advanceTimersByTime(12_000)
     })

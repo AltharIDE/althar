@@ -695,3 +695,28 @@ fn searches_for_what_was_typed_before_the_remotes_answered() {
             .any(|one| matches!(one, BranchChoice::Pull { number: 7, .. }))
     );
 }
+
+#[test]
+fn a_dialog_kept_late_closes_none_opened_since() {
+    use althar_kit_setup::runnables::AddWay;
+    use althar_window::features::runs::dialogs_view::{RunDialog, RunDialogs};
+    use althar_window::features::runs::model::RunsModel;
+    use althar_window::model::State;
+
+    let on = opened();
+    let dialogs = RunDialogs {
+        opened: Rc::default(),
+        model: RunsModel::new(on.workspace.clone(), "p1", &on.scope),
+        showing: State::new(None, &on.scope),
+        on_ask: Rc::new(|_, _| {}),
+        after_edit: None,
+    };
+    dialogs.show(Some(RunDialog::Add(AddWay::Type)));
+    let first = dialogs.closes();
+    dialogs.show(None);
+    dialogs.show(Some(RunDialog::Add(AddWay::Type)));
+    first();
+    assert!(dialogs.showing.cloned().is_some());
+    dialogs.closes()();
+    assert!(dialogs.showing.cloned().is_none());
+}

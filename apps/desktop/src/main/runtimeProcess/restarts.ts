@@ -1,3 +1,13 @@
+/**
+ * What the person's Try again on a profile in use does: stops the runtime that found it held and waits, as a new one starts
+ * once it has gone; starts one at once where that one has gone already, ended by hand with whatever held the profile, say;
+ * and nothing where it was asked already, or something else is wrong.
+ */
+export const tryingAgain = (now: { readonly held: boolean; readonly retrying: boolean; readonly running: boolean }) => {
+  if (!now.held || now.retrying) return 'nothing' as const
+  return now.running ? ('stop' as const) : ('start' as const)
+}
+
 /** Restarts allowed within a minute before a crashing runtime ends the app instead. */
 export const RESTARTS_PER_MINUTE = 3
 

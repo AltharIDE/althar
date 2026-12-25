@@ -964,6 +964,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       },
       appearance: async () => ((await ask('window')).appearance === 'dark' ? 'dark' : 'light'),
       still: async () => void (await ask('still')),
+      staleAfter: async (does) => {
+        await does()
+        return ((await ask('stale')) as { readonly stale: string | null }).stale
+      },
       screenshot: async ({ path, clip }) => {
         await before('shot')
         await shoot(path, clip)
