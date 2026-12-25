@@ -341,6 +341,58 @@ mod tests {
         }
     }
 
+    /// A part in a container as wide as it is given, and how often it was drawn.
+    struct Within {
+        width: f32,
+        part: &'static str,
+        drawn: Rc<Cell<usize>>,
+    }
+
+    impl Render for Within {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Within>) -> impl IntoElement {
+            let (drawn, width) = (self.drawn.clone(), self.part);
+            let part = kept("part", (), move |_, _| {
+                drawn.set(drawn.get() + 1);
+                El::new().style("height", "10px").style("width", width)
+            });
+            let container = El::new()
+                .id("container")
+                .style("container-type", "inline-size");
+            div().w(px(self.width)).child(container.element(part))
+        }
+    }
+
+    /// Text made larger, or a panel dragged, has each container another width, and what is in it draws again only where that
+    /// is something to it.
+    #[test]
+    fn a_part_is_drawn_by_what_its_containers_queries_answer_or_by_a_size_it_reads() {
+        let drawn_by = |part: &'static str| {
+            let mut app = app();
+            let drawn: Rc<Cell<usize>> = Rc::default();
+            let count = drawn.clone();
+            let (view, cx) = app.add_window_view(|_, _| Within {
+                width: 500.,
+                part,
+                drawn: count,
+            });
+            draw(cx);
+            [510., 530.].map(|width| {
+                drawn.set(0);
+                view.update(cx, |view, cx| {
+                    view.width = width;
+                    cx.notify();
+                });
+                draw(cx);
+                let anew = drawn.get() > 0;
+                nothing_is_stale(cx);
+                anew
+            })
+        };
+        // The kit asks whether one is wider than 520px, and nothing between 500 and 510.
+        assert_eq!(drawn_by("20px"), [false, true]);
+        assert_eq!(drawn_by("40cqi"), [true, true]);
+    }
+
     #[test]
     fn a_part_is_drawn_by_the_theme_the_zoom_less_motion_and_the_words_language() {
         let mut app = app();

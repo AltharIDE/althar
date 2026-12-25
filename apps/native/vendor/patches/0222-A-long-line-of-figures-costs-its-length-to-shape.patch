@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 12:53:02 +0000
+Subject: [PATCH] A long line of figures costs its length to shape
+
+The space after a figure or a point goes by the script of the letter before it,
+which was looked for back to the start of the line, for each of them. The first
+several-line field an app draws finds its font's widths by a line of thousands
+of one figure: that took 300 ms, between the press that opened it and its
+frame. A line that is ASCII alone has no letters that join, and isn't looked
+through.
+---
+ cosmic-text/src/shape.rs                     | 13 +++++++----
+ gpui_renderer_wgpu/src/cosmic_text_system.rs | 24 ++++++++++++++++++++
+ 2 files changed, 32 insertions(+), 5 deletions(-)
+
+diff --git a/cosmic-text/src/shape.rs b/cosmic-text/src/shape.rs
+index 1581eac..6d8882a 100644
+--- a/cosmic-text/src/shape.rs
++++ b/cosmic-text/src/shape.rs
+@@ -145,8 +145,9 @@ fn joins(script: Script) -> bool {
+ }
+ 
+ /// The letter-spacing after the cluster at `at` in `line`, as a browser sets it: none where its letters join. A figure or a
+-/// point is of the script before it, or after it where none is, and a space of none.
+-fn spacing_after(line: &str, at: usize, attrs: &Attrs) -> f32 {
++/// point is of the script before it, or after it where none is, and a space of none. `plain` says the line is ASCII alone,
++/// none of whose letters join: a long one of figures would be gone back over whole for each.
++fn spacing_after(line: &str, plain: bool, at: usize, attrs: &Attrs) -> f32 {
+     let Some(spacing) = attrs.letter_spacing_opt.map(|spacing| spacing.0) else {
+         return 0.0;
+     };
+@@ -155,7 +156,7 @@ fn spacing_after(line: &str, at: usize, attrs: &Attrs) -> f32 {
+         script => Some(script),
+     };
+     let here = line[at..].chars().next();
+-    if spacing == 0.0 || here.is_none_or(char::is_whitespace) {
++    if plain || spacing == 0.0 || here.is_none_or(char::is_whitespace) {
+         return spacing;
+     }
+     let script = (here.and_then(script_of))
+@@ -179,6 +180,7 @@ fn shape_fallback(
+     span_rtl: bool,
+ ) -> Vec<usize> {
+     let run = &line[start_run..end_run];
++    let plain = line.is_ascii();
+ 
+     let font_scale = font.metrics().units_per_em as f32;
+     let ascent = font.metrics().ascent / font_scale;
+@@ -271,7 +273,7 @@ fn shape_fallback(
+             .is_none_or(|next| next.cluster != info.cluster);
+         let x_advance = pos.x_advance as f32 / font_scale
+             + if ends {
+-                spacing_after(line, start_glyph, &attrs)
++                spacing_after(line, plain, start_glyph, &attrs)
+             } else {
+                 0.0
+             };
+@@ -590,6 +592,7 @@ fn shape_skip(
+             let fb_metrics = fb_swash.metrics(&[]);
+             let fb_glyph_metrics = fb_swash.glyph_metrics(&[]).scale(1.0);
+             let fb_scale = f32::from(fb_metrics.units_per_em);
++            let plain = line.is_ascii();
+ 
+             for glyph in glyphs[glyph_start..].iter_mut() {
+                 if glyph.glyph_id != 0 {
+@@ -605,7 +608,7 @@ fn shape_skip(
+                     glyph.ascent = fb_metrics.ascent / fb_scale;
+                     glyph.descent = fb_metrics.descent / fb_scale;
+                     glyph.x_advance = fb_glyph_metrics.advance_width(glyph_id)
+-                        + spacing_after(line, glyph.start, &span_attrs);
++                        + spacing_after(line, plain, glyph.start, &span_attrs);
+                     glyph.cache_key_flags = override_fake_italic(
+                         span_attrs.cache_key_flags,
+                         fb_font.as_ref(),
+diff --git a/gpui_renderer_wgpu/src/cosmic_text_system.rs b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+index 5ad89d7..155971b 100644
+--- a/gpui_renderer_wgpu/src/cosmic_text_system.rs
++++ b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+@@ -1819,6 +1819,30 @@ mod tests {
+         Ok(())
+     }
+ 
++    /// A field finds its font's widths by a line of one figure, some thousands long: for each, the line was gone back over to
++    /// its start for a letter there isn't. A line four times as long is about four times the work, and was sixteen.
++    #[test]
++    fn a_long_line_of_figures_is_no_more_work_than_its_length() -> Result<()> {
++        let platform_text_system = text_system()?;
++        let mut font = gpui::font("IBM Plex Sans");
++        font.letter_spacing = gpui::px(1.);
++        let font_id = platform_text_system.font_id(&font)?;
++        let took = |length: usize| {
++            let words = "0".repeat(length);
++            let run = FontRun {
++                len: length,
++                font_id,
++            };
++            let began = std::time::Instant::now();
++            platform_text_system.layout_line(&words, gpui::px(10.), &[run]);
++            began.elapsed()
++        };
++        took(5_000);
++        let (short, long) = (took(5_000), took(20_000));
++        assert!(long < short * 9, "{short:?} then {long:?}");
++        Ok(())
++    }
++
+     /// A face with no bold is thickened by a 24th to a 32nd of its size in all, as much on either side.
+     #[test]
+     fn a_face_drawn_bolder_grows_as_much_on_either_side() -> Result<()> {

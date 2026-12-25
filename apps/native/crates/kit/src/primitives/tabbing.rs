@@ -79,8 +79,9 @@ struct AreaBound;
 impl Global for AreaBound {}
 
 /// Tab and Shift-Tab in a field of several lines move on, as in a web page's: GPUI's own indents a line with them.
-/// Taken off the input alone, so an overlay it stands in, and the window, hear the key as from any field.
-pub(super) fn leave_areas(cx: &mut App) {
+/// Taken off the input alone, so an overlay it stands in, and the window, hear the key as from any field. After GPUI's
+/// inputs have bound theirs, which it takes them from.
+pub fn leave_areas(cx: &mut App) {
     if cx.has_global::<AreaBound>() {
         return;
     }

@@ -145,8 +145,9 @@ fn joins(script: Script) -> bool {
 }
 
 /// The letter-spacing after the cluster at `at` in `line`, as a browser sets it: none where its letters join. A figure or a
-/// point is of the script before it, or after it where none is, and a space of none.
-fn spacing_after(line: &str, at: usize, attrs: &Attrs) -> f32 {
+/// point is of the script before it, or after it where none is, and a space of none. `plain` says the line is ASCII alone,
+/// none of whose letters join: a long one of figures would be gone back over whole for each.
+fn spacing_after(line: &str, plain: bool, at: usize, attrs: &Attrs) -> f32 {
     let Some(spacing) = attrs.letter_spacing_opt.map(|spacing| spacing.0) else {
         return 0.0;
     };
@@ -155,7 +156,7 @@ fn spacing_after(line: &str, at: usize, attrs: &Attrs) -> f32 {
         script => Some(script),
     };
     let here = line[at..].chars().next();
-    if spacing == 0.0 || here.is_none_or(char::is_whitespace) {
+    if plain || spacing == 0.0 || here.is_none_or(char::is_whitespace) {
         return spacing;
     }
     let script = (here.and_then(script_of))
@@ -179,6 +180,7 @@ fn shape_fallback(
     span_rtl: bool,
 ) -> Vec<usize> {
     let run = &line[start_run..end_run];
+    let plain = line.is_ascii();
 
     let font_scale = font.metrics().units_per_em as f32;
     let ascent = font.metrics().ascent / font_scale;
@@ -271,7 +273,7 @@ fn shape_fallback(
             .is_none_or(|next| next.cluster != info.cluster);
         let x_advance = pos.x_advance as f32 / font_scale
             + if ends {
-                spacing_after(line, start_glyph, &attrs)
+                spacing_after(line, plain, start_glyph, &attrs)
             } else {
                 0.0
             };
@@ -590,6 +592,7 @@ fn shape_skip(
             let fb_metrics = fb_swash.metrics(&[]);
             let fb_glyph_metrics = fb_swash.glyph_metrics(&[]).scale(1.0);
             let fb_scale = f32::from(fb_metrics.units_per_em);
+            let plain = line.is_ascii();
 
             for glyph in glyphs[glyph_start..].iter_mut() {
                 if glyph.glyph_id != 0 {
@@ -605,7 +608,7 @@ fn shape_skip(
                     glyph.ascent = fb_metrics.ascent / fb_scale;
                     glyph.descent = fb_metrics.descent / fb_scale;
                     glyph.x_advance = fb_glyph_metrics.advance_width(glyph_id)
-                        + spacing_after(line, glyph.start, &span_attrs);
+                        + spacing_after(line, plain, glyph.start, &span_attrs);
                     glyph.cache_key_flags = override_fake_italic(
                         span_attrs.cache_key_flags,
                         fb_font.as_ref(),
