@@ -2808,6 +2808,29 @@ mod tests {
         };
         assert_eq!(refreshed(cx, &twice), [1]);
         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        rows.read_with(cx, |rows, _| rows.drawn.borrow_mut().clear());
+        // What is put off, and each that waits for the next frame, is a handler of its own: what it changed, which GPUI can't
+        // see, wasn't told by the one before it.
+        let counted = rows.read_with(cx, |rows, _| rows.counted.clone());
+        let tells = move |window: &mut Window, cx: &mut App| {
+            counted.update(cx, |count, _| *count += 1);
+            window.refresh();
+        };
+        let drawn = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            rows.read_with(cx, |rows, _| std::mem::take(&mut *rows.drawn.borrow_mut()))
+        };
+        cx.update(|window, cx| {
+            tells(window, cx);
+            window.defer(cx, |window, _| window.refresh());
+        });
+        assert_eq!(drawn(cx), [0, 1, 2]);
+        cx.update(|window, _| {
+            window.on_next_frame(tells.clone());
+            window.on_next_frame(|window, _| window.refresh());
+        });
+        cx.update(|window, cx| assert_eq!(window.simulate_next_frame(cx), 2));
+        assert_eq!(drawn(cx), [0, 1, 2]);
     }
 
     #[gpui::test]

@@ -11,13 +11,27 @@ nothing more changed. What asks as it is drawn, put over the window by a part,
 has that part drawn next, and no longer all; and a focus moved as a frame was
 drawn has the parts drawn that asked where it is.
 ---
- gpui/src/kept.rs    | 15 +++++++++++++++
+ gpui/src/app.rs     |  2 ++
+ gpui/src/kept.rs    | 38 ++++++++++++++++++++++++++++++++++++++
  gpui/src/touched.rs | 13 +++++++++++--
- gpui/src/window.rs  |  9 +++++----
- 3 files changed, 31 insertions(+), 6 deletions(-)
+ gpui/src/window.rs  | 21 +++++++++++++--------
+ 4 files changed, 64 insertions(+), 10 deletions(-)
 
+diff --git a/gpui/src/app.rs b/gpui/src/app.rs
+index 64c6fd6..3ae4d94 100644
+--- a/gpui/src/app.rs
++++ b/gpui/src/app.rs
+@@ -2654,6 +2654,8 @@ impl App {
+     }
+ 
+     fn apply_defer_effect(&mut self, callback: Box<dyn FnOnce(&mut Self) + 'static>) {
++        // A handler of its own: what put it off told of isn't all that it changes.
++        crate::touched::begin();
+         callback(self);
+     }
+ 
 diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
-index c33e666..8e11c73 100644
+index c33e666..f95cad1 100644
 --- a/gpui/src/kept.rs
 +++ b/gpui/src/kept.rs
 @@ -1002,6 +1002,13 @@ impl Window {
@@ -34,7 +48,7 @@ index c33e666..8e11c73 100644
      /// The part being drawn, for what it puts over the window, which reads for it.
      pub(crate) fn open_part(&self) -> Option<Rc<Facts>> {
          self.keeping.open.borrow().last().cloned()
-@@ -2793,6 +2800,14 @@ mod tests {
+@@ -2793,6 +2800,37 @@ mod tests {
              cx.set_global(Said);
          };
          assert_eq!(refreshed(cx, &both), [0, 1, 2]);
@@ -46,6 +60,29 @@ index c33e666..8e11c73 100644
 +        };
 +        assert_eq!(refreshed(cx, &twice), [1]);
 +        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++        rows.read_with(cx, |rows, _| rows.drawn.borrow_mut().clear());
++        // What is put off, and each that waits for the next frame, is a handler of its own: what it changed, which GPUI can't
++        // see, wasn't told by the one before it.
++        let counted = rows.read_with(cx, |rows, _| rows.counted.clone());
++        let tells = move |window: &mut Window, cx: &mut App| {
++            counted.update(cx, |count, _| *count += 1);
++            window.refresh();
++        };
++        let drawn = |cx: &mut VisualTestContext| {
++            cx.update(|window, cx| window.draw(cx).clear(cx));
++            rows.read_with(cx, |rows, _| std::mem::take(&mut *rows.drawn.borrow_mut()))
++        };
++        cx.update(|window, cx| {
++            tells(window, cx);
++            window.defer(cx, |window, _| window.refresh());
++        });
++        assert_eq!(drawn(cx), [0, 1, 2]);
++        cx.update(|window, _| {
++            window.on_next_frame(tells.clone());
++            window.on_next_frame(|window, _| window.refresh());
++        });
++        cx.update(|window, cx| assert_eq!(window.simulate_next_frame(cx), 2));
++        assert_eq!(drawn(cx), [0, 1, 2]);
      }
  
      #[gpui::test]
@@ -85,10 +122,21 @@ index bff91c2..8d074df 100644
  
  /// Runs `draw`, in which nothing is changed.
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 8cd5a2b..c3518d5 100644
+index 8cd5a2b..8771780 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -3611,7 +3611,8 @@ impl Window {
+@@ -2850,9 +2850,7 @@ impl Window {
+                 if !pending_next_frame_callbacks.is_empty() {
+                     handle
+                         .update(&mut cx, |_, window, cx| {
+-                            for callback in pending_next_frame_callbacks {
+-                                callback(window, cx);
+-                            }
++                            window.call_for_next_frame(pending_next_frame_callbacks, cx);
+                         })
+                         .with_context(|| {
+                             format!(
+@@ -3611,7 +3609,8 @@ impl Window {
              }
          } else {
              // By what goes by a size only known now, or the like: what it is in, as the next frame begins.
@@ -98,7 +146,7 @@ index 8cd5a2b..c3518d5 100644
                  Some(parts) => self.refresh_parts.extend(parts),
                  None => self.refresh_whole(),
              }
-@@ -3644,7 +3645,7 @@ impl Window {
+@@ -3644,7 +3643,7 @@ impl Window {
  
      /// Has the window drawn again, each part kept in it from the last frame where nothing it asked of the window answers
      /// otherwise now: where the focus is, and what the person last pressed (`kept.rs`).
@@ -107,7 +155,25 @@ index 8cd5a2b..c3518d5 100644
          if self.invalidator.not_drawing() {
              self.invalidator.set_dirty(true);
          }
-@@ -5468,9 +5469,9 @@ impl Window {
+@@ -4294,10 +4293,16 @@ impl Window {
+     pub fn simulate_next_frame(&mut self, cx: &mut App) -> usize {
+         let callbacks = self.next_frame_callbacks.take();
+         let count = callbacks.len();
++        self.call_for_next_frame(callbacks, cx);
++        count
++    }
++
++    /// Calls what asked for the next frame. Each is a handler of its own: what one told of isn't all that another changed.
++    fn call_for_next_frame(&mut self, callbacks: Vec<FrameCallback>, cx: &mut App) {
+         for callback in callbacks {
++            crate::touched::begin();
+             callback(self, cx);
+         }
+-        count
+     }
+ 
+     /// Spawn the future returned by the given closure on the application thread pool.
+@@ -5468,9 +5473,9 @@ impl Window {
          // schedule another frame here to render the new focus state and dispatch the
          // resulting focus events.
          let parts = mem::take(&mut self.refresh_parts);
