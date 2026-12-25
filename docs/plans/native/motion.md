@@ -19,7 +19,7 @@ What moves in both, with its time in ms. Curves are the design tokens' in both, 
 | Press | What moves in Electron | In native |
 | --- | --- | --- |
 | Send to the coordinator (104) | Your message comes from the composer: fade and move 200 out, 406 spring | The same |
-| | Its reply, line of work and Copy rise 6 px and fade in, 200 out | **They were there at once.** Mended, and seen in 9 specs since |
+| | Its reply, line of work and Copy rise 6 px and fade in, 200 out | **They were there at once.** Mended, and seen in the app since |
 | | The task's card: its rows 480, words rolling 420, maker's mark landing 560 and pulse 700 | The same |
 | | "Thinking" fades in, 200 out | The same |
 | Send on the side (4) | Message, reply | As above, mended with it |
