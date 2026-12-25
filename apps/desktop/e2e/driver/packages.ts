@@ -255,6 +255,12 @@ interface Glance {
   readonly working: boolean
 }
 
+/** Opens Althar where it is installed, whichever it is, as a press on its icon does, and leaves it to itself. */
+export const pressIcon = (home: string, feed: string, more: Record<string, string> = {}) => {
+  // Nothing is there for the moment the one takes the other's place.
+  spawn(placeIn(home).program, [], { env: envOf(home, feed, more), stdio: 'ignore' }).on('error', () => undefined)
+}
+
 /** Opens the installed Electron app on the home's profile, its window to use. */
 export const openElectron = async (home: string, feed: string, more: Record<string, string> = {}) => {
   const port = join(home, 'profile', 'window', 'DevToolsActivePort')
