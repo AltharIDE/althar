@@ -275,10 +275,13 @@ impl FinderOverlay {
                 line: None,
             },
         );
+        // Another may be chosen before it is known.
+        let chosen = self.model.chosen();
         cx.spawn(async move |this, cx| {
             if !opened.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.model.fail(words().app.projects.finder_view.not_opened);
+                    let text = &words().app.projects.finder_view;
+                    this.model.fail(chosen, text.not_opened);
                     this.again(cx);
                 });
             }
@@ -294,7 +297,7 @@ impl FinderOverlay {
             FinderIntent::First => model.first(),
             FinderIntent::Last => model.last(),
             FinderIntent::Enter => model.enter(),
-            FinderIntent::Pick(index) => model.pick(index),
+            FinderIntent::Pick(key) => model.pick(&key),
             FinderIntent::Hover(index) => model.hover(index),
             FinderIntent::Close => model.close(),
             FinderIntent::Escape => model.escape(),
