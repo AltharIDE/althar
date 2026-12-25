@@ -153,14 +153,14 @@ pub fn features(spaced: bool, tabular: bool) -> FontFeatures {
 /// How wide what an `<input size>` holds is, of `letters` letters (twenty where it has no `size`) at `font` px, as
 /// Chromium reckons it (`LayoutTextControlSingleLine::PreferredContentLogicalWidth`): all but one of them as wide as the
 /// font's average (`OS/2.xAvgCharWidth`), and one as its widest (its `head` table's box). It is reckoned in the screen's
-/// pixels: an average past a half and the widest rounded to one, and the whole up.
+/// pixels, of the size the font is set at there: an average past a half and the widest rounded to one, and the whole up.
 pub fn input_width(family: Family, letters: usize, font: f32, scale: f32) -> f32 {
     // Of the latin faces the web draws them in, in em.
     let (average, widest) = match family {
         Family::Sans => (1250. / 2048., 5690. / 2048.),
         Family::Mono => (0.602, 2.905),
     };
-    let size = font * scale;
+    let size = gpui_kit::chromium_font_size(font * scale);
     let average = f32::max(average * size, (average * size).round());
     let others = letters.saturating_sub(1) as f32;
     (others * average + (widest * size).round() - 0.001).ceil() / scale
@@ -189,6 +189,8 @@ mod tests {
             assert_eq!(input_width(Family::Sans, 20, font, 1.), one, "{font}");
             assert_eq!(input_width(Family::Sans, 20, font, 2.), two, "{font}");
         }
+        // In its monospaced font, on a display of a scale between.
+        assert_eq!(input_width(Family::Mono, 20, 13.5, 1.25), 242. / 1.25);
     }
 
     /// A line of words as a document sets it, in `family` at `weight`.

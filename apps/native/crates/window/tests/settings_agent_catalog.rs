@@ -126,3 +126,20 @@ fn shows_a_check_from_its_press_and_reads_again_while_it_goes_on() {
     on.runtime.adjust(3_000);
     assert_eq!(on.calls.made_of("GetAgentCatalog").len(), read);
 }
+
+#[test]
+fn a_command_being_saved_is_so_until_its_own_answer() {
+    let says = Rc::new(RefCell::new(catalog(1, json!([saved("k", "ready")]))));
+    let (on, model) = on(&says);
+    on.calls.answer("SaveAcpConnection", |_| Ok(json!(3)));
+    on.calls.answer("CheckAcpConnection", |_| Ok(json!(2)));
+    on.calls.hold("SaveAcpConnection");
+    model.check("k");
+    let made: AcpConnection = serde_json::from_value(connection("j")).unwrap();
+    model.save(made, || {});
+    on.runtime.run();
+    assert!(model.saving());
+    assert!(on.calls.let_go("SaveAcpConnection"));
+    on.runtime.run();
+    assert!(!model.saving());
+}

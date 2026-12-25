@@ -5,6 +5,7 @@ import { type Words, words } from '@althar/words'
 import { Icon } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
+import { useKeptRow } from '../../lib/dom/keptRow'
 import { Field } from '../Field/Field'
 import { Popover } from '../Popover/Popover'
 import s from './BranchSelect.module.css'
@@ -77,7 +78,6 @@ export function BranchSelect({
   const t = { ...branchSelectText, ...text }
   const [open, setOpen] = useControlled(given, defaultOpen, onOpenChange)
   const [query, setQuery] = useState('')
-  const [active, setActive] = useState(0)
   const listId = useId()
   const list = useRef<HTMLDivElement>(null)
   const typed = query.trim()
@@ -86,7 +86,7 @@ export function BranchSelect({
     ...known.filter((one) => one.toLowerCase().includes(typed.toLowerCase())).map((name) => ({ kind: 'branch' as const, name })),
     ...(onCreate !== undefined && typed !== '' && !known.includes(typed) ? [{ kind: 'create' as const, name: typed }] : []),
   ]
-  const at = Math.min(active, Math.max(rows.length - 1, 0))
+  const { at, moveTo, toFirst } = useKeptRow(rows.map((row) => `${row.kind}:${row.name}`))
   const rowId = (index: number) => `${listId}-${index}`
   const start = from ?? defaultBranch ?? branches[0]
 
@@ -99,7 +99,7 @@ export function BranchSelect({
     setOpen(false)
   }
   const move = (to: number) => {
-    setActive(to)
+    moveTo(to)
     list.current?.querySelector(`#${CSS.escape(rowId(to))}`)?.scrollIntoView({ block: 'nearest' })
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -120,7 +120,7 @@ export function BranchSelect({
         if (!next) return
         // Opens on the branch chosen, with nothing typed.
         setQuery('')
-        setActive(Math.max(0, known.indexOf(value)))
+        moveTo(known.indexOf(value), `branch:${value}`)
       }}
       padded={false}
       className={s.list}
@@ -156,7 +156,7 @@ export function BranchSelect({
           value={query}
           onChange={(event) => {
             setQuery(event.target.value)
-            setActive(0)
+            toFirst()
           }}
           onKeyDown={onKeyDown}
         />
@@ -170,7 +170,7 @@ export function BranchSelect({
             // A press picks it; focus stays in the field, which owns the keys.
             onMouseDown: (event: MouseEvent) => event.preventDefault(),
             onMouseMove: () => {
-              if (index !== at) setActive(index)
+              if (index !== at) moveTo(index)
             },
             onClick: () => choose(row),
           }

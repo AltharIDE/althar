@@ -663,7 +663,7 @@ impl TextMeasure {
         available_space: Size<crate::AvailableSpace>,
         final_layout: bool,
         window: &mut Window,
-        cx: &mut App,
+        _cx: &mut App,
     ) -> Size<Pixels> {
         let Self {
             text,
@@ -685,9 +685,6 @@ impl TextMeasure {
         let unit = 1. / 64. / self.scale_factor;
         let hair = 1. / 2048. / self.scale_factor;
         let slack = Pixels(unit + hair);
-        // It cuts one by the same rule. A share of a row that gives way is truncated to a
-        // LayoutUnit here, and rounded to one there: one more, so what was whole isn't cut.
-        let cut_slack = Pixels(2. * unit + hair);
         let wrap_width = if text_style.white_space == WhiteSpace::Normal {
             known_dimensions
                 .width
@@ -715,7 +712,7 @@ impl TextMeasure {
                     _ => None,
                 });
 
-                let width = width.map(|width| width + cut_slack);
+                let width = width.map(|width| width + slack);
                 match text_overflow {
                     TextOverflow::Truncate(s) => (width, s, TruncateFrom::End),
                     TextOverflow::TruncateStart(s) => (width, s, TruncateFrom::Start),
@@ -751,7 +748,9 @@ impl TextMeasure {
         let (text, runs) = if let Some(truncate_width) = truncate_width {
             // Taking a wrapper from the pool locks it twice and moves its
             // character width cache around, so only do it when truncating.
-            let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
+            let mut line_wrapper = window
+                .text_system()
+                .line_wrapper(text_style.font(), font_size);
             if let Some(max_lines) = text_style.line_clamp
                 && let Some(wrap_width) = wrap_width
             {
@@ -1661,7 +1660,7 @@ mod tests {
     }
 
     /// As Chromium has it: a line is whole up to a LayoutUnit over its room, and goes to a second
-    /// one past that. One that is cut is given a LayoutUnit more, as layout truncates its share.
+    /// one past that, or is cut.
     #[crate::test]
     fn a_line_a_hair_over_its_room_is_whole(cx: &mut crate::TestAppContext) {
         let cx = cx.add_empty_window();
@@ -1698,8 +1697,8 @@ mod tests {
             };
             assert_eq!(said_at(false, -1.).0, 10.);
             assert_eq!(said_at(false, -2.).0, 20.);
-            assert_eq!(said_at(true, -2.).1, "ab cd");
-            assert!(said_at(true, -3.).1.ends_with('…'));
+            assert_eq!(said_at(true, -1.).1, "ab cd");
+            assert!(said_at(true, -2.).1.ends_with('…'));
         });
     }
 

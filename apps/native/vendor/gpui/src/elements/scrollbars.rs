@@ -153,10 +153,27 @@ const AGAIN: Duration = Duration::from_millis(50);
 const STAYS: Duration = Duration::from_millis(500);
 const FADES: Duration = Duration::from_millis(250);
 
+/// What a window is drawn on, which scrollbars are measured by.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Screen {
+    /// How many of its pixels are one of the window's px.
+    pub scale: f32,
+    /// How far the window is zoomed, which a scrollbar is not.
+    pub zoom: f32,
+}
+
+impl Screen {
+    /// `length` of the screen's px as the whole pixels it is drawn over, in the window's px: Chromium's theme rounds how
+    /// thick a scrollbar is, and how far in its thumb is, to the pixels of the display.
+    fn whole(self, length: f32) -> Pixels {
+        px((length * self.scale / self.zoom).round() / self.scale)
+    }
+}
+
 /// The room scrollbars beside the content take, asked of the layout for a box that scrolls: nothing for overlays, for
 /// one that shows none, or in an app that shows none. As thick on the screen however far the window is zoomed, as in
 /// Chromium.
-pub(crate) fn reserve(style: &mut Style, zoom: f32, cx: &App) {
+pub(crate) fn reserve(style: &mut Style, screen: Screen, cx: &App) {
     if style.overflow.x != Overflow::Scroll && style.overflow.y != Overflow::Scroll {
         return;
     }
@@ -167,7 +184,7 @@ pub(crate) fn reserve(style: &mut Style, zoom: f32, cx: &App) {
     if size == ScrollbarSize::None || look == ScrollbarLook::Overlay {
         return;
     }
-    let thick = px(look.thickness(size == ScrollbarSize::Thin) / zoom);
+    let thick = screen.whole(look.thickness(size == ScrollbarSize::Thin));
     let gutter = style.scrollbar_gutter.unwrap_or(ScrollbarGutter::Auto);
     if look == ScrollbarLook::Hidden && gutter == ScrollbarGutter::Auto {
         return;
@@ -192,7 +209,7 @@ pub(crate) struct Gutter {
 }
 
 /// The room `style`'s vertical scrollbar takes: none for overlays, or in an app that shows none.
-pub(crate) fn gutter(style: &Style, zoom: f32, cx: &App) -> Gutter {
+pub(crate) fn gutter(style: &Style, screen: Screen, cx: &App) -> Gutter {
     let thick = (cx.scrollbars)
         .filter(|(_, look)| *look != ScrollbarLook::Overlay)
         .and_then(|(scrollbars, look)| match scrollbars.size_in(style) {
@@ -200,7 +217,7 @@ pub(crate) fn gutter(style: &Style, zoom: f32, cx: &App) -> Gutter {
             size => Some(look.thickness(size == ScrollbarSize::Thin)),
         });
     Gutter {
-        thick: px(thick.unwrap_or(0.) / zoom),
+        thick: screen.whole(thick.unwrap_or(0.)),
         when: style.scrollbar_gutter.unwrap_or(ScrollbarGutter::Auto),
         hidden: (cx.scrollbars).is_some_and(|(_, look)| look == ScrollbarLook::Hidden),
     }
@@ -312,7 +329,8 @@ impl Bar {
             button
         };
         let track = (start + button, (length - 2. * button).max(0.));
-        let long = round(visible / (visible + max) * track.1).max(round(look.least_thumb(thin) * unit));
+        let long =
+            round(visible / (visible + max) * track.1).max(round(look.least_thumb(thin) * unit));
         let thumb = (max > 0. && long < track.1).then(|| {
             let travel = track.1 - long;
             let at = (offset * travel / max * scale).floor() / scale;
@@ -374,11 +392,15 @@ impl Bar {
     /// Where the thumb is painted: inside the length it moves by, and between the scrollbar's sides.
     fn painted_thumb(&self, (start, long): (f32, f32), scale: f32) -> Bounds<Pixels> {
         let of = |px: f32| px * self.unit;
-        let whole = of(self.look.thickness(self.thin));
+        let screen = Screen {
+            scale,
+            zoom: 1. / self.unit,
+        };
+        let whole = f32::from(screen.whole(self.look.thickness(self.thin)));
         match self.look {
             ScrollbarLook::Classic => {
-                let thick = of(if self.thin { 6. } else { 9. });
-                self.piece((start, long), (whole - thick) / 2., thick)
+                let beside = f32::from(screen.whole(if self.thin { 2. } else { 3. }));
+                self.piece((start, long), beside, whole - 2. * beside)
             }
             ScrollbarLook::Beside => {
                 let (near, far) = if self.thin { (2., 3.) } else { (4., 3.) };
@@ -417,7 +439,7 @@ impl Bar {
         }
         let button = self.track.0 - f32::from(self.bounds.origin.along(self.axis));
         if button > 0. {
-            let whole = self.look.thickness(self.thin) * self.unit;
+            let whole = f32::from(self.bounds.size.along(self.axis.invert()));
             for (arrow, start) in [
                 (Part::Back, self.track.0 - button),
                 (Part::Forward, self.track.0 + self.track.1),
@@ -720,7 +742,7 @@ pub(crate) fn prepaint(
     let thin = size == ScrollbarSize::Thin;
     let color = style.scrollbar_color.unwrap_or(scrollbars.color);
     let unit = 1. / window.page_zoom();
-    let thick = px(look.thickness(thin) * unit);
+    let thick = window.screen().whole(look.thickness(thin));
     let inside = scrolling.inside;
     let both = shows(Axis::Vertical) && shows(Axis::Horizontal);
     let scale = window.scale_factor();
@@ -1863,6 +1885,38 @@ mod tests {
         assert_eq!(end.thumb, Some((144., 44.)));
         let long = bar(ScrollbarLook::Classic, false, 0., 1_000_000.);
         assert_eq!(long.thumb, Some((18., 17.)));
+    }
+
+    /// How thick Chromium draws a thin scrollbar and its thumb on a display of each scale, in the display's pixels: read
+    /// from headless Chromium.
+    #[test]
+    fn a_scrollbar_is_whole_pixels_thick_as_chromiums_is() {
+        for (scale, thick, thumb) in [
+            (1., 10., 6.),
+            (1.1, 11., 7.),
+            (1.25, 13., 7.),
+            (1.5, 15., 9.),
+            (1.75, 18., 10.),
+            (2., 20., 12.),
+            (3., 30., 18.),
+        ] {
+            let screen = Screen { scale, zoom: 1. };
+            let room = screen.whole(ScrollbarLook::Classic.thickness(true));
+            assert_eq!((f32::from(room) * scale).round(), thick, "at {scale}");
+            let drawn =
+                bar(ScrollbarLook::Classic, true, 0., 800.).painted_thumb((12., 44.), scale);
+            assert_eq!(
+                (f32::from(drawn.size.width) * scale).round(),
+                thumb,
+                "at {scale}"
+            );
+        }
+        // Zoomed, a window's scrollbar stays as thick on the screen.
+        let zoomed = Screen {
+            scale: 2.5,
+            zoom: 2.,
+        };
+        assert_eq!(zoomed.whole(10.) * 2.5, px(13.));
     }
 
     #[test]

@@ -76,6 +76,12 @@ with the next native release, whose `latest*.yml` names the newest Electron vers
    but [both flags can still change](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases).
    Homebrew hears only a release being published, so then run `gh workflow run homebrew-tap.yml --ref main -f tag=v0.15.0`.
 
+   **For the testers,** with a lead at work, what no runner can be put through ([the rest was](shell.md#what-a-computer-goes-through-while-althar-is-open)):
+   - a real sleep of some hours, a Mac's lid closed and a Windows computer's, and the wake;
+   - on Windows, a second monitor at another scale, plugged in and unplugged with the window on it; the network gone and back; a real
+     driver's reset (Win+Ctrl+Shift+B);
+   - on a Mac with two graphics cards, the change from one to the other; on any, a real monitor rather than a virtual one.
+
 **The web engine** is fetched from CEF's CDN when a page is first opened; all four archives were there today. **The owner decides**
 whether to host a copy, some 800 MB a version, before a build is taken down there. Until then an app that hasn't fetched it depends on it.
 

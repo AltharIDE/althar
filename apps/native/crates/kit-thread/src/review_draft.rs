@@ -105,6 +105,9 @@ pub struct ReviewDraftProps {
     /// A save is under way: the form's save button shows it.
     #[serde(default)]
     pub saving: bool,
+    /// The change that was being saved didn't go through: the form stays, on what the person wrote.
+    #[serde(default)]
+    pub refused: bool,
 }
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -467,15 +470,15 @@ impl ReviewDraft {
         let posting = props.state == ReviewDraftState::Posting;
         let failed = props.state == ReviewDraftState::Failed;
         let unsure = props.state == ReviewDraftState::Uncertain;
-        let saving = props.saving;
+        let (saving, refused) = (props.saving, props.refused);
         let verdict = props.verdict;
         // The Edit button, which the form stands in for and gives focus back to (`useRefocus`).
         let edit = focus_handle(&named(&id, "edit"), window, cx);
         let (open, missing, closed) = kept.update(cx, |kept, _| {
-            // saved: the form stays while the save is under way, and closes once it isn't
+            // saved: the form stays while the save is under way, and closes once it isn't, unless it didn't go through
             if kept.sent && !saving {
                 kept.sent = false;
-                kept.editing = false;
+                kept.editing = refused;
             }
             // a verdict chosen answers what was missing
             if kept.missing && verdict.is_some() {
@@ -1206,6 +1209,37 @@ mod tests {
         press(Role::Button, t.cancel, cx);
         assert!(find(Role::Form, t.editing, cx).is_none());
         assert!(log.borrow().change.is_empty());
+    }
+
+    #[test]
+    fn stays_open_on_what_was_written_where_the_save_didnt_go_through() {
+        let t = words().kit.thread.review_draft;
+        let (shown, log) = show(
+            ReviewDraftProps {
+                refused: true,
+                ..pending()
+            },
+            With {
+                change: true,
+                ..With::default()
+            },
+        );
+        let mut app = app();
+        let cx = open(&mut app, draw(&shown, &log));
+        press(Role::Button, t.edit, cx);
+        press(Role::MultilineTextInput, t.summary_label, cx);
+        cx.simulate_input("Soon.");
+        press(Role::Button, t.save, cx);
+        frame(cx);
+        assert!(find(Role::Form, t.editing, cx).is_some());
+        // Saved again as it stands: nothing of it went.
+        rerender(&shown, cx, |props, _| props.refused = false);
+        press(Role::Button, t.save, cx);
+        frame(cx);
+        assert!(find(Role::Form, t.editing, cx).is_none());
+        let log = log.borrow();
+        assert_eq!(log.change.len(), 2);
+        assert_eq!(log.change[0], log.change[1]);
     }
 
     #[test]
