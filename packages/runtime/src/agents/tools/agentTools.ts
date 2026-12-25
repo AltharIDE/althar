@@ -286,6 +286,8 @@ export const commandEnv = (
     ...Object.fromEntries(defined(kept)),
     ...Object.fromEntries(defined(places)),
     HOME: homeDir,
+    // Windows' name for it, which is what a program there goes by.
+    ...(inherited['USERPROFILE'] === undefined ? {} : { USERPROFILE: homeDir }),
     // Codex's home where its settings were read: the configured one, else the home's own.
     CODEX_HOME: env['CODEX_HOME'] || join(homeDir, '.codex'),
     PATH: agentPath(homeDir, env['PATH'] ?? inherited['PATH']),

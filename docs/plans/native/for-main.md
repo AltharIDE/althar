@@ -1,7 +1,7 @@
 # The mends of Electron, for main
 
 What was found in the Electron app and `packages/ui` while the native app was made, each a commit of its own with its test.
-They apply in this order to main at c7a466b34, by `git cherry-pick`, with a hand on three of them. "Nothing" means that one
+They apply in this order to main at c7a466b34, by `git cherry-pick`, with a hand on four of them. "Nothing" means that one
 applies to that main by itself as well, whichever of the others are there.
 
 | | Commit | What it mends | Stands on |
@@ -38,8 +38,15 @@ applies to that main by itself as well, whichever of the others are there.
 | 30 | c82d7b9cb | Preferences that can't be read are never written over | nothing |
 | 31 | 9516ce823 | A worker's host key is added to known_hosts, never written over it | nothing |
 | 32 | 00fe474b0 | A worker's preview says its page stopped, and loads it again | nothing |
+| 33 | 4f72f39a1 | Trying again on a profile in use starts a runtime where the one that said so has gone | nothing |
+| 34 | a4a131c22 | A page that crashes as it is drawn fails its screenshot or download at once | nothing |
+| 35 | 3db23ed94 | A second start leaves an unpacked AppImage's files to the Althar that is open | nothing |
+| 36 | e7230cf62 | Althar opened while it quits opens once it has gone | 3db23ed94: conflicts without it, and **see 4** |
+| 37 | f3163e08f | A few bytes in a terminal no longer hold the window: repeats and marks are kept to what a program means | nothing |
+| 38 | 47c6707b9 | A new aside's first words take the pictures, files and comments beside them | 288c70065: conflicts without it |
+| 39 | d2ca86dff | A command or site the sandbox's list didn't keep is there again to add | 40e312b4a: conflicts without it |
 
-Three need a hand:
+Four need a hand:
 
 1. **ab9b481f4** conflicts in `packages/ui/src/screens/YourAccount/KeptField.tsx`, after be1430a72. The file as it is with
    both: `git checkout 6c18b4b5e -- packages/ui/src/screens/YourAccount/KeptField.tsx`.
@@ -49,6 +56,9 @@ Three need a hand:
    new test's four calls become `act(() => void model().setName(…))` and `setHandle(…)`: act waits on a promise given back
    to it, and every test after fails. The shared branch has both files as they should be, but for what else it has.
 3. **10eadc645** conflicts on `apps/desktop/e2e/commentAsItChanges.spec.ts`, which main doesn't have: `git rm` it.
+4. **e7230cf62** picks cleanly, but what it adds to `apps/desktop/e2e/quit.spec.ts` is written for the shared end-to-end
+   driver, below, and fails the type check: put main's back (`git checkout origin/main -- apps/desktop/e2e/quit.spec.ts`,
+   then `git commit --amend --no-edit`), and bring its case with the driver.
 
 Left out: 96a591b76 (the spec of a comment half written as the file changes) and e478b082e (the questions' spec) stand on
 the end-to-end driver both apps share, `apps/desktop/e2e/driver`, and go to main with it. 2604f7545 and e6523c39e are the
@@ -58,5 +68,6 @@ same mend as 0d4e88237, made on other branches.
 
 The whole stack was made in a worktree on that main. At each commit, the check (types, lint, format) of `packages/ui` and
 `apps/desktop`, and the counts that may only fall, pass, but for 10eadc645, whose types the next one mends. At its end, the
-tests of every file it touches pass: 233 in 20 files of `packages/ui`, 956 in 30 of `apps/desktop`. Not run: the other
+tests of every file it touches pass: 237 in 21 files of `packages/ui`, and all 34 files of
+`apps/desktop`, `profileInUse.test.tsx` on Node 24 alone, as the repository asks: it doesn't load on 22. Not run: the other
 packages' tests, coverage, and the end-to-end specs.

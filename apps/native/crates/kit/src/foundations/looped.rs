@@ -287,7 +287,8 @@ impl Element for MovedByScene {
         });
         if !moves {
             self.by.0.set(false);
-            window.request_animation_frame();
+            let view = window.current_view();
+            crate::observe::on_endless_frame(window, move |_, cx| cx.notify(view));
         }
     }
 }

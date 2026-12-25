@@ -517,6 +517,38 @@ thread_local! {
     static BY_SCRIPT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many it asked for by what never ends ([`never_ends`]).
     static ENDLESS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many frames each window has yet to draw for what never ends ([`on_endless_frame`]).
+    static AWAITED: std::cell::RefCell<std::collections::HashMap<gpui_kit::WindowId, usize>> =
+        std::cell::RefCell::default();
+}
+
+/// Runs `then` at the window's next frame, asked for by what never ends or a script of its own moves on the web: a spec
+/// that waits for the window to rest waits for no such frame ([`awaited_for_ever`]).
+pub fn on_endless_frame(
+    window: &gpui_kit::Window,
+    then: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) {
+    #[cfg(feature = "test-support")]
+    {
+        let id = window.window_handle().window_id();
+        AWAITED.with_borrow_mut(|awaited| *awaited.entry(id).or_default() += 1);
+        window.on_next_frame(move |window, cx| {
+            AWAITED.with_borrow_mut(|awaited| {
+                if let Some(count) = awaited.get_mut(&id) {
+                    *count -= 1;
+                }
+            });
+            then(window, cx);
+        });
+    }
+    #[cfg(not(feature = "test-support"))]
+    window.on_next_frame(then);
+}
+
+/// How many of the frames `window` waits for are for what never ends.
+#[cfg(feature = "test-support")]
+pub fn awaited_for_ever(window: gpui_kit::WindowId) -> usize {
+    AWAITED.with_borrow(|awaited| awaited.get(&window).copied().unwrap_or(0))
 }
 
 /// Told as a part asks for its next frame, where what moves it goes on for ever, an endless animation of the page's: a play

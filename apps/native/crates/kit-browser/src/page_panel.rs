@@ -286,7 +286,12 @@ fn dressed_icon(button: IconButton, class: &'static str) -> OpenWith {
         if let Some(expanded) = opening.expanded {
             button = button.expanded(expanded);
         }
-        (dress(class, button, None), true)
+        // On the button itself, so the kit's own rules are weighed against the class as the web weighs them: open, its
+        // `.default[aria-expanded='true']` outranks the ink the class has it in at rest.
+        if !class.is_empty() {
+            button = button.dressed(move |root| root.class(&STYLES, class));
+        }
+        (button.into_any_element(), true)
     }))
 }
 

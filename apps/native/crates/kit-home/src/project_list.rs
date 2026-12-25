@@ -239,9 +239,12 @@ fn row(
         (true, true) => "item quietItem withMenu",
     };
     let body = |row: El| {
-        let mut words_el = el(&STYLES, "words")
-            .tag("span")
-            .child(el(&STYLES, "name").tag("span").text(name.clone()));
+        let mut words_el = el(&STYLES, "words").tag("span").child(
+            el(&STYLES, "name")
+                .attr("dir", "auto")
+                .tag("span")
+                .text(name.clone()),
+        );
         if let Some(said) = &said {
             words_el = words_el.child(el(&STYLES, "said").tag("span").text(said.clone()));
         }

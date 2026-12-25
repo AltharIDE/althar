@@ -170,6 +170,7 @@ pub fn card_title(
 ) -> El {
     let Some(open) = on_open else {
         return el(&BOARD, "cardTitle")
+            .attr("dir", "auto")
             .tag("span")
             .attr("title", title.clone())
             .text(title);
@@ -192,6 +193,7 @@ pub fn card_title(
     }
     .build(window, cx);
     el(&BOARD, "cardTitle open")
+        .attr("dir", "auto")
         .tag("button")
         .attr("type", "button")
         .attr("title", title.clone())
