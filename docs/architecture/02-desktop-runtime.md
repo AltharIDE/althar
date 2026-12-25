@@ -651,8 +651,9 @@ in [foundations](../decisions/foundations.md#only-the-current-controller-writes-
   refusal goes through `refuse`: appended and synced to a file beside the
   store (`<store>.refused-writes.jsonl`) before the caller is told, since the
   store's writer is held by the transaction being taken back, then written to
-  the store by a loop of its own, which empties the file. A launch starts by
-  writing what an earlier one left there.
+  the store by a loop of its own. Only what the store has leaves the file: a
+  line it won't take stays and is tried again, and a launch starts by writing
+  what an earlier one left there.
 - What a controller writes to its run beside an attempt's state, and each
   guard that asks whether the run is still going before a write (`going`),
   asks whether the run was taken over (`runRefuses`): then it is refused and
@@ -665,7 +666,9 @@ in [foundations](../decisions/foundations.md#only-the-current-controller-writes-
   up, so its generation records which of the thread's controllers it was, on
   its turns and processes too. A step's report is checked against it in the
   transaction that would write it (`sessionRefuses`): from a session a later
-  one took the thread from, it is refused and kept. A process no attempt or
+  one took the thread from, it is refused and kept. A session takes the thread
+  as it connects (`external_session_id`), so a replacement whose start failed
+  took nothing, and the lead it was to replace reports as before. A process no attempt or
   session owns, a probe, a judge's call, a setup, the project run by hand,
   keeps no generation.
 

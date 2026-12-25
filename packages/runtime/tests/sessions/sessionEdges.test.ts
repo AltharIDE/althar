@@ -17,6 +17,7 @@ import { Instance } from '../../src/store/instance/instance'
 import { Plans } from '../../src/workflow/plans/plans'
 import { Projects } from '../../src/workspace/projects/projects'
 import * as Runtime from '../../src/runtime'
+import { sessionRefuses } from '../../src/store/records/generations'
 import { Sessions } from '../../src/sessions/sessions'
 import type { ToolAccess } from '../../src/agents/tools/toolServer'
 import { callTool, items, notices, repository, runtime, task, until } from '../support/support'
@@ -164,6 +165,10 @@ describe('a lead whose folder moved', () => {
       yield* until(notices(threadId), (rows) => rows.some((notice) => notice.title === "Fake codex couldn't start."))
       yield* until(sessionsOn(threadId), (rows) => rows[1]?.state === 'failed')
       assert.lengthOf(yield* prompts(threadId), 1)
+      // The replacement never took the thread, though its row is a controller generation up: the lead it was to replace has
+      // the thread back, and what it reports is still its own to report (store/records/generations.ts).
+      const [lead] = yield* sessionsOn(threadId)
+      assert.isFalse(yield* sessionRefuses(lead?.id ?? '', { by: 'sessionEdges.test' }))
 
       // A workable model and a new message retry the replacement, including the message that was waiting.
       yield* sessions.setModel({ threadId, model: 'small' })
@@ -172,6 +177,9 @@ describe('a lead whose folder moved', () => {
       const [old, , replacement] = yield* sessionsOn(threadId)
       assert.strictEqual(old?.state, 'superseded')
       assert.strictEqual(replacement?.state, 'active')
+      // Once a replacement has connected, the thread is its: what the old lead would still report is an older controller's.
+      assert.isTrue(yield* sessionRefuses(old?.id ?? '', { by: 'sessionEdges.test' }))
+      assert.isFalse(yield* sessionRefuses(replacement?.id ?? '', { by: 'sessionEdges.test' }))
       const [, next] = yield* prompts(threadId)
       assert.strictEqual(next?.providerSessionId, replacement?.id)
       assert.match(next?.prompt ?? '', /Read this in the new folder\.\n\nTry now\.$/)
