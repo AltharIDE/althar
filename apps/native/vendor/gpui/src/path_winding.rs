@@ -65,6 +65,8 @@ pub(crate) struct PathTiles {
     tiles: Vec<PathTile>,
     /// Every tile's curve list, concatenated.
     curves: Vec<PathCurve>,
+    /// What they come to as a number, once that has been asked.
+    number: std::cell::OnceCell<u64>,
 }
 
 impl PathTiles {
@@ -85,6 +87,11 @@ impl PathTiles {
 
     pub(crate) fn curves(&self) -> &[PathCurve] {
         &self.curves
+    }
+
+    /// What they come to as a number, by `read` where it hasn't been asked: they never change once they are painted.
+    pub(crate) fn number(&self, read: impl FnOnce() -> u64) -> u64 {
+        *self.number.get_or_init(read)
     }
 
     /// Drops the tiles that lie entirely outside `mask`.
@@ -117,6 +124,7 @@ pub(crate) fn bin(curves: &[PathCurve], even_odd: bool, scale: f32) -> PathTiles
             bounds: Bounds::from_corners(device(min), device(max)),
             tiles,
             curves,
+            number: std::cell::OnceCell::new(),
         }
     })
 }
