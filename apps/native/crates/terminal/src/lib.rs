@@ -20,4 +20,4 @@ mod emulator;
 mod keys;
 mod pane;
 
-pub use pane::{Options, Pane, Terminal, WeakTerminal};
+pub use pane::{Options, Pane, Terminal, WeakTerminal, bind_keys};
