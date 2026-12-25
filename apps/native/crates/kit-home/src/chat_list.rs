@@ -14,7 +14,7 @@ use std::rc::Rc;
 use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
     control::focus_handle,
-    css::{El, Module, Near, State, el},
+    css::{Module, Near, State, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
     motion::list_motion::{Lists, Options, list_motion},
@@ -360,19 +360,18 @@ fn rows(
         window,
         cx,
     );
-    let drawn = near.rows();
-    let items: Vec<_> = (chats[drawn.clone()].iter().zip(drawn))
-        .map(|(chat, at)| {
+    let items: Vec<_> = chats[near.rows()]
+        .iter()
+        .map(|chat| {
             let current = open == Some(&chat.id);
-            // Each is made on its own, to move, so it says which of the rows it is.
-            let item = row(list, chat, current, ways, window, cx).among(at, chats.len());
+            let item = row(list, chat, current, ways, window, cx);
             // As it fades where it stood, drawn with nothing to press.
             let (list, still) = (list.clone(), chat.clone());
             let copy = move |window: &mut Window, cx: &mut App| {
                 row(&list, &still, current, &RowWays::default(), window, cx).into_any_element()
             };
             let item = div().w_full().child(item);
-            El::new().element(lists.item(chat.id.clone(), item).copy(copy))
+            lists.item(chat.id.clone(), item).copy(copy)
         })
         .collect();
     let rows = el(&STYLES, "rows")
