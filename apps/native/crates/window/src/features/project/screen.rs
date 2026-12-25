@@ -593,6 +593,11 @@ impl ProjectScreen {
         }
     }
 
+    /// The automation open in Automations, as an address names it.
+    pub fn automation(&self, cx: &App) -> Option<String> {
+        self.automations.read(cx).asked()
+    }
+
     /// What its address asks, taken anew at each visit: a room, of its settings a section, and of its automations the one
     /// open.
     pub fn visited(&mut self, search: &ProjectSearch, visit: u32, cx: &mut Context<ProjectScreen>) {
@@ -607,10 +612,7 @@ impl ProjectScreen {
         }
         if let Some(automation) = &search.automation {
             self.automations
-                .update(cx, |all, cx| match automation.as_str() {
-                    "new" => all.open_new(None, cx),
-                    one => all.open(one, cx),
-                });
+                .update(cx, |all, cx| all.visit(automation, cx));
         }
     }
 
