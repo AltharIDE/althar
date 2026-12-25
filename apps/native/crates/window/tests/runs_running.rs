@@ -661,3 +661,37 @@ fn searches_the_host_for_words_and_never_for_a_number() {
         assert!(!searchable(none), "{none}");
     }
 }
+
+#[test]
+fn searches_for_what_was_typed_before_the_remotes_answered() {
+    let screen = Screen::one(None);
+    screen.offers(
+        json!([refs("kestrel-api", json!([]), &["main"], true)]),
+        json!([refs(
+            "kestrel-api",
+            json!([pull(7, "Older one")]),
+            &[],
+            false
+        )]),
+    );
+    screen.opened.calls.hold("GetRunnableRefs");
+    screen.running.opens(true);
+    screen.opened.runtime.run();
+    screen.running.types("older");
+    screen.opened.runtime.adjust(300);
+    assert!(screen.opened.calls.let_go("GetRunnableRefs"));
+    screen.opened.runtime.run();
+    let asked = screen.opened.calls.made_of("GetRunnableRefs");
+    assert_eq!(asked.len(), 2, "searched, now it says there is more");
+    assert_eq!(asked[1]["text"], "older");
+    screen.opened.calls.let_go("GetRunnableRefs");
+    screen.opened.runtime.run();
+    let now = screen.running.switcher().expect("on the project");
+    assert!(!now.searching);
+    assert!(
+        now.remote
+            .expect("asked")
+            .iter()
+            .any(|one| matches!(one, BranchChoice::Pull { number: 7, .. }))
+    );
+}

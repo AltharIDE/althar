@@ -22,6 +22,8 @@ const LINE: f32 = 1.55;
 struct Kept {
     editing: bool,
     draft: SharedString,
+    /// What the edit began from: the prompt, or the words that didn't go through.
+    from: SharedString,
     /// Done on a blank prompt keeps it open, saying why.
     blank: bool,
     /// Which edit this is: the field starts at the prompt again with each.
@@ -40,6 +42,7 @@ struct Kept {
 pub(super) struct Prompt {
     pub id: ElementId,
     pub prompt: SharedString,
+    pub unsent: Option<SharedString>,
     pub kept: bool,
     pub writing: bool,
     pub missing: bool,
@@ -113,13 +116,14 @@ impl Prompt {
         }
         state.update(cx, |kept, _| kept.writing = false);
 
-        let (editing, blank, opening, back) = {
+        let (editing, blank, opening, back, from) = {
             let kept = state.read(cx);
-            (kept.editing, kept.blank, kept.opening, kept.back)
+            let from = kept.from.clone();
+            (kept.editing, kept.blank, kept.opening, kept.back, from)
         };
         if editing && let Some(on) = self.on_change.clone() {
             let typing = state.clone();
-            let field = area(named(&id, format!("edit-{opening}")), &t, &prompt, blank)
+            let field = area(named(&id, format!("edit-{opening}")), &t, &from, blank)
                 .attr("data-own-escape", "")
                 .focus_when(focus.clone())
                 .on_change(move |value, window, cx| {
@@ -203,12 +207,14 @@ impl Prompt {
         };
         if self.on_change.is_some() {
             let state = state.clone();
+            let from = self.unsent.unwrap_or(prompt);
             line = line.text(" ").inline(
                 LinkButton::new(named(&id, "edit"), t.edit)
                     .track_focus(&edit)
                     .on_click(move |_, window, cx| {
                         state.update(cx, |kept, cx| {
-                            kept.draft = prompt.clone();
+                            kept.draft = from.clone();
+                            kept.from = from.clone();
                             kept.editing = true;
                             kept.opening += 1;
                             kept.focus.set(true);

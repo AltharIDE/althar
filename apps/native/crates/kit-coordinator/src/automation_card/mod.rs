@@ -96,6 +96,8 @@ pub struct AutomationCardProps {
     pub project: SharedString,
     /// What each run is asked, as the person would say it to the coordinator.
     pub prompt: SharedString,
+    /// The prompt last given it, where that didn't go through: what Edit begins from.
+    pub prompt_unsent: Option<SharedString>,
     pub stage: AutomationStage,
     /// Changed, and still on: the change holds from its next run.
     pub holds: bool,
@@ -415,6 +417,7 @@ impl RenderOnce for AutomationCard {
             prompt::Prompt {
                 id: named(&id, "prompt"),
                 prompt: props.prompt.clone(),
+                unsent: props.prompt_unsent.clone(),
                 kept,
                 writing: props.writing,
                 missing: props.prompt_missing,
