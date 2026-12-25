@@ -208,6 +208,12 @@ fn statics(text: &str) -> Vec<String> {
         let of = line.strip_prefix("impl ")?.split_once("Global for ")?.1;
         Some(of.split([' ', '<']).next()?.to_owned())
     }));
+    found.extend((text.split("noted::<").skip(1)).filter_map(|of| {
+        let name = of.split([',', '>']).next()?;
+        name.chars()
+            .all(char::is_alphanumeric)
+            .then(|| name.to_owned())
+    }));
     found
 }
 
