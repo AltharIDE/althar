@@ -14,25 +14,27 @@ a frame took is freed before the next is submitted; and it has whoever presents 
 does. GPUI_KEEP_FRAME=0 or 1 says whether to, and GPUI_CHECK_KEPT_FRAME holds every frame of the
 headless renderer to the same drawn whole.
 ---
- gpui/src/damage.rs                           | 1086 ++++++++++++++++++
+ gpui/src/damage.rs                           | 1134 ++++++++++++++++++
  gpui/src/gpui.rs                             |    2 +
- gpui/src/scene.rs                            |   17 +-
+ gpui/src/path_winding.rs                     |    8 +
+ gpui/src/scene.rs                            |   37 +-
+ gpui/src/stacking.rs                         |   16 +-
  gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs |    3 +
  gpui_renderer_wgpu/src/kept_frame.rs         |  238 ++++
  gpui_renderer_wgpu/src/presenter.rs          |   63 +
  gpui_renderer_wgpu/src/wgpu_atlas.rs         |   14 +-
- gpui_renderer_wgpu/src/wgpu_renderer.rs      |  589 ++++++++--
- 8 files changed, 1890 insertions(+), 122 deletions(-)
+ gpui_renderer_wgpu/src/wgpu_renderer.rs      |  589 +++++++--
+ 10 files changed, 1976 insertions(+), 128 deletions(-)
  create mode 100644 gpui/src/damage.rs
  create mode 100644 gpui_renderer_wgpu/src/kept_frame.rs
  create mode 100644 gpui_renderer_wgpu/src/presenter.rs
 
 diff --git a/gpui/src/damage.rs b/gpui/src/damage.rs
 new file mode 100644
-index 0000000..583807e
+index 0000000..5c0e2fb
 --- /dev/null
 +++ b/gpui/src/damage.rs
-@@ -0,0 +1,1086 @@
+@@ -0,0 +1,1134 @@
 +//! What changed from one frame to the next, told from the two scenes alone, for a renderer that keeps its last frame and
 +//! draws only that.
 +//!
@@ -118,6 +120,19 @@ index 0000000..583807e
 +    moved: Vec<u64>,
 +    /// Those drawn again, whatever their numbers say.
 +    forced: Vec<bool>,
++    search: Search,
++}
++
++/// What [`Squares::moved`] looks through, kept for its room: while something scrolls, every frame looks.
++#[derive(Default)]
++struct Search {
++    /// Which items of the last frame, and of this one, are in squares that changed.
++    last: Vec<u32>,
++    now: Vec<u32>,
++    /// Where each was in the last frame, along the way looked in, and what it was cut to.
++    places: FxHashMap<u64, SmallVec<[(f32, Bounds<ScaledPixels>); FEW]>>,
++    /// How many moved by how much, in which mask.
++    votes: FxHashMap<(i32, [u32; 4]), usize>,
 +}
 +
 +/// What a frame draws, in order, and what that comes to in each square.
@@ -197,7 +212,7 @@ index 0000000..583807e
 +        let mut moved = None;
 +        let of = |changed: &[bool]| changed.iter().filter(|changed| **changed).count();
 +        if of(&changed) as f32 > count as f32 * WORTH_MOVING
-+            && let Some(found) = self.moved(&changed, grid)
++            && let Some(found) = self.look_for_moved(&changed, grid)
 +        {
 +            grid.fold_moved(&self.last, &found, &mut self.moved);
 +            let after = self.changed(&self.moved);
@@ -229,28 +244,45 @@ index 0000000..583807e
 +
 +    /// The part of the last frame that shows in this one somewhere else, as what scrolls does: by how much most of what is
 +    /// drawn in the squares that changed has moved, up or down or else sideways, and in what it is cut to.
-+    fn moved(&self, changed: &[bool], grid: Grid) -> Option<Moved> {
-+        let within = |item: &&Item| {
-+            let mut some = false;
-+            grid.each(item.drawn, |square| some |= changed[square]);
-+            some
++    fn look_for_moved(&mut self, changed: &[bool], grid: Grid) -> Option<Moved> {
++        let mut search = std::mem::take(&mut self.search);
++        let found = self.moved(&mut search, changed, grid);
++        self.search = search;
++        found
++    }
++
++    fn moved(&self, search: &mut Search, changed: &[bool], grid: Grid) -> Option<Moved> {
++        let Search {
++            last,
++            now,
++            places,
++            votes,
++        } = search;
++        let within = |items: &[Item], found: &mut Vec<u32>| {
++            found.clear();
++            found.extend((0..).zip(items).filter_map(|(index, item)| {
++                let mut some = false;
++                grid.each(item.drawn, |square| some |= changed[square]);
++                some.then_some(index)
++            }));
 +        };
-+        let last: Vec<&Item> = self.last.items.iter().filter(within).collect();
-+        let now: Vec<&Item> = self.now.items.iter().filter(within).collect();
++        within(&self.last.items, last);
++        within(&self.now.items, now);
 +        [1, 0].into_iter().find_map(|along| {
 +            let across = 1 - along;
 +            let key = |item: &Item| mix(item.number, u64::from(item.at[across].to_bits()));
-+            let mut places: FxHashMap<u64, SmallVec<[(f32, Bounds<ScaledPixels>); 2]>> =
-+                FxHashMap::default();
-+            for item in &last {
++            places.clear();
++            for index in last.iter() {
++                let item = &self.last.items[*index as usize];
 +                let those = places.entry(key(item)).or_default();
 +                // A letter is in many lines: a few of them say as much as all.
 +                if those.len() < FEW {
 +                    those.push((item.at[along], item.mask));
 +                }
 +            }
-+            let mut votes: FxHashMap<(i32, [u32; 4]), usize> = FxHashMap::default();
-+            for item in &now {
++            votes.clear();
++            for index in now.iter() {
++                let item = &self.now.items[*index as usize];
 +                for (was, mask) in places.get(&key(item)).into_iter().flatten() {
 +                    let by = item.at[along] - was;
 +                    if by != 0. && by.fract() == 0. && *mask == item.mask {
@@ -260,7 +292,7 @@ index 0000000..583807e
 +                    }
 +                }
 +            }
-+            let ((by, mask), votes) = (votes.into_iter())
++            let ((by, mask), votes) = (votes.drain())
 +                .max_by_key(|((by, _), votes)| (*votes, std::cmp::Reverse(by.abs())))?;
 +            if votes < 4 {
 +                return None;
@@ -571,8 +603,22 @@ index 0000000..583807e
 +        }
 +    }
 +
-+    fn sides_of(self, square: usize) -> [f32; 4] {
-+        let (row, column) = (square as i32 / self.columns, square as i32 % self.columns);
++    /// Has `item` show in each square of `squares` it is in and that `takes` it.
++    fn show(self, item: &Item, squares: &mut [u64], takes: impl Fn(i32, i32) -> bool) {
++        let Some([left, top, right, bottom]) = covers(item.drawn, self) else {
++            return;
++        };
++        for row in top..=bottom {
++            for column in left..=right {
++                if takes(row, column) {
++                    let square = &mut squares[(row * self.columns + column) as usize];
++                    item.show(square, self.sides_of(row, column));
++                }
++            }
++        }
++    }
++
++    fn sides_of(self, row: i32, column: i32) -> [f32; 4] {
 +        let (right, bottom) = ((column + 1) * SIDE, (row + 1) * SIDE);
 +        // Those along the window's far sides are cut short by them.
 +        let (right, bottom) = (
@@ -586,9 +632,7 @@ index 0000000..583807e
 +        squares.clear();
 +        squares.resize((self.columns * self.rows) as usize, 0);
 +        for item in items {
-+            self.each(item.drawn, |square| {
-+                item.show(&mut squares[square], self.sides_of(square));
-+            });
++            self.show(item, squares, |_, _| true);
 +        }
 +    }
 +
@@ -628,21 +672,14 @@ index 0000000..583807e
 +        let [left, top] = moved.to.map(|side| side as i32 / SIDE);
 +        let right = (moved.to[0] + moved.size[0]).div_ceil(SIDE as u32) as i32;
 +        let bottom = (moved.to[1] + moved.size[1]).div_ceil(SIDE as u32) as i32;
-+        let within = |square: usize| {
-+            let (row, column) = (square as i32 / self.columns, square as i32 % self.columns);
-+            (left..right).contains(&column) && (top..bottom).contains(&row)
-+        };
++        let within =
++            |row: i32, column: i32| (left..right).contains(&column) && (top..bottom).contains(&row);
 +        for row in top..bottom {
 +            squares[(row * self.columns + left) as usize..(row * self.columns + right) as usize]
 +                .fill(0);
 +        }
 +        for item in &frame.items {
-+            let item = item.moved(by);
-+            self.each(item.drawn, |square| {
-+                if within(square) {
-+                    item.show(&mut squares[square], self.sides_of(square));
-+                }
-+            });
++            self.show(&item.moved(by), squares, within);
 +        }
 +    }
 +}
@@ -897,11 +934,23 @@ index 0000000..583807e
 +    number_of_bytes(&bytes[skip..])
 +}
 +
++/// Every byte of a frame goes through here each time one is drawn: in four chains side by side, which a processor does at
++/// once, where each step of one waits for the step before it.
 +fn number_of_bytes(bytes: &[u8]) -> u64 {
-+    let (words, rest) = bytes.as_chunks::<8>();
-+    let mut number = bytes.len() as u64;
-+    for word in words {
-+        number = mix(number, u64::from_ne_bytes(*word));
++    let word = |word: &[u8; 8]| u64::from_ne_bytes(*word);
++    let (blocks, rest) = bytes.as_chunks::<32>();
++    let mut chains = [1, 2, 3, 4].map(|chain| bytes.len() as u64 * 8 + chain);
++    for block in blocks {
++        let (words, _) = block.as_chunks::<8>();
++        for (chain, next) in chains.iter_mut().zip(words) {
++            *chain = mix(*chain, word(next));
++        }
++    }
++    let [one, two, three, four] = chains;
++    let mut number = mix(mix(one, two), mix(three, four));
++    let (words, rest) = rest.as_chunks::<8>();
++    for next in words {
++        number = mix(number, word(next));
 +    }
 +    rest.iter()
 +        .fold(number, |number, byte| mix(number, u64::from(*byte)))
@@ -915,8 +964,9 @@ index 0000000..583807e
 +                std::slice::from_raw_parts(those.as_ptr().cast::<u8>(), size_of_val(those))
 +            })
 +        }
-+        let (tiles, curves) = self.shape();
-+        mix(mix(bytes_of(&self.paint, 0), all(tiles)), all(curves))
++        // The shape is shared by the frames that show it, and as large as the path is: it is read once.
++        let shape = self.shape_number(|(tiles, curves)| mix(all(tiles), all(curves)));
++        mix(bytes_of(&self.paint, 0), shape)
 +    }
 +}
 +
@@ -1139,11 +1189,81 @@ index b4c2c15..6268956 100644
  pub use scene::*;
  pub use shared_uri::*;
  pub use spring::*;
+diff --git a/gpui/src/path_winding.rs b/gpui/src/path_winding.rs
+index 88a5f49..f63cfaa 100644
+--- a/gpui/src/path_winding.rs
++++ b/gpui/src/path_winding.rs
+@@ -65,6 +65,8 @@ pub(crate) struct PathTiles {
+     tiles: Vec<PathTile>,
+     /// Every tile's curve list, concatenated.
+     curves: Vec<PathCurve>,
++    /// What they come to as a number, once that has been asked.
++    number: std::cell::OnceCell<u64>,
+ }
+ 
+ impl PathTiles {
+@@ -87,6 +89,11 @@ impl PathTiles {
+         &self.curves
+     }
+ 
++    /// What they come to as a number, by `read` where it hasn't been asked: they never change once they are painted.
++    pub(crate) fn number(&self, read: impl FnOnce() -> u64) -> u64 {
++        *self.number.get_or_init(read)
++    }
++
+     /// Drops the tiles that lie entirely outside `mask`.
+     pub(crate) fn retain_visible(&mut self, mask: Bounds<ScaledPixels>) {
+         self.tiles.retain(|tile| {
+@@ -117,6 +124,7 @@ pub(crate) fn bin(curves: &[PathCurve], even_odd: bool, scale: f32) -> PathTiles
+             bounds: Bounds::from_corners(device(min), device(max)),
+             tiles,
+             curves,
++            number: std::cell::OnceCell::new(),
+         }
+     })
+ }
 diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
-index 761f02b..333a243 100644
+index 761f02b..22e3642 100644
 --- a/gpui/src/scene.rs
 +++ b/gpui/src/scene.rs
-@@ -2222,6 +2222,7 @@ impl<'a> Iterator for BatchIterator<'a> {
+@@ -822,7 +822,13 @@ impl Scene {
+         let order =
+             self.primitive_bounds
+                 .insert(layer.bounds, layer.max_kind, layer.max_shared_kind);
++        // Most are in no group that fades: as they are, without a list for each.
++        let plain = self.fading().is_none();
+         for index in layer.primitives.into_iter().flatten() {
++            if plain && let PaintOperation::Primitive(primitive) = &self.paint_operations[index] {
++                self.push_primitive(primitive.clone(), order);
++                continue;
++            }
+             for shown in self.faded(&self.paint_operations[index]) {
+                 match shown {
+                     PaintOperation::Primitive(primitive) => self.push_primitive(primitive, order),
+@@ -1250,6 +1256,13 @@ impl Scene {
+     }
+ 
+     fn replay_operations(&mut self, range: Range<usize>, prev_scene: &Scene) {
++        // Nothing around it says how a primitive looks, so it is kept as it is; but for a loop, which may start as it goes.
++        let plain = self.drained == 0.
++            && self.fades.is_empty()
++            && self.turn.is_none()
++            && self.ink.is_none()
++            && self.clip.is_none()
++            && self.cut.is_none();
+         for operation in &prev_scene.paint_operations[range] {
+             match operation {
+                 PaintOperation::Primitive(primitive) => {
+@@ -1258,6 +1271,8 @@ impl Scene {
+                         && let Some(animation) = prev_scene.animations.get(sprite.animation.index())
+                     {
+                         self.insert_animated_sprite(*sprite, *animation);
++                    } else if plain && self.loop_stack.is_empty() {
++                        self.keep(operation.clone());
+                     } else {
+                         self.insert_primitive(primitive.clone());
+                     }
+@@ -2222,6 +2237,7 @@ impl<'a> Iterator for BatchIterator<'a> {
      allow(dead_code)
  )]
  #[allow(missing_docs)]
@@ -1151,7 +1271,7 @@ index 761f02b..333a243 100644
  pub enum PrimitiveBatch {
      /// The backdrop at this index of the scene's.
      Backdrop(usize),
-@@ -2685,7 +2686,7 @@ pub struct Quad {
+@@ -2685,7 +2701,7 @@ pub struct Quad {
  
  impl Quad {
      /// Where it is one opaque colour, inside its borders and its corners, and which.
@@ -1160,7 +1280,7 @@ index 761f02b..333a243 100644
          let colour = self.background.as_solid().filter(|colour| colour.a >= 1.)?;
          let (corners, borders) = (&self.corner_radii, &self.border_widths);
          let round = (corners.top_left.max(corners.top_right))
-@@ -2970,6 +2971,11 @@ impl SpriteAnimationId {
+@@ -2970,6 +2986,11 @@ impl SpriteAnimationId {
      fn with(self, index: u32) -> Self {
          Self(index | (self.0 & Self::SHAPE))
      }
@@ -1172,13 +1292,18 @@ index 761f02b..333a243 100644
  }
  
  impl Default for SpriteAnimationId {
-@@ -3179,6 +3185,15 @@ impl PaintedPath {
+@@ -3179,6 +3200,20 @@ impl PaintedPath {
          self.tiles.tiles().len()
      }
  
 +    /// What it is drawn from, and where.
 +    pub(crate) fn shape(&self) -> (&[PathTile], &[PathCurve]) {
 +        (self.tiles.tiles(), self.tiles.curves())
++    }
++
++    /// What its shape comes to as a number, which `read` says of it, once.
++    pub(crate) fn shape_number(&self, read: impl FnOnce((&[PathTile], &[PathCurve])) -> u64) -> u64 {
++        self.tiles.number(|| read(self.shape()))
 +    }
 +
 +    pub(crate) fn painted(&self) -> Bounds<ScaledPixels> {
@@ -1188,6 +1313,63 @@ index 761f02b..333a243 100644
      pub fn append_to(
          &self,
          paints: &mut Vec<PathPaint>,
+diff --git a/gpui/src/stacking.rs b/gpui/src/stacking.rs
+index 209cc1e..cb3aa7d 100644
+--- a/gpui/src/stacking.rs
++++ b/gpui/src/stacking.rs
+@@ -2,8 +2,12 @@
+ //! ([`crate::Window::with_stacking`]).
+ 
+ use crate::scene::PaintOperation;
++use smallvec::{SmallVec, smallvec};
+ use std::ops::Range;
+ 
++/// Stretches of what is painted. Most stacks have one or two, kept in place, as every frame lists them anew.
++type Ranges = SmallVec<[Range<usize>; 2]>;
++
+ /// One thing [`crate::Window::with_stacking`] painted or prepainted, by where it is among the rest.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub(crate) enum StackMark {
+@@ -19,13 +23,13 @@ pub(crate) enum StackMark {
+ pub(crate) fn stacked(
+     marks: impl Iterator<Item = (usize, StackMark)>,
+     len: usize,
+-) -> Option<Vec<Range<usize>>> {
++) -> Option<Ranges> {
+     /// A stack being read: what is behind its content, then its content's parts, each with its level.
+     #[derive(Default)]
+     struct Open {
+         level: i32,
+-        behind: Vec<Range<usize>>,
+-        parts: Vec<(i32, Vec<Range<usize>>)>,
++        behind: Ranges,
++        parts: SmallVec<[(i32, Ranges); 2]>,
+     }
+     impl Open {
+         fn add(&mut self, range: Range<usize>) {
+@@ -34,11 +38,11 @@ pub(crate) fn stacked(
+             }
+             match self.parts.last_mut() {
+                 Some((0, ranges)) => ranges.push(range),
+-                _ => self.parts.push((0, vec![range])),
++                _ => self.parts.push((0, smallvec![range])),
+             }
+         }
+ 
+-        fn close(mut self, sorted: &mut bool) -> Vec<Range<usize>> {
++        fn close(mut self, sorted: &mut bool) -> Ranges {
+             *sorted &= self.parts.is_sorted_by_key(|(level, _)| *level);
+             self.parts.sort_by_key(|(level, _)| *level);
+             let mut all = self.behind;
+@@ -96,7 +100,7 @@ pub(crate) fn stacked_operations(operations: &[PaintOperation]) -> Option<Vec<Ra
+         }
+         None
+     });
+-    stacked(marks, operations.len())
++    stacked(marks, operations.len()).map(SmallVec::into_vec)
+ }
+ 
+ /// The hitboxes a frame has out of the order they were inserted in.
 diff --git a/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs b/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
 index 475c629..5b27431 100644
 --- a/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs

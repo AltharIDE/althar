@@ -139,6 +139,70 @@ describe('asides in the project’s conversation', () => {
     expect(composer).toHaveProperty('value', 'And these\n\nKeep these words')
   })
 
+  describe('a picture beside its first words', () => {
+    const png = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 2,
+    ])
+    /** A new aside open, its composer with a picture pasted in it. */
+    const pasted = async () => {
+      await userEvent.click(await screen.findByRole('button', { name: 'New aside' }))
+      const composer = await screen.findByRole('textbox', { name: 'Ask on the side' })
+      fireEvent.paste(composer, { clipboardData: { files: [new File([png], '', { type: 'image/png' })], types: ['Files'] } })
+      await waitFor(() => expect(screen.getByRole('img', { name: 'Pasted image' })).toBeTruthy())
+      return composer
+    }
+    const images = [{ data: Buffer.from(png).toString('base64'), name: 'Pasted image' }]
+
+    it('goes with them, with or without words', async () => {
+      const { client } = fakeClient({ startTask: vi.fn(async () => ({ ...task, id: 'a1', threadId: 'tha' })) })
+      withServices(<Project />, client)
+      const composer = await pasted()
+      await userEvent.type(composer, 'Why so wide?{Enter}')
+      await waitFor(() => expect(client.send).toHaveBeenCalledOnce())
+      expect(vi.mocked(client.send).mock.lastCall).toEqual([
+        { threadId: 'tha', body: 'Why so wide?', disposition: 'after_current', images },
+      ])
+      expect(screen.queryByRole('list', { name: '1 attachment to send' })).toBeNull()
+      await userEvent.click(screen.getByRole('tab', { name: 'Coordinator' }))
+      fireEvent.keyDown(await pasted(), { key: 'Enter', code: 'Enter' })
+      await waitFor(() => expect(client.send).toHaveBeenCalledTimes(2))
+      expect(client.send).toHaveBeenLastCalledWith({ threadId: 'tha', body: '', disposition: 'after_current', images })
+      expect(client.renameTask).toHaveBeenLastCalledWith({ taskId: expect.any(String), title: 'Pasted image' })
+    })
+
+    it('comes back with them where they couldn’t go', async () => {
+      const { client } = fakeClient({
+        startTask: vi.fn(async () => ({ ...task, id: 'a1', threadId: 'tha' })),
+        send: vi.fn(async () => {
+          throw new ApiError({ reason: 'conflict', message: 'The lead signed out.' })
+        }),
+      })
+      withServices(<Project />, client)
+      const composer = await pasted()
+      await userEvent.type(composer, 'Why so wide?{Enter}')
+      expect(await screen.findByRole('alert')).toBeTruthy()
+      expect(composer).toHaveProperty('value', 'Why so wide?')
+      expect(screen.getByRole('list', { name: '1 attachment to send' })).toBeTruthy()
+    })
+
+    it('goes after the start where + couldn’t start it, as a start carries words alone', async () => {
+      const { client } = fakeClient({
+        startTask: vi
+          .fn()
+          .mockRejectedValueOnce(new ApiError({ reason: 'conflict', message: 'Signed out.' }))
+          .mockResolvedValue({ ...task, id: 'a2', threadId: 'thb' }),
+      })
+      withServices(<Project />, client)
+      const composer = await pasted()
+      await userEvent.type(composer, 'Why so wide?{Enter}')
+      await waitFor(() => expect(client.send).toHaveBeenCalledOnce())
+      expect(vi.mocked(client.send).mock.lastCall).toEqual([
+        { threadId: 'thb', body: 'Why so wide?', disposition: 'after_current', images },
+      ])
+      expect(client.startTask).toHaveBeenLastCalledWith(expect.not.objectContaining({ description: expect.anything() }))
+    })
+  })
+
   it('quotes the coordinator in the new composer, and lets the person drop that quote', async () => {
     const { client } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.you('Where?'), items.says('It retries in two places.')] })),
