@@ -994,3 +994,21 @@ fn marks_the_tab_with_the_window_and_hands_a_press_on() {
     harness::click(harness::middle(&halyard), cx);
     assert_eq!(*log.borrow(), vec![Some("halyard".to_owned())]);
 }
+
+/// The first project's strip comes to a window that had none: its tab grows into it, as one added to the strip does.
+#[test]
+fn the_tab_of_a_strip_that_arrives_grows_in() {
+    for (arrives, grows) in [(true, true), (false, false)] {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, move |_, _| {
+            ProjectTabs::new("tabs", props(Some("kestrel")))
+                .arrives(arrives)
+                .into_any_element()
+        });
+        let came = harness::node(cx, Role::Button, "Kestrel , work running").bounds;
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.update(|window, _| window.refresh());
+        let stands = harness::node(cx, Role::Button, "Kestrel , work running").bounds;
+        assert_eq!(came != stands, grows, "{came:?} {stands:?}");
+    }
+}

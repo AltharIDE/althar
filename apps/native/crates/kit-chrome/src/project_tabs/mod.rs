@@ -190,6 +190,7 @@ pub struct ProjectTabs {
     on_toggle_maximize: Option<ClickHandler>,
     start: Option<AnyElement>,
     end: Vec<AnyElement>,
+    arrives: bool,
     style: StyleRefinement,
 }
 
@@ -217,6 +218,7 @@ impl ProjectTabs {
             on_toggle_maximize: None,
             start: None,
             end: Vec::new(),
+            arrives: false,
             style: StyleRefinement::default(),
         }
     }
@@ -362,6 +364,13 @@ impl ProjectTabs {
         self.end.push(end.into_any_element());
         self
     }
+
+    /// The strip comes to a window that had none, as the first project's does when setting up ends: its tab grows in,
+    /// as one added to the web's strip, which is there before it.
+    pub fn arrives(mut self, arrives: bool) -> ProjectTabs {
+        self.arrives = arrives;
+        self
+    }
 }
 
 impl Styled for ProjectTabs {
@@ -374,6 +383,7 @@ impl RenderOnce for ProjectTabs {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = words().kit.chrome.project_tabs;
         let id = self.id.clone();
+        let arrives = self.arrives;
         let props = self.props;
         let on_settings = props.settings.is_some_and(|settings| settings.current);
         // While the settings' tab, Althar's, or a page's, has the window, neither the home's nor a project's does.
@@ -709,6 +719,7 @@ impl RenderOnce for ProjectTabs {
                 MotionOptions {
                     enter: Enter::Grow,
                     still: dragging.is_some(),
+                    appear: arrives,
                     ..MotionOptions::default()
                 },
                 window,
