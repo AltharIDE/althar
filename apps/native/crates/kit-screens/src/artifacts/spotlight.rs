@@ -60,7 +60,7 @@ pub(super) fn field(
                 kept.update(cx, |kept, cx| {
                     kept.typed = typed;
                     kept.away = false;
-                    (kept.lit, kept.lit_on) = (0, None);
+                    kept.lit.first();
                     // A search started afresh puts the best match first again.
                     if kept.typed.trim().is_empty() {
                         kept.best_first = true;
@@ -88,13 +88,8 @@ pub(super) fn spotlight(
     let t = &words().kit.screens.artifacts;
     let last = found.len().saturating_sub(1);
     let (typed, away, lit) = kept.update(cx, |kept, _| {
-        let moved =
-            (kept.lit_on.as_ref()).and_then(|on| found.iter().position(|row| row.id == *on));
-        if moved.is_none() {
-            kept.lit_on = None;
-        }
-        kept.lit = moved.unwrap_or(kept.lit).min(last);
-        (kept.typed.clone(), kept.away, kept.lit)
+        let lit = kept.lit.among(found.iter().map(|row| &row.id));
+        (kept.typed.clone(), kept.away, lit)
     });
     let focus = &line.read(cx).focus_handle(cx);
     let focused = focus.contains_focused(window, cx);
@@ -108,7 +103,7 @@ pub(super) fn spotlight(
         let ids: Vec<SharedString> = found.iter().map(|row| row.id.clone()).collect();
         let light = move |kept: &Entity<Kept>, to: usize, cx: &mut App| {
             let on = ids.get(to).cloned();
-            kept.update(cx, |kept, _| (kept.lit, kept.lit_on) = (to, on));
+            kept.update(cx, |kept, _| kept.lit.move_to(to, on));
         };
         move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
             if event.keystroke.modifiers.modified() {
@@ -226,9 +221,9 @@ pub(super) fn spotlight(
                         .aria_label(row.title.clone())
                         .aria_selected(on)
                         .on_mouse_move(move |_, window, cx| {
-                            if over.read(cx).lit != at {
+                            if over.read(cx).lit.at() != at {
                                 over.update(cx, |kept, _| {
-                                    (kept.lit, kept.lit_on) = (at, Some(pointed.clone()));
+                                    kept.lit.move_to(at, Some(pointed.clone()));
                                 });
                                 window.refresh();
                             }

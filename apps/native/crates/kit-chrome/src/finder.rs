@@ -24,7 +24,7 @@ use althar_kit::{
     css::{El, Module, el},
     foundations::{FoundState, Icon, IconName, ProjectInk, ProjectMark},
     observe::Observe as _,
-    primitives::{Kbd, LineInput, VisuallyHidden},
+    primitives::{Kbd, KeptRow, LineInput, VisuallyHidden},
     theme::colour,
 };
 use althar_words::words;
@@ -157,9 +157,7 @@ impl Finder {
 /// What the finder keeps across frames.
 struct Kept {
     /// The task the arrows are on (as the pointer puts it too).
-    active: usize,
-    /// That task, once moved to: it stays on it where the list changes under it.
-    on: Option<String>,
+    row: KeptRow<String>,
     /// Enter pressed on words not searched yet: open the first of what they find, once it comes.
     opening: bool,
     /// What the field holds: told by its changes, since the field's own state is kept under the layer's ids.
@@ -199,8 +197,7 @@ impl RenderOnce for Finder {
         let id = self.id.clone();
         let first = self.props.default_query.clone();
         let kept = window.use_keyed_state((id.clone(), "finder"), cx, move |_, _| Kept {
-            active: 0,
-            on: None,
+            row: KeptRow::default(),
             opening: false,
             words: first,
             focus: Rc::new(Cell::new(true)),
@@ -209,14 +206,7 @@ impl RenderOnce for Finder {
         let typed_words = kept.read(cx).words.clone();
         let typed = !typed_words.trim().is_empty();
         let rows: &[FoundRow] = self.props.results.as_deref().unwrap_or(&[]);
-        let at = kept.update(cx, |kept, _| {
-            let moved = (kept.on.as_ref()).and_then(|on| rows.iter().position(|row| row.id == *on));
-            if moved.is_none() && !rows.is_empty() {
-                kept.on = None;
-            }
-            kept.active = (moved.unwrap_or(kept.active)).min(rows.len().saturating_sub(1));
-            kept.active
-        });
+        let at = kept.update(cx, |kept, _| kept.row.among(rows.iter().map(|row| &row.id)));
         let searching = self.props.searching;
         let answered = self.props.results.is_some() && !searching;
         let search_label: SharedString =
@@ -240,7 +230,7 @@ impl RenderOnce for Finder {
                     return;
                 }
                 let last = ids.len().saturating_sub(1);
-                let at = kept.read(cx).active.min(last);
+                let at = kept.read(cx).row.at().min(last);
                 match key.key.as_str() {
                     "down" | "up" => {
                         let to = match key.key.as_str() {
@@ -248,7 +238,7 @@ impl RenderOnce for Finder {
                             _ => at.saturating_sub(1),
                         };
                         kept.update(cx, |kept, _| {
-                            (kept.active, kept.on) = (to, ids.get(to).cloned());
+                            kept.row.move_to(to, ids.get(to).cloned());
                         });
                     }
                     "enter" => {
@@ -299,7 +289,7 @@ impl RenderOnce for Finder {
                 let query = state.read(cx).value().to_string();
                 if let Some(kept) = changed.upgrade() {
                     kept.update(cx, |kept, _| {
-                        (kept.active, kept.on) = (0, None);
+                        kept.row.first();
                         kept.words = query.clone();
                     });
                 }
@@ -549,9 +539,9 @@ fn row_of(
         // A press opens it; focus stays in the field, which owns the keys.
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_mouse_move(move |_, window, cx| {
-            if hover.read(cx).active != index {
+            if hover.read(cx).row.at() != index {
                 hover.update(cx, |kept, _| {
-                    (kept.active, kept.on) = (index, Some(pointed.clone()));
+                    kept.row.move_to(index, Some(pointed.clone()));
                 });
                 window.refresh();
             }

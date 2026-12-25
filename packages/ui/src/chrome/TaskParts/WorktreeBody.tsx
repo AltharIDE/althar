@@ -71,6 +71,9 @@ export function WorktreeBody({ branch, target, folder, place, files, onToward, t
   const t = { ...worktreeBodyText, ...text }
   const [toward, setToward] = useState(false)
   const [typed, setTyped] = useState('')
+  // As the field has it now, for an answer that comes later.
+  const typedNow = useRef(typed)
+  typedNow.current = typed
   const [refused, setRefused] = useState<string | null>(null)
   const [listed, setListed] = useState(false)
   const targetRef = useRef<HTMLButtonElement>(null)
@@ -93,6 +96,8 @@ export function WorktreeBody({ branch, target, folder, place, files, onToward, t
         setTyped((now) => (now.trim() === name ? '' : now))
         return
       }
+      // Another is being written since: why this one was refused isn't its.
+      if (typedNow.current.trim() !== name) return
       setRefused(why)
       setToward(true)
     })
