@@ -706,11 +706,15 @@ export function TaskView({
   const [renaming, setRenaming] = useState(false)
   // The face shown: the one the task's state opened on, read once, so it never moves under the person; then theirs.
   const [face, showFace] = useState<Face | null>(null)
+  // Opened on what the window held of it, out of date, as one read while it worked and drawn ahead as the person reached
+  // for it: shown at once, and opened again on what it stands at once read, unless the person picked a face meanwhile.
+  const [provisional, setProvisional] = useState(false)
   // Their choice is kept for the task, so opening it again from the board or workspace doesn't undo it.
   const taskId = model.snapshot?.task.id
   const setFace = useCallback(
     (value: Face) => {
       if (taskId !== undefined) chooseFace(taskId, value)
+      setProvisional(false)
       showFace(value)
     },
     [taskId],
@@ -726,11 +730,12 @@ export function TaskView({
     setAhead(drawnAhead)
     if (!drawnAhead) showFace(null)
   }
-  if (face === null && model.snapshot !== null) {
+  if (model.snapshot !== null && (face === null || (provisional && !model.outOfDate && !drawnAhead))) {
     const opening = opensOn(model.snapshot)
     setAsking(opening.asking)
     setPermitting(opening.permitting)
     showFace(opening.face)
+    setProvisional(model.outOfDate)
   } else if (permitting && model.snapshot !== null && !model.snapshot.attention.some((call) => call.kind === 'permission')) {
     // Those answered, one that comes later is like any other: it doesn't take focus from what is being typed.
     setPermitting(false)
