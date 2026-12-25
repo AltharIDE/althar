@@ -94,6 +94,9 @@ export interface ChangeTrackProps {
 /** Every repository's files, by a value no repository's name can be: names have no spaces. */
 const ALL = ' all'
 
+/** Which it is among them: two repositories of different owners may have one name. */
+const keyOf = (stop: TrackStop) => `${stop.name}${stop.number}`
+
 export function ChangeTrack({
   stops,
   review,
@@ -110,8 +113,11 @@ export function ChangeTrack({
   const [chosen, choose] = useState(ALL)
   const withFiles = stops.filter((stop) => stop.files.length > 0)
   // One repository's files, while it still has some; else every repository's.
-  const one = withFiles.find((stop) => stop.name === chosen)
+  const one = withFiles.find((stop) => keyOf(stop) === chosen)
   const shown = one === undefined ? withFiles : [one]
+  // By its name, and its pull request too where another has the same.
+  const labelled = (stop: TrackStop) =>
+    withFiles.filter((other) => other.name === stop.name).length > 1 ? w.named(stop.name, stop.number) : stop.name
   const files = shown.flatMap((stop) => stop.files)
   // Every bar on one scale, whichever is shown, so a repository's look as big beside the others' as they are.
   const most = Math.max(1, ...withFiles.flatMap((stop) => stop.files.map((file) => file.add + file.del)))
@@ -128,7 +134,7 @@ export function ChangeTrack({
         <div className={s.facts}>
           <ol className={t.track} aria-label={w.order}>
             {stops.map((stop, at) => (
-              <Stop key={`${stop.name}${stop.number}`} stop={stop} at={at} before={stops[at - 1]} w={w} />
+              <Stop key={keyOf(stop)} stop={stop} at={at} before={stops[at - 1]} w={w} />
             ))}
           </ol>
           {review !== undefined && (
@@ -149,10 +155,10 @@ export function ChangeTrack({
           {withFiles.length > 1 && (
             <Segmented<string>
               label={w.filesOf}
-              value={one === undefined ? ALL : one.name}
+              value={one === undefined ? ALL : keyOf(one)}
               onChange={choose}
               className={t.tabs}
-              options={[{ value: ALL, label: w.all }, ...withFiles.map((stop) => ({ value: stop.name, label: stop.name }))]}
+              options={[{ value: ALL, label: w.all }, ...withFiles.map((stop) => ({ value: keyOf(stop), label: labelled(stop) }))]}
             />
           )}
           <div className={s.size}>
@@ -176,8 +182,8 @@ export function ChangeTrack({
           ) : (
             <div className={t.repositories}>
               {shown.map((stop) => (
-                <section key={stop.name} className={t.repository} aria-label={stop.name}>
-                  <h3 className={t.repositoryName}>{stop.name}</h3>
+                <section key={keyOf(stop)} className={t.repository} aria-label={labelled(stop)}>
+                  <h3 className={t.repositoryName}>{labelled(stop)}</h3>
                   <ChangeFiles
                     files={stop.files}
                     root={stop.name}
