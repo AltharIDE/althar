@@ -1560,7 +1560,7 @@ mod tests {
     }
 
     #[test]
-    fn the_name_focused_as_it_opens_is_scrolled_into_view() {
+    fn a_long_name_breaks_within_its_side_and_the_field_focused_stays_in_view() {
         let mut app = TestAppContext::build(TestDispatcher::new(0), None);
         app.update(|cx| {
             gpui_kit::base::init(cx);
@@ -1582,11 +1582,11 @@ mod tests {
                 .bounds
         };
         let (field, side) = (of(Role::TextInput), of(Role::Region));
-        // Wider than the side, with the caret past its edge: scrolled until the field ends where the side does.
-        assert!(field.size.width > side.size.width, "{field:?} in {side:?}");
+        // As wide as the side leaves it: a repository's long name, which had widened it past the side's edge, breaks.
         assert!(
-            (field.right() - side.right()).abs() < gpui_kit::px(1.),
+            field.left() > side.left() && field.right() < side.right(),
             "{field:?} in {side:?}"
         );
+        assert_eq!(field.left() - side.left(), side.right() - field.right());
     }
 }
