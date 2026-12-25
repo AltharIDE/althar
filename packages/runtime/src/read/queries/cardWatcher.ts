@@ -5,6 +5,7 @@ import { ChangeCause, Database, Ledger } from '@althar/persistence-sqlite'
 
 import { Background } from '../../kit/background/background'
 import { afterOpen } from '../../kit/background/startup'
+import { settledDrafts } from '../../workspace/tasks/settledDrafts'
 import { type BoardRow, cardsAsOf, putCardsAsOf, putProjection } from './boardProjections'
 import { callsIn } from './calls'
 import { type Cards, onHome } from './cards'
@@ -175,7 +176,7 @@ export const watchCards = (
           }
         }
         // And each project a change of no task was in, whose own calls it may have moved: not what this said of a card.
-        const projects = [...projectMovedAt].filter(([, cursor]) => cursor > after).map(([projectId]) => projectId)
+        const projects = new Set([...projectMovedAt].filter(([, cursor]) => cursor > after).map(([projectId]) => projectId))
         // Each project's calls are read once, however many of its cards are worked out.
         const read = new Map<string, ReturnType<typeof callsIn>>()
         const calls = (projectId: string) =>
@@ -230,6 +231,8 @@ export const watchCards = (
               )
               if (shown === 'gone') shownCards.delete(taskId)
               else shownCards.set(taskId, { whole: shown.whole, card: shown.card })
+              // A card that changed may have settled, or filed or thrown away a draft it left: its project's own card lists them.
+              projects.add(owner)
               yield* projections.checked(taskId)
             }).pipe(
               Effect.andThen(Effect.sync(() => void failing.delete(taskId))),
@@ -243,7 +246,8 @@ export const watchCards = (
           (projectId) =>
             Effect.gen(function* () {
               const own = (yield* calls(projectId)).filter((one) => one.call.taskId === null).map((one) => one.call)
-              const shown = JSON.stringify(own)
+              const drafts = yield* settledDrafts(projectId)
+              const shown = JSON.stringify([own, drafts])
               // Not yet worked out since Althar started, it is said changed: a window may hold calls read before, which a
               // change now may have answered.
               if (shownCalls.get(projectId) === shown) return
@@ -270,6 +274,7 @@ export const watchCards = (
                   turnsAt: null,
                   deviceId: instance.deviceId,
                   own: true,
+                  drafts,
                 }),
                 said,
               )

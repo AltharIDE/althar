@@ -80,6 +80,7 @@ const cardRead = (client: Client, workspace: Workspace, id: string, at: number) 
           turnsAt: own ? null : yield* workspace.turnsAt(id),
           deviceId: workspace.deviceId,
           own,
+          ...(own && board.drafts !== undefined ? { drafts: board.drafts } : {}),
         })
     }
     return { kind: 'gone', of: 'card', id, at } satisfies FeedObject

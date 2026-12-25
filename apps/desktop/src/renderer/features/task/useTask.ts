@@ -359,7 +359,7 @@ export interface TaskModel {
    * Files an issue the lead drafted, as the person says, as its card showed it (`revision`), and, `atOnce`, the rest at once
    * from now on once it went; changes it before; or throws it away.
    */
-  readonly fileIssueDraft: (draftId: string, revision?: number, atOnce?: boolean) => Promise<void>
+  readonly fileIssueDraft: (draftId: string, revision?: number, atOnce?: boolean) => Promise<boolean>
   /** Files each of these drafts in turn, as one press, each as its card showed it: File all. Those changed since are left, and said. */
   readonly fileIssueDrafts: (
     drafts: ReadonlyArray<{ readonly draftId: string; readonly revision?: number | undefined; readonly title: string }>,
@@ -370,7 +370,7 @@ export interface TaskModel {
     /** Called where it didn't go through, for the form to stay on what the person wrote. */
     refused?: () => void,
   ) => Promise<void>
-  readonly discardIssueDraft: (draftId: string) => Promise<void>
+  readonly discardIssueDraft: (draftId: string) => Promise<boolean>
   /** Applies changes to the task's issue its lead or Althar proposed, or throws them away. */
   readonly applyIssueChanges: (changesId: string) => Promise<void>
   readonly discardIssueChanges: (changesId: string) => Promise<void>
