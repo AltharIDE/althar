@@ -14,7 +14,7 @@ use std::rc::Rc;
 use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
     control::focus_handle,
-    css::{El, Module, Near, State, el},
+    css::{Module, Near, State, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
     motion::list_motion::{Lists, Options, list_motion},
@@ -371,7 +371,7 @@ fn rows(
                 row(&list, &still, current, &RowWays::default(), window, cx).into_any_element()
             };
             let item = div().w_full().child(item);
-            El::new().element(lists.item(chat.id.clone(), item).copy(copy))
+            lists.item(chat.id.clone(), item).copy(copy)
         })
         .collect();
     let rows = el(&STYLES, "rows")
