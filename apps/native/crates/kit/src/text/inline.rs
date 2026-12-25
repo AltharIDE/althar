@@ -354,8 +354,8 @@ pub fn keeps_its_shape(size: Size<Pixels>) {
 
 struct DrawnAtom {
     element: AnyElement,
-    /// Its strut and row, once laid out, and where its baseline is taken from.
-    strut: Rc<RefCell<Option<(LayoutId, LayoutId)>>>,
+    /// Its strut, row and box, once laid out, and where its baseline is taken from.
+    strut: Rc<RefCell<Option<(LayoutId, LayoutId, LayoutId)>>>,
     baseline: Baseline,
     /// The text styles of the spans it is in, outermost first, which it inherits.
     inherits: Vec<TextStyleRefinement>,
@@ -382,9 +382,19 @@ impl DrawnAtom {
         let (measured, found) = inheriting(window, inherits, &mut |window| {
             let measured =
                 element.layout_as_root(size(width, AvailableSpace::MaxContent), window, cx);
-            let (strut, row) = strut.borrow().expect("the box was laid out");
-            let found = window.layout_bounds(strut).origin.y - window.layout_bounds(row).origin.y;
-            (measured, found)
+            let (strut, row, child) = strut.borrow().expect("the box was laid out");
+            let (row, child) = (window.layout_bounds(row), window.layout_bounds(child));
+            let found = window.layout_bounds(strut).origin.y - row.origin.y;
+            // In a width it is given, the row may be wider than the box: as much of it as the box and its margins, taken as
+            // alike, take.
+            let taken = match width {
+                AvailableSpace::Definite(_) => {
+                    let margins = (child.left() - row.left()) * 2.;
+                    (child.size.width + margins).min(measured.width)
+                }
+                _ => measured.width,
+            };
+            (size(taken, measured.height), found)
         });
         let baseline = match *baseline {
             Baseline::Auto => found.max(px(0.)).min(measured.height),
@@ -1199,8 +1209,8 @@ impl Reader<'_> {
 /// so the strut lands where the box's first baseline is.
 struct Measured {
     child: AnyElement,
-    /// The strut and the row, once laid out.
-    strut: Rc<RefCell<Option<(LayoutId, LayoutId)>>>,
+    /// The strut, the row and the box, once laid out.
+    strut: Rc<RefCell<Option<(LayoutId, LayoutId, LayoutId)>>>,
 }
 
 impl Element for Measured {
@@ -1235,8 +1245,10 @@ impl Element for Measured {
             ..Style::default()
         };
         row.max_size.width = relative(1.).into();
+        // As wide as that width too, so a share of it in the box's own `max-width` is one; the box is asked how wide it is.
+        row.size.width = relative(1.).into();
         let row = window.request_layout(row, [strut, child], cx);
-        *self.strut.borrow_mut() = Some((strut, row));
+        *self.strut.borrow_mut() = Some((strut, row, child));
         (row, ())
     }
 

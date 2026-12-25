@@ -267,6 +267,51 @@ mod tests {
         assert!(!peeks(cx), "left, it isn't wanted any more");
     }
 
+    /// A name wider than the message it stands in is no wider than its line, cut with "…".
+    #[test]
+    fn a_name_wider_than_its_line_is_cut() {
+        use althar_kit::{css::El, observe};
+        {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let name = "RefundsForPartnersWhoNeverPickUpThePhone".repeat(4);
+                let found: FoundCode = serde_json::from_value(serde_json::json!({
+                    "kind": "missing", "name": format!("src/{name}.ts"), "path": format!("src/{name}.ts"), "near": [],
+                }))
+                .unwrap();
+                let code = CodeShell {
+                    found: Rc::new(|_, _, _| None),
+                    peek: Rc::new(|_, _, _, _| div().into_any_element()),
+                    open: Rc::new(|_, _, _, _| {}),
+                    open_by_name: None,
+                    open_in_editor: None,
+                    opened: None,
+                    sought: None,
+                    close: None,
+                };
+                let chip = CodeRef {
+                    id: "ref".into(),
+                    found: found.clone(),
+                    plain: false,
+                    code: Some(Rc::new(code)),
+                };
+                El::new()
+                    .style("width", "300px")
+                    .child(El::new().tag("p").text("In ").inline(chip).text(", once."))
+                    .into_any_element()
+            });
+            cx.update(|window, _| window.keep_painted_text(true));
+            frame(cx);
+            let chip = nodes(cx)
+                .into_iter()
+                .find(|node| node.node.role() == Role::Button)
+                .expect("the chip");
+            assert!(chip.bounds.size.width <= px(300.), "{:?}", chip.bounds);
+            let texts = cx.update(|window, _| observe::painted_text(window));
+            assert!(texts.iter().any(|line| line.text.ends_with('…')), "cut");
+        }
+    }
+
     /// Pressed open and shut again before the pointer has rested there: the peek the pointer asked for still comes, as
     /// neither press is the peek's.
     #[test]

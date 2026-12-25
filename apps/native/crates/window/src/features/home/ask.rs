@@ -11,6 +11,7 @@ use super::ideas::{as_asked, in_a_project, on_this_computer};
 use crate::model::{Scope, State};
 use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::composer::open_coordinator::{Coordinators, Said};
+use crate::shared::items::model::with_queued;
 use crate::shared::models::Choice;
 use crate::state::Saved;
 
@@ -182,13 +183,7 @@ impl AskModel {
         let (drafts, words) = (self.drafts.clone(), words.to_owned());
         self.scope.detach(async move {
             if said.await == Said::Unclaimed {
-                drafts.set_text(draft_key::HOME, |now| {
-                    if now.trim().is_empty() {
-                        words
-                    } else {
-                        now.to_owned()
-                    }
-                });
+                drafts.set_text(draft_key::HOME, |now| with_queued(now, &words));
             }
         });
         Sent::Talk { project_id: place }
