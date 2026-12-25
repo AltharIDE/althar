@@ -898,12 +898,21 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    own now, by the order they are painted in, as a browser's `:hover` is the element's and not its name's. Its test
    (`elements::div`) puts the pointer on one, the other and neither, and draws on: each hears of it once. What else is kept
    by an id, such as the focus and a press, two still share.
+207. **An emoji is as faint as its text** (`gpui`). Its colours are its own, but Chromium draws it by its text's alpha; GPUI drew
+    it whole. In the composer, whose field goes clear under the words being heard, an emoji after the caret stayed under them.
+
+208. **A row that wraps is no wider than what there is** (`taffy`). Patch 33 had a row sized to its content take what there
+    is; one that wraps still took its longest line, though a line's one item may be wider than that. New project's column
+    was pushed out of its page by a repository's long name.
 213. **A Mac's window is created where it opens** (`gpui_platform_macos`). Its top edge was given as its bottom one, and put right a
     moment later. But AppKit puts a window back where it was created whenever a screen comes or goes, so there it went up under
     the menu bar, wherever the person had it.
 214. **An edit of a text's events is found by its place** (`markdown`). Each change to what was read was looked for among all
     those before it, so a text took time growing with its square: a megabyte of code four seconds, fifty thousand lines over
     an underline five, on the window's thread. A map says where each is. What is read is the same.
+215. **A double-click is told by when it was made** (`gpui_platform_linux`, `gpui_platform_windows`). X11, Wayland and Windows
+     counted a second press by when the window came to hear it, so a long frame between two quick clicks lost a double-click,
+     and two slow ones heard together made one. They go by the time the system gave each; AppKit counts by itself.
 216. **An element painted twice is one tab stop** (`gpui`). A screen going away is painted under the one it becomes, and what
     both hold was in the tab order twice, under one handle: Tab came round some of the window's stops for ever and never to
     the rest, and in a dialog, which looks for its own until it is back at the first it saw, the window froze (New project,
