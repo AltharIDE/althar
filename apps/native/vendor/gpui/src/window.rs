@@ -1744,6 +1744,8 @@ pub struct Window {
     /// a given rem size.
     rem_size_override_stack: SmallVec<[Pixels; 8]>,
     pub(crate) viewport_size: Size<Pixels>,
+    /// Whether it is maximized and fullscreen, and how it is framed, as it last changed its size.
+    looks: Option<(bool, bool, Decorations)>,
     pub(crate) layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: ElementIdStack,
@@ -1764,6 +1766,8 @@ pub struct Window {
     /// How far what is scaled or moved is drawn from there, its corner on a whole pixel
     /// ([`Self::with_paint_corner`]); none in what isn't transformed, or is zoomed.
     paint_shift: Option<Point<Pixels>>,
+    /// Whether what is painted is put by it where nothing scales it, too ([`Self::with_paint_on_pixel`]).
+    paint_on_pixel: bool,
     /// How the glyphs and SVGs painted now are rotated ([`Self::with_paint_rotation`]).
     sprite_rotation: TransformationMatrix,
     /// The first baseline the leaf being measured reported ([`Window::report_first_baseline`]),
@@ -1877,6 +1881,8 @@ pub struct Window {
     /// Incremented every time focus moves. Used to invalidate a
     /// pending keyboard activation state when focus changes.
     pub(crate) focus_generation: u64,
+    /// Which frame is being drawn, counted from the window's first.
+    pub(crate) frame_serial: u64,
     pending_input: Option<PendingInput>,
     pending_modifier: ModifierState,
     pub(crate) pending_input_observers: SingleSubscriberSet<AnyObserver>,
@@ -3256,6 +3262,7 @@ impl Window {
             rem_size: px(16.),
             rem_size_override_stack: SmallVec::new(),
             viewport_size: content_size,
+            looks: None,
             layout_engine: Some(TaffyLayoutEngine::new()),
             root: None,
             element_id_stack: ElementIdStack::default(),
@@ -3271,6 +3278,7 @@ impl Window {
             painted_opacity: 1.0,
             paint_scale: PaintScale::default(),
             paint_shift: None,
+            paint_on_pixel: false,
             sprite_rotation: TransformationMatrix::unit(),
             reported_first_baseline: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -3349,6 +3357,7 @@ impl Window {
             tab_place: None,
             focus_enabled: true,
             focus_generation: 0,
+            frame_serial: 0,
             pending_input: None,
             pending_modifier: ModifierState::default(),
             pending_input_observers: SingleSubscriberSet::new(),
@@ -3918,6 +3927,7 @@ impl Window {
     /// Return the `WindowBounds` to indicate that how a window should be opened
     /// after it has been closed
     pub fn window_bounds(&self) -> WindowBounds {
+        self.bounds();
         self.platform_window.window_bounds()
     }
 
@@ -3936,6 +3946,7 @@ impl Window {
 
     /// Return the `WindowBounds` excluding insets (Wayland and X11)
     pub fn inner_window_bounds(&self) -> WindowBounds {
+        self.bounds();
         self.platform_window.inner_window_bounds()
     }
 
@@ -4166,6 +4177,20 @@ impl Window {
         }
     }
 
+    /// The key `press`, handled by `handled` with nothing to draw, has been given what comes after: nothing where it waits
+    /// still with nothing to draw.
+    fn key_took(&mut self, press: u32, handled: Instant) {
+        let waits = self.presses.iter().any(|(_, _, one)| *one == press);
+        if !waits || self.invalidator.is_dirty() || self.needs_present.get() {
+            return;
+        }
+        let over = handled.elapsed();
+        for (at, ..) in &mut self.presses {
+            *at += over;
+        }
+        self.presses_took();
+    }
+
     /// A press came, where who hears of it is there.
     fn press_came(&mut self, event: &PlatformInput, cx: &mut App) {
         if self.took.is_none() {
@@ -4183,10 +4208,21 @@ impl Window {
         }
         self.presses.push((Instant::now(), event, self.pressed));
         // Once it is handled and what it changed has said so: a press that leaves nothing to draw took that long.
-        self.defer(cx, |window, _| {
-            if !window.invalidator.is_dirty() && !window.needs_present.get() {
-                window.presses_took();
+        self.defer(cx, move |window, cx| {
+            if window.invalidator.is_dirty() || window.needs_present.get() {
+                return;
             }
+            if event != "keydown" {
+                return window.presses_took();
+            }
+            // A Mac gives the field its letter once the key's own event is over: what comes of it is known a turn later.
+            let handled = Instant::now();
+            let key = window.pressed;
+            window
+                .spawn(cx, async move |cx| {
+                    let _ = cx.update(|window, _| window.key_took(key, handled));
+                })
+                .detach();
         });
     }
 
@@ -4309,7 +4345,15 @@ impl Window {
     pub fn bounds_changed(&mut self, cx: &mut App) {
         let zoom = self.page_zoom;
         let scale_factor = self.platform_window.scale_factor() * zoom;
+        // What is asked of the window with no word of it kept, else than how large it is and where.
+        let looks = (
+            self.platform_window.is_maximized(),
+            self.platform_window.is_fullscreen(),
+            self.platform_window.window_decorations(),
+        );
+        let mut only_sized = self.looks.replace(looks) == Some(looks);
         if self.scale_factor != scale_factor {
+            only_sized = false;
             self.scale_factor = scale_factor;
             self.text_system.set_scale_factor(scale_factor);
             if let Some(layout_engine) = self.layout_engine.as_mut() {
@@ -4320,7 +4364,11 @@ impl Window {
         cx.sync_window_update_display(self);
         self.mouse_position = self.platform_window.mouse_position() / zoom;
 
-        self.refresh_whole();
+        // A part of it that stays as large, and asked for none of that, comes from the last frame.
+        match only_sized {
+            true => self.draw_what_changed(),
+            false => self.refresh_whole(),
+        }
 
         self.bounds_observers
             .clone()
@@ -4395,7 +4443,9 @@ impl Window {
 
     /// Returns the bounds of the current window in the global coordinate space, which could span across multiple displays.
     pub fn bounds(&self) -> Bounds<Pixels> {
-        self.platform_window.bounds()
+        let bounds = self.platform_window.bounds();
+        self.asked_focus(crate::kept::Asked::Stands(bounds));
+        bounds
     }
 
     /// Returns the regions of this window obscured by system UI and the keyboard.
@@ -4516,6 +4566,13 @@ impl Window {
 
     /// Returns the size of the drawable area within the window.
     pub fn viewport_size(&self) -> Size<Pixels> {
+        self.asked_focus(crate::kept::Asked::Viewport(self.viewport_size));
+        self.viewport_size
+    }
+
+    /// [`Self::viewport_size`], for what says itself, by asking for that, whether what it draws went by it: a kept part that
+    /// asked is drawn anew as the window is resized.
+    pub fn viewport_size_unasked(&self) -> Size<Pixels> {
         self.viewport_size
     }
 
@@ -4525,6 +4582,7 @@ impl Window {
     /// During drawing this is a consistent frame snapshot. Outside drawing it
     /// reflects the latest platform sample, not a synchronous geometry query.
     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
+        self.viewport_size();
         let shows = self.platform_window.visual_viewport_bounds();
         shows.map(|at| at / self.page_zoom)
     }
@@ -5231,6 +5289,7 @@ impl Window {
     }
 
     fn draw_frame_now(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        self.frame_serial += 1;
         // Drain every draw in profiler builds so a previous frame's
         // first-invalidation timestamp can't be attributed to this one.
         #[cfg(feature = "profiler")]
@@ -6312,7 +6371,7 @@ impl Window {
         corner: Point<Pixels>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        let previous = self.paint_shift;
+        let previous = (self.paint_shift, std::mem::take(&mut self.paint_on_pixel));
         if self.paint_scale.is_identity() {
             let scale_factor = self.scale_factor();
             let whole = corner.map(|c| {
@@ -6321,8 +6380,21 @@ impl Window {
             self.paint_shift = Some(whole - corner);
         }
         let result = f(self);
-        self.paint_shift = previous;
+        (self.paint_shift, self.paint_on_pixel) = previous;
         result
+    }
+
+    /// As [`Self::with_paint_corner`], where nothing scales it or moves it by part of a pixel, too: each box in what `f`
+    /// paints is as wide wherever `corner` is, as Chromium draws what is under `will-change: transform`.
+    pub fn with_paint_on_pixel<R>(
+        &mut self,
+        corner: Point<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.with_paint_corner(corner, |window| {
+            window.paint_on_pixel = window.paint_shift.is_some();
+            f(window)
+        })
     }
 
     /// Draws what `f` paints as under CSS's `zoom`, which lays its boxes out at the size they are drawn: none is put
@@ -6335,6 +6407,7 @@ impl Window {
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let shift = self.painted_shift();
+        let on_pixel = std::mem::take(&mut self.paint_on_pixel);
         let (previous, scale) = (self.paint_shift.take(), self.paint_scale);
         self.paint_scale.offset += shift;
         self.paint_scale = self.paint_scale.then(PaintScale {
@@ -6343,6 +6416,7 @@ impl Window {
         });
         let result = f(self);
         (self.paint_shift, self.paint_scale) = (previous, scale);
+        self.paint_on_pixel = on_pixel;
         result
     }
 
@@ -6572,7 +6646,8 @@ impl Window {
     #[inline]
     fn painted_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
         if self.paint_scale.is_identity() {
-            self.snap_bounds(bounds)
+            // Put on a pixel, it is snapped from there.
+            self.snap_bounds(Bounds::new(bounds.origin + self.painted_shift(), bounds.size))
         } else {
             let whole = 1. / self.scale_factor();
             if self.paint_scale.zoomed {
@@ -6590,10 +6665,15 @@ impl Window {
         }
     }
 
+    /// Whether what is painted is drawn where it is laid out, neither scaled nor put on a pixel.
+    fn paints_in_place(&self) -> bool {
+        self.paint_scale.is_identity() && !self.paint_on_pixel
+    }
+
     /// How far what is painted now is put from where it is laid out, for the corner of what is scaled round it to be on
     /// a whole pixel ([`Self::with_paint_corner`]): what is rounded to a pixel is rounded from there.
     pub(crate) fn painted_shift(&self) -> Point<Pixels> {
-        match self.paint_scale.is_identity() {
+        match self.paints_in_place() {
             true => Point::default(),
             false => self.paint_shift.unwrap_or_default(),
         }
@@ -6603,7 +6683,7 @@ impl Window {
     /// pixel its corner is put on.
     #[inline]
     fn drawn_scale(&self) -> PaintScale {
-        match self.paint_scale.is_identity() {
+        match self.paints_in_place() {
             true => self.paint_scale,
             false => PaintScale {
                 offset: self.paint_scale.offset + self.painted_shift(),
@@ -7747,7 +7827,8 @@ impl Window {
 
     /// Paints an emoji glyph into the scene for the next frame at the current z-index.
     ///
-    /// The y component of the origin is the baseline of the glyph.
+    /// The y component of the origin is the baseline of the glyph. Its colours are its own, but it is as faint as its
+    /// text is, `alpha`, as a browser draws one.
     /// You should generally prefer to use the [`ShapedLine::paint`](crate::ShapedLine::paint) or
     /// [`WrappedLine::paint`](crate::WrappedLine::paint) methods in the [`TextSystem`](crate::TextSystem).
     /// This method is only useful if you need to paint a single emoji that has already been shaped.
@@ -7759,6 +7840,7 @@ impl Window {
         font_id: FontId,
         glyph_id: GlyphId,
         font_size: Pixels,
+        alpha: f32,
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
@@ -7786,7 +7868,7 @@ impl Window {
                 size: tile.bounds.size.map(Into::into),
             };
             let content_mask = self.snapped_content_mask();
-            let opacity = self.painted_opacity;
+            let opacity = self.painted_opacity * alpha;
 
             self.next_frame.scene.insert_primitive(PolychromeSprite {
                 order: 0,
@@ -13620,6 +13702,59 @@ mod tests {
         let said = std::mem::take(&mut *heard.borrow_mut());
         assert!(
             matches!(said[..], [Took::Press { press: 2, lasted, .. }] if lasted >= Duration::from_millis(20)),
+            "{said:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn a_key_takes_as_long_as_the_letter_it_is_given_after_it_takes_to_show(
+        cx: &mut TestAppContext,
+    ) {
+        let window = cx.add_window(|_, _| Slow {
+            changes: Rc::default(),
+        });
+        let test_window = cx.test_window(window.into());
+        let heard: Rc<RefCell<Vec<Took>>> = Rc::default();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.active.set(true);
+            window.draw(cx).clear(cx);
+            window.present();
+            let heard = heard.clone();
+            window.on_took(move |took| heard.borrow_mut().push(took));
+        })
+        .unwrap();
+        let key = PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: Keystroke::parse("a").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_event(key.clone(), cx);
+        })
+        .unwrap();
+        assert!(heard.borrow().is_empty(), "what comes of it isn't known");
+        // As a Mac's input method gives the letter, the key's event over.
+        std::thread::sleep(Duration::from_millis(20));
+        cx.update_window(window.into(), |_, window, _| window.refresh())
+            .unwrap();
+        cx.run_until_parked();
+        assert!(heard.borrow().is_empty(), "its frame hasn't shown");
+        assert!(test_window.simulate_scheduled_frame());
+        let said = std::mem::take(&mut *heard.borrow_mut());
+        assert!(
+            matches!(said[0], Took::Press { event: "keydown", press: 1, lasted, .. } if lasted >= Duration::from_millis(20)),
+            "{said:?}"
+        );
+        // One that nothing comes of took as long as it was handled.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_event(key, cx);
+        })
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+        let said = std::mem::take(&mut *heard.borrow_mut());
+        assert!(
+            matches!(said[..], [Took::Press { press: 2, lasted, .. }] if lasted < Duration::from_millis(20)),
             "{said:?}"
         );
     }

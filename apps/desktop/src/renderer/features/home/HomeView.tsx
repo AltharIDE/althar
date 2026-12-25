@@ -273,7 +273,11 @@ export function HomeView({
       // Every answer the call offers (ADR-018): Deny and Allow once, the rest in a menu beside them.
       answers: (call, project) => (
         <PermissionAnswers
-          request={{ ...permissionOf(call), ...(unsent.has(call.id) ? { unsent: unsent.get(call.id) ?? '' } : {}) }}
+          request={{
+            ...permissionOf(call),
+            memory: `permission:${call.id}`,
+            ...(unsent.has(call.id) ? { unsent: unsent.get(call.id) ?? '' } : {}),
+          }}
           project={project.name}
           onAnswer={(given) => answer(call, replyOf(given))}
         />

@@ -288,15 +288,6 @@ impl RenderOnce for Pill {
                     .class(&STYLES, "name")
                     .class(&STYLES, "mono")
                     .when(one.name.is_none(), |e| e.class(&STYLES, "code"))
-                    // `.mono`'s `max-width: 36ch`, which the engine doesn't read: 36 of its font's zeros.
-                    .style(
-                        "max-width",
-                        if one.name.is_none() {
-                            "237.6px"
-                        } else {
-                            "270.1px"
-                        },
-                    )
                     .tag("span")
                     .attr("title", one.command.clone())
                     .text(one.called().clone()),

@@ -186,12 +186,18 @@ struct Lit {
     on: bool,
 }
 
+/// How many places of what is left of a curve are looked at.
+const LOOKS: u32 = 24;
+
 impl Lit {
     /// Its top and its height now.
     fn at(&self, now: Instant) -> (f32, f32) {
         let (Some(from), Some(since)) = (self.from, self.since) else {
             return self.to;
         };
+        if !self.going(now) {
+            return self.to;
+        }
         let progress = SLIDE.progress(now.saturating_duration_since(since));
         (
             mix(from.0, self.to.0, progress),
@@ -199,8 +205,22 @@ impl Lit {
         )
     }
 
+    /// Whether what is left of the way still moves it by a quarter of a pixel: the spring is at its end to the eye long
+    /// before its time is over, later the further it goes.
     fn going(&self, now: Instant) -> bool {
-        (self.since).is_some_and(|since| !SLIDE.done(now.saturating_duration_since(since)))
+        let (Some(from), Some(since)) = (self.from, self.since) else {
+            return false;
+        };
+        let elapsed = now.saturating_duration_since(since);
+        if SLIDE.done(elapsed) {
+            return false;
+        }
+        let far = (self.to.0 - from.0).abs().max((self.to.1 - from.1).abs());
+        let left = SLIDE.duration - elapsed;
+        (0..LOOKS).any(|look| {
+            let ahead = SLIDE.progress(elapsed + left * look / LOOKS);
+            (1. - ahead).abs() * far >= 0.25
+        })
     }
 
     /// The row chosen is at `row` now, or none is.
@@ -841,6 +861,20 @@ mod tests {
         lit.sees(Some((98., 38.)), false, midway);
         assert_eq!(lit.at(midway).0, top);
         assert_eq!(lit.at(midway + SLIDE.duration), (98., 38.));
+        // It rests once nothing of its way shows, sooner the shorter it is, and where it rests is its row's place.
+        let rests = |by: f32| {
+            let mut lit = Lit::default();
+            lit.sees(Some((0., 38.)), false, start);
+            lit.sees(Some((by, 38.)), false, start);
+            let after = (0..=SLIDE.duration.as_millis() as u64)
+                .find(|ms| !lit.going(start + Duration::from_millis(*ms)));
+            let after = Duration::from_millis(after.expect("it rests"));
+            assert_eq!(lit.at(start + after), (by, 38.));
+            let before = lit.at(start + after - Duration::from_millis(1)).0;
+            assert!((before - by).abs() < 1., "{before} is not yet {by}");
+            after
+        };
+        assert!(rests(38.) < rests(600.) && rests(38.) < SLIDE.duration * 9 / 10);
         lit.sees(Some((0., 44.)), true, midway);
         assert_eq!((lit.at(midway), lit.going(midway)), ((0., 44.), false));
         // None chosen: it fades where it stands, and the next is lit in its place at once.

@@ -446,7 +446,9 @@ have the failure accepted; and what it `owed`: each story not ported with
 what it lacks, each failing case with the rules it fails, and each error. A
 component is done in `totals` when every story is ported and every case of it
 passes or is accepted. Run the comparison over everything first: the ledger
-counts only the cases the last comparison compared.
+counts only the cases the last comparison compared. Make the gallery's data
+before it (`bun run stories`, `bun run plays`): it isn't kept in git, and what an
+older checkout left draws older stories, or lacks the new ones.
 
 ## Parity
 What Electron's app is made of, each with where the native app has it, read

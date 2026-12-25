@@ -4,7 +4,7 @@
 //! to its lead with a note.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -36,12 +36,12 @@ struct Said {
     line_failed: Option<String>,
 }
 
-/// Closing settled tasks' pull requests from their rows: the task whose one closes now, and the last whose close failed,
-/// with why.
+/// Closing settled tasks' pull requests from their rows: the tasks whose one closes now, and those whose last close failed,
+/// each with why.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClosingPullRequests {
-    pub busy: Option<String>,
-    pub failed: Option<(String, String)>,
+    pub busy: BTreeSet<String>,
+    pub failed: BTreeMap<String, String>,
 }
 
 /// A task started anyway, as shown from the press until the workspace says so: at work, out of Up next.
@@ -433,10 +433,8 @@ impl BoardModel {
     /// open, as it is.
     pub fn close_pull_request(&self, task_id: &str, url: &str) -> BoxedLocal<bool> {
         self.closing.update(|closing| {
-            *closing = ClosingPullRequests {
-                busy: Some(task_id.to_owned()),
-                failed: None,
-            }
+            closing.busy.insert(task_id.to_owned());
+            closing.failed.remove(task_id);
         });
         let closed =
             self.workspace
@@ -453,9 +451,9 @@ impl BoardModel {
             let went = closed.await;
             let done = went.is_ok();
             closing.update(|closing| {
-                closing.busy = None;
+                closing.busy.remove(&task_id);
                 if let Err(failure) = went {
-                    closing.failed = Some((task_id, failure.words()));
+                    closing.failed.insert(task_id, failure.words());
                 }
             });
             done

@@ -222,17 +222,29 @@ jobs:
           New-ItemProperty -Force $key -Name DumpFolder -PropertyType ExpandString -Value "$env:RUNNER_TEMP\crashed" | Out-Null
           New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 1 | Out-Null
       # The running apps beside each other, their homes saying what is hard to draw (conformance/windows).
+      # They are seeded and read with node:sqlite, which the Bun the workspace is on hasn't.
+      - if: inputs.words
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
       - name: The windows, with hard words
         if: inputs.words
         working-directory: apps/native
-        run: bun run windows --words "$PART" --sizes 1280x840 --themes light
+        # Git's own shell finds the git inside it first, which can't start a helper without the folders its command adds.
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export PATH="/c/Program Files/Git/cmd:$PATH"; fi
+          bun run windows --words "$PART" --sizes 1280x840 --themes light
         env:
           PART: ${{ matrix.part }}
       - if: ${{ !cancelled() && inputs.words }}
         uses: actions/upload-artifact@v6
         with:
           name: native-windows-${{ inputs.os }}-${{ matrix.part }}
-          path: apps/native/conformance/out
+          # But the engine the app fetched, and the homes.
+          path: |
+            apps/native/conformance/out
+            !apps/native/conformance/out/**/web/**
+            !apps/native/conformance/out/**/*.tar
           retention-days: 7
       # The app used at random: with its agents at work, then with none, where a window at rest is held to asking for nothing.
       - name: An hour at random

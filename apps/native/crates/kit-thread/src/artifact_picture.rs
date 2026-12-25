@@ -284,6 +284,7 @@ impl RenderOnce for ArtifactPicture {
                     press("name", "foldedName", name, window, cx)
                         .child(
                             el(&STYLES, "foldedTitle")
+                                .attr("dir", "auto")
                                 .tag("span")
                                 .text(props.title.clone()),
                         )
@@ -356,7 +357,7 @@ impl RenderOnce for ArtifactPicture {
                                     .style("aspect-ratio", format!("{width} / {height}"))
                                     .style("max-height", "none")
                             })
-                            .element(Picture::new(svg))
+                            .element(Picture::new(svg).image())
                     }
                     None => match src.and_then(|src| Some((addressed(src)?, read(src, cx)))) {
                         // As wide as it is, or as the well lets it be, and as tall as its shape makes that: the row the
@@ -413,6 +414,7 @@ impl RenderOnce for ArtifactPicture {
             .child(
                 el(&STYLES, "title")
                     .tag("span")
+                    .attr("dir", "auto")
                     .attr("title", props.title.clone())
                     .text(props.title.clone()),
             )

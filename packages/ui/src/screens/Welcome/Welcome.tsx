@@ -508,7 +508,8 @@ function SceneFit({ scene: Scene, instant }: { scene: ComponentType<SceneProps>;
     observer.observe(box)
     return () => observer.disconnect()
   }, [])
-  const k = size === null || size.w === 0 ? 1 : Math.min(1, (size.room.w - PAD * 2) / size.w, (size.room.h - PAD * 2) / size.h)
+  // A frame smaller than its padding has no room at all: a scale below nothing would draw it upside down.
+  const k = size === null || size.w === 0 ? 1 : Math.max(0, Math.min(1, (size.room.w - PAD * 2) / size.w, (size.room.h - PAD * 2) / size.h))
   return (
     <div ref={frame} className={s.frame} aria-hidden="true">
       <div

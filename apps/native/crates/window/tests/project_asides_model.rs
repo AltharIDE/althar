@@ -17,6 +17,8 @@ use althar_window::features::board::lanes::{Task, lanes_of};
 use althar_window::features::board::model::BoardModel;
 use althar_window::features::project::asides::AsideOpen;
 use althar_window::features::project::asides_model::{AsideWays, AsidesModel, Seen, Unsaid};
+use althar_window::shared::composer::attachments::Outgoing;
+use althar_window::shared::items::images::sent_of;
 use althar_window::state::Saved;
 use serde_json::json;
 use support::{Opened, opened};
@@ -160,8 +162,16 @@ impl View {
     }
 
     fn say(&self, words: &str) -> Rc<RefCell<Option<Result<(), Unsaid>>>> {
+        self.say_with(words, &Outgoing::default())
+    }
+
+    fn say_with(
+        &self,
+        words: &str,
+        outgoing: &Outgoing,
+    ) -> Rc<RefCell<Option<Result<(), Unsaid>>>> {
         let said = Rc::new(RefCell::new(None));
-        let (to, saying) = (said.clone(), self.asides.say(words));
+        let (to, saying) = (said.clone(), self.asides.say(words, words, outgoing));
         self.opened
             .scope
             .detach(async move { *to.borrow_mut() = Some(saying.await) });
@@ -332,4 +342,78 @@ fn starts_one_again_with_its_words_where_plus_could_not_and_says_so_where_that_f
     assert_eq!(made[1]["title"], json!("Which file?"));
     assert_eq!(made[1]["description"], json!("Which file?"));
     assert!(matches!(view.asides.open(), AsideOpen::New { .. }));
+}
+
+#[test]
+fn starts_one_again_with_its_words_and_leaves_the_person_where_they_went_meanwhile() {
+    let view = view();
+    view.opened.calls.refuse("StartTask", refused());
+    view.asides.begin(None);
+    idle(&view.opened);
+    // Its start again is on its way as they go to another.
+    view.opened
+        .calls
+        .answer("StartTask", |_| Ok(started("task_again", "thread_again")));
+    let said = view.say("Which file?");
+    view.asides.pick(Some(&view.task));
+    idle(&view.opened);
+    assert!(matches!(&*said.borrow(), Some(Ok(()))));
+    assert_eq!(view.asides.open(), view.aside());
+}
+
+/// A picture pasted in the composer, as it goes.
+fn picture() -> Outgoing {
+    let picture = json!({
+        "digest": "d1", "mediaType": "image/png", "name": "Pasted image", "width": 2, "height": 2,
+        "bytes": 24,
+    });
+    Outgoing {
+        sent: vec![sent_of(Some("iVBORw=="), "d1", "Pasted image")],
+        pictures: vec![serde_json::from_value(picture).expect("a picture")],
+        ..Outgoing::default()
+    }
+}
+
+#[test]
+fn a_picture_goes_with_the_first_words_of_a_new_aside_or_without_any() {
+    let view = view();
+    view.opened
+        .calls
+        .answer("StartTask", |_| Ok(started("task_n", "thread_n")));
+    view.opened.calls.answer("Send", |_| Ok(json!(null)));
+    view.opened.calls.answer("RenameTask", |_| Ok(json!(null)));
+    view.asides.begin(None);
+    idle(&view.opened);
+    let said = view.say_with("", &picture());
+    assert_eq!(view.asides.title().as_deref(), Some("Pasted image"));
+    idle(&view.opened);
+    assert!(matches!(&*said.borrow(), Some(Ok(()))));
+    let sent = &view.opened.calls.made_of("Send")[0];
+    assert_eq!(sent["threadId"], json!("thread_n"));
+    assert_eq!(sent["images"][0]["name"], json!("Pasted image"));
+}
+
+#[test]
+fn a_picture_goes_after_the_start_where_plus_could_not_start_it() {
+    let view = view();
+    view.opened.calls.refuse("StartTask", refused());
+    view.opened.calls.answer("Send", |_| Ok(json!(null)));
+    view.opened.calls.answer("RenameTask", |_| Ok(json!(null)));
+    view.asides.begin(None);
+    idle(&view.opened);
+    view.opened
+        .calls
+        .answer("StartTask", |_| Ok(started("task_again", "thread_again")));
+    let said = view.say_with("Why so wide?", &picture());
+    idle(&view.opened);
+    assert!(matches!(&*said.borrow(), Some(Ok(()))));
+    // A start carries words alone: these go with the picture.
+    let made = view.opened.calls.made_of("StartTask");
+    assert_eq!(made[1].get("description"), None);
+    let sent = &view.opened.calls.made_of("Send")[0];
+    assert_eq!(sent["threadId"], json!("thread_again"));
+    assert_eq!(sent["images"][0]["name"], json!("Pasted image"));
+    assert!(
+        matches!(view.asides.open(), AsideOpen::Aside { task_id, .. } if task_id == "task_again")
+    );
 }

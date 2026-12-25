@@ -12,16 +12,16 @@ import type { ClosingPullRequests } from './BoardView'
  */
 export const useClosePullRequests = (): ClosingPullRequests => {
   const { client } = useServices()
-  const [busy, setBusy] = useState<string | null>(null)
-  const [failed, setFailed] = useState<ClosingPullRequests['failed']>(null)
+  const [busy, setBusy] = useState<ClosingPullRequests['busy']>(new Set())
+  const [failed, setFailed] = useState<ClosingPullRequests['failed']>(new Map())
   const close = useCallback(
     (taskId: string, url: string) => {
-      setBusy(taskId)
-      setFailed(null)
+      setBusy((now) => new Set([...now, taskId]))
+      setFailed((now) => new Map([...now].filter(([id]) => id !== taskId)))
       client
         .closePullRequest({ taskId, url, deleteBranch: false })
-        .catch((failure: unknown) => setFailed({ taskId, message: messageOf(failure) }))
-        .finally(() => setBusy(null))
+        .catch((failure: unknown) => setFailed((now) => new Map([...now, [taskId, messageOf(failure)]])))
+        .finally(() => setBusy((now) => new Set([...now].filter((id) => id !== taskId))))
     },
     [client],
   )

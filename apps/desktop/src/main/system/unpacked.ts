@@ -1,4 +1,5 @@
-import { readFileSync, readlinkSync, realpathSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { existsSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
 
 /*
  * Althar's AppImage on a Linux with no FUSE to mount it, which unpacks it to run it (`APPIMAGE_EXTRACT_AND_RUN`): in a folder named
@@ -31,10 +32,27 @@ export const unpackerOf = (image: string, start: number, says: About = about): n
   return undefined
 }
 
+/** The folder an AppImage was unpacked in, of a program in one. */
+export const unpackedIn = (program: string): string | undefined => /^.*?\/appimage_extracted_[^/]*(?=\/)/.exec(program)?.[0]
+
+/**
+ * A start that waited for the Althar quitting to go is left without its files, which went with that one: once they have gone it
+ * has the AppImage unpack them again and start in its place. Whether it did.
+ */
+export const startsOver = (program = process.execPath, image = process.env.APPIMAGE, args = process.argv.slice(1)): boolean => {
+  const folder = process.platform === 'linux' && image !== undefined ? unpackedIn(program) : undefined
+  if (folder === undefined || image === undefined) return false
+  // They go a moment after it does; ones that stay are another start's, and this one's.
+  for (let waited = 0; waited < 5_000 && existsSync(folder); waited += 50) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+  if (existsSync(folder)) return false
+  spawn(image, args, { detached: true, stdio: 'ignore' }).unref()
+  return true
+}
+
 /** Leaves the folder to the Althar that is open: what would clear it up as this start ends is ended first. */
 export const leavesTheFiles = (): void => {
   const image = process.env.APPIMAGE
-  if (process.platform !== 'linux' || image === undefined || !process.execPath.includes('/appimage_extracted_')) return
+  if (process.platform !== 'linux' || image === undefined || unpackedIn(process.execPath) === undefined) return
   try {
     const unpacker = unpackerOf(realpathSync(image), process.ppid)
     if (unpacker !== undefined) process.kill(unpacker, 'SIGKILL')

@@ -251,6 +251,8 @@ struct Welcomed {
 pub struct WindowView {
     /// How it opens, under the light and the mark.
     opening: Opening,
+    /// Draws the window once what it opens onto has been waited for long enough: the mark, still, asks for no frame.
+    opening_waits: Option<Task<()>>,
     /// The workspace it is a window on, whose tabs and places it keeps: this computer's (`HERE`), or a saved one.
     on: String,
     workspaces: Rc<Workspaces>,
@@ -413,6 +415,7 @@ impl WindowView {
         });
         let mut window = WindowView {
             opening: Opening::of_a_window(),
+            opening_waits: None,
             on: on.to_owned(),
             workspaces: workspaces.clone(),
             chrome: super::WindowChrome::default(),
@@ -809,7 +812,7 @@ impl WindowView {
         super::keep_host(self.host.clone(), cx);
     }
 
-    /// Nothing moves: no place opening, the store reading nothing, and the conversation on show reading no earlier
+    /// Nothing moves: no light and mark over it, no place opening, the store reading nothing, and the conversation on show reading no earlier
     /// page. What a test waits for before it measures.
     pub fn still(&self, cx: &App) -> bool {
         let Some(live) = self.live() else {
@@ -823,7 +826,8 @@ impl WindowView {
             );
         };
         let busy = live.read(cx).workspace().synced().busy();
-        !self.navigator.opening()
+        !self.opening.under()
+            && !self.navigator.opening()
             && !busy.gathering
             && !busy.reading
             && self
@@ -2244,17 +2248,28 @@ impl WindowView {
 
     /// What the window opens under, until it has (screens/Launch): the light and the mark where there is no project yet,
     /// and where there is something to come back to, the mark a moment.
-    fn launching(&mut self, cx: &mut App) -> Option<Launch> {
+    fn launching(&mut self, cx: &mut Context<WindowView>) -> Option<Launch> {
         let workspace = self.navigator.asked().workspace.clone();
         let opens = self.opens(&workspace, cx);
         let known = self.opening.settled() || self.first_known(&workspace, cx);
         let opens = self
             .opening
             .onto(opens, known, cx.background_executor().now());
+        let left = self.opening.waits(cx.background_executor().now());
+        if left.is_none() {
+            self.opening_waits = None;
+        } else if let (Some(left), None) = (left, &self.opening_waits) {
+            let over = cx.background_executor().timer(left);
+            self.opening_waits = Some(cx.spawn(async move |this, cx| {
+                over.await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }));
+        }
         let projects = self.projects_of(&workspace);
         let comes_back = projects.is_some_and(|projects| !projects.is_empty());
         let (ready, quick) = self.opening.now(opens, workspace == HERE, comes_back)?;
-        Some(Launch::new("launch").ready(ready).quick(quick))
+        let launch = Launch::new("launch").ready(ready).quick(quick);
+        Some(launch.on_over(self.opening.over()))
     }
 
     /// Whether it is known what a window with no project comes to first: the welcome, once it is made, or the home, which

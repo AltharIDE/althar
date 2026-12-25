@@ -65,7 +65,7 @@ through is in [the switch](switch.md)'s list for the pre-release's testers.
 | Clock a day ahead, an hour back | libfaketime | The same in both |
 | Clock three hours on, and put back | `systemChanges.spec`, macOS and Windows | "3h ago" at once in both on a Mac. On Windows native says it at once, and Electron up to a minute later, as Chromium reads the clock again |
 | The disk full | A disk of its own filled: a message sent, Settings opened, a task started, then room again; the task by `thisComputer.spec` too | The same in both: the message goes, Settings says 0.0 GB is left, and a task started with no room says what git couldn't write and keeps its words in the composer. Newer gits don't say that the disk is full, so neither does Althar, in both apps: left |
-| The disk nearly full | From 128 to 512 KB left on Linux, and a full one on Windows, where git still finds room | Mended in the runtime, for both apps (store/instance/reserve.ts): what the store has no room for is said at once in a few megabytes kept beside it, or, where those are gone, written once there is room; nothing stays “Thinking”. Tried in the Electron app on Linux at 128, 256 and 512 KB; `thisComputer.spec` fills the disk on Windows too now, not yet run there |
+| The disk nearly full | From 128 to 512 KB left on Linux, and a full one on Windows, where git still finds room | Mended in the runtime, for both apps (store/instance/reserve.ts): what the store has no room for is said at once in a few megabytes kept beside it, or, where those are gone, written once there is room; nothing stays “Thinking”. Tried in the Electron app on Linux at 128, 256 and 512 KB; `thisComputer.spec` fills the disk on Windows too, in both apps |
 | The network gone and back | Links and addresses taken away in a network of the app's own | Mended: native was online by a link with no address, as a container's half or a cable to nothing. "Offline" shows within 2 s, Electron's at once |
 | The same on a Mac | `systemChanges.spec`, its network services turned off | "Offline" within a second in both, and gone as the network is back. On Windows the runner is heard through the only one it has: not tried |
 | A connection gone without a word | The heartbeat's unit tests | Another computer's is found dead by its next ping, as Electron's |
@@ -100,7 +100,8 @@ release on the person's own folders, updated into the native package by its own 
 - The first page opened beside a conversation, or canvas, waits while its engine is fetched, 141 to 436 MB by the system; Electron had one in it.
 - Sites open in pages beside ask to be signed in to again: their cookies aren't read.
 - A comment on a page waiting in a draft keeps its words and loses its picture.
-- Windows open where the system puts them, as Electron's did: neither app keeps where a window stood.
+- Windows open where the system puts them, as Electron's did: neither app keeps where a window stood. On a Mac native centred its
+  window 32 px lower than Electron's; now AppKit centres it, 3 px higher.
 - Words typed in the last seconds before the Electron app quits can be missing. Electron loses them, whichever app opens next.
 
 **The computer's side of it**, as the app is put in the other's place
