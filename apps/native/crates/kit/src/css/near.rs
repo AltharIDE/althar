@@ -4,9 +4,7 @@
 
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
-use gpui_kit::{
-    App, ElementId, IntoElement as _, ParentElement as _, Styled as _, Window, canvas, div,
-};
+use gpui_kit::{App, ElementId, IntoElement, ParentElement as _, Styled as _, Window, canvas, div};
 
 use super::El;
 use crate::text::selection;
@@ -77,8 +75,8 @@ impl Near {
         self.drawn.clone()
     }
 
-    /// `list` with `rows` in it, and the room of those that aren't.
-    pub fn fill(self, list: El, rows: impl IntoIterator<Item = El>) -> El {
+    /// `list` with `rows` in it, each its own child as the web's are, and the room of those that aren't.
+    pub fn fill(self, list: El, rows: impl IntoIterator<Item = impl IntoElement>) -> El {
         let Near {
             count,
             tall,
@@ -112,9 +110,8 @@ impl Near {
         )
         .absolute()
         .inset_0();
-        list.style("position", "relative")
-            .children(above)
-            .children(rows)
+        let list = list.style("position", "relative").children(above);
+        (rows.into_iter().fold(list, El::element))
             .children(below)
             .element(div().absolute().inset_0().child(watches).into_any_element())
     }
