@@ -534,11 +534,13 @@ fields (long words, right to left, emoji, several lines), every key and shortcut
 light. After each step it asks whether the app is there and answered within two seconds, whether its log says a panic, an
 error or a part drawn stale (`ALTHAR_STALE`), and whether the window has one focus, no layer with nothing in it and no words
 past its edge; now and then it puts everything away, and with `--quiet`, where no agent works, holds the window at rest to
-asking for no frame. It says what it holds in memory each time it comes back to Home.
+asking for no frame. It says what it holds in memory each time it comes back to Home. Every line of the log that says something went wrong is
+kept whole in `heard.log`, and `--no-stale` walks without looking for what is drawn stale.
 
 ```sh
 bun run wander --seed 7 --steps 1000              # one walk; each fault with its steps, cut down to the shortest that shows it
 bun run wander --quiet --seed 7 --minutes 20      # walk after walk, with no agent at work
+bun run wander --seed 7 --less-motion --dark --size 880x600 --zoom 2   # the window started so (--zoom=-2 zooms out)
 bun run wander --take out/wander/7-1.json --app electron   # the same steps in Electron, a picture of each: is it the kit's?
 ```
 
