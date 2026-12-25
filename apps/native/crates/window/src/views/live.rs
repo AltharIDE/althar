@@ -39,6 +39,8 @@ impl Live {
                     if this.update(cx, |_, cx| cx.notify()).is_err() {
                         break;
                     }
+                    #[cfg(feature = "test-hooks")]
+                    super::settling::store_moved();
                 }
             });
             let renames = AgentRenames::new();

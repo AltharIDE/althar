@@ -7,8 +7,8 @@
 //! say, or a key to add.
 //!
 //! Each thing drawn is compared by where it is cut as far as that reaches it: a box around it that ends elsewhere, away from it,
-//! hides and shows the same. It follows a press or a key, so what another client changes with nobody at the window isn't looked
-//! at here: `movedByOthers.spec.ts` asks for that itself.
+//! hides and shows the same. Where nobody presses, as another client moves what is on show, the app draws nothing whole, and the
+//! specs' build looks before a spec next reads the window ([`before_read`]), which draws it whole and would hide it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -98,12 +98,64 @@ fn whole(window: &mut Window, cx: &mut App) {
     window.refresh_whole();
 }
 
+/// When the store last moved, where what is stale hasn't been looked for since.
+#[cfg(feature = "test-hooks")]
+static MOVED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+/// How long each view is given to hear that the store moved, and to say so: until it has, it is late by a turn of the thread
+/// and not stale, and drawn whole it would read what it is about to be told of. On a busy thread that is more now and then:
+/// `ALTHAR_STALE=1000` gives it a second, after which what is as it was isn't only late, though a spec is as much slower. What
+/// says how long something has gone on is drawn as its own second passes, and so is found late by less than one.
+#[cfg(feature = "test-hooks")]
+fn heard() -> Duration {
+    let said = std::env::var("ALTHAR_STALE")
+        .ok()
+        .and_then(|ms| ms.parse().ok());
+    Duration::from_millis(said.filter(|ms| *ms > 1).unwrap_or(100))
+}
+
+/// The workspace's store moved, and those who watch it are told.
+#[cfg(feature = "test-hooks")]
+pub(super) fn store_moved() {
+    if checked()
+        && let Ok(mut moved) = MOVED.lock()
+    {
+        *moved = Some(Instant::now());
+    }
+}
+
+/// How long to wait before a spec reads the window, for [`before_read`] to look: none where nothing is looked for.
+#[cfg(feature = "test-hooks")]
+pub fn read_in() -> Option<Duration> {
+    let moved = (*MOVED.lock().ok()?)?;
+    Some(heard().saturating_sub(moved.elapsed()))
+}
+
+/// Looks for what is stale, where that is asked for and the store has moved since: a spec is about to read the window. A
+/// store that moved again as it waited, as an agent's words come, is looked at the next time.
+#[cfg(feature = "test-hooks")]
+pub fn before_read(window: &mut Window, cx: &mut App) {
+    if read_in() == Some(Duration::ZERO) {
+        if let Ok(mut moved) = MOVED.lock() {
+            *moved = None;
+        }
+        whole(window, cx);
+    }
+}
+
 /// Whether what was stale is said: asked for by `ALTHAR_STALE`, as looking for it takes several frames, which a press timed
 /// meanwhile would wait for.
 #[cfg(feature = "test-hooks")]
 fn checked() -> bool {
     static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ASKED.get_or_init(|| std::env::var_os("ALTHAR_STALE").is_some())
+    *ASKED.get_or_init(|| {
+        let asked = std::env::var_os("ALTHAR_STALE").is_some();
+        if asked {
+            // So a run's log tells one that found nothing from one that never looked.
+            eprintln!("what is stale in the window is looked for");
+        }
+        asked
+    })
 }
 
 #[cfg(test)]
