@@ -2283,7 +2283,8 @@ impl Build {
                 .use_keyed_state(key, cx, |window, cx| {
                     let handle = cx.focus_handle();
                     let (around, this) = (handle.clone(), cx.entity().downgrade());
-                    window.on_next_frame(move |window, cx| {
+                    // After this frame, not in one asked for: most have the focus nowhere in them.
+                    window.defer(cx, move |window, cx| {
                         if crate::primitives::overlay::focus_within(&around, window, cx) {
                             let _ = this.update(cx, |_, cx| cx.notify());
                         }

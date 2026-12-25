@@ -186,6 +186,8 @@ struct Inner {
     lead_only: bool,
     editing: State<Editing>,
     holding: RefCell<Option<Task>>,
+    /// Itself, while what the person saved waits for the hold: it goes whether or not the screen stays.
+    saving: RefCell<Option<ChangeTeam>>,
 }
 
 impl ChangeTeam {
@@ -219,6 +221,7 @@ impl ChangeTeam {
                     scope,
                 ),
                 holding: RefCell::default(),
+                saving: RefCell::default(),
                 first_plan: plan.clone(),
             }),
         };
@@ -245,6 +248,7 @@ impl ChangeTeam {
             let went = call.await;
             let Some(inner) = team.upgrade() else { return };
             let team = ChangeTeam { inner };
+            let _saving = team.inner.saving.borrow_mut().take();
             let waiting = team.inner.editing.update(|editing| {
                 editing.hold = match &went {
                     Ok(false) => Hold::Lost,
@@ -494,7 +498,9 @@ impl ChangeTeam {
             editing.waiting = waits.then(|| going.clone());
             waits
         });
-        if !waits {
+        if waits {
+            *self.inner.saving.borrow_mut() = Some(self.clone());
+        } else {
             self.go(going);
         }
     }

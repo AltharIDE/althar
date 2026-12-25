@@ -14,6 +14,8 @@ pub struct KeptChats {
     live: Entity<Live>,
     machine: Option<Watch<Machine>>,
     holds: Holds,
+    /// What it last said, so a move of the store that leaves it so is no one's to draw again for.
+    said: Option<bool>,
     _telling: Task<()>,
     _observing: Subscription,
 }
@@ -27,10 +29,17 @@ impl KeptChats {
                 machine: watch_machine(&workspace, true, move || scope.changed()),
                 holds: Holds::new(workspace.clone()),
                 _telling: telling,
-                _observing: cx.observe(&live, |_, _, cx| cx.notify()),
+                said: None,
+                _observing: cx.observe(&live, |this: &mut KeptChats, _, cx| {
+                    let now = this.kept(cx);
+                    if std::mem::replace(&mut this.said, now) != now {
+                        cx.notify();
+                    }
+                }),
                 live,
             };
             kept.follow(&workspace);
+            kept.said = kept.kept(cx);
             kept
         })
     }
