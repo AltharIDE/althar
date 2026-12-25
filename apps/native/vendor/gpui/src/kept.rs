@@ -1002,6 +1002,13 @@ impl Window {
         (!self.keeping.cut && !open.is_empty()).then(|| open.iter().map(|part| part.view).collect())
     }
 
+    /// As [`Self::parts_open`], but for one drawn with nothing around it, those known here: enough for the next frame, which
+    /// finds one notified from those around it.
+    pub(crate) fn parts_known(&self) -> Option<Vec<EntityId>> {
+        let open = self.keeping.open.borrow();
+        (!open.is_empty()).then(|| open.iter().map(|part| part.view).collect())
+    }
+
     /// The part being drawn, for what it puts over the window, which reads for it.
     pub(crate) fn open_part(&self) -> Option<Rc<Facts>> {
         self.keeping.open.borrow().last().cloned()
@@ -2793,6 +2800,14 @@ mod tests {
             cx.set_global(Said);
         };
         assert_eq!(refreshed(cx, &both), [0, 1, 2]);
+        // What tells of a menu that shuts asks, and then the menu does, with nothing changed since: the same is asked twice.
+        let counted = rows.read_with(cx, |rows, _| rows.counted.clone());
+        let twice = move |window: &mut Window, cx: &mut App| {
+            counted.update(cx, |count, _| *count += 1);
+            window.refresh();
+        };
+        assert_eq!(refreshed(cx, &twice), [1]);
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
     }
 
     #[gpui::test]

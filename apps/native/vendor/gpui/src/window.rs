@@ -3613,7 +3613,8 @@ impl Window {
             }
         } else {
             // By what goes by a size only known now, or the like: what it is in, as the next frame begins.
-            match self.parts_open() {
+            // What is put over the window is in the part that put it there, whatever that one is in.
+            match self.parts_known() {
                 Some(parts) => self.refresh_parts.extend(parts),
                 None => self.refresh_whole(),
             }
@@ -3646,7 +3647,7 @@ impl Window {
 
     /// Has the window drawn again, each part kept in it from the last frame where nothing it asked of the window answers
     /// otherwise now: where the focus is, and what the person last pressed (`kept.rs`).
-    pub(crate) fn draw_what_changed(&mut self) {
+    pub fn draw_what_changed(&mut self) {
         if self.invalidator.not_drawing() {
             self.invalidator.set_dirty(true);
         }
@@ -5472,9 +5473,9 @@ impl Window {
         // schedule another frame here to render the new focus state and dispatch the
         // resulting focus events.
         let parts = mem::take(&mut self.refresh_parts);
-        if mem::take(&mut self.refresh_once_drawn) || self.focus != focus_before_listeners {
+        if mem::take(&mut self.refresh_once_drawn) {
             self.refresh_whole();
-        } else if !parts.is_empty() {
+        } else if !parts.is_empty() || self.focus != focus_before_listeners {
             for part in parts {
                 self.invalidator.dirty_view(part);
             }
