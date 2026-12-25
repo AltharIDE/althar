@@ -24,14 +24,14 @@ What moves in both, with its time in ms. Curves are the design tokens' in both, 
 | | "Thinking" fades in, 200 out | The same |
 | Send on the side (4) | Message, reply | As above, mended with it |
 | Start now on a task's card (46) | The card on the board slides, 406 spring; the count's bar, 1,000 linear | The same |
-| | Your messages slide to where the shorter card leaves them, 406 spring | **They are there at once.** In left.md |
+| | Your messages slide to where the shorter card leaves them, 406 spring | The same, mended |
 | Make it a task, on an aside (4) | The new card comes in on the board, 200 out | It comes in too, seen in one frame before the window goes on |
 | Open a menu: More, a task's, a lead's (138) | Fade and grow 200 out | The same |
 | Shut one: Escape, or a choice (125) | Fade and shrink 140 out | The same |
 | Point at a button with a tip (90) | Tip 140 in and out | The same |
 | Conversation, in More (23) | The board's lanes make room, 200 out | The same |
-| | Up to six messages in it come in, 200 out | **There at once.** In left.md |
-| Board, in More (27) | Up to six cards come in, 200 out | **There at once.** In left.md |
+| | Up to six messages in it come in, 200 out | The same, mended |
+| Board, in More (27) | Up to six cards come in, 200 out | The same, mended |
 | Conversation, Outputs, Graph (23) | The switch's thumb, 351 spring | The same |
 | Tasks, Artifacts, Settings (34) | The thumb, 351; the project's grid of merges, 260 each | The same |
 | Worked for, a fold, a card's more (62) | Fold 320, its inside 320 and 140, chevron 320 fold | The same |
@@ -41,7 +41,7 @@ What moves in both, with its time in ms. Curves are the design tokens' in both, 
 | Pin a chat, or archive it, on Home | The rows slide, 406 spring; one that goes fades, 140 out | **They were there at once.** Mended, held by a test: no spec pins one |
 | Open Home, a project, Settings by its tab (32) | The tab's close, count and grip 110 to 200 | The same |
 | Home, as it first shows (14) | Its lines come in one after another, 852 spring and 340 | The same |
-| The project's first tab (63) | It grows in, 200 out | **There at once.** In left.md |
+| The project's first tab (63) | It grows in, 200 out | The same, mended |
 | A new project's tab, its colour (8) | 200 out; the mark's colour 260 | The same |
 | Drag a tab, a task in Up next (9) | 406 spring; let go, 180 | The same |
 | Continue, Skip, in setting up (189) | Page 200 out, the track's step fills 620 fold | The same |

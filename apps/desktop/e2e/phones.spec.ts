@@ -103,3 +103,36 @@ test('pairs a phone with This Mac from the workspaces menu, over HTTPS, and take
     await app.close()
   }
 })
+
+test('keeps the keys in Pair a phone while the search is over it, and closes the search by a press beside it', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const app = await launch(home, {})
+  const page = app.window
+  try {
+    await page.setSize(1280, 840)
+    await openFirstProject(app, repository(home))
+    await page.getByRole('button', { name: 'Computers', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Pair a phone…', exact: true }).click()
+    const pairing = page.getByRole('dialog', { name: 'Pair a phone with This Mac' })
+    await expect(pairing).toBeVisible()
+    // A new project opens behind it, and its name doesn't take the keys.
+    await page.keyboard.press('ControlOrMeta+n')
+    await page.keyboard.press('ControlOrMeta+k')
+    const search = page.getByRole('dialog', { name: 'Search' })
+    await expect(search).toBeVisible()
+    await page.keyboard.type('typed')
+    await page.keyboard.press('Escape')
+    await page.still()
+    await expect(search).toBeVisible()
+    await expect(search.getByRole('combobox')).toHaveValue('')
+    // A press beside the search closes it alone; then Escape closes the pairing, which had the keys.
+    await page.mouse.click(40, 600)
+    await expect(search).toBeHidden()
+    await expect(pairing).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(pairing).toBeHidden()
+    await expect(page.getByPlaceholder('Name the project')).toHaveValue('')
+  } finally {
+    await app.close()
+  }
+})
