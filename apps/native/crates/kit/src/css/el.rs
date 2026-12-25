@@ -1835,7 +1835,8 @@ enum Spot {
 /// A container's size as last measured. Until it is known, that of the last one of its classes ([`CONTAINERS`]), or the
 /// viewport's.
 struct Measured {
-    size: (f32, f32),
+    /// Told anew without a word to what read it, where it is the same to all it holds ([`resolve::as_container`]).
+    size: Cell<(f32, f32)>,
     known: bool,
 }
 
@@ -2159,13 +2160,15 @@ impl Build {
                             ElementId::from((key, "css-container")),
                             cx,
                             |_, _| Measured {
-                                size: CONTAINERS
-                                    .with_borrow(|all| all.get(classes).copied())
-                                    .unwrap_or(viewport),
+                                size: Cell::new(
+                                    CONTAINERS
+                                        .with_borrow(|all| all.get(classes).copied())
+                                        .unwrap_or(viewport),
+                                ),
                                 known: false,
                             },
                         );
-                        let size = measured.read(cx).size;
+                        let size = measured.read(cx).size.get();
                         self.parts[at].measured = Some(measured);
                         size
                     }
@@ -2185,6 +2188,7 @@ impl Build {
                     _ => None,
                 };
                 if let (Some((most, right)), Some((_, left))) = (share(1), share(3)) {
+                    resolve::reads_size(&self.tree.node(node).classes);
                     let css = Rc::make_mut(&mut css);
                     for (side, share) in [(1, right), (3, left)] {
                         css.padding[side] =
@@ -3815,6 +3819,7 @@ impl Build {
             // holds is as it was to them.
             let block = css.extra.container_block == Some(true);
             let classes = self.tree.node(part.node).classes.clone();
+            let name = css.extra.container_name.clone();
             held.push(
                 canvas(
                     move |bounds, window, cx| {
@@ -3823,12 +3828,26 @@ impl Build {
                             (across, down),
                         );
                         let was = measured.read(cx);
-                        let stands = was.size.0 == size.0 && (!block || was.size.1 == size.1);
+                        let had = was.size.get();
+                        // To what it holds, as its queries go by it.
+                        let to_them = |(across, down): (f32, f32)| {
+                            let size = (across, if block { down } else { had.1 });
+                            let mut hasher = DefaultHasher::new();
+                            resolve::as_container(&classes, (name.as_deref(), size), &mut hasher);
+                            hasher.finish()
+                        };
+                        let stands = had == size || to_them(had) == to_them(size);
                         if stands && was.known {
+                            was.size.set(size);
                             return;
                         }
-                        let steps = was.known && is_a_step(was.size.0, size.0);
-                        measured.update(cx, |was, _| *was = Measured { size, known: true });
+                        let steps = was.known && is_a_step(had.0, size.0);
+                        measured.update(cx, |was, _| {
+                            *was = Measured {
+                                size: Cell::new(size),
+                                known: true,
+                            }
+                        });
                         CONTAINERS.with_borrow_mut(|all| all.insert(classes, size));
                         match (stands, steps) {
                             (true, _) => {}
