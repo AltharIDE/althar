@@ -2378,7 +2378,9 @@ mod tests {
     /// A frame that is drawn anew before it shows, as one is that has just measured what it holds, is read once.
     #[gpui_kit::test]
     fn a_frame_drawn_anew_says_each_line_once(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::{Context, IntoElement, ParentElement as _, Render, Styled as _, canvas, div};
+        use gpui_kit::{
+            Context, IntoElement, ParentElement as _, Render, Styled as _, canvas, div,
+        };
 
         struct Anew(std::rc::Rc<std::cell::Cell<bool>>);
         impl Render for Anew {
@@ -2401,7 +2403,7 @@ mod tests {
         cx.run_until_parked();
         // What it holds changed: the next draw measures it.
         measured.set(false);
-        let lines = cx.update(|window, cx| super::lines_drawn(window, cx));
+        let lines = cx.update(super::lines_drawn);
         let said: Vec<&str> = lines.iter().map(|line| line.text.as_ref()).collect();
         assert_eq!(said, ["Once"]);
     }
