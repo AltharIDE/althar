@@ -92,7 +92,7 @@ import { useTaskTitle } from '../../shared/tasks/taskTitle'
 import { ago, clock } from '../../shared/words/time'
 import { runsOnOf, useWorkers } from '../../shared/computers/useWorkers'
 import { text as stuckText } from '../task/calls/StuckCall'
-import { canHold, teamChangeOf, TeamMenu } from '../team/Team'
+import { canHold, teamChangeOf, TeamMenu, yetToBegin } from '../team/Team'
 import { ArtifactAsk, ArtifactOnBoard, askedIn, StandaloneAsk } from '../canvases/ArtifactOnBoard'
 import { arrivesQuietly, markArrived, watch } from './arrived'
 import s from './Board.module.css'
@@ -125,10 +125,10 @@ export const text = {
   stoppedBy: stepText.stoppedBy,
 }
 
-/** Closing settled tasks' pull requests from their rows: the one closing now, the last that failed and why, and how to close one. */
+/** Closing settled tasks' pull requests from their rows: the tasks whose one closes now, those whose last close failed and why, and how to close one. */
 export interface ClosingPullRequests {
-  readonly busy: string | null
-  readonly failed: { readonly taskId: string; readonly message: string } | null
+  readonly busy: ReadonlySet<string>
+  readonly failed: ReadonlyMap<string, string>
   readonly close: (taskId: string, url: string) => void
 }
 
@@ -1238,6 +1238,8 @@ export function BoardView({
   const [starting, setStarting] = useState<ReadonlySet<string>>(new Set())
   // The row whose Abandon is being asked about, and the last one the runtime wouldn't abandon, which says why over the line.
   const [asking, setAsking] = useState<string | null>(null)
+  // One that has begun since it was asked has work to lose, which its own screen says as it asks: the question goes.
+  if (asking !== null && ![...lanes.next, ...lanes.abandoned].some((work) => work.taskId === asking && yetToBegin(work))) setAsking(null)
   const [unabandoned, setUnabandoned] = useState<string | null>(null)
   const abandonFailed = unabandoned === null ? undefined : actions?.failed[unabandoned]?.message
   const { continuing, free, paused } = lanes
@@ -1723,9 +1725,9 @@ export function BoardView({
                             action: {
                               label: text.closeChange(named),
                               onAction: () => closing.close(work.taskId, change.url),
-                              busy: closing.busy === work.taskId,
+                              busy: closing.busy.has(work.taskId),
                             },
-                            ...(closing.failed?.taskId === work.taskId ? { error: closing.failed.message } : {}),
+                            ...(closing.failed.has(work.taskId) ? { error: closing.failed.get(work.taskId)! } : {}),
                           }
                         : {})}
                       at={work.settledAt === null ? '' : ago(work.settledAt, new Date(now))}

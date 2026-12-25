@@ -49,6 +49,9 @@ export interface Hard {
 /** `start`, and on without a space to 200 letters. */
 const unbroken = (start: string) => `${start}${'RefundsForPartnersWhoNeverPickUpThePhone'.repeat(5)}`.slice(0, 200)
 
+/** A file's name as this computer can have it: Windows takes no `"` in one, a branch's among them, and has a curly one. */
+const allowed = (name: string) => (process.platform === 'win32' ? name.replaceAll('"', '”') : name)
+
 export const HARD: Readonly<Record<string, Hard>> = {
   long: {
     says: {
@@ -156,8 +159,8 @@ export const HARD: Readonly<Record<string, Hard>> = {
       settled: 'Fixed ✅ the heading.',
       did: 'Did 👍🏿 the task.',
     },
-    branch: '👨‍👩‍👧‍👦-límits-"quoted"',
-    file: '-"it\'s" 👨‍👩‍👧 límits.ts',
+    branch: allowed('👨‍👩‍👧‍👦-límits-"quoted"'),
+    file: allowed('-"it\'s" 👨‍👩‍👧 límits.ts'),
     finds: 'limits',
   },
 }
