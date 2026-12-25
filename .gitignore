@@ -35,3 +35,6 @@ apps/desktop/.flatpak-builder/
 
 # Python caches of the CI scripts (.github/scripts)
 __pycache__/
+
+# Scripted agent tests: the pinned agents they install, their throwaway homes and their results (packages/provider-adapters/scripts/scripted)
+.scripted/
