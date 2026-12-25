@@ -412,8 +412,10 @@ impl TaskScreen {
                         CommentOn::Canvas(spot) => spot,
                         CommentOn::Diff(spot) => {
                             let _ = me.update(cx, |this, _| {
-                                let changes = this.model.changes();
-                                changes.show_comment(&comment.id, Some(&spot.line.path));
+                                if let Some(head) = this.model.head() {
+                                    let changes = this.model.changes();
+                                    changes.show_waiting(&head, &comment.id, &spot.line.path);
+                                }
                             });
                             return;
                         }
