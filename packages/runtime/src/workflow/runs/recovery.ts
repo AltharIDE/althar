@@ -1815,8 +1815,12 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           iteration: number
           output: string
           holdReason: string
+          turning: number
         }>`
-            SELECT r.task_id, r.project_id, a.id AS attempt_id, n.node_key, n.iteration, a.output, a.hold_reason
+            SELECT r.task_id, r.project_id, a.id AS attempt_id, n.node_key, n.iteration, a.output, a.hold_reason,
+              EXISTS (SELECT 1 FROM threads t JOIN turn_deliveries d ON d.thread_id = t.id AND d.state IN ('pending', 'delivered')
+                WHERE t.task_id = r.task_id
+                  AND CASE n.node_key WHEN 'review' THEN t.kind = 'step' AND t.node_key = 'review' ELSE t.kind = 'task' END) AS turning
             FROM runs r JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id
             JOIN node_attempts a ON a.node_id = n.id
             JOIN tasks k ON k.id = r.task_id JOIN projects p ON p.id = r.project_id
@@ -1872,9 +1876,12 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           const hold = yield* decodeHold(step.output).pipe(contained('Runs.held', () => undefined))
           if (hold === undefined) continue
           const connection = step.holdReason === 'agent_unavailable'
+          // Held as its agent said it was trying again, its turn may still be ending, its files being kept, say: it goes on once
+          // that turn is over, which says so (`watch`), or that turn's end would hold what is sent now, and be read as the step's.
+          const from = connection && step.turning === 1 ? (yield* Clock.currentTimeMillis) + 1000 : 0
           // Waiting on a local cause, whatever the connection: looked at again when it is due.
           if (connection && hold.local !== undefined) {
-            due.push({ key: step.attemptId, at: Date.parse(hold.until), run: afterCause(step, hold, hold.local) })
+            due.push({ key: step.attemptId, at: Math.max(from, Date.parse(hold.until)), run: afterCause(step, hold, hold.local) })
             continue
           }
           if (connection && !online) continue
@@ -1895,7 +1902,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               ))
           due.push({
             key: step.attemptId,
-            at: back ? 0 : Date.parse(hold.until),
+            at: back ? 0 : Math.max(from, Date.parse(hold.until)),
             run: connection
               ? backOnline(step, hold)
               : resumeHeld({ ...step, agentId: hold.heldFor, accountId: hold.account ?? null, model: hold.model ?? null }),

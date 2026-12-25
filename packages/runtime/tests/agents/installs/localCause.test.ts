@@ -4,7 +4,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -16,7 +16,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { stuckOf } from '../../../src/read/queries/calls'
 import * as Runtime from '../../../src/runtime'
 import { askToFix, diagnose, sessionLogs } from '../../../src/agents/installs/startCause'
-import { items, repository, runtime, until } from '../../support/support'
+import { endTurn, items, repository, runtime, until } from '../../support/support'
 
 /*
  * A step whose agent fails for a reason on this computer (DEV-285), as every
@@ -31,13 +31,18 @@ import { items, repository, runtime, until } from '../../support/support'
 
 /** The fake Codex fails as in ai-teacher while `state.local` is set; its log goes to a `CODEX_HOME` of the test's own. */
 const setUp = () => {
-  const state: { local: boolean; server: boolean; answers: boolean } = { local: true, server: false, answers: true }
+  const state: { local: boolean; server: boolean; answers: boolean; atWork?: () => void } = { local: true, server: false, answers: true }
   process.env['CODEX_HOME'] = mkdtempSync(join(tmpdir(), 'althar-codex-home-'))
   const layer = Queries.layer.pipe(
     Layer.provideMerge(
       runtime(
         ':memory:',
-        { connection: () => (state.local ? 'local' : state.server ? 'server' : undefined) },
+        {
+          connection: () => {
+            state.atWork?.()
+            return state.local ? 'local' : state.server ? 'server' : undefined
+          },
+        },
         {
           connectivity: {
             answers: () => Effect.sync(() => state.answers),
@@ -69,8 +74,35 @@ const trackedStray = () => {
   return path
 }
 
+/**
+ * Git told to wait, in a project's worktrees, as it reads a file named `held.txt`: a turn that leaves one keeps its files
+ * for as long as the test says as it ends, as git does on a slow machine. `leave` leaves one in each worktree made since.
+ */
+const heldFiles = (path: string) => {
+  const marks = mkdtempSync(join(tmpdir(), 'althar-held-')).replaceAll('\\', '/')
+  const git = (...args: Array<string>) => execFileSync('git', args, { cwd: path, encoding: 'utf8' })
+  git('config', 'filter.held.clean', `sh -c 'touch "${marks}/held"; while [ ! -e "${marks}/go" ]; do sleep 0.05; done; cat'`)
+  mkdirSync(join(path, '.git', 'info'), { recursive: true })
+  writeFileSync(join(path, '.git', 'info', 'attributes'), 'held.txt filter=held\n')
+  const worktrees = () =>
+    git('worktree', 'list', '--porcelain')
+      .split('\n')
+      .flatMap((line) => (line.startsWith('worktree ') ? [line.slice('worktree '.length)] : []))
+  const before = new Set(worktrees())
+  return {
+    leave: () => {
+      for (const worktree of worktrees()) if (!before.has(worktree)) writeFileSync(join(worktree, 'held.txt'), 'New work\n')
+    },
+    held: until(
+      Effect.sync(() => existsSync(join(marks, 'held'))),
+      (held) => held,
+    ),
+    letGo: Effect.sync(() => writeFileSync(join(marks, 'go'), '')),
+  }
+}
+
 /** A Codex task planned on its lead alone, started now. */
-const planned = (path: string, title: string) =>
+const planned = (path: string, title: string, description = 'Fix the heading. [lead:finish]') =>
   Effect.gen(function* () {
     const plans = yield* Plans
     const projects = yield* Projects
@@ -80,7 +112,7 @@ const planned = (path: string, title: string) =>
       envelope: yield* Runtime.envelope('task.create', {}),
       projectId: project.projectId,
       title,
-      description: 'Fix the heading. [lead:finish]',
+      description,
       draft: true,
     })
     const planId = yield* plans.propose({
@@ -134,7 +166,10 @@ const sessionsOf = (threadId: string) =>
 const turnsOf = (threadId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    return yield* sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${threadId} ORDER BY requested_at, rowid`
+    return yield* sql<{
+      id: string
+      state: string
+    }>`SELECT id, state FROM turn_deliveries WHERE thread_id = ${threadId} ORDER BY requested_at, rowid`
   })
 
 describe('a step whose agent fails for a reason on this computer', () => {
@@ -276,6 +311,57 @@ describe('a step whose agent fails for a reason on this computer', () => {
       }).pipe(Effect.provide(layer))
     },
   )
+})
+
+describe('a step held while the turn it failed in still ends', () => {
+  it.live('goes on only once that turn is over, though what stopped it is gone before', () => {
+    const { state, layer } = setUp()
+    const path = strayProject()
+    return Effect.gen(function* () {
+      const first = yield* planned(path, 'Retry the checkout')
+      yield* until(openCalls(first.taskId), (calls) => calls.length > 0)
+      yield* until(turnsOf(first.threadId), (turns) => turns.every((turn) => turn.state === 'failed' || turn.state === 'interrupted'))
+      // The second waits on the first's card as its agent says it is trying again, its turn's files still being kept.
+      const files = heldFiles(path)
+      state.atWork = files.leave
+      const second = yield* planned(path, 'Tidy the header')
+      yield* files.held
+      yield* implementOf(second.taskId, (one) => one.state === 'held')
+      state.atWork = () => {}
+      state.local = false
+      rmSync(join(path, '.codex'))
+      mkdirSync(join(path, '.codex'))
+      // The first goes on, so the cause was looked at and is gone; the second waits for its turn to be over.
+      yield* implementOf(first.taskId, (one) => one.state === 'succeeded')
+      assert.strictEqual((yield* implementOf(second.taskId, () => true)).state, 'held')
+      yield* files.letGo
+      yield* implementOf(second.taskId, (one) => one.state === 'succeeded')
+      assert.lengthOf(yield* openCalls(second.taskId), 0)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live('isn’t held again for that turn where its end is heard only after the step went on, but for the next one’s', () => {
+    const { state, layer } = setUp()
+    state.local = false
+    state.server = true
+    const path = repository()
+    return Effect.gen(function* () {
+      const task = yield* planned(path, 'Retry the checkout', 'Fix the heading. [lead:wait]')
+      yield* until(turnsOf(task.threadId), (turns) => turns[0]?.state === 'failed')
+      state.server = false
+      const [failed, next] = yield* until(turnsOf(task.threadId), (turns) => turns.at(-1)?.state === 'delivered')
+      // Ends are followed in the order they came: once the later one's is said, the earlier one's was looked at.
+      const ended = (turnId: string | undefined, failure: string) =>
+        endTurn({ threadId: task.threadId, turnId: turnId ?? '', state: 'failed', errorClass: 'transient', failure })
+      yield* ended(failed?.id, 'The turn before failed.')
+      yield* ended(next?.id, 'The turn it went on with failed.')
+      const said = Effect.map(items(task.threadId), (all) =>
+        all.flatMap((item) => (item.kind === 'notice' ? [(item.content as { description?: string }).description] : [])),
+      )
+      const all = yield* until(said, (each) => each.includes('The turn it went on with failed.'))
+      assert.notInclude(all, 'The turn before failed.')
+    }).pipe(Effect.provide(layer))
+  })
 })
 
 describe('the log a cause is read from', () => {

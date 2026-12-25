@@ -1951,7 +1951,11 @@ export class Runs extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           // A turn that went through may have ended an account's out-of-usage state (Limits): what waits for its reset looks again.
-          if (event._tag === 'TurnEnded' && event.errorClass === undefined && event.state === 'completed')
+          // So does a step held for its connection while its turn was still ending: it goes on once that is over.
+          if (
+            event._tag === 'TurnEnded' &&
+            (event.errorClass === undefined ? event.state === 'completed' : event.errorClass === 'transient')
+          )
             yield* Queue.offer(holdsChanged, undefined)
           // A compaction ends no work and owes no reply or report. A limit still belongs to the account.
           if (event._tag === 'TurnEnded' && event.compacting === true && event.errorClass !== 'usage_limit') return
@@ -2088,6 +2092,12 @@ export class Runs extends Context.Service<
               JOIN provider_sessions s ON s.id = t.provider_session_id WHERE t.id = ${event.turnId}`
             const live = yield* sessions.running(event.threadId)
             if (turn === undefined || Option.isNone(live) || live.value.sessionId !== turn.sessionId) return
+            // Held for it as it went, and gone on since: this turn's failure was looked into then, and the next turn's end decides.
+            const [resumed] = yield* sql<{ id: string }>`
+              SELECT f.id FROM record_events f JOIN turn_deliveries d ON d.id = ${event.turnId}
+              WHERE f.aggregate_type = 'node_attempt' AND f.aggregate_id = ${on.attemptId} AND f.type = 'node_attempt.resumed'
+                AND f.occurred_at > d.requested_at LIMIT 1`
+            if (resumed !== undefined) return
             return yield* unavailable(on, turn.agentId, turn.accountId, event.failure ?? null)
           }
           const [agent] = yield* sql<{ agentId: string }>`
