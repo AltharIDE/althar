@@ -1526,7 +1526,7 @@ mod tests {
         assert_eq!(*added.borrow(), ["app", "site", "docs"]);
     }
 
-    /// A page whose column is wider than its side of the window: a repository's name longer than the side.
+    /// A page with a repository whose name is longer than its side of the window.
     struct Narrow;
 
     impl Render for Narrow {
@@ -1560,7 +1560,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_name_breaks_within_its_side_and_the_field_focused_stays_in_view() {
+    fn a_repository_s_long_name_leaves_the_column_in_its_side() {
         let mut app = TestAppContext::build(TestDispatcher::new(0), None);
         app.update(|cx| {
             gpui_kit::base::init(cx);
@@ -1582,11 +1582,11 @@ mod tests {
                 .bounds
         };
         let (field, side) = (of(Role::TextInput), of(Role::Region));
-        // As wide as the side leaves it: a repository's long name, which had widened it past the side's edge, breaks.
+        // The side's padding on both its sides, and nothing scrolled for the focus the name has as it opens.
         assert!(
-            field.left() > side.left() && field.right() < side.right(),
+            field.left() - side.left() == gpui_kit::px(40.)
+                && (side.right() - field.right() - gpui_kit::px(40.)).abs() < gpui_kit::px(1.),
             "{field:?} in {side:?}"
         );
-        assert_eq!(field.left() - side.left(), side.right() - field.right());
     }
 }

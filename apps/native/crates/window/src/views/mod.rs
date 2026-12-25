@@ -66,6 +66,8 @@ pub enum Going {
     Focused(Place),
     /// The keys' focus leaves what opens a place.
     FocusLeft(Place),
+    /// The task chosen in the finder, whose field keeps the focus; none once none is.
+    Chosen(Option<Place>),
     /// A workspace's Home lets go of the chat it had open.
     LeaveHomeChat(String),
     /// A project's tab closes.

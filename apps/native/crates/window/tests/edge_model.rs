@@ -148,6 +148,14 @@ fn lists_the_stores_cards_while_it_is_followed_and_never_says_the_person_looked_
         .map(|work| work.task.task_id.as_str())
         .collect();
     assert_eq!(tasks, [task.as_str()]);
+    // Nothing of its cards moved since: nothing else to show; and one more has.
+    assert!(!model.refresh());
+    let project_id = home.projects[0].id.clone();
+    (opened.fake).add_task(&project_id, "Tidy up", ChangeOptions::default());
+    opened.fake.deliver();
+    idle(&opened);
+    assert!(model.refresh());
+    assert!(!model.refresh());
     model.follow(false);
     settle(&opened, &mut model);
     assert!(opened.calls.made_of("LeftHome").is_empty());
