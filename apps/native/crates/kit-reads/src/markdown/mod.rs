@@ -33,10 +33,11 @@ pub use diagram::{
     DiagramColours, DiagramResult, DiagramWords, Diagrams, DrawDiagram, DrawnDiagram,
 };
 use draw::LinkHost;
+use draw::PLACES;
 pub use draw::{blocks_of, code_names_in, safe_href, words_of};
 use fresh::Freshness;
 use lexed::Lexed;
-use long::{Long, Part, is_long};
+use long::{Long, Longs, Part, is_long};
 
 use althar_kit::{
     ActiveTheme as _, Appearance,
@@ -44,12 +45,12 @@ use althar_kit::{
     primitives::HeadingLevel,
 };
 use gpui_kit::prelude::FluentBuilder as _;
+use markdown::mdast::Node;
 
 static STYLES: Module = Module::new("thread/Markdown/Markdown.module.css");
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
-    canvas, div,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
 };
 use serde::Deserialize;
 
@@ -279,6 +280,9 @@ impl Markdown {
             anchors.clear();
             anchors
         });
+        let longs = window.use_keyed_state(child("longs"), cx, |_, _| Longs::default());
+        let longs = longs.read(cx).clone();
+        longs.unmeasured.set(false);
         let mut drawing = draw::Drawing {
             found,
             code,
@@ -296,6 +300,7 @@ impl Markdown {
             held: None,
             tags: 0,
             anchors,
+            longs: longs.clone(),
         };
         let mut root = el(&STYLES, "md")
             .attr("data-thread-preview", "")
@@ -308,10 +313,10 @@ impl Markdown {
         if let Some((module, class)) = self.class {
             root = root.class(module, class);
         }
-        match &self.marks {
+        let root = match &self.marks {
             None if !is_long(to - from, props.streaming) => {
                 for (at, block) in blocks[from..to].iter().enumerate() {
-                    drawing.made = at << 16;
+                    drawing.made = at << PLACES;
                     root = drawing.block_in(root, block);
                 }
                 root
@@ -333,43 +338,31 @@ impl Markdown {
                 for part in parts {
                     root = match part {
                         Part::Block(at) => {
-                            drawing.made = at << 16;
+                            drawing.made = at << PLACES;
                             drawing.block_in(root, &shown[at])
                         }
-                        Part::Held { gap, height, .. } => root.child(
-                            El::new()
-                                .style("margin-top", format!("{gap}px"))
-                                .style("height", format!("{height}px")),
-                        ),
+                        Part::Held {
+                            blocks,
+                            gap,
+                            height,
+                        } => {
+                            let first = matches!(shown[0], Node::List(_)) && blocks.start == 0;
+                            root.child(long::room(
+                                if first { long::ITEM_MARGIN } else { gap },
+                                height,
+                            ))
+                        }
                     };
                 }
                 let handle = long.borrow().handle.clone();
                 root.on(div().id(child("long-text")).track_scroll(&handle))
-                    // Beside its blocks, out of the tree selectors read (`.md > :last-child`).
-                    .finish(move |host| {
-                        host.relative()
-                            .child(
-                                canvas(
-                                    move |bounds, window, _| {
-                                        let view = window.content_mask().bounds;
-                                        let from =
-                                            |edge: gpui_kit::Pixels| f32::from(edge - bounds.top());
-                                        let (top, bottom) = (from(view.top()), from(view.bottom()));
-                                        if long.borrow_mut().saw(top, bottom) {
-                                            window.request_animation_frame();
-                                        }
-                                    },
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .size_full(),
-                            )
-                            .into_any_element()
-                    })
+                    .finish(move |host| long::watched(host, long))
             }
             Some(marks) => drawing.marked(root, blocks, from..to, marks),
+        };
+        if longs.unmeasured.get() {
+            window.request_animation_frame();
         }
+        root
     }
 }
