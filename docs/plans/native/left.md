@@ -39,6 +39,13 @@ Found on 24 December by reading Electron's main process, its preload and the run
   would be a process of its own that loads GTK. [the person's to decide]
 - A link with a name in it (`https://me@host`) isn't opened, on purpose; Electron opened it. [the person's to decide]
 
+- A merge kept for later and put on hold doesn't hear that the person merged its pull request by hand: the task is Done, and the
+  merging pill still says "#1 sent back. On hold. It goes back in when you say." In both apps, as it is the runtime's: the card's
+  row is said from the held errand (`packages/runtime/src/coordinator/mergeLine.ts`, "On hold. It goes back in when you say."),
+  and the errand stays `paused` with its step `waiting` (`connections/errands/errands.ts`). Until its step is done when its pull
+  request merges, a notice's `errand` stays with the runtime too (`read/queries/items.ts`): passed on, the pill would say of the
+  others merged by hand that they wait. `e2e/taskMerge.spec.ts` ends where it shows. [to do, after the switch]
+
 ## Once the branches rest
 
 Files of over 2,000 lines, to split by what each part does, as the composer's, the tabs', what a project runs and the pages beside
