@@ -544,5 +544,21 @@
     "saying": ["\"You as…\" at *", "native paints \"You asked\" at *", "a spot at 275, 400, *"],
     "reason": "The tour draws its scenes scaled down, and the web's step graph measures its markers as they are drawn (getBoundingClientRect), so a marker is given less room than its words take and says \"You as…\". Native measures the layout, and says \"You asked\"",
     "by": "native-engine-paint"
+  },
+  {
+    "case": "thread-diff--long*",
+    "component": "Diff",
+    "rules": ["tree"],
+    "saying": ["button \"Show * unchanged lines\" * is missing on native"],
+    "reason": "The web lays a long diff out in chunks of 200 lines, each once it is near the view, so a fold up to 200 lines past what is seen can be reached there; native draws the lines in view (and a screen and a half past them for these pictures), and the fold is there once it is scrolled to. The same fold, words and place when it is seen; drawing as far as the web does would lay out lines nobody sees",
+    "by": "native-p3-engine-paint"
+  },
+  {
+    "case": "outputs-changeview--findings-in-one-file/*@*",
+    "component": "ChangeView",
+    "rules": ["tree"],
+    "saying": ["button \"Show * unchanged lines\" * is missing on native"],
+    "reason": "The web lays a long diff out in chunks of 200 lines, each once it is near the view, so a fold up to 200 lines past what is seen can be reached there; native draws the lines in view (and a screen and a half past them for these pictures), and the fold is there once it is scrolled to. The same fold, words and place when it is seen; drawing as far as the web does would lay out lines nobody sees",
+    "by": "native-p3-engine-paint"
   }
 ]
