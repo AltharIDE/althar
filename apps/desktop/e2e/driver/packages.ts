@@ -281,6 +281,11 @@ export const openElectron = async (home: string, feed: string, more: Record<stri
  * from where it unpacked itself, the one that said so in the log since `from`.
  */
 export const endOpened = async (home: string, from = 0) => {
+  if (process.getuid?.() === 0) {
+    // For root Chromium starts with no sandbox to have or not at all: it has gone by itself.
+    await expect.poll(() => spawnSync('pgrep', ['-f', placeIn(home).program]).status).toBe(1)
+    return
+  }
   if (!windows && !mac) {
     const started = () => /.*message="Althar started".* pid=(\d+)/s.exec(logOf(home).slice(from))?.[1]
     await expect.poll(started, { timeout: budget.medium }).toBeDefined()
