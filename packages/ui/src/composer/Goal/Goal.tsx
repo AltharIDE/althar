@@ -29,6 +29,8 @@ export function Goal({
   onPause,
   onResume,
   onEdit,
+  unsent,
+  onPutBack,
   onClear,
 }: {
   readonly goal: GoalView
@@ -39,11 +41,16 @@ export function Goal({
   readonly onPause?: () => void
   readonly onResume?: () => void
   readonly onEdit?: (objective: string) => void
+  /** What the person changed it to, where that didn't hold: open to change, on those words, until it is saved again or put back. */
+  readonly unsent?: string
+  /** What was being changed is put back as it was. */
+  readonly onPutBack?: () => void
   readonly onClear?: () => void
 }) {
   const t = words.kit.composer.goal
   const detailsId = useId()
-  const [edit, setEdit] = useState<string | null>(null)
+  const [typed, setEdit] = useState<string | null>(null)
+  const edit = typed ?? (onEdit === undefined ? null : (unsent ?? null))
   const status = goal.waiting ? t.waiting : t.status[goal.status]
   const update = goal.detail ?? goal.progress
   return (
@@ -91,7 +98,14 @@ export function Goal({
               onChange={(event) => setEdit(event.target.value)}
             />
             <div className={s.actions}>
-              <LinkButton onClick={() => setEdit(null)}>{t.cancel}</LinkButton>
+              <LinkButton
+                onClick={() => {
+                  setEdit(null)
+                  onPutBack?.()
+                }}
+              >
+                {t.cancel}
+              </LinkButton>
               <LinkButton
                 disabled={edit.trim() === ''}
                 onClick={() => {
