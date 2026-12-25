@@ -107,6 +107,8 @@ const write = (under: string, files: Readonly<Record<string, string>>) => {
 const shop = (home: string, remote: string) => {
   const repo = repository(home, PLAIN.project)
   write(repo, FILES)
+  // Windows' git takes a path past 260 letters only where told to, and the hard words' are.
+  git(repo, 'config', 'core.longpaths', 'true')
   git(repo, 'add', '.')
   git(repo, 'commit', '-q', '-m', 'Checkout and refunds')
   git(home, 'init', '-q', '--bare', '-b', 'main', remote)
