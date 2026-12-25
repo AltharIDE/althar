@@ -303,6 +303,25 @@ impl Form {
         }
     }
 
+    /// The form on the draft's comments as they are now, which its lead may have changed under it: what is written stays
+    /// with its own comment, one that went goes, and one that came starts from its words.
+    fn follow(&mut self, comments: &[ReviewDraftComment]) {
+        let same = self.bodies.len() == comments.len()
+            && (self.bodies.iter().zip(comments)).all(|((id, _), comment)| *id == comment.id);
+        if same {
+            return;
+        }
+        let (bodies, focus) = (comments.iter())
+            .map(|comment| {
+                let was = self.bodies.iter().position(|(id, _)| *id == comment.id);
+                let body = was.map_or(&comment.body, |at| &self.bodies[at].1).clone();
+                let focus = was.map_or_else(Rc::default, |at| self.body_focus[at].clone());
+                ((comment.id.clone(), body), focus)
+            })
+            .unzip();
+        (self.bodies, self.body_focus) = (bodies, focus);
+    }
+
     /// What saving it gives, or what is empty, with focus asked there.
     fn saved(&mut self) -> Option<ReviewDraftEdit> {
         if self.summary.trim().is_empty() {
@@ -523,6 +542,9 @@ impl ReviewDraft {
             // a verdict chosen answers what was missing
             if kept.missing && verdict.is_some() {
                 kept.missing = false;
+            }
+            if kept.editing {
+                kept.form.follow(&props.comments);
             }
             kept.keep();
             let open = kept.editing && !posting;
@@ -1230,6 +1252,42 @@ mod tests {
         frame(cx);
         assert!(find(Role::Form, t.editing, cx).is_none());
         assert!(find(Role::Button, t.edit, cx).is_some());
+    }
+
+    /// The lead drafts it again while the person has the form open: a comment goes, and what they write stays with the one
+    /// they write it on.
+    #[test]
+    fn keeps_each_comments_words_its_own_as_the_draft_changes_under_the_form() {
+        let t = words().kit.thread.review_draft;
+        let with = With {
+            change: true,
+            ..With::default()
+        };
+        let given = pending();
+        let (shown, log) = show(given.clone(), with);
+        let mut app = app();
+        let cx = open(&mut app, draw(&shown, &log));
+        press(Role::Button, t.edit, cx);
+        let last = t.comment_label("src/webhooks/retry.ts:57");
+        press(Role::MultilineTextInput, &last, cx);
+        type_words(" One.", cx);
+        rerender(&shown, cx, |props, _| {
+            let mut added = props.comments[0].clone();
+            added.id = "c4".into();
+            added.body = "A new one.".into();
+            props.comments.remove(0);
+            props.comments.push(added);
+        });
+        press(Role::MultilineTextInput, &last, cx);
+        type_words(" Two.", cx);
+        press(Role::Button, t.save, cx);
+        let log = log.borrow();
+        let edit = &log.change[0].comments;
+        let ids: Vec<&str> = edit.iter().map(|one| one.id.as_ref()).collect();
+        assert_eq!(ids, ["c2", "c3", "c4"]);
+        assert_eq!(edit[0].body, given.comments[1].body);
+        assert!(edit[1].body.contains("One.") && edit[1].body.contains("Two."));
+        assert_eq!(edit[2].body, "A new one.");
     }
 
     #[test]
