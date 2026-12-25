@@ -18,7 +18,7 @@
     "classes": {
       "all": 5439,
       "named": 5179,
-      "drawn": 4784
+      "drawn": 4809
     },
     "motions": {
       "all": 158,
@@ -2071,41 +2071,15 @@
     },
     "setup/AgentCatalog/AgentCatalog.module.css": {
       "classes": 6,
-      "specs": [],
+      "specs": ["agents"],
       "stories": true,
-      "unreached": ["note", "field", "code", "pair", "options"]
+      "unreached": ["options"]
     },
     "setup/AgentCatalog/CatalogPicker.module.css": {
       "classes": 25,
-      "specs": [],
+      "specs": ["agents"],
       "stories": false,
-      "unreached": [
-        "dialog",
-        "find",
-        "problem",
-        "results",
-        "list",
-        "agent",
-        "head",
-        "mark",
-        "words",
-        "name",
-        "version",
-        "description",
-        "about",
-        "why",
-        "end",
-        "chevron",
-        "guide",
-        "placeholder",
-        "placeholderMark",
-        "placeholderWords",
-        "empty",
-        "emptyMark",
-        "emptyTitle",
-        "emptyLine",
-        "foot"
-      ]
+      "unreached": ["problem", "placeholder", "placeholderMark", "placeholderWords"]
     },
     "setup/ProjectSetup/ProjectSetup.module.css": {
       "classes": 75,
