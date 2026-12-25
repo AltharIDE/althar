@@ -14,6 +14,7 @@ import { launchElectron } from './driver/electron'
 import { shown, startTask } from './driver/flows'
 import { launchNative } from './driver/native'
 import {
+  BACK,
   ELECTRONS,
   endOpened,
   inPlace,
@@ -67,16 +68,19 @@ const WORDS = 'Look at the receipts first'
 const LATER = 'And the receipts after'
 const MADE = 'Made in the native app'
 const box = (app: App) => app.window.getByRole('textbox', { name: /^Tell .* something/ })
-const toKestrel = (app: App) =>
-  app.window
+const toKestrel = async (app: App) => {
+  // Wide enough for every tab there is, larger as Electron left it (moved.ts): the bar folds away what it has no room for.
+  await app.window.keyboard.press('ControlOrMeta+0')
+  await app.window.setSize(1500, 900)
+  await app.window
     .getByRole('navigation', { name: 'Projects' })
     .getByRole('button', { name: /^kestrel/ })
     .click()
+}
 
 /** What a person has besides (moved.ts): a schedule, a phone that is let in, and another computer's workspace, open in a window. */
 const fillMore = async (app: App, code: string) => {
   const page = app.window
-  await page.keyboard.press('ControlOrMeta+0')
   await box(app).fill('')
   const views = page.getByRole('radiogroup', { name: 'View' })
   await views.getByRole('radio', { name: /^Automations/ }).click()
@@ -277,7 +281,7 @@ test.describe.serial('the switch, walked', () => {
   })
 
   test('and back to the last Electron version, by the native app’s own updater', async () => {
-    await by(ELECTRONS, 'althar', async (url) => {
+    await by(BACK, 'althar', async (url) => {
       const from = logOf(home).length
       const native = await throughNative(home, url, from, env, false)
       await timed('the native app finds 0.14.0 again and brings it down', () =>
