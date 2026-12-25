@@ -120,25 +120,47 @@ struct Prepared {
 }
 
 thread_local! {
-    /// Each text folded and its words' starts, worked out once: a search reads the same texts on every key. Forgotten as
-    /// what is searched changes (`clear_prepared`), or every text there ever was would stay.
-    static PREPARED: RefCell<HashMap<String, Rc<Prepared>>> = RefCell::new(HashMap::new());
+    /// Each text folded and its words' starts, worked out once: a search reads the same texts on every key.
+    static PREPARED: RefCell<PreparedTexts> = RefCell::default();
 }
 
-/// Forgets every text prepared.
-pub fn clear_prepared() {
-    PREPARED.with(|held| held.borrow_mut().clear());
+/// The texts read since what is searched last changed, and those read before that and not since.
+#[derive(Default)]
+struct PreparedTexts {
+    read: HashMap<String, Rc<Prepared>>,
+    before: HashMap<String, Rc<Prepared>>,
+}
+
+/// What is searched changed: the texts not read again by the next time it does are forgotten, or every text there ever was
+/// would stay. Most are in it still: one message found among ten thousand entries has none of the others prepared again,
+/// a tenth of a second's work.
+pub fn searched_changed() {
+    PREPARED.with(|held| {
+        let mut held = held.borrow_mut();
+        held.before = std::mem::take(&mut held.read);
+    });
 }
 
 fn prepare(raw: &str) -> Rc<Prepared> {
-    if let Some(one) = PREPARED.with(|held| held.borrow().get(raw).cloned()) {
+    let known = PREPARED.with(|held| {
+        let mut held = held.borrow_mut();
+        if let Some((raw, one)) = held.before.remove_entry(raw) {
+            held.read.insert(raw, one);
+        }
+        held.read.get(raw).cloned()
+    });
+    if let Some(one) = known {
         return one;
     }
     let text: Vec<u16> = keep(raw).encode_utf16().collect();
     let raw_units: Vec<u16> = raw.encode_utf16().collect();
     let starts = starts_of(&text, &raw_units);
     let one = Rc::new(Prepared { text, starts });
-    PREPARED.with(|held| held.borrow_mut().insert(raw.to_owned(), Rc::clone(&one)));
+    PREPARED.with(|held| {
+        held.borrow_mut()
+            .read
+            .insert(raw.to_owned(), Rc::clone(&one))
+    });
     one
 }
 
@@ -438,6 +460,18 @@ pub fn passage_of<S: AsRef<str>>(text: &str, words: &[S], around: usize) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_still_searched_is_prepared_once() {
+        let first = prepare("Tidy the settings");
+        let gone = prepare("A task that goes");
+        searched_changed();
+        assert!(Rc::ptr_eq(&first, &prepare("Tidy the settings")));
+        searched_changed();
+        assert!(Rc::ptr_eq(&first, &prepare("Tidy the settings")));
+        // Not read since the change before, it was forgotten.
+        assert!(!Rc::ptr_eq(&gone, &prepare("A task that goes")));
+    }
 
     #[test]
     fn folds_case_accents_and_curly_quotes_one_unit_for_one() {

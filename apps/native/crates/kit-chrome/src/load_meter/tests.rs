@@ -119,3 +119,26 @@ fn swap_is_kept_out_of_the_bar() {
     harness::node(cx, Role::Button, "CPU 7%, MEM 42%");
     assert_eq!(harness::texts(cx), ["CPU", "MEM"]);
 }
+
+/// `useLoad.ts`' `meter`: on another workspace, the meter reads that computer, and says so.
+#[test]
+fn another_computers_peek_is_called_by_its_name() {
+    use super::{LoadMeter, load::LoadGlance};
+    use crate::harness::{app, open, texts};
+    use gpui_kit::IntoElement as _;
+    let glance: LoadGlance = serde_json::from_value(serde_json::json!({
+        "cpu": 0.4, "memory": 0.5, "memoryUsed": "12 GB", "memoryTotal": "32 GB", "history": [],
+    }))
+    .expect("a glance");
+    let mut app = app();
+    let cx = open(&mut app, move |_, _| {
+        LoadMeter::new("meter", glance.clone())
+            .open(true)
+            .machine("runner-1")
+            .into_any_element()
+    });
+    let said = texts(cx);
+    assert!(said.iter().any(|one| one == "runner-1"), "{said:?}");
+    let this = althar_kit::foundations::device::device().This;
+    assert!(!said.iter().any(|one| one == this), "{said:?}");
+}

@@ -23,7 +23,7 @@ use crate::model::{Scope, State};
 use crate::shared::models::Choice;
 use crate::shared::models::model_names::ModelNames;
 use crate::shared::tasks::{Waiting, open_blockers};
-use crate::shared::words::workspace_name;
+use crate::shared::words::name_of;
 
 /// How often the workers are read again while a plan shows them.
 const WORKERS_AGAIN: u64 = 5_000;
@@ -188,7 +188,12 @@ impl Plans {
 
     /// The workspace as the window names it: this computer, or the remote workspace's own name.
     pub fn workspace_title(&self) -> String {
-        workspace_name(self.0.workspace.id != HERE, None).title
+        name_of(&self.0.workspace).title
+    }
+
+    /// Whether the window has yet to know what the workspace is called.
+    pub fn workspace_unnamed(&self) -> bool {
+        self.0.workspace.id != HERE && self.0.workspace.named().is_none()
     }
 
     /// The presets a plan can start from instead: a review only reviews, and work never becomes one.

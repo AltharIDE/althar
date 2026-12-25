@@ -213,6 +213,8 @@ impl Shell {
         let (titlebar, decorations) =
             chrome::dress(&dressed, words().kit.chrome.project_tabs.althar.to_owned());
         let framed = decorations == gpui_kit::WindowDecorations::Server;
+        // Beside no other, it stands where its system centres a window.
+        let centred = bounds == WindowBounds::centered(None, bounds.get_bounds().size, cx);
         let options = WindowOptions {
             window_bounds: Some(bounds),
             window_min_size: Some(size(px(SMALLEST.0), px(SMALLEST.1))),
@@ -232,6 +234,9 @@ impl Shell {
             let made = window.window_handle().window_id().as_u64();
             launch.mark("renderer-entry", None, Some(made));
             quiet::clear(window);
+            if centred {
+                chrome::centre(window);
+            }
             slow_frames::watch(log, window, cx);
             window.on_next_frame(|_, _| println!("first frame"));
             if !framed {
