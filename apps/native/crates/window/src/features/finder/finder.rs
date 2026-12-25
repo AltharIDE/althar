@@ -536,7 +536,8 @@ struct Core {
     answer: Option<Answer<Hit>>,
     rank: Option<Task>,
     ranking_failed: bool,
-    read_ahead: Option<String>,
+    /// The thread of the task chosen, for the window to read ahead.
+    chosen_task: Option<String>,
     notice: Option<Notice>,
     last: Option<Chosen>,
     opens: Vec<Opens>,
@@ -761,7 +762,7 @@ impl FinderModel {
             answer: None,
             rank: None,
             ranking_failed: false,
-            read_ahead: None,
+            chosen_task: None,
             notice: None,
             last: None,
             opens: Vec::new(),
@@ -809,6 +810,12 @@ impl FinderModel {
     /// Whether the box is closed.
     pub fn closed(&self) -> bool {
         self.inner.core.borrow().closed
+    }
+
+    /// The thread of the task the keys or the pointer are on, while it is open: the window reads it ahead once it stays.
+    pub fn chosen_task(&self) -> Option<String> {
+        let core = self.inner.core.borrow();
+        (core.chosen_task.clone()).filter(|_| !core.closed)
     }
 
     /// Opens it again where the person is now, from nothing typed; a failed action's notice stays.
@@ -1415,7 +1422,7 @@ impl Inner {
             core.prefer = None;
         }
         // The task chosen is read ahead as it stays chosen: Enter opens it on what the window holds.
-        let ahead = core.acting.is_none().then_some(()).and_then(|()| {
+        core.chosen_task = core.acting.is_none().then_some(()).and_then(|()| {
             let at = found?;
             let key = &listing.items[at].key;
             match core
@@ -1429,12 +1436,6 @@ impl Inner {
                 _ => None,
             }
         });
-        if ahead != core.read_ahead {
-            if let Some(thread) = &ahead {
-                reads.read_ahead(&keys::thread(thread));
-            }
-            core.read_ahead = ahead;
-        }
         // Enter or → pressed while it ranked: now it has.
         let (enter, drill) = (
             !pending && core.enter_when_ready,
