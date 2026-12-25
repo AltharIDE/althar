@@ -7,6 +7,7 @@
 //! Here it holds what the window's store holds, every project's open cards, while it is followed, and is current as the
 //! store is. Unlike the home, closing it isn't leaving the home: the runtime isn't told the person looked.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -86,6 +87,9 @@ pub fn came_in(home: &HomeCards, seen: Option<&HashSet<String>>) -> Option<Sayin
     })
 }
 
+/// The home, and the cards and the projects it was put together of.
+type Made = (Arc<HomeScreen>, Rc<ProjectList>, Rc<HomeCards>);
+
 pub struct EdgeModel {
     workspace: Rc<Workspace>,
     scope: Scope,
@@ -102,6 +106,10 @@ pub struct EdgeModel {
     answered: Vec<AnsweredCall>,
     /// The store's cards as they last were, which another project's thread leaves as they are.
     stood: Option<Arc<HomeScreen>>,
+    /// The home as it was last put together, and what of: cloning every project's cards costs more than drawing them.
+    made: RefCell<Option<Made>>,
+    /// The home last looked at for what came in.
+    looked: Option<Rc<HomeCards>>,
     /// What waited the last time it was looked at.
     seen: Option<HashSet<String>>,
     saying: Option<Saying>,
@@ -131,6 +139,8 @@ impl EdgeModel {
             followed: false,
             answered: Vec::new(),
             stood: None,
+            made: RefCell::default(),
+            looked: None,
             seen: None,
             saying: None,
             until: 0,
@@ -155,6 +165,7 @@ impl EdgeModel {
             self.refresh();
         } else {
             self.holds.set(Vec::new());
+            self.looked = None;
             self.seen = None;
             self.saying = None;
             self.said = None;
@@ -180,6 +191,10 @@ impl EdgeModel {
         let Some(home) = self.home() else {
             return moved;
         };
+        if (self.looked.as_ref()).is_some_and(|was| Rc::ptr_eq(was, &home)) {
+            return moved;
+        }
+        self.looked = Some(home.clone());
         let came = came_in(&home, self.seen.as_ref());
         self.seen = Some(sayable(&home).into_iter().map(|(id, ..)| id).collect());
         let news = came.is_some();
@@ -210,14 +225,23 @@ impl EdgeModel {
     }
 
     /// Every project with its open cards and calls, once both are here: nothing shows before then.
-    pub fn home(&self) -> Option<HomeCards> {
-        self.projects.data()?;
-        let (tasks, calls) = home_board_of(&self.stands())?;
-        Some(HomeCards {
-            projects: self.listed(),
+    pub fn home(&self) -> Option<Rc<HomeCards>> {
+        let (stands, list) = (self.stands(), self.projects.data()?);
+        let mut made = self.made.borrow_mut();
+        if let Some((of, listed, home)) = made.as_ref()
+            && Arc::ptr_eq(of, &stands)
+            && Rc::ptr_eq(listed, &list)
+        {
+            return Some(home.clone());
+        }
+        let (tasks, calls) = home_board_of(&stands)?;
+        let home = Rc::new(HomeCards {
+            projects: list.projects.clone(),
             tasks,
             calls,
-        })
+        });
+        *made = Some((stands, list, home.clone()));
+        Some(home)
     }
 
     /// What just came in, while it is said.

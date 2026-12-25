@@ -945,6 +945,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     of the letter before it (patch 195), looked for back to the start of the line, for each figure in it: the first field of
     several lines an app draws finds its font's widths by a line of thousands of one, and took 300 ms, between the press that
     opened it and its frame. A line of ASCII alone has no letters that join, and isn't looked through.
+223. **A blurred box costs a kept frame its box, not the window** (`gpui`, `gpui_renderer_wgpu`). A frame with a backdrop
+    blur in it was drawn whole where a software renderer keeps its last (184), so a card on frosted ground had the window
+    drawn again for each frame it came in by. A blur shows what is under its own box alone: that is drawn again, whole, where
+    anything in it changed, and what is opaque over it hides no change under it.
 
 ### What the patches don't do yet
 
