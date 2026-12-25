@@ -409,7 +409,7 @@ describe('a computer with no git', () => {
       assert.match(words(missing, (id) => id).message, /^Althar needs git, which isn’t installed\. /)
       const gone = yield* Effect.flip(git(join(folder, 'gone'), 'status'))
       assert.isUndefined(gone.missing)
-      assert.notMatch(words(gone, (id) => id).message, /isn’t installed/)
+      assert.strictEqual(words(gone, (id) => id).message, `${join(folder, 'gone')} isn’t there any more. Put it back, then try again.`)
     }),
   )
 
