@@ -12,13 +12,15 @@ import { useServices } from '../../../../src/renderer/data/Services'
 import {
   confirmTiming,
   forgetPressed,
+  targetOf,
   updateText,
   updatingWorkersOf,
   usePressed,
-  useWorkerRelease,
+  useWorkerReleases,
   useWorkerUpdates,
   withIntents,
   workerUpdateOf,
+  workspaceFirst,
 } from '../../../../src/renderer/shared/computers/workerUpdates'
 import { fakeClient, fakeHost } from '../../../fixtures'
 import { withServices } from '../../../render'
@@ -64,7 +66,7 @@ function Probe() {
   return (
     <div>
       <p data-testid="held">{pressed.intents.size}</p>
-      {updatingWorkersOf(read.data ?? null, '0.3.0', pressed).map((one) => (
+      {updatingWorkersOf(read.data ?? null, { workspace: '0.3.0', published: null }, pressed).map((one) => (
         <p key={one.id} data-testid={one.id}>
           {one.update?.state ?? 'none'}
           {one.update?.state === 'running' && one.update.note !== undefined ? `: ${one.update.note}` : ''}
@@ -97,18 +99,72 @@ describe('the release its workspace brings it to', () => {
   function Release() {
     const { client } = useServices()
     const read = useQuery({ queryKey: keys.workers, queryFn: () => client.getWorkers(), staleTime: 0, retry: false })
-    return <p data-testid="release">{useWorkerRelease(read.data) ?? 'none'}</p>
+    const releases = useWorkerReleases(read.data)
+    return (
+      <p data-testid="release">
+        {releases.workspace ?? 'none'} {releases.published ?? 'none'}
+      </p>
+    )
+  }
+  const published = (version: string) => ({ release: vi.fn(async () => ({ kind: 'ready' as const, version })) })
+  const shown = async (named: string | undefined, newest: string) => {
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => ({ ...workspace(worker('a')), ...(named === undefined ? {} : { release: named }) })),
+    })
+    withServices(<Release />, client, fakeHost({ workers: published(newest) as unknown as NonNullable<Host['workers']> }))
+    await waitFor(() => expect(screen.getByTestId('release').textContent).toBe(`${named ?? 'none'} ${newest}`))
   }
 
-  it('is the workspace’s own where it names one, never a newer one published', async () => {
-    const release = vi.fn(async () => ({ kind: 'ready' as const, version: '0.4.0' }))
-    const { client } = fakeClient({ getWorkers: vi.fn(async () => ({ ...workspace(worker('a')), release: '0.3.0' })) })
-    withServices(<Release />, client, fakeHost({ workers: { release } as unknown as NonNullable<Host['workers']> }))
-    await waitFor(() => expect(screen.getByTestId('release').textContent).toBe('0.3.0'))
-    expect(release).not.toHaveBeenCalled()
-    // A worker on it already has no update; one behind it is offered it, and one ahead too: one release for both.
-    expect(workerUpdateOf(worker('a', { release: '0.3.0' }), '0.3.0')).toBeUndefined()
-    expect(workerUpdateOf(worker('a', { release: '0.2.2' }), '0.3.0')).toMatchObject({ state: 'offer', to: '0.3.0' })
+  // 23 Dec: a 0.4.0 workspace, 0.5.0 published, offered its worker 0.5.0 and asked it for 0.4.0, its own; the worker's
+  // updater, on 0.4.0 already, said current, and nothing moved.
+  it('is the workspace’s own where it runs behind the newest published, which no worker is offered or promised', async () => {
+    await shown('0.4.0', '0.5.0')
+    const releases = { workspace: '0.4.0', published: '0.5.0' }
+    expect(workspaceFirst(releases)).toBe(true)
+    // On the workspace's release already: nothing to update to, whatever is published.
+    expect(targetOf(worker('a', { release: '0.4.0' }), releases)).toBe('0.4.0')
+    expect(workerUpdateOf(worker('a', { release: '0.4.0' }), targetOf(worker('a', { release: '0.4.0' }), releases))).toBeUndefined()
+    // Behind it: offered the workspace's, and only that.
+    const behind = worker('a', { release: '0.3.6', takesNamedRelease: true })
+    expect(workerUpdateOf(behind, targetOf(behind, releases))).toEqual({ state: 'offer', to: '0.4.0', from: '0.3.6' })
+    const bar = updatingWorkersOf(workspace(behind), releases, { intents: new Map(), refused: new Map(), cancelRefused: new Map() })
+    expect(bar.map((one) => one.update)).toEqual([{ state: 'offer', to: '0.4.0', from: '0.3.6' }])
+  })
+
+  it('is the workspace’s own where it runs ahead of its worker: the release shown is the one asked for', async () => {
+    await shown('0.5.0', '0.5.0')
+    const releases = { workspace: '0.5.0', published: '0.5.0' }
+    expect(workspaceFirst(releases)).toBe(false)
+    const one = worker('a', { release: '0.4.0', takesNamedRelease: true })
+    expect(workerUpdateOf(one, targetOf(one, releases))).toEqual({ state: 'offer', to: '0.5.0', from: '0.4.0' })
+    // Ahead of the newest found (a release main can't see yet): still the workspace's, never the older one published.
+    expect(targetOf(one, { workspace: '0.5.1', published: '0.5.0' })).toBe('0.5.1')
+    expect(workspaceFirst({ workspace: '0.5.1', published: '0.5.0' })).toBe(false)
+  })
+
+  it('from an older workspace, which names none, is the newest published only for a worker whose own updater moves to it', async () => {
+    await shown(undefined, '0.4.0')
+    const releases = { workspace: null, published: '0.4.0' }
+    expect(workspaceFirst(releases)).toBe(false)
+    // 0.3.4 and before: its updater moves to the newest by itself.
+    expect(targetOf(worker('a', { takesNamedRelease: undefined }), releases)).toBe('0.4.0')
+    // One that takes its workspace's release would be asked with none, which it refuses: nothing to offer it.
+    const naming = worker('a', { takesNamedRelease: true })
+    expect(targetOf(naming, releases)).toBeNull()
+    expect(workerUpdateOf(naming, targetOf(naming, releases))).toBeUndefined()
+  })
+
+  it('says at once where its updater stayed on another release than the one asked, naming both', () => {
+    const stayed = worker('a', { release: '0.4.0', update: { state: 'current', version: '0.4.0' } })
+    expect(workerUpdateOf(stayed, '0.5.0')).toEqual({ state: 'failed', to: '0.5.0', message: updateText.otherRelease('0.4.0', '0.5.0') })
+    expect(updateText.otherRelease('0.4.0', '0.5.0')).toBe('It’s still on 0.4.0, not 0.5.0 as asked.')
+    // On the one asked: nothing more to do.
+    expect(workerUpdateOf(worker('a', { release: '0.5.0', update: { state: 'current', version: '0.5.0' } }), '0.5.0')).toBeUndefined()
+    // An older worker says none: still behind, it found nothing newer it trusts.
+    expect(workerUpdateOf(worker('a', { release: '0.4.0', update: { state: 'current' } }), '0.5.0')).toMatchObject({
+      state: 'failed',
+      message: updateText.noneNewer,
+    })
   })
 })
 

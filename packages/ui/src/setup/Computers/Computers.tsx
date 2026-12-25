@@ -318,6 +318,11 @@ export interface ComputersProps {
   onUpdateAnyway?: ((ids: readonly string[]) => void) | undefined
   /** The newest release published, where it's known: beside a worker's own, opened out. */
   newest?: string | undefined
+  /**
+   * The newest published is newer than the workspace runs: its workers get it only once the workspace updates, as each says
+   * beside its release, opened out, rather than being offered it.
+   */
+  workspaceFirst?: boolean | undefined
   /** The workspace's projects, for a worker's projects to be picked from. */
   allProjects?: readonly { id: string; name: string }[] | undefined
   /** The projects a worker works on, as the person picks them; none where this connection can't. */
@@ -363,6 +368,7 @@ export function Computers({
   onCancelUpdate,
   onUpdateAnyway,
   newest,
+  workspaceFirst,
   allProjects,
   onProjects,
   onSignIn,
@@ -410,6 +416,7 @@ export function Computers({
           onCancelUpdate={onCancelUpdate}
           onUpdateAnyway={onUpdateAnyway}
           newest={newest}
+          workspaceFirst={workspaceFirst === true}
           allProjects={allProjects}
           onProjects={onProjects === undefined ? undefined : (ids) => onProjects(worker.id, ids)}
           onSignIn={onSignIn === undefined ? undefined : (agent) => onSignIn(worker.id, agent)}
@@ -541,6 +548,7 @@ function WorkerSheet({
   onCancelUpdate,
   onUpdateAnyway,
   newest,
+  workspaceFirst,
   allProjects,
   onProjects,
   onSignIn,
@@ -564,6 +572,7 @@ function WorkerSheet({
   onCancelUpdate: ((id: string) => void) | undefined
   onUpdateAnyway: ((ids: readonly string[]) => void) | undefined
   newest: string | undefined
+  workspaceFirst: boolean
   allProjects: readonly { id: string; name: string }[] | undefined
   onProjects: ((projectIds: readonly string[]) => void) | undefined
   onSignIn: ((agent: string) => void) | undefined
@@ -609,9 +618,13 @@ function WorkerSheet({
                 <SheetFact label={workerUpdateText.release}>
                   <span className={s.releaseFact}>
                     {worker.release}
-                    {newest !== undefined && newest !== worker.release && worker.update !== undefined && (
-                      <span className={s.factNote}>{workerUpdateText.out(newest)}</span>
-                    )}
+                    {newest !== undefined &&
+                      newest !== worker.release &&
+                      (workspaceFirst ? (
+                        <span className={s.factNote}>{workerUpdateText.outAfterWorkspace(newest)}</span>
+                      ) : (
+                        worker.update !== undefined && <span className={s.factNote}>{workerUpdateText.out(newest)}</span>
+                      ))}
                   </span>
                 </SheetFact>
               )}

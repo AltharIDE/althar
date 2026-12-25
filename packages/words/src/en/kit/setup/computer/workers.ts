@@ -103,6 +103,8 @@ interface WorkerUpdateText {
   updating: string
   release: string
   out: (version: string) => string
+  /** A newer release is out than the workspace runs: its workers get it only once the workspace updates. */
+  outAfterWorkspace: (version: string) => string
   offer: { one: (name: string, to: string) => string; many: (count: number, to: string) => string }
   offerLine: {
     free: (from: string | undefined) => string
@@ -161,6 +163,7 @@ const workerUpdate: WorkerUpdateText = {
   updating: 'Updating',
   release: 'Release',
   out: (version) => `${version} is out`,
+  outAfterWorkspace: (version) => `${version} is out. The workspace updates first, then its workers.`,
   offer: { one: (name, to) => `${name} can update to ${to}`, many: (count, to) => `${workers(count)} can update to ${to}` },
   offerLine: {
     free: (from) => (from === undefined ? 'It restarts once, in about a minute.' : `From ${from}. It restarts once, in about a minute.`),
