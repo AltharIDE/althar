@@ -5,6 +5,7 @@ import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
+import { useKeptRow } from '../../lib/dom/keptRow'
 import { Field } from '../Field/Field'
 import { useControlName } from '../FormRow/FormRow'
 import { Popover } from '../Popover/Popover'
@@ -176,12 +177,11 @@ function Searchable<V extends string>({
     onOpenChange?.(next)
   }
   const [query, setQuery] = useState('')
-  const [active, setActive] = useState(0)
   const listId = useId()
   const list = useRef<HTMLDivElement>(null)
   const found = options.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase()))
   const chosen = options.find((option) => option.value === value)
-  const at = Math.min(active, Math.max(found.length - 1, 0))
+  const { at, moveTo, toFirst } = useKeptRow(found.map((option) => option.value))
   const optionId = (index: number) => `${listId}-${index}`
   const choose = (option: SelectOption<V> | undefined) => {
     if (option === undefined || option.disabled === true) return
@@ -189,7 +189,7 @@ function Searchable<V extends string>({
     setOpen(false)
   }
   const move = (to: number) => {
-    setActive(to)
+    moveTo(to)
     list.current?.querySelector(`#${CSS.escape(optionId(to))}`)?.scrollIntoView({ block: 'nearest' })
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -209,7 +209,8 @@ function Searchable<V extends string>({
         if (!next) return
         // Opens on the value chosen, with nothing typed.
         setQuery('')
-        setActive(chosen === undefined ? 0 : options.indexOf(chosen))
+        if (chosen === undefined) toFirst()
+        else moveTo(options.indexOf(chosen), chosen.value)
       }}
       padded={false}
       className={s.searchable}
@@ -242,7 +243,7 @@ function Searchable<V extends string>({
           value={query}
           onChange={(event) => {
             setQuery(event.target.value)
-            setActive(0)
+            toFirst()
           }}
           onKeyDown={onKeyDown}
         />
@@ -260,7 +261,7 @@ function Searchable<V extends string>({
             data-active={index === at || undefined}
             className={s.item}
             onMouseDown={(event) => event.preventDefault()}
-            onMouseEnter={() => setActive(index)}
+            onMouseEnter={() => moveTo(index)}
             onClick={() => choose(option)}
           >
             {option.label}
