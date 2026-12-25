@@ -874,6 +874,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     the window's size, which, let go of, stood in blocks of up to 64 MB among what stays: their pages were kept until
     Althar quit. Blocks are 4 MB, the least wgpu makes, and go back whole; the glyphs' first texture is made with the atlas;
     and what draws a blur goes once none has shown for ten seconds. The launch had cost 5.1 MB for good, and costs 2.1.
+213. **An element painted twice is one tab stop** (`gpui`). A screen going away is painted under the one it becomes, and what
+    both hold was in the tab order twice, under one handle: Tab came round some of the window's stops for ever and never to
+    the rest, and in a dialog, which looks for its own until it is back at the first it saw, the window froze (New project,
+    Althar settings, Shift-Tab). Each handle is a stop once, where it was painted last.
 
 ### What the patches don't do yet
 

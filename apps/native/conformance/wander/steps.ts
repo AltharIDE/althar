@@ -221,6 +221,9 @@ export const wrongIn = (tree: Tree): ReadonlyArray<string> => {
       tree.texts.some((line) => (line.at ?? 0) >= (layer.from ?? 0) && (line.at ?? 0) < (layer.to ?? Infinity))
     if (!holds) wrong.push(`a ${layer.role} with nothing in it: ${JSON.stringify(layer.label)} at ${box(layer.bounds)}`)
   }
+  // A task's graph is moved about under the window, as a map is: what is past its edge is come to.
+  const moved = tree.elements.some((one) => one.visible && one.role === 'button' && one.label === 'Fit')
+  if (moved) return wrong
   for (const line of tree.texts)
     if (outOf(tree, line)) wrong.push(`words past the window’s edge: ${JSON.stringify(line.text.slice(0, 60))} at ${box(line.bounds)}`)
   return wrong
