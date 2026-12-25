@@ -319,7 +319,8 @@ fn named(
     }
     let (opens, opened) = (asks.on_open.clone(), row.clone());
     let name: SharedString = match row.fresh {
-        true => format!("{}{}", row.title, t.also_fresh(&t.fresh(row.version))).into(),
+        // As its words are read: the hidden ones stand apart from the title.
+        true => format!("{} {}", row.title, t.also_fresh(&t.fresh(row.version))).into(),
         false => row.title.clone(),
     };
     let mut open = marked(

@@ -62,6 +62,11 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+/** A picture that says more of itself, under its caption. */
+export const WithANote: Story = {
+  args: { shots: [{ ...PLAIN[0]!, note: 'On the staging data' }, PLAIN[1]!, { ...PLAIN[2]!, note: 'At 390 px' }] },
+}
+
 /** Named pictures in their groups, each group under what its first says it is; a full page shows its top. */
 export const Grouped: Story = {
   play: async ({ canvasElement }) => {

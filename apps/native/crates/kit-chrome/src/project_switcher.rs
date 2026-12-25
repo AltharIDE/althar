@@ -585,9 +585,12 @@ impl ProjectSwitcher {
             )
         }
         .build(window, cx);
-        let mut main = el(&STYLES, "main")
-            .tag("span")
-            .child(el(&STYLES, "name").tag("span").text(p.name.clone()));
+        let mut main = el(&STYLES, "main").tag("span").child(
+            el(&STYLES, "name")
+                .attr("dir", "auto")
+                .tag("span")
+                .text(p.name.clone()),
+        );
         if let Some(about) = p.about.clone().filter(|about| !about.is_empty()) {
             main = main.child(el(&STYLES, "about").tag("span").text(about));
         }

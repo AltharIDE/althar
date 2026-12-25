@@ -540,6 +540,9 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId}
+              -- One kept together with another, or dropped, is the task's no more; a folder only removed still is.
+              AND NOT (w.state = 'cleaned' AND (SELECT e.type FROM record_events e WHERE e.aggregate_type = 'folder'
+                AND e.aggregate_id = w.id ORDER BY e.sequence DESC LIMIT 1) IN ('folder.joined', 'folder.dropped'))
             ORDER BY b.created_at, b.rowid`
       // Each repository by its latest pull request, the open one else its newest: one closed before its next merged is history
       // (ADR-034). Among several, each is said with its repository.
@@ -596,17 +599,20 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         // of its changes' pull requests: what is open is said where one merged and the rest are still to go.
         if (task.state === 'abandoned') return
         if (!someMerged && by.here === undefined) return yield* touchCard(taskId)
-        yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
-          source: 'runtime',
-          severity: 'info',
-          title: `Not done yet: ${[
-            ...(open.length === 0 ? [] : [open.length === 1 ? `${open[0]} is still open` : `${open.length} pull requests are still open`]),
-            ...(unmerged.length === 0
-              ? []
-              : [unmerged.length === 1 ? `${unmerged[0]} isn't merged` : `${countOf(unmerged.length, 'pull request')} aren't merged`]),
-            ...(after.length === 0 ? [] : [`${commitsWord(after.reduce((sum, one) => sum + one.commits.length, 0))} in no pull request`]),
-          ].join(', ')}.`,
-        })
+        const title = `Not done yet: ${[
+          ...(open.length === 0 ? [] : [open.length === 1 ? `${open[0]} is still open` : `${open.length} pull requests are still open`]),
+          ...(unmerged.length === 0
+            ? []
+            : [unmerged.length === 1 ? `${unmerged[0]} isn't merged` : `${countOf(unmerged.length, 'pull request')} aren't merged`]),
+          ...(after.length === 0 ? [] : [`${commitsWord(after.reduce((sum, one) => sum + one.commits.length, 0))} in no pull request`]),
+        ].join(', ')}.`
+        const notice = { source: 'runtime', severity: 'info', title } as const
+        // Each read of a merge comes here: what it says is said again only once it changed, or where the person merged.
+        const [last] = yield* sql<{ content: string }>`
+              SELECT content FROM thread_items WHERE thread_id = ${task.threadId} AND kind = 'notice' AND undone_at IS NULL
+                AND instr(content, '"title":"Not done yet: ') > 0 ORDER BY sequence DESC LIMIT 1`
+        if (by.here !== undefined || last?.content !== JSON.stringify(notice))
+          yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', notice)
         return yield* touchCard(taskId)
       }
       // Its agents, what they left running and its runs stop, in the background: the merge never waits on them.

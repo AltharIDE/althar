@@ -162,8 +162,29 @@ mod system {
         u32::from_ne_bytes(said[STATUS..STATUS + 4].try_into().unwrap()) & PROC_FP_CLEXEC != 0
     }
 
-    /// Every process `pid` started, and those started in turn, by pid, with what each runs and what each has open: Node
-    /// starts them by `posix_spawn`, so none is caught still holding what closes as its program starts.
+    /// What a process was started with, its arguments and its environment, as the kernel keeps them.
+    fn started_with(pid: u32) -> Vec<u8> {
+        let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as i32];
+        let mut said = vec![0u8; 1024 * 1024];
+        let mut long = said.len();
+        // SAFETY: the kernel writes at most the length given, and says how much it wrote there.
+        let told = unsafe {
+            libc::sysctl(
+                name.as_mut_ptr(),
+                name.len() as u32,
+                said.as_mut_ptr().cast(),
+                &mut long,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        said.truncate(if told == 0 { long } else { 0 });
+        said
+    }
+
+    /// Every process `pid` started, and those started in turn, by pid, with what each runs and what each has open. Node starts
+    /// most by `posix_spawn` and some by a fork, which until its program starts is still its parent, with all it has open:
+    /// such a one is passed over, as on Linux.
     pub fn children_of(pid: u32) -> BTreeMap<u32, (String, Vec<String>)> {
         let mut all = BTreeMap::new();
         let mut parents = vec![pid];
@@ -192,6 +213,10 @@ mod system {
                 let open: Vec<String> = open_in(child).into_values().collect();
                 // Gone as it was looked at.
                 if long <= 0 || open.is_empty() {
+                    continue;
+                }
+                let with = started_with(child);
+                if with.is_empty() || with == started_with(parent) {
                     continue;
                 }
                 let command = String::from_utf8_lossy(&path[..long as usize]).into_owned();

@@ -53,7 +53,12 @@ impl<Glyph: IntoElement + Styled + 'static> Fixed<Glyph> {
             cx,
         )
         .child(el(&STYLES, "logo").tag("svg").styling(self.glyph))
-        .child(el(&STYLES, "name").tag("span").text(self.name));
+        .child(
+            el(&STYLES, "name")
+                .attr("dir", "auto")
+                .tag("span")
+                .text(self.name),
+        );
         if let Some(dot) = self.dot {
             button = button.child(dot);
         }

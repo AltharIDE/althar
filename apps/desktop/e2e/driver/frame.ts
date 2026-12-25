@@ -60,6 +60,25 @@ export const doubleClickByPointer = (app: App, x: number, y: number): void => {
   execFileSync('xdotool', [...at, 'click', '--repeat', '2', '--delay', '60', '1'])
 }
 
+/**
+ * Clicks the native app's window twice on X, `apart` ms between, the app held still from after the first until long after the
+ * second, as by a long frame; with `both`, from before the first.
+ */
+export const clicksWhileHeld = (app: App, x: number, y: number, apart: number, both: boolean): void => {
+  const pid = processOf(app)
+  const click = ['click', '1']
+  const wait = (ms: number) => ['sleep', String(ms / 1000)]
+  const at = ['mousemove', '--window', xWindow(app), String(Math.round(x)), String(Math.round(y))]
+  if (both) process.kill(pid, 'SIGSTOP')
+  try {
+    execFileSync('xdotool', [...at, ...click, ...wait(both ? apart : apart / 2)])
+    if (!both) process.kill(pid, 'SIGSTOP')
+    execFileSync('xdotool', [...(both ? [] : wait(apart / 2)), ...click, ...wait(700)])
+  } finally {
+    process.kill(pid, 'SIGCONT')
+  }
+}
+
 /** Presses a chord on the display's own keyboard, in xdotool's names, as the native app's window has it. */
 export const pressByKeyboard = (app: App, chord: string): void => {
   const pid = onSway(app)

@@ -765,6 +765,21 @@ impl DirectWriteState {
                 break_ligatures = !break_ligatures;
             }
 
+            // What is one emoji is drawn as one, whichever text font has its characters: a keycap's
+            // digit, or the sign a skin tone follows, was taken from the words' own font.
+            for cluster in gpui::emoji_clusters(text) {
+                let units = |text: &str| text.encode_utf16().count() as u32;
+                let text_range = DWRITE_TEXT_RANGE {
+                    startPosition: units(&text[..cluster.start]),
+                    length: units(&text[cluster]),
+                };
+                text_layout.SetFontCollection(&self.system_font_collection, text_range)?;
+                text_layout.SetFontFamilyName(windows::core::w!("Segoe UI Emoji"), text_range)?;
+                text_layout.SetFontStyle(DWRITE_FONT_STYLE_NORMAL, text_range)?;
+                text_layout.SetFontWeight(DWRITE_FONT_WEIGHT_NORMAL, text_range)?;
+                text_layout.SetTypography(None, text_range)?;
+            }
+
             self.index_converter.reset(text);
             self.run_order_scratch.clear();
             let mut renderer_context = RendererContext {
@@ -2320,6 +2335,27 @@ mod tests {
     };
     use std::sync::Arc;
     use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_STRETCH_NORMAL, DWRITE_TEXT_METRICS};
+
+    #[test]
+    fn a_keycap_and_a_sign_with_a_skin_tone_are_one_emoji() -> Result<()> {
+        let fonts = DirectWriteTextSystem::new()?;
+        let font_id = fonts.font_id(&Font {
+            family: "Segoe UI".into(),
+            weight: FontWeight::SEMIBOLD,
+            ..Default::default()
+        })?;
+        for text in ["a 1\u{fe0f}\u{20e3} b", "a ✍🏾 b"] {
+            let len = text.len();
+            let layout = fonts.layout_line(text, px(14.), &[FontRun { font_id, len }]);
+            let glyphs = layout.runs.iter().flat_map(|run| run.glyphs.iter());
+            let at: Vec<usize> = glyphs
+                .filter(|glyph| glyph.is_emoji)
+                .map(|glyph| glyph.index)
+                .collect();
+            assert_eq!(at, [2], "{text}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn tab_intervals_are_cached_by_font_and_size() -> Result<()> {

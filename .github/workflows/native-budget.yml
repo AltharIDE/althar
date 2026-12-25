@@ -240,9 +240,18 @@ jobs:
           run-id: ${{ inputs.sampled }}
           github-token: ${{ github.token }}
       - run: tar -xzf native-specs.tgz
+      # Electron's app too, which the harness makes the profile with.
+      - run: bun run build
+        working-directory: apps/desktop
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
+      # How late a timer is there by itself, before and beside the app: the hand can be no better.
+      - run: |
+          clang -fobjc-arc -framework AppKit conformance/budget/timers.m -o "$RUNNER_TEMP/timers"
+          sysctl -n hw.ncpu; uptime; "$RUNNER_TEMP/timers"; uptime
+          top -l 2 -n 8 -o cpu -stats pid,command,cpu | tail -9
+        working-directory: apps/native
       - env:
           ONLY: ${{ inputs.only }}
         working-directory: apps/native
@@ -254,6 +263,7 @@ jobs:
                 app=$(pgrep -x althar-native | head -1)
                 if [ -n "$app" ]; then n=$((n + 1)); sample "$app" 1 1 -mayDie -file "$out/$(printf %03d $n).txt" >/dev/null 2>&1 || true; else sleep 0.5; fi
               done ) &
+            ( sleep 25; echo "== beside $row"; top -l 2 -n 8 -o cpu -stats pid,command,cpu | tail -9; "$RUNNER_TEMP/timers" ) &
             bun run budget:feel --inside --app native --only "$row" --rounds 12 --window 1000x640 --program target/release/althar-native --node "$(node -p process.execPath)" || failed=1
             touch "$out/over"; wait
           done

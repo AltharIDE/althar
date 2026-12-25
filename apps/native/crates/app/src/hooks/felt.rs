@@ -163,10 +163,12 @@ pub(super) async fn answer(
         .split_whitespace()
         .filter_map(|word| word.parse().ok())
         .collect();
+    // Until it has come to rest.
+    let _timely = super::timely::Timely::new();
     let mut hand = Hand { window, cx };
     let mut began = begin();
     let mut sent = Vec::new();
-    // How late each notch of the wheel left, in ms: what held the thread the window is drawn on, between frames too.
+    // How late each notch of the wheel left, in ms: by what held the window's thread, or by a timer the system stretched.
     let mut late = Vec::new();
     match (does, numbers.as_slice()) {
         ("keys" | "send", _) => {
