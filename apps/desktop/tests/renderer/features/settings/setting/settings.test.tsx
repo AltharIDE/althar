@@ -37,6 +37,7 @@ import {
   project,
   models,
   skillCard,
+  status,
   withoutOpenCode,
 } from '../../../../fixtures'
 import { infoOf, servicesFor, withServices } from '../../../../render'
@@ -486,6 +487,25 @@ describe('the Settings tab', () => {
     await allAgents()
     expect(screen.getByRole('list', { name: 'Agents' })).toBeTruthy()
     expect(screen.queryByRole('list', { name: 'Codex accounts' })).toBeNull()
+  })
+
+  it('asks for no sign-in to an account the person paused: its agent says it is paused, and nothing needs them', async () => {
+    const { client } = fakeClient({
+      status: vi.fn(async () => ({
+        ...status,
+        agents: status.agents.map((agent) => ({
+          ...agent,
+          accounts: agent.accounts.map((account) => (account.signIn === 'signed_out' ? { ...account, paused: true } : account)),
+        })),
+      })),
+    })
+    withServices(<Settings />, client)
+    const agents = await screen.findByRole('list', { name: 'Agents' })
+    expect(within(agents).getByRole('button', { name: /^OpenCode\s*Paused/ })).toBeTruthy()
+    expect(sections().getByRole('button', { name: /^Agents/ }).textContent).toBe('Agents')
+    await openAgent('OpenCode')
+    expect(within(screen.getByRole('list', { name: 'OpenCode accounts' })).getByText('Paused')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
   })
 
   it('switches each agent’s models on and off beside its accounts, named as people know them', async () => {

@@ -42,6 +42,8 @@ export const agents = {
       paid === 'unknown' ? name : paid === 'plan' ? `${name} · on a plan` : `${name} · per use`,
     signedOut: (name: string, alone: boolean) => (alone ? 'Signed out' : `${name} is signed out`),
     signedOutMany: (count: number) => plural(count, { one: '1 account is signed out', other: `${number(count)} accounts are signed out` }),
+    /** None of its accounts takes work. */
+    paused: (alone: boolean) => (alone ? 'Paused' : 'All accounts paused'),
     /** How many of its models work may use; nothing where it has none. */
     models: (on: number, all: number) =>
       all === 0

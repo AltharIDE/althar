@@ -1,5 +1,8 @@
+import { Effect } from 'effect'
+
 import { NEARLY_OUT } from '../accounts/limits'
-import type { Route, UsableModel } from './usableModels'
+import { agentsTakingNoWork } from './preferences'
+import { type Route, type UsableModel, usableModels } from './usableModels'
 
 /*
  * The models a preset's plan takes (`planFromPreset`): the agent's own id for a model the preset names, and a reviewer where
@@ -145,3 +148,9 @@ export const presetModels = (usable: ReadonlyArray<UsableModel>, off: ReadonlyAr
     },
   }
 }
+
+/** `presetModels` as things stand now in a project: what its agents offer, less the agents that take no work. */
+export const presetModelsIn = (projectId?: string) =>
+  Effect.gen(function* () {
+    return presetModels(yield* usableModels(projectId).pipe(Effect.orElseSucceed(() => [])), yield* agentsTakingNoWork)
+  })

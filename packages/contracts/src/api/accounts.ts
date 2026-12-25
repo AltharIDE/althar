@@ -53,6 +53,11 @@ export const AccountsApi = RpcGroup.make(
    * agent's own command out with it. Not for an agent without a command that signs out (AgentStatus' `signsOut`).
    */
   command('SignOutAccount', { accountId: Schema.String }, Schema.Void, { socket: true }),
+  /**
+   * Pauses an account, or resumes it: a paused one stays signed in and in its place, its usage still read, but no new work goes
+   * to it, in any project, until it is resumed.
+   */
+  command('PauseAccount', { accountId: Schema.String, paused: Schema.Boolean }, Schema.Void, { socket: true }),
   /** Puts an agent's accounts in the person's order: the first that can runs work first. */
   command('OrderAccounts', { agentId: Schema.String, accountIds: Schema.Array(Schema.String) }, Schema.Void, { socket: true }),
   /** Folders account switchers keep the agent's accounts in, not added yet. */

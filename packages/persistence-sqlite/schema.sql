@@ -95,7 +95,8 @@ CREATE TABLE agent_accounts (
   adopted_from TEXT,
   created_at TEXT NOT NULL CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   removed_at TEXT CHECK (removed_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
-  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1)
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1))
 ) STRICT;
 
 CREATE UNIQUE INDEX agent_accounts_by_home ON agent_accounts (device_id, home) WHERE home IS NOT NULL AND removed_at IS NULL;

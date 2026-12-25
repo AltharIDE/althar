@@ -1,5 +1,6 @@
 import type { ApiHandlers } from '@althar/contracts'
 import { Effect } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../agents/accounts/accounts'
 import { AccountSignIns } from '../agents/accounts/accountSignIns'
@@ -8,6 +9,8 @@ import { Folders } from '../workspace/projects/folders'
 import { PlanUsage } from '../agents/accounts/planUsage'
 import { Policies } from '../policy/policies'
 import { Models } from '../agents/models/models'
+import { Sessions } from '../sessions/sessions'
+import { pauseAccount } from '../sessions/turningOff'
 import { SignIns } from '../agents/accounts/signIns'
 import type { ApiKit } from './kit'
 
@@ -18,6 +21,8 @@ import type { ApiKit } from './kit'
 export const accountsHandlers = ({ actorId, api, accountStatus }: ApiKit) =>
   Effect.gen(function* () {
     const planUsage = yield* PlanUsage
+    const sessions = yield* Sessions
+    const sql = yield* SqlClient.SqlClient
     const folders = yield* Folders
     const signIns = yield* SignIns
     const accounts = yield* Accounts
@@ -47,6 +52,16 @@ export const accountsHandlers = ({ actorId, api, accountStatus }: ApiKit) =>
             yield* signIns.account(yield* accounts.get(accountId), true)
             yield* planUsage.retell
           }),
+        ),
+      // Paused, it takes no new work; a conversation on it finishes its turn and moves on (`Limits`), so nothing is stopped here.
+      PauseAccount: ({ accountId, paused }) =>
+        api(
+          pauseAccount(accountId, paused).pipe(
+            Effect.provideService(Accounts, accounts),
+            Effect.provideService(PlanUsage, planUsage),
+            Effect.provideService(Sessions, sessions),
+            Effect.provideService(SqlClient.SqlClient, sql),
+          ),
         ),
       OrderAccounts: ({ agentId, accountIds }) => api(accounts.order(agentId, accountIds)),
       FindAccounts: ({ agentId }) =>
