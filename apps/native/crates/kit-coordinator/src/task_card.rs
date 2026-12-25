@@ -190,6 +190,7 @@ impl RenderOnce for TaskCard {
             .when_some(now, |top, now| {
                 top.child(
                     el(&STYLES, "nowText")
+                        .attr("dir", "auto")
                         .tag("span")
                         .attr("dir", "auto")
                         .attr("title", now.clone())
@@ -290,7 +291,12 @@ impl RenderOnce for TaskCard {
                 .aria_label(props.title.clone()))
             .observed()
             .child(top)
-            .child(el(&STYLES, "title").tag("p").text(props.title.clone()))
+            .child(
+                el(&STYLES, "title")
+                    .tag("p")
+                    .attr("dir", "auto")
+                    .text(props.title.clone()),
+            )
             .when_some(why, |card, why| {
                 card.child(
                     el(&STYLES, "why")
