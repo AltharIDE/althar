@@ -1055,6 +1055,8 @@ pub fn whole(window: &mut Window, cx: &mut App, draw: impl FnOnce(&mut Window, &
     };
     let drawn = cx.new(|_| Selection {
         drawing: true,
+        // What is drawn in part itself draws all of it here too ([`copying_all`]).
+        copying: true,
         ..Selection::new()
     });
     WITHIN.with_borrow_mut(|within| within.push(drawn.clone()));

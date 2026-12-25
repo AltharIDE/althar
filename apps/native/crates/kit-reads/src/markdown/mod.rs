@@ -33,7 +33,6 @@ pub use diagram::{
     DiagramColours, DiagramResult, DiagramWords, Diagrams, DrawDiagram, DrawnDiagram,
 };
 use draw::LinkHost;
-use draw::PLACES;
 pub use draw::{blocks_of, code_names_in, safe_href, words_of};
 use fresh::Freshness;
 use lexed::Lexed;
@@ -283,6 +282,9 @@ impl Markdown {
         let longs = window.use_keyed_state(child("longs"), cx, |_, _| Longs::default());
         let longs = longs.read(cx).clone();
         longs.unmeasured.set(false);
+        // Copied whole, all of it is drawn, and what is known of its parts stays as it was.
+        let all = althar_kit::text::selection::copying_all(cx);
+        longs.all.set(all);
         let mut drawing = draw::Drawing {
             found,
             code,
@@ -316,8 +318,7 @@ impl Markdown {
         let root = match &self.marks {
             None if !is_long(to - from, props.streaming) => {
                 for (at, block) in blocks[from..to].iter().enumerate() {
-                    drawing.made = at << PLACES;
-                    root = drawing.block_in(root, block);
+                    root = drawing.top_block(root, at, block);
                 }
                 root
             }
@@ -327,6 +328,13 @@ impl Markdown {
                 });
                 let long = long.read(cx).clone();
                 let shown = &blocks[from..to];
+                if all {
+                    for (at, block) in shown.iter().enumerate() {
+                        root = drawing.top_block(root, at, block);
+                    }
+                    // Under the id it has in part: where a selection ends is found by it.
+                    return root.on(div().id(child("long-text")));
+                }
                 let (parts, unmeasured) = long.borrow_mut().parts(shown.len(), |at| {
                     let bytes =
                         (shown[at].position()).map_or(0, |it| it.end.offset - it.start.offset);
@@ -337,10 +345,7 @@ impl Markdown {
                 }
                 for part in parts {
                     root = match part {
-                        Part::Block(at) => {
-                            drawing.made = at << PLACES;
-                            drawing.block_in(root, &shown[at])
-                        }
+                        Part::Block(at) => drawing.top_block(root, at, &shown[at]),
                         Part::Held {
                             blocks,
                             gap,

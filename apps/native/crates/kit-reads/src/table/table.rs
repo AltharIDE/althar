@@ -140,6 +140,8 @@ struct Measured {
     widest: Vec<f32>,
     narrowest: Vec<f32>,
     room: f32,
+    /// How tall it was as last drawn: it takes no less while it is measured again, or what scrolls it would move.
+    tall: f32,
 }
 
 /// A small table the agent wrote: results, a comparison. It scrolls sideways rather than squeezing.
@@ -354,6 +356,7 @@ impl RenderOnce for Table {
             measured.update(cx, |measured, _| {
                 *measured = Measured {
                     key,
+                    tall: measured.tall,
                     ..Measured::default()
                 }
             });
@@ -394,7 +397,22 @@ impl RenderOnce for Table {
         };
         // A long one is drawn about what shows of it, and measured by the rows that may be its columns' widest.
         let long = !fixed && !props.fill && scroll.is_none() && long::is_long_table(rows.len());
-        let measuring = (long && phase < 2).then(|| widest_rows(&rows, count));
+        let all = althar_kit::text::selection::copying_all(cx);
+        let measuring = (long && phase < 2 && !all).then(|| widest_rows(&rows, count));
+        // How tall each of its rows is, kept while it is measured again.
+        let longs = long.then(|| {
+            let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "longs".into());
+            let longs = window.use_keyed_state(id, cx, |_, _| Longs::default());
+            let longs = longs.read(cx).clone();
+            longs.unmeasured.set(false);
+            longs.all.set(all);
+            longs
+        });
+        let row = if props.flat { 34. } else { 37. };
+        let tall = match measured.read(cx).tall {
+            0. if long => row * rows.len() as f32,
+            tall => tall,
+        };
         // What the cells measure as they are drawn, this frame.
         let widths: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(vec![0.; count]));
         let room: Rc<RefCell<f32>> = Rc::new(RefCell::new(0.));
@@ -525,16 +543,13 @@ impl RenderOnce for Table {
             row_el(cells, i + 1)
         };
         let body = El::new().tag("tbody");
-        let body = if long && phase == 2 {
+        let body = if let Some(longs) = longs.filter(|_| phase == 2) {
             let child = |what: &'static str| {
                 ElementId::NamedChild(std::sync::Arc::new(id.clone()), what.into())
             };
-            let longs = window.use_keyed_state(child("longs"), cx, |_, _| Longs::default());
-            let longs = longs.read(cx).clone();
-            longs.unmeasured.set(false);
             let mut rows: Vec<Option<Vec<Cell>>> = rows.into_iter().map(Some).collect();
             let host = div().id(child("rows"));
-            let guess = |_| if props.flat { 34. } else { 37. };
+            let guess = |_| row;
             let body = longs.draw(
                 child("rows"),
                 body,
@@ -627,6 +642,9 @@ impl RenderOnce for Table {
                 .when_some(scroll, |wrap, scroll| wrap.track_scroll(&scroll)))
             .observed()
             .refine(&style)
+            .when(phase < 2 && tall > 0., |wrap| {
+                wrap.style("min-height", format!("{tall}px"))
+            })
             .child(table);
         if phase < 2 {
             let measured = measured.clone();
@@ -662,6 +680,9 @@ impl RenderOnce for Table {
                 canvas(
                     move |bounds, window, cx| {
                         let room = f32::from(bounds.size.width);
+                        measured.update(cx, |measured, _| {
+                            measured.tall = bounds.size.height.into();
+                        });
                         if (measured.read(cx).room - room).abs() > 0.01 {
                             measured.update(cx, |measured, _| measured.room = room);
                             window.refresh_before_shown();
