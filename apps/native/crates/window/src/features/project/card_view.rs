@@ -463,6 +463,9 @@ fn plan_card(
     let counts = counting(&task, &plan);
     let id = id_of("plan", &format!("{}-{}", plan.id, now.attempt));
     let mut launch = TaskLaunch::new(id, props, picker)
+        .use_home(
+            (plans.workspace_unnamed()).then(|| super::runs_on::runs_on_text().use_home.into()),
+        )
         .on_start({
             let (plans, plan) = (plans.clone(), plan.clone());
             move |_, _, _, _| plans.start(&plan)

@@ -71,6 +71,7 @@ pub struct LoadPeek {
     on_open: Option<OnId>,
     on_worker: Option<OnId>,
     on_hide: Option<OnPress>,
+    machine: Option<SharedString>,
     /// Each row's button made while a `States` cell forces its parts, taken as it is made.
     style: StyleRefinement,
 }
@@ -96,8 +97,15 @@ impl LoadPeek {
             on_open: None,
             on_worker: None,
             on_hide: None,
+            machine: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// The computer it reads, where it isn't this one.
+    pub fn machine(mut self, machine: Option<SharedString>) -> LoadPeek {
+        self.machine = machine;
+        self
     }
 
     pub fn agents(mut self, agents: Option<LoadAgents>) -> LoadPeek {
@@ -446,7 +454,7 @@ impl RenderOnce for LoadPeek {
         let id = self.id;
         let props = self.props;
         let level = level(props.heading_level.unwrap_or(2));
-        let machine = device().This;
+        let machine = self.machine.as_deref().unwrap_or(device().This);
         let load = props.load;
         let workers = props.workers.unwrap_or_default();
 

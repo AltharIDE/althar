@@ -286,6 +286,7 @@ pub fn notifications(
 pub fn editor_and_browser(
     model: &PreferencesModel,
     editors: &Rc<EditorList>,
+    home: Option<&str>,
     picture_of: impl Fn(&str) -> Option<String>,
     clearing: Clearing,
     on_clear: impl Fn(&mut Window, &mut App) + 'static,
@@ -318,6 +319,10 @@ pub fn editor_and_browser(
                 value,
             )
             .looking(editors.looking())
+            .away(home.map(|home| {
+                let away = words().app.settings.editor.on_home(home, device().this);
+                [away.none, away.none_line, away.note].map(Into::into)
+            }))
             .on_look_again(move |_, _| again.again())
             .on_change(move |editor, _, _| picking.set("editor", editor.to_string()))
             .into_any_element(),

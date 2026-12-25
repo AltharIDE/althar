@@ -53,9 +53,10 @@ function Held({ project, wayOut }: { project: string; wayOut: WayOut }) {
   )
 }
 
-/** A call as its card shows it, saying why it has no "always allow" where the project always asks about it. */
-const cardOf = (request: AttentionRequest, project: string, wayOut: WayOut) => ({
+/** A call as its card shows it, saying why it has no "always allow" where the project always asks about it, with what the person wrote where their no didn't go through. */
+const cardOf = (request: AttentionRequest, project: string, wayOut: WayOut, unsent: string | undefined) => ({
   ...permissionOf(request),
+  ...(unsent === undefined ? {} : { unsent }),
   ...(waitedWords(request, Date.now()) === undefined ? {} : { waited: waitedWords(request, Date.now()) }),
   ...(request.held === true ? { held: <Held project={project} wayOut={wayOut} /> } : {}),
 })
@@ -71,16 +72,21 @@ export type AnswerCall = (
 /**
  * Sends answers, and starts the cards afresh when one doesn't go through, so
  * every call still waiting can be answered again: the kit's card keeps an
- * answer once given, the runtime only once it took it.
+ * answer once given, the runtime only once it took it. What the person wrote
+ * with one that didn't is there again to send, by its call.
  */
 const useAnswers = (onAnswer: AnswerCall) => {
   const [round, setRound] = useState(0)
+  const [unsent, setUnsent] = useState<ReadonlyMap<string, string>>(new Map())
   const send = (attentionId: string, reply: Reply) =>
     void Promise.resolve(onAnswer(attentionId, reply.decision, reply.reason, reply.always)).then((through) => {
-      if (through === false) setRound((now) => now + 1)
+      if (through !== false) return
+      const { reason } = reply
+      setUnsent((now) => new Map([...now].filter(([id]) => id !== attentionId).concat(reason ? [[attentionId, reason]] : [])))
+      setRound((now) => now + 1)
     })
   // oxlint-disable-next-line althar/press-at-once -- The kit's card shows the answer from the press; the answer only starts it afresh where it didn't go through.
-  return { round, send }
+  return { round, unsent, send }
 }
 
 /** Takes focus as the cards first show; started afresh after an answer that didn't go through, only while nothing else has it, so it never takes it back from what the person moved on to. */
@@ -100,11 +106,11 @@ export function PermissionCall({
   focusOnMount?: PermissionFocus
   wayOut?: WayOut
 }) {
-  const { round, send } = useAnswers(onAnswer)
+  const { round, unsent, send } = useAnswers(onAnswer)
   return (
     <Permission
       key={round}
-      {...cardOf(request, project, wayOut)}
+      {...cardOf(request, project, wayOut, unsent.get(request.id))}
       project={project}
       focusOnMount={afresh(focusOnMount, round)}
       onAnswer={(answer) => send(request.id, replyOf(answer))}
@@ -127,12 +133,12 @@ export function PermissionCalls({
   focusOnMount?: PermissionFocus
   wayOut?: WayOut
 }) {
-  const { round, send } = useAnswers(onAnswer)
+  const { round, unsent, send } = useAnswers(onAnswer)
   if (requests.length === 0) return null
   return (
     <Permissions
       key={round}
-      items={requests.map((request) => cardOf(request, project, wayOut))}
+      items={requests.map((request) => cardOf(request, project, wayOut, unsent.get(request.id)))}
       project={project}
       focusOnMount={afresh(focusOnMount, round)}
       onAnswer={(request, answer) => send(request.id, replyOf(answer))}
