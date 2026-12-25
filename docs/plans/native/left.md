@@ -25,7 +25,8 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
   itself, and native with its kerning to the next. No other word is touched. [to do: shape the line's end again, in GPUI's
   wrapping and the kit's inline text]
 - H.264 and AAC, so most .mp4 and .m4a files don't play ([shell.md](shell.md)): a licence. [the person's to decide]
-- On Linux, an Arabic name set semibold is drawn in the system font's bold, where Electron's is lighter. [engine]
+- On Linux, an Arabic title cut inside a word can run 3 px past its box, so its "…" shows two dots (`bun run windows --words right
+  --screens 'project--board*'`, the first card). Not so with the fonts the kit's tests have. [to find]
 
 ## When something fails, or is unusual
 
