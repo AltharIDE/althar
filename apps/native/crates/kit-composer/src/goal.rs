@@ -83,6 +83,9 @@ pub struct Goal {
     on_pause: Option<On>,
     on_resume: Option<On>,
     on_edit: Option<OnEdit>,
+    /// What the person changed it to, where that didn't hold.
+    unsent: Option<SharedString>,
+    on_put_back: Option<On>,
     on_clear: Option<On>,
 }
 
@@ -95,6 +98,8 @@ impl Goal {
             on_pause: None,
             on_resume: None,
             on_edit: None,
+            unsent: None,
+            on_put_back: None,
             on_clear: None,
         }
     }
@@ -123,6 +128,19 @@ impl Goal {
         self
     }
 
+    /// What the person changed it to, where that didn't hold: open to change, on those words, until it is saved again or
+    /// put back.
+    pub fn unsent(mut self, words: Option<SharedString>) -> Goal {
+        self.unsent = words;
+        self
+    }
+
+    /// What was being changed is put back as it was.
+    pub fn on_put_back(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Goal {
+        self.on_put_back = Some(Rc::new(on));
+        self
+    }
+
     /// Given, Clear is in the details.
     pub fn on_clear(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Goal {
         self.on_clear = Some(Rc::new(on));
@@ -139,6 +157,14 @@ impl RenderOnce for Goal {
         let edit = window.use_keyed_state((id.clone(), "edit"), cx, |_, _| None::<SharedString>);
         let typed =
             window.use_keyed_state((id.clone(), "typed"), cx, |_, _| SharedString::default());
+        if let (true, None, Some(unsent)) = (
+            self.on_edit.is_some(),
+            edit.read(cx).as_ref(),
+            self.unsent.clone(),
+        ) {
+            typed.update(cx, |typed, _| *typed = unsent.clone());
+            edit.update(cx, |edit, _| *edit = Some(unsent));
+        }
         let editing = edit.read(cx).clone();
 
         let status: &str = if goal.waiting {
@@ -291,7 +317,7 @@ impl RenderOnce for Goal {
                     let now = typed.read(cx).clone();
                     let (cancel, save_edit, save_typed) =
                         (edit.clone(), edit.clone(), typed.clone());
-                    let on_edit = self.on_edit.clone();
+                    let (on_edit, on_put_back) = (self.on_edit.clone(), self.on_put_back.clone());
                     let blank = now.trim().is_empty();
                     El::new()
                         .child(
@@ -320,6 +346,9 @@ impl RenderOnce for Goal {
                                     LinkButton::new((id.clone(), "cancel"), t.cancel).on_click(
                                         move |_, window, cx| {
                                             cancel.update(cx, |edit, _| *edit = None);
+                                            if let Some(on) = &on_put_back {
+                                                on(window, cx);
+                                            }
                                             window.refresh();
                                         },
                                     ),
@@ -448,6 +477,38 @@ mod tests {
         assert!(button("Edit", cx).is_none());
         click(button("Cancel", cx).unwrap(), cx);
         assert!(button("Edit", cx).is_some());
+    }
+
+    #[test]
+    fn what_didnt_hold_is_open_to_save_again_or_put_back() {
+        use std::{cell::RefCell, rc::Rc};
+        let unsent = Rc::new(RefCell::new(Some("In two browsers.".into())));
+        let saved = Rc::new(RefCell::new(Vec::new()));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let (unsent, saved) = (unsent.clone(), saved.clone());
+            move |_, _| {
+                let mut props = goal(None);
+                props.expanded = true;
+                let (put_back, saves) = (unsent.clone(), saved.clone());
+                Goal::new("goal", props)
+                    .on_edit(move |words, _, _| saves.borrow_mut().push(words.to_owned()))
+                    .unsent(unsent.borrow().clone())
+                    .on_put_back(move |_, _| *put_back.borrow_mut() = None)
+                    .into_any_element()
+            }
+        });
+        let press = |name: &str, cx: &mut gpui_kit::VisualTestContext| {
+            let at = (with_role(Role::Button, cx).into_iter())
+                .find(|node| node.node.label() == Some(name))
+                .unwrap_or_else(|| panic!("no button {name}"));
+            click(at.bounds.center(), cx);
+        };
+        press("Save", cx);
+        assert_eq!(*saved.borrow(), ["In two browsers."]);
+        press("Cancel", cx);
+        assert!(unsent.borrow().is_none());
+        assert!(with_role(Role::MultilineTextInput, cx).is_empty());
     }
 
     /// The objective being changed is a field as wide as the details, in the one edge its rule draws it.
