@@ -206,7 +206,8 @@ export interface TaskModel {
   /** Stops the task: every agent on it, until it is resumed. */
   readonly stop: () => Promise<void>
   /** Skips the review of the work under way: ready once its lead is done. */
-  readonly skipReview: () => Promise<void>
+  /** Whether it went through. */
+  readonly skipReview: () => Promise<boolean>
   /** Makes it a change in one move: a reviewer on, and its pull request ending (a task is a conversation plus parts). */
   readonly makeChange: () => Promise<void>
   /** Carries the task on from the step it stopped on, with its last lead. */
@@ -254,8 +255,8 @@ export interface TaskModel {
   readonly answerStuck: (attentionId: string, answer: StuckAnswer) => Promise<boolean>
   /** False where asking didn't go through, and the card offers it again. */
   readonly fixWithCoordinator: (attentionId: string) => Promise<boolean>
-  /** The person's answer to what Althar asked before a Local task takes their checkout (ADR-091). */
-  readonly answerCheckout: (attentionId: string, answer: CheckoutAnswer) => Promise<void>
+  /** The person's answer to what Althar asked before a Local task takes their checkout (ADR-091): whether it went through. */
+  readonly answerCheckout: (attentionId: string, answer: CheckoutAnswer) => Promise<boolean>
   /** Moves the running task between a worktree and Local; with what it asked about the person's checkout, as they saw it, Switch it. */
   readonly move: (to: 'worktree' | 'checkout', consent?: { readonly branch: string | null; readonly head: string }) => Promise<void>
   /** Calls off a move that waits: the task stays where it works. */
@@ -281,8 +282,8 @@ export interface TaskModel {
   readonly joinChanges: (change: string) => Promise<void>
   /** Drop it: a change's folder goes, its branch stays. */
   readonly dropChange: (change: string) => Promise<void>
-  /** Hands its step held for a usage limit to another agent, on the account and model picked, rather than waiting for the reset. */
-  readonly handOverHeld: (to: { readonly agentId: string; readonly accountId?: string; readonly model?: string }) => Promise<void>
+  /** Hands its step held for a usage limit to another agent, on the account and model picked, rather than waiting for the reset: whether it went through. */
+  readonly handOverHeld: (to: { readonly agentId: string; readonly accountId?: string; readonly model?: string }) => Promise<boolean>
   /** Answers an agent's question: what went wrong, in words, or null when it went through. */
   readonly answerQuestion: (attentionId: string, answers: Readonly<Record<string, FieldAnswer>>) => Promise<string | null>
   /** Marks the task's draft pull request ready for review: the one at `url`, in a task of several. */
@@ -597,6 +598,18 @@ export const useTask = (threadId: string): TaskModel => {
   const onTask = (action: (taskId: string) => Promise<unknown>, which: string = presses.act, shows?: Shown | Showing) =>
     act(async () => (snapshot === null ? undefined : action(snapshot.task.id)), which, shows)
 
+  /** Whether what `press` sends went through, once it is answered: `act` says why it didn't, and answers all the same. */
+  const wentThrough = async (press: (send: (sent: Promise<unknown>) => Promise<unknown>) => Promise<unknown>) => {
+    let through = true
+    await press((sent) =>
+      sent.catch((failure: unknown) => {
+        through = false
+        throw failure
+      }),
+    )
+    return through
+  }
+
   /** Settles it, or keeps it for later, shown at once as its card will be; one the runtime answered without moving says so. */
   const settle = (how: 'done' | 'kept', which: Doing) =>
     act(
@@ -736,7 +749,7 @@ export const useTask = (threadId: string): TaskModel => {
         show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, { action: 'pause' }) }),
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    skipReview: () => onTask((taskId) => client.skipReview({ taskId })),
+    skipReview: () => wentThrough((send) => onTask((taskId) => send(client.skipReview({ taskId })))),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     makeChange: () => onTask((taskId) => client.shapeTask({ taskId, preset: 'Change' })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
@@ -837,29 +850,11 @@ export const useTask = (threadId: string): TaskModel => {
       return through
     },
     // oxlint-disable-next-line althar/press-at-once -- The kit's card shows the answer from the press; this says whether it went through.
-    answerStuck: async (attentionId, answer) => {
-      let through = true
-      await act(() =>
-        client.answerStuck({ attentionId, answer }).catch((failure: unknown) => {
-          through = false
-          throw failure
-        }),
-      )
-      return through
-    },
+    answerStuck: (attentionId, answer) => wentThrough((send) => act(() => send(client.answerStuck({ attentionId, answer })))),
     // oxlint-disable-next-line althar/press-at-once -- The kit's card shows the answer from the press; this says whether it went through.
-    fixWithCoordinator: async (attentionId) => {
-      let through = true
-      await act(() =>
-        client.fixWithCoordinator({ attentionId }).catch((failure: unknown) => {
-          through = false
-          throw failure
-        }),
-      )
-      return through
-    },
+    fixWithCoordinator: (attentionId) => wentThrough((send) => act(() => send(client.fixWithCoordinator({ attentionId })))),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    answerCheckout: (attentionId, answer) => act(() => client.answerCheckout({ attentionId, answer })),
+    answerCheckout: (attentionId, answer) => wentThrough((send) => act(() => send(client.answerCheckout({ attentionId, answer })))),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     move: (to, consent) => onTask((taskId) => client.moveTask({ taskId, to, ...(consent === undefined ? {} : { consent }) })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
@@ -904,7 +899,7 @@ export const useTask = (threadId: string): TaskModel => {
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     dropChange: (change) => onTask((taskId) => client.dropChange({ taskId, change })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    handOverHeld: (to) => onTask((taskId) => client.handOverHeld({ taskId, ...to })),
+    handOverHeld: (to) => wentThrough((send) => onTask((taskId) => send(client.handOverHeld({ taskId, ...to })))),
     answerQuestion: conversation.answerQuestion,
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     markReady: (url) =>

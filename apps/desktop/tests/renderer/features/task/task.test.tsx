@@ -3967,6 +3967,20 @@ describe('a task', () => {
     await waitFor(() => expect(client.handOverHeld).toHaveBeenCalledTimes(2))
   })
 
+  it('has a step held to move on again where moving it on didn’t go through', async () => {
+    const waits = { agentId: 'claude-code', until: isoAfter(3_600_000), accountId: 'acc_claude', why: 'waits' as const, choices: [] }
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => thread({ task: { ...thread().task, step: 'review', waits } })),
+      skipReview: vi.fn(async () => {
+        throw new Error('Not now.')
+      }),
+    })
+    withServices(<Task />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Skip the review' }))
+    await waitFor(() => expect(client.skipReview).toHaveBeenCalledOnce())
+    expect(await screen.findByRole('button', { name: 'Skip the review' })).toBeTruthy()
+  })
+
   it('reads the accounts again at the reset of one out of usage, so it can be picked then', async () => {
     const until = isoAfter(60_000)
     // Codex is out until a minute from now, as the runtime says each time it is asked; when it was asked is kept.
