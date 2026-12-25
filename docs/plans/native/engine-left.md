@@ -44,16 +44,23 @@ About 10 parts in 255 apart, in a few pixels; in the switch, four pixels of its 
 
 ## At 1.1x, 1.25x and 1.5x
 
-What differs there and not at 1x or 2x, in light, from a list of the stories that failed there first; what the lists above name is left out.
-Of the 315 stories that failed at 1.25x or 1.5x, 65 still do at 1.25x, the 24 named above and 19 with a step graph, whose web pictures were from before
-the graph changed, among them. At 1.1x, 139 of 3,040 fail.
+All 3,040 stories in light, native at 0fa707710 and the web's pictures taken anew: 42 failed at 1.25x and 56 at 1.5x, 31 of them at both; two at 1.5x are mended since. Many are at 1x
+too. At 1.1x, 139 failed at a head of the night before; it wasn't counted again. What differs there and not at 1x or 2x:
 
-- The dot in the tool tiles stands 0.1 px off its line at 1.1x (about 20 stories of `setup-tooltiles`).
-- `setup-tooltiles-*--removing`, `--turning-sync-off`, `--same-skills` (1.25x): the dialog's place is reported 0.4 px off while it comes in.
-- `setup-connectparts--all-states` (1.25x): one line wraps on native and not on the web; the two widths are a 64th of a pixel apart.
-- `thread-markdown--diagram-dark`, `--sequence-diagram`, `thread-docpanel--with-diagrams`, `thread-artifactpicture--drawing` (1.25x): a mermaid
-  diagram is 14 px taller, as its picture was made at 1x.
-- `files-fileviewer--workbook` (1.25x, both themes): 0.65% of the pixels differ, where 0.5% may.
+- Seen by a person: a mermaid diagram is 14 px taller at 1.25x (`thread-markdown--diagram-dark`, `--sequence-diagram`, `thread-docpanel--with-diagrams`).
+  The stories' was recorded at 1x, and the app asks for every one at 1x too (`crates/web/src/diagrams.rs`, `scale: 1.0`), where Chromium measures its
+  words at the display's scale. To mend: open its page at the window's scale, and anew when that changes.
+- Barely seen: the focus ring of a branch's button in `coordinator-tasklaunch--toward-the-only-branch` and `--toward-a-new-branch` has round corners
+  and ends a device pixel lower (1.5x).
+- `coordinator-tasklaunch--waits-for-other-tasks` (1.25x) and `screens-projectrules--choosing-the-rest` (1.5x): the menu comes in from the other side. In
+  the first the web opens it above its button though there is room below, and below at 1x; native always below. The second wasn't looked into.
+- `setup-connectcard--pasting-it` (1.5x): the hidden field's value isn't read on native. Not looked into.
+- `thread-code--panel-long` (1.5x): native paints one line number more. Not looked into.
+- `screens-home--all-states` (1.25x): the conversation's column is wider in the story's own `zoom: 0.66`, and nowhere else.
+- `setup-tooltiles-*` (1.25x): the dialog's place is reported 0.4 px off while it comes in. At 1.1x the tiles' dot stands 0.1 px off its line.
+- `files-fileviewer--workbook`, `--slides` (1.25x): 0.5 to 0.65% of the pixels differ, where under 0.5% may.
+- `composer-composer--long-dictation`: the bars of the voice are drawn at another moment.
+- The rest, `thread-stepgraph`, `screens-accountdoor`, `screens-datanotmoved` and others: letters or a box a device pixel off, or a spot of a few parts in 255.
 - Windows' and macOS' text is measured by the same rule, from Blink's shared code; no picture was taken there at these scales.
 
 ## Left as it is
