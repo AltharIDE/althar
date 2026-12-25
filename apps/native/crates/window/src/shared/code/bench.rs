@@ -109,17 +109,13 @@ impl BenchWidth {
         made
     }
 
-    /// The window is this wide: told only where it wasn't, so a screen may say it each time it draws.
+    /// The window is this wide: said by a screen each time it draws, which reads it just after. So no view is told, and none
+    /// drawn again for it: a window of another width draws what goes by its size anyway.
     pub fn resized(&self, window: f64) {
         if self.unmeasured.replace(false) {
-            // Read as it is drawn, just after: nothing else is told.
-            self.width.update_if(|width| {
-                *width = start_of(self.bench, window);
-                false
-            });
+            (self.width).quietly(|width| *width = start_of(self.bench, window));
         }
-        self.window
-            .update_if(|was| std::mem::replace(was, window) != window);
+        self.window.quietly(|was| *was = window);
     }
 
     pub fn min(&self) -> f64 {

@@ -228,6 +228,28 @@ fn waits_until_the_palette_opens_to_read_search_opens_a_result_and_closes_on_esc
 }
 
 #[test]
+fn says_which_task_is_chosen_for_the_window_to_read_ahead_and_none_of_what_opens_no_task() {
+    let finder = open();
+    finder.type_text("retry");
+    assert_eq!(finder.model.chosen_task().as_deref(), Some("th1"));
+    // The window reads it, and not the box, which knows nothing of how long it stays chosen.
+    assert!(finder.opened.calls.made_of("GetThread").is_empty());
+    // Its actions listed, what is chosen is one of them.
+    finder.model.actions();
+    finder.settle();
+    assert_eq!(finder.model.chosen_task(), None);
+    finder.model.escape();
+    finder.type_text("compact");
+    assert_eq!(finder.model.chosen_task().as_deref(), Some("th2"));
+    finder.type_text("!rebase");
+    assert_eq!(finder.model.chosen_task(), None);
+    finder.type_text("");
+    finder.type_text("retry");
+    finder.model.enter();
+    assert_eq!(finder.model.chosen_task(), None);
+}
+
+#[test]
 fn narrows_once_by_a_prefix_the_field_still_holds_as_the_next_letters_come() {
     let finder = open();
     finder.settle();

@@ -837,6 +837,7 @@ pub(crate) const KIT: Kit = Kit {
             diagram: "Diagram",
             bigger: "Open bigger",
             failed: "Couldn’t draw this diagram",
+            too_long: crate::generated::en::kit::thread_code::diagram_too_long,
         },
         table: TableText {
             label: "Table",
@@ -9616,6 +9617,11 @@ pub(crate) mod thread_code {
     /// `kit.thread.codeView.severalTitle`
     pub(crate) fn code_view_several_title(n: f64, name: &str) -> String {
         format!("{} files are called {}", js::Num(n), name)
+    }
+
+    /// `kit.thread.diagram.tooLong`
+    pub(crate) fn diagram_too_long(lines: f64, most: f64) -> String {
+        format!("It has {} lines. The most drawn is {}.", crate::formats::EN_GB.number(lines), crate::formats::EN_GB.number(most))
     }
 
     /// `kit.thread.diff.pick`

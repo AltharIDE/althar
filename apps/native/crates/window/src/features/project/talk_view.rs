@@ -326,6 +326,7 @@ impl TalkScreen {
                     &composing,
                     &scope,
                 ));
+                model.composer().picks_heard_by(&written);
                 let repositories =
                     RepositoriesModel::new(workspace.clone(), host(cx), &project, &own);
                 TalkComposer {
