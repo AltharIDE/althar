@@ -79,6 +79,7 @@ impl RenderOnce for Dock {
             .tag("span")
             .child(
                 el(&STYLES, if self.call { "name call" } else { "name" })
+                    .attr("dir", "auto")
                     .tag("span")
                     .text(self.name),
             )
