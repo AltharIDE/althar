@@ -20,6 +20,7 @@ plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](../../../do
 | `gpui_platform_windows` | 0.3.0 | the same, `crates/gpui_platform_windows` | Apache-2.0 |
 | `gpui_renderer_d3d11` | 0.3.0 | the same, `crates/gpui_renderer_d3d11` | Apache-2.0 |
 | `taffy` | 0.16.1 | [DioxusLabs/taffy](https://github.com/DioxusLabs/taffy) | MIT |
+| `markdown` | 1.0.0 | [wooorm/markdown-rs](https://github.com/wooorm/markdown-rs) `1506572f9b406431402928f3a8b3df0b4ae2d8f5` | MIT |
 | `accesskit_atspi_common` | 0.19.1 | [AccessKit/accesskit](https://github.com/AccessKit/accesskit), `platforms/atspi-common` | MIT OR Apache-2.0 |
 | `accesskit_macos` | 0.26.3 | the same, `platforms/macos` | MIT OR Apache-2.0 |
 
@@ -905,6 +906,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 213. **A Mac's window is created where it opens** (`gpui_platform_macos`). Its top edge was given as its bottom one, and put right a
     moment later. But AppKit puts a window back where it was created whenever a screen comes or goes, so there it went up under
     the menu bar, wherever the person had it.
+
+214. **An edit of a text's events is found by its place** (`markdown`). Each change to what was read was looked for among all
+    those before it, so a text took time growing with its square: a megabyte of code four seconds, fifty thousand lines over
+    an underline five, on the window's thread. A map says where each is. What is read is the same.
 
 ### What the patches don't do yet
 
