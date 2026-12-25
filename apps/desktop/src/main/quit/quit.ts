@@ -39,6 +39,8 @@ export const inTrayText = {
 
 const NOT_COUNTED: Work = { leads: 0, reviews: 0, runs: 0, left: 0, terminals: 0 }
 const QUIT_ASK_WAIT = 4_000
+/** How soon a runtime that can't tell yet is asked again. */
+const ASK_AGAIN = 100
 /** A spec of Quit's own makes the runtime give no answer (ALTHAR_QUIT_UNANSWERED=1), which waiting out the time would only make slow. */
 const quitUnanswered = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_QUIT_UNANSWERED === '1'
 /*
@@ -48,7 +50,7 @@ const quitUnanswered = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_QUIT_UNANSWER
 const quitWithoutAsking = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_QUIT_WITHOUT_ASKING === '1'
 
 export interface QuitOptions {
-  readonly runtime: Pick<RuntimeProcess, 'current' | 'ask'>
+  readonly runtime: Pick<RuntimeProcess, 'current' | 'ask' | 'unopened'>
   readonly windows: Pick<Windows, 'all' | 'count' | 'bringForward'>
   /** Where the edge shows, once it is drawn: working in the background keeps Althar in reach there. */
   readonly edge: () => Promise<EdgeState> | undefined
@@ -69,11 +71,28 @@ export const askingToQuit = ({ runtime, windows, edge, update, preferences, prof
   /* The person chose to keep working in the background: closing the last window doesn't quit, even after reopening it. */
   let keepingOn = false
 
-  /** The runtime's answer, or nothing for it, if it doesn't give one in time. */
-  const askRuntimeWork = () =>
-    quitUnanswered
-      ? Promise.resolve(null)
-      : Promise.race([runtime.ask('work', null), new Promise<null>((resolve) => setTimeout(() => resolve(null), QUIT_ASK_WAIT))])
+  /** The runtime's count, or nothing for it, if it doesn't give one in time. One that says at once that it can't tell yet is asked again until then. */
+  const askRuntimeWork = async (): Promise<Work | null> => {
+    const until = Date.now() + QUIT_ASK_WAIT
+    for (;;) {
+      const left = Math.max(0, until - Date.now())
+      const said = await Promise.race([runtime.ask('work', null), new Promise<null>((resolve) => setTimeout(() => resolve(null), left))])
+      const work = workIn(said)
+      if (work !== null || runtime.current() === undefined || runtime.unopened() || Date.now() >= until) return work
+      await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN))
+    }
+  }
+
+  /**
+   * What is at work. A system that ends the session ends the runtime and Althar in one, with nobody there for a question: a
+   * runtime that went as it was asked never answers, and the one after it is asked instead.
+   */
+  const workNow = async (): Promise<Work | null> => {
+    if (quitUnanswered) return null
+    const asked = runtime.current()
+    const work = await askRuntimeWork()
+    return work === null && runtime.current() !== asked ? askRuntimeWork() : work
+  }
 
   /**
    * The last window closing quits off a Mac, and so does the last of the app's
@@ -151,9 +170,10 @@ export const askingToQuit = ({ runtime, windows, edge, update, preferences, prof
     })
     quitAsking = { settle }
     try {
-      const work = workIn(await askRuntimeWork())
-      // A runtime that is gone has nothing at work; one that doesn't answer may have, so the question is asked without counts.
-      const unknown = work === null && runtime.current() !== undefined
+      const work = await workNow()
+      // A runtime that is gone, or couldn't open the store, has nothing at work, and the page that says so has no place for a
+      // question; one that doesn't answer may have, so the question is asked without counts.
+      const unknown = work === null && runtime.current() !== undefined && !runtime.unopened()
       let answer: QuitAnswer
       // Whether the edge keeps Althar in reach with its windows closed: round the notch, where there is one, or in a tray.
       let background = false

@@ -66,6 +66,21 @@ describe('putting what a project runs in order by dragging', () => {
     expect(rows()[1]?.style.transform).toBe('translateY(-50px)')
   })
 
+  it('puts a row back where the list changes under the drag, and moves no other', () => {
+    laidOut()
+    const { onOrder, again } = listed()
+    press(screen.getByRole('button', { name: 'Drag to move Storybook' }), 'pointerDown', 75)
+    press(window, 'pointerMove', 125)
+    expect(rows()[1]?.style.transform).toBe('translateY(50px)')
+    // An agent adds one, first: the row picked up is a place along.
+    again({ runnables: [{ id: 'test', command: 'bun run test', about: 'althar · Added by the coordinator' }, ...LISTED] })
+    expect(rows().map((row) => row.style.transform)).toEqual(['', '', '', ''])
+    press(window, 'pointerMove', 175)
+    press(window, 'pointerUp', 175)
+    expect(onOrder).not.toHaveBeenCalled()
+    expect(names()).toEqual(['bun run test', 'bun run dev', 'Storybook', 'Desktop app'])
+  })
+
   it('picks a row up by its words too, and up the list makes it the default', () => {
     laidOut()
     const { onOrder } = listed()

@@ -14,6 +14,7 @@ import { joinFeeds, refresh } from './feed.ts'
 import { assertNoWorldWritable, closeWrites } from './modes.ts'
 import { fetchNode, NODE_IN_APP, nodeProgram } from './node.ts'
 import { NOT_NOTARIZING, notarize, notaryAuth } from './notarize.ts'
+import { NOTICES, writeNotices } from './notices.ts'
 
 /*
  * Packages the desktop app from a build made with `bun run build:package`
@@ -196,6 +197,11 @@ const assertPlatformBinaries = (app: string, arch: string) => {
   }
 }
 
+/** That the packaged app has the licences of what it is made with. */
+const assertNotices = (app: string) => {
+  if (!existsSync(join(app, NOTICES))) throw new Error(`The package is missing ${NOTICES}`)
+}
+
 /** The app, staged for a processor in out/stage/<arch>, with that processor's binaries. */
 const stageFor = (arch: string) => {
   const stage = join(out, 'stage', arch)
@@ -247,6 +253,8 @@ const stageFor = (arch: string) => {
 
   assertPlatformBinaries(stage, arch)
   assertNoAgentPrograms(stage)
+  // The licences of what is in it, bundled or beside it, from the maps the build left in dist: no licence that may not ship gets past.
+  writeNotices(stage, join(desktop, 'dist'))
   return stage
 }
 
@@ -398,6 +406,7 @@ for (const arch of arches) {
     assertAdapterPatched(join(packaged, CLAUDE_ADAPTER))
     assertPlatformBinaries(packaged, arch)
     assertNoAgentPrograms(packaged)
+    assertNotices(packaged)
     const { read, wrong } = wrongArchs(app, arch)
     if (wrong.length > 0)
       throw new Error(
@@ -424,6 +433,7 @@ if (mac) {
   assertAdapterPatched(join(packaged, CLAUDE_ADAPTER))
   assertPlatformBinaries(packaged, 'x64')
   assertNoAgentPrograms(packaged)
+  assertNotices(packaged)
   process.stdout.write(`\n${installer}\n${installer}.blockmap\n${join(dist, 'latest.yml')}\n`)
 } else {
   const made = readdirSync(dist).filter((name) => /\.(AppImage|deb|rpm)$/.test(name))
@@ -439,6 +449,7 @@ if (mac) {
     assertPlatformBinaries(packaged, process.arch)
     assertNoAgentPrograms(packaged)
     assertNoWorldWritable(join(dist, name))
+    assertNotices(packaged)
   }
   for (const name of made) process.stdout.write(`${join(dist, name)}\n`)
   process.stdout.write(`${feed}\n`)

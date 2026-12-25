@@ -4,6 +4,7 @@
   gap: 6px;
   font-size: 12px;
   color: var(--t-3);
+  overflow-wrap: anywhere;
 }
 .head b {
   font-weight: 550;
@@ -44,4 +45,5 @@
   margin: 6px 0 0 26px;
   font-size: 12px;
   color: var(--t-3);
+  overflow-wrap: anywhere;
 }
