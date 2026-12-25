@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { DRAFT_LINK_TEXT, type DraftLink } from '@althar/contracts'
 import type { LinkProject, LinkRefusal } from '@althar/ui/chrome'
@@ -41,7 +41,7 @@ const refusalOf = (why: Extract<DraftLink, { kind: 'refused' }>['why']): LinkRef
 
 /** Links that draft a task, as the window follows them; `newProject` is New project, for a link to a project Althar hasn't. */
 export const useLinkDrafts = (newProject: () => void) => {
-  const { host, client } = useServices()
+  const { client } = useServices()
   const navigate = useNavigate()
   const projects = useQuery(reads(client).projects()).data?.projects ?? null
   const [shown, setShown] = useState<Shown | null>(null)
@@ -89,9 +89,6 @@ export const useLinkDrafts = (newProject: () => void) => {
     )
   }
 
-  const followed = useEffectEvent(follow)
-  useEffect(() => host.onDraftLink?.(followed), [host])
-
   const byId = new Map((projects ?? []).map((project) => [project.id, project]))
   const refusal: LinkRefusal | null =
     shown === null
@@ -108,6 +105,8 @@ export const useLinkDrafts = (newProject: () => void) => {
           }
 
   return {
+    /** A link that drafts a task, as main read it, or why it can't be followed. */
+    follow,
     /** Why the last link wasn't followed, while it is said; null once it is closed, or where it was. */
     refusal,
     /** Closed, its link forgotten; a newer link's refusal, still to come, is said. */

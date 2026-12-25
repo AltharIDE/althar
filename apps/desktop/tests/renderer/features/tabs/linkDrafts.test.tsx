@@ -12,7 +12,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { DraftLink, ProjectSummary } from '@althar/contracts'
+import type { AppLink, ProjectSummary } from '@althar/contracts'
 import { Room } from '@althar/ui/foundations'
 
 import { TabsFrame } from '../../../../src/renderer/features/tabs/TabsFrame'
@@ -63,9 +63,9 @@ const routes = ['/', '/projects/$projectId', '/new', '/threads/$threadId'].map((
 
 /** The window at home, a link to come as main would hand it, and what the home finds for one. */
 const windowWith = (findProjects: (named: string) => Promise<ReadonlyArray<string>>) => {
-  let hand: (link: DraftLink) => void = () => undefined
+  let hand: (link: AppLink) => void = () => undefined
   const host = fakeHost({
-    onDraftLink: vi.fn((listener: (link: DraftLink) => void) => {
+    onLink: vi.fn((listener: (link: AppLink) => void) => {
       hand = listener
       return () => undefined
     }),
@@ -76,7 +76,7 @@ const windowWith = (findProjects: (named: string) => Promise<ReadonlyArray<strin
   })
   const router = createRouter({ routeTree: rootRoute.addChildren(routes), history: createMemoryHistory({ initialEntries: ['/'] }) })
   withServices(<RouterProvider router={router} />, client, host)
-  return { client, link: (link: DraftLink) => hand(link) }
+  return { client, link: (link: AppLink) => hand(link) }
 }
 
 const where = () => screen.getByTestId('where').textContent

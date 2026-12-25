@@ -51,7 +51,7 @@ and the update feed without a server of Althar's own.
 - ARM Linux and ARM Windows have no build of their own. ARM Windows runs the
   x64 build emulated.
 - **Each says it opens `althar://` links**
-  ([A link drafts a task](desktop-app.md#a-link-drafts-a-task)): the Mac
+  ([A link drafts a task or opens one](desktop-app.md#a-link-drafts-a-task-or-opens-one)): the Mac
   app's Info.plist and the deb's and rpm's desktop file name the scheme
   (`protocols`), and so does the Flatpak's (`MimeType`). The NSIS installer
   names none of itself, so `resources/installer.nsh` writes it for the

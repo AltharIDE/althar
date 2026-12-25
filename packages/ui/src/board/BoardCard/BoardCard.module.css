@@ -181,7 +181,8 @@
   transition: opacity var(--fast) var(--ease);
 }
 .card:hover .corner,
-.card:focus-within .corner {
+.card:focus-within .corner,
+.corner:has([data-state='open']) {
   opacity: 1;
 }
 @media (hover: none) {

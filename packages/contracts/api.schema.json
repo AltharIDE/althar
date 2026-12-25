@@ -37434,6 +37434,29 @@
         "$ref": "#/$defs/StorageSize"
       }
     },
+    "GetTask": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "here": false,
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": ["taskId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/TaskSummary"
+      }
+    },
     "GetTaskFindings": {
       "admin": false,
       "error": {

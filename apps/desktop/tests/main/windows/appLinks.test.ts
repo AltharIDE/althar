@@ -103,3 +103,37 @@ describe('links as main is handed them', () => {
     expect(forward).not.toHaveBeenCalled()
   })
 })
+
+describe('a link to a task', () => {
+  const TASK = `task_${'a1'.repeat(16)}`
+  const PROJECT = `proj_${'0f'.repeat(16)}`
+  const link = `althar://task?id=${TASK}&project=${PROJECT}`
+
+  it('goes to the window as a task to open, from macOS, a second launch or the launch Althar started on', () => {
+    const { open, links, handed, again } = started({ argv: ['/opt/Althar/althar', link] })
+    expect(open).not.toHaveBeenCalled()
+    links.windowsOpen()
+    expect(open).toHaveBeenLastCalledWith({ kind: 'task', task: TASK, project: PROJECT })
+    expect(handed(link)).toBe(true)
+    again('--no-sandbox', link)
+    expect(open).toHaveBeenCalledTimes(3)
+    expect(open.mock.calls.every(([opened]) => opened.kind === 'task' && opened.task === TASK)).toBe(true)
+  })
+
+  it('goes as why it can’t be read, where it holds more than its ids or says too much', () => {
+    const { open, links, handed } = started()
+    links.windowsOpen()
+    handed(`${link}&text=Fix%20it`)
+    expect(open).toHaveBeenLastCalledWith({ kind: 'task-refused', why: 'unreadable' })
+    handed(`${link}&${'x'.repeat(300)}=1`)
+    expect(open).toHaveBeenLastCalledWith({ kind: 'task-refused', why: 'too-long' })
+  })
+
+  it('leaves another address of Althar’s to bring the window forward only', () => {
+    const { open, forward, links, handed } = started()
+    links.windowsOpen()
+    handed(`althar://tasks?id=${TASK}`)
+    expect(open).not.toHaveBeenCalled()
+    expect(forward).toHaveBeenCalledTimes(1)
+  })
+})

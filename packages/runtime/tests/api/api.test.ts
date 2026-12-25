@@ -15,6 +15,7 @@ import {
   GOAL_ROUNDS,
   clientProtocol,
   emitterPort,
+  refusedAs,
   type ThreadSnapshot,
   type WatchEvent,
 } from '@althar/contracts'
@@ -270,6 +271,10 @@ describe('the API', () => {
         WHERE d.thread_id = ${task.threadId} AND d.goal_round = 1 AND d.state = 'delivered'`,
         ),
       )
+      // A link to the task finds it by its id alone, its thread with it; a task it hasn't is NotFound of a task.
+      assert.deepStrictEqual((yield* client.GetTask({ taskId: task.id })).threadId, task.threadId)
+      const unknown = yield* Effect.flip(client.GetTask({ taskId: `task_${'0'.repeat(32)}` }))
+      assert.isTrue(refusedAs(unknown, 'NotFound'))
       const head = client.GetThread({ threadId: task.threadId, limit: 0 })
       const started = yield* client.SetThreadGoal({
         commandId: commandId(),

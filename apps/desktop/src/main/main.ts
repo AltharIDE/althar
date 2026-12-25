@@ -175,7 +175,7 @@ const links = holdLinks(
   app,
   { argv: primary ? process.argv : [], platform: process.platform },
   // Quitting, it opens nothing: the launch that asks waits for it to go (quit/takingOver.ts).
-  (link) => (quitting ? undefined : windows.openDraft(link)),
+  (link) => (quitting ? undefined : windows.openLink(link)),
   () => (quitting ? undefined : void windows.bringForward()),
 )
 
@@ -315,6 +315,7 @@ const windows = startWindows({
   quiet,
   profile: () => locations().profile,
   workspaceOf: (id) => workspaces.state(id).current,
+  savedWorkspaces: () => workspaces.saved(),
   register: (window, workspace) => workspaces.register(window, workspace),
   readPicture: (workspaceId, digest) => workspaces.readPicture(workspaceId, digest),
   readFile: (workspaceId, ...asked) => (workspaceId === null ? filesHere.piece('', ...asked) : workspaces.readPiece(workspaceId, ...asked)),
