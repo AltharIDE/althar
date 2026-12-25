@@ -22,6 +22,7 @@ use gpui_kit::{
 use serde::Deserialize;
 
 use crate::primitives::handlers::{Asks, On};
+use crate::primitives::kept_row::KeptRow;
 use crate::primitives::reveal::{Reveal, Revealed};
 use crate::primitives::tabbing::Tabbing as _;
 use crate::slot::SlotHandler;
@@ -609,7 +610,7 @@ impl RenderOnce for Select {
 struct Search {
     open: Option<bool>,
     query: String,
-    active: usize,
+    row: KeptRow<SharedString>,
     /// The list's scroll, which keeps the option the keys are on in sight.
     reveal: Reveal,
 }
@@ -643,19 +644,23 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
         .value
         .as_ref()
         .and_then(|value| options.iter().position(|option| option.value == *value));
-    let at = search.read(cx).active.min(found.len().saturating_sub(1));
+    let at = search.update(cx, |search, _| {
+        (search.row).among(found.iter().map(|index| &options[*index].value))
+    });
     let reveal = search.read(cx).reveal.clone();
 
     let on_change = select.on_change.clone();
     let set_open: On<bool> = {
         let (search, on_open_change) = (search.clone(), select.on_open_change.clone());
+        let values: Vec<SharedString> = options.iter().map(|one| one.value.clone()).collect();
         Rc::new(move |next, window, cx| {
             search.update(cx, |search, _| {
                 search.open = Some(next);
                 // It opens on the value chosen, with nothing typed.
                 if next {
                     search.query.clear();
-                    search.active = chosen.unwrap_or(0);
+                    let on = chosen.and_then(|at| values.get(at).cloned());
+                    search.row.move_to(chosen.unwrap_or(0), on);
                     search.reveal.ask();
                 }
             });
@@ -706,6 +711,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
 
     let field = {
         let (keys, found, choose) = (search.clone(), found.clone(), choose.clone());
+        let values = options.clone();
         let search = search.clone();
         div()
             .pt(px(6.))
@@ -716,16 +722,19 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                 if key.modifiers.modified() {
                     return;
                 }
-                let at = keys.read(cx).active.min(found.len().saturating_sub(1));
+                let at = keys.read(cx).row.at().min(found.len().saturating_sub(1));
                 match key.key.as_str() {
-                    "down" => keys.update(cx, |search, _| {
-                        search.active = (at + 1).min(found.len().saturating_sub(1));
-                        search.reveal.ask();
-                    }),
-                    "up" => keys.update(cx, |search, _| {
-                        search.active = at.saturating_sub(1);
-                        search.reveal.ask();
-                    }),
+                    "down" | "up" => {
+                        let to = match key.key.as_str() {
+                            "down" => (at + 1).min(found.len().saturating_sub(1)),
+                            _ => at.saturating_sub(1),
+                        };
+                        let on = found.get(to).map(|index| values[*index].value.clone());
+                        keys.update(cx, |search, _| {
+                            search.row.move_to(to, on);
+                            search.reveal.ask();
+                        });
+                    }
                     "enter" => {
                         if let Some(index) = found.get(at) {
                             choose(*index, window, cx);
@@ -748,7 +757,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                         move |query, window, cx| {
                             search.update(cx, |search, _| {
                                 search.query = query.to_string();
-                                search.active = 0;
+                                search.row.first();
                             });
                             window.refresh();
                         }
@@ -762,7 +771,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
             let option = &options[*index];
             let checked = chosen == Some(*index);
             let (hover, press) = (search.clone(), choose.clone());
-            let index = *index;
+            let (index, pointed) = (*index, option.value.clone());
             let item = div()
                 .id((id.clone(), format!("found-{}", option.value)))
                 .role(Role::ListBoxOption)
@@ -786,8 +795,9 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                 .when(place == at, |item| item.bg(colour(theme.hover_paper)))
                 // Heard only of the pointer's own moves: a row the keys bring under a resting one doesn't take their place.
                 .on_mouse_move(move |_, window, cx| {
-                    if hover.read(cx).active != place {
-                        hover.update(cx, |search, _| search.active = place);
+                    if hover.read(cx).row.at() != place {
+                        let on = Some(pointed.clone());
+                        hover.update(cx, |search, _| search.row.move_to(place, on));
                         window.refresh();
                     }
                 })
@@ -1415,5 +1425,44 @@ mod tests {
             cx.update(|window, cx| window.focus_next(cx));
             assert!(cx.update(|window, cx| window.focused(cx)).is_some());
         }
+    }
+
+    /// Moved to with the arrows, an option stays the one Enter chooses where the options change under it.
+    #[test]
+    fn a_list_found_in_stays_on_the_option_moved_to() {
+        use std::{
+            cell::{Cell, RefCell},
+            rc::Rc,
+        };
+
+        let (more, told) = (Rc::new(Cell::new(false)), Rc::new(RefCell::new(Vec::new())));
+        let (now, tells) = (more.clone(), told.clone());
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, move |_, _| {
+            let tells = tells.clone();
+            let mut all = options(3);
+            if now.get() {
+                let atlas = SelectOption {
+                    value: "atlas".into(),
+                    label: "Atlas".into(),
+                    disabled: false,
+                };
+                all.insert(0, atlas);
+            }
+            Select::new("choice", all, Some("2".into()))
+                .label("Choice")
+                .searchable(true)
+                .on_change(move |value, _, _| tells.borrow_mut().push(value))
+                .into_any_element()
+        });
+        cx.update(|window, cx| window.focus_next(cx));
+        keys("enter", cx);
+        after(Duration::from_millis(400), cx);
+        keys("down", cx);
+        more.set(true);
+        after(Duration::ZERO, cx);
+        keys("enter", cx);
+        assert_eq!(told.borrow().len(), 1);
+        assert_eq!(told.borrow()[0].to_string(), "3");
     }
 }
