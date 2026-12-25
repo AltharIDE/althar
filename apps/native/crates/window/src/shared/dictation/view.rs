@@ -379,9 +379,20 @@ mod tests {
         let (_, cx) = cx.add_window_view(|_, _| Over);
         cx.simulate_resize(size(px(900.), px(600.)));
         cx.run_until_parked();
+        // It rises in from nothing: looked at once it is there.
+        cx.executor()
+            .advance_clock(althar_tokens::ENTER + std::time::Duration::from_millis(20));
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
         let corners = cx.update(|window, _| {
             let quads = window.painted_quads().into_iter();
-            (quads.filter(|quad| quad.bounds.size.width.as_f32() >= 430.))
+            // The card is painted in strips, its middle square and cut short of the corners: those that reach its foot's.
+            let foot = |quad: &gpui_kit::Quad| {
+                quad.content_mask.bounds.bottom_left() == quad.bounds.bottom_left()
+            };
+            (quads.filter(|quad| quad.bounds.size.width.as_f32() >= 430. && foot(quad)))
                 .map(|quad| quad.corner_radii.bottom_left.as_f32())
                 .collect::<Vec<_>>()
         });
