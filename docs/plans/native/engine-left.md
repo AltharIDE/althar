@@ -1,27 +1,18 @@
 # Stories that differ from the web
 
-All 3,050 stories in light and dark at 1x, on 25 December: the web taken whole at 20780bac4, native there too, and what failed, with every story that
-draws a picture, once more with the mends that came with this page. 2x was last counted whole at 34647db2d.
+All 3,050 stories in light and dark at 1x, on 25 December, native at b9b4b34b8. The web was taken whole at 20780bac4, and the stories of each component
+changed since once more. 2x was last counted whole at 34647db2d.
 
 | | pass | accepted | fail |
 | --- | --- | --- | --- |
-| light | 2,984 | 38 | 28 |
-| dark | 2,985 | 39 | 26 |
+| light | 2,987 | 40 | 23 |
+| dark | 2,988 | 41 | 21 |
 
-28 stories fail somewhere, all but two of them in both themes; `screens-newproject--long`, one of them, is mended since and left out below. What is accepted is in `conformance/accepted.json`, 51 entries, each with its reason.
+23 stories fail somewhere, all but two of them in both themes. What is accepted is in `conformance/accepted.json`, 56 entries, each with its reason; an
+entry that only raises a threshold leaves its story counted as passing, so it isn't unused for that.
 
-## Seen by a person (2)
+## The gallery's, not the app's (3)
 
-- `setup-connectcard--long-name`, `thread-question--long-words`: a word of 200 letters breaks one letter sooner or later than Chromium breaks it, so
-  the lines after it hold other letters. In the first, a line that a word too long for it follows is also centred 2 px to the left. Only a word longer
-  than its line does this.
-
-## The gallery's, not the app's (5)
-
-- `outputs-nooutputs--long-name`: the same to the eye; the gallery counts a file's name as wide as it is before it is cut, so its play stops there and
-  nothing more of it is compared.
-- `primitives-keyvalues--long-word`: its play stops at its first step and nothing more is compared: the kit gives a `<dt>` no role, so there is no term to
-  find, for the play or for a screen reader.
 - `primitives-hovercard--citation`: a link the story puts in a line by hand is a box of the line's height natively, so its card stands 2 px higher. The
   app's own citation (`thread-inline`) agrees.
 - `screens-newproject--all-states`: its screens are drawn at `zoom: 0.62`, where Chromium rounds each font's height and each border at the smaller size:
