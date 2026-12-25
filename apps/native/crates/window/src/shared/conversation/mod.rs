@@ -16,5 +16,5 @@ pub mod picks;
 pub mod quote_selected;
 
 pub use lead::{Lead, Saying};
-pub use live_thread::{Composing, Hears, LiveThread, session_of};
+pub use live_thread::{Composing, Hears, LiveThread, SameItems, session_of};
 pub use model::{Conversation, ConversationOf, Head, start_of};

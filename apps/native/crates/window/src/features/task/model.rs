@@ -121,6 +121,9 @@ struct Showing {
     show: Change,
 }
 
+/// A head as read, the presses shown of it, and the head with them.
+type Showed = (Rc<ThreadSnapshot>, Vec<u64>, Rc<ThreadSnapshot>);
+
 /// What git said of a push that failed, or of its own failure (the renderer's `ErrorMore`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GitSaid {
@@ -160,6 +163,8 @@ pub struct TaskModel {
     /// The workers of its project, once its head says which.
     workers: RefCell<Option<ProjectWorkers>>,
     shows: State<Vec<Showing>>,
+    /// The head as they last showed it, and of what: the same while neither moves, as what is drawn from it is.
+    showing: RefCell<Option<Showed>>,
     pressed: Cell<u64>,
     ship_pressed: State<Option<ShipUnderWay>>,
     /// What the person changed the goal to, where that didn't hold: there again to save.
@@ -252,6 +257,7 @@ impl TaskModel {
             watching: RefCell::default(),
             live: LiveThread::new(workspace.clone(), thread_id, scope),
             shows: State::new(Vec::new(), scope),
+            showing: RefCell::default(),
             pressed: Cell::new(0),
             ship_pressed: State::new(None, scope),
             goal_unsent: State::new(None, scope),
@@ -393,13 +399,24 @@ impl TaskModel {
         let head = self.conversation.head()?;
         self.shows.read(|shows| {
             if shows.is_empty() {
+                self.showing.take();
                 return Some(head.clone());
+            }
+            let ids: Vec<u64> = shows.iter().map(|one| one.id).collect();
+            let mut showing = self.showing.borrow_mut();
+            if let Some((of, by, shown)) = showing.as_ref()
+                && Rc::ptr_eq(of, &head)
+                && *by == ids
+            {
+                return Some(shown.clone());
             }
             let mut shown = (*head).clone();
             for one in shows {
                 (one.show)(&mut shown.task);
             }
-            Some(Rc::new(shown))
+            let shown = Rc::new(shown);
+            *showing = Some((head.clone(), ids, shown.clone()));
+            Some(shown)
         })
     }
 
@@ -845,6 +862,20 @@ impl TaskModel {
         ))
     }
 
+    /// Says something to the lead for the person, apart from the composer, where they may be writing. With no lead working,
+    /// it starts the one picked.
+    pub fn ask_lead(&self, words: &str) {
+        let Some(head) = self.head() else {
+            return;
+        };
+        let held = head.session.as_ref().is_some_and(|session| session.held);
+        let start = (!held).then(|| self.chosen(&head, &self.items())).flatten();
+        let sending = self.send(words, false, start, Default::default());
+        self.scope().detach(async move {
+            sending.await;
+        });
+    }
+
     /// Says something to the lead. With no lead working, `start` names the one to start: the message is its first turn. A
     /// task stopped in the middle of its step resumes with it; an abandoned one is reopened first. Whether Althar has it.
     pub fn send(
@@ -988,7 +1019,12 @@ impl TaskModel {
     }
 
     pub fn skip_review(&self) {
-        self.told::<calls::SkipReview>(json!({}));
+        self.go(self.skips_review());
+    }
+
+    /// Goes on without its review: whether it went through.
+    pub fn skips_review(&self) -> BoxedLocal<bool> {
+        self.on_task::<calls::SkipReview>(presses::ACT, None, json!({}))
     }
 
     /// Makes it a change in one move: a reviewer on, and its pull request ending.
@@ -1225,16 +1261,23 @@ impl TaskModel {
         self.press(presses::ACT, None, call)
     }
 
-    /// The person's answer to what Althar asked before a Local task takes their checkout.
-    pub fn answer_checkout(&self, attention_id: &str, answer: &str) {
+    /// The person's answer to what Althar asked before a Local task takes their checkout: whether it went
+    /// through.
+    pub fn answer_checkout(&self, attention_id: &str, answer: &str) -> BoxedLocal<bool> {
         let call = self.conversation.call::<calls::AnswerCheckout>(
             json!({ "attentionId": attention_id, "answer": answer }),
         );
-        self.go(self.press(presses::ACT, None, call));
+        self.press(presses::ACT, None, call)
     }
 
-    /// Hands its step held for a usage limit to another agent, rather than waiting for the reset.
-    pub fn hand_over_held(&self, agent_id: &str, account_id: Option<&str>, model: Option<&str>) {
+    /// Hands its step held for a usage limit to another agent, rather than waiting for the reset: whether
+    /// it went through.
+    pub fn hand_over_held(
+        &self,
+        agent_id: &str,
+        account_id: Option<&str>,
+        model: Option<&str>,
+    ) -> BoxedLocal<bool> {
         let mut to = json!({ "agentId": agent_id });
         if let Some(account) = account_id {
             to["accountId"] = json!(account);
@@ -1242,7 +1285,7 @@ impl TaskModel {
         if let Some(model) = model {
             to["model"] = json!(model);
         }
-        self.told::<calls::HandOverHeld>(to);
+        self.on_task::<calls::HandOverHeld>(presses::ACT, None, to)
     }
 
     /// Settles it, or keeps it for later, shown at once as its card will be; one the runtime answered without moving says

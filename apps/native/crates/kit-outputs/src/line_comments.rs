@@ -574,24 +574,15 @@ fn quote(comment: &CommentedLines, most: usize) -> El {
         CommentSide::Old => kind != QuotedKind::Added,
         CommentSide::New => kind != QuotedKind::Removed,
     };
-    let numbered: Vec<(&QuotedDiffLine, Option<u32>)> = comment
-        .code
-        .iter()
-        .enumerate()
-        .map(|(index, line)| {
-            let n = counts(line.kind).then(|| {
-                comment.start
-                    + comment.code[..index]
-                        .iter()
-                        .filter(|before| counts(before.kind))
-                        .count() as u32
-            });
-            (line, n)
-        })
-        .collect();
-    let shown = numbered.len().min(most);
+    let shown = comment.code.len().min(most);
+    let mut next = comment.start;
+    let numbered = comment.code.iter().take(shown).map(|line| {
+        let n = counts(line.kind).then_some(next);
+        next = next.saturating_add(n.is_some() as u32);
+        (line, n)
+    });
     el(&STYLES, "quote")
-        .children(numbered.iter().take(shown).map(|(line, n)| {
+        .children(numbered.map(|(line, n)| {
             el(&STYLES, "line")
                 .tag("span")
                 .when(line.kind == QuotedKind::Added, |row| {
@@ -612,11 +603,11 @@ fn quote(comment: &CommentedLines, most: usize) -> El {
                 }))
                 .child(el(&STYLES, "text").tag("span").text(line.text.clone()))
         }))
-        .when(numbered.len() > shown, |quote| {
+        .when(comment.code.len() > shown, |quote| {
             quote.child(
                 el(&STYLES, "more")
                     .tag("span")
-                    .text(t.more((numbered.len() - shown) as f64)),
+                    .text(t.more((comment.code.len() - shown) as f64)),
             )
         })
 }

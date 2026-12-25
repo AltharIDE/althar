@@ -6,6 +6,7 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
 
 import { platform } from '../../foundations/device'
+import { bounded } from './bounded'
 
 /*
  * One terminal as the window draws it: xterm.js, the terminal an editor
@@ -335,6 +336,8 @@ export class TerminalSession {
     }
   }
 
+  private readonly bounded = bounded()
+
   private applyTheme() {
     if (this.disposed) return
     this.term.options.theme = themeOf(this.element.isConnected ? this.element : document.documentElement)
@@ -362,7 +365,7 @@ export class TerminalSession {
   }
 
   write(data: string) {
-    if (!this.disposed) this.term.write(data)
+    if (!this.disposed) this.term.write(this.bounded(data, this.term.cols))
   }
 
   /** Takes the keys, once it is drawn. */

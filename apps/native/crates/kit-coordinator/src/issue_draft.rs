@@ -3,6 +3,7 @@
 
 use std::{cell::Cell, rc::Rc};
 
+use althar_kit::half_written::{half_written, keep_half_written};
 use althar_kit::{
     css::{El, Module, el},
     dom::{Rhythm, focus_quietly, safe_href},
@@ -85,6 +86,9 @@ pub struct IssueDraftProps {
     /// The change that was being saved didn't go through: the form stays, on what the person wrote.
     #[serde(default)]
     pub refused: bool,
+    /// What is half written in it is kept under this name while it isn't drawn, its own among every card's.
+    #[serde(default)]
+    pub memory: Option<SharedString>,
 }
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -155,6 +159,38 @@ struct Kept {
     title: SharedString,
     body: SharedString,
     labels: SharedString,
+    memory: Option<SharedString>,
+    /// Come back to as it was left: it takes no focus from where the person is.
+    left: bool,
+}
+
+/// The form's words, half written.
+type Half = [SharedString; 3];
+
+impl Kept {
+    /// As it was left, where its form was open.
+    fn left(memory: Option<&SharedString>) -> Kept {
+        let kept = Kept {
+            memory: memory.cloned(),
+            ..Kept::default()
+        };
+        match half_written::<Half>(memory) {
+            None => kept,
+            Some([title, body, labels]) => Kept {
+                editing: true,
+                left: true,
+                title,
+                body,
+                labels,
+                ..kept
+            },
+        }
+    }
+
+    fn keep(&self) {
+        let now = || [self.title.clone(), self.body.clone(), self.labels.clone()];
+        keep_half_written::<Half>(self.memory.as_ref(), self.editing.then(now));
+    }
 }
 
 fn named(id: &ElementId, what: impl Into<SharedString>) -> ElementId {
@@ -286,7 +322,9 @@ impl IssueDraft {
         let id = self.id.clone();
         let props = self.props.clone();
         let state = props.state;
-        let kept = window.use_keyed_state(named(&id, "kept"), cx, |_, _| Kept::default());
+        let kept = window.use_keyed_state(named(&id, "kept"), cx, |_, _| {
+            Kept::left(props.memory.as_ref())
+        });
         if kept.read(cx).sent && !props.saving {
             kept.update(cx, |kept, _| {
                 kept.sent = false;
@@ -294,6 +332,7 @@ impl IssueDraft {
             });
         }
         let now = kept.read(cx).clone();
+        now.keep();
         let waiting = state == IssueDraftState::Waiting;
         let filing = state == IssueDraftState::Filing;
         let busy = waiting || filing;
@@ -430,6 +469,7 @@ impl IssueDraft {
                         .on_click(move |_, window, cx| {
                             kept.update(cx, |kept, _| {
                                 kept.editing = true;
+                                kept.left = false;
                                 kept.round += 1;
                                 kept.missing = false;
                                 kept.title = props.title.clone();
@@ -498,7 +538,8 @@ impl IssueDraft {
         let round = now.round;
         let field = |what: &str| named(&id, format!("{what}-{round}"));
         // The title takes focus as the form opens.
-        let focus = window.use_keyed_state(field("focus"), cx, |_, _| Rc::new(Cell::new(true)));
+        let focus =
+            window.use_keyed_state(field("focus"), cx, |_, _| Rc::new(Cell::new(!now.left)));
         let focus = focus.read(cx).clone();
         let cancel: Then = {
             let kept = kept.clone();
@@ -569,7 +610,10 @@ impl IssueDraft {
                 .default_value(now.body.to_string())
                 .aria_label(text.body_label)
                 .on_change(move |value, _, cx| {
-                    typing.update(cx, |kept, _| kept.body = value.clone())
+                    typing.update(cx, |kept, _| {
+                        kept.body = value.clone();
+                        kept.keep();
+                    })
                 }),
         );
         let typing = kept.clone();
@@ -580,7 +624,10 @@ impl IssueDraft {
                     .aria_label(text.labels_label)
                     .description(text.labels_hint)
                     .on_change(move |value, _, cx| {
-                        typing.update(cx, |kept, _| kept.labels = value.clone())
+                        typing.update(cx, |kept, _| {
+                            kept.labels = value.clone();
+                            kept.keep();
+                        })
                     }),
             )
             .child(el(&STYLES, "hint").tag("span").text(text.labels_hint));
@@ -618,5 +665,67 @@ impl IssueDraft {
             .child(fields)
             .child(foot);
         (form, save)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_kit::harness;
+    use gpui_kit::VisualTestContext;
+    use serde_json::json;
+
+    use super::*;
+
+    /// Half reworded, it is in its form as the card is drawn again: scrolled far from, the card isn't drawn.
+    #[test]
+    fn being_reworded_it_is_in_its_form_until_it_is_put_away() {
+        let text = &words().kit.coordinator.issue_draft;
+        let shown = Rc::new(Cell::new(true));
+        let shows = shown.clone();
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, move |_, _| {
+            if !shows.get() {
+                return div().into_any_element();
+            }
+            let props: IssueDraftProps = serde_json::from_value(json!({
+                "mark": "linear", "source": "Linear", "container": "Kestrel", "title": "Retry",
+                "body": "Once.", "labels": [], "state": "pending", "memory": "issue:1",
+            }))
+            .expect("the draft reads");
+            IssueDraft::new("issue", props)
+                .on_change(|_, _, _| {})
+                .into_any_element()
+        });
+        let press = |name: &str, cx: &mut VisualTestContext| {
+            let at = harness::middle(&harness::node(cx, Role::Button, name));
+            harness::click(at, cx);
+            harness::frame(cx);
+        };
+        let body = |cx: &mut VisualTestContext| {
+            let node = harness::node(cx, Role::MultilineTextInput, text.body_label);
+            node.node.value().map(str::to_owned)
+        };
+        let away_and_back = |cx: &mut VisualTestContext| {
+            for show in [false, true] {
+                shown.set(show);
+                harness::frame(cx);
+            }
+        };
+        press(text.edit, cx);
+        let field = harness::node(cx, Role::MultilineTextInput, text.body_label);
+        harness::click(harness::middle(&field), cx);
+        cx.simulate_input(" Twice.");
+        harness::frame(cx);
+        let was = body(cx);
+        assert_ne!(was.as_deref(), Some("Once."));
+        away_and_back(cx);
+        assert_eq!(body(cx), was);
+        press(text.cancel, cx);
+        away_and_back(cx);
+        let form = |cx: &mut VisualTestContext| {
+            let mut nodes = harness::nodes(cx).into_iter();
+            nodes.any(|node| node.node.role() == Role::Form)
+        };
+        assert!(!form(cx));
     }
 }

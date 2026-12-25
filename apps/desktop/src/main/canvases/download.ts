@@ -10,6 +10,7 @@ import { CANVAS_LIMITS, canvasAddress, type CanvasDownload, type CanvasDownloade
 import { artifactPath, isDigest } from '@althar/runtime/artifacts'
 
 import { BOARD_SCALES, type BoardFormat, boardFileName, boardFormats, drawsAt, sized } from '../../overlay/boardDownload'
+import { pageGone } from '../browser/pageGone'
 import { spareFromLanguageReload } from '../preferences/language'
 import { BOARD_PRINT, boardOutputs, reserveFolder, safeName, safeStoredPath, storedBoards } from './downloadFiles'
 import { fileIn, manifestAt } from './serve'
@@ -231,6 +232,7 @@ const draw = async <T>(
     await contents.loadURL('about:blank')
     return await Promise.race([
       render(contents),
+      pageGone(contents),
       delay(DRAW_TIME, undefined, { signal: waiting.signal }).then(() => {
         throw new DownloadProblem(words.main.app.canvases.tooSlow)
       }),
