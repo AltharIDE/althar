@@ -128,10 +128,19 @@ const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 const clean = await install(first)
 check('installed where nothing was', clean.code === 0 && thereIn(place) === first, `${nameOf(thereIn(place))}; ${why()}`)
 if (failed > 0) process.exit(1)
+/** Waits for the last thing written before the new one goes to its place. */
+const ready = async () => {
+  while (!existsSync(join(`${place}.new`, `Uninstall ${productName}.exe`))) await new Promise((next) => setImmediate(next))
+}
+const begun = Date.now()
+const written = ready().then(() => Date.now() - begun)
 const whole = await install(second)
 check('and the next put over it', whole.code === 0 && thereIn(place) === second, nameOf(thereIn(place)))
 check('with nothing left beside it', !existsSync(`${place}.old`) && !existsSync(`${place}.new`))
-process.stdout.write(`It takes ${whole.took} ms.\n`)
+if (failed > 0) process.exit(1)
+/** From the last file until it has ended: Althar looked for where it runs, and the one put in the other's place. */
+const last = whole.took - (await written)
+process.stdout.write(`It takes ${whole.took} ms, ${last} of them after the last file.\n`)
 
 const seen = new Map<string, number>()
 const cutAt = async (what: string, cut: () => Promise<void>) => {
@@ -150,13 +159,12 @@ const cutAt = async (what: string, cut: () => Promise<void>) => {
 const ROUNDS = 40
 for (let round = 0; round < ROUNDS; round += 1)
   await cutAt(`ended ${Math.round((100 * round) / ROUNDS)}% through`, () => sleep((whole.took * round) / ROUNDS))
-// The last thing written before the new one goes to its place.
-const ready = async () => {
-  while (!existsSync(join(`${place}.new`, `Uninstall ${productName}.exe`))) await new Promise((next) => setImmediate(next))
-}
 for (let round = 0; round < ROUNDS; round += 1)
-  await cutAt(`ended ${round * 25} ms from the last file`, () => ready().then(() => sleep(round * 25)))
+  await cutAt(`ended ${Math.round((100 * round) / ROUNDS)}% from the last file to the end`, () =>
+    ready().then(() => sleep((last * round) / ROUNDS)),
+  )
 check(`ended at ${2 * ROUNDS} moments, it left one of the two, whole`, failed === 0, JSON.stringify([...seen]))
+check('before the one took the other’s place, and after', seen.has('the old one') && seen.has('the new one'), JSON.stringify([...seen]))
 process.stdout.write(`${[...seen].map(([how, times]) => `${how} ${times} times`).join(', ')}.\n`)
 
 const settled = async (version: Version, after: string) =>
