@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { useUnsent, type Went } from '../../lib/dom/unsent'
 import { Icon } from '../../foundations/Icon/Icon'
 import { AutomationRunState } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -85,7 +86,7 @@ export type AutomationPageProps = RootProps<
      * focus to the first field marked invalid.
      */
     check?: () => boolean
-    onRename?: (name: string) => void
+    onRename?: (name: string) => Went
     onDelete?: () => void
     onBack: () => void
     /** Why it paused itself, in a sentence: a violet band under its head, with what to do. */
@@ -175,8 +176,18 @@ function Limit({ limit }: { limit: AutomationLimit }) {
 }
 
 /** Its name being changed: Enter keeps it, Escape leaves it, and leaving the field keeps it too; it ends once. */
-function Rename({ name, onRenamed, t }: { name: string; onRenamed: (name: string | null) => void; t: AutomationPageText }) {
-  const [draft, setDraft] = useState(name)
+function Rename({
+  name,
+  starts,
+  onRenamed,
+  t,
+}: {
+  name: string
+  starts: string
+  onRenamed: (name: string | null) => void
+  t: AutomationPageText
+}) {
+  const [draft, setDraft] = useState(starts)
   const field = useRef<HTMLInputElement>(null)
   const ended = useRef(false)
   useEffect(() => {
@@ -223,6 +234,7 @@ function Name({
   name,
   making,
   renaming,
+  unsent,
   missing,
   onNameChange,
   onRenamed,
@@ -232,6 +244,8 @@ function Name({
   name: string
   making: boolean
   renaming: boolean
+  /** The name that didn't go through: what the next rename opens on. */
+  unsent: string | undefined
   missing: boolean
   onNameChange?: (name: string) => void
   onRenamed: (name: string | null) => void
@@ -262,7 +276,7 @@ function Name({
         {missing && <FieldError id={errorId}>{t.nameMissing}</FieldError>}
       </>
     )
-  if (renaming) return <Rename name={name} onRenamed={onRenamed} t={t} />
+  if (renaming) return <Rename name={name} starts={unsent ?? name} onRenamed={onRenamed} t={t} />
   return (
     <Heading level={level} className={p.title} ref={title} tabIndex={-1}>
       {name}
@@ -305,6 +319,7 @@ export function AutomationPage({
 }: AutomationPageProps) {
   const t = { ...automationPageText, ...text }
   const [renaming, setRenaming] = useState(false)
+  const [unsent, follow] = useUnsent()
   const [deleting, setDeleting] = useState(false)
   const [missing, setMissing] = useState(false)
   // Which of a new one's actions was asked, so only it shows it is on its way.
@@ -437,13 +452,14 @@ export function AutomationPage({
               name={name}
               making={making}
               renaming={renaming}
+              unsent={unsent}
               missing={missing}
               level={headingLevel}
               t={t}
               {...(onNameChange === undefined ? {} : { onNameChange })}
               onRenamed={(renamed) => {
                 setRenaming(false)
-                if (renamed !== null) onRename?.(renamed)
+                if (renamed !== null && onRename !== undefined) follow(renamed, onRename(renamed))
               }}
             />
             <p className={p.status}>

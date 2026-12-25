@@ -19,6 +19,7 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use indexmap::IndexMap;
 
 use crate::model::{Scope, State};
+use crate::shared::unsent::Unsent;
 
 /// Which way an account moves in its agent's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +60,8 @@ pub struct StartModel {
     status: Watch<Status>,
     projects: Watch<ProjectList>,
     inner: State<Inner>,
+    /// Accounts' names that didn't hold, by account.
+    unsent: Unsent,
     presses: Presses,
 }
 
@@ -134,6 +137,7 @@ impl StartModel {
                 .reads()
                 .watch(&keys::projects(), shown, told(scope)),
             inner: State::new(Inner::default(), scope),
+            unsent: Unsent::new(scope),
             presses: Presses::new(),
             workspace,
         };
@@ -337,6 +341,7 @@ impl StartModel {
 
     pub fn rename_account(&self, account_id: &str, name: &str) {
         let (id, named) = (account_id.to_owned(), name.to_owned());
+        let sending = self.unsent.say(account_id, name);
         let send = self
             .workspace
             .calls()
@@ -356,9 +361,14 @@ impl StartModel {
                 }),
             }),
             send,
-            |_, _| {},
+            move |_, _| sending.went(false),
             |_| {},
         );
+    }
+
+    /// The name the person gave an account that didn't go through, to rename it from.
+    pub fn name_unsent(&self, account_id: &str) -> Option<String> {
+        self.unsent.of(account_id)
     }
 
     /// Moves an account in its agent's order: the models follow it (the first's own first), so they are read again.

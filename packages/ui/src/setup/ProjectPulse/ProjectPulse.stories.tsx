@@ -47,7 +47,7 @@ function Kept(args: ProjectPulseProps) {
       ink={ink}
       onRename={(next) => {
         setName(next)
-        args.onRename(next)
+        void args.onRename(next)
       }}
       onInk={(next) => {
         setInk(next)

@@ -114,12 +114,42 @@ The rest are native's alone. The window's state is Chromium's to keep, and so ar
 | What was wrong | What the person met | Now |
 | --- | --- | --- |
 | Selecting words with the pointer held past a conversation that had gone out of sight, squeezed by the window or a panel, looked for a place in it to scroll. | Althar ended. | It scrolls nothing. |
-| An answer that didn't go through made its card afresh, without the words sent with it: what to do instead of what was denied, and what a stuck step's lead was told. | What they wrote gone. Electron does the same: not changed. | The card has them again to send, and takes focus only where nothing has it. |
-| Home's composer, and a project's for an aside, took back words that didn't go only where nothing had been written since. | The message gone, once another was begun. Home's is the same in Electron: not changed. | Both are there, the one that came back after. |
-| Instructions whose save was refused went back over what had been written since. | The later words gone. Electron does the same: not changed. | The later ones stay, with why the save failed. |
-| A project's run dragged in the list kept its place, not which it was. | One added or dropped meanwhile, another run moved, and was kept so. Electron does the same: not changed. | It goes back, and nothing moves. |
+| An answer that didn't go through made its card afresh, without the words sent with it: what to do instead of what was denied, and what a stuck step's lead was told. | What they wrote gone. | The card has them again to send, and takes focus only where nothing has it. |
+| Home's composer, and a project's for an aside, took back words that didn't go only where nothing had been written since. | The message gone, once another was begun. | Both are there, the one that came back after. |
+| Instructions whose save was refused went back over what had been written since. | The later words gone. | The later ones stay, with why the save failed. |
+| A project's run dragged in the list kept its place, not which it was. | One added or dropped meanwhile, another run moved, and was kept so. | It goes back, and nothing moves. |
+| A file's diff is read again whenever an agent changes any file of the task, and the box a comment on its lines was being written in went with it. | The comment gone, half written, as often as the agent worked. | It follows its lines where they are now, stands over the file where they are gone, and is made of the lines it showed. Taken to other lines, it goes with its words. |
+| An issue's or a review's draft being reworded closed its form as the save ended, whatever came of it. | The issue or the review rewritten, gone. | The form stays on what they wrote. |
+| A project's note, or a goal, changed where it stands and refused went back as it was. | Their words gone. | It is open again on them, until said again or put back. |
+| A field opened on words had its caret before them. | A gathered comment opened to change took what was typed in front. Only the native app. | The caret is after them. |
+| Searching a PDF's pages took its places from the words in small letters, which a letter such as İ makes longer; and a command's option was cut by its name's length, not as typed. | Althar would end. Only the native app; only the gallery draws those pages. | Places are the words' own. |
 
-Left:
+All but the last two were Electron's too, and are mended in both, but for the first, which was only native.
 
-- **A project's note** changed and refused goes back as it was, with why, and without what was written.
-- **Searching a PDF's pages** in the kit takes its places from the words in lower case, which a letter such as İ makes longer, and would end the app. Only the gallery draws those pages.
+Settings, Computers and the kits of the window's edge and its screens:
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| What a task's part asks before an action that loses something was kept by the action's place. | One added or gone meanwhile, another action asked, and done at the press. | It is asked of that action, and gone with it. |
+| The task, branch, artifact or thing to run the arrows were on was kept by its place. | A list that changed as they pressed Enter opened another, or ran it. Electron does the same: not changed. | It is the one Enter opens, wherever it is by then. |
+| A name or handle in Your account was put back over what was being typed, where the account changed or the last one was refused. | What they typed gone. Electron does the same: not changed. | It stays, and is kept as they leave the field. |
+| A preset written in after Save closed as the save went through. | The later words gone. Electron does the same: not changed. | It stays open, to be saved too. |
+| A worker's sign-in, setup, update or Cancel refused late spoke for whichever came after it; so did why a branch was refused, and why a skill wasn't removed. | A sign-in called off back as failed, a setup under way gone from the dialog, a press taken back. Electron does the same: not changed. | Each speaks for itself alone. |
+| Any answer on the saved agent commands said the save under way was over. | Save could be pressed twice. Electron does the same: not changed. | It is over at its own answer. |
+| The welcome's scene, in a frame with no height left, was scaled below nothing. | It was drawn upside down. Electron does the same: not changed. | It is drawn at no size. |
+
+Read by kind of fault: `kit-chrome` and `kit-screens` searched whole for slices, unwraps, clamps, borrows held, frames asked for and what is kept between frames, and the parts that keep something read. In `window`, what Settings and Computers ask for, keep and do with an answer read whole; their views only where they ask or keep something. Not read: how any of them draws what it is given, the timings of the launch, the welcome's turn and Your workers, `kit-setup`'s own forms, the account's model behind Your account, and what a project's rules do with a refusal that comes once they took the words.
+
+Read since, for the same faults: the kit's composer, outputs, chrome and screens, whole where they keep something between frames. A press is never made twice by two presses before a frame: the vendored GPUI draws a window that has changed before it hears the next.
+
+Left, the same in Electron:
+
+- **A name refused** (a task's, a project's, an account's, an automation's) goes back as it was, with why, and without what was typed: one line.
+- **A stack of permissions** starts afresh where one answer didn't go through, on the first that waits: a note being written on another by then is gone.
+- **A comment half written on one file's lines** goes as another file is opened.
+
+Left, the native app's own:
+
+- **The launch's mark, at once onto projects,** asks for a frame each refresh though nothing in it moves until the window is ready. Those frames are also what ends its wait, so it needs a timer in their place.
+
+Not read closely: the window's own views past what they send and what they index; of those, the task's, the project's conversation's, the board's and the home's are the longest.

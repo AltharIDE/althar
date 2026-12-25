@@ -1837,6 +1837,14 @@ fn determine_container_main_size(
     constants.node_inner_size.set_main(constants.dir, Some(inner_main_size));
 }
 
+/// A flexed item's share of the free space, rounded to a 64th as Chromium rounds one
+/// (`LayoutUnit::FromFloatRound`): truncated, the item of a text that takes just its width could be a
+/// 64th short of it.
+#[inline]
+fn layout_unit(share: f32) -> f32 {
+    (share * 64.0).round() / 64.0
+}
+
 /// Resolve the flexible lengths of the items within a flex line.
 /// Sets the `main` component of each item's `target_size` and `outer_target_size`
 ///
@@ -1971,7 +1979,7 @@ fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoConstants) {
                 for child in line.items.iter_mut().filter(|child| !child.frozen) {
                     child
                         .target_size
-                        .set_main(constants.dir, child.flex_basis + free_space * (child.flex_grow / sum_flex_grow));
+                        .set_main(constants.dir, child.flex_basis + layout_unit(free_space * (child.flex_grow / sum_flex_grow)));
                 }
             } else if shrinking && sum_flex_shrink > 0.0 {
                 let sum_scaled_shrink_factor: f32 = line
@@ -1986,7 +1994,8 @@ fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoConstants) {
                         let scaled_shrink_factor = child.inner_flex_basis * child.flex_shrink;
                         child.target_size.set_main(
                             constants.dir,
-                            child.flex_basis + free_space * (scaled_shrink_factor / sum_scaled_shrink_factor),
+                            child.flex_basis
+                                + layout_unit(free_space * (scaled_shrink_factor / sum_scaled_shrink_factor)),
                         )
                     }
                 }

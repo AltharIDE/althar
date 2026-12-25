@@ -420,6 +420,20 @@ fn opens_a_long_list_on_a_field_it_finds_and_enter_runs_the_one_pointed_at() {
     assert!(says(cx, "Nothing to run matches “nothing”"));
 }
 
+/// Moved to with the arrows, a line stays the one Enter runs where one above it goes.
+#[test]
+fn stays_on_the_line_moved_to_where_one_above_it_goes() {
+    let (calls, mut app) = (Calls::default(), harness::app());
+    let targets: Vec<RunTarget> = (0..12).map(|n| named(&format!("app{n}"))).collect();
+    let targets = Rc::new(RefCell::new(targets));
+    let cx = harness::open(&mut app, button(targets.clone(), true, &calls));
+    harness::keys("down down", cx);
+    targets.borrow_mut().remove(0);
+    harness::frame(cx);
+    harness::keys("enter", cx);
+    assert_eq!(calls.get(), vec!["run app2"]);
+}
+
 /// Has no field for a short list.
 #[test]
 fn has_no_field_for_a_short_list() {

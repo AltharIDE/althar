@@ -951,6 +951,13 @@ fn makers(id: &ElementId, runtimes: Option<&[RuntimeEntry]>, label: &str) -> El 
 /// Room round a scene, so it never meets its frame's edge.
 const PAD: f32 = 12.;
 
+/// How large a scene is drawn in the room it has: none at all where there is none, never turned over.
+fn fits(room: (f32, f32), scene: (f32, f32)) -> f32 {
+    ((room.0 - PAD * 2.) / scene.0)
+        .min((room.1 - PAD * 2.) / scene.1)
+        .clamp(0., 1.)
+}
+
 /// A scene, playing, as large as its frame lets it be and never larger than itself, on the drafting table's dots.
 fn scene_fit(
     id: &ElementId,
@@ -967,13 +974,7 @@ fn scene_fit(
     let fit = window.use_keyed_state(sub(id, "fit"), cx, |_, _| Fit::default());
     let Fit { room, scene } = *fit.read(cx);
     let measured = room.0 > 0. && scene.0 > 0.;
-    let scale = if measured {
-        ((room.0 - PAD * 2.) / scene.0)
-            .min((room.1 - PAD * 2.) / scene.1)
-            .min(1.)
-    } else {
-        1.
-    };
+    let scale = if measured { fits(room, scene) } else { 1. };
     // What is laid out is heard as it is, and drawn to where it changed, before it is shown.
     let hears = |set: fn(&mut Fit, (f32, f32))| {
         let fit = fit.clone();
@@ -1014,4 +1015,17 @@ fn scene_fit(
                 .style("opacity", if measured { "1" } else { "0" })
                 .child(uncovered.element(hears(|fit, size| fit.scene = size))),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fits;
+
+    #[test]
+    fn a_scene_with_no_room_is_drawn_at_no_size_never_turned_over() {
+        assert_eq!(fits((424., 324.), (800., 300.)), 0.5);
+        assert_eq!(fits((900., 900.), (100., 100.)), 1.);
+        assert_eq!(fits((424., 0.), (800., 300.)), 0.);
+        assert_eq!(fits((10., 324.), (800., 300.)), 0.);
+    }
 }
