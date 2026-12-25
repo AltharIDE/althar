@@ -72,7 +72,7 @@ const show = (
     shipPressed: null,
     routeShip: vi.fn(async () => {}),
     shipRerouted: null,
-    skipReview: vi.fn(async () => {}),
+    skipReview: vi.fn(async () => true),
     ...props.ship,
   }
   withServices(

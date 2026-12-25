@@ -354,3 +354,16 @@ fn an_answer_to_a_checkout_or_a_step_held_says_whether_it_went_through() {
     assert_eq!(went(handing), Some(false));
     assert_eq!(went(view.model.skips_review()), Some(true));
 }
+
+#[test]
+fn what_is_asked_of_the_lead_from_a_page_leaves_what_the_person_is_writing() {
+    let view = view(json!({}));
+    let drafts = view.model.composing().drafts.clone();
+    drafts.set_text(view.model.draft(), |_| "And then".to_owned());
+    view.opened.calls.hold("Send");
+    view.model.ask_lead("Run it again");
+    view.opened.runtime.run();
+    let sent = view.opened.calls.made_of("Send");
+    assert_eq!(sent[0]["body"], "Run it again");
+    assert_eq!(drafts.text(view.model.draft()), "And then");
+}
