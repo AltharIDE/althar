@@ -190,15 +190,11 @@ fn closes_a_settled_tasks_pull_request_busy_while_it_goes_and_says_on_its_row_wh
         ErrorCode::NotFound(ErrorCodeNotFound::default()),
     );
     let going = view.model.close_pull_request(&view.task, url);
-    assert_eq!(
-        view.model.closing().busy.as_deref(),
-        Some(view.task.as_str())
-    );
+    assert!(view.model.closing().busy.contains(&view.task));
     assert_eq!(view.run(going).get(), Some(false));
     let closing = view.model.closing();
-    assert_eq!(closing.busy, None);
-    let (task, why) = closing.failed.expect("why it didn't close");
-    assert_eq!(task, view.task);
+    assert!(closing.busy.is_empty());
+    let why = &closing.failed[&view.task];
     assert!(!why.is_empty());
     // Its branch on the host stays, and pressed again, what the last one said goes.
     let asked = &view.opened.calls.made_of("ClosePullRequest")[0];
@@ -210,4 +206,26 @@ fn closes_a_settled_tasks_pull_request_busy_while_it_goes_and_says_on_its_row_wh
     let went = view.run(view.model.close_pull_request(&view.task, url));
     assert_eq!(went.get(), Some(true));
     assert_eq!(view.model.closing(), Default::default());
+}
+
+#[test]
+fn closes_two_pull_requests_at_once_each_row_busy_until_its_own_is_done() {
+    let view = view();
+    view.opened.calls.refuse(
+        "ClosePullRequest",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    let first = view
+        .model
+        .close_pull_request("one", "https://github.test/kestrel/api/pull/1");
+    let second = view
+        .model
+        .close_pull_request("two", "https://github.test/kestrel/api/pull/2");
+    view.run(first);
+    let closing = view.model.closing();
+    assert!(!closing.busy.contains("one") && closing.busy.contains("two"));
+    view.run(second);
+    let closing = view.model.closing();
+    assert!(closing.busy.is_empty());
+    assert!(closing.failed.contains_key("one") && closing.failed.contains_key("two"));
 }

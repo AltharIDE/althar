@@ -125,6 +125,7 @@ export function ReviewCard({ draft, actions }: { draft: ReviewDraftContent; acti
         onPost={() => actions.onPost(draft.draftId, draft.revision)}
         {...(asksOnce ? { onPostFromNow: () => fromNow(draft.draftId, automation.id, draft.revision) } : {})}
         onDiscard={() => actions.onDiscard(draft.draftId)}
+        memory={`review:${draft.draftId}`}
         saving={saving}
         refused={refused}
       />

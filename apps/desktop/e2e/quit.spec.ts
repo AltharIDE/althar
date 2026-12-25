@@ -76,6 +76,26 @@ test('Quit with a lead at work asks first; Cancel keeps it working, Quit anyway 
   }
 })
 
+test('Althar opened again while it quits opens once it has gone', async () => {
+  test.skip(process.platform === 'win32', 'a process there can’t be held where it is')
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const first = await launch(home)
+  try {
+    // Its runtime takes all the time it may to stop.
+    process.kill((await first.runtimePid())!, 'SIGSTOP')
+    await first.quit()
+    const app = await launch(home)
+    try {
+      await first.ended()
+      await expect(app.window.getByRole('heading', { name: 'Work happens in projects' })).toBeVisible()
+    } finally {
+      await app.close()
+    }
+  } finally {
+    await first.close().catch(() => undefined)
+  }
+})
+
 test('Quit twice in a row quits without asking again', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const app = await launch(home, ASKS)

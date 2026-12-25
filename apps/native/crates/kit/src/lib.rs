@@ -28,6 +28,7 @@ pub mod files;
 pub mod fonts;
 pub mod forced;
 pub mod foundations;
+pub mod half_written;
 #[cfg(any(test, feature = "test-support"))]
 pub mod harness;
 pub mod links;

@@ -251,6 +251,10 @@ const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
   emulate: (media) => page.emulateMedia(media),
   appearance: async () => ((await page.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light'),
   still: () => still(page).then(() => {}),
+  staleAfter: async (does) => {
+    await does()
+    return null
+  },
   screenshot: async (options) => {
     await before(page, 'shot')
     await page.screenshot({ ...options, scale: 'css' })

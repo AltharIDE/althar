@@ -1857,6 +1857,35 @@ describe('every state the board shows', () => {
     expect(client.closePullRequest).toHaveBeenLastCalledWith({ taskId: 'x', url: pr.url, deleteBranch: false })
   })
 
+  it('closes two pull requests at once, each row busy, and saying why it failed, by itself', async () => {
+    const left = (taskId: string, number: number) =>
+      task({
+        taskId,
+        title: taskId,
+        phase: 'settled',
+        state: 'abandoned',
+        settledAt: '2026-10-01T09:00:00.000Z',
+        change: change({ state: 'open', number }),
+      })
+    const settled = lanesOf(board({ tasks: [left('x', 12), left('y', 13)] }))
+    const refuse: Array<(why: Error) => void> = []
+    const { client } = fakeClient({ closePullRequest: vi.fn(() => new Promise<never>((_, reject) => void refuse.push(reject))) })
+    const Board = () => <BoardView lanes={settled} agents={agents} now={NOW} onOpen={vi.fn()} closing={useClosePullRequests()} />
+    withServices(<Board />, client)
+    const close = (number: number) => screen.getByRole('button', { name: `Close PR #${number}` })
+    const busy = () => [12, 13].filter((number) => close(number).getAttribute('aria-busy') === 'true')
+    await userEvent.click(close(12))
+    await userEvent.click(close(13))
+    expect(busy()).toEqual([12, 13])
+    await act(async () => refuse[0]!(new ApiError({ reason: 'ConnectorFailed', message: 'The first said no.' })))
+    expect(busy()).toEqual([13])
+    await act(async () => refuse[1]!(new ApiError({ reason: 'ConnectorFailed', message: 'The second said no.' })))
+    expect(busy()).toEqual([])
+    expect(screen.getAllByRole('alert').map((one) => one.textContent)).toEqual(
+      expect.arrayContaining(['The first said no.', 'The second said no.']),
+    )
+  })
+
   it('offers no Close on a settled task’s row whose pull request is closed or merged', () => {
     const settled = lanesOf(
       board({
@@ -1880,7 +1909,7 @@ describe('every state the board shows', () => {
         ],
       }),
     )
-    const closing = { busy: null, failed: null, close: vi.fn() }
+    const closing = { busy: new Set<string>(), failed: new Map<string, string>(), close: vi.fn() }
     withServices(<BoardView lanes={settled} agents={agents} now={NOW} onOpen={vi.fn()} closing={closing} />, fakeClient().client)
     expect(screen.getByText('PR #12 closed')).toBeTruthy()
     expect(screen.getByText('PR #12 merged')).toBeTruthy()
