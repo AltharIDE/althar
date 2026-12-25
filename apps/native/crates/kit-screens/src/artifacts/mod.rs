@@ -675,7 +675,7 @@ fn warning(id: &ElementId, row: ArtifactRow, on_delete: Opens, kept: &Entity<Sta
 mod tests {
     use std::cell::RefCell;
 
-    use althar_kit::harness::{self, app, frame, keys, nodes, open, typed};
+    use althar_kit::harness;
     use gpui_kit::{Styled as _, px};
 
     use super::*;
