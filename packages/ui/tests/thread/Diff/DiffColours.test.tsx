@@ -61,11 +61,13 @@ describe('a diff in its file’s colours', () => {
 
   it('marks the changed words over their colours, a mark holding whole pieces of tokens', async () => {
     const { container } = render(<Diff lines={diffOf('-const a = ⟦1⟧\n+const a = ⟦"one"⟧')} path="a.ts" />)
+    // The removed line is coloured from the old side and the added line from the new one, each as its own side's colours
+    // land, so each waits for its own: until the new side's land, `"one"` is plain text in its mark, not a token of its own.
     await waitFor(() => expect(screen.getAllByText('const')[0]).toHaveStyle({ color: keyword }))
+    await waitFor(() => expect(screen.getByText('one')).toHaveStyle({ color: string }))
     const marks = Array.from(container.querySelectorAll('mark'))
     expect(marks.map((m) => m.textContent)).toEqual(['1', '"one"'])
     expect(screen.getByText('one').closest('mark')).toBe(marks[1])
-    expect(screen.getByText('one')).toHaveStyle({ color: string })
     // what a screen reader hears and the text itself stay as they were
     expect(container.querySelector('[data-diff]')?.textContent).toBe('1- removedconst a = 11+ addedconst a = "one"')
   })
