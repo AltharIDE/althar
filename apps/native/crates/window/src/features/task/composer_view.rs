@@ -164,6 +164,7 @@ impl ComposerPane {
             let model = make(&composing);
             // What is written is drawn here alone.
             let written = scope.clone().apart();
+            model.composer().picks_heard_by(&written);
             ComposerPane {
                 aside: None,
                 within: false,

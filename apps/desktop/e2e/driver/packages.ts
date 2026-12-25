@@ -33,6 +33,8 @@ const mac = process.platform === 'darwin'
 const apps = join(import.meta.dirname, '..', '..', '..')
 export const ELECTRONS = process.env.ALTHAR_ELECTRON_PACKAGES ?? join(apps, 'desktop', 'out', 'dist')
 export const NATIVES = process.env.ALTHAR_NATIVE_PACKAGES ?? join(apps, 'native', 'out', 'dist')
+/** Electron's again, as what the native app updates back into: on a Mac one that says it is newer, as its updater asks the app itself. */
+export const BACK = process.env.ALTHAR_BACK_PACKAGES ?? ELECTRONS
 /** The Electron version most people have, as published, where the way from it is tried too. */
 export const PUBLISHED = process.env.ALTHAR_PUBLISHED_PACKAGES
 /** The native packages built to fail their trial (ALTHAR_TRIAL_FAILS=1), for a Mac and Windows. */
@@ -263,19 +265,41 @@ export const openElectron = async (home: string, feed: string, more: Record<stri
     /** Waits until it has quit, whoever asked it to. */
     gone: async () => {
       await expect.poll(() => ended(child), { timeout: budget.medium }).toBe(true)
-      await browser.close().catch(() => undefined)
+      // Not waited for: it takes half a minute to let go of an app that has gone.
+      void browser.close().catch(() => undefined)
     },
     quit: async () => {
       if (windows) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'])
       else process.kill(Number(/.*message="Althar started".* pid=(\d+)/s.exec(logOf(home))?.[1] ?? child.pid), 'SIGTERM')
       await expect.poll(() => ended(child), { timeout: budget.medium }).toBe(true)
-      await browser.close().catch(() => undefined)
+      // Not waited for: it takes half a minute to let go of an app that has gone.
+      void browser.close().catch(() => undefined)
     },
   }
 }
 
-/** Ends the app that an update opened, by no process known here: whichever runs where it is installed. */
-export const endOpened = async (home: string) => {
+/**
+ * Ends the app that an update opened, by no process known here: whichever runs where it is installed, or for an AppImage, which runs
+ * from where it unpacked itself, the one that said so in the log since `from`.
+ */
+export const endOpened = async (home: string, from = 0) => {
+  if (process.getuid?.() === 0) {
+    // For root Chromium starts with no sandbox to have or not at all: it has gone by itself.
+    await expect.poll(() => spawnSync('pgrep', ['-f', placeIn(home).program]).status).toBe(1)
+    return
+  }
+  if (!windows && !mac) {
+    const started = () => /.*message="Althar started".* pid=(\d+)/s.exec(logOf(home).slice(from))?.[1]
+    await expect.poll(started, { timeout: budget.medium }).toBeDefined()
+    const pid = Number(started())
+    // Once it has drawn, so nothing it is still at stops halfway.
+    await expect.poll(() => logOf(home).slice(from).includes('stage=first-screen-drawn'), { timeout: budget.medium }).toBe(true)
+    process.kill(pid, 'SIGTERM')
+    await expect
+      .poll(() => /^(Z.*)?$/.test(spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim()))
+      .toBe(true)
+    return
+  }
   const running = () =>
     windows
       ? spawnSync('tasklist', ['/FI', 'IMAGENAME eq Althar.exe'], { encoding: 'utf8' }).stdout.includes('Althar.exe')

@@ -169,12 +169,26 @@ impl Default for TreeId {
 }
 
 impl Tree {
-    /// Which of its list's items `node` is, counted from the list's `start` (`<ol start>`), or from 1.
+    /// Which of its list's items `node` is: on from the last before it that says which it is (`<li value>`), else counted
+    /// from the list's `start` (`<ol start>`), or from 1.
     pub fn ordinal(&self, node: u32) -> usize {
+        let mut before = 0;
+        for at in std::iter::successors(Some(node), |at| self.node(*at).prev) {
+            let item = self.node(at);
+            if &*item.tag != "li" {
+                continue;
+            }
+            if let Some(value) = item
+                .attr("value")
+                .and_then(|value| value.parse::<usize>().ok())
+            {
+                return value + before;
+            }
+            before += 1;
+        }
         let start = (self.node(node).parent).and_then(|list| self.node(list).attr("start"));
-        let first = start.and_then(|start| start.parse().ok()).unwrap_or(1);
-        let before = std::iter::successors(self.node(node).prev, |at| self.node(*at).prev);
-        first + before.filter(|at| &*self.node(*at).tag == "li").count()
+        let first: usize = start.and_then(|start| start.parse().ok()).unwrap_or(1);
+        first + before.saturating_sub(1)
     }
 
     /// Whether `node`, or an element above it, is settled.
@@ -488,6 +502,12 @@ mod tests {
             let list = tree.add(None, list);
             let items = [0, 1].map(|_| tree.add(Some(list), Node::new("li")));
             assert_eq!(items.map(|item| tree.ordinal(item)), [first, first + 1]);
+            // One that says which it is, those before it not drawn, and what follows it.
+            let mut told = Node::new("li");
+            told.attrs.push(("value".into(), "90".into()));
+            let told = tree.add(Some(list), told);
+            let next = tree.add(Some(list), Node::new("li"));
+            assert_eq!([tree.ordinal(told), tree.ordinal(next)], [90, 91]);
         }
     }
 
