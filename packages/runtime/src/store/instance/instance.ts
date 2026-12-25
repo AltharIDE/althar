@@ -5,6 +5,7 @@ import { SqlClient, type SqlError } from 'effect/sql'
 
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 
+import { keepRefusals } from '../records/generations'
 import { RuntimeConfig } from './config'
 import { reconcile } from './reconcile'
 
@@ -92,6 +93,8 @@ export class Instance extends Context.Service<Instance, InstanceInfo>()('@althar
           return { id, workspaceId, deviceId, personId, systemId, coordinatorId, afterCrash }
         }),
       )
+      // Listening before anything can be refused: a write refused for its generation is kept as an observation.
+      yield* keepRefusals
       yield* reconcile(info)
       // Only a clean close: the runtime's scope also closes on a failure it stops for, which is a crash all the same.
       yield* Effect.addFinalizer((exit) =>

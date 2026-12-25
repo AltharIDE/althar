@@ -42,6 +42,7 @@ import { isAgentOff } from '../../agents/models/preferences'
 import { NO_REPORT } from '../../agents/models/missedReports'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { type Limits, type Out, capitalized, outStep, whenWords } from '../../agents/accounts/limits'
+import { nextRunGeneration } from '../../store/records/generations'
 import { moveAttempt, moveAttemptFrom, reopenAttempt } from '../../store/records/nodeAttempts'
 import type { PlanParameters, PlanStep, TaskEnd } from '../../store/plans/parameters'
 import type { Questions } from '../../policy/permissions/questions'
@@ -144,7 +145,7 @@ interface RunRecoveryDependencies {
     run: RunRow,
     state: 'succeeded' | 'failed' | 'cancelled',
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
-  readonly going: (run: RunRow) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
+  readonly going: (run: RunRow, by?: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
   readonly holdsChanged: Queue.Queue<void, never>
   readonly instance: InstanceInfo
   readonly keptAnswers: (taskId: string) => Effect.Effect<readonly { id: string }[], SqlError.SqlError, SqlClient.SqlClient>
@@ -262,7 +263,7 @@ interface RunRecoveryDependencies {
     run: RunRow,
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
   readonly waitForPlace: (
-    run: Pick<RunRow, 'projectId'>,
+    run: Pick<RunRow, 'projectId' | 'generation'>,
     attemptId: string,
     place: Place,
     since?: string,
@@ -453,7 +454,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               if (attempt === undefined) return false
               if (attempt.state === 'failed') {
                 // Ended by the hand-over: open again, unless another attempt of its step took its place.
-                const revision = yield* reopenAttempt(attemptId, 'runRecovery.reopenStuck')
+                const revision = yield* reopenAttempt(attemptId, 'runRecovery.reopenStuck', run.generation)
                 if (revision === undefined) return false
                 yield* fact({
                   projectId: run.projectId,
@@ -562,6 +563,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 } satisfies typeof Hold.Encoded),
               },
               by: 'runRecovery.waitForReset',
+              under: current.generation,
             })
             yield* fact({
               projectId: current.projectId,
@@ -651,6 +653,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 to: 'admitted',
                 set: { holdReason: null, output: null },
                 by: 'runRecovery.handOverHeld',
+                under: current.generation,
               })
               yield* fact({
                 projectId: current.projectId,
@@ -761,7 +764,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             : sql.withTransaction(
                 Effect.gen(function* () {
                   // Stopped just before, its attempt was cut short with its run, and stays so: nothing is carried on.
-                  if (!(yield* going(current))) return false
+                  if (!(yield* going(current, 'runRecovery.carryOn'))) return false
                   const at = yield* timestamp
                   // One held for a limit and handed on ends with its hold; one that ended meanwhile, as its agent's report
                   // came in as it was handed on, stays as it ended.
@@ -770,6 +773,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                     to: state,
                     set: { holdReason: null, output: JSON.stringify(output), endedAt: at },
                     by: 'runRecovery.carryOn',
+                    under: current.generation,
                   })
                   if (revision === undefined) return false
                   yield* change('nodes', attempt.nodeId, { state })
@@ -1017,7 +1021,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               runId: last.id,
               attemptNumber: (attempts?.n ?? 0) + 1,
               deviceId: instance.deviceId,
-              controllerGeneration: 1,
+              // One generation above every attempt the run had: what read it before the stop writes to it no more.
+              controllerGeneration: yield* nextRunGeneration(last.id),
               controllerInstanceId: instance.id,
               state: 'active',
               startedAt: at,
@@ -1222,7 +1227,11 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           }
           // A lead that asked the person a question still waits on them: their answer carries the step on.
           if (step.nodeKey !== 'review' && (yield* asking(current.threadId))) {
-            const revision = yield* moveAttempt(step.attemptId, { to: 'waiting_attention', by: 'runRecovery.interrupted' })
+            const revision = yield* moveAttempt(step.attemptId, {
+              to: 'waiting_attention',
+              by: 'runRecovery.interrupted',
+              under: current.generation,
+            })
             yield* fact({
               projectId: current.projectId,
               aggregateType: 'node_attempt',
@@ -1428,6 +1437,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                       output: connection === undefined || connection.tries === 0 ? null : JSON.stringify({ tries: connection.tries }),
                     },
                     by: 'runRecovery.resumeHeld',
+                    under: current.generation,
                   })
                   yield* fact({
                     projectId: current.projectId,
@@ -1763,6 +1773,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 to: 'admitted',
                 set: { holdReason: null, output: JSON.stringify({ externalResume: note }) },
                 by: 'runRecovery.pollExternal',
+                under: current.generation,
               })
               yield* fact({
                 projectId: current.projectId,

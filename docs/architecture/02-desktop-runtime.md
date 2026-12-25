@@ -628,6 +628,53 @@ This is similar to optimistic concurrency on an API resource. The incrementing
 number is a **fence**: it prevents a slow or disconnected old worker from
 reporting success after a replacement worker has taken control.
 
+As built (`packages/runtime/src/store/records/generations.ts`; the decision is
+in [foundations](../decisions/foundations.md#only-the-current-controller-writes-to-a-run)):
+
+- The number is `controller_generation`, on a run attempt and on a session. A
+  run's first attempt and a thread's first session hold 1.
+- It goes up when one is taken over. A launch takes over each run attempt an
+  earlier launch left active as it reconciles: one generation up, the attempt
+  now this launch's (`controller_instance_id`), and a `run_attempt.taken_over`
+  fact. Resuming a stopped run makes a new run attempt one generation above
+  every attempt the run had. A session that takes a thread over from the
+  sessions before it starts one generation above them all.
+- A run is read with its generation (`RunRow.generation`), and every move of a
+  node attempt's state names it (`under`). The node attempts' module
+  (`store/records/nodeAttempts.ts`) is the one place that checks: the run's
+  generation is the highest any of its run attempts holds, and a move made
+  under an older one fails (`StaleGeneration`) and changes nothing, its
+  transaction taken back. A move that is made leaves its generation on the
+  node attempt.
+- A refused write is kept: a `stale_controller_write` observation with what it
+  would have written, the generation it named and the one that holds. Every
+  refusal goes through `refuse`: appended and synced to a file beside the
+  store (`<store>.refused-writes.jsonl`) before the caller is told, since the
+  store's writer is held by the transaction being taken back, then written to
+  the store by a loop of its own. Only what the store has leaves the file: a
+  line it won't take stays and is tried again, and a launch starts by writing
+  what an earlier one left there.
+- What a controller writes to its run beside an attempt's state, and each
+  guard that asks whether the run is still going before a write (`going`),
+  asks whether the run was taken over (`runRefuses`): then it is refused and
+  kept, on the run attempt it was read at; a run that only stopped keeps
+  nothing.
+- What the workspace does itself, a stop, a removal, a skipped review, names
+  the workspace instead of a generation and is not fenced: it is what ends or
+  takes over an attempt.
+- A session row is never taken over, only replaced by another row a generation
+  up, so its generation records which of the thread's controllers it was, on
+  its turns and processes too. A step's report is checked against it in the
+  transaction that would write it (`sessionRefuses`): from a session a later
+  one took the thread from, it is refused and kept. A session takes the thread
+  as it connects (`external_session_id`), so a replacement whose start failed
+  took nothing, and the lead it was to replace reports as before. A process no attempt or
+  session owns, a probe, a judge's call, a setup, the project run by hand,
+  keeps no generation.
+
+A lease that hands an attempt to a runner, with an expiry, is not built; it
+would issue the same number.
+
 **Reconciliation** is the read-only investigation that happens before deciding
 what to do next. Althar compares the database, process state, provider
 session, folder, and external system rather than assuming that a timeout or

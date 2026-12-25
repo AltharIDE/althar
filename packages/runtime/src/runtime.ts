@@ -12,6 +12,7 @@ import { setupTalk } from './agents/tools/agentTools'
 import { SetupHealth } from './agents/tools/setupHealth'
 import { Artifacts } from './store/artifacts/artifacts'
 import { backgroundLayer } from './kit/background/background'
+import { refusalsLayer } from './store/records/generations'
 import { Automations } from './workflow/tasks/automations'
 import { AccountSignIns } from './agents/accounts/accountSignIns'
 import { Copilot } from './agents/accounts/copilot'
@@ -173,6 +174,8 @@ export const layer = (options: RuntimeLayerOptions) => {
     Layer.provideMerge(WebCrypto),
     // What runs in the background, by name: this runtime's own (kit/background/background.ts).
     Layer.provideMerge(backgroundLayer),
+    // Where a write refused for its generation is told, to be kept: this runtime's own (store/records/generations.ts).
+    Layer.provideMerge(refusalsLayer),
     // A release never refuses a move its lifecycle forbids, whatever the environment says (store/records/records.ts).
     Layer.provideMerge(options.release === true ? Layer.succeed(RefuseForbidden, false) : Layer.empty),
   )

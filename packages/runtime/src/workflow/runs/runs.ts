@@ -40,6 +40,7 @@ import { carryOnLost } from './lostLead'
 import { type AfterMergeChoice, MergeReviews } from '../reviews/mergeReviews'
 import { NO_REPORT } from '../../agents/models/missedReports'
 import { AutoModels } from '../../agents/models/modelMoves'
+import { FIRST_GENERATION, runRefuses, WORKSPACE } from '../../store/records/generations'
 import { admitAttempt, moveAttempt, reopenAttempt } from '../../store/records/nodeAttempts'
 import { roundsNow } from '../../policy/plansAndReviews'
 import { Policies, usageLimitOf } from '../../policy/policies'
@@ -464,8 +465,8 @@ export class Runs extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [row] = yield* sql<RunRow>`
-            SELECT r.id AS run_id, a.id AS run_attempt_id, e.id AS execution_id, r.project_id, r.task_id, t.id AS thread_id, r.parameters,
-              r.plan_id
+            SELECT r.id AS run_id, a.id AS run_attempt_id, a.controller_generation AS generation, e.id AS execution_id, r.project_id,
+              r.task_id, t.id AS thread_id, r.parameters, r.plan_id
             FROM runs r
             JOIN run_attempts a ON a.run_id = r.id AND a.state = 'active'
             JOIN workflow_executions e ON e.run_id = r.id
@@ -487,17 +488,24 @@ export class Runs extends Context.Service<
 
       /**
        * Whether the run is still the one this was read from: running, on the
-       * same run attempt. A stop suspends it and interrupts that attempt, and
-       * resuming makes another, so whatever read it before either can't write
-       * to it any more. Inside the caller's transaction.
+       * same run attempt, under the same controller generation. A stop
+       * suspends it and interrupts that attempt, resuming makes another, and
+       * a launch that takes it over raises its generation, so whatever read
+       * it before any of them can't write to it any more. Inside the
+       * caller's transaction. `by` names what asks, for the observation
+       * kept where the run was taken over (store/records/generations.ts).
        */
-      const going = (run: RunRow) =>
+      const going = (run: RunRow, by = 'Runs.going') =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [row] = yield* sql<{ n: number }>`
             SELECT count(*) AS n FROM runs r JOIN run_attempts a ON a.run_id = r.id
-            WHERE r.id = ${run.runId} AND r.state = 'running' AND a.id = ${run.runAttemptId} AND a.state = 'active'`
-          return (row?.n ?? 0) > 0
+            WHERE r.id = ${run.runId} AND r.state = 'running' AND a.id = ${run.runAttemptId} AND a.state = 'active'
+              AND a.controller_generation = ${run.generation}`
+          if ((row?.n ?? 0) > 0) return true
+          // Taken over rather than only stopped, what asked is an older controller's: what it meant to write is refused, and kept.
+          yield* runRefuses(run, { by })
+          return false
         })
 
       /**
@@ -514,7 +522,7 @@ export class Runs extends Context.Service<
             state: string
             output: string | null
           }>`SELECT state, output FROM node_attempts WHERE id = ${attemptId}`
-          if ((yield* going(run)) && ['admitted', 'running', 'waiting_attention'].includes(attempt?.state ?? '')) return true
+          if ((yield* going(run, 'Runs.keeps')) && ['admitted', 'running', 'waiting_attention'].includes(attempt?.state ?? '')) return true
           const revision = yield* change('node_attempts', attemptId, { output: attempt?.output ?? null })
           yield* fact({
             projectId: run.projectId,
@@ -570,6 +578,7 @@ export class Runs extends Context.Service<
             nodeId,
             attemptNumber: (previous?.n ?? 0) + 1,
             runAttemptId: run.runAttemptId,
+            generation: run.generation,
             input: JSON.stringify(input),
             admittedAt: at,
           })
@@ -591,7 +600,7 @@ export class Runs extends Context.Service<
        * it waits: now, or, for one a restart stopped, since it was admitted, so
        * it goes before what waited behind it. Inside the caller's transaction.
        */
-      const waitForPlace = (run: Pick<RunRow, 'projectId'>, attemptId: string, place: Place, since?: string) =>
+      const waitForPlace = (run: Pick<RunRow, 'projectId' | 'generation'>, attemptId: string, place: Place, since?: string) =>
         Effect.gen(function* () {
           const revision = yield* moveAttempt(attemptId, {
             to: 'held',
@@ -600,6 +609,7 @@ export class Runs extends Context.Service<
               output: JSON.stringify({ place, since: since ?? (yield* timestamp) } satisfies Waiting),
             },
             by: 'Runs.waitForPlace',
+            under: run.generation,
           })
           yield* fact({
             projectId: run.projectId,
@@ -623,7 +633,9 @@ export class Runs extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [now] = yield* sql<{ attempt: string }>`SELECT state AS attempt FROM node_attempts WHERE id = ${attemptId}`
-          if (now === undefined || now.attempt === 'cancelled' || !(yield* going(run))) return 'stopped' as const
+          // Asked first, whatever the attempt says: a run taken over meanwhile refuses the start, and keeps that it was asked.
+          const stopped = !(yield* going(run, 'Runs.started'))
+          if (now === undefined || now.attempt === 'cancelled' || stopped) return 'stopped' as const
           if (!['admitted', 'running', 'waiting_attention', 'held'].includes(now.attempt)) return 'past' as const
           const revision = yield* moveAttempt(attemptId, {
             to: 'running',
@@ -635,6 +647,7 @@ export class Runs extends Context.Service<
               ...(fresh || now.attempt === 'held' ? { output: null } : {}),
             },
             by: 'Runs.started',
+            under: run.generation,
           })
           yield* fact({
             projectId: run.projectId,
@@ -671,6 +684,7 @@ export class Runs extends Context.Service<
             to: state,
             set: { output: JSON.stringify(output), endedAt: at },
             by: 'Runs.ended',
+            under: run.generation,
           })
           yield* change('nodes', attempt.nodeId, { state })
           yield* fact({
@@ -1011,6 +1025,7 @@ export class Runs extends Context.Service<
                   to: 'running',
                   set: { startedAt: yield* timestamp },
                   by: 'Runs.conclude',
+                  under: run.generation,
                 })
                 yield* fact({
                   projectId: run.projectId,
@@ -1155,9 +1170,14 @@ export class Runs extends Context.Service<
                 // One that ended otherwise meanwhile moved on.
                 const revision =
                   now?.attempt === 'failed'
-                    ? yield* reopenAttempt(attempt.id, 'Runs.stuckAsked')
+                    ? yield* reopenAttempt(attempt.id, 'Runs.stuckAsked', run.generation)
                     : ['admitted', 'running', 'held', 'waiting_attention'].includes(now?.attempt ?? '')
-                      ? yield* moveAttempt(attempt.id, { to: 'waiting_attention', set: { holdReason: null }, by: 'Runs.stuckAsked' })
+                      ? yield* moveAttempt(attempt.id, {
+                          to: 'waiting_attention',
+                          set: { holdReason: null },
+                          by: 'Runs.stuckAsked',
+                          under: run.generation,
+                        })
                       : undefined
                 if (revision === undefined) return false
                 yield* fact({
@@ -1251,6 +1271,7 @@ export class Runs extends Context.Service<
                   } satisfies typeof Hold.Encoded),
                 },
                 by: 'Runs.waitOnCause',
+                under: run.generation,
               })
               yield* fact({
                 projectId: run.projectId,
@@ -1406,7 +1427,7 @@ export class Runs extends Context.Service<
           const again = 'turn' in by && by.afterRestart
           const current = again && waiting.length > 0 && (yield* cutShort(threadId, by.turn)) ? yield* currentRun(thread.taskId) : undefined
           for (const { attemptId, admittedAt } of waiting)
-            if (!again) yield* moveAttempt(attemptId, { to: 'running', by: 'Runs.answerWaiting' })
+            if (!again) yield* moveAttempt(attemptId, { to: 'running', by: 'Runs.answerWaiting', under: WORKSPACE })
             else if (current !== undefined) yield* sql.withTransaction(waitForPlace(current, attemptId, { how: 'restart' }, admittedAt))
           if (current !== undefined) yield* busy.wake
           if (open.length > 0 || waiting.length > 0) yield* touchCard(thread.taskId)
@@ -1881,6 +1902,7 @@ export class Runs extends Context.Service<
                   to: 'running',
                   set: { holdReason: null, output: null },
                   by: 'Runs.releaseExternalOn',
+                  under: WORKSPACE,
                 })
                 yield* fact({
                   projectId: one.projectId,
@@ -2290,6 +2312,7 @@ export class Runs extends Context.Service<
               to: 'cancelled',
               set: { output: JSON.stringify({ nothingBuilt: true }), endedAt: at },
               by: 'Runs.reviewOn',
+              under: run.generation,
             })
             if (attempt !== undefined) yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
             yield* addItem({ projectId: run.projectId, threadId: run.threadId }, 'notice', {
@@ -2962,7 +2985,7 @@ export class Runs extends Context.Service<
                 runId,
                 attemptNumber: 1,
                 deviceId: instance.deviceId,
-                controllerGeneration: 1,
+                controllerGeneration: FIRST_GENERATION,
                 controllerInstanceId: instance.id,
                 state: 'active',
                 startedAt: at,
@@ -3288,6 +3311,7 @@ export class Runs extends Context.Service<
                   to: 'held',
                   set: { holdReason: 'usage_limit', output: JSON.stringify(restored) },
                   by: 'Runs.startPlaced',
+                  under: current.generation,
                 })
                 return current
               }
@@ -3295,6 +3319,7 @@ export class Runs extends Context.Service<
                 to: 'admitted',
                 set: { holdReason: null, output: null },
                 by: 'Runs.startPlaced',
+                under: current.generation,
               })
               // How long it waited, in milliseconds: what the first turn of the session it starts counts as waiting for a place.
               const placedAfter = Math.max(0, (yield* Clock.currentTimeMillis) - Date.parse(waited.since))
@@ -3789,6 +3814,7 @@ export class Runs extends Context.Service<
                   endedAt: at,
                 },
                 by: 'Runs.unstart',
+                under: WORKSPACE,
               })
               yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
               yield* fact({
