@@ -11,6 +11,7 @@ use althar_contract::{CodeFound, CodeText};
 use althar_kit::primitives::{Align, Button, ButtonSize, Menu, MenuItem, SplitButton, provided};
 use althar_kit_reads::code as kit;
 use althar_kit_reads::diff::DiffLine;
+use althar_kit_reads::markdown::{blocks_of, code_names_in};
 use althar_kit_reads::shell::{
     CodeShell, FoundNames, NameAt, Sought, ThreadShell, ThreadShellProvider, thread_shell,
 };
@@ -26,6 +27,7 @@ use serde::de::DeserializeOwned;
 use super::code_host::{
     CodeHost, CodeMode, CodeOpen, CodePanel, CodeReading, CodeWhere, PanelAction, first_mode,
 };
+use super::finds::CodeAsks;
 use super::named::{Named, place_among, step_among};
 use super::open_in::{Editor, EditorChoice, WorkspaceEditors, text_in, text_more};
 use super::picture_view::pictures;
@@ -730,4 +732,41 @@ impl CodeBeside {
         }
         Some(self.over(drawn))
     }
+}
+
+/// How many of a thread's last messages are looked at as it is read ahead: more than show as it opens.
+const LAST_SAID: usize = 8;
+
+/// Finds what the last messages of a thread the person reaches for name, its items read: the web's screen drawn ahead asks
+/// it, while one here is drawn as it first shows.
+pub fn find_ahead(workspace: &Workspace, thread_id: &str) {
+    let snapshot = workspace.synced().snapshot();
+    let Some(items) = snapshot.items.get(thread_id) else {
+        return;
+    };
+    let mut said: Vec<(f64, &str, &str)> = (items.values())
+        .filter_map(|shown| {
+            let item = shown.item()?;
+            let text = item["content"]["text"].as_str()?;
+            (item["kind"] == "agent_message").then_some((
+                item["sequence"].as_f64()?,
+                item["id"].as_str()?,
+                text,
+            ))
+        })
+        .collect();
+    said.sort_by(|one, other| other.0.total_cmp(&one.0));
+    said.truncate(LAST_SAID);
+    let named: Vec<(String, Vec<String>)> = (said.into_iter())
+        .map(|(_, id, text)| {
+            let names = code_names_in(&blocks_of(text));
+            (
+                id.to_owned(),
+                names.iter().map(ToString::to_string).collect(),
+            )
+        })
+        .filter(|(_, names): &(String, Vec<String>)| !names.is_empty())
+        .collect();
+    CodeAsks::new(workspace.calls(), workspace.reads(), workspace.runtime())
+        .ahead(thread_id, &named);
 }
