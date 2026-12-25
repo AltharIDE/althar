@@ -1,11 +1,24 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, X509Certificate } from 'node:crypto'
+import { isIPv4, isIPv6 } from 'node:net'
 
 /*
- * A self-signed TLS certificate for a workspace that phones reach directly, such as
- * This Mac on the same Wi-Fi. Nothing public vouches for it: a phone trusts it
- * by the key pin and the certificate its pairing code carries, so the key is
- * what stays. It is made once, valid into 2049, and kept with its key, so the
- * pin a paired phone holds never changes. P-256 keeps the pairing code short.
+ * The certificates a workspace makes itself, for phones and other clients that
+ * reach it directly, such as This Mac on the same Wi-Fi or over a VPN, and for
+ * its workers. Nothing public vouches for them. The workspace is its own authority:
+ * a client takes the authority's certificate, from its pairing code, as its only
+ * root, and checks the server's key against its pin too. The server's key is
+ * what stays, kept with the certificate, so the pin a paired phone holds never
+ * changes, while the certificate is short-lived and made again from the same key,
+ * by the same authority, before it ends. A workspace at a .local name keeps the
+ * self-signed certificate into 2049 it always had, which clients released before
+ * trust by its bytes.
+ *
+ * A server certificate meets what iOS asks of every TLS server certificate,
+ * which App Transport Security holds a name that isn't .local to
+ * (support.apple.com/103769): a P-256 key (at least 256 bits for EC) signed with SHA-256, the server's names
+ * in its subject alternative names (a common name is never read), the
+ * serverAuth extended key usage, and a validity of 825 days or fewer. P-256
+ * keeps the pairing code short.
  */
 
 /** A DER length: short form under 0x80, else its bytes after a count. */
@@ -45,6 +58,14 @@ const KEY_USAGE = oid(2, 5, 29, 15)
 const EXTENDED_KEY_USAGE = oid(2, 5, 29, 37)
 const SERVER_AUTH = oid(1, 3, 6, 1, 5, 5, 7, 3, 1)
 const UNTIL = new Date('2049-12-31T23:59:59Z')
+const DAY = 24 * 60 * 60_000
+/** How far before it is made a certificate starts, for a client whose clock runs behind. */
+const BACKDATED = DAY
+/**
+ * How long a workspace's server certificate lasts, from its start to its end: under the 825 days iOS allows any TLS server
+ * certificate, and within the 398 it allows one from a public authority, should that limit ever reach every certificate.
+ */
+export const SERVER_CERTIFICATE_DAYS = 397
 
 export interface SelfSigned {
   /** PEM. */
@@ -59,6 +80,29 @@ const AUTHORITY_KEY_ID = oid(2, 5, 29, 35)
 
 const pem = (body: Buffer) =>
   `-----BEGIN CERTIFICATE-----\n${body.toString('base64').replace(/(.{64})(?=.)/g, '$1\n')}\n-----END CERTIFICATE-----\n`
+/** An IPv6 address's 16 bytes, `::` expanded and an IPv4 tail read. */
+const ipv6Bytes = (address: string) => {
+  const [head = '', tail] = address.split('::')
+  const words = (part: string) =>
+    part === ''
+      ? []
+      : part.split(':').flatMap((word) => {
+          if (!isIPv4(word)) return [Number.parseInt(word, 16)]
+          const [a = 0, b = 0, c = 0, d = 0] = word.split('.').map(Number)
+          return [(a << 8) | b, (c << 8) | d]
+        })
+  const before = words(head)
+  const after = tail === undefined ? [] : words(tail)
+  const all = [...before, ...Array<number>(8 - before.length - after.length).fill(0), ...after]
+  return Buffer.from(all.flatMap((word) => [word >> 8, word & 0xff]))
+}
+/** A subject alternative name: an IP address as its bytes, as clients compare it, and anything else as a DNS name. */
+const altName = (host: string) =>
+  isIPv4(host)
+    ? der(0x87, Buffer.from(host.split('.').map(Number)))
+    : isIPv6(host)
+      ? der(0x87, ipv6Bytes(host))
+      : der(0x82, Buffer.from(host, 'ascii'))
 const nameOf = (name: string) => sequence(set(sequence(COMMON_NAME, utf8(name.slice(0, 64) || 'Althar'))))
 /** A key's identifier, as RFC 5280 has it: SHA-1 of its public key's bits. */
 const keyId = (spki: Buffer) => {
@@ -122,9 +166,7 @@ export const issueCertificate = (options: IssueOptions): string => {
   serial.writeUInt8((serial.readUInt8(0) & 0x7f) | 0x40, 0)
   const use = options.use
   const extensions = [
-    ...(use.kind === 'server'
-      ? [sequence(SUBJECT_ALT_NAME, octets(sequence(...use.hosts.map((host) => der(0x82, Buffer.from(host, 'ascii'))))))]
-      : []),
+    ...(use.kind === 'server' ? [sequence(SUBJECT_ALT_NAME, octets(sequence(...use.hosts.map(altName))))] : []),
     use.kind === 'authority'
       ? sequence(BASIC_CONSTRAINTS, CRITICAL, octets(sequence(der(0x01, Buffer.from([0xff])), integer(Buffer.from([0])))))
       : sequence(BASIC_CONSTRAINTS, CRITICAL, octets(sequence())),
@@ -144,7 +186,7 @@ export const issueCertificate = (options: IssueOptions): string => {
     integer(serial),
     ECDSA_SHA256,
     issuerName,
-    sequence(utcTime(new Date(options.now - 24 * 60 * 60_000)), utcTime(until)),
+    sequence(utcTime(new Date(options.now - BACKDATED)), utcTime(until)),
     subject,
     options.publicKey,
     explicit(3, sequence(...extensions)),
@@ -162,10 +204,61 @@ export const newKey = (): { readonly key: string; readonly publicKey: Buffer } =
   }
 }
 
-/** A new P-256 key, or the one kept, and a certificate for it naming the workspace's host names. */
+/** When a certificate made now as a workspace's server certificate ends: `SERVER_CERTIFICATE_DAYS` after it starts. */
+export const serverCertificateEnd = (now: number) => new Date(now - BACKDATED + SERVER_CERTIFICATE_DAYS * DAY)
+
+/** The kept key, or a new P-256 one: as PKCS #8 PEM, and its public key as SPKI DER. */
+const keyOf = (keptKey: string | undefined) => {
+  if (keptKey === undefined) return newKey()
+  return { key: keptKey, publicKey: createPublicKey(createPrivateKey(keptKey)).export({ type: 'spki', format: 'der' }) }
+}
+
+/**
+ * A new certificate authority of the workspace's own: a P-256 key and its certificate, CA:TRUE with keyCertSign, into 2049.
+ * The workers' authority is one, and the one phones and other clients take as their only root is another.
+ */
+export const newAuthority = (name: string, now: number): SelfSigned => {
+  const made = newKey()
+  return {
+    certificate: issueCertificate({ name, publicKey: made.publicKey, use: { kind: 'authority' }, selfKey: made.key, now }),
+    key: made.key,
+  }
+}
+
+/**
+ * A new P-256 key, or the one kept, and a self-signed certificate for it naming the workspace's host names (a DNS name or an
+ * IP address each), into 2049: a workspace's at a .local name, which clients released before the workspace's authority trust by
+ * its bytes.
+ */
 export const selfSignedCertificate = (name: string, hosts: ReadonlyArray<string>, now: number, keptKey?: string): SelfSigned => {
-  const privateKey = keptKey === undefined ? generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey : createPrivateKey(keptKey)
-  const key = keptKey ?? privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
-  const publicKey = createPublicKey(privateKey).export({ type: 'spki', format: 'der' })
+  const { key, publicKey } = keyOf(keptKey)
   return { certificate: issueCertificate({ name, publicKey, use: { kind: 'server', hosts }, selfKey: key, now }), key }
+}
+
+/**
+ * A new P-256 key, or the one kept, and a server certificate for it naming the workspace's host names, signed by the workspace's
+ * authority and lasting `SERVER_CERTIFICATE_DAYS`: made again from the same key, by the same authority, before it ends.
+ * Or into 2049 where it is `long`, as at a .local name, where iOS asks nothing of its length and a client released
+ * before trusts it by its bytes.
+ */
+export const authoritySignedCertificate = (
+  name: string,
+  hosts: ReadonlyArray<string>,
+  now: number,
+  authority: SelfSigned,
+  keptKey?: string,
+  lasting: 'short' | 'long' = 'short',
+): SelfSigned => {
+  const { key, publicKey } = keyOf(keptKey)
+  return {
+    certificate: issueCertificate({
+      name,
+      publicKey,
+      use: { kind: 'server', hosts },
+      issuer: authority,
+      now,
+      ...(lasting === 'short' ? { until: serverCertificateEnd(now) } : {}),
+    }),
+    key,
+  }
 }

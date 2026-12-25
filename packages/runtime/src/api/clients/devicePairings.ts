@@ -40,6 +40,8 @@ export interface PhoneReach {
   readonly tlsKeyPin: string
   /** The leaf certificate, DER as base64url. */
   readonly tlsCertificate: string
+  /** The workspace's own authority's certificate that signed it, DER as base64url, where one did. */
+  readonly tlsAuthority?: string
 }
 
 /** Turns This Mac's listener for phones on or off, where the workspace can (the desktop's own). The listener says where it answers (reachable). */

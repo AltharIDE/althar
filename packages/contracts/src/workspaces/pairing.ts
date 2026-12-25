@@ -7,13 +7,26 @@ export const PairingToken = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]
 export const PairingTokenHash = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
 export const PAIRING_CODE_MAX_LENGTH = 12 * 1024
 export const TLS_CERTIFICATE_MAX_BYTES = 4096
+const Certificate = Schema.String.check(
+  Schema.isMaxLength(Math.ceil((TLS_CERTIFICATE_MAX_BYTES * 4) / 3)),
+  Schema.isPattern(/^[A-Za-z0-9_-]+$/),
+)
 const tlsTrust = {
+  /** SHA-256 of the home's server key (SPKI DER), in hex: kept as its certificate is made again, so a pairing holds. */
   tlsKeyPin: PairingTokenHash,
-  tlsCertificate: Schema.String.check(
-    Schema.isMaxLength(Math.ceil((TLS_CERTIFICATE_MAX_BYTES * 4) / 3)),
-    Schema.isPattern(/^[A-Za-z0-9_-]+$/),
-  ),
+  /**
+   * The certificate the home served as it made the code, base64url DER. Where the code has no `tlsAuthority`, a client
+   * trusts it as a root beside the public ones; a client released before `tlsAuthority` always does.
+   */
+  tlsCertificate: Certificate,
+  /**
+   * The certificate of the home's own authority, base64url DER, where one signs its server certificate (a home at a name
+   * that isn't .local): a client takes it as its only root, so a certificate the authority makes again for the same key
+   * still connects. Older clients ignore it.
+   */
+  tlsAuthority: Schema.optional(Certificate),
 }
+/** How a client trusts a home: its authority or its certificate as a root, and its server key by the pin. */
 export const HomeTlsTrust = Schema.Struct(tlsTrust)
 export type HomeTlsTrust = typeof HomeTlsTrust.Type
 const Origin = Schema.String.check(Schema.isMaxLength(2048))
@@ -28,6 +41,7 @@ export const HttpsWorkspaceTarget = Schema.Struct({
   tlsKeyPin: tlsTrust.tlsKeyPin,
   // Retain saved preview targets so people can still select, forget or re-pair them.
   tlsCertificate: Schema.optional(tlsTrust.tlsCertificate),
+  tlsAuthority: tlsTrust.tlsAuthority,
   /** Where it's reached away from its network, through Althar's relay: its relay names, in order, as it last said them. */
   relays: Schema.optional(RelayNames),
 }).pipe(Schema.encodeKeys({ workspaceId: 'homeId' }))

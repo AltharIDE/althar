@@ -2,6 +2,7 @@ import { randomBytes, verify, createPublicKey, X509Certificate } from 'node:cryp
 import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:https'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createServer as createNetServer } from 'node:net'
 import type { Duplex } from 'node:stream'
 
 import {
@@ -15,11 +16,12 @@ import {
   serverProtocol,
 } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
-import { Clock, Deferred, Effect, Layer, Schema } from 'effect'
+import { Clock, Deferred, Effect, Exit, Fiber, Layer, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Rpc, RpcGroup, RpcServer } from 'effect/rpc'
 
 import { workspaceHttpsAgent, httpsJson, httpsOrigin, tlsPublicKeyPin } from '../../src/https/https'
+import { authoritySignedCertificate, newAuthority, selfSignedCertificate } from '../../src/https/selfSigned'
 import { createDeviceKey, decodePairingCode, encodePairingCode, completeDevicePairing, signDeviceMessage } from '../../src/https/pairing'
 import {
   openHttpsConnection,
@@ -47,7 +49,10 @@ const info = {
   positions: { workspaceId, logs: [{ log: workspaceId, sequence: 0, checkpoint: null }] },
 }
 
-const fixture = (handler: (request: IncomingMessage, response: ServerResponse) => void, tls = { cert: certificate, key }) =>
+const fixture = (
+  handler: (request: IncomingMessage, response: ServerResponse) => void,
+  tls: { cert: Buffer; key: Buffer } = { cert: certificate, key },
+) =>
   Effect.gen(function* () {
     const sockets = new Set<Duplex>()
     const server = createServer({ ...tls, minVersion: 'TLSv1.2' }, handler)
@@ -69,6 +74,21 @@ const fixture = (handler: (request: IncomingMessage, response: ServerResponse) =
     if (address === null || typeof address === 'string') throw new Error('No fixture port')
     return { server, origin: `https://127.0.0.1:${address.port}` }
   })
+/** The live clock, but every wait made on it ends as `wait` does. */
+const waitingOn =
+  (wait: Effect.Effect<void>) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(Clock.Clock, (clock) =>
+      Effect.provideService(effect, Clock.Clock, {
+        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+        currentTimeMillis: clock.currentTimeMillis,
+        currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+        currentTimeNanos: clock.currentTimeNanos,
+        monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: clock.monotonicTimeNanos,
+        sleep: () => wait,
+      }),
+    )
 const json = (response: ServerResponse, value: unknown) => {
   response.writeHead(200, { 'content-type': 'application/json' })
   // Its challenge and its pairing's result, as every release sends them: the workspace's id under its key from before, `homeId`.
@@ -305,6 +325,165 @@ describe('secure bootstrap and device keys', () => {
         assert.strictEqual(requests, 1)
       }),
     ),
+  )
+
+  it.live('trusts a home’s own authority alone, and its certificate made again from the same key, for its name and pin', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const DAY = 24 * 60 * 60_000
+        const hosts = ['127.0.0.1', 'localhost']
+        const authority = newAuthority('Althar workspace clients', now)
+        const first = authoritySignedCertificate('Althar on 127.0.0.1', hosts, now, authority)
+        // Made again months on, as a home does before its certificate ends: another certificate, the same key and authority.
+        const renewed = authoritySignedCertificate('Althar on 127.0.0.1', hosts, now - 200 * DAY, authority, first.key)
+        assert.notStrictEqual(renewed.certificate, first.certificate)
+        const der = (pem: string) => new X509Certificate(pem).raw.toString('base64url')
+        const paired = {
+          tlsKeyPin: tlsPublicKeyPin(first.certificate),
+          tlsCertificate: der(first.certificate),
+          tlsAuthority: der(authority.certificate),
+        }
+        let requests = 0
+        const handle = (_request: IncomingMessage, response: ServerResponse) => {
+          requests++
+          json(response, { ok: true })
+        }
+        const serving = (made: { certificate: string; key: string }) =>
+          fixture(handle, { cert: Buffer.from(made.certificate), key: Buffer.from(made.key) })
+        const reaches = (home: { origin: string }) =>
+          Effect.flatMap(workspaceHttpsAgent(home.origin, paired), (agent) => httpsJson(home.origin, '/v1/info', agent))
+        const home = yield* serving(renewed)
+        assert.deepStrictEqual(yield* reaches(home), { ok: true })
+        // So does a home serving its new certificate on a listener already open, as it takes it in place.
+        const switched = yield* serving(first)
+        switched.server.setSecureContext({ cert: renewed.certificate, key: renewed.key })
+        assert.deepStrictEqual(yield* reaches(switched), { ok: true })
+        // Each of these is turned away before a byte is sent: another key the same authority signed (the pin),
+        yield* Effect.flip(reaches(yield* serving(authoritySignedCertificate('Althar on 127.0.0.1', hosts, now, authority))))
+        // the pinned key signed by another authority, or by itself (the chain: the home's authority is the only root),
+        const foreign = newAuthority('Althar workspace clients', now)
+        yield* Effect.flip(reaches(yield* serving(authoritySignedCertificate('Althar on 127.0.0.1', hosts, now, foreign, first.key))))
+        yield* Effect.flip(reaches(yield* serving(selfSignedCertificate('Althar on 127.0.0.1', hosts, now, first.key))))
+        // a certificate for another name (the name),
+        yield* Effect.flip(reaches(yield* serving(authoritySignedCertificate('Althar', ['studio.example.com'], now, authority, first.key))))
+        // and one that has ended (its dates).
+        yield* Effect.flip(
+          reaches(yield* serving(authoritySignedCertificate('Althar on 127.0.0.1', hosts, now - 400 * DAY, authority, first.key))),
+        )
+        assert.strictEqual(requests, 2)
+        // A code whose certificate isn't its authority's is no code.
+        yield* Effect.flip(workspaceHttpsAgent(home.origin, { ...paired, tlsAuthority: der(foreign.certificate) }))
+        yield* Effect.flip(workspaceHttpsAgent(home.origin, { ...paired, tlsAuthority: der(first.certificate) }))
+      }),
+    ),
+  )
+
+  it.live('checks the certificate for the name the home was paired at, whatever name routes the connection', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const authority = newAuthority('Althar workspace clients', now)
+        const served = authoritySignedCertificate('Althar on 127.0.0.1', ['127.0.0.1'], now, authority)
+        const der = (pem: string) => new X509Certificate(pem).raw.toString('base64url')
+        const paired = {
+          tlsKeyPin: tlsPublicKeyPin(served.certificate),
+          tlsCertificate: der(served.certificate),
+          tlsAuthority: der(authority.certificate),
+        }
+        const home = yield* fixture((_request, response) => json(response, { ok: true }), {
+          cert: Buffer.from(served.certificate),
+          key: Buffer.from(served.key),
+        })
+        const port = Number(new URL(home.origin).port)
+        // Through a relay: TLS and Host name the relay's name, dialled at its node, and the certificate names the home.
+        const relayed = 'https://h1234.relay.example'
+        const through = yield* workspaceHttpsAgent(relayed, paired, { host: '127.0.0.1', port, workspaceName: '127.0.0.1' })
+        assert.deepStrictEqual(yield* httpsJson(relayed, '/v1/info', through), { ok: true })
+        // Checked for the relay's own name instead, it is turned away.
+        const misnamed = yield* workspaceHttpsAgent(relayed, paired, { host: '127.0.0.1', port })
+        yield* Effect.flip(httpsJson(relayed, '/v1/info', misnamed))
+      }),
+    ),
+  )
+
+  it.live('closes a connection still in its handshake as its request is cancelled and its agent let go', () =>
+    Effect.gen(function* () {
+      // A peer that takes the connection and never answers its TLS.
+      const accepted = yield* Deferred.make<void>()
+      const gone = yield* Deferred.make<void>()
+      const silent = createNetServer((socket) => {
+        Deferred.doneUnsafe(accepted, Exit.void)
+        // Read, and drop, what it sends: the end of a stream is heard only by a socket that reads.
+        socket.resume()
+        socket.once('close', () => Deferred.doneUnsafe(gone, Exit.void))
+      })
+      yield* Effect.promise(() => new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve)))
+      yield* Effect.addFinalizer(() => Effect.sync(() => silent.close()))
+      const address = silent.address()
+      if (address === null || typeof address === 'string') throw new Error('No fixture port')
+      const origin = `https://127.0.0.1:${address.port}`
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          // Its deadline never comes: only letting the agent go closes it.
+          const agent = yield* workspaceHttpsAgent(origin, trust)
+          const asking = yield* Effect.forkChild(httpsJson(origin, '/v1/info', agent).pipe(waitingOn(Effect.never)))
+          yield* Deferred.await(accepted)
+          yield* Fiber.interrupt(asking)
+        }),
+      )
+      // Let go with its agent: the peer sees the connection closed, long before any deadline.
+      yield* Deferred.await(gone)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('lets a connection still in its handshake go as its request is cancelled, with its agent still held', () =>
+    Effect.gen(function* () {
+      const accepted = yield* Deferred.make<void>()
+      const gone = yield* Deferred.make<void>()
+      const silent = createNetServer((socket) => {
+        Deferred.doneUnsafe(accepted, Exit.void)
+        socket.resume()
+        socket.once('close', () => Deferred.doneUnsafe(gone, Exit.void))
+      })
+      yield* Effect.promise(() => new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve)))
+      yield* Effect.addFinalizer(() => Effect.sync(() => silent.close()))
+      const address = silent.address()
+      if (address === null || typeof address === 'string') throw new Error('No fixture port')
+      const origin = `https://127.0.0.1:${address.port}`
+      // Its deadline never comes, and its agent stays: only the cancelled request lets the connection go.
+      const agent = yield* workspaceHttpsAgent(origin, trust)
+      const asking = yield* Effect.forkChild(httpsJson(origin, '/v1/info', agent).pipe(waitingOn(Effect.never)))
+      yield* Deferred.await(accepted)
+      yield* Fiber.interrupt(asking)
+      yield* Deferred.await(gone)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('lets a handshake go at its request’s deadline, with its agent still held', () =>
+    Effect.gen(function* () {
+      const accepted = yield* Deferred.make<void>()
+      const gone = yield* Deferred.make<void>()
+      const silent = createNetServer((socket) => {
+        Deferred.doneUnsafe(accepted, Exit.void)
+        // Read, and drop, what it sends: the end of a stream is heard only by a socket that reads.
+        socket.resume()
+        socket.once('close', () => Deferred.doneUnsafe(gone, Exit.void))
+      })
+      yield* Effect.promise(() => new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve)))
+      yield* Effect.addFinalizer(() => Effect.sync(() => silent.close()))
+      const address = silent.address()
+      if (address === null || typeof address === 'string') throw new Error('No fixture port')
+      const origin = `https://127.0.0.1:${address.port}`
+      // A clock whose waits end when the test says: the request's deadline is the only one it reaches.
+      const deadline = yield* Deferred.make<void>()
+      const agent = yield* workspaceHttpsAgent(origin, trust)
+      const asking = yield* Effect.forkChild(Effect.flip(httpsJson(origin, '/v1/info', agent)).pipe(waitingOn(Deferred.await(deadline))))
+      yield* Deferred.await(accepted)
+      yield* Deferred.succeed(deadline, undefined)
+      yield* Deferred.await(gone)
+      yield* Fiber.join(asking)
+    }).pipe(Effect.scoped),
   )
 
   it.live('bounds both request and response bodies and refuses redirects, non-JSON and interrupted replies', () =>
