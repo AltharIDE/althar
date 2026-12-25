@@ -148,3 +148,20 @@ Left, the native app's own:
 - **The launch's mark, at once onto projects,** asks for a frame each refresh though nothing in it moves until the window is ready. Those frames are also what ends its wait, so it needs a timer in their place.
 
 Not read closely: the window's own views past what they send and what they index; of those, the task's, the project's conversation's, the board's and the home's are the longest.
+
+## The changes, the board, home and a project
+
+`kit-outputs`, `kit-board` and the window's board, home and project views, read on 25 December 2026 by the session that wrote much of them: by kind of fault, not whole. A comment being written on a line, which it found too, is in the table above. Each mend has a test, but where it says none.
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| What was written in a new chat while it started went with it, where it didn't start. | Those words gone. Electron does the same: not changed. | They are in Home's composer, after the words it began with. |
+| An aside that left Scratch by itself while the board was put away flew to a card nobody drew. | The conversation drawn every frame, for good. | It is over after 30 frames. |
+| A thread knew whether its items were the same by their address, which another list can be made at once the first is gone. | Nobody was seen to meet it: a message taken back, or a view cleared, made a list for each draw, so what came next could have stayed undrawn. | It holds the address, and those lists are the same while they say the same. |
+| A new aside that couldn't start, started again with its words, opened over whatever the person had gone to. | Taken from what they read. Electron does the same: not changed. | It opens only where they still wait on it. |
+| Two settled tasks' pull requests closed at once shared one mark. | The first's row free to press again, and only the last's failure said. Electron does the same: not changed. | Each row has its own. |
+| Abandon, asked of a plan that hadn't begun, stayed open as it began. | Work abandoned by a question that doesn't say there is any. Electron does the same: not changed. | The question goes. Its rule has a test, the screen's use of it none. |
+| A row of Up next that left with its menu open or the pointer on it kept both. | Back in the line, its menu opened by itself. | It is a row like any other. |
+| An error dismissed over a project stayed so after it was mended. | The same failure later not said. | It is said again. |
+
+Left, the same in Electron: closing the changes while a comment is being written, by its close or a press outside, loses the words.

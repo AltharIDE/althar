@@ -137,6 +137,21 @@ struct Heard {
 }
 
 /// A thread's items, and what is heard of it now.
+/// The items last worked out of a thread's, the same while they say the same: what is drawn from them is made again only as
+/// they move.
+#[derive(Default)]
+pub struct SameItems(RefCell<Rc<Vec<ThreadItem>>>);
+
+impl SameItems {
+    pub fn items(&self, now: Vec<ThreadItem>) -> Rc<Vec<ThreadItem>> {
+        let mut kept = self.0.borrow_mut();
+        if **kept != now {
+            *kept = Rc::new(now);
+        }
+        kept.clone()
+    }
+}
+
 pub struct LiveThread {
     workspace: Rc<Workspace>,
     thread_id: String,
@@ -148,6 +163,9 @@ pub struct LiveThread {
     rewatched: u64,
     /// Its items as last shown, for what took the place of the window's own copies since.
     followed: RefCell<Rc<Vec<ThreadItem>>>,
+    /// Those with its head's own among them, and with what the person took back marked so.
+    with_own: SameItems,
+    marked: SameItems,
     /// What was sent waits for a session to read it, and is in the queue again where none comes.
     unstarted: RefCell<Option<UnstartedSend>>,
     /// The moves of those it put back, not let go of yet.
@@ -182,6 +200,8 @@ impl LiveThread {
         };
         LiveThread {
             followed: RefCell::default(),
+            with_own: SameItems::default(),
+            marked: SameItems::default(),
             unstarted: RefCell::default(),
             released: Rc::default(),
             thread_id: thread_id.to_owned(),
@@ -334,13 +354,13 @@ impl LiveThread {
         self.follow(conversation, &items, sendings);
         let with = own.and_then(|own| match with_heads_own(sendings, &items, own) {
             Cow::Borrowed(_) => None,
-            Cow::Owned(with) => Some(Rc::new(with)),
+            Cow::Owned(with) => Some(self.with_own.items(with)),
         });
         let items = with.unwrap_or(items);
         if !items.iter().any(|item| conversation.withdrawn(id_of(item))) {
             return items;
         }
-        Rc::new(
+        self.marked.items(
             items
                 .iter()
                 .flat_map(|item| {
