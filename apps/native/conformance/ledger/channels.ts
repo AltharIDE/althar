@@ -77,6 +77,10 @@ export const CHANNELS: Readonly<Record<string, Counterpart>> = {
   'althar:grant-found': { to: 'app/src/window_host.rs#grant_found', by: { spec: 'newProject' } },
   'althar:language-now': { to: 'app/src/window_host.rs#languages', by: { spec: 'language' } },
   'althar:languages-now': { to: 'app/src/window_host.rs#languages', by: { spec: 'language' } },
+  'althar:licences': {
+    to: 'app/src/window_host.rs#licences',
+    by: { unreached: 'No test opens the notices, which a packaged app alone has' },
+  },
   'althar:maximized': { to: 'window/src/views/chrome.rs#maximized', by: { spec: 'window' } },
   'althar:notifications': { to: 'shell/src/attention/mod.rs#notifications_state', by: { test: 'shell/src/attention/mod.rs' } },
   'althar:notifications-settings': {
@@ -126,6 +130,7 @@ export const CHANNELS: Readonly<Record<string, Counterpart>> = {
   'althar:play-sound': { to: 'app/src/window_host.rs#play_sound', by: { unreached: 'No test plays a sound: it needs a Mac’s own' } },
   'althar:port': { to: 'app/src/here.rs#connect', by: { spec: 'startup' } },
   'althar:preferences': { to: 'app/src/window_host.rs#preferences', by: { spec: 'appearance' } },
+  'althar:preferences-kept': { to: 'window/src/shared/window/preferences.rs#set', by: { test: 'window/tests/settings_preferences.rs' } },
   'althar:quit-answer': { to: 'window/src/features/quit/mod.rs#answer', by: { spec: 'quit' } },
   'althar:quit-ask': { to: 'window/src/features/quit/mod.rs#ask', by: { spec: 'quit' } },
   'althar:report': { to: 'window/src/features/report/model.rs#open', by: { test: 'window/tests/around.rs' } },
