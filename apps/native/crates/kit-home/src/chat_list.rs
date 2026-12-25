@@ -360,11 +360,12 @@ fn rows(
         window,
         cx,
     );
-    let items: Vec<_> = chats[near.rows()]
-        .iter()
-        .map(|chat| {
+    let drawn = near.rows();
+    let items: Vec<_> = (chats[drawn.clone()].iter().zip(drawn))
+        .map(|(chat, at)| {
             let current = open == Some(&chat.id);
-            let item = row(list, chat, current, ways, window, cx);
+            // Each is made on its own, to move, so it says which of the rows it is.
+            let item = row(list, chat, current, ways, window, cx).among(at, chats.len());
             // As it fades where it stood, drawn with nothing to press.
             let (list, still) = (list.clone(), chat.clone());
             let copy = move |window: &mut Window, cx: &mut App| {
