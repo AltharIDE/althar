@@ -1,7 +1,7 @@
 //! What a box with a `backdrop-filter` shows: what is drawn under it, blurred.
 //!
-//! A frame that has one is drawn into a texture of its own, as a window's can't be read, a stretch at a time: what is
-//! under the box, then the box from it, then the rest over it; then it is copied to the window. What is under a box is
+//! A frame that has one is drawn into a texture of its own, as a window's can't be read, or in the one the last frame is
+//! kept in, a stretch at a time: what is under the box, then the box from it, then the rest over it; then it is copied to the window. What is under a box is
 //! halved until its blur is a few pixels wide, so the blur costs as little for a wide one as for a narrow one. All of it
 //! is made when a box first shows, its textures are let go with the last, and the rest once none has shown for a while.
 
@@ -238,18 +238,23 @@ impl Backdrops {
         Some(self.frame.insert(frame).view.clone())
     }
 
-    /// Blurs what the frame has under `backdrop`, the frame's `index`th: `None` where none of it is in the window.
+    /// Blurs what the frame, drawn into `window` where it has no texture of its own, has under `backdrop`, the frame's
+    /// `index`th: `None` where none of it is in the window.
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn blur(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
+        window: &wgpu::TextureView,
         index: usize,
         backdrop: &Backdrop,
         size: Size<DevicePixels>,
     ) -> Option<Blurred> {
         let plan = backdrop.plan(size)?;
-        let mut from = self.frame.as_ref()?.view.clone();
+        let mut from = (self.frame.as_ref())
+            .map_or(window, |frame| &frame.view)
+            .clone();
         for (level, half) in plan.halves.iter().enumerate() {
             let levels = self.levels.get_mut(index)?;
             if let Some(target) = fitting(device, self.format, levels.halved.get(level), *half) {

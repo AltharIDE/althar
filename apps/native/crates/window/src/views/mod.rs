@@ -43,6 +43,7 @@ pub use window::{Ask, ProjectsMoved, Screen, WindowView};
 /// Puts in place what the window's views draw with: the kit's fonts and theme. Once, as the app starts.
 pub fn init(cx: &mut App) {
     althar_kit::init(cx);
+    althar_terminal::bind_keys(cx);
     crate::styles::register();
 }
 
