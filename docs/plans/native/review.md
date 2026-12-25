@@ -63,7 +63,7 @@ Most were found by reading. The run's secret given to a page was also seen on th
 
 ## Tried on
 
-At `82be570b5` and the fixes after it: post-merge whole; the engine's live tests on Linux and Windows; the shell's tests, the app's move from Electron and its window's tests on all three systems; every spec on Linux and Windows, one of them (`diffColours`) after a field's limit lost elsewhere was put back. On a Mac, half the specs were still queued as this was written.
+At `82be570b5` and the fixes after it: post-merge whole; the engine's live tests on Linux and Windows; the shell's tests, the app's move from Electron and its window's tests on all three systems; every spec on Linux and Windows, one of them (`diffColours`) after a field's limit lost elsewhere was put back. On a Mac, every spec but `diffColours`, which that run had from before its fix.
 
 The package is made and opens on all three.
 
