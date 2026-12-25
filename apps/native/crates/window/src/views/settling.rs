@@ -15,6 +15,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context, Task, Window};
+#[cfg(feature = "test-hooks")]
+use gpui_kit::{point, px};
 
 /// How long the hand rests before the frame: past the click after a press, the next letter, and a pause between two words,
 /// since a letter typed as it is drawn waits for the whole of it.
@@ -87,15 +89,75 @@ pub fn in_a_moment<V: 'static>(window: &Window, cx: &mut Context<V>) -> Task<()>
 fn whole(window: &mut Window, cx: &mut App) {
     #[cfg(feature = "test-hooks")]
     if checked() {
-        // A countdown's second that turned between the frames compared would be taken for something stale.
-        let stale = althar_words::clock::still(|| window.stale_in_frame(cx));
-        if let Some(stale) = stale {
+        if let Some(stale) = stale(window, cx) {
             eprintln!("stale in the window: {stale}");
         }
         return;
     }
     let _ = cx;
     window.refresh_whole();
+}
+
+/// What the window kept from its last frames that a whole one draws otherwise, and the line it is in; none where that is only
+/// a time that turned meanwhile, "9s" and "10s": the part that says it is drawn as its own second turns, so it is late by
+/// less than one. The check names the first thing that differs, so where a time did, what is stale after it is found by the
+/// next.
+#[cfg(feature = "test-hooks")]
+pub fn stale(window: &mut Window, cx: &mut App) -> Option<String> {
+    // A countdown's second that turned between the frames compared would be taken for something stale.
+    althar_words::clock::still(|| {
+        let stale = window.stale_in_frame(cx)?;
+        let lines = lines_at(&stale, window, cx);
+        // Both frames have a letter there, each in a line that says a time.
+        let times = lines
+            .iter()
+            .flatten()
+            .filter(|line| is_a_time(line))
+            .count();
+        if stale.starts_with("glyph ") && lines.len() == 2 && times == 2 {
+            eprintln!("a time turned in the window: {:?}", lines[1]);
+            return None;
+        }
+        Some(format!("{stale}; in {lines:?}"))
+    })
+}
+
+/// The lines a whole frame has where what is stale was, and where it is.
+#[cfg(feature = "test-hooks")]
+fn lines_at(stale: &str, window: &mut Window, cx: &mut App) -> Vec<Option<String>> {
+    static AT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"\}, bounds: Bounds \{ origin: Point \{ x: (-?[\d.]+) ?px \(scaled\), y: (-?[\d.]+)",
+        )
+        .expect("a pattern")
+    });
+    // Asked for its words, a window draws whole.
+    let kept = window.keeps_painted_text();
+    window.keep_painted_text(true);
+    window.draw(cx).clear(cx);
+    let painted = window.take_painted_text();
+    window.keep_painted_text(kept);
+    let scale = window.scale_factor();
+    (AT.captures_iter(stale))
+        .map(|at| {
+            let [x, y] = [1, 2].map(|side| at[side].parse().map_or(-1., |at: f32| at / scale));
+            // A letter stands a little in from its line's edge, or past it.
+            let at = point(px(x), px(y));
+            (painted.iter())
+                .filter(|line| line.bounds.dilate(px(2.)).contains(&at))
+                .min_by_key(|line| line.text.len())
+                .map(|line| line.text.to_string())
+        })
+        .collect()
+}
+
+/// Whether a line says a time that turns as it is read, and nothing that could be stale but that.
+#[cfg(feature = "test-hooks")]
+fn is_a_time(line: &str) -> bool {
+    static TIME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^(\D* )?(just now|\d+[smhd]( \d+s)?)( ago)?$").expect("a pattern")
+    });
+    TIME.is_match(line)
 }
 
 /// When the store last moved, where what is stale hasn't been looked for since.
@@ -161,6 +223,30 @@ fn checked() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn a_time_that_turned_is_nothing_stale() {
+        for time in [
+            "9s",
+            "Working for 41s",
+            "2m 10s",
+            "1m ago",
+            "just now",
+            "Starts in 20s",
+        ] {
+            assert!(is_a_time(time), "{time}");
+        }
+        for other in [
+            "Latest",
+            "2 things since you looked, 25m ago",
+            "Step 3",
+            "s",
+            "",
+        ] {
+            assert!(!is_a_time(other), "{other}");
+        }
+    }
 
     #[test]
     fn a_hand_that_moves_or_holds_is_not_at_rest() {
