@@ -35,6 +35,7 @@ import { endingLine, printedMore, readable, servingAt, uncoloured } from './left
 import { composeEnvOf, RUN, WORK, workOf } from '../../kit/machine/machine'
 import { addItem, updateItem } from '../../store/threads/threads'
 import { Live } from '../../store/instance/live'
+import { NO_CONTROLLER } from '../../store/records/generations'
 import { change, fact, timestamp } from '../../store/records/records'
 import { shortCommand } from '../../policy/rules/shellCommands'
 import { lineOf, type RunCommand, runOf, type Script, scriptsIn, setupIn } from '../../kit/machine/runCommand'
@@ -911,7 +912,7 @@ export class Launches extends Context.Service<
                 purpose: 'run',
                 executable: spec.command,
                 argsRedacted: JSON.stringify(spec.args),
-                controllerGeneration: 1,
+                controllerGeneration: NO_CONTROLLER,
                 state: 'launching',
                 launchedAt: yield* timestamp,
               })}`

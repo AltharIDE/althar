@@ -444,6 +444,14 @@ observations until reconciled, never current authority. Fence database
 writes and mediated actions, and report unconfirmed external effects
 without claiming exactly-once execution.
 
+The workspace's own store already fences so, without a lease: a run attempt's
+controller generation goes up when a launch takes it over or a resume makes the
+next, a node attempt's move under an older one is refused in one place, and the
+refused write is kept as an observation
+([foundations](../foundations.md#only-the-current-controller-writes-to-a-run)).
+A lease to a runner issues that same generation, with an expiry beside it; it
+adds the mediated actions and the worker's side, not a second number.
+
 Stopping a task cancels its attempts and complete process trees, including
 runs and setup. An unreachable worker shows cancellation as unconfirmed.
 After a host restart, reconcile the journal, process ownership, folder

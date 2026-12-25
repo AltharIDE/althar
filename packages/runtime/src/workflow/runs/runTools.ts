@@ -412,6 +412,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
                 output: JSON.stringify({ externalWait: { ...wait, conditions, instructionCount: instructions.total } }),
               },
               by: 'runTools.waitForExternal',
+              under: current.generation,
             })
             yield* fact({
               projectId: current.projectId,

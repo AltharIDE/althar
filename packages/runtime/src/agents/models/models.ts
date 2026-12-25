@@ -24,6 +24,7 @@ import {
   setDefaultEffort,
   setModelBlocked,
 } from './preferences'
+import { NO_CONTROLLER } from '../../store/records/generations'
 import { change, timestamp } from '../../store/records/records'
 import { SignIns } from '../accounts/signIns'
 import { type Account, Accounts } from '../accounts/accounts'
@@ -508,7 +509,7 @@ export class Models extends Context.Service<
                   purpose: 'probe',
                   executable: transport.spec.command,
                   argsRedacted: JSON.stringify(transport.spec.args),
-                  controllerGeneration: 1,
+                  controllerGeneration: NO_CONTROLLER,
                   state: 'launching',
                   launchedAt: yield* timestamp,
                 })}`

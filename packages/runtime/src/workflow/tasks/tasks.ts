@@ -17,6 +17,7 @@ import { Instance } from '../../store/instance/instance'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { answeredIn, issueCardsWaiting, keepWaitsIn, quickIn, quietChat, undraftedIn } from '../../workspace/tasks/kinds'
 import { Launches } from '../../workspace/launches/launches'
+import { WORKSPACE } from '../../store/records/generations'
 import { moveAttempt } from '../../store/records/nodeAttempts'
 import { Plans } from '../plans/plans'
 import { touchQuestion } from '../../policy/permissions/questions'
@@ -350,6 +351,7 @@ export class Tasks extends Context.Service<
               to: 'cancelled',
               set: { holdReason: null, output: stoppedOutput(attempt.output), endedAt: at },
               by: 'Tasks.suspend',
+              under: WORKSPACE,
             })
             yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
             yield* fact({

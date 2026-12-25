@@ -450,6 +450,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
               } satisfies typeof Hold.Encoded),
             },
             by: 'runCapacity.holdForLimit',
+            under: on.run.generation,
           })
           yield* fact({
             projectId: on.run.projectId,
@@ -790,6 +791,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
               } satisfies typeof Hold.Encoded),
             },
             by: 'runCapacity.holdForConnection',
+            under: on.run.generation,
           })
           yield* fact({
             projectId: on.run.projectId,

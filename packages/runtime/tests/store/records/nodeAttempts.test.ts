@@ -37,6 +37,7 @@ const admitted = (n: number) =>
       nodeId: `node_${hex(n)}`,
       attemptNumber: 1,
       runAttemptId: `ratt_${hex(1)}`,
+      generation: 1,
       input: '{"start":"now"}',
       admittedAt: '2026-11-30T09:00:00.000Z',
     })
@@ -66,8 +67,11 @@ describe('a node attempt’s state', () => {
     const { lines, layer } = logged()
     return Effect.gen(function* () {
       const id = yield* admitted(1)
-      assert.strictEqual(yield* moveAttempt(id, { to: 'running', by: 'Runs.started' }), 2)
-      assert.strictEqual(yield* moveAttempt(id, { to: 'held', set: { holdReason: 'usage_limit' }, by: 'runCapacity.holdForLimit' }), 3)
+      assert.strictEqual(yield* moveAttempt(id, { to: 'running', by: 'Runs.started', under: 1 }), 2)
+      assert.strictEqual(
+        yield* moveAttempt(id, { to: 'held', set: { holdReason: 'usage_limit' }, by: 'runCapacity.holdForLimit', under: 1 }),
+        3,
+      )
       assert.deepStrictEqual(yield* row(id), { state: 'held', holdReason: 'usage_limit', revision: 3 })
       assert.lengthOf(lines, 0)
     }).pipe(Effect.provide(store(layer)))
@@ -77,8 +81,8 @@ describe('a node attempt’s state', () => {
     const { lines, layer } = logged()
     return Effect.gen(function* () {
       const id = yield* admitted(1)
-      yield* moveAttempt(id, { to: 'held', set: { holdReason: 'machine_busy' }, by: 'Runs.waitForPlace' })
-      yield* moveAttempt(id, { to: 'admitted', set: { holdReason: null }, by: 'Runs.startPlaced' })
+      yield* moveAttempt(id, { to: 'held', set: { holdReason: 'machine_busy' }, by: 'Runs.waitForPlace', under: 1 })
+      yield* moveAttempt(id, { to: 'admitted', set: { holdReason: null }, by: 'Runs.startPlaced', under: 1 })
       assert.deepStrictEqual(yield* row(id), { state: 'admitted', holdReason: null, revision: 3 })
       assert.lengthOf(lines, 0)
     }).pipe(Effect.provide(store(layer)))
@@ -103,11 +107,12 @@ describe('a node attempt’s state', () => {
               state: 'failed',
               createdAt: '2026-11-30T09:00:00.000Z',
             })}`
-            yield* moveAttempt(id, { to: 'held', set: { holdReason: 'usage_limit' }, by: 'runCapacity.holdForLimit' })
+            yield* moveAttempt(id, { to: 'held', set: { holdReason: 'usage_limit' }, by: 'runCapacity.holdForLimit', under: 1 })
             yield* moveAttempt(id, {
               to: 'failed',
               set: { holdReason: null, endedAt: '2026-11-30T10:00:00.000Z' },
               by: 'runRecovery.carryOn',
+              under: 1,
             })
             return node?.nodeId ?? ''
           })
@@ -116,17 +121,17 @@ describe('a node attempt’s state', () => {
           Effect.map(sql<{ endedAt: string | null }>`SELECT ended_at FROM node_attempts WHERE id = ${id}`, ([one]) => one?.endedAt)
         const id = yield* admitted(1)
         const node = yield* ended(id)
-        assert.strictEqual(yield* reopenAttempt(id, 'Runs.stuckAsked'), 4)
+        assert.strictEqual(yield* reopenAttempt(id, 'Runs.stuckAsked', 1), 4)
         assert.deepStrictEqual(yield* row(id), { state: 'waiting_attention', holdReason: null, revision: 4 })
         assert.isNull(yield* endOf(id))
         assert.strictEqual(yield* nodeOf(node), 'running')
         // Waiting already, it is no hand-over's to open: left as it is.
-        assert.isUndefined(yield* reopenAttempt(id, 'runRecovery.reopenStuck'))
+        assert.isUndefined(yield* reopenAttempt(id, 'runRecovery.reopenStuck', 1))
         // Another attempt of its node took its place: it stays ended.
         const taken = yield* admitted(2)
         const its = yield* ended(taken)
         yield* sql`UPDATE node_attempts SET node_id = ${its}, attempt_number = 2 WHERE id = ${yield* admitted(3)}`
-        assert.isUndefined(yield* reopenAttempt(taken, 'Runs.stuckAsked'))
+        assert.isUndefined(yield* reopenAttempt(taken, 'Runs.stuckAsked', 1))
         assert.deepStrictEqual(yield* row(taken), { state: 'failed', holdReason: null, revision: 3 })
         assert.strictEqual(yield* endOf(taken), '2026-11-30T10:00:00.000Z')
         assert.strictEqual(yield* nodeOf(its), 'failed')
@@ -134,7 +139,7 @@ describe('a node attempt’s state', () => {
         const skipped = yield* admitted(4)
         const skippedNode = yield* ended(skipped)
         yield* sql`UPDATE nodes SET state = 'cancelled' WHERE id = ${skippedNode}`
-        assert.isUndefined(yield* reopenAttempt(skipped, 'Runs.stuckAsked'))
+        assert.isUndefined(yield* reopenAttempt(skipped, 'Runs.stuckAsked', 1))
         assert.strictEqual((yield* row(skipped))?.state, 'failed')
         assert.strictEqual(yield* nodeOf(skippedNode), 'cancelled')
         assert.lengthOf(lines, 0)
@@ -147,8 +152,8 @@ describe('a node attempt’s state', () => {
     return Effect.gen(function* () {
       // No writer takes one; this test's own move stands for one that would.
       const id = yield* admitted(1)
-      yield* moveAttempt(id, { to: 'succeeded', by: 'Runs.ended' })
-      const running = moveAttempt(id, { to: 'running', by: 'nodeAttempts.test' })
+      yield* moveAttempt(id, { to: 'succeeded', by: 'Runs.ended', under: 1 })
+      const running = moveAttempt(id, { to: 'running', by: 'nodeAttempts.test', under: 1 })
       const refused = yield* Effect.exit(running)
       assert.isTrue(Exit.isFailure(refused) && Cause.hasDies(refused.cause))
       assert.lengthOf(takeRefused(), 1)
@@ -161,14 +166,14 @@ describe('a node attempt’s state', () => {
 
   it.effect('fails as a change did: for an attempt that isn’t there, and where the store refuses what it would be', () =>
     Effect.gen(function* () {
-      const missing = yield* Effect.flip(moveAttempt(`natt_${hex(9)}`, { to: 'running', by: 'Runs.started' }))
+      const missing = yield* Effect.flip(moveAttempt(`natt_${hex(9)}`, { to: 'running', by: 'Runs.started', under: 1 }))
       assert.instanceOf(missing, RowNotFound)
       // Held, an attempt says why; along an edge or off one, the store's check refuses it and nothing changes.
       const id = yield* admitted(1)
-      const refused = yield* Effect.flip(moveAttempt(id, { to: 'held', by: 'runCheckouts.holdForCheckout' }))
+      const refused = yield* Effect.flip(moveAttempt(id, { to: 'held', by: 'runCheckouts.holdForCheckout', under: 1 }))
       assert.strictEqual(refused._tag, 'SqlError')
-      yield* moveAttempt(id, { to: 'running', by: 'Runs.started' })
-      assert.strictEqual((yield* Effect.flip(moveAttempt(id, { to: 'held', by: 'runTools.waitForExternal' })))._tag, 'SqlError')
+      yield* moveAttempt(id, { to: 'running', by: 'Runs.started', under: 1 })
+      assert.strictEqual((yield* Effect.flip(moveAttempt(id, { to: 'held', by: 'runTools.waitForExternal', under: 1 })))._tag, 'SqlError')
       assert.deepStrictEqual(yield* row(id), { state: 'running', holdReason: null, revision: 2 })
     }).pipe(Effect.provide(store(Layer.empty))),
   )

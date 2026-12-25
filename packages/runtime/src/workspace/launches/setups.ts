@@ -17,6 +17,7 @@ import { Instance } from '../../store/instance/instance'
 import { clonePackages, copyInto } from './fromCheckout'
 import { printedMore, uncoloured } from './leftRunning'
 import { type Recorded, recordedOf } from './recordedSetup'
+import { NO_CONTROLLER } from '../../store/records/generations'
 import { change, fact, timestamp } from '../../store/records/records'
 import { composeEnvOf } from '../../kit/machine/machine'
 import { installIn } from '../../kit/machine/runCommand'
@@ -231,7 +232,7 @@ export const runLine = (input: {
         purpose: 'setup',
         executable: spec.command,
         argsRedacted: JSON.stringify(spec.args),
-        controllerGeneration: 1,
+        controllerGeneration: NO_CONTROLLER,
         state: 'launching',
         launchedAt: yield* timestamp,
       })}`

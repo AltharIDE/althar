@@ -31,6 +31,7 @@ import { Agents, RuntimeConfig, type AgentEntry } from '../../store/instance/con
 import { Instance } from '../../store/instance/instance'
 import { Background } from '../../kit/background/background'
 import { Installs, isInstalled } from './installs'
+import { NO_CONTROLLER } from '../../store/records/generations'
 import { change, timestamp } from '../../store/records/records'
 import { redact } from '../../store/artifacts/diagnostics'
 
@@ -297,7 +298,7 @@ export class AgentCatalog extends Context.Service<
               const liveCheck = Effect.gen(function* () {
                 const processId = yield* newId(Ids.process)
                 const spec = entry.definition.launch(adapterNode())
-                yield* sql`INSERT INTO processes ${sql.insert({ id: processId, deviceId: instance.deviceId, runtimeInstanceId: instance.id, purpose: 'probe', executable: spec.command, argsRedacted: redact(JSON.stringify(spec.args)), controllerGeneration: 1, state: 'launching', launchedAt: yield* timestamp })}`
+                yield* sql`INSERT INTO processes ${sql.insert({ id: processId, deviceId: instance.deviceId, runtimeInstanceId: instance.id, purpose: 'probe', executable: spec.command, argsRedacted: redact(JSON.stringify(spec.args)), controllerGeneration: NO_CONTROLLER, state: 'launching', launchedAt: yield* timestamp })}`
                 return yield* qualifyAcp(entry.definition, entry.transport, config.probeRoot, (process) =>
                   change('processes', processId, {
                     pid: process.pid,

@@ -23,6 +23,7 @@ import { isAgentOff } from '../../agents/models/preferences'
 import type { Live } from '../../store/instance/live'
 import { localTimeWords, timeAgain, timeAgainLine, timeLine } from '../../kit/time/localTime'
 import { givesInstructions, instructionsChanged, instructionsInBrief } from '../../policy/instructions'
+import { FIRST_GENERATION } from '../../store/records/generations'
 import { change, fact, timestamp } from '../../store/records/records'
 import { filesForTurn } from '../input/sentFiles'
 import {
@@ -659,7 +660,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const [session] = yield* sql<{
         model: string | null
         effort: string | null
-      }>`SELECT model, effort FROM provider_sessions WHERE id = ${running.sessionId}`
+        controllerGeneration: number | null
+      }>`SELECT model, effort, controller_generation FROM provider_sessions WHERE id = ${running.sessionId}`
       const claimed = yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -690,7 +692,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
               projectId: thread.projectId,
               threadId: thread.threadId,
               providerSessionId: running.sessionId,
-              controllerGeneration: 1,
+              // Its session's: which of the thread's controllers delivered it.
+              controllerGeneration: session?.controllerGeneration ?? FIRST_GENERATION,
               model: session?.model ?? null,
               effort: session?.effort ?? null,
               // What the agent is told, kept so it can always be read back (docs/architecture/03).

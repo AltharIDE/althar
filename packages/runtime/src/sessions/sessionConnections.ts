@@ -41,6 +41,7 @@ import { processes, treeOf } from '../kit/machine/ports'
 import { guardEnv, guardHolds } from '../policy/rules/pushGuard'
 import type { Questions } from '../policy/permissions/questions'
 import type { Setups } from '../workspace/launches/setups'
+import { sessionGeneration } from '../store/records/generations'
 import { change, fact, timestamp } from '../store/records/records'
 import {
   type Brief,
@@ -575,7 +576,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                           purpose: 'other',
                           executable: command,
                           argsRedacted: '[]',
-                          controllerGeneration: 1,
+                          controllerGeneration: yield* sessionGeneration(sessionId),
                           state: 'launching',
                           launchedAt: yield* timestamp,
                         })}`
@@ -654,7 +655,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           purpose: 'agent',
           executable: transport.spec.command,
           argsRedacted: JSON.stringify(transport.spec.args),
-          controllerGeneration: 1,
+          controllerGeneration: yield* sessionGeneration(sessionId),
           state: 'launching',
           launchedAt: yield* timestamp,
         })}`

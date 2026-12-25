@@ -280,6 +280,23 @@ describe('a task’s course', () => {
         (yield* sql<{ n: number }>`SELECT count(*) AS n FROM provider_sessions WHERE thread_id = ${task.threadId}`)[0]?.n,
         2,
       )
+      // The run's new attempt is a controller generation up, and so are the step admitted under it and the session that took
+      // the thread over: what read the run before the stop is refused from then on (store/records/generations.ts).
+      const generations = (table: string, where: string) =>
+        Effect.map(sql.unsafe<{ n: number }>(`SELECT controller_generation AS n FROM ${table} WHERE ${where} ORDER BY rowid`), (rows) =>
+          rows.map((row) => row.n),
+        )
+      assert.deepStrictEqual(yield* generations('run_attempts', `run_id IN (SELECT id FROM runs WHERE task_id = '${task.taskId}')`), [1, 2])
+      assert.deepStrictEqual(
+        yield* generations(
+          'node_attempts',
+          `run_attempt_id IN (SELECT a.id FROM run_attempts a JOIN runs r ON r.id = a.run_id WHERE r.task_id = '${task.taskId}')`,
+        ),
+        [1, 2],
+      )
+      assert.deepStrictEqual(yield* generations('provider_sessions', `thread_id = '${task.threadId}'`), [1, 2])
+      // Each turn says which of the thread's controllers delivered it: its session's generation.
+      assert.deepStrictEqual([...new Set(yield* generations('turn_deliveries', `thread_id = '${task.threadId}'`))], [1, 2])
       assert.deepStrictEqual((yield* shown(task.threadId)).actions, ['stop', 'abandon'])
       // Resuming what runs does nothing, asked of the task or of its run.
       yield* tasks.resume({ envelope: yield* command('task.resume'), taskId: task.taskId })

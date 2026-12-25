@@ -13,6 +13,7 @@ import { Agents, RuntimeConfig } from '../../store/instance/config'
 import { suggestedCoordinator } from '../../agents/models/coordinatorChoice'
 import { Instance } from '../../store/instance/instance'
 import { Limits } from '../../agents/accounts/limits'
+import { NO_CONTROLLER } from '../../store/records/generations'
 import { change, timestamp } from '../../store/records/records'
 import { type ProjectRuleSet, type RuleContext, sayRules } from '../rules/ruleContext'
 import { SignIns } from '../../agents/accounts/signIns'
@@ -135,7 +136,7 @@ export class PermissionJudge extends Context.Service<
                       purpose: 'agent',
                       executable: transport.spec.command,
                       argsRedacted: JSON.stringify(transport.spec.args),
-                      controllerGeneration: 1,
+                      controllerGeneration: NO_CONTROLLER,
                       state: 'launching',
                       launchedAt: yield* timestamp,
                     })}`

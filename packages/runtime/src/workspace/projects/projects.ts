@@ -68,6 +68,7 @@ import {
 import { Instance } from '../../store/instance/instance'
 import { seedRules } from '../../policy/policies'
 import { linkTask } from '../tasks/automated'
+import { WORKSPACE } from '../../store/records/generations'
 import { moveAttempt } from '../../store/records/nodeAttempts'
 import { movePlanFrom } from '../../store/records/planStates'
 import { change, fact, timestamp } from '../../store/records/records'
@@ -1789,7 +1790,7 @@ export class Projects extends Context.Service<
                   SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
                   WHERE e.run_id = ${runRow.id} AND a.state IN ('ready', 'admitted', 'running', 'waiting_attention', 'verifying', 'held', 'reconciling')`
                 for (const attempt of attempts)
-                  yield* moveAttempt(attempt.id, { to: 'cancelled', set: { endedAt: at }, by: 'Projects.remove' })
+                  yield* moveAttempt(attempt.id, { to: 'cancelled', set: { endedAt: at }, by: 'Projects.remove', under: WORKSPACE })
                 const live = yield* sql<{ id: string; kind: 'run_attempts' | 'workflow_executions' }>`
                   SELECT id, 'run_attempts' AS kind FROM run_attempts WHERE run_id = ${runRow.id} AND state = 'active'
                   UNION ALL SELECT id, 'workflow_executions' AS kind FROM workflow_executions WHERE run_id = ${runRow.id} AND state = 'running'`

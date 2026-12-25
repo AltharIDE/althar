@@ -22,6 +22,7 @@ import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { quickIn } from '../../workspace/tasks/kinds'
 import type { LeftBehind } from '../tasks/leftBehind'
 import type { MergeReviews } from '../reviews/mergeReviews'
+import { FIRST_GENERATION, WORKSPACE } from '../../store/records/generations'
 import { moveAttempt } from '../../store/records/nodeAttempts'
 import { roundsNow } from '../../policy/plansAndReviews'
 import { reviewedCommit } from '../changes/pullRequestReview'
@@ -680,7 +681,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               runId,
               attemptNumber: 1,
               deviceId: instance.deviceId,
-              controllerGeneration: 1,
+              controllerGeneration: FIRST_GENERATION,
               controllerInstanceId: instance.id,
               state: 'active',
               startedAt: at,
@@ -912,6 +913,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                     endedAt: at,
                   },
                   by: 'runShipping.ship',
+                  under: WORKSPACE,
                 })
                 yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
                 yield* fact({
@@ -974,7 +976,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               runId,
               attemptNumber: 1,
               deviceId: instance.deviceId,
-              controllerGeneration: 1,
+              controllerGeneration: FIRST_GENERATION,
               controllerInstanceId: instance.id,
               state: 'active',
               startedAt: at,
@@ -1076,6 +1078,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               to: 'running',
               set: { startedAt: yield* timestamp },
               by: 'runShipping.shipEnding',
+              under: run.generation,
             })
             yield* fact({
               projectId: run.projectId,
