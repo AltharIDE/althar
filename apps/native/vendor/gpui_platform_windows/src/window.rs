@@ -7,7 +7,7 @@ use std::{
     rc::{Rc, Weak},
     str::FromStr,
     sync::{Arc, Once, atomic::AtomicBool},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use anyhow::{Context as _, Result};
@@ -1438,10 +1438,16 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
     }
 }
 
+/// When what is handled now was done, in ms that begin again at 0 after 49 days: a press's own time, however late it is heard.
+fn made_at() -> u32 {
+    unsafe { GetMessageTime() as u32 }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ClickState {
     button: Cell<MouseButton>,
-    last_click: Cell<Instant>,
+    /// When the last press was made, by the system's ms.
+    last_click: Cell<u32>,
     last_position: Cell<Point<DevicePixels>>,
     double_click_spatial_tolerance_width: Cell<i32>,
     double_click_spatial_tolerance_height: Cell<i32>,
@@ -1457,7 +1463,7 @@ impl ClickState {
 
         ClickState {
             button: Cell::new(MouseButton::Left),
-            last_click: Cell::new(Instant::now()),
+            last_click: Cell::new(made_at()),
             last_position: Cell::new(Point::default()),
             double_click_spatial_tolerance_width: Cell::new(double_click_spatial_tolerance_width),
             double_click_spatial_tolerance_height: Cell::new(double_click_spatial_tolerance_height),
@@ -1473,7 +1479,7 @@ impl ClickState {
         } else {
             self.current_count.set(1);
         }
-        self.last_click.set(Instant::now());
+        self.last_click.set(made_at());
         self.last_position.set(new_position);
         self.button.set(button);
 
@@ -1502,7 +1508,8 @@ impl ClickState {
     fn is_double_click(&self, new_position: Point<DevicePixels>) -> bool {
         let diff = self.last_position.get() - new_position;
 
-        self.last_click.get().elapsed() < self.double_click_interval.get()
+        let since = made_at().wrapping_sub(self.last_click.get());
+        Duration::from_millis(since.into()) < self.double_click_interval.get()
             && diff.x.0.abs() <= self.double_click_spatial_tolerance_width.get()
             && diff.y.0.abs() <= self.double_click_spatial_tolerance_height.get()
     }
@@ -2043,9 +2050,7 @@ mod tests {
             state.update(MouseButton::Left, point(DevicePixels(0), DevicePixels(0))),
             2
         );
-        state
-            .last_click
-            .update(|it| it - Duration::from_millis(700));
+        state.last_click.update(|it| it.wrapping_sub(700));
         assert_eq!(
             state.update(MouseButton::Left, point(DevicePixels(0), DevicePixels(0))),
             1

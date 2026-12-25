@@ -899,6 +899,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 208. **A row that wraps is no wider than what there is** (`taffy`). Patch 33 had a row sized to its content take what there
     is; one that wraps still took its longest line, though a line's one item may be wider than that. New project's column
     was pushed out of its page by a repository's long name.
+215. **A double-click is told by when it was made** (`gpui_platform_linux`, `gpui_platform_windows`). X11, Wayland and Windows
+     counted a second press by when the window came to hear it, so a long frame between two quick clicks lost a double-click,
+     and two slow ones heard together made one. They go by the time the system gave each; AppKit counts by itself.
 
 ### What the patches don't do yet
 
