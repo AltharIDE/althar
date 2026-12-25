@@ -824,6 +824,24 @@ describe('an automation’s page', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Althar couldn’t run it.')
   })
 
+  it('has a prompt that didn’t go through there again to edit', async () => {
+    const { client } = fakeClient({
+      getAutomation: vi.fn(async () => ({ cursor: 6, automation: automationView() })),
+      changeAutomation: vi.fn(async () => {
+        throw new ApiError({ reason: 'Busy', message: 'Althar couldn’t change it.' })
+      }),
+    })
+    withServices(<Room opening="auto1" />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    const field = screen.getByRole('textbox', { name: 'What each run is asked' })
+    await userEvent.clear(field)
+    await userEvent.type(field, 'Look at every one.')
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await screen.findByRole('alert')
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByRole('textbox', { name: 'What each run is asked' })).toHaveProperty('value', 'Look at every one.')
+  })
+
   it('paused itself: says why, and runs it now or turns it back on from there', async () => {
     const { client } = fakeClient({
       getAutomation: vi.fn(async () => ({
