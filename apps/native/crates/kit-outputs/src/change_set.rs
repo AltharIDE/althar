@@ -118,6 +118,15 @@ type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 /// What opens one file's diff.
 pub type OpenFile = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
+/// How its host says a pull request and its number, where that isn't `PR #12`: GitLab's `MR !12`.
+#[derive(Clone)]
+struct Numbered {
+    short: SharedString,
+    prefix: SharedString,
+    /// The link to one on its host, by its name and the host's.
+    link: fn(&str, &str) -> String,
+}
+
 /// A task's change, as a card.
 #[derive(IntoElement)]
 pub struct ChangeSet {
@@ -130,6 +139,7 @@ pub struct ChangeSet {
     need_actions: Vec<(SharedString, AnyElement)>,
     on_review_diff: Option<Act>,
     on_open_file: Option<OpenFile>,
+    numbered: Option<Numbered>,
     style: StyleRefinement,
 }
 
@@ -145,6 +155,7 @@ impl ChangeSet {
             need_actions: Vec::new(),
             on_review_diff: None,
             on_open_file: None,
+            numbered: None,
             style: StyleRefinement::default(),
         }
     }
@@ -181,6 +192,21 @@ impl ChangeSet {
     ) -> ChangeSet {
         self.need_actions
             .push((kind.into(), action.into_any_element()));
+        self
+    }
+
+    /// How its host says a pull request and its number, where that isn't `PR #12`.
+    pub fn numbered(
+        mut self,
+        short: impl Into<SharedString>,
+        prefix: impl Into<SharedString>,
+        link: fn(&str, &str) -> String,
+    ) -> ChangeSet {
+        self.numbered = Some(Numbered {
+            short: short.into(),
+            prefix: prefix.into(),
+            link,
+        });
         self
     }
 
@@ -239,6 +265,7 @@ fn head(
     id: &ElementId,
     props: &ChangeSetProps,
     push: Option<AnyElement>,
+    own: Option<&Numbered>,
     feel: &MergeFeel,
     window: &mut Window,
     cx: &mut App,
@@ -255,9 +282,11 @@ fn head(
     if !numbered.is_empty() {
         return el(&SET, "head").children(numbered.iter().enumerate().map(|(i, pr)| {
             let n = pr.number.unwrap_or(0);
-            let name = match several {
-                true => t.named(&pr.repo, n as f64),
-                false => t.pr(n as f64),
+            let name = match (own, several) {
+                (Some(own), true) => format!("{} {}{n}", name_of(&pr.repo), own.prefix),
+                (Some(own), false) => format!("{} {}{n}", own.short, own.prefix),
+                (None, true) => t.named(&pr.repo, n as f64),
+                (None, false) => t.pr(n as f64),
             };
             let at: ElementId = (
                 id.clone(),
@@ -273,7 +302,12 @@ fn head(
                 (Some(href), Some(host)) => link(
                     at.clone(),
                     href.clone(),
-                    Some(t.on_host_label(&pr.repo, n as f64, &host.name)),
+                    Some(match own {
+                        Some(own) => {
+                            (own.link)(&format!("{} {}{n}", pr.repo, own.prefix), &host.name)
+                        }
+                        None => t.on_host_label(&pr.repo, n as f64, &host.name),
+                    }),
                     "prLink",
                 )
                 .when_some(brand, |link, brand| {
@@ -1048,7 +1082,15 @@ impl RenderOnce for ChangeSet {
             .is_some_and(|needs| needs.iter().any(|need| &*need.kind == "checks"));
         let root = name_of(props.prs.first().map_or("", |pr| &pr.repo)).to_owned();
         let feel = MergeFeel::new((id.clone(), "feel"), feel_of(props.state));
-        let head = head(&id, &props, self.push, &feel, window, cx);
+        let head = head(
+            &id,
+            &props,
+            self.push,
+            self.numbered.as_ref(),
+            &feel,
+            window,
+            cx,
+        );
         let needs = props
             .needs
             .clone()
@@ -1286,5 +1328,54 @@ mod tests {
         assert!(ready.top() >= ship.bottom(), "{ship:?} {ready:?}");
         // Half the card, less its chevron.
         assert!(ship.size.width > px(300.), "{ship:?}");
+    }
+
+    #[test]
+    fn a_pull_request_is_named_as_its_host_names_it() {
+        let named = |several: bool| {
+            let pr = |repo: &str, n: u32| json!({ "repo": repo, "number": n, "url": format!("https://gitlab.test/{repo}/{n}"), "files": [] });
+            let mut prs = vec![pr("group/api", 12)];
+            if several {
+                prs.push(pr("group/web", 7));
+            }
+            let props: ChangeSetProps = serde_json::from_value(json!({
+                "state": "ready", "host": { "name": "GitLab", "brand": "gitlab" }, "prs": prs,
+            }))
+            .expect("props");
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let card =
+                    ChangeSet::new("change", props.clone())
+                        .numbered("MR", "!", |name, host| format!("Open {name} on {host}"));
+                div().w(px(420.)).child(card).into_any_element()
+            });
+            crate::harness::read(cx);
+            let links: Vec<String> = crate::harness::nodes(cx)
+                .iter()
+                .filter(|one| one.node.role() == Role::Link)
+                .filter_map(|one| one.node.label().map(str::to_owned))
+                .collect();
+            let said: Vec<String> = cx.update(|window, _| {
+                let lines = althar_kit::observe::painted_text(window).into_iter();
+                lines.map(|line| line.text.to_string()).collect()
+            });
+            let said = said.join("\n");
+            (links, said)
+        };
+        let (links, said) = named(false);
+        assert_eq!(links, ["Open group/api !12 on GitLab"]);
+        assert!(said.contains("MR !12") && !said.contains('#'), "{said}");
+        let (links, said) = named(true);
+        assert_eq!(
+            links,
+            [
+                "Open group/api !12 on GitLab",
+                "Open group/web !7 on GitLab"
+            ]
+        );
+        assert!(
+            said.contains("api !12") && said.contains("web !7"),
+            "{said}"
+        );
     }
 }

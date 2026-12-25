@@ -41,7 +41,7 @@ use gpui_kit::{
 };
 
 use self::dialogs::undo_dialog;
-use super::calls_view::Take;
+use super::calls_view::{Refused, Take};
 use super::changes_view::{OpensIn, changes};
 use super::chosen_faces::{choose_face, chosen_face};
 use super::composer_view::{AsideParts, ComposerPane};
@@ -55,6 +55,7 @@ use super::review_outcomes::ReviewOutcomes;
 use super::rounds_view::{DrawnBlock, Revealed, Rounds};
 use super::standing::{Face, calls_of, opening_face};
 use super::started_view::{Opens, board_of, counts_down};
+use crate::data::agent_renames::AgentRenames;
 use crate::features::browser::host::{open_run, opens, opens_links, reopen, toggle};
 use crate::features::browser::opener::{
     ConversationRuns, Links, PageRun, is_local_address, run_cards_of,
@@ -192,6 +193,7 @@ pub struct TaskScreen {
     /// Its workspace's name, where that is another computer's.
     away: Option<String>,
     live: Entity<Live>,
+    renames: AgentRenames,
     goes: Goes,
     holds: Holds,
     saved: Saved,
@@ -241,7 +243,7 @@ pub struct TaskScreen {
     /// Bots trusted from the thread, by the item each spoke in.
     trusting: BTreeMap<String, Trusting>,
     /// Answers that didn't go through, by call: its card starts afresh.
-    refused: HashMap<String, usize>,
+    refused: HashMap<String, Refused>,
     /// The local causes its coordinator was asked to fix here, from the press on.
     fixing: Vec<String>,
     renaming: bool,
@@ -511,6 +513,7 @@ impl TaskScreen {
             workspace: workspace.id.clone(),
             away: None,
             holds: Holds::new(workspace),
+            renames: live.read(cx).renames(),
             live,
             goes,
             saved,
@@ -787,7 +790,7 @@ impl TaskScreen {
         if !self.shown && self.thread.is_some() {
             return;
         }
-        let workspace = self.live.read(cx).workspace().clone();
+        let workspace = self.model.workspace().clone();
         let synced = workspace.synced();
         let snapshot = synced.snapshot();
         if self.task.is_none() {
@@ -814,7 +817,7 @@ impl TaskScreen {
         let Some(project) = self.project.as_ref().filter(|_| self.shown) else {
             return;
         };
-        let workspace = self.live.read(cx).workspace().clone();
+        let workspace = self.model.workspace().clone();
         let synced = workspace.synced();
         let board = synced
             .store()
@@ -855,7 +858,7 @@ impl TaskScreen {
 
     /// Reads the next earlier page: done once read, or failed with why, for the screen to say.
     pub fn read_earlier(&mut self, cx: &mut Context<TaskScreen>) -> Task<()> {
-        let workspace = self.live.read(cx).workspace().clone();
+        let workspace = self.model.workspace().clone();
         self.earlier.begin();
         cx.notify();
         let older = older_page(&workspace, &self.key());
@@ -1291,7 +1294,7 @@ impl TaskScreen {
             foot.update(cx, |foot, _| foot.set_at(at));
             return foot.clone();
         }
-        let workspace = self.live.read(cx).workspace().clone();
+        let workspace = self.model.workspace().clone();
         let (project, saved) = (head.project.id.clone(), self.saved.clone());
         let (task, model) = (head.task.id.clone(), self.model.clone());
         // This task's run again, its card in this thread; another's, from the line.

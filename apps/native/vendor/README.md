@@ -856,6 +856,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     operations until it is finished (`Scene::put_together_once`). It was put together in new room each time, and is now in
     what the last one left. Every entity read was told off and told again, and every element's state was moved from one
     frame's table to the next's: now only those that came or went are.
+204. **A line a LayoutUnit over its room is whole** (`gpui`). Chromium wraps and cuts a line where it is more than a 64th of a
+    device pixel over the width it has (`LineBreaker::AvailableWidthToFit`); GPUI's text did a 2048th over. A title beside
+    words that give way first lost its last letter to "…" though it fitted, as a flex item's share is truncated to a
+    LayoutUnit here and rounded to one there: a line that is cut has one more.
 
 ### What the patches don't do yet
 

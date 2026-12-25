@@ -21,6 +21,7 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 use super::hand::pointer;
+use super::key::Pressed;
 
 /// Nothing drawn for this long is rest.
 const QUIET: Duration = Duration::from_millis(350);
@@ -97,9 +98,17 @@ impl Hand<'_> {
                 Keystroke::parse_with_os(key, os).map_err(|why| why.to_string())?
             }
         };
+        let mut pressed = None;
         self.does(|window, cx| {
-            window.dispatch_keystroke(keystroke, cx);
-        })
+            pressed = Pressed::of(&keystroke, window);
+            if pressed.is_none() {
+                window.dispatch_keystroke(keystroke, cx);
+            }
+        })?;
+        if let Some(pressed) = pressed {
+            pressed.sent();
+        }
+        Ok(())
     }
 
     async fn waits(&self, lasts: Duration) {

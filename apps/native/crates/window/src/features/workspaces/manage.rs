@@ -17,6 +17,8 @@ use althar_client::elsewhere::model::{
 use althar_words::words;
 use futures_lite::future::BoxedLocal;
 
+use crate::shared::words::device;
+
 /// What Manage workspaces reaches of the app's workspaces.
 pub trait WorkspacesHost {
     /// What the chip's menu and Manage workspaces show, as it stands now.
@@ -83,12 +85,12 @@ pub fn opened_ago(at: Option<i64>, now: i64) -> String {
     text.days_ago((minutes / 60.0 / 24.0).round())
 }
 
-/// Where a workspace is, as its row says beneath its name: the SSH target, the workspace's address, or the distro.
+/// Where a workspace is, as its row says beneath its name: the SSH target, the workspace's address, or WSL on this PC.
 pub fn where_of(workspace: &RemoteWorkspace) -> String {
     match &workspace.reach {
         Reach::Ssh { ssh } => ssh.target.clone(),
         Reach::Https { https } => https.origin.clone(),
-        Reach::Wsl { wsl } => wsl.distro.clone(),
+        Reach::Wsl { .. } => words().app.connections.wsl.r#where(device().this),
     }
 }
 
