@@ -42,6 +42,7 @@ pub struct Launch {
     id: ElementId,
     ready: bool,
     quick: bool,
+    over: Option<Box<dyn Fn()>>,
 }
 
 impl Launch {
@@ -50,12 +51,19 @@ impl Launch {
             id: id.into(),
             ready: false,
             quick: false,
+            over: None,
         }
     }
 
     /// What it opens onto is ready: once the mark is up, it opens.
     pub fn ready(mut self, ready: bool) -> Launch {
         self.ready = ready;
+        self
+    }
+
+    /// Told once it has gone, and in each frame drawn after.
+    pub fn on_over(mut self, over: impl Fn() + 'static) -> Launch {
+        self.over = Some(Box::new(over));
         self
     }
 
@@ -150,6 +158,9 @@ impl RenderOnce for Launch {
             if !playing.update(cx, |playing, _| std::mem::replace(&mut playing.gone, true)) {
                 LightFrame::let_go(cx);
                 Picture::let_go([drawing(SETTLED, None, size, live).0.as_str()], cx);
+            }
+            if let Some(over) = &self.over {
+                over();
             }
             return div().absolute().into_any_element();
         };
