@@ -423,6 +423,18 @@ describe('an automation’s page', () => {
       automationId: 'auto1',
       definition: expect.objectContaining({ name: 'Review of the morning' }),
     })
+    // One that didn't go through is what the next rename opens on.
+    const rename = async () => {
+      await userEvent.click(screen.getByRole('button', { name: 'More' }))
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+      return screen.findByRole('textbox', { name: 'Name' })
+    }
+    vi.mocked(client.changeAutomation).mockRejectedValueOnce(new ApiError({ reason: 'SqlError', message: 'Althar couldn’t record that.' }))
+    await userEvent.clear(await rename())
+    await userEvent.keyboard('Evening{Enter}')
+    expect(await screen.findByText('Althar couldn’t record that.')).toBeTruthy()
+    expect(await rename()).toHaveProperty('value', 'Evening')
+    await userEvent.keyboard('{Escape}')
 
     await userEvent.click(screen.getByRole('switch', { name: 'Allow everything' }))
     expect(client.changeAutomation).toHaveBeenLastCalledWith({
