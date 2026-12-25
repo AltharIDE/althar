@@ -11,9 +11,16 @@ pub(crate) struct KeptFrame {
     /// What of a scene is drawn again, kept for its room.
     pub(crate) part: Scene,
     empties: Empties,
-    /// What a part that moves goes through, as a texture can't be copied over itself.
+    /// What a part that moves goes through, as a texture can't be copied over itself: as large as a list or a thread that
+    /// scrolls, and let go of once frames have come for a while in which none does.
     through: Option<wgpu::Texture>,
+    /// How many frames have moved nothing since the last that did.
+    still: u8,
 }
+
+/// After how many frames in a row that move nothing what a part goes through is let go of: past those between two notches of
+/// a wheel, and fewer than a scrollbar takes to fade once a list is left.
+const STILL: u8 = 8;
 
 /// Sets what is in the scissor to one colour, whatever was there, as clearing a target does all of it.
 struct Empties(wgpu::RenderPipeline);
@@ -62,6 +69,7 @@ impl KeptFrame {
             part: Scene::default(),
             empties: Empties::new(device, format, depth),
             through: None,
+            still: 0,
         }
     }
 
@@ -69,6 +77,19 @@ impl KeptFrame {
         self.texture.width() == size.width.0 as u32
             && self.texture.height() == size.height.0 as u32
             && self.texture.format() == format
+    }
+
+    /// Hears of each frame, and whether it moves a part.
+    pub(crate) fn drawn(&mut self, moves: bool) {
+        self.still = if moves { 0 } else { self.still.saturating_add(1) };
+        if self.still >= STILL {
+            self.through = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_way(&self) -> bool {
+        self.through.is_some()
     }
 
     /// Has what a part this large goes through.
