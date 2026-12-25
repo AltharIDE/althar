@@ -887,6 +887,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 209. **A row that wraps is no wider than what there is** (`taffy`). Patch 33 had a row sized to its content take what there
     is; one that wraps still took its longest line, though a line's one item may be wider than that. New project's column
     was pushed out of its page by a repository's long name.
+210. **A keycap and a sign with a skin tone are one emoji on Windows too** (`gpui`, `gpui_platform_windows`,
+    `gpui_renderer_wgpu`). 1️⃣ was the words' own 1 in an empty box, and ✍🏾 a hand and a swatch: DirectWrite took each
+    character from the first font that has it. What Linux draws as one emoji (patches 132 and 197) is asked of Segoe UI
+    Emoji there, by the same rule, now `gpui::emoji_clusters`.
 
 ### What the patches don't do yet
 

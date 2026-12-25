@@ -1,4 +1,5 @@
 mod bidi;
+mod emoji;
 mod font_fallbacks;
 mod font_features;
 mod letter_spacing;
@@ -6,6 +7,7 @@ mod line;
 mod line_layout;
 mod line_wrapper;
 
+pub use emoji::emoji_clusters;
 pub use bidi::{Bidi, has_right_to_left, reading_levels, starts_at_right};
 pub use font_fallbacks::*;
 pub use font_features::*;

@@ -549,7 +549,12 @@ fn row_of(
         .on_click(move |_, window, cx| press(&chosen, window, cx));
     let head = el(&STYLES, "head")
         .tag("span")
-        .child(el(&STYLES, "title").tag("span").text(row.title.clone()))
+        .child(
+            el(&STYLES, "title")
+                .attr("dir", "auto")
+                .tag("span")
+                .text(row.title.clone()),
+        )
         .child(el(&STYLES, tone_of(row.state)).tag("span").text(state));
     let mut item = el(&STYLES, "row")
         .id((id.clone(), format!("row-{index}")))

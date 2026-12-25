@@ -229,7 +229,12 @@ pub(super) fn still(tab: &ProjectTab, current: bool) -> AnyElement {
                         .running(tab.running),
                 ),
             )
-            .child(el(&STYLES, "name").tag("span").text(tab.name.clone())),
+            .child(
+                el(&STYLES, "name")
+                    .attr("dir", "auto")
+                    .tag("span")
+                    .text(tab.name.clone()),
+            ),
     );
     if current {
         li = li.class(&STYLES, "current");
