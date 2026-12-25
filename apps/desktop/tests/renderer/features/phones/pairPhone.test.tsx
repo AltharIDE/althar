@@ -204,6 +204,21 @@ describe('pairing a phone from the workspaces menu', () => {
     expect(await screen.findByText('Pixel 9')).toBeTruthy()
   })
 
+  it('reads the phones again where the workspace says to read afresh, after a while away', async () => {
+    let clients = [iPhone]
+    const { client, emit } = fakeClient({
+      getPhoneAccess: vi.fn(async () => ({ origin: 'https://studio.example:6769', switchable: false, on: true })),
+      createPairingCode: vi.fn(async () => made()),
+      listClientDevices: vi.fn(async () => ({ clients, next: null })),
+    })
+    withServices(<PhonesDialog workspace="studio" onClose={() => undefined} />, client)
+    await screen.findByText('iPhone')
+    clients = [iPhone, pixel]
+    const log = `home_${'1'.repeat(32)}`
+    act(() => emit({ _tag: 'SnapshotRequired', log, why: 'too_old', position: { log, sequence: 9, checkpoint: '9'.repeat(32) } }))
+    expect(await screen.findByText('Pixel 9')).toBeTruthy()
+  })
+
   it('keeps a removed device hidden when the list can’t be read again after', async () => {
     let reads = 0
     const { client } = fakeClient({

@@ -197,7 +197,9 @@ function Behind({
         ))}
       </span>
       <span className={s.name}>{name}</span>
-      <span className={s.note}>{t.either(services.map((service) => service.name))}</span>
+      <span className={s.note}>
+        <span className={s.names}>{t.either(services.map((service) => service.name))}</span>
+      </span>
       <span className={s.end}>
         <Menu
           label={label}

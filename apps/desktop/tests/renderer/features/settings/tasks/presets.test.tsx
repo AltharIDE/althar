@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -60,6 +60,35 @@ describe('presets in Settings', () => {
         projectOnly: false,
       }),
     )
+  })
+
+  it('stays open with what is written after Save, to be saved too, and closes once nothing is', async () => {
+    const kept: Array<() => void> = []
+    const editPreset = vi.fn(() => new Promise<void>((done) => kept.push(done)))
+    const { client } = fakeClient({ listPresets: vi.fn(async () => [builtIn, own]), editPreset })
+    withServices(<PresetsSection />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    await userEvent.type(screen.getByLabelText(/Brief/), 'Keep it small.')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await userEvent.type(screen.getByLabelText(/Brief/), ' Ask first.')
+    await act(async () => kept.shift()?.())
+    expect(screen.getByLabelText(/Brief/)).toHaveProperty('value', 'Keep it small. Ask first.')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await act(async () => kept.shift()?.())
+    await waitFor(() => expect(screen.queryByLabelText(/Brief/)).toBeNull())
+  })
+
+  it('leaves another preset opened since open as the one before it is saved', async () => {
+    const kept: Array<() => void> = []
+    const editPreset = vi.fn(() => new Promise<void>((done) => kept.push(done)))
+    const { client } = fakeClient({ listPresets: vi.fn(async () => [builtIn, own]), editPreset })
+    withServices(<PresetsSection agents={agents} />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Tune' }))
+    await userEvent.type(screen.getByLabelText(/Brief/), 'Three directions.')
+    await act(async () => kept.shift()?.())
+    expect(screen.getByLabelText(/Brief/)).toHaveProperty('value', 'Three directions.')
   })
 
   it('tunes a built-in one as the person’s own: its lead, reviewer and brief, each picked for every task until set', async () => {

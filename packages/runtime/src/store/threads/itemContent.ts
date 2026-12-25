@@ -255,9 +255,11 @@ const Arrival = Schema.Struct({
   passed: kept(Schema.NullOr(Schema.Number)),
   failed: kept(Schema.NullOr(Schema.Number)),
   failing: kept(Schema.Array(Schema.Unknown)),
+  optional: kept(Schema.Array(Schema.Unknown)),
   logs: kept(Schema.Array(Schema.Unknown)),
   url: Words,
   outsider: Flag,
+  bot: kept(Kept({ login: Text, name: Text, trusted: Flag })),
 })
 
 /** A question an agent asked, by its call (`attention_requests`), where its answer is kept. */

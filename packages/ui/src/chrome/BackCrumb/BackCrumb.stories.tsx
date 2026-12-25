@@ -16,6 +16,25 @@ export const Default: Story = {}
 /** Only the way back. */
 export const JustBack: Story = { args: { task: undefined, title: undefined } }
 
+/** A project's name with no space to break at is cut, and leaves the title its room. */
+export const LongProject: Story = {
+  args: { to: 'RefundsForPartnersWhoNeverPickUpThePhone'.repeat(5), title: 'RetryTheCheckoutCallOnceItFailed'.repeat(6) },
+  decorators: [
+    (Story) => (
+      <div style={{ display: 'flex', width: 640 }}>
+        <Story />
+      </div>
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const bar = within(canvasElement).getByRole('navigation')
+    await expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth)
+    const back = within(bar).getByRole('button', { name: /^Back to / })
+    await expect(back.getBoundingClientRect().width).toBeLessThanOrEqual(240)
+    await expect(back.scrollWidth).toBeLessThanOrEqual(back.clientWidth)
+  },
+}
+
 export const GoingBack: Story = {
   play: async ({ args, canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Back to Kestrel' }))

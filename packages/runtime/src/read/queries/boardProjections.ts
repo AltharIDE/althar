@@ -28,20 +28,33 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Boa
 const KEEP = 1_000
 
 export const boardProjections = Effect.gen(function* () {
-  const requested = new Set<string>()
+  /** Those to look at again, by whether a screen shows them now, in the order they were asked for. */
+  const requested = new Map<string, { onScreen: boolean }>()
+  /** Those looked at since, that wait for the watcher's next round to say what came out. */
+  const looked = new Set<string>()
+  /** Those whose task moved, as the record says, after they were last written: not shown until they are looked at. */
+  const behind = new Set<string>()
   const checked = new Map<string, number>()
   const decoded = new Map<string, { readonly json: string; readonly cards: ReadonlyArray<BoardTask> }>()
   const wake = yield* Queue.sliding<void>(1)
+  const asks = yield* Queue.sliding<void>(1)
+  const ask = (id: string, onScreen: boolean) => {
+    const already = requested.get(id)
+    if (already === undefined) requested.set(id, { onScreen })
+    else if (onScreen) already.onScreen = true
+  }
 
   return {
-    read: <E, R>(row: BoardRow, fromFacts: Effect.Effect<ReadonlyArray<BoardTask>, E, R>) =>
+    /** A card as it was last written, or from the record, looked at again after: first where a screen shows it (`onScreen`). */
+    read: <E, R>(row: BoardRow, fromFacts: Effect.Effect<ReadonlyArray<BoardTask>, E, R>, onScreen = false) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
-        if (!requested.has(row.id) && now - (checked.get(row.id) ?? -Infinity) >= 10_000) {
-          requested.add(row.id)
-          yield* Queue.offer(wake, undefined)
+        if (requested.has(row.id)) ask(row.id, onScreen)
+        else if (!looked.has(row.id) && now - (checked.get(row.id) ?? -Infinity) >= 10_000) {
+          ask(row.id, onScreen)
+          yield* Queue.offer(asks, undefined)
         }
-        if (row.view != null) {
+        if (row.view != null && !behind.has(row.id)) {
           const old = decoded.get(row.id)
           const cards = old?.json === row.view ? old.cards : Option.getOrUndefined(decode(row.view))
           if (cards !== undefined) {
@@ -52,18 +65,57 @@ export const boardProjections = Effect.gen(function* () {
             if (cards.every((card) => standsFor(card, row))) return cards
           }
         }
-        // A new profile or task can show durable facts while the first Git read runs.
+        // A new profile or task, a card kept by another version that this one can't read, or one whose task moved since it was
+        // kept, shows durable facts while the first Git read runs.
         return yield* fromFacts
       }),
-    pending: (maximum: number) => [...requested].slice(0, maximum),
-    /** What a card asked for wakes, besides the record growing. */
+    /** These cards were written before the last changes of their tasks: each is looked at again, and not shown as it was. */
+    movedSince: (ids: Iterable<string>) =>
+      Effect.gen(function* () {
+        for (const id of ids) {
+          behind.add(id)
+          ask(id, false)
+        }
+        if (requested.size > 0) yield* Queue.offer(asks, undefined)
+      }),
+    pending: (maximum: number) => [...requested.keys()].slice(0, maximum),
+    /** What a card asked for offers to, for who looks at them. */
+    asks: asks as Queue.Dequeue<void>,
+    /**
+     * The next to look at, which `looks` has from then: one a screen shows of a task at work or waiting on the person
+     * (`pressing`), then one that is either, then the rest, each in the order they were asked for. Where more wait it is
+     * offered to `asks` again, so whoever else looks takes one too.
+     */
+    next: (pressing: (id: string) => boolean) => {
+      let first: string | undefined
+      let least = 3
+      for (const [id, { onScreen }] of requested) {
+        const rank = 2 - Number(onScreen) - Number(pressing(id))
+        if (rank < least) [first, least] = [id, rank]
+        if (rank === 0) break
+      }
+      if (first !== undefined) requested.delete(first)
+      if (requested.size > 0) Queue.offerUnsafe(asks, undefined)
+      return first
+    },
+    /** One was looked at: the watcher's next round says what came out. */
+    lookedAt: (id: string) =>
+      Effect.suspend(() => {
+        looked.add(id)
+        return Queue.offer(wake, undefined)
+      }),
+    /** Those looked at that no round has said yet. */
+    looked: (): Iterable<string> => looked,
+    /** What a card looked at wakes, besides the record growing. */
     wakes: wake as Queue.Dequeue<void>,
-    /** Over at once while a card asked for waits; else as `woken` is. */
-    wait: (woken: Effect.Effect<void>) => (requested.size === 0 ? woken : Effect.void),
+    /** Over at once while a card looked at waits; else as `woken` is. */
+    wait: (woken: Effect.Effect<void>) => (looked.size === 0 ? woken : Effect.void),
     forget: (id: string) => decoded.delete(id),
     checked: (id: string) =>
       Effect.gen(function* () {
         requested.delete(id)
+        looked.delete(id)
+        behind.delete(id)
         checked.delete(id)
         checked.set(id, yield* Clock.currentTimeMillis)
         const oldest = checked.keys().next().value
@@ -78,6 +130,19 @@ export const putProjection = (taskId: string, json: string) =>
     yield* sql`INSERT INTO board_card_views (task_id, view)
     SELECT id, ${json} FROM tasks WHERE id = ${taskId}
     ON CONFLICT (task_id) DO UPDATE SET view = excluded.view WHERE board_card_views.view != excluded.view`
+  })
+
+/** How far the record had been read for the cards as they are written; none where no runtime said it yet. */
+export const cardsAsOf = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const [row] = yield* sql<{ cursor: number }>`SELECT cursor FROM board_cards_as_of`
+  return row?.cursor
+})
+
+export const putCardsAsOf = (cursor: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`INSERT INTO board_cards_as_of (one, cursor) VALUES (1, ${cursor}) ON CONFLICT (one) DO UPDATE SET cursor = excluded.cursor`
   })
 
 export const boardRows = (projectId: string, deviceId: string, settled: number, cached: boolean) =>

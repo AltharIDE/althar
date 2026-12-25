@@ -13,5 +13,6 @@
 }
 .kv dd {
   margin: 0;
+  overflow-wrap: anywhere;
   color: var(--t-1);
 }

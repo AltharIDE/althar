@@ -33,6 +33,8 @@ const BEFORE_0110 = [
   'DROP INDEX repository_trust_file',
   'DROP TABLE repository_trust',
   "DELETE FROM vocab_aggregate_type WHERE word = 'repository_trust'",
+  'DELETE FROM schema_migrations WHERE migration_id = 131',
+  'DROP TABLE board_cards_as_of',
   'DELETE FROM schema_migrations WHERE migration_id = 130',
   'DROP INDEX record_events_no_report',
   'DROP INDEX thread_items_pictures',

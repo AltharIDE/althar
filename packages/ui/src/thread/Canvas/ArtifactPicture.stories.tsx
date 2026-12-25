@@ -43,6 +43,23 @@ export const Published: Story = {
   },
 }
 
+/** A name and a note with no space to break at: the name is cut, the note broken, and the thread is no wider for them. */
+export const LongWords: Story = {
+  args: { title: 'ScreensForTheStoreListing'.repeat(8), note: 'https://partners.example/screens/'.repeat(8) },
+  play: async ({ canvasElement }) => {
+    const picture = within(canvasElement).getByRole('figure')
+    await expect(picture.scrollWidth).toBeLessThanOrEqual(picture.clientWidth)
+  },
+}
+
+/** Named in Arabic, its note in Hebrew: each reads from its right. */
+export const FromTheRight: Story = {
+  args: { title: 'شاشات المتجر v2', note: 'לקטות המסך, והסימן החדש.' },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTitle('شاشات المتجر v2')).toHaveAttribute('dir', 'auto')
+  },
+}
+
 /** Its chat at work on the next version: the latest still shows, the caption says what is coming. */
 export const DrawingNext: Story = {
   args: { version: 2, drawing: true },
