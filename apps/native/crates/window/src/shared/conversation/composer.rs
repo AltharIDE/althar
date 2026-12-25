@@ -166,6 +166,11 @@ impl<S: Head> Composer<S> {
         self.conversation.session()
     }
 
+    /// What a `/` picks is told to `scope`, the composer's own, which alone draws it.
+    pub fn picks_heard_by(&self, scope: &Scope) {
+        self.picks.heard_by(scope);
+    }
+
     /// The picks as the thread, the agent and its session stand now.
     fn picks_now(&self) -> &Picks {
         self.picks.set_about(
