@@ -1877,6 +1877,8 @@ pub struct Window {
     /// Incremented every time focus moves. Used to invalidate a
     /// pending keyboard activation state when focus changes.
     pub(crate) focus_generation: u64,
+    /// Which frame is being drawn, counted from the window's first.
+    pub(crate) frame_serial: u64,
     pending_input: Option<PendingInput>,
     pending_modifier: ModifierState,
     pub(crate) pending_input_observers: SingleSubscriberSet<AnyObserver>,
@@ -3349,6 +3351,7 @@ impl Window {
             tab_place: None,
             focus_enabled: true,
             focus_generation: 0,
+            frame_serial: 0,
             pending_input: None,
             pending_modifier: ModifierState::default(),
             pending_input_observers: SingleSubscriberSet::new(),
@@ -5231,6 +5234,7 @@ impl Window {
     }
 
     fn draw_frame_now(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        self.frame_serial += 1;
         // Drain every draw in profiler builds so a previous frame's
         // first-invalidation timestamp can't be attributed to this one.
         #[cfg(feature = "profiler")]
