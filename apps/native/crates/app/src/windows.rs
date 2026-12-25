@@ -35,6 +35,7 @@ use gpui_kit::{
 use crate::elsewhere_host::ElsewhereHost;
 #[cfg(feature = "test-hooks")]
 use crate::hooks;
+use crate::opening::UnderWay;
 use crate::places::Places;
 use crate::slow_frames;
 use crate::{
@@ -96,8 +97,8 @@ pub(crate) struct Windows {
     active: Cell<Option<WindowId>>,
     /// When a window last couldn't be drawn.
     broke: Cell<Option<Instant>>,
-    /// Workspaces whose OS window is opening: asked for again meanwhile, none opens twice.
-    opening: RefCell<Vec<String>>,
+    /// The OS windows opening: a workspace asked for again meanwhile opens none twice.
+    opening: UnderWay<Entity<Frame>, AnyWindowHandle>,
     /// What waits for this computer's window to be open.
     once_here: RefCell<Vec<Then>>,
 }
@@ -170,7 +171,7 @@ impl Shell {
         bounds: Bounds<Pixels>,
         cx: &mut App,
     ) {
-        if self.windows.opening.borrow().iter().any(|one| one == id) {
+        if self.windows.opening.has(id) {
             return;
         }
         self.set_up_windows(cx);
@@ -208,7 +209,7 @@ impl Shell {
         bounds: WindowBounds,
         cx: &mut App,
     ) {
-        self.windows.opening.borrow_mut().push(id.to_owned());
+        let nth = self.windows.opening.begins(id, frame.clone());
         let dressed = self.chrome.now();
         let (titlebar, decorations) =
             chrome::dress(&dressed, words().kit.chrome.project_tabs.althar.to_owned());
@@ -229,6 +230,7 @@ impl Shell {
         let launch = self.services.launch().clone();
         let log = self.services.log().clone();
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+            shell.windows.opening.made(nth, window.window_handle());
             let made = window.window_handle().window_id().as_u64();
             launch.mark("renderer-entry", None, Some(made));
             quiet::clear(window);
@@ -289,7 +291,10 @@ impl Shell {
         let (shell, id) = (self.clone(), id.to_owned());
         cx.spawn(async move |cx: &mut AsyncApp| {
             let opened = opening.await;
-            shell.windows.opening.borrow_mut().retain(|one| *one != id);
+            // One that couldn't be drawn from its first frame has closed, and opens again by now (`panicked`).
+            if !shell.windows.opening.ends(nth) {
+                return;
+            }
             match opened {
                 Ok((handle, root)) => cx.update(|cx| {
                     let frame = root.read(cx).frame.clone();
@@ -506,9 +511,11 @@ impl Shell {
         let gone = {
             let mut open = self.windows.open.borrow_mut();
             let at = open.iter().position(|one| one.handle == panicked.window);
-            at.map(|at| open.remove(at))
+            at.map(|at| open.remove(at).frame)
         };
-        let Some(OsWindow { frame, .. }) = gone.filter(|_| !self.quitting.get()) else {
+        // From its first frame, it was opening still.
+        let gone = gone.or_else(|| self.windows.opening.broke(&panicked.window));
+        let Some(frame) = gone.filter(|_| !self.quitting.get()) else {
             return;
         };
         let now = cx.background_executor().now();
@@ -544,7 +551,7 @@ impl Shell {
     /// Whether a window that couldn't be drawn is on its way back.
     #[cfg(feature = "test-hooks")]
     pub(crate) fn opens_again(&self) -> bool {
-        self.windows.broke.get().is_some() && !self.windows.opening.borrow().is_empty()
+        self.windows.broke.get().is_some() && !self.windows.opening.is_empty()
     }
 
     /// The person's new language, as Settings keeps it: the menu says it at once, the runtime is told, and every window
@@ -883,7 +890,7 @@ impl Shell {
             None => {
                 let shell = self.clone();
                 cx.spawn(async move |cx: &mut AsyncApp| {
-                    while shell.windows.opening.borrow().contains(&id) {
+                    while shell.windows.opening.has(&id) {
                         (cx.background_executor())
                             .timer(std::time::Duration::from_millis(10))
                             .await;
@@ -951,7 +958,7 @@ impl Shell {
         // With no window left to draw, the background work starts all the same (Electron's `window-all-closed`).
         self.services.launch().first_screen();
         // Another is on its way, asked for as this one went: Althar isn't left without one.
-        if !self.windows.opening.borrow().is_empty() {
+        if !self.windows.opening.is_empty() {
             return;
         }
         pages::window_closed();

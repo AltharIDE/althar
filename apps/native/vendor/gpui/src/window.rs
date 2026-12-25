@@ -2851,9 +2851,7 @@ impl Window {
                 if !pending_next_frame_callbacks.is_empty() {
                     handle
                         .update(&mut cx, |_, window, cx| {
-                            for callback in pending_next_frame_callbacks {
-                                callback(window, cx);
-                            }
+                            window.call_for_next_frame(pending_next_frame_callbacks, cx);
                         })
                         .with_context(|| {
                             format!(
@@ -4297,10 +4295,16 @@ impl Window {
     pub fn simulate_next_frame(&mut self, cx: &mut App) -> usize {
         let callbacks = self.next_frame_callbacks.take();
         let count = callbacks.len();
+        self.call_for_next_frame(callbacks, cx);
+        count
+    }
+
+    /// Calls what asked for the next frame. Each is a handler of its own: what one told of isn't all that another changed.
+    fn call_for_next_frame(&mut self, callbacks: Vec<FrameCallback>, cx: &mut App) {
         for callback in callbacks {
+            crate::touched::begin();
             callback(self, cx);
         }
-        count
     }
 
     /// Spawn the future returned by the given closure on the application thread pool.

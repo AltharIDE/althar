@@ -573,6 +573,17 @@ fn row_name(row: &CommandRow) -> SharedString {
         .into()
 }
 
+/// What a row is known by from frame to frame (the web's `keyOf`): a pick by its name, so one that takes another's place
+/// under a press isn't picked by it.
+fn known_by(row: &CommandRow, index: usize) -> String {
+    match row {
+        CommandRow::Command(command) => format!("/{}:{index}", command.name),
+        CommandRow::Option(option) => format!("option:{}", option.name),
+        CommandRow::Pick { pick, .. } => format!("pick:{}:{}", pick.group, pick.name),
+        CommandRow::Action(_) => "action".to_owned(),
+    }
+}
+
 /// A row's insides, as `Row` draws them.
 fn row_parts(row: &CommandRow) -> Vec<El> {
     match row {
@@ -698,7 +709,7 @@ impl RenderOnce for CommandPanel {
                     )
                     .when(disabled, |row| row.attr("aria-disabled", "true"))
                     .on(div()
-                        .id((id.clone(), format!("row-{index}")))
+                        .id((id.clone(), known_by(&row, index)))
                         .role(Role::ListBoxOption)
                         .aria_label(row_name(&row))
                         .aria_selected(index == active)
@@ -747,7 +758,7 @@ impl RenderOnce for CommandPanel {
                         el(&STYLES, "group")
                             .when(first > 0, |group| group.class(&STYLES, "later"))
                             .on(div()
-                                .id((id.clone(), format!("group-{first}")))
+                                .id((id.clone(), format!("group-{heading}")))
                                 .role(Role::Group)
                                 .aria_label(heading.clone()))
                             .observed()
@@ -805,6 +816,42 @@ mod tests {
             ],
             note: None,
         }
+    }
+
+    /// Picks come as the agent says what it has: a press that began on one picks it or nothing, never the one that took its
+    /// place meanwhile.
+    #[test]
+    fn a_press_picks_the_row_it_began_on_or_none() {
+        use crate::harness::{app, click, frame, open, with_role};
+        use gpui_kit::{Modifiers, accesskit};
+        use std::cell::RefCell;
+
+        let rows: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(vec!["review", "init"]));
+        let picked: Rc<RefCell<Vec<String>>> = Rc::default();
+        let (drawn, hears) = (rows.clone(), picked.clone());
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, move |_, _| {
+            let hears = hears.clone();
+            let rows = (drawn.borrow().iter())
+                .map(|name| CommandRow::Pick {
+                    pick: pick(name, "Skills"),
+                    sign: "/".into(),
+                })
+                .collect();
+            CommandPanel::new("panel", CommandState::None, rows, "Skills")
+                .on_pick(move |row, _, _| hears.borrow_mut().push(row.key()))
+                .into_any_element()
+        });
+        let second = with_role(accesskit::Role::ListBoxOption, cx)[1]
+            .bounds
+            .center();
+        cx.simulate_mouse_down(second, MouseButton::Left, Modifiers::none());
+        rows.borrow_mut().insert(0, "release-notes");
+        frame(cx);
+        cx.simulate_mouse_up(second, MouseButton::Left, Modifiers::none());
+        assert!(picked.borrow().is_empty(), "{:?}", picked.borrow());
+        click(second, cx);
+        assert_eq!(*picked.borrow(), ["/review"]);
     }
 
     fn names(state: Option<Picking>) -> Vec<String> {

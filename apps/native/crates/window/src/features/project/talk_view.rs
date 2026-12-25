@@ -89,7 +89,7 @@ use crate::shared::composer::kit;
 use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
 use crate::shared::conversation::composer::Sending;
 use crate::shared::conversation::earlier::{Earlier, older_page};
-use crate::shared::conversation::moving::{messages_of, moving};
+use crate::shared::conversation::moving::{messages_of, moving, stands_on};
 use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::conversation::{Composing, Hears};
 use crate::shared::dictation::view::dictating;
@@ -262,6 +262,8 @@ pub struct TalkScreen {
     /// The block a search found, by its id, and the focus it takes; and whether it has yet to take it.
     found: Option<(String, FocusHandle)>,
     focuses_found: bool,
+    /// Shown again from More: its messages come in as it is next drawn.
+    appears: bool,
     /// Hears an item a search wants shown.
     _wanted: HearsWanted,
     earlier: Earlier,
@@ -482,6 +484,7 @@ impl TalkScreen {
             saved: kept,
             found: None,
             focuses_found: false,
+            appears: false,
             _wanted: {
                 let told = scope.clone();
                 on_wanted(move || told.changed())
@@ -781,6 +784,12 @@ impl TalkScreen {
     }
 
     /// It shows, or no longer does: it holds its thread while it shows, and lets it go as it hides.
+    /// The conversation is shown again beside or in place of the board.
+    pub fn appear(&mut self, cx: &mut Context<TalkScreen>) {
+        self.appears = true;
+        cx.notify();
+    }
+
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<TalkScreen>) {
         if self.shown == shown {
             return;
@@ -1451,6 +1460,9 @@ impl Render for TalkScreen {
         let count = made.blocks.len();
         let moves = messages_of(made.blocks.iter().map(Rc::as_ref));
         let queued = self.model.queued(&head, &self.model.items());
+        let pending = self.model.conversation().pending();
+        let stood = stands_on(&self.model.items(), self.heard, pending);
+        let appears = std::mem::take(&mut self.appears);
         let earlier = (
             self.earlier.reading(),
             self.earlier.failed().map(str::to_owned),
@@ -1635,7 +1647,9 @@ impl Render for TalkScreen {
             el(&STYLES, "coordinatorFace")
                 .element(ThreadShellProvider::new(
                     shell,
-                    moving(self.model.thread_id(), &queued, moves, face),
+                    moving(self.model.thread_id(), &queued, moves, face)
+                        .revision(stood)
+                        .appear(appears),
                 ))
                 .children(
                     self.opened

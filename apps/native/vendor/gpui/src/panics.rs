@@ -263,6 +263,34 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_window_that_panics_as_it_is_first_drawn_is_told_of_and_closes(cx: &mut TestAppContext) {
+        let (_on, told) = goes_on(cx);
+        let model = cx.new(|_| Model {
+            count: 0,
+            breaks: true,
+        });
+        let opened = Rc::new(Cell::new(false));
+        let heard = opened.clone();
+        cx.update(|cx| {
+            let opening = cx.open_window(Default::default(), move |_, cx| {
+                cx.new(|_| View {
+                    model,
+                    breaks_pressed: false,
+                    drawn: Rc::default(),
+                })
+            });
+            cx.spawn(async move |_| heard.set(opening.await.is_ok()))
+                .detach();
+        });
+        cx.run_until_parked();
+        assert_eq!(told.borrow().len(), 1);
+        assert!(told.borrow()[0].drawing);
+        // Who opened it goes on, with a window that is closed.
+        assert!(opened.get());
+        assert!(cx.update(|cx| cx.windows().is_empty()));
+    }
+
+    #[gpui::test]
     fn a_listener_that_panics_is_called_again_and_those_after_it_hear_too(cx: &mut TestAppContext) {
         let (_on, _) = goes_on(cx);
         let model = cx.new(|_| Model::default());

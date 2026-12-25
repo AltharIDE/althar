@@ -212,6 +212,12 @@ impl Changes {
         self.show(path);
     }
 
+    /// Opens it on one waiting in the composer: on its file, where the change still has it.
+    pub fn show_waiting(&self, head: &ThreadSnapshot, id: &str, path: &str) {
+        let there = head.task.files.iter().any(|file| file.path == path);
+        self.show_comment(id, there.then_some(path));
+    }
+
     pub fn close(&self) {
         self.now.update(|now| {
             now.open = false;

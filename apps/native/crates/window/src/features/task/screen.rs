@@ -131,8 +131,9 @@ struct ReadsFiles {
 /// Its abandoning, asked first.
 #[derive(Clone, Debug, Default)]
 struct Abandoning {
-    /// Abandoned, the pull requests it was to close may still be open, and are offered again.
-    abandoned: bool,
+    /// Abandoned, those of the pull requests it was to close that are still open, by address, offered again: none until
+    /// then.
+    left: Option<Vec<String>>,
 }
 
 /// Attaching it to a pull request asks which; then, where its branch isn't based on that one's head, whether to start it
@@ -412,8 +413,10 @@ impl TaskScreen {
                         CommentOn::Canvas(spot) => spot,
                         CommentOn::Diff(spot) => {
                             let _ = me.update(cx, |this, _| {
-                                let changes = this.model.changes();
-                                changes.show_comment(&comment.id, Some(&spot.line.path));
+                                if let Some(head) = this.model.head() {
+                                    let changes = this.model.changes();
+                                    changes.show_waiting(&head, &comment.id, &spot.line.path);
+                                }
                             });
                             return;
                         }
