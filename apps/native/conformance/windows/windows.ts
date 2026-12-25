@@ -98,6 +98,7 @@ if (!options.lists) {
 
 const { launchElectron, ELECTRON } = await import('../../../desktop/e2e/driver/electron')
 const { launchNative, NATIVE } = await import('../../../desktop/e2e/driver/native')
+const { scaleSteps, setScaleStep } = await import('../../../desktop/e2e/driver/system')
 const { shoot } = await import('../../../desktop/e2e/canvasViews')
 const { readPage } = await import('../web/readPage')
 const { SCREENS } = await import('./screens')
@@ -188,6 +189,28 @@ const keepEngine = (home: string) => {
   for (const { name } of fetched) cpSync(join(web, name), join(ENGINE, name), { recursive: true, verbatimSymlinks: true })
 }
 
+/**
+ * Windows' own scale put at this while something is done: the native app there has its scale from the display alone, so both
+ * are read on one that has it. Its steps are counted from the one Windows recommends, the least of them 100 %.
+ */
+const PERCENTS = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500]
+const byDisplay = (scale: number) => process.platform === 'win32' && scale !== 1
+const atScale = async (scale: number, act: () => Promise<void>) => {
+  if (!byDisplay(scale)) return await act()
+  const [least = 0, now = 0, most = 0] = scaleSteps()
+  const step = least + PERCENTS.indexOf(Math.round(scale * 100))
+  if (step < least || step > most) fail(`this display can’t be at ${scale}: its steps go from ${least} to ${most}`)
+  const back = () => setScaleStep(now)
+  process.once('exit', back)
+  setScaleStep(step)
+  try {
+    await act()
+  } finally {
+    process.off('exit', back)
+    back()
+  }
+}
+
 const reseeded = new Set<string>()
 
 const capture = async (kind: 'electron' | 'native', scale: number, on: On) => {
@@ -200,7 +223,7 @@ const capture = async (kind: 'electron' | 'native', scale: number, on: On) => {
   // again, so both say the same however long each took to open.
   const clock = on === 'busy' ? Date.now() + 2.5 * 60 * 60 * 1000 : undefined
   const env = { ...envOf(on), ...(clock === undefined ? {} : { ALTHAR_WINDOW_CLOCK: String(clock) }) }
-  const app = await (kind === 'electron' ? launchElectron : launchNative)(home, env, scale === 1 ? {} : { scale })
+  const app = await (kind === 'electron' ? launchElectron : launchNative)(home, env, scale === 1 || byDisplay(scale) ? {} : { scale })
   const { window } = app
   try {
     // Home's idea is the same in both, not one at random: the native app is told by its environment (envOf).
@@ -242,6 +265,8 @@ const capture = async (kind: 'electron' | 'native', scale: number, on: On) => {
               else if (paged) await shoot(on.page, on.electronApp, on.page, shot.path, 'device')
               else await on.page.screenshot({ ...shot, scale: 'device' })
               const now = readFileSync(shot.path)
+              const wide = now.readUInt32BE(16)
+              if (byDisplay(scale) && wide !== Math.round(width * scale)) throw new Error(`drawn ${wide} px wide, not at ${scale}`)
               same = now.equals(before)
               before = now
             }
@@ -282,7 +307,10 @@ const capture = async (kind: 'electron' | 'native', scale: number, on: On) => {
 }
 
 for (const kind of options.apps)
-  for (const scale of options.scales) for (const on of [...SEEDED, 'empty'] as const) await capture(kind, scale, on)
+  for (const scale of options.scales)
+    await atScale(scale, async () => {
+      for (const on of [...SEEDED, 'empty'] as const) await capture(kind, scale, on)
+    })
 
 say(`\n${taken} windows read${failures.length > 0 ? `; ${failures.length} screens couldn’t be reached:` : '.'}`)
 for (const failure of failures) say(`  ${failure}`)
