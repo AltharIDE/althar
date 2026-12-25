@@ -298,7 +298,7 @@ fn a_task_nothing_was_said_in_yet_is_thinking_only_while_an_agent_is_on_its_way(
 fn what_a_goal_was_changed_to_is_there_again_where_it_didnt_hold() {
     let view = view(json!({ "goal": {
         "objective": "Verify staging", "status": "active", "rounds": 0, "roundLimit": 12,
-        "progress": null, "detail": null, "waiting": false,
+        "progress": null, "detail": null, "waiting": false, "revision": 1,
     } }));
     view.opened.calls.refuse(
         "SetThreadGoal",
