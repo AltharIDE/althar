@@ -403,6 +403,25 @@ fn names_the_revision_it_read_and_reads_the_rules_again_when_they_had_moved_on()
 }
 
 #[test]
+fn a_change_that_wasnt_kept_is_told_and_so_is_one_let_go_with_it() {
+    let set = rules_of(json!({ "revision": 3 }));
+    set.opened.calls.answer("SetProjectRules", |_| {
+        let code = ErrorCode::RulesChanged(ErrorCodeRulesChanged::default());
+        Err(Failed::of(ApiError::coded(code, "Refused.")))
+    });
+    let told = Rc::new(RefCell::new(Vec::new()));
+    for name in ["first", "second"] {
+        let told = told.clone();
+        set.model.change_or(
+            |_| Some(one("commands", json!([]))),
+            move || told.borrow_mut().push(name),
+        );
+    }
+    set.opened.runtime.run();
+    assert_eq!(*told.borrow(), ["first", "second"]);
+}
+
+#[test]
 fn says_what_went_wrong_saving_and_takes_it_back() {
     let set = rules_of(json!({}));
     set.opened.calls.answer("SetProjectRules", |_| {
