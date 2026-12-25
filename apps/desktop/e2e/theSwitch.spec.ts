@@ -18,6 +18,7 @@ import {
   ELECTRONS,
   endOpened,
   inPlace,
+  installerGone,
   installElectron,
   logOf,
   macSigner,
@@ -291,6 +292,7 @@ test.describe.serial('the switch, walked', () => {
       await timed('quit, until 0.14.0 is in its place', async () => {
         await native.quit(true)
         await isInPlace('electron')
+        await installerGone()
       })
     })
     const returned = await timed('0.14.0 opens on what the native app left', () =>
