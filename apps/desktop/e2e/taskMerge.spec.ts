@@ -103,6 +103,13 @@ test('a task’s one merge, refused on the first of two: back with the person, t
       kept(`SELECT group_concat(step_key || ' ' || state, ', ') FROM (SELECT step_key, state FROM errand_steps ORDER BY position)`)
     await expect.poll(merges).toBe('merge waiting, merge-2 waiting')
 
+    // Its thread's lines link the pull requests they name, and what was kept opens to the person's own words.
+    const thread = page.getByRole('region', { name: 'Thread' })
+    for (const name of ['PR #1', 'PR #2']) await expect(thread.getByRole('link', { name, exact: true })).toBeVisible()
+    await thread.getByRole('button', { name: /^Kept an errand/ }).click()
+    await thread.getByRole('button', { name: 'Details' }).click()
+    await expect(page.getByText(/You said: “Merge it once it’s green\.”/)).toBeVisible()
+
     // The task is the person's: why on the one it is stuck on, nothing said of the other, and the button there.
     await outputs(page)
     await expect(stops.nth(0)).toContainText('At least one approving review is required')

@@ -200,6 +200,8 @@ const decodeMergeLine = Schema.decodeUnknownOption(MergeLineItem.fields.content)
 const decodeNoticeOffer = Schema.decodeUnknownOption(NoticeItem.fields.content.fields.offer)
 /** The step of the work a notice marks, which draws it as a row of its own; one kept short of what the row says is a plain line. */
 const decodeNoticeStep = Schema.decodeUnknownOption(NoticeItem.fields.content.fields.step)
+/** The words of a notice that are links: none where what was kept doesn't read as them. */
+const decodeNoticeLinks = Schema.decodeUnknownOption(NoticeItem.fields.content.fields.links)
 
 /**
  * A stored item as the contract has it: each kind with its own content. A
@@ -320,6 +322,8 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
       if (content.situation !== undefined) return undefined
       // Likewise the coordinator's receipt of a denial, kept by older threads.
       if (title.startsWith('Denied ') && description.startsWith('By the coordinator:') && content.about === 'permission') return undefined
+      const links = Option.getOrUndefined(decodeNoticeLinks(content.links)) ?? []
+      const logs = logsShown(content.logs)
       return {
         ...base,
         kind: 'notice',
@@ -339,6 +343,12 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
             : {
                 task: { taskId: content.task.taskId, slug: content.task.slug, title: content.task.title, threadId: content.task.threadId },
               }),
+          // What it is built on, folded under it: the host's answer, what a command printed, the ends of failed checks' logs. What
+          // an errand has left to merge (`errand`) stays here: one on hold doesn't hear of a merge the person made by hand, so the
+          // merging line would say a merged pull request still waits.
+          ...(content.details === undefined || content.details === '' ? {} : { details: content.details }),
+          ...(logs.length === 0 ? {} : { logs }),
+          ...(links.length === 0 ? {} : { links }),
           ...Option.match(decodeNoticeStep(content.step), {
             onNone: () => ({}),
             onSome: (step) => (step === undefined ? {} : { step }),
