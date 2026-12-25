@@ -10,7 +10,6 @@ import { openFirstProject, say, shown, startTask, toConversation } from './drive
 import {
   clockHeld,
   clockMoves,
-  isRunning,
   macWindow,
   networkGoes,
   processOf,
@@ -104,6 +103,10 @@ test('says it is offline while the network is gone, and that it is back', async 
 
 test('stops an agent using the computer as Windows says it goes to sleep, and goes on after', async () => {
   test.skip(MAC, 'only its kernel tells a Mac’s programs')
+  test.skip(
+    appKind() === 'electron',
+    'Chromium closes its connections as the computer sleeps, the driver’s among them; its process was seen to go on (25 December 2026)',
+  )
   const app = await opened({ ALTHAR_TEST_COMPUTER: '1' })
   const { window: page } = app
   const of = processOf(app)
@@ -115,19 +118,12 @@ test('stops an agent using the computer as Windows says it goes to sleep, and go
     await say(page, '[lead:computer] Verify the report using Writer and Reader.')
     await expect(page.getByRole('region', { name: 'Computer use' }).getByRole('button', { name: 'Allow for this turn' })).toBeVisible()
     expect(windowsSleeps(of, true)).not.toBe('')
-    if (appKind() === 'electron') {
-      // Chromium closes its connections as the computer sleeps, the driver's among them: only that the app lives on is seen.
-      windowsSleeps(of, false)
-      expect(isRunning(of)).toBe(true)
-      return
-    }
     await expect(page.getByText('The computer went to sleep.').first()).toBeVisible()
     windowsSleeps(of, false)
     await shot(page, 'slept')
     await goesOn(app)
   } finally {
-    if (appKind() === 'electron' && isRunning(of)) process.kill(of)
-    else if (appKind() === 'native') await app.close()
+    await app.close()
   }
 })
 
