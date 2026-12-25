@@ -115,6 +115,9 @@ const shop = (home: string, remote: string) => {
   return repo
 }
 
+/** Windows' own, where Git's shell would find its own first, to which `D:` is another computer. */
+const TAR = process.platform === 'win32' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
+
 /** What the window shows as its seeding fails, kept beside what is written: a runner's is gone with it. */
 const failed = async (window: { screenshot(options: { path: string }): Promise<unknown> }) => {
   const out = resolve(import.meta.dir, '../out/windows')
@@ -391,12 +394,12 @@ export const seeded = async (which: Seeded, out: string, reseed: boolean): Promi
     moveBack(home, 3 * DAYS)
     mkdirSync(out, { recursive: true })
     // Not the links to git, Node and Bun each launch makes in its home.
-    execFileSync('tar', ['-cf', archive, '--exclude=./.e2e-path', '-C', home, '.'])
+    execFileSync(TAR, ['-cf', archive, '--exclude=./.e2e-path', '-C', home, '.'])
     writeFileSync(said, `${JSON.stringify({ version: SEED_VERSION, home })}\n`)
     rmSync(home, { recursive: true, force: true })
     mkdirSync(home, { recursive: true })
   }
-  execFileSync('tar', ['-xf', archive, '-C', home])
+  execFileSync(TAR, ['-xf', archive, '-C', home])
   last = home
   return home
 }
