@@ -157,7 +157,7 @@ export function ChoiceWord<V extends string>({
     <Menu
       label={label}
       width={width}
-      note={note}
+      note={note === undefined ? undefined : <span className={s.note}>{note}</span>}
       trigger={
         <RuleWord ref={wordRef} mono={mono}>
           {word}

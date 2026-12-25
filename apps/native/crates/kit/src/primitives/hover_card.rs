@@ -557,8 +557,18 @@ impl RenderOnce for HoverCard {
             })
             .on_press({
                 let (changer, card_kept) = (changer.clone(), card_kept.clone());
+                let (trigger_focus, around) = (trigger_focus.clone(), around.clone());
                 move |_, window, cx| {
                     card_kept.update(cx, |kept, _| kept.pressed = true);
+                    // One that gave it no focus, as one that opens a menu, says nothing of the focus it is given back.
+                    let (card_kept, trigger_focus) = (card_kept.clone(), trigger_focus.clone());
+                    let around = around.clone();
+                    window.defer(cx, move |window, cx| {
+                        if !trigger_focus.is_focused(window) && !around.contains_focused(window, cx)
+                        {
+                            card_kept.update(cx, |kept, _| kept.pressed = false);
+                        }
+                    });
                     changer.cancel(cx);
                     changer.change(false, window, cx);
                 }
