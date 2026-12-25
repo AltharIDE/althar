@@ -765,3 +765,57 @@ fn a_name_that_didnt_hold_is_there_again_to_send_and_another_change_isnt() {
     assert_ne!(model.view().expect("read").name, "Evening review");
     assert_eq!(model.name_unsent().as_deref(), Some("Evening review"));
 }
+
+#[test]
+fn a_prompt_that_didnt_hold_is_there_again_to_edit() {
+    let opened = opened();
+    opened
+        .calls
+        .answer("GetAutomation", |_| Ok(view(json!({}))));
+    opened.calls.refuse(
+        "ChangeAutomation",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    let model = AutomationModel::new(opened.workspace.clone(), "auto1", &opened.scope);
+    opened.runtime.run();
+    let mut next = known_definition(&model.view().expect("read").definition).expect("one it knows");
+    next.prompt = "Look at every one, and say what is missing.".to_owned();
+    model.change(next.clone());
+    assert_eq!(model.prompt_unsent(), None, "on its way");
+    opened.runtime.run();
+    assert_eq!(model.prompt_unsent(), Some(next.prompt.clone()));
+    assert_eq!(model.name_unsent(), None);
+    opened.calls.accept("ChangeAutomation");
+    model.change(next);
+    opened.runtime.run();
+    assert_eq!(model.prompt_unsent(), None);
+}
+
+#[test]
+fn a_press_refused_says_so_whatever_was_changed_since() {
+    let opened = opened();
+    opened
+        .calls
+        .answer("GetAutomation", |_| Ok(view(json!({ "state": "paused" }))));
+    opened.calls.hold("RunAutomationNow");
+    opened.calls.refuse(
+        "RunAutomationNow",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    opened.calls.accept("ChangeAutomation");
+    let model = AutomationModel::new(opened.workspace.clone(), "auto1", &opened.scope);
+    opened.runtime.run();
+    model.run_now();
+    opened.runtime.run();
+    let mut next = known_definition(&model.view().expect("read").definition).expect("one it knows");
+    next.minutes = 90;
+    model.change(next);
+    opened.runtime.run();
+    assert!(
+        model.pending(),
+        "still being asked, though the change is made"
+    );
+    assert!(opened.calls.let_go("RunAutomationNow"));
+    opened.runtime.run();
+    assert!(model.error().is_some() && !model.pending());
+}

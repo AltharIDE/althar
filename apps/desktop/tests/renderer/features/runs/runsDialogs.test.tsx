@@ -114,6 +114,31 @@ describe('adding something to run', () => {
     expect(screen.getByRole('dialog', { name: 'Add something to run' })).toBeTruthy()
   })
 
+  it('is neither closed nor spoken in by what a dialog closed since was keeping', async () => {
+    const answers: { kept: () => void; refused: (why: unknown) => void }[] = []
+    await shown({
+      keepRunnable: vi.fn(() => new Promise<never>((kept, refused) => answers.push({ kept: kept as () => void, refused }))),
+    })
+    const adds = async (command: string) => {
+      await pick('Add something to run')
+      const add = within(await screen.findByRole('dialog', { name: 'Add something to run' }))
+      await userEvent.type(add.getByRole('textbox', { name: /Command/ }), command)
+      return add
+    }
+    for (const answer of [() => answers[0]!.kept(), () => answers[1]!.refused(refused('It has no repository here.'))]) {
+      const first = await adds('make docs')
+      await userEvent.click(first.getByRole('button', { name: 'Add' }))
+      await userEvent.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add something to run' })).toBeNull())
+      const second = await adds('make site')
+      await act(async () => answer())
+      expect(second.getByRole('textbox', { name: /Command/ })).toHaveProperty('value', 'make site')
+      expect(second.queryByRole('alert')).toBeNull()
+      await userEvent.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add something to run' })).toBeNull())
+    }
+  })
+
   it('asks the coordinator in its composer, unsent, after what the person had written, once however often it is asked', async () => {
     const client = await shown()
     await act(async () => setDraftText(draftKey.coordinator('p1'), 'The login page looks off on Safari.'))

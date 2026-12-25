@@ -48,6 +48,8 @@ pub struct FinderOverlay {
     dictations: Dictations,
     /// What had the focus as it opened, while it is open: it goes back there as it closes.
     opener: Option<Option<WeakFocusHandle>>,
+    /// The task chosen in it, as the window was last told, which reads it ahead.
+    chosen: Option<String>,
     /// What the box was last drawn from: it is drawn again only as that changes.
     shown: Rc<Shown>,
     /// Waiting to say that it reads, and whether it has waited.
@@ -129,6 +131,7 @@ impl FinderOverlay {
             host,
             dictations,
             opener: None,
+            chosen: None,
             _telling: telling,
             _observing: cx.observe(&live, |this: &mut FinderOverlay, _, cx| {
                 if !this.model.closed() {
@@ -147,6 +150,13 @@ impl FinderOverlay {
     fn again(&mut self, cx: &mut Context<FinderOverlay>) {
         let mut shown = self.model.shown();
         self.go(cx);
+        let chosen = self.model.chosen_task();
+        if self.chosen != chosen {
+            self.chosen.clone_from(&chosen);
+            let place = chosen
+                .map(|thread_id| Place::on(self.workspace.id.clone(), At::Thread { thread_id }));
+            self.goes.tell(Going::Chosen(place), cx);
+        }
         match &shown.status {
             Some(status) if !status.retry && !self.read_long => {
                 shown.status = None;

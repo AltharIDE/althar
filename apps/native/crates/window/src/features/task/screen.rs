@@ -623,6 +623,7 @@ impl TaskScreen {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<TaskScreen>) {
         if shown && !self.shown {
             self.arrivals.restart();
+            self.board = None;
         }
         self.shown = shown;
         self.model.set_shown(shown);
@@ -814,8 +815,19 @@ impl TaskScreen {
 
     /// The project's board moved: what stands on it here (its team, the tasks and artifacts its lead started) is drawn again.
     fn board_moved(&mut self, cx: &mut Context<TaskScreen>) {
-        let Some(project) = self.project.as_ref().filter(|_| self.shown) else {
-            return;
+        if self.shown && self.sees_board() {
+            if let Some(head) = self.model.head() {
+                self.count(&head);
+            }
+            // `heard` moves as this is told, so its rounds are made again.
+            cx.notify();
+        }
+    }
+
+    /// Takes its project's board as it stands now: whether that is another than it was drawn by.
+    fn sees_board(&mut self) -> bool {
+        let Some(project) = self.project.as_ref() else {
+            return false;
         };
         let workspace = self.model.workspace().clone();
         let synced = workspace.synced();
@@ -824,18 +836,9 @@ impl TaskScreen {
             .screens()
             .board(project)
             .read(&synced.snapshot());
-        if !self
-            .board
-            .as_ref()
-            .is_some_and(|was| Arc::ptr_eq(was, &board))
-        {
-            self.board = Some(board);
-            if let Some(head) = self.model.head() {
-                self.count(&head);
-            }
-            // `heard` moves as this is told, so its rounds are made again.
-            cx.notify();
-        }
+        let same = (self.board.as_ref()).is_some_and(|was| Arc::ptr_eq(was, &board));
+        self.board = Some(board);
+        !same
     }
 
     /// Finds whether a task its lead started counts down, by the board as it stands. Again as `head` names another: the board
@@ -1383,6 +1386,10 @@ impl Render for TaskScreen {
         if self.project.as_deref() != Some(head.project.id.as_str()) {
             self.project = Some(head.project.id.clone());
             self.hold();
+        }
+        // The board it is first drawn by as it shows: only one that moves after that draws it again.
+        if self.shown && self.board.is_none() && self.sees_board() {
+            self.count(&head);
         }
         self.open(&head);
         // A message found by a search: the conversation opens on it.

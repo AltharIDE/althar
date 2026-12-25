@@ -242,7 +242,8 @@ pub struct LoadModel {
 impl LoadModel {
     pub fn new(workspace: Rc<Workspace>, scope: &Scope) -> LoadModel {
         LoadModel {
-            places: PlacesModel::new(workspace.clone(), scope),
+            // Read every few seconds too, and drawn by its peek alone.
+            places: PlacesModel::new(workspace.clone(), &scope.clone().apart()),
             workspace,
             scope: scope.clone(),
             reading: RefCell::default(),

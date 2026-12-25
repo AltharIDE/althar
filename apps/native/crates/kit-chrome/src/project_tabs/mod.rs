@@ -393,7 +393,11 @@ impl RenderOnce for ProjectTabs {
         };
 
         let state = window.use_keyed_state((id.clone(), "more"), cx, |_, _| More::default());
-        let more = *state.read(cx);
+        // With none open nothing says where the last one stands: what it said before it was closed isn't so.
+        let more = match props.tabs.is_empty() {
+            true => More::default(),
+            false => *state.read(cx),
+        };
 
         let select_tab = self.on_select.clone();
         let preview_tab = self.on_preview.clone();

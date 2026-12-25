@@ -20365,6 +20365,7 @@ D margin 0
 D font-size 13px
 D font-weight 500
 D color var(--t-1)
+D overflow-wrap anywhere
 R - .emptyLine
 D margin 0
 D font-size 12px
@@ -24641,6 +24642,7 @@ D border-radius var(--r-lg)
 D background var(--sunk)
 D color var(--t-3)
 D font-size 12.5px
+D overflow-wrap anywhere
 R - .connectHosts
 D display grid
 D grid-template-columns repeat(auto-fit, minmax(150px, 1fr))
@@ -25425,6 +25427,7 @@ D margin 0
 D padding 10px 8px
 D font-size 12.5px
 D color var(--t-3)
+D overflow-wrap anywhere
 R - .list
 D margin 0
 D padding 0

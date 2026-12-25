@@ -12,7 +12,7 @@ import { mayChange, powershell } from './driver/thisComputer'
 
 /*
  * Windows' graphics device lost under the native app, as a driver that stopped answering and was started again loses it. The device
- * is lost for the app alone, by a d3d11.dll of ours before Windows' own (apps/native/scripts/loseDevice/d3d11.rs): `dxcap -forcetdr`
+ * is lost for the app alone, by a d3d11.dll of ours before Windows' own (apps/native/scripts/standIns/d3d11.rs): `dxcap -forcetdr`
  * leaves a runner's whole desktop undrawn. Chromium looks for no such library beside itself, and has its own ways.
  */
 
@@ -36,7 +36,7 @@ test('is drawn again after its graphics device is lost, and lost once more', asy
   const made = mkdtempSync(join(tmpdir(), 'althar-d3d11-'))
   execFileSync('rustc', [
     ...['--edition', '2024', '--crate-type', 'cdylib', '--crate-name', 'd3d11', '-O', '--out-dir', made],
-    join('..', 'native', 'scripts', 'loseDevice', 'd3d11.rs'),
+    join('..', 'native', 'scripts', 'standIns', 'd3d11.rs'),
   ])
   copyFileSync(join(made, 'd3d11.dll'), beside)
   try {
