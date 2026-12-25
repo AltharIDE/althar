@@ -195,6 +195,8 @@ impl El {
         let sheet = module.sheet();
         for name in class.split_ascii_whitespace() {
             debug_assert!(sheet.has_class(name), "no class .{name} in {}", sheet.path);
+            #[cfg(feature = "test-support")]
+            super::reached::drawn(sheet.path, name);
             self.node.class(sheet, name);
         }
         self
@@ -487,7 +489,8 @@ impl Global for Environment {}
 
 /// What `@media` asks of `window`.
 pub fn media(window: &Window, cx: &App) -> Media {
-    let size = window.viewport_size();
+    // Not asked for here: what a style goes by it says ([`Build::draw`]).
+    let size = window.viewport_size_unasked();
     let environment = cx.try_global::<Environment>();
     Media {
         theme: cx.theme().tokens,
@@ -1894,6 +1897,15 @@ struct Build {
 
 impl Build {
     fn draw(el: El, window: &mut Window, cx: &mut App) -> AnyElement {
+        let (drawn, by_size) = value::by_viewport(|| Build::make(el, window, cx));
+        if by_size {
+            // Drawn again as the window is resized, and else not for that.
+            window.viewport_size();
+        }
+        drawn
+    }
+
+    fn make(el: El, window: &mut Window, cx: &mut App) -> AnyElement {
         value::drawn_at(window.scale_factor());
         let media = media(window, cx);
         let above = ABOVE.with_borrow(|above| above.last().cloned());
@@ -2135,7 +2147,7 @@ impl Build {
                             "container-type (a container with no id, nor under one: its queries measure the viewport)"
                                 .to_owned(),
                         );
-                        self.media.viewport
+                        value::viewport_read(self.media.viewport)
                     }
                 };
                 // `padding-inline: min(14px, 12%)`: a share of the room it is given, which it fills, no more than a length.
@@ -9110,6 +9122,48 @@ mod tests {
         frame(cx);
         crate::harness::after(fast, cx);
         assert_eq!(drawn(cx), (rest, unlit));
+    }
+
+    /// A name beside what gives way ten thousand times as readily, as a finder's row has them, is whole where it fits.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_name_beside_what_gives_way_first_is_whole() {
+        let mut app = app();
+        let facts = "LimitRefundsForPartnersWhoNeverPickUpThePhone".repeat(5);
+        let cx = open(&mut app, move |_, _| {
+            let cut = |name: &'static str| {
+                El::new()
+                    .id(name)
+                    .tag("span")
+                    .style("min-width", "0")
+                    .style("overflow", "hidden")
+                    .style("text-overflow", "ellipsis")
+                    .style("white-space", "nowrap")
+            };
+            El::new()
+                .id("row")
+                .style("display", "flex")
+                .style("gap", "8px")
+                .style("width", "560px")
+                .child(
+                    cut("name")
+                        .style("flex", "0 1 auto")
+                        .text("Opened draft pull request #2."),
+                )
+                .child(
+                    cut("facts")
+                        .style("flex", "0 10000 auto")
+                        .text(facts.clone()),
+                )
+                .into_any_element()
+        });
+        cx.simulate_scale_factor_change(1.);
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let painted = cx.update(|window, _| crate::observe::painted_text(window));
+        let texts: Vec<String> = painted.iter().map(|line| line.text.to_string()).collect();
+        assert_eq!(texts[0], "Opened draft pull request #2.");
+        assert!(texts[1].ends_with('…'));
     }
 
     /// What `@media` asks of the theme is answered by the window's, whatever its tokens are laid over with.

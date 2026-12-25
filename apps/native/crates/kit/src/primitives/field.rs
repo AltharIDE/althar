@@ -193,8 +193,7 @@ impl Field {
         self
     }
 
-    /// What it holds can be read and copied, not changed, as an `<input readOnly>`; said from when it is first
-    /// drawn.
+    /// What it holds can be read and copied, not changed, as an `<input readOnly>`.
     pub fn read_only(mut self, read_only: bool) -> Field {
         self.read_only = read_only;
         self
@@ -246,7 +245,8 @@ impl Field {
     }
 
     /// Its value given again, as [`default_value`](Field::default_value) says it now, each time `key` changes: what a
-    /// controlled `<input>`'s owner does by setting `value`, in the one line, or area, the field keeps.
+    /// controlled `<input>`'s owner does by setting `value`, in the one line, or area, the field keeps. Keyed by the
+    /// value itself, it is controlled: what is typed comes back as the value and moves nothing.
     pub fn given_again_on(mut self, key: impl Into<SharedString>) -> Field {
         self.given_on = Some(key.into());
         self
@@ -537,17 +537,23 @@ impl RenderOnce for Field {
         }
         let kept = if self.area {
             let (first, sends) = (default.clone(), self.enter_sends);
+            let goes_on = (self.focus_when.as_ref()).is_some_and(|focus| focus.get());
             let area = window.use_keyed_state((self.id.clone(), "area"), cx, |window, cx| {
                 let mut area = TextareaState::new(window, cx)
                     .rows(rows)
                     .placeholder(placeholder.clone())
                     .submit_on_enter(sends);
                 if let Some(value) = first {
+                    let end = value.len();
                     area = area.default_value(value);
+                    // Opened to go on with what is there: the caret after it.
+                    if goes_on {
+                        area.set_selected_range(end..end, cx);
+                    }
                 }
                 area
             });
-            if again {
+            if again && area.read(cx).value() != default.clone().unwrap_or_default() {
                 let value = default.unwrap_or_default();
                 area.update(cx, |area, cx| area.set_value(value, window, cx));
             }
@@ -559,7 +565,7 @@ impl RenderOnce for Field {
             // Given once what the field says it starts with, whoever made its line (`Field::state`), and whatever was put
             // in it before it was drawn stays.
             let given = window.use_keyed_state((self.id.clone(), "given"), cx, |_, _| false);
-            if again {
+            if again && line.read(cx).value() != default.clone().unwrap_or_default() {
                 let value = default.clone().unwrap_or_default();
                 line.update(cx, |input, cx| input.set_value(value, window, cx));
             }
@@ -572,6 +578,11 @@ impl RenderOnce for Field {
                     }
                     input.set_readonly(read_only, cx);
                 });
+            }
+            // Held while something is on its way, and given back after it.
+            let held = window.use_keyed_state((self.id.clone(), "held"), cx, |_, _| read_only);
+            if held.update(cx, |held, _| std::mem::replace(held, read_only)) != read_only {
+                line.update(cx, |input, cx| input.set_readonly(read_only, cx));
             }
             // What it says where it holds nothing is the field's own, whenever that changes.
             let says = window.use_keyed_state((self.id.clone(), "says"), cx, |_, _| None);
@@ -1207,6 +1218,44 @@ mod tests {
         });
         frame(cx);
         assert_eq!(said.borrow()[2..], ["にほん", "にほ", "にほa"]);
+    }
+
+    /// Given again on its own value it is controlled: what is typed stays, and what its owner says next takes its place;
+    /// and it is held and let go of as its owner says.
+    #[test]
+    fn a_controlled_field_holds_what_its_owner_says() {
+        let value: Rc<RefCell<SharedString>> = Rc::default();
+        let held = Rc::new(Cell::new(false));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let (value, held) = (value.clone(), held.clone());
+            move |_, _| {
+                let (now, said) = (value.borrow().clone(), value.clone());
+                Field::new("token")
+                    .default_value(now.to_string())
+                    .given_again_on(now)
+                    .read_only(held.get())
+                    .focus_when(Rc::new(Cell::new(true)))
+                    .on_change(move |now, _, _| *said.borrow_mut() = now.clone())
+                    .into_any_element()
+            }
+        });
+        cx.simulate_input("ghp_12");
+        keys("left", cx);
+        cx.simulate_input("x");
+        assert_eq!(shown(cx).as_deref(), Some("ghp_1x2"));
+        *value.borrow_mut() = SharedString::default();
+        assert_eq!(shown(cx), None);
+        *value.borrow_mut() = "found".into();
+        assert_eq!(shown(cx).as_deref(), Some("found"));
+        held.set(true);
+        frame(cx);
+        cx.simulate_input("no");
+        assert_eq!(shown(cx).as_deref(), Some("found"));
+        held.set(false);
+        frame(cx);
+        cx.simulate_input("!");
+        assert_eq!(value.borrow().as_ref(), "found!");
     }
 
     /// Draws a field, putting in its line what the parent says before it is drawn and again after.

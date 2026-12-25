@@ -35,6 +35,11 @@ impl Yours {
         Rc::ptr_eq(&self.workspace, workspace)
     }
 
+    /// Whether some project's count is its board's now, which moves with its tasks.
+    pub fn counts_by_board(&self) -> bool {
+        !self.merges.under_way().is_empty()
+    }
+
     /// The projects with a merge under way, by id, each with how many wait in it: every other's count is the runtime's.
     pub fn counts(&mut self) -> HashMap<String, usize> {
         let pressed = self.merges.under_way();

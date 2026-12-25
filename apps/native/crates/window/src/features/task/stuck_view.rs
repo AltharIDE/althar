@@ -10,13 +10,13 @@ use althar_contract::{
 };
 use althar_kit::primitives::Code;
 use althar_kit_thread::rate_limit::{RateLimit, RateLimitOption};
-use althar_kit_thread::stuck::{Stuck, StuckAttempt, StuckHandOn, StuckWay, StuckWords};
+use althar_kit_thread::stuck::{Retried, Stuck, StuckAttempt, StuckHandOn, StuckWay, StuckWords};
 use althar_words::{Part, words};
 use gpui_kit::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
-use super::calls_view::{CallAct, OnCall, Take};
+use super::calls_view::{CallAct, OnCall, Refused, Take};
 use super::stuck::{
     Fix, HandOn, LimitOption, Way, Ways, handed_to, held_limit, limit_options, limited_of, said_of,
     step_word, ways_for,
@@ -197,6 +197,9 @@ fn words_of(stuck: &StuckStep, agent: &str) -> StuckWords {
             trying_again: Some(review.trying_again.into()),
             retry: Some(review.retry.into()),
             retry_label: Some(review.retry_label.into()),
+            retried: Some(Retried(|agent| {
+                words().app.task.stuck.review.retried(agent)
+            })),
             abandon: Some(if last { review.accept } else { review.skip }.into()),
             abandoned: Some(
                 if last {
@@ -292,15 +295,16 @@ fn kit_options(options: &[LimitOption]) -> Vec<RateLimitOption> {
         .collect()
 }
 
-/// A stuck step's card, in its `round`.
+/// A stuck step's card, afresh after each answer that didn't go through.
 pub fn stuck_card(
     call: &AttentionRequest,
     stuck: &StuckStep,
-    round: usize,
+    refused: Refused,
     by: &StuckBy,
     now: Timestamp,
     on: &OnCall,
 ) -> AnyElement {
+    let round = refused.times;
     let text = &words().app.task.stuck;
     // A usage limit that says who could take over asks with them; one raised before it did asks as any stuck step.
     if let (Why::UsageLimit, Some(limit)) = (stuck.why, &stuck.limit) {
@@ -371,6 +375,7 @@ pub fn stuck_card(
     }
     if ways.offers(Way::Tell) {
         let (on, id) = (on.clone(), call.id.clone());
+        card = (card.unsent(refused.note.map(Into::into))).memory(format!("stuck:{}", call.id));
         card = card.on_tell(move |note, window, cx| {
             on(
                 CallAct::Stuck {
@@ -465,11 +470,17 @@ fn limited(by: &StuckBy, agent_id: Option<&str>, limit: &LimitCall) -> String {
     limited_of(&by.agents, named, limit.account_id.as_deref())
 }
 
+/// What a step held is known by, among the calls answered.
+pub fn held_as(waits: &HeldForLimit) -> String {
+    format!("{}:{}", waits.agent_id, waits.until)
+}
+
 /// A step held for a usage limit, waiting for the reset on its own: the models that could carry it on now, keeping it
 /// waiting, and, for a review, skipping it.
 pub fn held_card(
     waits: &HeldForLimit,
     step: Step,
+    round: usize,
     by: &StuckBy,
     now: Timestamp,
     on: &OnCall,
@@ -478,7 +489,7 @@ pub fn held_card(
     let at = clock(&waits.until, now);
     let runtime = limited(by, Some(&waits.agent_id), &limit);
     let options = limit_options(&limit.choices, &by.agents, &by.names, now);
-    let id = id_of("held", &format!("{}:{}", waits.agent_id, waits.until));
+    let id = id_of("held", &format!("{}:{round}", held_as(waits)));
     let swap = on.clone();
     let shown = kit_options(&options);
     let card = RateLimit::new(id, runtime.clone(), Some(at.clone().into()))

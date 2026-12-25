@@ -685,6 +685,8 @@ export const useWorkerSignIn = (): WorkerSignInModel => {
   // The worker a sign-in is under way on, by its SSH address, for Check; and the sign-in as it stands, for its answer.
   const address = useRef<string | undefined>(undefined)
   const signingInRef = useRef<WorkerSignInView | null>(null)
+  // Which sign-in is under way, by a number of its own: one before it, or taken back, refused late says nothing.
+  const underWay = useRef(0)
   signingInRef.current = signingIn
   const [held, setHeld] = useState<ReadonlyMap<string, ReadonlyArray<string>>>(new Map())
   useEffect(
@@ -750,14 +752,16 @@ export const useWorkerSignIn = (): WorkerSignInModel => {
       if (bridge === undefined || worker.ssh === undefined) return
       address.current = worker.ssh
       setSigningIn({ workerId: worker.workerId, agent, step: { kind: 'starting' } })
+      const started = ++underWay.current
       // Codex signs in with a one-time code on another device; Claude Code's page shows a code to paste back.
-      bridge.signIn(worker.ssh, agent, agent === 'codex' ? 'device' : 'browser').catch((error: unknown) =>
+      bridge.signIn(worker.ssh, agent, agent === 'codex' ? 'device' : 'browser').catch((error: unknown) => {
+        if (underWay.current !== started) return
         setSigningIn({
           workerId: worker.workerId,
           agent,
           step: { kind: 'failed', message: error instanceof Error ? error.message : text.signInFailed },
-        }),
-      )
+        })
+      })
     },
     paste: (code) => {
       void bridge?.signInAct({ paste: code })
@@ -787,6 +791,7 @@ export const useWorkerSignIn = (): WorkerSignInModel => {
       )
     },
     cancel: () => {
+      underWay.current++
       setSigningIn(null)
       void bridge?.signInAct({ cancel: true })
     },

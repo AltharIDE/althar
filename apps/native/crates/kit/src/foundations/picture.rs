@@ -346,7 +346,22 @@ fn natural(svg: &str) -> Option<(f32, f32)> {
     }
 }
 
+/// What a document is told apart by.
+fn document(svg: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    svg.hash(&mut hasher);
+    hasher.finish()
+}
+
 impl Picture {
+    /// Lets what was drawn of `documents` go, in every colour and size: something shown once, which nothing else pushes
+    /// out. One still painted goes once it isn't.
+    pub fn let_go<'a>(documents: impl IntoIterator<Item = &'a str>, cx: &mut App) {
+        let gone: Vec<u64> = documents.into_iter().map(document).collect();
+        let drawn = &mut cx.default_global::<Drawn>().0;
+        drawn.let_go(|(document, ..)| gone.contains(document));
+    }
+
     pub fn new(svg: impl Into<SharedString>) -> Picture {
         Picture {
             svg: svg.into(),
@@ -424,9 +439,9 @@ impl Picture {
     }
 }
 
-/// The pictures drawn so far, by their document, colour and size in device pixels.
+/// The pictures drawn so far, by their document, how it is laid, its colour and size in device pixels.
 #[derive(Default)]
-struct Drawn(Pictures<(u64, u32, i32, i32)>);
+struct Drawn(Pictures<(u64, u64, u32, i32, i32)>);
 
 impl Global for Drawn {}
 
@@ -754,7 +769,6 @@ impl Picture {
             return draw(cx);
         }
         let mut hasher = DefaultHasher::new();
-        self.svg.hash(&mut hasher);
         cover.hash(&mut hasher);
         if let Some((at, ratio)) = at {
             ratio.hash(&mut hasher);
@@ -762,7 +776,8 @@ impl Picture {
                 .map(f32::to_bits)
                 .hash(&mut hasher);
         }
-        let key = (hasher.finish(), packed(current), width, height);
+        let laid = hasher.finish();
+        let key = (document(&self.svg), laid, packed(current), width, height);
         if let Some(picture) = cx.default_global::<Drawn>().0.drawn(&key) {
             return Some(picture);
         }

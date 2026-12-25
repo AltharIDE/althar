@@ -87,6 +87,9 @@ pub struct AccountProvider {
 pub struct AccountEntry {
     pub id: SharedString,
     pub name: SharedString,
+    /// What it was renamed to that didn't go through: renaming it starts from it.
+    #[serde(default)]
+    pub unsent: Option<SharedString>,
     pub place: AccountPlace,
     pub state: AccountState,
     #[serde(default)]
@@ -623,7 +626,7 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> SettingItem {
         (true, Some(on_rename)) => Said::element(rename_form(
             (id.clone(), "rename").into(),
             account.id.clone(),
-            account.name.clone(),
+            account.unsent.clone().unwrap_or(account.name.clone()),
             on_rename,
             renaming,
             window,
@@ -1008,5 +1011,31 @@ mod tests {
         let mut app = crate::harness::app();
         let cx = open(&mut app, shown("OpenCode", vec![], None));
         assert!(items(cx).join("\n").contains("No accounts yet"));
+    }
+
+    #[test]
+    fn renaming_starts_from_the_name_that_didnt_go_through() {
+        let heard = Heard::default();
+        let mut app = app();
+        let said = heard.clone();
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            let mut accounts = accounts();
+            accounts[1].unsent = Some("Work".into());
+            Accounts::new("accounts", "Codex", accounts)
+                .on_rename(move |id, name, _, _| said.borrow_mut().push(format!("{id} {name}")))
+                .into_any_element()
+        });
+        let more = named(cx, Role::Button, "More for Northwind")
+            .bounds
+            .center();
+        click(more, cx);
+        let rename = named(cx, Role::MenuItem, "Rename").bounds.center();
+        click(rename, cx);
+        frame(cx);
+        let field = named(cx, Role::TextInput, "Name");
+        assert_eq!(field.node.value(), Some("Work"));
+        keys("enter", cx);
+        assert_eq!(*heard.borrow(), ["acc_work Work"]);
     }
 }

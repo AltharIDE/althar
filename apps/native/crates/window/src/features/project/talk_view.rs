@@ -94,6 +94,7 @@ use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::conversation::{Composing, Hears};
 use crate::shared::dictation::view::dictating;
 use crate::shared::dictation::{Destination, Voice, voice_of};
+use crate::shared::items::model::with_queued;
 use crate::shared::merges::pinned_merges::PinnedMerges;
 use crate::shared::models::agents::can_pick;
 use crate::shared::models::browser::Browsing;
@@ -1260,8 +1261,8 @@ impl TalkScreen {
     ) -> Rc<Made> {
         let items = &placed.items;
         let made_of = MadeOf {
-            head: Rc::as_ptr(head),
-            items: Rc::as_ptr(items),
+            head: Rc::downgrade(head),
+            items: Rc::downgrade(items),
             heard: (self.heard, self.streams.read(cx).moves()),
             pending: self.model.conversation().pending(),
             tick: self.tick(head, now),
@@ -1416,7 +1417,7 @@ impl Render for TalkScreen {
         let open = self.asides.open();
         let now = althar_words::clock::now();
         let pill = self.pill(&open, now, cx);
-        if self.flights.landing().is_some() {
+        if self.flights.under_way() {
             window.request_animation_frame();
         }
         let every = self.browsing.over("plan-models");
@@ -1854,11 +1855,7 @@ impl TalkComposer {
         let (body, moves) = (body.to_owned(), self.asides.moves().clone());
         cx.spawn(async move |_, _| {
             let Err(unsaid) = saying.await else { return };
-            let back = |now: &str| match now.is_empty() {
-                true => body.clone(),
-                false => now.to_owned(),
-            };
-            (model.composing().drafts).set_text(model.draft(), back);
+            (model.composing().drafts).set_text(model.draft(), |now| with_queued(now, &body));
             if let Unsaid::Failed(failed) = unsaid {
                 moves.start_failed(&failed.words());
             }

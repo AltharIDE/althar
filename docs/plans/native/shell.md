@@ -40,25 +40,34 @@ or Windows unless said:
 
 ## What a computer goes through while Althar is open
 
-Both apps side by side on Linux, 24 December, each brought about for real but where said. `thisComputer.spec` runs on macOS and Windows
-too, with the native app alone. Not tried there: sleep, a second monitor, the graphics device, text size, the clock and the network.
+Both apps side by side, 24 and 25 December, each brought about for real but where said: on Linux here, and on CI's macOS and Windows by
+`thisComputer.spec`, `systemChanges.spec` and `graphicsReset.spec`, which change the computer they run on. What no runner can be put
+through is in [the switch](switch.md)'s list for the pre-release's testers.
 
 | What happens | How it was tried | What a person sees |
 | --- | --- | --- |
 | Three windows: this computer's, one on the same workspace over SSH, one on another | A task started, answered and renamed, the theme and settings changed, one window closed, Althar quit and opened again; nothing typed was compared pixel by pixel | The same in both: what one window does shows in the other on its workspace within half a second, and never in the third; words not sent stay in their window; one window comes back, on its Home, with its tabs. A workspace has one window in each app, never two |
+| Windows told the app that it sleeps, and that it woke | `systemChanges.spec`, by the message Windows sends, not a sleep | An agent using the computer is stopped, with why, and the app goes on. Electron's hears it too and lives on; the driver can't see its window after, as Chromium closes its connections |
+| A Mac's sleep | Read | Both hear that it is about to sleep, native from the workspace's notifications and Electron from the kernel's, and stop an agent using the computer |
 | Sleep and wake | Every process of the app stopped for 100 s with a lead at work, not a computer's own sleep | The same in both: the lead goes on, times catch up, a new message is queued |
 | A monitor unplugged with the window on it, plugged in at another scale, all of them gone | Sway's outputs, native alone | The window goes to the screen left and is as sharp at each scale |
+| A second screen of a Mac's, at twice the pixels for each point, and unplugged | `systemChanges.spec`, by a virtual display | The same in both: the window is as sharp as the screen it is on, and is back whole on the first when the other goes, Electron's where it stood and native's under the menu bar |
+| Windows' scale, from 100 to 125% and back | `systemChanges.spec` | The same in both: drawn at the new scale, as large in it as before, and back as it was |
 | The same on X11 | Two outputs of an Xorg server, under openbox | The same in both: unplugged under it, a window is left with an edge on the screen, by the window manager, and stays there when the monitor is back; a smaller screen leaves it its size; one scale for all monitors, which is X11's. Native opens 13 px higher there, first shown with a title bar and then without: left so |
-| The graphics device lost | A Vulkan layer that loses it when told, native alone | Mended (patch 189): where only software was left the last frame stayed for good. Windows' TDR and a Mac's GPUs: read, not tried |
+| The graphics device lost | A Vulkan layer that loses it when told, native alone | Mended (patch 189): where only software was left the last frame stayed for good |
+| Windows' graphics device removed | `graphicsReset.spec`, by a library before Direct3D's that says so to the app alone, native alone; looked at on the screen itself | A new device is made and the window drawn by it, twice over. `dxcap -forcetdr`, which resets the driver, leaves the whole desktop of a runner undrawn, so neither app could be seen after it |
 | Light or dark | The portal's setting; on macOS and Windows the system's own, native alone, by `thisComputer.spec` | The same in both, at once |
 | A smaller screen, and the larger one again | `thisComputer.spec`, on macOS and Windows, native alone | The window goes on, drawn and answering |
 | Text size and scale | `Xft.dpi` and XSETTINGS on X11 | Mended (patch 190): native kept the size it started with. On Wayland by the screen's scale. By the resource alone, which Electron doesn't hear, native follows too |
+| Windows' text size, at 150% | `systemChanges.spec` | The same in both: neither follows it. Althar's own size is in its settings |
 | Language, how dates and numbers are written, the week's first day | Read | The same in both: the language and its dates are read once, at the start. Numbers and the first day never come from the system |
 | Another time zone | `thisComputer.spec` | Mended: times are said anew within 2 s, where they took minutes. Electron's stay as they were until something else draws them |
 | Clock a day ahead, an hour back | libfaketime | The same in both |
+| Clock three hours on, and put back | `systemChanges.spec`, macOS and Windows | "3h ago" at once in both on a Mac. On Windows native says it at once, and Electron up to a minute later, as Chromium reads the clock again |
 | The disk full | A disk of its own filled: a message sent, Settings opened, a task started, then room again; the task by `thisComputer.spec` too | The same in both: the message goes, Settings says 0.0 GB is left, and a task started with no room says what git couldn't write and keeps its words in the composer. Newer gits don't say that the disk is full, so neither does Althar, in both apps: left |
-| The disk nearly full | From 128 to 512 KB left on Linux, and a full one on Windows, where git still finds room | Mended in the runtime, for both apps (store/instance/reserve.ts): what the store has no room for is said at once in a few megabytes kept beside it, or, where those are gone, written once there is room; nothing stays “Thinking”. Tried in the Electron app on Linux at 128, 256 and 512 KB; `thisComputer.spec` fills the disk on Windows too now, not yet run there |
+| The disk nearly full | From 128 to 512 KB left on Linux, and a full one on Windows, where git still finds room | Mended in the runtime, for both apps (store/instance/reserve.ts): what the store has no room for is said at once in a few megabytes kept beside it, or, where those are gone, written once there is room; nothing stays “Thinking”. Tried in the Electron app on Linux at 128, 256 and 512 KB; `thisComputer.spec` fills the disk on Windows too, in both apps |
 | The network gone and back | Links and addresses taken away in a network of the app's own | Mended: native was online by a link with no address, as a container's half or a cable to nothing. "Offline" shows within 2 s, Electron's at once |
+| The same on a Mac | `systemChanges.spec`, its network services turned off | "Offline" within a second in both, and gone as the network is back. On Windows the runner is heard through the only one it has: not tried |
 | A connection gone without a word | The heartbeat's unit tests | Another computer's is found dead by its next ping, as Electron's |
 | The proxy set, changed, taken away | `thisComputer.spec`, by a proxy of its own | Pages follow at once in both. The runtime's own calls: mended, as native kept the proxy it started with, so an office's was still asked at home; Electron's go by none. On a Mac and Windows they go by the environment's alone. The app's calls to code hosts follow within 20 s: read |
 | A proxy that asks for a password | The same | The same in both: nobody is asked for it, and what goes through it fails. One in the environment's address is used for the app's calls to code hosts: read |
@@ -91,7 +100,8 @@ release on the person's own folders, updated into the native package by its own 
 - The first page opened beside a conversation, or canvas, waits while its engine is fetched, 141 to 436 MB by the system; Electron had one in it.
 - Sites open in pages beside ask to be signed in to again: their cookies aren't read.
 - A comment on a page waiting in a draft keeps its words and loses its picture.
-- Windows open where the system puts them, as Electron's did: neither app keeps where a window stood.
+- Windows open where the system puts them, as Electron's did: neither app keeps where a window stood. On a Mac native centred its
+  window 32 px lower than Electron's; now AppKit centres it, 3 px higher.
 - Words typed in the last seconds before the Electron app quits can be missing. Electron loses them, whichever app opens next.
 
 **The computer's side of it**, as the app is put in the other's place

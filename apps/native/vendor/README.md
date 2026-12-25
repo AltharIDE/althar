@@ -60,7 +60,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    device's pixels as it laid it out, so a 10.5 px line left the box after it at 33 rather than 32.5, an 11 px icon
    centred in a 24 px button sat at 6 rather than 6.5, and a story drifted from Chromium by a pixel every few rows.
    Layout now keeps Chromium's `LayoutUnit`s, 64ths of a device pixel: an authored length truncated to one, a
-   measured text rounded up to one (`ShapeResult::SnappedWidth`), a flex share or a centring truncated, a border
+   measured text rounded up to one (`ShapeResult::SnappedWidth`), a centring truncated (a flex share too, until patch 204), a border
    whole device pixels rounded down (`ClampLineWidth`), and a line's height as `ComputedLineHeightAsFixed` gives it,
    with CSS's `normal` (`gpui::line_height_normal()`) from the font's own ascent, descent and line gap, each rounded
    (11 px of JetBrains Mono is 14 px). A text has a min-content width, its widest run between break opportunities,
@@ -870,6 +870,22 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     no more than some height, as a page's script holds one (`grow_by_scroll_height`). And a box can be drawn from the whole
     pixel its corner is nearest, though nothing scales it, as Chromium draws one under `will-change: transform`
     (`Window::with_paint_on_pixel`): a square of 12.5 pixels is 13 wherever it stands, not 12 at every other place.
+204. **A line a LayoutUnit over its room is whole** (`gpui`). Chromium wraps and cuts a line where it is more than a 64th of a
+    device pixel over the width it has (`LineBreaker::AvailableWidthToFit`); GPUI's text did a 2048th over. A title beside
+    words that give way first lost its last letter to "…" though it fitted, as a flex item's share is truncated to a
+    LayoutUnit here and rounded to one there: a line that is cut has one more.
+205. **A window resized draws what goes by its size** (`gpui`, `gpui-base`). A new size drew the whole window anew. A kept part
+    now says it went by the window's size, or by where the window is, as it says what else it asked (`Window::viewport_size`,
+    `bounds`), and one that didn't is copied where it stands; `viewport_size_unasked` is for what says so itself. What is
+    around a part can end elsewhere, as the box that scrolls it does: it stands where all that comes near it of that cut,
+    square and round, is the same. The check for what is stale compares each thing drawn by its cut as far as that reaches it.
+206. **What the window takes for a moment goes back to the system** (`gpui_renderer_wgpu`). A fade or a blur takes textures of
+    the window's size, which, let go of, stood in blocks of up to 64 MB among what stays: their pages were kept until
+    Althar quit. Blocks are 4 MB, the least wgpu makes, and go back whole; the glyphs' first texture is made with the atlas;
+    and what draws a blur goes once none has shown for ten seconds. The launch had cost 5.1 MB for good, and costs 2.1.
+208. **A key takes as long as its letter takes to show, on a Mac too** (`gpui`). AppKit gives a field its letter once the key's
+    own event is over, so `Window::on_took` said each letter had shown at once, and the log of slow presses never had one. A
+    key that leaves nothing to draw is said a turn of the main thread later, by when its letter has asked for its frame.
 
 ### What the patches don't do yet
 

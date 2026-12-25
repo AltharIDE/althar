@@ -19,6 +19,8 @@ use support::opened;
 #[derive(Default)]
 struct Drafts {
     pressed: Pressed,
+    /// The runtime takes no change.
+    refuses: std::cell::Cell<bool>,
     /// A change left unanswered until the test says.
     answer: RefCell<Option<Rc<std::cell::Cell<bool>>>>,
 }
@@ -29,17 +31,18 @@ impl DraftActions for Drafts {
             .note(format!("file {draft_id} {revision:?} {at_once}"));
     }
 
-    fn on_change(&self, draft_id: &str, edit: DraftEdit) -> BoxedLocal<()> {
+    fn on_change(&self, draft_id: &str, edit: DraftEdit) -> BoxedLocal<bool> {
         self.pressed.note(format!(
             "change {draft_id} {} {:?}",
             edit.title, edit.labels
         ));
         let answered = Rc::new(std::cell::Cell::new(false));
+        let refuses = self.refuses.get();
         *self.answer.borrow_mut() = Some(answered.clone());
         async move {
             futures_lite::future::poll_fn(|cx| {
                 if answered.get() {
-                    std::task::Poll::Ready(())
+                    std::task::Poll::Ready(!refuses)
                 } else {
                     cx.waker().wake_by_ref();
                     std::task::Poll::Pending
@@ -130,6 +133,17 @@ fn leaves_priority_none_off_a_draft_and_carries_its_edited_words_and_labels_back
     actions.answer.borrow().as_ref().unwrap().set(true);
     opened.runtime.run();
     assert!(!card.saving());
+    assert!(!card.refused());
+    // One it doesn't take says so, for the form to stay on what the person wrote.
+    actions.refuses.set(true);
+    card.change(DraftEdit {
+        title: "Retry".into(),
+        body: String::new(),
+        labels: Vec::new(),
+    });
+    actions.answer.borrow().as_ref().unwrap().set(true);
+    opened.runtime.run();
+    assert!(!card.saving() && card.refused());
     // Filed as its card shows it: the draft's revision.
     let revised = DraftCard::new(
         draft(json!({ "revision": 3 })),

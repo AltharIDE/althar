@@ -135,7 +135,7 @@ describe('Settings › Your account', () => {
     expect(screen.getByRole('button', { name: 'Delete account…' })).toBeTruthy()
   })
 
-  it('keeps a handle as the field is left, at once, and puts back one that is taken, saying so under it', async () => {
+  it('keeps a handle as the field is left, at once, and leaves one that is taken there to change, saying so under it', async () => {
     const { client } = signedIn({
       changeCloudProfile: vi.fn(async () => {
         throw codedError({ _tag: 'CloudRefused', why: 'handle_taken', handle: 'admin' })
@@ -151,7 +151,11 @@ describe('Settings › Your account', () => {
     await userEvent.type(handle, 'Admin{Enter}')
     await waitFor(() => expect(client.changeCloudProfile).toHaveBeenCalledWith({ handle: 'admin' }))
     expect(await screen.findByText('@admin is taken.')).toBeTruthy()
-    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Handle' })).toHaveProperty('value', 'mara'))
+    // It stays as typed, to change, though the account has the one before again; Escape puts that back.
+    await waitFor(() => expect(client.getCloudAccount).toHaveBeenCalledTimes(2))
+    expect(handle).toHaveProperty('value', 'admin')
+    await userEvent.type(handle, '{Escape}')
+    expect(handle).toHaveProperty('value', 'mara')
   })
 
   it('signs this computer out at once, and offers signing in again', async () => {

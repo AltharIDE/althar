@@ -64,6 +64,28 @@ test('shows every agent: those on this computer first, the rest to download or i
     await expect(toInstall.getByRole('button', { name: 'Download GitHub Copilot CLI' })).toBeVisible()
     await expect(toInstall.getByRole('button', { name: 'How to install Junie' })).toBeVisible()
     await page.screenshot({ path: 'test-results/agents-settings.png', animations: 'disabled' })
+
+    // Another, from the registry, whatever it lists now: searched, and left as it was.
+    await settings.getByRole('button', { name: 'Browse agents' }).click()
+    const picker = page.getByRole('dialog', { name: 'Connect an agent' })
+    await expect(picker).toBeVisible()
+    const search = picker.getByRole('searchbox', { name: 'Search agents' })
+    await search.fill('no agent is called this')
+    await expect(search).toHaveValue('no agent is called this')
+    await page.screenshot({ path: 'test-results/agents-settings-registry.png', animations: 'disabled' })
+    // Escape lets go of what was searched, then closes it.
+    await page.keyboard.press('Escape')
+    await expect(search).toHaveValue('')
+    await page.keyboard.press('Escape')
+    await expect(picker).toHaveCount(0)
+    // Or by its own command, in a form that says what is missing.
+    await settings.getByRole('button', { name: 'Add command' }).click()
+    const form = page.getByRole('dialog', { name: 'Add an agent command' })
+    await form.getByRole('button', { name: 'Save connection' }).click()
+    await expect(form.getByText('Give this connection a name.')).toBeVisible()
+    await form.getByRole('button', { name: 'Close' }).last().click()
+    await expect(form).toHaveCount(0)
+
     await agents.getByRole('button', { name: /^Claude Code/ }).click()
     await expect(settings.getByRole('heading', { name: 'Claude Code', level: 2 })).toBeVisible()
     await page.screenshot({ path: 'test-results/agents-settings-claude-code.png', animations: 'disabled' })

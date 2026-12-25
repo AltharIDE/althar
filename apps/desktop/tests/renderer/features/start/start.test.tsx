@@ -499,6 +499,23 @@ describe('accounts in settings', () => {
     await waitFor(() => expect(client.removeAccount).toHaveBeenCalledWith({ accountId: 'acc_work' }))
   })
 
+  it('opens the next rename of an account on the name that didn’t go through', async () => {
+    const codex = codexWith(usual('acc_usual', 'signed_in'), work)
+    const { client } = fakeClient({ status: codex.status })
+    vi.mocked(client.renameAccount).mockRejectedValueOnce(new ApiError({ reason: 'SqlError', message: 'Althar couldn’t record that.' }))
+    withServices(<Settings />, client)
+    const accounts = await codexAccounts()
+    const rename = async () => {
+      await userEvent.click(within(accounts).getByRole('button', { name: 'More for work' }))
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+      return within(accounts).getByRole('textbox', { name: 'Name' })
+    }
+    await userEvent.clear(await rename())
+    await userEvent.keyboard('work plan{Enter}')
+    expect(await screen.findByText('Althar couldn’t record that.')).toBeTruthy()
+    expect(await rename()).toHaveProperty('value', 'work plan')
+  })
+
   it('offers to remove an account anyway when its sign-out didn’t work, saying its sign-in may stay', async () => {
     const codex = codexWith(usual('acc_usual', 'signed_in'), { ...usual('acc_x', 'signed_in'), name: 'x', home: '/x' })
     const { client } = fakeClient({

@@ -665,4 +665,23 @@ describe('an aside’s first words', () => {
     act(() => result.current.asides.begin(null))
     expect(result.current.asides.lead).toEqual(LEAD)
   })
+  it('leave the person where they went, where one that couldn’t start starts again with its words', async () => {
+    const other = boardTask({ taskId: 'a1', title: 'Hi', phase: 'ready', latest: { at: ago(0), by: 'lead', said: 'Hello.' } })
+    let start: (task: never) => void = () => undefined
+    const startTask = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError({ reason: 'conflict', message: 'Codex is signed out.' }))
+      .mockImplementationOnce(() => new Promise((resolve) => (start = resolve)))
+    const { result } = await screenOf(boardOf([other]), { startTask })
+    await act(async () => result.current.asides.begin(null))
+    let went: Promise<unknown> = Promise.resolve()
+    await act(async () => void (went = result.current.asides.say('Which file?')))
+    await waitFor(() => expect(startTask).toHaveBeenCalledTimes(2))
+    act(() => result.current.asides.pick('a1'))
+    await act(async () => {
+      start({ id: 'n1', threadId: 'th-n1' } as never)
+      await went
+    })
+    expect(result.current.asides.open).toMatchObject({ kind: 'aside', taskId: 'a1' })
+  })
 })
