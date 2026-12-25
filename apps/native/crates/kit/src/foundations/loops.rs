@@ -159,7 +159,7 @@ mod tests {
             cx.update(|window, cx| {
                 let id = window.window_handle().window_id();
                 assert!(awaited_for_ever(id) > 0);
-                window.request_animation_frame();
+                window.on_next_frame(|_, _| {});
                 let all = awaited_for_ever(id);
                 assert_eq!(window.simulate_next_frame(cx), all + 1);
             });

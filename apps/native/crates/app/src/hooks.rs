@@ -1197,7 +1197,7 @@ static WATCHED: Mutex<BTreeMap<String, bool>> = Mutex::new(BTreeMap::new());
 
 /// Looks for a part by its label in every frame the window draws from now on, however short it shows.
 fn watch(label: String, window: &mut Window) {
-    window.on_next_frame(move |window, _| {
+    althar_kit::observe::on_endless_frame(window, move |window, _| {
         let shows = (window.elements().iter())
             .any(|part| part.visible() && part.label().is_some_and(|said| *said == *label));
         if shows && let Ok(mut watched) = WATCHED.lock() {
