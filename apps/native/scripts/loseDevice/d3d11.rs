@@ -2,7 +2,7 @@
 //! resets loses it (lose.c is Linux's): each time the file `LOSE_DEVICE` names is there, every device made until then says it
 //! was removed, and what was to present by one is refused, as Windows says both. Put beside the program, it is the one loaded.
 //!
-//!   rustc --crate-type cdylib --crate-name d3d11 -O d3d11.rs   (the forwards are the linker's: see graphicsReset.spec.ts)
+//!   rustc --edition 2024 --crate-type cdylib --crate-name d3d11 -O d3d11.rs
 #![allow(non_snake_case)]
 
 use std::collections::HashMap;
@@ -207,3 +207,25 @@ pub unsafe extern "system" fn D3D11CreateDevice(
         hr
     }
 }
+
+/// What else Windows' own parts ask of the library by its name, which finds this one: handed on as it is.
+macro_rules! handed_on {
+    ($($name:ident),*) => {$(
+        #[unsafe(no_mangle)]
+        pub unsafe extern "system" fn $name(from: *mut c_void, to: *mut *mut c_void) -> Hr {
+            type Real = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> Hr;
+            const NAME: &str = concat!(stringify!($name), "\0");
+            unsafe {
+                let real: Real = std::mem::transmute(proc(
+                    r"C:\Windows\System32\d3d11.dll",
+                    CStr::from_ptr(NAME.as_ptr().cast()),
+                ));
+                real(from, to)
+            }
+        }
+    )*};
+}
+handed_on!(
+    CreateDirect3D11DeviceFromDXGIDevice,
+    CreateDirect3D11SurfaceFromDXGISurface
+);
