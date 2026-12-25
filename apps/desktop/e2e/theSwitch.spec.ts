@@ -68,11 +68,14 @@ const WORDS = 'Look at the receipts first'
 const LATER = 'And the receipts after'
 const MADE = 'Made in the native app'
 const box = (app: App) => app.window.getByRole('textbox', { name: /^Tell .* something/ })
-const toKestrel = (app: App) =>
-  app.window
+const toKestrel = async (app: App) => {
+  // Wide enough for every tab there is: the bar folds away what it has no room for.
+  await app.window.setSize(1500, 900)
+  await app.window
     .getByRole('navigation', { name: 'Projects' })
     .getByRole('button', { name: /^kestrel/ })
     .click()
+}
 
 /** What a person has besides (moved.ts): a schedule, a phone that is let in, and another computer's workspace, open in a window. */
 const fillMore = async (app: App, code: string) => {
