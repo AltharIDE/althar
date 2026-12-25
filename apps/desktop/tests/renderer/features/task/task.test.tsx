@@ -1415,6 +1415,10 @@ describe('a task', () => {
       }),
     )
     withServices(<Task />, client)
+    // A message half written meanwhile is the person's, and stays.
+    await userEvent.click(await screen.findByRole('radio', { name: /Conversation/ }))
+    await userEvent.type(await screen.findByRole('textbox', { name: /^Tell / }), 'And then')
+    await userEvent.click(screen.getByRole('radio', { name: /Outputs/ }))
     const outputs = within(await screen.findByRole('article', { name: 'Add a retry' }))
     await userEvent.click(outputs.getByRole('button', { name: 'Merge into main on this Mac' }))
     expect(await outputs.findByText(/It conflicts with main in README\.md\./)).toBeTruthy()
@@ -1427,6 +1431,8 @@ describe('a task', () => {
       ),
     )
     expect(outputs.queryByRole('button', { name: 'Ask the lead to resolve it' })).toBeNull()
+    await userEvent.click(screen.getByRole('radio', { name: /Conversation/ }))
+    expect(await screen.findByRole('textbox', { name: /^Tell / })).toHaveProperty('value', 'And then')
   })
 
   it('says what merged in each of several repositories, pushes them all, and names the branch a conflict is with', async () => {
@@ -3968,6 +3974,20 @@ describe('a task', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Pick another model' }))
     await userEvent.click(await screen.findByRole('button', { name: /^Continue with/ }))
     await waitFor(() => expect(client.handOverHeld).toHaveBeenCalledTimes(2))
+  })
+
+  it('has a step held to move on again where moving it on didn’t go through', async () => {
+    const waits = { agentId: 'claude-code', until: isoAfter(3_600_000), accountId: 'acc_claude', why: 'waits' as const, choices: [] }
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => thread({ task: { ...thread().task, step: 'review', waits } })),
+      skipReview: vi.fn(async () => {
+        throw new Error('Not now.')
+      }),
+    })
+    withServices(<Task />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Skip the review' }))
+    await waitFor(() => expect(client.skipReview).toHaveBeenCalledOnce())
+    expect(await screen.findByRole('button', { name: 'Skip the review' })).toBeTruthy()
   })
 
   it('reads the accounts again at the reset of one out of usage, so it can be picked then', async () => {

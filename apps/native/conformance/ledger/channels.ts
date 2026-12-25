@@ -130,7 +130,7 @@ export const CHANNELS: Readonly<Record<string, Counterpart>> = {
   'althar:play-sound': { to: 'app/src/window_host.rs#play_sound', by: { unreached: 'No test plays a sound: it needs a Mac’s own' } },
   'althar:port': { to: 'app/src/here.rs#connect', by: { spec: 'startup' } },
   'althar:preferences': { to: 'app/src/window_host.rs#preferences', by: { spec: 'appearance' } },
-  'althar:preferences-kept': { to: 'window/src/shared/window/preferences.rs#set', by: { test: 'window/tests/settings_preferences.rs' } },
+  'althar:preferences-kept': { to: 'window/src/shared/window/preferences.rs#set', by: { spec: 'workspaceTools' } },
   'althar:quit-answer': { to: 'window/src/features/quit/mod.rs#answer', by: { spec: 'quit' } },
   'althar:quit-ask': { to: 'window/src/features/quit/mod.rs#ask', by: { spec: 'quit' } },
   'althar:report': { to: 'window/src/features/report/model.rs#open', by: { test: 'window/tests/around.rs' } },

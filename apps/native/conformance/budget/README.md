@@ -14,6 +14,7 @@ scenario's interaction where it has one.
 | `electron.ts` | Electron's build, launched and driven as the end-to-end specs drive it, through Playwright |
 | `native.ts` | The native app, launched by its command and driven through its driver (`crates/app/src/hooks.rs`) |
 | `memory.ts` | What a process holds, as each platform counts it, and on Linux each page counted once |
+| `kinds.ts` | What the app holds by kind, from the list `--maps` keeps: its code, its heap, its threads', its graphics |
 | `result.ts` | A run's result, its table, and the two apps held to the budget |
 | `launch.ts`, `opening.ts` | How long each app takes to open, and to take a press |
 
@@ -163,7 +164,8 @@ some of it, and `--shots` saves what each row was taken on.
 With no graphics card, as there, each app draws with the processor, Electron only what changed and the native app the
 whole window through Mesa's software Vulkan, 13 to 17 ms of all four cores at 1440 by 900. So beside each of the native
 app's rows is its own work a frame, what its thread spends to ask, lay out and paint: all that is left of it where a
-card draws, and what to compare before and after a change. Nothing is held to a limit yet.
+card draws, and what to compare before and after a change. Where it is wheeled, so is how late each notch left: what held
+the window's thread, between frames too. Nothing is held to a limit yet.
 
 A computer with a graphics card is measured from inside each app (`inside.ts`, `--inside`; always so on macOS and Windows,
 where no program may press on a runner's display or look at it). The same acts come to the window as the system's events

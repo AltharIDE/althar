@@ -127,6 +127,26 @@ pub(crate) struct PaintedThrough {
     clip: Option<RoundedClip>,
 }
 
+impl PaintedThrough {
+    /// Whether what is in `bounds` is painted the same through both: one's round corners can be elsewhere far from it.
+    pub(crate) fn same_in(&self, other: &Self, bounds: Bounds<ScaledPixels>) -> bool {
+        self.turn == other.turn
+            && self.fades == other.fades
+            && self.ink == other.ink
+            && self.drained == other.drained
+            && match (&self.clip, &other.clip) {
+                (Some(one), Some(other)) => {
+                    let near = |clip: &RoundedClip| clip.rounding.corners_in(bounds);
+                    one == other
+                        || self.turn.is_none()
+                            && one.depth == other.depth
+                            && near(one) == near(other)
+                }
+                (one, other) => one == other,
+            }
+    }
+}
+
 /// What fades as one, as CSS's `opacity` and `mask-image` have it: as opaque as `opacity`, and along `fade`.
 #[derive(Clone, Debug)]
 pub(crate) struct FadedGroup {
@@ -843,7 +863,13 @@ impl Scene {
         let order =
             self.primitive_bounds
                 .insert(layer.bounds, layer.max_kind, layer.max_shared_kind);
+        // Most are in no group that fades: as they are, without a list for each.
+        let plain = self.fading().is_none();
         for index in layer.primitives.into_iter().flatten() {
+            if plain && let PaintOperation::Primitive(primitive) = &self.paint_operations[index] {
+                self.push_primitive(primitive.clone(), order);
+                continue;
+            }
             for shown in self.faded(&self.paint_operations[index]) {
                 match shown {
                     PaintOperation::Primitive(primitive) => self.push_primitive(primitive, order),
@@ -1271,6 +1297,13 @@ impl Scene {
     }
 
     fn replay_operations(&mut self, range: Range<usize>, prev_scene: &Scene) {
+        // Nothing around it says how a primitive looks, so it is kept as it is; but for a loop, which may start as it goes.
+        let plain = self.drained == 0.
+            && self.fades.is_empty()
+            && self.turn.is_none()
+            && self.ink.is_none()
+            && self.clip.is_none()
+            && self.cut.is_none();
         for operation in &prev_scene.paint_operations[range] {
             match operation {
                 PaintOperation::Primitive(primitive) => {
@@ -1279,6 +1312,8 @@ impl Scene {
                         && let Some(animation) = prev_scene.animations.get(sprite.animation.index())
                     {
                         self.insert_animated_sprite(*sprite, *animation);
+                    } else if plain && self.loop_stack.is_empty() {
+                        self.keep(operation.clone());
                     } else {
                         self.insert_primitive(primitive.clone());
                     }
@@ -2321,6 +2356,25 @@ pub struct Rounding {
 }
 
 impl Rounding {
+    /// Its round corners that come into `bounds`: another with the same ones there cuts what is in it the same.
+    pub(crate) fn corners_in(
+        &self,
+        bounds: Bounds<ScaledPixels>,
+    ) -> [Option<(Point<ScaledPixels>, ScaledPixels)>; 4] {
+        let radii = &self.corner_radii;
+        [
+            (self.bounds.origin, radii.top_left, (0., 0.)),
+            (self.bounds.top_right(), radii.top_right, (1., 0.)),
+            (self.bounds.bottom_right(), radii.bottom_right, (1., 1.)),
+            (self.bounds.bottom_left(), radii.bottom_left, (0., 1.)),
+        ]
+        .map(|(corner, radius, (left, up))| {
+            let from = point(corner.x - radius * left, corner.y - radius * up);
+            let square = Bounds::new(from, size(radius, radius));
+            (radius.0 > 0. && !square.intersect(&bounds).is_empty()).then_some((corner, radius))
+        })
+    }
+
     /// Whether some of `bounds` is past one of the corners, or on its edge: what isn't is drawn as if there were none.
     pub(crate) fn cuts(&self, bounds: Bounds<ScaledPixels>) -> bool {
         let (left, top) = (self.bounds.left().0, self.bounds.top().0);
@@ -3213,6 +3267,11 @@ impl PaintedPath {
     /// What it is drawn from, and where.
     pub(crate) fn shape(&self) -> (&[PathTile], &[PathCurve]) {
         (self.tiles.tiles(), self.tiles.curves())
+    }
+
+    /// What its shape comes to as a number, which `read` says of it, once.
+    pub(crate) fn shape_number(&self, read: impl FnOnce((&[PathTile], &[PathCurve])) -> u64) -> u64 {
+        self.tiles.number(|| read(self.shape()))
     }
 
     pub(crate) fn painted(&self) -> Bounds<ScaledPixels> {

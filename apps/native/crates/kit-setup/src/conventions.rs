@@ -4,8 +4,8 @@
 //! docs say nothing reads as that, not as Althar guessing.
 //!
 //! The pattern's field keeps what is typed itself; what shows in it is set from elsewhere (through `Field::state`,
-//! so it stays the field it was) when `value` changes, as the web's `shownValue` does. Enter and leaving the field give the pattern; Escape puts back
-//! the value. The field has no read-only form in the kit yet: where `on_change` is not given the field can be typed
+//! so it stays the field it was) when `value` changes, as the web's `shownValue` does. Enter and leaving the field
+//! give the pattern; Escape puts back the value. The field has no read-only form in the kit yet: where `on_change` is not given the field can be typed
 //! in but nothing is given.
 
 use std::{cell::Cell, rc::Rc};
@@ -15,10 +15,11 @@ use althar_kit::{
     primitives::{Button, ButtonSize, ButtonVariant, Field, FieldError, Form, Provide},
 };
 use althar_words::words;
+use gpui_kit::base::input::InputEvent;
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, KeyDownEvent, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _,
+    App, ElementId, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Window,
+    div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -122,6 +123,9 @@ struct Written {
     put: Option<SharedString>,
     /// Focus goes into the field as it is next drawn.
     refocus: Rc<Cell<bool>>,
+    /// Gives the pattern, as Enter does and as the field is left.
+    commit: Option<Then>,
+    heard: Option<Subscription>,
 }
 
 /// The pattern's field, given what is to be put in it: drawn where the field is, in its place and with its style,
@@ -130,6 +134,7 @@ struct Written {
 struct Pattern {
     id: ElementId,
     put: Option<SharedString>,
+    written: Entity<Written>,
     field: Field,
 }
 
@@ -141,9 +146,22 @@ impl Styled for Pattern {
 
 impl RenderOnce for Pattern {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let line = Field::state(self.id, window, cx);
         if let Some(put) = self.put {
-            Field::state(self.id, window, cx)
-                .update(cx, |line, cx| line.set_value(put, window, cx));
+            line.update(cx, |line, cx| line.set_value(put, window, cx));
+        }
+        if self.written.read(cx).heard.is_none() {
+            let weak = self.written.downgrade();
+            let heard = window.subscribe(&line, cx, move |_, event, window, cx| {
+                let commit = (weak.upgrade())
+                    .filter(|_| matches!(event, InputEvent::Blur))
+                    .and_then(|written| written.read(cx).commit.clone());
+                if let Some(commit) = commit {
+                    commit(window, cx);
+                }
+            });
+            self.written
+                .update(cx, |written, _| written.heard = Some(heard));
         }
         self.field
     }
@@ -159,15 +177,18 @@ impl RenderOnce for NamingRule {
             draft: SharedString::default(),
             put: None,
             refocus: Rc::new(Cell::new(false)),
+            commit: None,
+            heard: None,
         });
-        // What the person set from elsewhere, or took back, shows in the field: drawn afresh with it.
+        // What the person set from elsewhere, or took back, shows in the field, but never over what they have written since.
         if written.read(cx).shown.as_ref() != Some(&self.value) {
             let (value, text) = (self.value.clone(), value_text.clone());
             written.update(cx, |written, _| {
-                let first = written.shown.is_none();
-                written.shown = Some(value);
+                let was = written.shown.replace(value);
+                let first = was.is_none();
+                let as_was = written.draft.trim() == was.flatten().as_deref().unwrap_or_default();
                 // What the person just gave is in the field already.
-                if !first && written.draft.trim() != text.as_ref() {
+                if !first && as_was && written.draft.trim() != text.as_ref() {
                     written.draft = text.clone();
                     written.put = Some(text);
                 } else if first {
@@ -235,6 +256,7 @@ impl RenderOnce for NamingRule {
             })
         };
 
+        written.update(cx, |written, _| written.commit = Some(commit.clone()));
         let field = Field::new(field_id.clone())
             .spell_check(false)
             .default_value(value_text.to_string())
@@ -303,6 +325,7 @@ impl RenderOnce for NamingRule {
                             .styling(Pattern {
                                 id: field_id,
                                 put,
+                                written: written.clone(),
                                 field,
                             }),
                     ))
@@ -490,5 +513,34 @@ mod tests {
         cx.simulate_input("mer/");
         frame(cx);
         assert_eq!(field(cx).node.value(), Some("mer/"));
+    }
+
+    // Leaving the field gives what was written in it, as Enter does; and a pattern set elsewhere meanwhile takes none of it.
+    #[test]
+    fn gives_what_was_written_as_the_field_is_left_whatever_was_set_meanwhile() {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let value = Rc::new(RefCell::new("mer/{key}"));
+        let (hears, now) = (heard.clone(), value.clone());
+        let mut app = app();
+        let cx = open(&mut app, move |window, cx| {
+            let drawn = rule(Some(*now.borrow()), hears.clone())(window, cx);
+            gpui_kit::ParentElement::child(gpui_kit::div(), drawn).into_any_element()
+        });
+        // It hears its field left only in the window in front.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        frame(cx);
+        click(field(cx).bounds.center(), cx);
+        keys("end", cx);
+        cx.simulate_input("-x");
+        frame(cx);
+        *value.borrow_mut() = "main/{key}";
+        frame(cx);
+        assert_eq!(field(cx).node.value(), Some("mer/{key}-x"));
+        assert!(heard.borrow().is_empty());
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        frame(cx);
+        assert_eq!(*heard.borrow(), [Some("mer/{key}-x".to_owned())]);
     }
 }
