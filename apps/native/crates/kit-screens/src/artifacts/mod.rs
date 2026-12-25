@@ -459,7 +459,7 @@ impl RenderOnce for Artifacts {
         };
 
         // ⌘F, Ctrl+F elsewhere, comes to the field from anywhere on the view.
-        let to_field = focus.clone();
+        let (line, to_field) = (line.clone(), focus.clone());
         let mut view = el(&STYLES, "view").on(div()
             .id(id.clone())
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
@@ -467,8 +467,12 @@ impl RenderOnce for Artifacts {
                 let plain = !key.modifiers.alt && !key.modifiers.shift;
                 if key.key == "f" && plain && key.modifiers.secondary(cx) {
                     cx.stop_propagation();
-                    let to_field = to_field.clone();
-                    after_frame(window, cx, move |window, cx| window.focus(&to_field, cx));
+                    let (line, to_field) = (line.clone(), to_field.clone());
+                    after_frame(window, cx, move |window, cx| {
+                        window.focus(&to_field, cx);
+                        // The words looked for before are chosen, so the next typed take their place.
+                        line.update(cx, |line, cx| line.select_all(window, cx));
+                    });
                 }
             })
             .overflow_y_scroll());
@@ -665,4 +669,67 @@ fn warning(id: &ElementId, row: ArtifactRow, on_delete: Opens, kept: &Entity<Sta
                 })
                 .into_any_element(),
         ])
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_kit::harness::{app, frame, keys, nodes, open, typed};
+
+    use gpui_kit::Styled as _;
+
+    use super::*;
+
+    /// Come back to by its key, the search has the words looked for before chosen: the next typed take their place.
+    #[test]
+    fn come_back_to_by_its_key_the_search_is_typed_over() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let none = SharedString::default();
+            let canvases = vec![ArtifactRow {
+                id: "a".into(),
+                name: none.clone(),
+                title: "Sign-in".into(),
+                kind: CanvasKind::Markdown,
+                version: 1.,
+                by: none.clone(),
+                when: none,
+                at: "2026-11-10T14:32".into(),
+                open_comments: 0.,
+                picture: None,
+                saved: None,
+                drawing: false,
+                stalled: false,
+                fresh: false,
+            }];
+            let view = Artifacts::new(
+                "artifacts",
+                ArtifactsProps {
+                    canvases,
+                    layout: None,
+                    filter: None,
+                    loading: false,
+                    unanswered: false,
+                    error: None,
+                },
+            );
+            div().w(gpui_kit::px(900.)).child(view).into_any_element()
+        });
+        frame(cx);
+        let shown = |cx: &mut gpui_kit::VisualTestContext| {
+            nodes(cx)
+                .into_iter()
+                .find_map(|node| node.node.value().map(str::to_owned))
+        };
+        let search = nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == Role::ComboBox)
+            .expect("the search");
+        althar_kit::harness::click(search.bounds.center(), cx);
+        typed("sign", cx);
+        assert_eq!(shown(cx).as_deref(), Some("sign"));
+        keys("cmd-f ctrl-f", cx);
+        frame(cx);
+        typed("in", cx);
+        assert_eq!(shown(cx).as_deref(), Some("in"));
+    }
 }
