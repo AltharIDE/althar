@@ -60,7 +60,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    device's pixels as it laid it out, so a 10.5 px line left the box after it at 33 rather than 32.5, an 11 px icon
    centred in a 24 px button sat at 6 rather than 6.5, and a story drifted from Chromium by a pixel every few rows.
    Layout now keeps Chromium's `LayoutUnit`s, 64ths of a device pixel: an authored length truncated to one, a
-   measured text rounded up to one (`ShapeResult::SnappedWidth`), a flex share or a centring truncated, a border
+   measured text rounded up to one (`ShapeResult::SnappedWidth`), a centring truncated (a flex share too, until patch 204), a border
    whole device pixels rounded down (`ClampLineWidth`), and a line's height as `ComputedLineHeightAsFixed` gives it,
    with CSS's `normal` (`gpui::line_height_normal()`) from the font's own ascent, descent and line gap, each rounded
    (11 px of JetBrains Mono is 14 px). A text has a min-content width, its widest run between break opportunities,
@@ -856,6 +856,16 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     operations until it is finished (`Scene::put_together_once`). It was put together in new room each time, and is now in
     what the last one left. Every entity read was told off and told again, and every element's state was moved from one
     frame's table to the next's: now only those that came or went are.
+202. **A font is set at the size Chromium cuts it to** (`gpui`, `gpui_renderer_wgpu`). Blink keeps its fonts by hundredths of
+    a device pixel, cut and cut again (`FontDescription::EffectiveFontSize`, `FontCacheKey::PrecisionMultiplier`), and on
+    Linux Skia cuts to the 64ths of one that a font is scaled by. A window's text system asks for that size of all it sets
+    and measures, `ch` too (`PlatformTextSystem::scaled_font_size`). At a scale between whole ones a line was up to 0.2%
+    wider than its, so it wrapped elsewhere. Read from Chromium on Linux at every hundredth from 8 to 40px; Windows and
+    macOS have the cut to hundredths, which is Blink's own, and it is not measured there.
+203. **Scrollbars and a growing field are measured in the display's whole pixels** (`gpui`, `gpui-base`). A scrollbar's
+    thickness and how far in its thumb is are rounded to them, as Chromium's theme has them: 10px are 13 of them at a
+    scale of 1.25, which moved what was centred beside one. A field that grows can be held at a browser's `scrollHeight`,
+    no more than some height, as a page's script holds one (`grow_by_scroll_height`).
 204. **A line a LayoutUnit over its room is whole** (`gpui`). Chromium wraps and cuts a line where it is more than a 64th of a
     device pixel over the width it has (`LineBreaker::AvailableWidthToFit`); GPUI's text did a 2048th over. A title beside
     words that give way first lost its last letter to "…" though it fitted, as a flex item's share is truncated to a

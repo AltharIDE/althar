@@ -16,7 +16,7 @@
 
 use std::rc::Rc;
 
-use althar_kit::primitives::{Reveal, Revealed};
+use althar_kit::primitives::{KeptRow, Reveal, Revealed};
 
 use althar_kit::{
     ActiveTheme,
@@ -507,7 +507,7 @@ struct Finding {
     /// Which opening it is: each opens on a field of its own, holding what `defaultQuery` says.
     opening: usize,
     /// The row the keys are on.
-    active: usize,
+    row: KeptRow<String>,
     /// Brings the row the keys moved to into sight.
     reveal: Reveal,
     /// What its field's changes are told to.
@@ -594,7 +594,7 @@ impl RenderOnce for RunPlacePicker {
         let finding = window.use_keyed_state((id.clone(), "finding"), cx, |_, _| Finding {
             open: props.default_open,
             opening: 0,
-            active: 0,
+            row: KeptRow::default(),
             reveal: Reveal::default(),
             on_query: None,
             subscription: None,
@@ -608,7 +608,7 @@ impl RenderOnce for RunPlacePicker {
                     if next && !finding.open {
                         // Each opening is a fresh field, on the first row, as the web's mounts anew.
                         finding.opening += 1;
-                        finding.active = 0;
+                        finding.row.first();
                     }
                     finding.open = next;
                 });
@@ -726,7 +726,7 @@ impl RenderOnce for Places {
         {
             let (finding, on) = (self.finding.clone(), self.on_query_change.clone());
             let on_query: On<SharedString> = Rc::new(move |value, window, cx| {
-                finding.update(cx, |finding, _| finding.active = 0);
+                finding.update(cx, |finding, _| finding.row.first());
                 if let Some(on) = &on {
                     on(value.to_string(), window, cx);
                 }
@@ -791,11 +791,9 @@ impl RenderOnce for Places {
                 .flat_map(|group| group.places.iter().cloned())
                 .collect(),
         );
-        let at = self
-            .finding
-            .read(cx)
-            .active
-            .min(rows.len().saturating_sub(1));
+        let at = (self.finding).update(cx, |finding, _| {
+            finding.row.among(rows.iter().map(|row| &row.key))
+        });
 
         // A row picked: one that makes a branch makes it; any other picks where Run runs. Either way it closes.
         let pick: On<usize> = {
@@ -826,92 +824,97 @@ impl RenderOnce for Places {
         };
 
         // `<div className={s.field}>`, on a `div` that hears the arrows and Enter before the field does.
-        let field =
-            {
-                let (keys, listed, pick) = (self.finding.clone(), rows.clone(), pick.clone());
-                el(&STYLES, "field")
-                    .on_div(
-                        div().capture_key_down(move |event: &KeyDownEvent, window, cx| {
-                            let key = &event.keystroke;
-                            if key.modifiers.modified() {
-                                return;
+        let field = {
+            let (keys, listed, pick) = (self.finding.clone(), rows.clone(), pick.clone());
+            el(&STYLES, "field")
+                .on_div(
+                    div().capture_key_down(move |event: &KeyDownEvent, window, cx| {
+                        let key = &event.keystroke;
+                        if key.modifiers.modified() {
+                            return;
+                        }
+                        let last = listed.len().saturating_sub(1);
+                        let at = keys.read(cx).row.at().min(last);
+                        if matches!(key.key.as_str(), "down" | "up") {
+                            keys.read(cx).reveal.ask();
+                        }
+                        match key.key.as_str() {
+                            "down" | "up" => {
+                                let to = match key.key.as_str() {
+                                    "down" => (at + 1).min(last),
+                                    _ => at.saturating_sub(1),
+                                };
+                                let on = listed.get(to).map(|row| row.key.clone());
+                                keys.update(cx, |finding, _| {
+                                    finding.row.move_to(to, on);
+                                });
                             }
-                            let last = listed.len().saturating_sub(1);
-                            let at = keys.read(cx).active.min(last);
-                            if matches!(key.key.as_str(), "down" | "up") {
-                                keys.read(cx).reveal.ask();
-                            }
-                            match key.key.as_str() {
-                                "down" => keys
-                                    .update(cx, |finding, _| finding.active = (at + 1).min(last)),
-                                "up" => keys
-                                    .update(cx, |finding, _| finding.active = at.saturating_sub(1)),
-                                "enter" => {
-                                    if !listed.is_empty() {
-                                        pick(at, window, cx);
-                                    }
+                            "enter" => {
+                                if !listed.is_empty() {
+                                    pick(at, window, cx);
                                 }
-                                _ => return,
                             }
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            window.refresh();
-                        }),
-                    )
-                    .child(glyph(IconName::Search))
-                    .element(
-                        // `.field input`: the kit's Input is no element of this module's tree, so it is told here what
-                        // the selector says (`flex: 1; min-width: 0; font-size: 13px; color: var(--t-1)`).
-                        div()
-                            .id((id.clone(), "find"))
-                            // The field's focus is the combobox's, as the web's `<input role="combobox">` is one element.
-                            .track_focus(&input.read(cx).focus_handle(cx))
-                            .role(Role::EditableComboBox)
-                            .aria_label(t.find)
-                            .aria_placeholder(t.find)
-                            .aria_expanded(!rows.is_empty())
-                            .aria(Aria {
-                                has_popup: Some(HasPopup::Listbox),
-                                ..Aria::default()
-                            })
-                            .when(!words.is_empty(), |field| field.aria_value(words.clone()))
-                            .flex()
-                            .items_center()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .text_size(px(13.))
-                            .text_color(colour(theme.t_1))
-                            .cursor_text()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .child(LineInput::new(&input).spell_check(false)),
-                            )
-                            .observe(),
-                    )
-                    .element(
-                        HoverCard::new(
-                            (id.clone(), "picking"),
-                            // `className={s.info}`, which the kit's IconButton takes through `Styled` (it is the card's
-                            // opener, so no `El` can stand around it): `flex: none; margin: -4px -6px -4px 0;
-                            // color: var(--t-4)`.
-                            IconButton::new((id.clone(), "info"), IconName::Info, t.picking_label)
-                                .size(IconButtonSize::Small)
-                                .tooltip(None)
-                                .flex_none()
-                                .mt(px(-4.))
-                                .mb(px(-4.))
-                                .mr(px(-6.))
-                                .text_color(colour(theme.t_4)),
-                            div().child(t.picking),
-                            t.picking,
+                            _ => return,
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        window.refresh();
+                    }),
+                )
+                .child(glyph(IconName::Search))
+                .element(
+                    // `.field input`: the kit's Input is no element of this module's tree, so it is told here what
+                    // the selector says (`flex: 1; min-width: 0; font-size: 13px; color: var(--t-1)`).
+                    div()
+                        .id((id.clone(), "find"))
+                        // The field's focus is the combobox's, as the web's `<input role="combobox">` is one element.
+                        .track_focus(&input.read(cx).focus_handle(cx))
+                        .role(Role::EditableComboBox)
+                        .aria_label(t.find)
+                        .aria_placeholder(t.find)
+                        .aria_expanded(!rows.is_empty())
+                        .aria(Aria {
+                            has_popup: Some(HasPopup::Listbox),
+                            ..Aria::default()
+                        })
+                        .when(!words.is_empty(), |field| field.aria_value(words.clone()))
+                        .flex()
+                        .items_center()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .text_size(px(13.))
+                        .text_color(colour(theme.t_1))
+                        .cursor_text()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .child(LineInput::new(&input).spell_check(false)),
                         )
-                        .placement(Placement::Below)
-                        .align(Align::End)
-                        .width(260.),
+                        .observe(),
+                )
+                .element(
+                    HoverCard::new(
+                        (id.clone(), "picking"),
+                        // `className={s.info}`, which the kit's IconButton takes through `Styled` (it is the card's
+                        // opener, so no `El` can stand around it): `flex: none; margin: -4px -6px -4px 0;
+                        // color: var(--t-4)`.
+                        IconButton::new((id.clone(), "info"), IconName::Info, t.picking_label)
+                            .size(IconButtonSize::Small)
+                            .tooltip(None)
+                            .flex_none()
+                            .mt(px(-4.))
+                            .mb(px(-4.))
+                            .mr(px(-6.))
+                            .text_color(colour(theme.t_4)),
+                        div().child(t.picking),
+                        t.picking,
                     )
-            };
+                    .placement(Placement::Below)
+                    .align(Align::End)
+                    .width(260.),
+                )
+        };
 
         // `<div className={s.host}>`: its glyph, its name over what that costs, and the way to connect it.
         let hosts: Vec<El> = props
@@ -1241,6 +1244,7 @@ impl Places {
             });
 
         let (hover, press) = (self.finding.clone(), pick);
+        let pointed = place.key.clone();
         let row = (self.id.clone(), format!("row-{index}"));
         // `<div role="option" className={s.row}>`: `[aria-selected='true']` washes it, and `:active`, which the engine
         // follows by its id.
@@ -1253,8 +1257,10 @@ impl Places {
                 .aria_label(name)
                 .aria_selected(selected)
                 .on_mouse_move(move |_, window, cx| {
-                    if hover.read(cx).active != index {
-                        hover.update(cx, |finding, _| finding.active = index);
+                    if hover.read(cx).row.at() != index {
+                        hover.update(cx, |finding, _| {
+                            finding.row.move_to(index, Some(pointed.clone()));
+                        });
                         window.refresh();
                     }
                 })
@@ -1299,6 +1305,8 @@ fn glyph(name: IconName) -> El {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+
     use althar_words::words;
 
     use super::*;
@@ -1460,5 +1468,42 @@ mod tests {
         .groups();
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].places[0].label, "main");
+    }
+
+    /// Moved to with the arrows, a row stays the one Enter picks as the remote's answer puts others before it.
+    #[test]
+    fn stays_on_the_row_moved_to_as_the_remote_answers() {
+        use crate::harness;
+        let (remote, picked) = (Rc::new(Cell::new(false)), Rc::new(RefCell::new(None)));
+        let (answered, picks) = (remote.clone(), picked.clone());
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, move |_, _| {
+            let picks = picks.clone();
+            let known = place_of(&branch());
+            let props = RunPlaceProps {
+                current: main_place(),
+                places: vec![main_place(), known],
+                remote: answered.get().then(|| vec![pr()]),
+                note: None,
+                problem: None,
+                create_from: None,
+                repositories: None,
+                hosts: Vec::new(),
+                searching: false,
+                query: None,
+                default_query: String::new(),
+                open: None,
+                default_open: true,
+            };
+            RunPlacePicker::new("place", props)
+                .on_pick(move |place, _, _| *picks.borrow_mut() = Some(place.key))
+                .into_any_element()
+        });
+        harness::frame(cx);
+        harness::keys("down", cx);
+        remote.set(true);
+        harness::frame(cx);
+        harness::keys("enter", cx);
+        assert_eq!(picked.borrow().as_deref(), Some(":release/2.4"));
     }
 }

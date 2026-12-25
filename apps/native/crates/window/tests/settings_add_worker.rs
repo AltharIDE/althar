@@ -679,3 +679,16 @@ fn opens_the_sheet_of_the_worker_that_joined_with_its_code_and_says_the_ways_bac
     assert_eq!(*a.added.borrow(), [WORKER]);
     assert!(!a.adder.is_open());
 }
+
+#[test]
+fn a_setup_that_didnt_start_takes_nothing_from_the_one_asked_for_since() {
+    let a = adding();
+    a.adder.set_address("ssh build@box");
+    a.adder.add();
+    a.adder.set_address("ssh build@bench");
+    a.adder.add();
+    a.app.set_up.give(Err("It couldn’t be reached.".into()));
+    a.on.runtime.run();
+    assert_eq!(a.adder.setup().expect("under way").name, "bench");
+    assert_eq!(a.adder.address_error(), None);
+}

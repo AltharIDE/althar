@@ -53,10 +53,16 @@ function Held({ project, wayOut }: { project: string; wayOut: WayOut }) {
   )
 }
 
+/** The answers to a call that didn't go through: how many, and what the person wrote with the last. */
+interface Refused {
+  readonly times: number
+  readonly note?: string
+}
+
 /** A call as its card shows it, saying why it has no "always allow" where the project always asks about it, with what the person wrote where their no didn't go through. */
-const cardOf = (request: AttentionRequest, project: string, wayOut: WayOut, unsent: string | undefined) => ({
+const cardOf = (request: AttentionRequest, project: string, wayOut: WayOut, refused: Refused | undefined) => ({
   ...permissionOf(request),
-  ...(unsent === undefined ? {} : { unsent }),
+  ...(refused === undefined ? {} : { refused: refused.times, ...(refused.note === undefined ? {} : { unsent: refused.note }) }),
   ...(waitedWords(request, Date.now()) === undefined ? {} : { waited: waitedWords(request, Date.now()) }),
   ...(request.held === true ? { held: <Held project={project} wayOut={wayOut} /> } : {}),
 })
@@ -70,23 +76,22 @@ export type AnswerCall = (
 ) => void | Promise<unknown>
 
 /**
- * Sends answers, and starts the cards afresh when one doesn't go through, so
- * every call still waiting can be answered again: the kit's card keeps an
- * answer once given, the runtime only once it took it. What the person wrote
- * with one that didn't is there again to send, by its call.
+ * Sends answers, and counts those that don't go through, by call, so it can
+ * be answered again: the kit's card keeps an answer once given, the runtime
+ * only once it took it. What the person wrote with it is there again to send.
  */
 const useAnswers = (onAnswer: AnswerCall) => {
-  const [round, setRound] = useState(0)
-  const [unsent, setUnsent] = useState<ReadonlyMap<string, string>>(new Map())
+  const [refused, setRefused] = useState<ReadonlyMap<string, Refused>>(new Map())
   const send = (attentionId: string, reply: Reply) =>
     void Promise.resolve(onAnswer(attentionId, reply.decision, reply.reason, reply.always)).then((through) => {
       if (through !== false) return
       const { reason } = reply
-      setUnsent((now) => new Map([...now].filter(([id]) => id !== attentionId).concat(reason ? [[attentionId, reason]] : [])))
-      setRound((now) => now + 1)
+      setRefused((now) =>
+        new Map(now).set(attentionId, { times: (now.get(attentionId)?.times ?? 0) + 1, ...(reason ? { note: reason } : {}) }),
+      )
     })
-  // oxlint-disable-next-line althar/press-at-once -- The kit's card shows the answer from the press; the answer only starts it afresh where it didn't go through.
-  return { round, unsent, send }
+  // oxlint-disable-next-line althar/press-at-once -- The kit's card shows the answer from the press; this only counts one that didn't go through.
+  return { refused, send }
 }
 
 /** Takes focus as the cards first show; started afresh after an answer that didn't go through, only while nothing else has it, so it never takes it back from what the person moved on to. */
@@ -106,11 +111,13 @@ export function PermissionCall({
   focusOnMount?: PermissionFocus
   wayOut?: WayOut
 }) {
-  const { round, unsent, send } = useAnswers(onAnswer)
+  const { refused, send } = useAnswers(onAnswer)
+  const again = refused.get(request.id)
+  const round = again?.times ?? 0
   return (
     <Permission
       key={round}
-      {...cardOf(request, project, wayOut, unsent.get(request.id))}
+      {...cardOf(request, project, wayOut, again)}
       project={project}
       focusOnMount={afresh(focusOnMount, round)}
       onAnswer={(answer) => send(request.id, replyOf(answer))}
@@ -133,14 +140,13 @@ export function PermissionCalls({
   focusOnMount?: PermissionFocus
   wayOut?: WayOut
 }) {
-  const { round, unsent, send } = useAnswers(onAnswer)
+  const { refused, send } = useAnswers(onAnswer)
   if (requests.length === 0) return null
   return (
     <Permissions
-      key={round}
-      items={requests.map((request) => cardOf(request, project, wayOut, unsent.get(request.id)))}
+      items={requests.map((request) => cardOf(request, project, wayOut, refused.get(request.id)))}
       project={project}
-      focusOnMount={afresh(focusOnMount, round)}
+      focusOnMount={focusOnMount}
       onAnswer={(request, answer) => send(request.id, replyOf(answer))}
     />
   )

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { Goal } from '../../../src/composer/Goal/Goal'
@@ -37,5 +37,29 @@ describe('Goal', () => {
       expect(goal.getByRole('status').textContent).toBe('Active')
       document.body.innerHTML = ''
     }
+  })
+
+  it('is open on what didn’t hold, to save again or put back', () => {
+    const onEdit = vi.fn()
+    const onPutBack = vi.fn()
+    const shown = (unsent?: string) => (
+      <Goal
+        goal={GOAL}
+        objectiveLimit={4000}
+        expanded
+        onExpand={vi.fn()}
+        onEdit={onEdit}
+        onPutBack={onPutBack}
+        {...(unsent === undefined ? {} : { unsent })}
+      />
+    )
+    const { rerender } = render(shown('Get them passing in two.'))
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Objective' }).value).toBe('Get them passing in two.')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onEdit).toHaveBeenCalledWith('Get them passing in two.')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onPutBack).toHaveBeenCalled()
+    rerender(shown())
+    expect(screen.queryByRole('textbox')).toBeNull()
   })
 })

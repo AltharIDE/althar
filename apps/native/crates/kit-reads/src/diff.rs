@@ -19,7 +19,7 @@ use std::{
 use althar_kit::{
     code::{
         Run,
-        chunks::width_of,
+        chunks::{CHUNK, width_of},
         syntax::{TokenLines, tokens},
     },
     control::focus_handle,
@@ -1036,21 +1036,35 @@ fn height_of(rows: &[Row]) -> f32 {
         .sum()
 }
 
-/// Which strips, of those that stand at `places` (each by its first row, from its top to its foot), are within `reach` of a
-/// view from `top` to `foot`.
-fn near(places: &[(usize, f32, f32)], (top, foot): (f32, f32), reach: f32) -> BTreeSet<usize> {
+/// Which strips, of those that stand at `places` (each by its number, from its top to its foot), show in a view from `top`
+/// to `foot`; and with `stretch`, those of the same stretch of so many strips as one that shows.
+fn near(
+    places: &[(usize, f32, f32)],
+    (top, foot): (f32, f32),
+    stretch: Option<usize>,
+) -> BTreeSet<usize> {
+    let shown: BTreeSet<usize> = (places.iter())
+        .filter(|(_, from, to)| *from < foot && *to > top)
+        .map(|(k, ..)| *k)
+        .collect();
+    let Some(strips) = stretch else {
+        return shown;
+    };
+    let stretches: BTreeSet<usize> = shown.iter().map(|k| k / strips).collect();
     (places.iter())
-        .filter(|(_, from, to)| *from < foot + reach && *to > top - reach)
-        .map(|(first, ..)| *first)
+        .map(|(k, ..)| *k)
+        .filter(|k| stretches.contains(&(k / strips)))
         .collect()
 }
 
-/// How far out of a view `screen` high a strip is drawn: no further than it, as one that moves is drawn again; but a screen
-/// where something reads the page whole.
-fn reach(screen: f32, window: &Window) -> f32 {
-    match window.is_read_whole() {
-        true => screen,
-        false => 0.,
+/// How many strips of a diff of `rows` are drawn together: each alone, as one that moves is drawn again. Where something
+/// reads the page whole, the web's chunk of them, or all of a diff the web doesn't part, their folds' buttons with them;
+/// not more, as every row drawn then is said again in each frame.
+fn stretch(rows: usize, window: &Window) -> Option<usize> {
+    match (window.is_read_whole(), rows > CHUNK) {
+        (false, _) => None,
+        (true, true) => Some(CHUNK / STRIP),
+        (true, false) => Some(usize::MAX),
     }
 }
 
@@ -1211,7 +1225,8 @@ impl RenderOnce for Diff {
         // Its round corners cut the strips that come to them alone, each as high as the diff there. Cut by the diff itself, as
         // it is where what scrolls it sideways is itself, every strip would be cut by something else as it scrolls, and drawn
         // again.
-        let stripped = rows.len() > STRIP * 2;
+        let count = rows.len();
+        let stripped = count > STRIP * 2;
         if cut && stripped {
             style.overflow = Default::default();
         }
@@ -1284,7 +1299,7 @@ impl RenderOnce for Diff {
             _ => None,
         };
         if let Some(shows) = shows {
-            *strips.drawn.borrow_mut() = near(&places, shows, reach(shows.1 - shows.0, window));
+            *strips.drawn.borrow_mut() = near(&places, shows, stretch(count, window));
         }
         strips.drawn.borrow_mut().extend(&stay);
         // The room of the strips away from the screen, those beside each other as one: how high, and how many characters wide.
@@ -1346,12 +1361,12 @@ impl RenderOnce for Diff {
                     let shows = (view.0 - at, view.1 - at);
                     let drawn = strips.drawn.borrow().clone();
                     // What shows and wasn't drawn is drawn before this frame is; what is only near, in the next.
-                    let near_it = near(&places, shows, reach(shows.1 - shows.0, window));
+                    let near_it = near(&places, shows, stretch(count, window));
                     if near_it.is_subset(&drawn) {
                         return;
                     }
                     *strips.drawn.borrow_mut() = near_it;
-                    match near(&places, shows, 0.).is_subset(&drawn) {
+                    match near(&places, shows, None).is_subset(&drawn) {
                         true => window.request_animation_frame(),
                         false => window.refresh_before_shown(),
                     }
@@ -1620,18 +1635,18 @@ mod tests {
     }
 
     #[test]
-    fn draws_the_strips_a_view_shows_and_those_within_reach_of_it() {
+    fn draws_the_strips_a_view_shows_and_those_of_their_stretch() {
         let places: Vec<(usize, f32, f32)> = (0..20)
             .map(|k| (k, k as f32 * 100., k as f32 * 100. + 100.))
             .collect();
         let of = |range: std::ops::RangeInclusive<usize>| range.collect::<BTreeSet<usize>>();
-        assert_eq!(near(&places, (810., 1190.), 0.), of(8..=11));
+        assert_eq!(near(&places, (810., 1190.), None), of(8..=11));
         assert_eq!(
-            near(&places, (800., 1200.), 0.),
+            near(&places, (800., 1200.), None),
             of(8..=11),
             "not those it only touches"
         );
-        assert_eq!(near(&places, (810., 1190.), 380.), of(4..=15));
+        assert_eq!(near(&places, (810., 1190.), Some(5)), of(5..=14));
     }
 
     fn whole_file() -> Vec<DiffLine> {
@@ -1908,6 +1923,17 @@ mod key_tests {
         (cx, picks, scroll)
     }
 
+    /// How many buttons a screen reader is offered, once what shows is drawn for it.
+    fn offered(cx: &mut VisualTestContext) -> usize {
+        cx.update(|window, cx| window.read_accessibility_tree(cx));
+        frame(cx);
+        let tree = cx.update(|window, cx| window.read_accessibility_tree(cx));
+        let nodes = tree.expect("what a screen reader is given").nodes;
+        (nodes.iter())
+            .filter(|(_, node)| node.role() == Role::Button)
+            .count()
+    }
+
     /// The arrows go from number to number and pick nothing; Enter picks the one gone to, and Shift takes the lines with it.
     #[test]
     fn the_arrows_go_through_the_numbers_and_shift_picks() {
@@ -1968,8 +1994,8 @@ mod key_tests {
         assert_eq!(scroll.offset().y, end);
     }
 
-    /// A line far down a long diff is there in the frame it is scrolled to, where its number says, and only those near it are
-    /// drawn.
+    /// A line far down a long diff is there in the frame it is scrolled to, where its number says, and only the stretches
+    /// that show are drawn, for a screen reader too.
     #[test]
     fn the_lines_scrolled_to_are_there_and_no_others() {
         let mut app = app();
@@ -1978,15 +2004,22 @@ mod key_tests {
             scroll.set_offset(gpui_kit::point(px(0.), px(-(at as f32 * LINE) - PAD)));
             cx.update(|window, _| window.refresh_whole());
             frame(cx);
-            let drawn = cx.update(|window, _| {
-                let tree = window.debug_a11y_tree_json();
-                tree.map_or(0, |tree| tree.matches("\"Button\"").count())
-            });
-            assert!(drawn < 60, "{drawn} at {at}");
+            let drawn = offered(cx);
+            assert!((1..=2 * CHUNK).contains(&drawn), "{drawn} at {at}");
             click(inside(8., 30.), cx);
             let (picked, _) = *picks.borrow().last().expect("a line was picked");
             assert!(picked.abs_diff(at) <= 2, "{picked} at {at}");
         }
+    }
+
+    /// What reads the page whole is offered every line of a diff the web doesn't part.
+    #[test]
+    fn what_reads_the_page_whole_has_all_of_a_diff_that_is_not_too_long() {
+        let mut app = app();
+        let count = CHUNK as u32;
+        let (cx, _, _) = lines(&mut app, count);
+        let drawn = offered(cx);
+        assert!(drawn >= count as usize, "{drawn} of {count}");
     }
 
     /// A long diff in a view that scrolls it, as the changes' dialog has it.

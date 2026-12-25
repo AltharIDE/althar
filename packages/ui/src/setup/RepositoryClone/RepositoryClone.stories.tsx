@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
-import { expect, fn, userEvent, within } from 'storybook/test'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { CLONE_HOSTS, CLONE_REPOSITORIES } from '../../fixtures/setup/setup'
 import { RepositoryClone, type RepositoryCloneProps } from './RepositoryClone'
@@ -82,6 +82,8 @@ export const ChangingWhere: Story = {
     await expect(await within(document.body).findByRole('menuitemradio', { name: '~/code' })).toHaveAttribute('aria-checked', 'true')
     await userEvent.click(within(document.body).getByRole('menuitem', { name: 'Another folder…' }))
     await expect(args.onWhere).toHaveBeenCalledOnce()
+    // The menu gone, its button has the focus back.
+    await waitFor(() => expect(within(canvasElement).getByRole('button', { name: 'Choose where it goes' })).toHaveFocus())
   },
 }
 
