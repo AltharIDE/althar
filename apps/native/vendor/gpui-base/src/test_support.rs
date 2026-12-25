@@ -620,7 +620,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
         let shown = window.paint_scale().map_bounds(bounds);
         let clipped = shown
             .intersect(&window.shown_mask().bounds)
-            .intersect(&Bounds::new(Default::default(), window.viewport_size()));
+            .intersect(&Bounds::new(Default::default(), window.viewport_size_unasked()));
         let focused = self.focused(window, cx);
         {
             let mut facts = paint.1.facts.borrow_mut();

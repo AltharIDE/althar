@@ -153,7 +153,10 @@ impl RenderOnce for Launch {
             }
             return div().absolute().into_any_element();
         };
-        window.request_animation_frame();
+        // At once, the mark is set and nothing moves until what is behind it is ready, which draws it again.
+        if !at_once || self.ready || frame.opened.is_some() {
+            window.request_animation_frame();
+        }
         if frame.opens {
             arrive::opens(window, cx);
         }
@@ -274,6 +277,37 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn at_once_it_asks_for_no_frame_until_what_it_opens_onto_is_ready() {
+        use std::{cell::Cell, rc::Rc};
+
+        let (ready, drawn) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
+        let (now, draws) = (ready.clone(), drawn.clone());
+        let mut app = althar_kit::harness::app();
+        let cx = althar_kit::harness::open(&mut app, move |_, _| {
+            draws.set(draws.get() + 1);
+            Launch::new("launch")
+                .quick(true)
+                .ready(now.get())
+                .into_any_element()
+        });
+        // The frames it asks for, as the screen shows them.
+        let asked = |frames: usize, cx: &mut gpui_kit::VisualTestContext| {
+            let before = drawn.get();
+            for _ in 0..frames {
+                cx.executor().advance_clock(Duration::from_millis(16));
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                cx.run_until_parked();
+            }
+            drawn.get() - before
+        };
+        asked(3, cx);
+        assert_eq!(asked(5, cx), 0, "nothing in it moves");
+        ready.set(true);
+        cx.update(|window, _| window.refresh());
+        assert!(asked(5, cx) >= 5, "it opens");
+    }
 
     fn playing(quick: bool) -> (Playing, impl Fn(u64) -> Instant) {
         let began = Instant::now();

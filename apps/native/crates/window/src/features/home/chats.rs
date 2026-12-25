@@ -857,8 +857,17 @@ impl ChatsModel {
                         core.start_failed = Some(chats_text().start_failed(&failed.words()));
                         core.open.clone()
                     });
+                    // What the person wrote in it meanwhile comes back with the words it began with, after them: its own
+                    // composer goes with it.
+                    let meanwhile = draft_key::chat(&back_id);
+                    let written = back.drafts.text(&meanwhile);
+                    let words = match written.trim().is_empty() {
+                        true => back_words,
+                        false => with_queued(&back_words, &written),
+                    };
+                    back.drafts.sent(&meanwhile);
                     back.drafts
-                        .set_text(draft_key::HOME, |now| with_queued(now, &back_words));
+                        .set_text(draft_key::HOME, |now| with_queued(now, &words));
                     if open.as_deref() == Some(back_id.as_str()) {
                         (back.ways.on_back)();
                     }

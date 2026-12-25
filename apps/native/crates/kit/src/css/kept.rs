@@ -196,8 +196,8 @@ mod tests {
 
     use gpui_kit::{
         AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Modifiers,
-        MouseButton, Render, Role, StatefulInteractiveElement as _, TestAppContext,
-        VisualTestContext, div, point, px,
+        MouseButton, ParentElement as _, Render, Role, StatefulInteractiveElement as _,
+        Styled as _, TestAppContext, VisualTestContext, div, point, px,
     };
 
     use super::*;
@@ -830,6 +830,55 @@ mod tests {
         // The room is as high, of however many elements it is made: what is under it is drawn from the last frame.
         for elements in [1, 4, 2, 5, 1] {
             assert_eq!(over(elements), 0, "{elements} over them");
+        }
+    }
+
+    /// Three parts, one with a share of the window's width, one laid out by a media query of it, and one by neither.
+    struct Shares(Rc<Cell<[usize; 3]>>);
+
+    impl Render for Shares {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Shares>) -> impl IntoElement {
+            let part = |at: usize, el: fn() -> El| {
+                let drawn = self.0.clone();
+                kept(("part", at), (), move |_, _| {
+                    let mut counts = drawn.get();
+                    counts[at] += 1;
+                    drawn.set(counts);
+                    el()
+                })
+            };
+            div()
+                .w(px(300.))
+                .child(part(0, || El::new().style("width", "10vw").text("a share")))
+                .child(part(1, || {
+                    El::new()
+                        .style("container-type", "inline-size")
+                        .child(El::new().style("width", "50cqw").text("of its container"))
+                }))
+                .child(part(2, || El::new().style("width", "90px").text("neither")))
+        }
+    }
+
+    #[test]
+    fn a_window_resized_draws_only_the_parts_whose_styles_go_by_its_size() {
+        let mut app = app();
+        let drawn = Rc::<Cell<[usize; 3]>>::default();
+        let counts = drawn.clone();
+        let (_, cx) = app.add_window_view(|_, _| Shares(counts));
+        let mut resized = |width: f32| {
+            for width in [width, width + 40.] {
+                drawn.set([0; 3]);
+                cx.simulate_resize(gpui_kit::size(px(width), px(600.)));
+                cx.run_until_parked();
+            }
+            let anew = drawn.get().map(|times| times > 0);
+            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+            anew
+        };
+        for width in [900., 700.] {
+            let [share, _, neither] = resized(width);
+            assert!(share, "a share of {width}");
+            assert!(!neither, "at {width}");
         }
     }
 }

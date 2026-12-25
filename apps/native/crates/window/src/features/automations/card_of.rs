@@ -259,6 +259,9 @@ impl CardOf<'_> {
             writing: self.writing,
             prompt_missing: self.prompt_missing,
             prompt_unsent: self.prompt_unsent.clone().map(Into::into),
+            // In the conversation, where it isn't always drawn.
+            memory: (self.stage == AutomationStage::Proposed)
+                .then(|| format!("automation:{}", self.id).into()),
             when: when_starts(&when)
                 .into_iter()
                 .map(|start| AutomationStart {

@@ -75,6 +75,7 @@ pub fn runs_of(
     RunsView {
         running: Running::new(workspace.clone(), saved, project_id, None, does, scope),
         dialogs: RunDialogs {
+            opened: Rc::default(),
             model: RunsModel::new(workspace.clone(), project_id, scope),
             showing: State::new(None, scope),
             on_ask: leads.on_ask,

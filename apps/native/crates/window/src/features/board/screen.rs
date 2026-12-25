@@ -31,13 +31,11 @@ use super::lanes::lanes_of;
 use super::model::BoardModel;
 use super::running_order::{keep_running_order, running_order};
 use super::runs_on::runs_on_of;
-use super::view::{
-    BoardIntent, BoardShown, Closing, LaneScrolls, On, OnMove, Shelf, Teams, Titles, board,
-};
+use super::view::{BoardIntent, BoardShown, LaneScrolls, On, OnMove, Shelf, Teams, Titles, board};
 use crate::data::merges::Merges;
 use crate::data::models::{Models, Watching};
 use crate::features::project::room::ProjectRoom;
-use crate::features::team::ChangesTeam;
+use crate::features::team::{ChangesTeam, yet_to_begin};
 use crate::model::{Scope, State};
 use crate::navigation::Place;
 use crate::shared::ticks::Ticks;
@@ -537,6 +535,11 @@ impl BoardScreen {
         });
         // Abandoning a row up next, asked first: nothing of it has begun, so there is no branch, worktree or pull request
         // to say.
+        // One that has begun since it was asked has work to lose, which its own screen says as it asks.
+        self.asking = (self.asking.take()).filter(|asked| {
+            let mut tasks = snapshot.tasks.iter();
+            tasks.any(|task| task.task_id == *asked && yet_to_begin(task))
+        });
         let asking = self.asking.clone().map(|task_id| {
             let (abandons, closes) = (on.clone(), cx.entity().downgrade());
             AbandonTask::new("board-abandon", AbandonTaskProps::default())
@@ -588,11 +591,7 @@ impl BoardScreen {
                     current: None,
                     can_sign_in: true,
                     shelf: self.shelf,
-                    closing: Some(Closing {
-                        busy: closing.busy.as_deref(),
-                        failed: (closing.failed.as_ref())
-                            .map(|(task, why)| (task.as_str(), why.as_str())),
-                    }),
+                    closing: Some(&closing),
                     can_talk: true,
                     can_see_places: self.preferences.now().show_load,
                     agents_off: &self.models.agents_off(),
