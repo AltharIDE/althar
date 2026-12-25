@@ -89,9 +89,7 @@ describe('the profile', () => {
   it('shows a new name at once, then as the cloud kept it', async () => {
     const answer = Promise.withResolvers<CloudPerson>()
     const { client, model, kept } = mount({ changeCloudProfile: vi.fn(() => answer.promise) })
-    act(() => {
-      void model().setName('Mara O.')
-    })
+    act(() => void model().setName('Mara O.'))
     expect(kept()?.name).toBe('Mara O.')
     expect(client.changeCloudProfile).toHaveBeenCalledWith({ name: 'Mara O.' })
     await act(async () => answer.resolve({ ...MARA, name: 'Mara O' }))
