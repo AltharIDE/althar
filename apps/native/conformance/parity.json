@@ -17,8 +17,8 @@
     },
     "classes": {
       "all": 5442,
-      "named": 5182,
-      "drawn": 4841
+      "named": 5183,
+      "drawn": 4877
     },
     "motions": {
       "all": 158,
@@ -688,7 +688,7 @@
       "classes": 29,
       "specs": ["abandon", "abandonMerged", "about"],
       "stories": true,
-      "unreached": ["found", "now"]
+      "unreached": ["found"]
     },
     "coordinator/Issue/Pixels.module.css": {
       "classes": 1,
@@ -698,8 +698,7 @@
     "coordinator/Issue/Issue.module.css": {
       "classes": 20,
       "specs": ["abandonMerged", "afterMergeQuiet", "app"],
-      "stories": true,
-      "unreached": ["linear", "still"]
+      "stories": true
     },
     "coordinator/TeamDialog/TeamDialog.module.css": {
       "classes": 11,
@@ -725,14 +724,12 @@
     "coordinator/IssueChanges/IssueChanges.module.css": {
       "classes": 32,
       "specs": [],
-      "stories": true,
-      "unreached": ["comment"]
+      "stories": true
     },
     "coordinator/AsideCard/AsideCard.module.css": {
       "classes": 13,
       "specs": ["about", "asideCard", "folders"],
-      "stories": true,
-      "unreached": ["yours", "running", "failed", "stopped", "waiting", "paused"]
+      "stories": true
     },
     "coordinator/IssueDraft/IssueDraft.module.css": {
       "classes": 28,
@@ -790,9 +787,10 @@
       "stories": true
     },
     "board/BoardCard/Chips.module.css": {
-      "classes": 23,
+      "classes": 24,
       "specs": ["abandonMerged", "about", "app"],
-      "stories": true
+      "stories": true,
+      "unreached": ["file"]
     },
     "board/SettledRow/SettledRow.module.css": {
       "classes": 6,
@@ -808,8 +806,7 @@
     "board/NextRow/NextRow.module.css": {
       "classes": 12,
       "specs": ["abandonUpNext", "accounts", "allowEverything"],
-      "stories": true,
-      "unreached": ["next"]
+      "stories": true
     },
     "board/ScratchShelf/ScratchShelf.module.css": {
       "classes": 10,
@@ -854,8 +851,7 @@
     "composer/ModelPick/ModelPick.module.css": {
       "classes": 23,
       "specs": ["abandon", "abandonMerged", "abandonUpNext"],
-      "stories": true,
-      "unreached": ["field"]
+      "stories": true
     },
     "composer/ModelBrowser/ModelBrowser.module.css": {
       "classes": 32,
@@ -959,7 +955,7 @@
     },
     "thread/NoteDetails/NoteDetails.module.css": {
       "classes": 4,
-      "specs": [],
+      "specs": ["taskMerge"],
       "stories": true
     },
     "thread/ComputerUse/ComputerUse.module.css": {
@@ -977,7 +973,7 @@
       "classes": 45,
       "specs": ["browser", "firstRun", "graph"],
       "stories": true,
-      "unreached": ["dragging", "edge", "now", "next", "held"]
+      "unreached": ["dragging", "edge"]
     },
     "thread/RateLimit/RateLimit.module.css": {
       "classes": 2,
@@ -997,8 +993,7 @@
     "thread/Gallery/Gallery.module.css": {
       "classes": 15,
       "specs": ["computerUse", "copiedWords", "evidence"],
-      "stories": true,
-      "unreached": ["note"]
+      "stories": true
     },
     "thread/DocPanel/DocPanel.module.css": {
       "classes": 4,
@@ -1008,8 +1003,7 @@
     "thread/Graph/Graph.module.css": {
       "classes": 19,
       "specs": ["graph"],
-      "stories": true,
-      "unreached": ["undone"]
+      "stories": true
     },
     "thread/Round/Round.module.css": {
       "classes": 6,
@@ -1188,8 +1182,7 @@
     "thread/MergeLine/MergeLine.module.css": {
       "classes": 22,
       "specs": [],
-      "stories": true,
-      "unreached": ["branch"]
+      "stories": true
     },
     "thread/ThreadSkeleton/ThreadSkeleton.module.css": {
       "classes": 4,
@@ -1204,8 +1197,7 @@
     "thread/Permission/Permission.module.css": {
       "classes": 41,
       "specs": ["allowEverything", "allowAlways", "app"],
-      "stories": true,
-      "unreached": ["beat", "out", "outNo"]
+      "stories": true
     },
     "thread/Evidence/Evidence.module.css": {
       "classes": 12,
@@ -1288,8 +1280,7 @@
     "thread/StartedTask/StartedTask.module.css": {
       "classes": 7,
       "specs": ["documentBeside"],
-      "stories": true,
-      "unreached": ["abandoned", "merged"]
+      "stories": true
     },
     "thread/Stuck/Stuck.module.css": {
       "classes": 14,
@@ -1637,14 +1628,12 @@
     "outputs/ChangeSet/MergeNeeds.module.css": {
       "classes": 11,
       "specs": ["mergeQueue", "shipRoute"],
-      "stories": true,
-      "unreached": ["quiet"]
+      "stories": true
     },
     "outputs/ChangeSet/ChangeSet.module.css": {
       "classes": 47,
       "specs": ["abandon", "abandonMerged", "afterMergeQuiet"],
-      "stories": true,
-      "unreached": ["held"]
+      "stories": true
     },
     "chrome/LoadMeter/LoadMeter.module.css": {
       "classes": 6,
@@ -1760,7 +1749,7 @@
       "classes": 6,
       "specs": ["abandon", "abandonMerged", "abandonUpNext"],
       "stories": true,
-      "unreached": ["said", "mark", "count"]
+      "unreached": ["said", "mark"]
     },
     "chrome/TaskParts/WorktreeBody.module.css": {
       "classes": 29,
@@ -1810,13 +1799,13 @@
       "classes": 26,
       "specs": ["browser", "folders", "keyboardReaches"],
       "stories": true,
-      "unreached": ["button", "none", "on"]
+      "unreached": ["button"]
     },
     "chrome/WorkStatus/WorkStatus.module.css": {
       "classes": 15,
       "specs": ["abandon", "abandonMerged", "about"],
       "stories": true,
-      "unreached": ["yoursText", "preview"]
+      "unreached": ["preview"]
     },
     "chrome/AttachPullRequest/AttachPullRequest.module.css": {
       "classes": 3,
@@ -1868,8 +1857,7 @@
     "home/SinceRow/SinceRow.module.css": {
       "classes": 11,
       "specs": ["homeWork", "rules"],
-      "stories": true,
-      "unreached": ["ref"]
+      "stories": true
     },
     "home/ProjectWord/ProjectWord.module.css": {
       "classes": 1,
@@ -2124,8 +2112,7 @@
     "setup/Charter/Charter.module.css": {
       "classes": 28,
       "specs": ["afterMergeReview", "clickup", "conflicts"],
-      "stories": true,
-      "unreached": ["note"]
+      "stories": true
     },
     "setup/ControlCenter/ControlCenter.module.css": {
       "classes": 59,
@@ -2140,8 +2127,7 @@
     "setup/SetupTimeline/SetupTimeline.module.css": {
       "classes": 19,
       "specs": ["runningSettings", "setups"],
-      "stories": true,
-      "unreached": ["sure", "sureWords"]
+      "stories": true
     },
     "setup/Relay/Relay.module.css": {
       "classes": 19,
@@ -2202,7 +2188,7 @@
       "classes": 68,
       "specs": ["artifactKept", "artifactThreads", "boardPlace"],
       "stories": true,
-      "unreached": ["error", "glyphFresh", "noMatchLine", "cardFailed"]
+      "unreached": ["noMatchLine"]
     },
     "screens/ComingNext/RoadmapPicture.module.css": {
       "classes": 73,
