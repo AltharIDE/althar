@@ -18,6 +18,7 @@ const ELSEWHERE: Readonly<Record<string, string>> = {
   realDictation: 'by hand, with a real model and voice',
   realTimings: 'by hand, with a real agent',
   realTools: 'by hand, with a real agent',
+  theSwitch: 'native-package.yml, with both apps packaged and 0.13.0 as published',
   updatesToNative: 'native-package.yml, with both apps packaged',
   wayland: 'native-specs.yml, on a Wayland session of its own',
   workerLab: 'by hand, with a Linux machine over SSH',

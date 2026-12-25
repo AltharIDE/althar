@@ -19,6 +19,7 @@ import { basename, join } from 'node:path'
 import { chromium, expect, type Page } from '@playwright/test'
 
 import { budget } from '@althar/testing/budget'
+import { endSession } from '../../../native/scripts/package/session'
 import { appEnv } from '../support'
 
 /*
@@ -30,8 +31,10 @@ import { appEnv } from '../support'
 const windows = process.platform === 'win32'
 const mac = process.platform === 'darwin'
 const apps = join(import.meta.dirname, '..', '..', '..')
-const ELECTRONS = process.env.ALTHAR_ELECTRON_PACKAGES ?? join(apps, 'desktop', 'out', 'dist')
+export const ELECTRONS = process.env.ALTHAR_ELECTRON_PACKAGES ?? join(apps, 'desktop', 'out', 'dist')
 export const NATIVES = process.env.ALTHAR_NATIVE_PACKAGES ?? join(apps, 'native', 'out', 'dist')
+/** The Electron version most people have, as published, where the way from it is tried too. */
+export const PUBLISHED = process.env.ALTHAR_PUBLISHED_PACKAGES
 /** The native packages built to fail their trial (ALTHAR_TRIAL_FAILS=1), for a Mac and Windows. */
 export const FAILING = process.env.ALTHAR_FAILING_PACKAGES
 
@@ -79,16 +82,21 @@ export const wordOfInstaller = async (folder: string) => {
   renameSync(word(own), word(NEWER))
 }
 
-/** A release as GitHub gives one: a folder's packages, under `althar*.yml` with a version newer than any, and `latest*.yml` with none. */
-export const serveRelease = async (folder: string) => {
+/**
+ * A release as GitHub gives one: a folder's packages, under `althar*.yml` with a version newer than any, and `latest*.yml` with none;
+ * or the other way about, as an Electron release's is read by an app from before there were two.
+ */
+export const serveRelease = async (folder: string, read: 'althar' | 'latest' = 'althar') => {
   const feed = readFileSync(join(folder, feedName), 'utf8')
   const ours = feedName.replace('latest', 'althar')
   const asked: Array<string> = []
   const server = createServer((request, answer) => {
     const name = basename(new URL(request.url ?? '/', 'http://localhost').pathname)
     asked.push(name)
-    if (name === ours) return void answer.end(feed.replace(/^version: .*$/m, `version: ${NEWER}`))
-    if (name === feedName) return void answer.end(feed.replace(/^version: .*$/m, 'version: 0.0.1'))
+    if (name === ours || name === feedName) {
+      const newer = (name === ours) === (read === 'althar')
+      return void answer.end(feed.replace(/^version: .*$/m, `version: ${newer ? NEWER : '0.0.1'}`))
+    }
     const file = join(folder, decodeURIComponent(name))
     if (!existsSync(file) || !statSync(file).isFile()) return void answer.writeHead(404).end()
     answer.writeHead(200, { 'content-length': statSync(file).size })
@@ -157,12 +165,21 @@ const placeIn = (home: string) => {
 
 const digest = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex')
 
-/** Which of the two is in the app's place. */
-export const inPlace = (home: string): 'electron' | 'native' | 'neither' => {
+/** Electron's code by its files' names, each of which says what is in it. */
+const codeIn = (electrons: string) => readdirSync(join(electrons, 'dist'), { recursive: true, encoding: 'utf8' }).toSorted().join()
+/** The published version's, once it is installed. */
+let published: string | undefined
+
+/** Which app is in the app's place. */
+export const inPlace = (home: string): 'published' | 'electron' | 'native' | 'neither' => {
   const { program, electrons, folder } = placeIn(home)
   if (!existsSync(program)) return 'neither'
-  if (windows || mac) return existsSync(electrons) ? 'electron' : 'native'
+  if (windows || mac) {
+    if (!existsSync(electrons)) return 'native'
+    return published !== undefined && codeIn(electrons) === published ? 'published' : 'electron'
+  }
   const has = digest(folder)
+  if (PUBLISHED !== undefined && has === digest(packageIn(PUBLISHED))) return 'published'
   return has === digest(packageIn(ELECTRONS)) ? 'electron' : has === digest(packageIn(NATIVES)) ? 'native' : 'neither'
 }
 
@@ -173,18 +190,25 @@ export const macSigner = (home: string): string | undefined => {
   return requirement === undefined || requirement.includes('cdhash') ? undefined : requirement
 }
 
-export const installElectron = async (home: string) => {
-  const file = packageIn(ELECTRONS)
-  const { folder } = placeIn(home)
+/** Puts an Electron version in the app's place, by hand: this one, or the one published. */
+export const installElectron = async (home: string, from: 'electron' | 'published' = 'electron') => {
+  const file = packageIn(from === 'electron' ? ELECTRONS : (PUBLISHED ?? ''))
+  const { folder, electrons } = placeIn(home)
   if (windows) execFileSync(file, ['/S'], { stdio: 'inherit' })
   else if (mac) {
+    // As dragging the new one onto the old does: the old goes whole.
+    rmSync(folder, { recursive: true, force: true })
     mkdirSync(join(home, 'Applications'), { recursive: true })
     execFileSync('ditto', ['-x', '-k', file, join(home, 'Applications')])
   } else {
     cpSync(file, folder)
     chmodSync(folder, 0o755)
   }
-  await expect.poll(() => inPlace(home)).toBe('electron')
+  if (from === 'published' && (windows || mac)) {
+    await expect.poll(() => existsSync(electrons)).toBe(true)
+    published = codeIn(electrons)
+  }
+  await expect.poll(() => inPlace(home)).toBe(from)
 }
 
 /** Every launch's log of the main process, whichever app's. */
@@ -266,10 +290,17 @@ export const endOpened = async (home: string) => {
  * The native app the update opened, seen to draw its first screen and quit. On a Mac and Windows the system opens it, with none of
  * what the Electron app was opened with, so on the person's own profile: it is ended there, and opened again on the home's.
  */
-export const throughNative = async (home: string, feed: string, from: number, more: Record<string, string> = {}) => {
+export const throughNative = async (
+  home: string,
+  feed: string,
+  from: number,
+  more: Record<string, string> = {},
+  /** Whether an update has opened it; else it is opened here, as by the person. */
+  opened = true,
+) => {
   const log = () => logOf(home).slice(from)
-  if (windows || mac) {
-    await endOpened(home)
+  if (windows || mac || !opened) {
+    if (opened) await endOpened(home)
     spawn(placeIn(home).program, [], { env: envOf(home, feed, more), stdio: 'ignore' })
   }
   await expect
@@ -282,8 +313,10 @@ export const throughNative = async (home: string, feed: string, from: number, mo
       .find(Boolean),
   )
   return {
-    quit: async () => {
-      if (windows) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'])
+    /** Ends it; `asked` has Windows' be asked to quit, as an update it has goes in only then. */
+    quit: async (asked = false) => {
+      if (windows && asked) expect(endSession(pid)).toBe(true)
+      else if (windows) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'])
       else process.kill(pid, 'SIGTERM')
       // Ended, or ended and not yet cleared away by whatever took it in.
       const there = () =>
