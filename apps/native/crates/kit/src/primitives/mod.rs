@@ -116,7 +116,7 @@ pub use notice::{Notice, NoticeProps};
 pub use overlay::{
     Align, EscapeKey, InLayer, Layer, OWN_ESCAPE, OnEscape, OpenWith, Opener, Opening, Outside,
     OverlayBoundary, Placement, Presses, WithOverlay, after_frame, current_layer, focus_first,
-    loop_tab, overlaid,
+    give_focus_back, loop_tab, overlaid,
 };
 pub use panel::Panel;
 pub use path::{Path, spoken_path};
