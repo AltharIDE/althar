@@ -44,11 +44,11 @@ impl Origins {
 }
 
 /// A project's place on the view it is on, not the one its address first asked for: `room`, as the tabs keep it. The
-/// automation open stays with it in Automations alone.
-pub fn on_view(from: &Place, room: Option<String>) -> Place {
+/// automation `open` stays with it in Automations alone.
+pub fn on_view(from: &Place, room: Option<String>, open: Option<String>) -> Place {
     let mut place = from.clone();
     if let (At::Project { search, .. }, Some(room)) = (&mut place.at, room) {
-        let automation = search.automation.take().filter(|_| room == "automations");
+        let automation = open.filter(|_| room == "automations");
         *search = ProjectSearch {
             room: Some(room),
             section: None,
@@ -77,16 +77,21 @@ mod tests {
         };
         let artifacts = asked("artifacts", None);
         assert_eq!(
-            on_view(&artifacts, Some("both".into())),
+            on_view(&artifacts, Some("both".into()), None),
             asked("both", None)
         );
-        assert_eq!(on_view(&artifacts, None), artifacts);
+        assert_eq!(on_view(&artifacts, None, None), artifacts);
         let automation = asked("automations", Some("a1"));
-        assert_eq!(on_view(&automation, Some("automations".into())), automation);
+        let on =
+            |room: &str, open: &str| on_view(&automation, Some(room.into()), Some(open.into()));
+        assert_eq!(on("automations", "a1"), automation);
+        // Opened since from the tab, or none.
+        assert_eq!(on("automations", "new"), asked("automations", Some("new")));
         assert_eq!(
-            on_view(&automation, Some("board".into())),
-            asked("board", None)
+            on_view(&automation, Some("automations".into()), None),
+            asked("automations", None)
         );
+        assert_eq!(on("board", "a1"), asked("board", None));
     }
 
     fn origin(origins: &Origins) -> Option<&Place> {
