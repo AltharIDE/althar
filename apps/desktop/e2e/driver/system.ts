@@ -235,12 +235,3 @@ export const clockHeld = (hours: number): (() => void) => {
     clockMoves(-hours)
   }
 }
-
-/** Whether a process is there still. */
-export const isRunning = (pid: number): boolean => {
-  try {
-    return process.kill(pid, 0)
-  } catch {
-    return false
-  }
-}
