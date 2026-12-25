@@ -98,7 +98,7 @@ if (!options.lists) {
 
 const { launchElectron, ELECTRON } = await import('../../../desktop/e2e/driver/electron')
 const { launchNative, NATIVE } = await import('../../../desktop/e2e/driver/native')
-const { scaleSteps, setScaleStep } = await import('../../../desktop/e2e/driver/system')
+const { pointerAway, scaleSteps, setScaleStep } = await import('../../../desktop/e2e/driver/system')
 const { shoot } = await import('../../../desktop/e2e/canvasViews')
 const { readPage } = await import('../web/readPage')
 const { SCREENS } = await import('./screens')
@@ -219,6 +219,8 @@ const capture = async (kind: 'electron' | 'native', scale: number, on: On) => {
   const home = on === 'empty' ? empty() : await seeded(on, options.out, options.reseed && !reseeded.has(on))
   reseeded.add(on)
   if (kind === 'native') engine()
+  // Its own pointer, left wherever it was, is over the native app's window, which answers it as well as the driver's.
+  if (process.platform === 'win32') pointerAway()
   // What is at work says for how long: the window's clock stands, at two hours and a half after the lead takes its work up
   // again, so both say the same however long each took to open.
   const clock = on === 'busy' ? Date.now() + 2.5 * 60 * 60 * 1000 : undefined
