@@ -235,3 +235,30 @@ export const clockHeld = (hours: number): (() => void) => {
     clockMoves(-hours)
   }
 }
+
+/** Windows' adapters but the one it goes out by, which the runner is heard through: virtual ones, as Docker's. */
+export const otherAdapters = (): ReadonlyArray<string> =>
+  powershell(`
+    $out = (Get-NetRoute -DestinationPrefix 0.0.0.0/0).InterfaceIndex
+    Get-NetAdapter -IncludeHidden:$false | Where-Object { $_.Status -eq 'Up' -and $_.Name -like 'vEthernet*' -and $out -notcontains $_.ifIndex } | ForEach-Object Name`)
+    .split(/\r?\n/)
+    .filter((name) => name !== '')
+
+/** Unplugs one, giving what plugs it in again. */
+export const adapterGoes = (name: string): (() => void) => {
+  powershell(`Disable-NetAdapter -Name '${name}' -Confirm:$false`)
+  return () => void powershell(`Enable-NetAdapter -Name '${name}' -Confirm:$false`)
+}
+
+/**
+ * Puts a stand-in before Windows' list of networks for what the person opens from here on (apps/native/scripts/standIns/networks.rs),
+ * giving what takes it away: a runner keeps its own network, and only what asks the stand-in hears that there is none.
+ */
+export const standInNetworks = (library: string): (() => void) => {
+  const at = 'HKCU:\\Software\\Classes\\CLSID\\{DCB00C01-570F-4A9B-8D69-199FDBA5723B}'
+  powershell(`
+    New-Item -Force '${at}\\InprocServer32' | Out-Null
+    Set-Item '${at}\\InprocServer32' '${library}'
+    Set-ItemProperty '${at}\\InprocServer32' ThreadingModel Both`)
+  return () => void powershell(`Remove-Item -Recurse -Force '${at}'`)
+}

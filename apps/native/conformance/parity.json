@@ -16,9 +16,9 @@
       "byTests": 49
     },
     "classes": {
-      "all": 5441,
-      "named": 5181,
-      "drawn": 4820
+      "all": 5442,
+      "named": 5182,
+      "drawn": 4841
     },
     "motions": {
       "all": 158,
@@ -736,7 +736,7 @@
     },
     "coordinator/IssueDraft/IssueDraft.module.css": {
       "classes": 28,
-      "specs": [],
+      "specs": ["issueDrafts"],
       "stories": true
     },
     "coordinator/TaskLaunch/TaskLaunch.module.css": {
@@ -1055,7 +1055,7 @@
     },
     "thread/SelectedWords/SelectedWords.module.css": {
       "classes": 1,
-      "specs": ["conversationDay", "copiedWords", "earlierTurns"],
+      "specs": ["asidesInPlace", "conversationDay", "copiedWords"],
       "stories": true
     },
     "thread/RunCard/RunCard.module.css": {
@@ -1156,7 +1156,7 @@
     },
     "thread/WorkStep/WorkStep.module.css": {
       "classes": 5,
-      "specs": [],
+      "specs": ["places", "workSteps"],
       "stories": true
     },
     "thread/You/You.module.css": {
@@ -2122,9 +2122,10 @@
       "stories": true
     },
     "setup/Charter/Charter.module.css": {
-      "classes": 27,
+      "classes": 28,
       "specs": ["afterMergeReview", "clickup", "conflicts"],
-      "stories": true
+      "stories": true,
+      "unreached": ["note"]
     },
     "setup/ControlCenter/ControlCenter.module.css": {
       "classes": 59,
@@ -2444,7 +2445,7 @@
       "classes": 23,
       "specs": ["abandon", "abandonMerged", "about"],
       "stories": false,
-      "unreached": ["aside", "loading", "issues", "fileAll", "outputsAlone"]
+      "unreached": ["aside", "loading", "issues", "outputsAlone"]
     },
     "renderer/features/task/parts.module.css": {
       "classes": 2,
@@ -2526,7 +2527,7 @@
       "classes": 13,
       "specs": ["abandon", "abandonMerged", "abandonUpNext"],
       "stories": false,
-      "unreached": ["side", "error", "columns", "column", "columnTitle", "columnNote", "dialog", "names", "offeredLabel"]
+      "unreached": ["side", "error", "dialog", "names", "offeredLabel"]
     },
     "renderer/features/foot/Foot.module.css": {
       "classes": 10,
@@ -2536,9 +2537,9 @@
     },
     "renderer/features/project/Asides.module.css": {
       "classes": 3,
-      "specs": [],
+      "specs": ["asidesInPlace"],
       "stories": false,
-      "unreached": ["bar", "quote", "quoteText"]
+      "unreached": ["bar"]
     },
     "renderer/features/project/Project.module.css": {
       "classes": 18,
@@ -2626,9 +2627,9 @@
     },
     "renderer/features/task/thread/HelperWork.module.css": {
       "classes": 4,
-      "specs": [],
+      "specs": ["workSteps"],
       "stories": false,
-      "unreached": ["work", "spoke", "ran", "said"]
+      "unreached": ["said"]
     },
     "renderer/features/settings/agents/AgentsSection.module.css": {
       "classes": 9,
@@ -2640,21 +2641,7 @@
       "classes": 18,
       "specs": ["readAloud", "settingsSections", "tools"],
       "stories": false,
-      "unreached": [
-        "code",
-        "struck",
-        "asked",
-        "targets",
-        "target",
-        "targetMark",
-        "targetName",
-        "targetWhere",
-        "targetAdds",
-        "leaves",
-        "leavesLabel",
-        "leaveList",
-        "quiet"
-      ]
+      "unreached": ["code", "struck"]
     },
     "renderer/features/settings/appearance/AppearanceSection.module.css": {
       "classes": 6,

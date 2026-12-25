@@ -13,16 +13,17 @@
  * however many of them map it, and divides none with any process outside them (`alone`, from each process's pagemap):
  * what the window side holds, whatever runs beside it. The budget holds to that (budget/README.md says why). The same
  * is counted for the window and the runtime together (`whole`), what the person's computer pays for the app. The
- * software graphics driver's files are among those pages, and are left out of what the budget holds to (`held`), for
- * both apps: a computer with a graphics card maps none of them. Beside them, each process's PSS and its parts, and what is its alone (USS). A sample still counts the programs outside the
+ * software graphics driver's files are among those pages, and are left out of what the budget holds to (`held`), with what
+ * it holds with nothing asked of it (`idleOf`), for both apps: a computer with a graphics card has none of it. Beside them, each process's PSS and its parts, and what is its alone (USS). A sample still counts the programs outside the
  * app that run its executable (`foreign`), as PSS reads low while they run.
  *
  * Linux reads /proc; macOS asks `ps` and `footprint`, and Windows its own management classes, through PowerShell.
  */
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { closeSync, openSync, readdirSync, readFileSync, readlinkSync, readSync } from 'node:fs'
-import { basename } from 'node:path'
+import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 
 /** A process, as the system lists it. */
 export interface Proc {
@@ -60,7 +61,11 @@ export interface Once {
   readonly total: number
   /** What of `file` is the software graphics driver's. */
   readonly driver: number
-  /** The total without the driver's files: what the budget holds to. */
+  /** The total without the driver's files. */
+  readonly filesOut: number
+  /** What of `anon` the driver holds of its own with nothing asked of it, measured by itself (`idleOf`). */
+  readonly idle: number
+  /** The total without either: what the budget holds to. */
   readonly held: number
 }
 
@@ -83,7 +88,7 @@ export interface Sample {
 /** How this platform counts a process's memory, as the results say it. */
 export const MEASURE: string =
   process.platform === 'linux'
-    ? 'each page once among the window side’s processes, less the software graphics driver’s files (/proc/<pid>/pagemap), beside PSS (smaps_rollup)'
+    ? 'each page once among the window side’s processes, less the software graphics driver’s files and what it holds alone (/proc/<pid>/pagemap), beside PSS (smaps_rollup)'
     : process.platform === 'darwin'
       ? 'phys_footprint'
       : process.platform === 'win32'
@@ -134,6 +139,34 @@ const linuxDriver = (pid: number): number => {
   return sum
 }
 
+/** A software driver an app makes its device from: what the driver itself holds then can be measured without the app. */
+const VULKAN = /\/lib(vulkan_lvp|vk_swiftshader)[^/]*$/
+
+const idles = new Map<string, number>()
+
+/**
+ * What the software graphics driver at `path` holds with nothing asked of it, in MiB: the private memory a process of its own
+ * takes to make a device and a queue (idle.c). The second of two runs, whose shaders the first left compiled, as the app
+ * measured finds them. Measured once a run of the budget.
+ */
+const idleOf = (path: string): number => {
+  const known = idles.get(path)
+  if (known !== undefined) return known
+  const folder = mkdtempSync(join(tmpdir(), 'althar-idle-'))
+  try {
+    const probe = join(folder, 'idle')
+    execFileSync('cc', ['-O2', '-o', probe, join(import.meta.dirname, 'idle.c'), '-ldl'], { stdio: 'inherit' })
+    const env = { ...process.env, MESA_SHADER_CACHE_DIR: folder }
+    const kb = [1, 2].map(() => Number(execFileSync(probe, [path], { encoding: 'utf8', env })))[1] ?? Number.NaN
+    if (!(kb >= 0)) throw new Error(`What ${path} holds by itself couldn’t be measured`)
+    process.stderr.write(`${path} holds ${(kb / 1024).toFixed(1)} MiB with nothing asked of it.\n`)
+    idles.set(path, kb / 1024)
+    return kb / 1024
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
+
 /** A process's proportional set size, from /proc/<pid>/smaps_rollup: what it alone holds, and its share of what it shares. */
 const linuxPss = (pid: number): Held | undefined => {
   try {
@@ -171,6 +204,8 @@ interface Frames {
   readonly shmem: ReadonlyArray<number>
   /** Those of `file` that are the software graphics driver's. */
   readonly driver: ReadonlyArray<number>
+  /** The software drivers it has loaded that a device is made from, each once. */
+  readonly drivers: ReadonlySet<string>
 }
 
 const PAGE = 4096
@@ -193,18 +228,20 @@ const linuxFrames = (pid: number): Frames | undefined => {
   let fd: number | undefined
   try {
     const mappings: Array<{ start: number; end: number; shared: 'file' | 'shmem'; driver: boolean }> = []
+    const drivers = new Set<string>()
     let last: { start: number; end: number; name: string } | undefined
     for (const line of readFileSync(`/proc/${pid}/smaps`, 'utf8').split('\n')) {
       const head = /^([0-9a-f]+)-([0-9a-f]+) \S{4} \S+ \S+ \d+\s*(.*)$/.exec(line)
       if (head !== null) {
         last = { start: Number.parseInt(head[1] ?? '0', 16), end: Number.parseInt(head[2] ?? '0', 16), name: head[3] ?? '' }
+        if (VULKAN.test(last.name)) drivers.add(last.name)
       } else if (last !== undefined && line.startsWith('Rss:')) {
         if (!/^Rss:\s+0 kB/.test(line) && !KERNELS.includes(last.name))
           mappings.push({ start: last.start, end: last.end, shared: sharedKind(last.name), driver: DRIVER.test(last.name) })
         last = undefined
       }
     }
-    const frames = { anon: [] as number[], file: [] as number[], shmem: [] as number[], driver: [] as number[] }
+    const frames = { anon: [] as number[], file: [] as number[], shmem: [] as number[], driver: [] as number[], drivers }
     fd = openSync(`/proc/${pid}/pagemap`, 'r')
     const buffer = Buffer.alloc(READ_PAGES * 8)
     let seen = 0
@@ -254,7 +291,9 @@ const once = (each: ReadonlyArray<Frames | undefined>): Once | undefined => {
   const shmem = distinct(known.map((one) => one.shmem))
   const driver = distinct(known.map((one) => one.driver))
   const total = anon + file + shmem
-  return { anon, file, shmem, total, driver, held: total - driver }
+  // Each process that loaded one made a device of its own.
+  const idle = known.flatMap((one) => [...one.drivers]).reduce((sum, path) => sum + idleOf(path), 0)
+  return { anon, file, shmem, total, driver, filesOut: total - driver, idle, held: total - driver - idle }
 }
 
 /* macOS */

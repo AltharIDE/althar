@@ -7,10 +7,11 @@
 //! drawn; from the next frame each column takes its share of the width there is, as Chromium shares it: each its
 //! widest where that is all there is room for, more in proportion to its widest where there is room over, and between
 //! its narrowest and its widest where there isn't room for every widest. A table of data's columns (`widths`, `fixed`)
-//! need no measuring: their widths are the ones given. The caption, which the web hides but for a screen reader, names
+//! need no measuring: their widths are the ones given. One of more rows than a screen or two holds is measured by those that
+//! say the most, and drawn about what shows of it (`markdown/long.rs`). The caption, which the web hides but for a screen reader, names
 //! the table and is not drawn.
 
-use std::{cell::RefCell, hash::Hash, rc::Rc};
+use std::{cell::RefCell, collections::HashSet, hash::Hash, rc::Rc};
 
 use althar_kit::{
     css::{El, Module, el},
@@ -23,6 +24,8 @@ use gpui_kit::{
     font, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
+
+use crate::markdown::long::{self, Longs};
 
 static STYLES: Module = Module::new("thread/Table/Table.module.css");
 
@@ -286,6 +289,31 @@ pub fn shared(narrowest: &[f32], widest: &[f32], room: f32) -> Vec<f32> {
         .collect()
 }
 
+/// The rows any of whose cells may be the widest of its column, by how much it says or by its longest word: those that say
+/// the most of each, a few, as letters are not all as wide.
+fn widest_rows(rows: &[Vec<Cell>], columns: usize) -> HashSet<usize> {
+    const FEW: usize = 6;
+    let mut found = HashSet::new();
+    for j in 0..columns {
+        let by = |long: &dyn Fn(&str) -> usize| {
+            let mut most: Vec<(usize, usize)> = (rows.iter().enumerate())
+                .filter_map(|(i, row)| Some((long(&row.get(j)?.words), i)))
+                .collect();
+            // The first of those alike.
+            most.sort_unstable_by_key(|(long, i)| (std::cmp::Reverse(*long), *i));
+            most.truncate(FEW);
+            most
+        };
+        let whole = by(&|words| words.chars().count());
+        let word = by(&|words| {
+            let words = words.split_whitespace();
+            words.map(|word| word.chars().count()).max().unwrap_or(0)
+        });
+        found.extend(whole.into_iter().chain(word).map(|(_, i)| i));
+    }
+    found
+}
+
 impl RenderOnce for Table {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Table {
@@ -364,6 +392,9 @@ impl RenderOnce for Table {
                 }
             }
         };
+        // A long one is drawn about what shows of it, and measured by the rows that may be its columns' widest.
+        let long = !fixed && !props.fill && scroll.is_none() && long::is_long_table(rows.len());
+        let measuring = (long && phase < 2).then(|| widest_rows(&rows, count));
         // What the cells measure as they are drawn, this frame.
         let widths: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(vec![0.; count]));
         let room: Rc<RefCell<f32>> = Rc::new(RefCell::new(0.));
@@ -473,30 +504,57 @@ impl RenderOnce for Table {
                 .collect(),
             0,
         );
-        let body_rows: Vec<El> = rows
-            .into_iter()
-            .enumerate()
-            .map(|(i, row)| {
-                let given = row.len();
-                let mut cells: Vec<El> = row
-                    .into_iter()
-                    .enumerate()
-                    .map(|(j, cell)| cell_el(cell, false, props.row_headers && j == 0, (i + 1, j)))
-                    .collect();
-                // Of columns of data, a cell for each column, empty past its own.
-                if fixed {
-                    cells.extend((given..count).map(|j| {
-                        cell_el(
-                            Cell::words(""),
-                            false,
-                            props.row_headers && j == 0,
-                            (i + 1, j),
-                        )
-                    }));
-                }
-                row_el(cells, i + 1)
-            })
-            .collect();
+        let body_row = |row: Vec<Cell>, i: usize| -> El {
+            let given = row.len();
+            let mut cells: Vec<El> = row
+                .into_iter()
+                .enumerate()
+                .map(|(j, cell)| cell_el(cell, false, props.row_headers && j == 0, (i + 1, j)))
+                .collect();
+            // Of columns of data, a cell for each column, empty past its own.
+            if fixed {
+                cells.extend((given..count).map(|j| {
+                    cell_el(
+                        Cell::words(""),
+                        false,
+                        props.row_headers && j == 0,
+                        (i + 1, j),
+                    )
+                }));
+            }
+            row_el(cells, i + 1)
+        };
+        let body = El::new().tag("tbody");
+        let body = if long && phase == 2 {
+            let child = |what: &'static str| {
+                ElementId::NamedChild(std::sync::Arc::new(id.clone()), what.into())
+            };
+            let longs = window.use_keyed_state(child("longs"), cx, |_, _| Longs::default());
+            let longs = longs.read(cx).clone();
+            longs.unmeasured.set(false);
+            let mut rows: Vec<Option<Vec<Cell>>> = rows.into_iter().map(Some).collect();
+            let host = div().id(child("rows"));
+            let guess = |_| if props.flat { 34. } else { 37. };
+            let body = longs.draw(
+                child("rows"),
+                body,
+                host,
+                (rows.len(), 0.),
+                guess,
+                |body, i| body.child(body_row(rows[i].take().unwrap_or_default(), i)),
+            );
+            if longs.unmeasured.get() {
+                window.request_animation_frame();
+            }
+            body
+        } else {
+            body.children(
+                (rows.into_iter().enumerate())
+                    .filter(|(i, _)| (measuring.as_ref()).is_none_or(|rows| rows.contains(i)))
+                    .map(|(i, row)| body_row(row, i))
+                    .collect::<Vec<_>>(),
+            )
+        };
 
         let label: SharedString = props
             .caption
@@ -544,7 +602,7 @@ impl RenderOnce for Table {
         }
         let table = table
             .child(El::new().tag("thead").child(head_row))
-            .child(El::new().tag("tbody").children(body_rows));
+            .child(body);
 
         let focus = althar_kit::control::focus_handle(&id, window, cx);
         althar_kit::text::selection::words_in(&focus, cx);

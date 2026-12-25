@@ -158,7 +158,7 @@ impl Shell {
     pub(crate) fn open_here(self: &Rc<Shell>, cx: &mut App) {
         // 1280×840, never smaller than 880×600, as Electron's opens (althar_shell::windows).
         let (width, height) = window_size().unwrap_or(OPENS_AT);
-        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+        let bounds = chrome::centred(size(px(width), px(height)), cx);
         self.open_on(HERE, WindowWorkspace::Local, bounds, cx);
     }
 
@@ -213,8 +213,6 @@ impl Shell {
         let (titlebar, decorations) =
             chrome::dress(&dressed, words().kit.chrome.project_tabs.althar.to_owned());
         let framed = decorations == gpui_kit::WindowDecorations::Server;
-        // Beside no other, it stands where its system centres a window.
-        let centred = bounds == WindowBounds::centered(None, bounds.get_bounds().size, cx);
         let options = WindowOptions {
             window_bounds: Some(bounds),
             window_min_size: Some(size(px(SMALLEST.0), px(SMALLEST.1))),
@@ -234,9 +232,6 @@ impl Shell {
             let made = window.window_handle().window_id().as_u64();
             launch.mark("renderer-entry", None, Some(made));
             quiet::clear(window);
-            if centred {
-                chrome::centre(window);
-            }
             slow_frames::watch(log, window, cx);
             window.on_next_frame(|_, _| println!("first frame"));
             if !framed {
@@ -782,7 +777,7 @@ impl Shell {
                     origin: from.origin + point(px(BESIDE), px(BESIDE)),
                     size: from.size,
                 },
-                None => Bounds::centered(None, size(px(OPENS_AT.0), px(OPENS_AT.1)), cx),
+                None => chrome::centred(size(px(OPENS_AT.0), px(OPENS_AT.1)), cx),
             }
         };
         let (parked, coming) = {
