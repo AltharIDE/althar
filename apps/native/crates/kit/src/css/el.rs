@@ -808,6 +808,10 @@ pub struct Run {
     pub align: Option<TextAlign>,
     /// `text-align: left`, said of what reads from the right too.
     pub left: bool,
+    /// The block's own `unicode-bidi: plaintext`.
+    pub plaintext: bool,
+    /// Whether it is in what has `dir="auto"`, whose direction what is inside inherits.
+    pub auto: bool,
     pub indent: f32,
     pub white_space: Option<WhiteSpace>,
     pub word_break: Option<WordBreak>,
@@ -827,6 +831,7 @@ impl Run {
         Run {
             ellipsis: false,
             clamp: None,
+            plaintext: false,
             ..self
         }
     }
@@ -848,7 +853,7 @@ fn inline_run(pieces: Vec<Piece>, run: Run, place: Option<(ElementId, Stand)>) -
         && !run.ellipsis
         && run.clamp.is_none()
         && !crate::text::clamp::counts()
-        // A code block's words start at its left, whichever way they read, which a formatting context knows.
+        // Which side words that read from the right start at, a formatting context knows.
         && !gpui_kit::has_right_to_left(text)
         && place.is_none()
     {
@@ -870,7 +875,7 @@ fn inline_run(pieces: Vec<Piece>, run: Run, place: Option<(ElementId, Stand)>) -
     if let Some(wrap) = run.wrap {
         inline = inline.text_wrap(wrap);
     }
-    inline = inline.ellipsis(run.ellipsis);
+    inline = inline.ellipsis(run.ellipsis).plaintext(run.plaintext);
     if let Some(lines) = run.clamp {
         inline = inline.line_clamp(lines);
     }
@@ -1764,6 +1769,8 @@ impl Type {
                 // Neither inherits: they are the block's own, which [`Build::emit`] says.
                 ellipsis: false,
                 clamp: None,
+                plaintext: css.plaintext || self.run.auto,
+                auto: self.run.auto,
                 // Of no matter where no words are to be selected: what is under it isn't another for it.
                 selects: (crate::text::selection::within())
                     .and(css.extra.selects.or(self.run.selects)),
@@ -2734,6 +2741,9 @@ impl Build {
     /// What the part `at` inherits: a control takes no `text-transform` and no indent of what holds it, which a
     /// browser's own sheet sets anew on it.
     fn passed_to(&self, at: usize, inherited: Type) -> Type {
+        let mut inherited = inherited;
+        inherited.run.auto |= (self.tree.node(self.parts[at].node).attr("dir"))
+            .is_some_and(|dir| dir.as_ref() == "auto");
         match &*self.tree.node(self.parts[at].node).tag {
             tag @ ("button" | "input" | "select" | "textarea") => Type {
                 case: None,
@@ -8109,8 +8119,9 @@ mod tests {
         assert_eq!(f32::from(first.origin.y - before.bottom()), 12.);
     }
 
-    /// Words that read from the right start at the right, but where what is around them says `text-align: left`: a
-    /// project's name in Home's list.
+    /// Words that read from the right start at the right where their block says so (`unicode-bidi: plaintext`, as base.css has
+    /// a paragraph's and what has `dir="auto"`), but where what is around them says `text-align: left`: a project's name in
+    /// Home's list. In a block that doesn't they start at the left, and what is around them stays in its own order.
     #[cfg(feature = "test-support")]
     #[test]
     fn what_reads_from_the_right_keeps_to_the_left_where_it_is_said() {
@@ -8122,12 +8133,24 @@ mod tests {
                     Some(align) => row.style("text-align", align),
                     None => row,
                 };
-                row.child(El::new().text("מוצר"))
+                row.child(El::new().style("unicode-bidi", "plaintext").text("מוצר"))
             };
             El::new()
                 .child(line(None))
                 .child(line(Some("start")))
                 .child(line(Some("left")))
+                .child(
+                    El::new()
+                        .style("width", "300px")
+                        .child(El::new().text("מוצר v2")),
+                )
+                // A heading's button, and what another part draws in it, take it from the heading.
+                .child(
+                    El::new()
+                        .style("width", "300px")
+                        .attr("dir", "auto")
+                        .child(El::new().element(El::new().style("display", "block").text("מוצר"))),
+                )
                 .into_any_element()
         });
         cx.update(|window, _| window.keep_painted_text(true));
@@ -8137,7 +8160,9 @@ mod tests {
             .iter()
             .map(|line| line.bounds.origin.x.into())
             .collect();
-        assert_eq!(at.len(), 3);
+        assert_eq!(at.len(), 5);
+        assert_eq!(at[0], at[4]);
+        assert_eq!(at[2], at[3]);
         assert_eq!(at[0], at[1]);
         assert!(at[0] - at[2] > 200., "{at:?}");
     }

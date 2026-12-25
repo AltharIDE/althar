@@ -752,7 +752,12 @@ impl RenderOnce for ProjectTabs {
                         .running(tab.running),
                 ),
             )
-            .child(el(&STYLES, "name").tag("span").text(tab.name.clone()));
+            .child(
+                el(&STYLES, "name")
+                    .attr("dir", "auto")
+                    .tag("span")
+                    .text(tab.name.clone()),
+            );
             if let Some(yours) = dot(tab.yours, tab_id(&format!("yours-{}", tab.id))) {
                 button = button.child(yours);
             }

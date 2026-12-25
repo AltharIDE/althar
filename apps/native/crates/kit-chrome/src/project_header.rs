@@ -270,7 +270,12 @@ impl RenderOnce for ProjectHeader {
                     .attr("data-ink", props.ink.as_str())
                     .styling(ProjectMark::new(props.seed.clone(), props.ink).size(18.)),
             )
-            .child(el(&STYLES, "name").tag("span").text(props.name.clone()));
+            .child(
+                el(&STYLES, "name")
+                    .attr("dir", "auto")
+                    .tag("span")
+                    .text(props.name.clone()),
+            );
         let level = props.heading_level.unwrap_or(1).clamp(1, 6);
         let crumb_id: ElementId = (id.clone(), "crumb").into();
         let crumb = el(&STYLES, "crumb")

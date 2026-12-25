@@ -311,6 +311,7 @@ pub(super) fn command_words(typed: &str, picked: &Picked) -> El {
         .then(|| picked.command.takes.clone())
         .flatten();
     el(&STYLES, "commandWords")
+        .attr("dir", "auto")
         .attr("aria-hidden", "true")
         .child(
             el(&STYLES, "commandName")

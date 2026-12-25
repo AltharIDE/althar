@@ -323,6 +323,8 @@ pub struct Inline {
     atoms: Vec<Option<Atom>>,
     align: Option<TextAlign>,
     left: bool,
+    /// Whether each paragraph starts at the side its first letter reads from ([`Self::plaintext`]).
+    plaintext: Option<bool>,
     indent: Pixels,
     white_space: Option<WhiteSpace>,
     word_break: WordBreak,
@@ -469,6 +471,13 @@ impl Inline {
     /// `text-align: left`: a line that reads from the right is at the left too, where one is at its start otherwise.
     pub fn at_left(mut self, left: bool) -> Self {
         self.left = left;
+        self
+    }
+
+    /// `unicode-bidi: plaintext`, or not: whether each paragraph starts at the side its first letter reads from, or at its
+    /// left. Unsaid, all but code does.
+    pub fn plaintext(mut self, plaintext: bool) -> Self {
+        self.plaintext = Some(plaintext);
         self
     }
 
@@ -692,11 +701,10 @@ struct Bidi {
 }
 
 impl Bidi {
-    /// Of a text whose paragraphs each start where their first letter reads from, or `code`, which starts at its left
-    /// whatever is in it.
-    fn of(text: &str, code: bool) -> Option<Bidi> {
+    /// Of a text whose paragraphs each start where their first letter reads from, or all `at_left`, whatever is in them.
+    fn of(text: &str, at_left: bool) -> Option<Bidi> {
         gpui_kit::has_right_to_left(text).then(|| {
-            let base = code.then(Level::ltr);
+            let base = at_left.then(Level::ltr);
             let (levels, paragraphs) = gpui_kit::reading_levels(text, base);
             Bidi { levels, paragraphs }
         })
@@ -1417,8 +1425,11 @@ impl Core {
         let Reader {
             mut core, window, ..
         } = reader;
-        let code = core.styles[0].text.font_family == crate::fonts::Family::Mono.name();
-        core.bidi = Bidi::of(&core.text, code);
+        let at_left = match inline.plaintext {
+            Some(plaintext) => !plaintext,
+            None => core.styles[0].text.font_family == crate::fonts::Family::Mono.name(),
+        };
+        core.bidi = Bidi::of(&core.text, at_left);
         if let Some(bidi) = &core.bidi {
             let opens = (core.pieces.iter()).filter(|piece| piece.kind == Kind::Open);
             for (piece, level) in
