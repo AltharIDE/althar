@@ -83,7 +83,9 @@ export function usePairedPhones(reads = true, approving = false) {
   })
   // A device paired or taken off from elsewhere, as from the phone itself: a change of the workspace's devices.
   useWatch((event) => {
-    if (event._tag === 'Changed' && touchesAny(event, 'devices')) void queries.invalidateQueries({ queryKey: DEVICES })
+    // Read afresh, the workspace may say anything of them.
+    if (event._tag === 'SnapshotRequired' || (event._tag === 'Changed' && touchesAny(event, 'devices')))
+      void queries.invalidateQueries({ queryKey: DEVICES })
   })
   const settled = (id: string) =>
     setRemoving((was) => {
