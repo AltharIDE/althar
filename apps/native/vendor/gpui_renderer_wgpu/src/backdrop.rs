@@ -17,7 +17,7 @@ pub(crate) const SHADERS: &str = include_str!("shaders_backdrop.wgsl");
 /// How long after the last box its passes are kept for the next: made, they are some 2 MB with a software driver, and
 /// making them costs the frame that needs them.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) const KEPT_FOR: Duration = Duration::from_secs(10);
+pub(crate) const KEPT_FOR: Duration = Duration::from_secs(60);
 
 struct Target {
     texture: wgpu::Texture,
