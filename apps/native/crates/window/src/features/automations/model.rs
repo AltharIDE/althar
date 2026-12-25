@@ -24,6 +24,7 @@ use super::schedule::{first_schedule, heard};
 use super::words::{ReviewOptions, Starter, first_work, needs_you, review_options, review_work};
 use crate::data::gone_at_once::GoneAtOnce;
 use crate::model::{Scope, State};
+use crate::shared::unsent::Unsent;
 
 /// A project's automations.
 pub struct AutomationsModel {
@@ -169,6 +170,8 @@ pub struct AutomationModel {
     automation_id: String,
     read: Watch<AutomationSnapshot>,
     inner: State<Inner>,
+    /// The name the person gave it, where that didn't hold.
+    unsent: Unsent,
     /// Changes in the order they were made: only the latest failing reads again.
     made: Rc<Cell<u64>>,
     writes: Rc<Cell<u64>>,
@@ -198,6 +201,7 @@ impl AutomationModel {
         Rc::new(AutomationModel {
             read: workspace.reads().watch(&read, true, move || told.changed()),
             inner: State::new(Inner::default(), scope),
+            unsent: Unsent::new(scope),
             made: Rc::default(),
             writes: Rc::default(),
             changing: Changing::default(),
@@ -312,9 +316,15 @@ impl AutomationModel {
         });
     }
 
+    /// The name that didn't go through, to rename it from.
+    pub fn name_unsent(&self) -> Option<String> {
+        self.unsent.of("name")
+    }
+
     /// The whole of what it is, changed: its name, prompt, schedule, lead, work or limits.
     pub fn change(&self, definition: AutomationDefinition) {
         let options = review_options(&definition.work);
+        let renamed = (self.view()).is_some_and(|view| view.name != definition.name);
         let previous = self
             .view()
             .map(|view| review_options(&view.definition.work))
@@ -344,6 +354,7 @@ impl AutomationModel {
             self.writes.clone(),
         );
         let (read, scope) = (keys::automation(&self.automation_id), self.scope.clone());
+        let sending = renamed.then(|| self.unsent.say("name", &definition.name));
         self.send::<calls::ChangeAutomation>(
             Sends::Change,
             ChangeAutomationPayload {
@@ -352,7 +363,10 @@ impl AutomationModel {
                 definition,
                 extra: Default::default(),
             },
-            move |_| {
+            move |went| {
+                if let Some(sending) = sending {
+                    sending.went(went);
+                }
                 if !chosen || writes.get() != write {
                     return;
                 }

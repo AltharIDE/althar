@@ -486,6 +486,17 @@ describe('the Artifacts view as cards', () => {
     expect(within(cards).getAllByRole('listitem')).toHaveLength(3)
   })
 
+  it('opens the match moved to where another takes its place', async () => {
+    const onOpen = vi.fn()
+    const rows = [row({ id: 'a', title: 'Plan', at: '2026-03-03T10:00:00Z' }), row({ id: 'b', title: 'Plan', at: '2026-03-02T10:00:00Z' })]
+    const { rerender } = render(<Artifacts canvases={rows} onOpen={onOpen} />)
+    await userEvent.type(screen.getByRole('combobox'), 'Plan')
+    await userEvent.keyboard('{ArrowDown}')
+    rerender(<Artifacts canvases={[row({ id: 'c', title: 'Plan', at: '2026-03-04T10:00:00Z' }), ...rows]} onOpen={onOpen} />)
+    await userEvent.keyboard('{Enter}')
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }))
+  })
+
   it('narrows by kind from its menu, each kind with how many it has', async () => {
     const rows = [row({ id: 'a', title: 'Gift a class' }), row({ id: 'b', title: 'Booking flow', kind: 'mermaid' })]
     render(<Artifacts canvases={rows} onOpen={() => {}} />)

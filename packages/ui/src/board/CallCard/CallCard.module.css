@@ -52,6 +52,7 @@
   font-size: 12px;
   line-height: 1.3;
   color: var(--t-1);
+  overflow-wrap: anywhere;
 }
 .key {
   flex: none;

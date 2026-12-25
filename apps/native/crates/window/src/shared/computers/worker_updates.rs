@@ -401,7 +401,10 @@ impl WorkerUpdates {
                 });
             workspace.runtime().spawn.spawn(
                 async move {
-                    if let Err(failed) = sent.await {
+                    // Pressed again since: what became of this one says nothing of that.
+                    if let Err(failed) = sent.await
+                        && updates.latest(&id, at)
+                    {
                         let why = failed.words();
                         updates.change(|said| {
                             said.refused.insert(id.clone(), why);
@@ -434,7 +437,7 @@ impl WorkerUpdates {
             });
         workspace.runtime().spawn.spawn(
             async move {
-                if sent.await.is_err() {
+                if sent.await.is_err() && updates.latest(&id, at) {
                     // Told already: it goes on, and says so where Cancel was pressed.
                     let why = words().app.connections.worker_updates.cancel_refused;
                     updates.change(|said| {

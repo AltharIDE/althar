@@ -36,7 +36,8 @@ export interface ProjectSettingsModel {
   readonly ink: ProjectInk | null
   /** The other projects' names, by the ink each has. */
   readonly taken: Partial<Record<ProjectInk, string>>
-  readonly rename: (name: string) => void
+  /** Whether it went through. */
+  readonly rename: (name: string) => Promise<boolean>
   readonly setInk: (ink: ProjectInk) => void
   /** Why the last new name or ink didn't hold. */
   readonly failed: string | null
@@ -138,15 +139,19 @@ export const useProjectSettings = (projectId: string, onRemoved: () => void): Pr
         // A failure is said until a later change holds.
         setFailed((was) => (failure !== null ? { message: failure, change: mine } : was !== null && was.change < mine ? null : was))
       }
-      queue.current = queue.current.then(async () => {
+      const sent = queue.current.then(async () => {
         try {
           await send()
           await cache.refetchQueries({ queryKey: keys.projects })
           done(null)
+          return true
         } catch (failure) {
           done(messageOf(failure))
+          return false
         }
       })
+      queue.current = sent
+      return sent
     },
     [cache],
   )
@@ -156,7 +161,7 @@ export const useProjectSettings = (projectId: string, onRemoved: () => void): Pr
     [change, client, projectId],
   )
   const setInk = useCallback(
-    (ink: ProjectInk) => change('ink', ink, () => client.setProjectInk({ projectId, ink })),
+    (ink: ProjectInk) => void change('ink', ink, () => client.setProjectInk({ projectId, ink })),
     [change, client, projectId],
   )
 

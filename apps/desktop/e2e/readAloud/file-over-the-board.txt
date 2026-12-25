@@ -1,0 +1,52 @@
+separator "width of the conversation"
+complementary "guide.md"
+text "guide md"
+button "show in files"
+button "close the panel"
+text "guide md"
+button "copy path"
+text "main"
+radiogroup "show"
+radio "rendered" on=true focused
+radio "source" on=false
+heading "refunds" level=3
+table "limits"
+text "limits"
+row
+columnheader
+columnheader "calls"
+text "calls"
+columnheader "window"
+text "window"
+row
+rowheader "refunds"
+text "refunds"
+cell "0"
+text "0"
+cell "a minute"
+text "a minute"
+row
+cell "shared by partners"
+text "shared by partners"
+separator "width of the panel"
+region "the project’s work"
+region "up next"
+heading "up next" level=2
+button "collapse up next" expanded=true
+text "nothing queued tell the coordinator what you want done the tasks it plans line up here"
+button "talk to the coordinator"
+region "running"
+heading "running" level=2
+button "collapse running" expanded=true
+text "nothing running a task shows here while an agent works on it"
+region "needs you"
+heading "needs you" level=2
+button "collapse needs you" expanded=true
+text "nothing needs you questions permissions and finished work wait here"
+region "settled"
+text "0"
+heading "settled" level=2
+button "expand settled, 0" expanded=false
+contentinfo "runs and terminals"
+list
+button "new terminal ctrl `"

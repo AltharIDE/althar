@@ -2,7 +2,7 @@ use crate::input::InputModeKind;
 use std::rc::Rc;
 use std::{cell::RefCell, ops::Range};
 
-use gpui::{Context, Window};
+use gpui::{Context, Pixels, Window};
 use ropey::Rope;
 
 use super::DisplayMap;
@@ -23,6 +23,22 @@ pub(crate) struct HighlighterUpdate<'a> {
     pub(super) force: bool,
 }
 
+/// What a page's script holds a growing `<textarea>` at: its `scrollHeight`, no more than `most`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScrollHeight {
+    /// The field's padding over its rows, which is in it.
+    pub above: Pixels,
+    pub most: Pixels,
+}
+
+impl ScrollHeight {
+    /// How tall rows of `content` are held: a `scrollHeight` is whole pixels of the display, then whole px.
+    fn of(self, content: Pixels, scale_factor: f32) -> Pixels {
+        let drawn = ((content + self.above) * scale_factor).round();
+        (drawn / scale_factor).round().min(self.most) - self.above
+    }
+}
+
 /// How the input lays its text out: rows, growth, and the code-editor extras.
 ///
 /// This does not say what *kind* of input this is — that is fixed at the type
@@ -37,6 +53,7 @@ pub(crate) enum LayoutMode {
         rows: usize,
         min_rows: usize,
         max_rows: usize,
+        scrolled: Option<ScrollHeight>,
     },
     /// A code editor input mode.
     CodeEditor {
@@ -101,6 +118,19 @@ impl LayoutMode {
             rows: min_rows,
             min_rows,
             max_rows,
+            scrolled: None,
+        }
+    }
+
+    /// How tall the scroll height it is held at makes its rows, of `content` for all it shows; `None` where it is as
+    /// tall as they are.
+    pub(super) fn scrolled_height(&self, content: Pixels, scale_factor: f32) -> Option<Pixels> {
+        match self {
+            LayoutMode::AutoGrow {
+                scrolled: Some(held),
+                ..
+            } => Some(held.of(content, scale_factor)),
+            _ => None,
         }
     }
 
@@ -228,6 +258,7 @@ impl LayoutMode {
                 rows,
                 min_rows,
                 max_rows,
+                ..
             } => {
                 *rows = new_rows.clamp(*min_rows, *max_rows);
             }
@@ -435,9 +466,10 @@ pub(super) fn replacement_input_edit(
 
 #[cfg(test)]
 mod tests {
+    use gpui::px;
     use ropey::Rope;
 
-    use super::replacement_input_edit;
+    use super::{ScrollHeight, replacement_input_edit};
     use crate::input::{DiagnosticSet, Point, TabSize, mode::LayoutMode};
 
     #[test]
@@ -503,6 +535,29 @@ mod tests {
         assert_eq!(mode.line_number(), false);
         assert_eq!(mode.rows(), 1);
         assert_eq!(mode.min_rows(), 1);
+    }
+
+    /// Read from Chromium: the `scrollHeight` of one to three lines of 13.5px at 1.55 under a px of padding, at three
+    /// scales, and of ten, held at 200px.
+    #[test]
+    fn a_field_held_at_its_scroll_height_is_as_tall_as_a_browsers() {
+        let held = ScrollHeight {
+            above: px(1.),
+            most: px(200.),
+        };
+        for (scale, rows, tall) in [
+            (1., 1., 22.),
+            (1., 2., 43.),
+            (1.25, 1., 22.),
+            (1.25, 2., 43.),
+            (1.25, 7., 147.),
+            (2., 1., 22.),
+            (2., 2., 43.),
+            (1.25, 10., 200.),
+        ] {
+            let content = px(13.5 * 1.55 * rows);
+            assert_eq!(held.of(content, scale) + px(1.), px(tall), "{rows} at {scale}");
+        }
     }
 
     #[test]

@@ -281,6 +281,8 @@ impl RenderOnce for ResizeHandle {
             .track_focus(&focus)
             .on_key_down(key)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                // The keys stay where they were: the web's cancels the pointer's press, which brings no focus then.
+                window.prevent_default();
                 if event.click_count >= 2 {
                     return;
                 }
@@ -453,6 +455,16 @@ mod tests {
 
     /// A move made before the press's frame is drawn moves it; a move with the button up (let go outside the window)
     /// ends the drag where it was.
+    /// Pressed, it leaves the focus where it was, as the web's does: Tab brings it there.
+    #[test]
+    fn a_press_brings_it_no_focus() {
+        let (_, cx) = column(Edge::End);
+        cx.simulate_mouse_down(at(400.), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(at(400.), MouseButton::Left, Modifiers::none());
+        draw(cx);
+        assert!(cx.update(|window, cx| window.focused(cx)).is_none());
+    }
+
     #[test]
     fn a_drag_is_heard_at_once_and_ends_when_the_button_is_up() {
         let (seen, cx) = column(Edge::End);
@@ -514,8 +526,7 @@ mod tests {
     #[test]
     fn keys_move_it_a_step_or_to_either_end_and_commit_each_move() {
         let (seen, cx) = column(Edge::End);
-        cx.simulate_mouse_down(at(400.), MouseButton::Left, Modifiers::none());
-        cx.simulate_mouse_up(at(400.), MouseButton::Left, Modifiers::none());
+        cx.update(|window, cx| window.focus_next(cx));
         draw(cx);
         for key in ["right", "left", "end", "end", "home", "a"] {
             cx.simulate_keystrokes(key);
@@ -527,8 +538,7 @@ mod tests {
     #[test]
     fn on_the_start_edge_the_left_arrow_widens_it() {
         let (seen, cx) = column(Edge::Start);
-        cx.simulate_mouse_down(at(0.), MouseButton::Left, Modifiers::none());
-        cx.simulate_mouse_up(at(0.), MouseButton::Left, Modifiers::none());
+        cx.update(|window, cx| window.focus_next(cx));
         draw(cx);
         cx.simulate_keystrokes("left");
         assert_eq!(*seen.commits.borrow(), [416.]);
