@@ -499,6 +499,26 @@ fn carries_what_is_said_as_the_person_leaves_and_notes_it_when_they_are_back() {
 }
 
 #[test]
+fn a_composer_that_comes_or_goes_is_heard_only_over_what_is_carried() {
+    let test = test();
+    let told = Rc::new(Cell::new(0));
+    let counts = told.clone();
+    let _hears = test.all.listen(None, move || counts.set(counts.get() + 1));
+    let (here, there) = (test.composer(HERE), test.composer(THERE));
+    let shown = here.show();
+    drop(there.show());
+    assert_eq!(told.get(), 0, "nothing is carried");
+    here.press();
+    test.run();
+    drop(shown);
+    let heard = told.get();
+    let there = there.show();
+    assert_eq!(told.get(), heard + 1, "it is carried over this one now");
+    drop(there);
+    assert_eq!(told.get(), heard + 2, "and over none");
+}
+
+#[test]
 fn moves_into_another_tasks_composer_after_what_is_there() {
     let test = test();
     let (here, there) = (test.composer(HERE), test.composer(THERE));
