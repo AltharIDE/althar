@@ -154,6 +154,19 @@ pub(crate) fn say_modal() {
     }
 }
 
+/// Names the part observed next as the web's motion capture does where it is gone by the end ([`Said::part`]), beside
+/// whatever else is said of it.
+pub fn say_part(name: &'static str) {
+    #[cfg(feature = "test-support")]
+    {
+        let mut said = recording::SAID.take().unwrap_or_default();
+        said.part = Some(name);
+        recording::SAID.set(Some(said));
+    }
+    #[cfg(not(feature = "test-support"))]
+    let _ = name;
+}
+
 /// Says the colours the part observed next is painted in, of one that eases them itself, outside the CSS engine: the
 /// web's motion capture lists what a transition recolours.
 pub fn say_colours(background: Option<gpui_kit::Hsla>, ink: gpui_kit::Hsla) {
@@ -1525,7 +1538,7 @@ mod recording {
                 .downcast_ref::<crate::motion::leave_behind::Goes>()?;
             let mut hasher = std::hash::DefaultHasher::new();
             std::hash::Hash::hash(goes.part, &mut hasher);
-            let (opacity, scale) = (goes.opacity * left.opacity, goes.scale * left.scale);
+            let (opacity, scale) = (left.opacity, left.scale);
             let middle = left.bounds.center();
             let drawn = left.bounds.size.map(|side| side * scale);
             Some(Part {

@@ -830,10 +830,7 @@ impl Lightbox {
                 .on_key_down(keys))
             // A modal dialog: the page under it is hidden from the tree, as Radix hides it on the web.
             .finish(|dialog| {
-                althar_kit::observe::say(althar_kit::observe::Said {
-                    modal: true,
-                    ..Default::default()
-                });
+                althar_kit::observe::say_part("dialog");
                 althar_kit::aria::AriaExt::aria(
                     dialog,
                     althar_kit::aria::Aria {
