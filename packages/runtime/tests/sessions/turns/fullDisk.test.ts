@@ -253,6 +253,7 @@ describe('a disk with no room for the store', () => {
   it.live('leaves nothing thinking once Althar is opened again', () => {
     const agent = script({ lead: [[{ say: 'Reading.' }]] })
     return Effect.gen(function* () {
+      let quit = 0
       const { threadId, database } = yield* Effect.scoped(
         Effect.gen(function* () {
           const setup = yield* connected(agent)
@@ -260,9 +261,12 @@ describe('a disk with no room for the store', () => {
           yield* setup.noRoomFor('UPDATE ON turn_deliveries', 'UPDATE ON provider_sessions')
           yield* setup.goOn
           yield* until(setup.client.GetThread({ threadId }), (one) => !thinking(one))
+          quit = performance.now()
           return { threadId, database: setup.database }
         }),
       )
+      // Quitting waits for no room.
+      assert.isBelow(performance.now() - quit, 5_000)
       const again = script({ lead: [[{ say: 'And after.' }]] })
       yield* Effect.scoped(
         Effect.gen(function* () {
