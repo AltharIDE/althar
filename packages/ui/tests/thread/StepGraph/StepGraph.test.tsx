@@ -311,6 +311,18 @@ describe('a task’s graph on screen', () => {
     expect(screen.queryByText('You asked')).toBeNull()
   })
 
+  it('gives a round’s marker the room its words take, their padding counted once', () => {
+    const sized = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200)
+    const tall = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600)
+    // As a browser says it of a border-box, as every box here is: its width has its padding in it.
+    const box = { width: '100px', paddingLeft: '10px', paddingRight: '9px' } as CSSStyleDeclaration
+    const measured = vi.spyOn(window, 'getComputedStyle').mockReturnValue(box)
+    render(<StepGraph lanes={lanes} rounds={rounds} steps={steps} />)
+    for (const spy of [sized, tall, measured]) spy.mockRestore()
+    const marker = screen.getByText('You asked').closest('li') as HTMLElement
+    expect(marker.style.width).toBe(`${MARKER.pad + 100 + 1}px`)
+  })
+
   it('brings a card it tabs to into view', () => {
     render(<StepGraph lanes={lanes} rounds={rounds} steps={steps} detail={(id) => <p>{id}</p>} />)
     const world = screen.getByRole('region', { name: 'The task’s steps' }).querySelector('[class*="world"]') as HTMLElement
