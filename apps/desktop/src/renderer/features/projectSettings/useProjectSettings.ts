@@ -48,6 +48,10 @@ export interface ProjectSettingsModel {
   readonly editNote: (noteId: string, body: string) => Promise<void>
   /** Why the last note dropped is still there, or the last one changed says what it did. */
   readonly noteFailed: string | null
+  /** What the person said of notes that didn't hold, by id: there again to say. */
+  readonly notesUnsent: ReadonlyMap<string, string>
+  /** Lets go of what was said of one that didn't hold: it stays as it was. */
+  readonly putNoteBack: (noteId: string) => void
   /** Turns on or off the project's leads resolving conflicts on their own (ADR-030). */
   readonly setResolveConflicts: (on: boolean) => void
   /** Turns on or off the project's leads' commits going up on their own as each turn ends (ADR-072). */
@@ -262,6 +266,10 @@ export const useProjectSettings = (projectId: string, onRemoved: () => void): Pr
   const taken = listed?.taken ?? NONE_TAKEN
 
   const [noteFailed, setNoteFailed] = useState<string | null>(null)
+  // What the person said of notes that didn't hold, by id, there again to say; only of the last said of each.
+  const [notesUnsent, setNotesUnsent] = useState<ReadonlyMap<string, string>>(new Map())
+  const putNoteBack = useCallback((noteId: string) => setNotesUnsent((now) => new Map([...now].filter(([id]) => id !== noteId))), [])
+  const lastSaid = useRef(new Map<string, string>())
   const dropNote = useCallback(
     async (noteId: string) => {
       setNoteFailed(null)
@@ -278,6 +286,8 @@ export const useProjectSettings = (projectId: string, onRemoved: () => void): Pr
   const editNote = useCallback(
     async (noteId: string, body: string) => {
       setNoteFailed(null)
+      putNoteBack(noteId)
+      lastSaid.current.set(noteId, body)
       cache.setQueryData<ReadonlyArray<ProjectNote>>(keys.notes(projectId), (was) =>
         was?.map((note) => (note.id === noteId ? { ...note, body } : note)),
       )
@@ -285,10 +295,11 @@ export const useProjectSettings = (projectId: string, onRemoved: () => void): Pr
         await client.editProjectNote({ projectId, noteId, body })
       } catch (failure) {
         setNoteFailed(messageOf(failure))
+        if (lastSaid.current.get(noteId) === body) setNotesUnsent((now) => new Map(now).set(noteId, body))
       }
       await cache.invalidateQueries({ queryKey: keys.notes(projectId) })
     },
-    [cache, client, projectId],
+    [cache, client, projectId, putNoteBack],
   )
 
   const [removing, setRemoving] = useState(false)
@@ -332,6 +343,8 @@ export const useProjectSettings = (projectId: string, onRemoved: () => void): Pr
     dropNote,
     editNote,
     noteFailed,
+    notesUnsent,
+    putNoteBack,
     setResolveConflicts,
     setPushCommits,
     setPostScreenshots,
