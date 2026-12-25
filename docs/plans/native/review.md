@@ -243,3 +243,15 @@ The renderer's kept frame, GPUI's and the kit's kept parts, the overlays, the co
 | In a group that fades as one, an opaque box was taken to hide what is under it. | Nobody was seen to meet it: a change behind the box stayed undrawn. | It hides nothing in one (vendor patch 220). |
 
 All are native's alone: by reading, not run, Electron's page draws and keeps these itself, and its composer has the rule.
+
+## The windows, the finder and the lists
+
+A second read the same day, of the menu, the select and the dialog, the shell's updates, quitting and windows, the finder, the board, part of Settings and the CSS engine's tree. Each mend has a test that failed before it, but for the window's, whose end-to-end spec was run only with the mend.
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| GPUI draws a window once as it opens, outside what catches a panic as it is drawn, so one there ended the opening and nobody was told. | Althar went on with no window, and by reading opened none again: a window that broke each time from its first frame never came to say that its screen stopped working. | It is caught there too (vendor patch 221), and the window opens again, then says so. |
+| Try again, on the notice of a finder's action that failed, ran what was chosen last. | A Stop that failed late, after a Resume was chosen, resumed again. | It runs what failed. |
+| The finder's rows, and those of the composer's commands, were known by their place. | A row that came in under a press, between down and up, was the one opened or picked: the finder reads again each second while it indexes. | They are known by what they are, as the web's keys have them. |
+| Any button's press on an open select's field was taken for the one it shuts by, which the field hears only of the first. | Shut by a right press, the select didn't open at the next press. | Only the first button's is. |
+| A searchable select opened again as it went kept its field, with what was typed. | All the options over the old words, and what was typed next went after them. | Its field is given nothing typed at each opening. |
