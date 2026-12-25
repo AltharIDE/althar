@@ -246,7 +246,7 @@ type OnRoute = Rc<dyn Fn(ShipRoute, &mut Window, &mut App)>;
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// How Ship works: the stops as a path, in plain words for this route; a click on a stop's icon turns it on or off.
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct ShipGuide {
     id: ElementId,
     route: ShipRoute,
@@ -256,6 +256,7 @@ pub struct ShipGuide {
     on_route: Option<OnRoute>,
     on_ship: Option<Act>,
     on_close: Act,
+    open: bool,
 }
 
 impl ShipGuide {
@@ -274,7 +275,14 @@ impl ShipGuide {
             on_route: None,
             on_ship: None,
             on_close: Rc::new(on_close),
+            open: true,
         }
+    }
+
+    /// Whether it is open: drawn with `false` once it closes, it fades as it goes ([`Dialog::open`]).
+    pub fn open(mut self, open: bool) -> ShipGuide {
+        self.open = open;
+        self
     }
 
     pub fn ready_already(mut self, ready_already: bool) -> ShipGuide {
@@ -306,13 +314,35 @@ impl ShipGuide {
 
 impl RenderOnce for ShipGuide {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // As it opened, and as it last was while it was open: closed, that is what fades, whatever the Ship has begun.
+        let kept = window.use_keyed_state((self.id.clone(), "kept"), cx, |_, _| None);
+        let open = self.open;
+        let shown = kept.update(cx, |kept: &mut Option<(ShipGuide, ShipGuide)>, _| {
+            if open {
+                let opened = match kept.take() {
+                    Some((opened, last)) if last.open => opened,
+                    _ => self.clone(),
+                };
+                *kept = Some((opened, self));
+            } else if let Some((_, last)) = kept {
+                last.open = false;
+            }
+            kept.clone()
+        });
+        // Never opened: there is nothing of it.
+        let Some((opened, this)) = shown else {
+            return gpui_kit::Empty.into_any_element();
+        };
+        this.dialog(&opened.route, window, cx).into_any_element()
+    }
+}
+
+impl ShipGuide {
+    /// `opened`: the route it opened on: once it changes here, the dialog ends on the Ship it makes.
+    fn dialog(self, opened: &ShipRoute, window: &mut Window, cx: &mut App) -> Dialog {
         let t = &words().kit.outputs.ship_button;
         let id = self.id;
-        // The route it opened on: once it changes here, the dialog ends on the Ship it makes.
-        let first = self.route;
-        let opened = window.use_keyed_state((id.clone(), "opened"), cx, move |_, _| first);
-        let opened = *opened.read(cx);
-        let changed = !same_route(&self.route, &opened);
+        let changed = !same_route(&self.route, opened);
         let editable = self.on_route.is_some();
         let about = about_of(&self.about);
         let route = route_of(&self.route);
@@ -432,6 +462,7 @@ impl RenderOnce for ShipGuide {
         let mut dialog = Dialog::new(id.clone(), t.how_it_works, move |window, cx| {
             close(window, cx)
         })
+        .open(self.open)
         .description(description)
         .width(480.)
         .tall(true)
@@ -759,30 +790,28 @@ impl RenderOnce for ShipButton {
             .style("flex-direction", "column")
             .style("width", "100%")
             .element(split);
-        if open {
-            let off = guide.clone();
-            let mut dialog = ShipGuide::new(
-                (id.clone(), "guide"),
-                route,
-                props.about.clone(),
-                move |_, cx| {
-                    off.update(cx, |open, cx| {
-                        *open = false;
-                        cx.notify();
-                    })
-                },
-            )
-            .ready_already(props.ready_already)
-            .reviewable(props.reviewable);
-            if !going {
-                let call = call_route.clone();
-                dialog = dialog.on_route(call);
-                if let Some(ship) = self.on_ship.clone() {
-                    dialog = dialog.on_ship(move |window, cx| ship(window, cx));
-                }
+        let off = guide.clone();
+        let mut dialog = ShipGuide::new(
+            (id.clone(), "guide"),
+            route,
+            props.about.clone(),
+            move |_, cx| {
+                off.update(cx, |open, cx| {
+                    *open = false;
+                    cx.notify();
+                })
+            },
+        )
+        .ready_already(props.ready_already)
+        .reviewable(props.reviewable);
+        if !going {
+            let call = call_route.clone();
+            dialog = dialog.on_route(call);
+            if let Some(ship) = self.on_ship.clone() {
+                dialog = dialog.on_ship(move |window, cx| ship(window, cx));
             }
-            shown = shown.element(dialog);
         }
+        shown = shown.element(dialog.open(open));
         shown
     }
 }
@@ -1063,5 +1092,49 @@ mod tests {
             &route(true, ShipFar::Merge),
             &route(true, ShipFar::Ready)
         ));
+    }
+
+    /// How Ship works fades as it closes, on the Ship it made too, and is what it was until it has gone.
+    #[test]
+    fn how_ship_works_fades_as_it_closes() {
+        use althar_kit::harness::{after, app, click, middle, node, nodes, open};
+        use std::cell::Cell;
+        use std::time::Duration;
+        let (mut app, closed) = (app(), Rc::new(Cell::new(false)));
+        let shut = closed.clone();
+        let cx = open(&mut app, move |_, _| {
+            let closes = shut.clone();
+            ShipGuide::new(
+                "guide",
+                route(false, ShipFar::Push),
+                about(),
+                move |window, _| {
+                    closes.set(true);
+                    window.refresh();
+                },
+            )
+            .open(!shut.get())
+            .into_any_element()
+        });
+        after(Duration::from_millis(600), cx);
+        let button = node(cx, Role::Button, "Got it");
+        click(middle(&button), cx);
+        assert!(closed.get());
+        let parts = |cx: &mut gpui_kit::VisualTestContext| {
+            let drawn = cx.update(|window, _| althar_kit::observe::parts(window));
+            drawn
+                .iter()
+                .filter(|part| part.name.contains("overlay"))
+                .count()
+        };
+        after(Duration::from_millis(40), cx);
+        assert!(
+            nodes(cx)
+                .iter()
+                .all(|node| node.node.label() != Some("Got it"))
+        );
+        assert!(parts(cx) > 0, "it fades");
+        after(Duration::from_millis(400), cx);
+        assert_eq!(parts(cx), 0, "it has gone");
     }
 }
