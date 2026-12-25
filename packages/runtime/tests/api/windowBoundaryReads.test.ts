@@ -37,6 +37,7 @@ const command = () => ({ commandId: `cmd_${randomBytes(16).toString('hex')}` })
 const windowFor = (options: Partial<Runtime.RuntimeLayerOptions> = {}) =>
   Effect.gen(function* () {
     const root = mkdtempSync(join(tmpdir(), 'althar-window-'))
+    // First made, so last gone: once the runtime below has stopped, and waited for, all it ran in the folder (its git above all).
     yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(root, { recursive: true, force: true })))
     const channel = new MessageChannel()
     yield* Effect.addFinalizer(() =>
@@ -470,6 +471,9 @@ describe('a window without a task folder or with several repositories', () => {
   it.live('opens a named file from the combined folder and skips links out of it', () =>
     Effect.gen(function* () {
       const opens: Array<ReadonlyArray<string | number | null>> = []
+      // Made before the window, so it goes after it: the runtime has stopped all it ran in it before the folder goes.
+      const root = mkdtempSync(join(tmpdir(), 'althar-multi-'))
+      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(root, { recursive: true, force: true })))
       const { client, project } = yield* windowFor({
         editors: {
           list: () => [{ id: 'zed', name: 'Zed' }],
@@ -480,8 +484,6 @@ describe('a window without a task folder or with several repositories', () => {
             }),
         },
       })
-      const root = mkdtempSync(join(tmpdir(), 'althar-multi-'))
-      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(root, { recursive: true, force: true })))
       git(root, 'clone', '-q', repository(), 'api')
       git(root, 'clone', '-q', repository(), 'web')
       const opened = yield* project(root)

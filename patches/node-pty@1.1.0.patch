@@ -1,0 +1,47 @@
+diff --git a/lib/conpty_console_list_agent.js b/lib/conpty_console_list_agent.js
+index 8c4fca9022a6d6f015bca87f61625cde2278f428..89c298ba8eea42ecdc5193c9c0a5ef6210245c1c 100644
+--- a/lib/conpty_console_list_agent.js
++++ b/lib/conpty_console_list_agent.js
+@@ -10,7 +10,17 @@ Object.defineProperty(exports, "__esModule", { value: true });
+ var utils_1 = require("./utils");
+ var getConsoleProcessList = utils_1.loadNativeModule('conpty_console_list').module.getConsoleProcessList;
+ var shellPid = parseInt(process.argv[2], 10);
+-var consoleProcessList = getConsoleProcessList(shellPid);
++// Althar: nothing is killed by a pid once the console has closed. AttachConsole fails once it has, as it has by the time
++// kill() asks: as node-pty 1.2.0 does, the helper then says there is nothing to kill, rather than ending without an answer.
++var consoleProcessList = [];
++if (shellPid > 0) {
++    try {
++        consoleProcessList = getConsoleProcessList(shellPid);
++    }
++    catch (_a) {
++        consoleProcessList = [];
++    }
++}
+ process.send({ consoleProcessList: consoleProcessList });
+ process.exit(0);
+ //# sourceMappingURL=conpty_console_list_agent.js.map
+\ No newline at end of file
+diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
+index a358ffb177357e177661033c1b092f9c9d0e5f5a..6ba0b97e3b94eefb4bc466c09c84e3ed05296c9f 100644
+--- a/lib/windowsPtyAgent.js
++++ b/lib/windowsPtyAgent.js
+@@ -186,10 +186,16 @@ var WindowsPtyAgent = /** @class */ (function () {
+                 clearTimeout(timeout);
+                 resolve(message.consoleProcessList);
+             });
++            // Althar: nothing is killed by a pid once the console has closed. kill() closes the console as it asks, and the
++            // shell's pid, free by the time an answer is missing, may be another process's by then: a helper that ended
++            // without answering, or answers too late, leaves nothing to kill. ('close' comes after every message it sent.)
++            agent.on('close', function () {
++                clearTimeout(timeout);
++                resolve([]);
++            });
+             var timeout = setTimeout(function () {
+-                // Something went wrong, just send back the shell PID
+                 agent.kill();
+-                resolve([_this._innerPid]);
++                resolve([]);
+             }, 5000);
+         });
+     };
