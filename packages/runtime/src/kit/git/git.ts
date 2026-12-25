@@ -311,7 +311,8 @@ export const noGit = (
 
 /** A git command's failure as GitFailed: what it said, and how it ended. */
 const failedWith = (args: ReadonlyArray<string>, cwd: string, result: GitProcessResult) => {
-  const missing = noGit({ code: result.error?.code, stderr: result.stderr }, existsSync(gitIn(cwd, args).cwd ?? cwd))
+  const there = existsSync(gitIn(cwd, args).cwd ?? cwd)
+  const missing = noGit({ code: result.error?.code, stderr: result.stderr }, there)
   return new GitFailed({
     args: [...args],
     cwd,
@@ -321,6 +322,7 @@ const failedWith = (args: ReadonlyArray<string>, cwd: string, result: GitProcess
     ...(result.signal === undefined ? {} : { signal: result.signal }),
     ...(result.timedOut === undefined ? {} : { timedOut: result.timedOut, timeout: result.timeout }),
     ...(missing === undefined ? {} : { missing }),
+    ...(there ? {} : { gone: true }),
   })
 }
 
