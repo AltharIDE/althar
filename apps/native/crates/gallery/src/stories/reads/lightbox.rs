@@ -2,12 +2,15 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use althar_kit::css::{El, Module, el};
+use althar_kit::{
+    css::{El, Module, el},
+    primitives::Button,
+};
 use althar_kit_reads::{
     lightbox::Lightbox,
     shell::{ImageRef, ImageView, PictureSaved},
 };
-use gpui_kit::{AnyElement, App, IntoElement, Task, Window, div};
+use gpui_kit::{AnyElement, App, IntoElement, ParentElement as _, Styled as _, Task, Window, div};
 
 use crate::tree::{Props, Registry};
 
@@ -16,6 +19,7 @@ static FIXTURES: Module = Module::new("fixtures/world/fixtures.module.css");
 pub fn register(registry: &mut Registry) {
     registry.component("src/thread/Lightbox/Lightbox.tsx", "Lightbox", lightbox);
     registry.component("src/fixtures/world/Dash.tsx", "Dash", dash);
+    registry.local("src/thread/Lightbox/Lightbox.stories.tsx", "Opened", opened);
 }
 
 /// `fixtures/world/Dash`: a partner dashboard, drawn for the screenshots the agent sends.
@@ -55,6 +59,35 @@ fn dash(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
                 .child(row("re_3Pp · order 88207", "€18.50", "1 min ago"))
                 .child(last),
         )
+        .into_any_element()
+}
+
+/// The stories' `Opened`: a lightbox that goes once it is closed, and comes again by a button.
+fn opened(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = props.id();
+    let open = window.use_keyed_state((id.clone(), "open"), cx, |_, _| true);
+    let set = |to: bool| {
+        let open = open.clone();
+        move |window: &mut Window, cx: &mut App| {
+            open.update(cx, |open, _| *open = to);
+            window.refresh();
+        }
+    };
+    let (shows, closes) = (set(true), set(false));
+    let images = props.get("images").unwrap_or_default();
+    let lightbox = open
+        .read(cx)
+        .then(|| Lightbox::new((id.clone(), "lightbox"), images, closes));
+    // The web's is a fragment, whose one element in the page is the button: as wide as it is.
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .child(
+            Button::new((id, "again"), "Look again")
+                .on_click(move |_, window, cx| shows(window, cx)),
+        )
+        .children(lightbox)
         .into_any_element()
 }
 

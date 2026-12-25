@@ -16,7 +16,7 @@ use crate::model::{Scope, State, Task};
 /// How long a pill shows all in before it goes.
 pub const HOLD: u64 = 1800;
 /// How long a pill takes to leave, once it goes.
-pub const EXIT: u64 = 200;
+pub const EXIT: u64 = althar_tokens::EXIT.as_millis() as u64;
 
 /// Where a pill that saw its merges in stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
