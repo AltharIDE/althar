@@ -34,7 +34,7 @@ use super::{
     },
     kind::InputModeKind,
     mask_pattern::normalize_number_input,
-    mode::LayoutMode,
+    mode::{LayoutMode, ScrollHeight},
     selection::SelectionUnit,
     undo_manager::{EditIntent, UndoManager},
 };
@@ -16612,6 +16612,15 @@ impl InputBaseState<crate::input::TextareaMode> {
     /// Grow with the content from `min_rows` through `max_rows`.
     pub fn auto_grow(mut self, min_rows: usize, max_rows: usize) -> Self {
         self.mode = LayoutMode::auto_grow(min_rows, max_rows);
+        self
+    }
+
+    /// Grows as a page's script grows a `<textarea>`, by setting its height to its `scrollHeight` of no more than `most`:
+    /// whole px, with the `above` its padding puts over its rows in them. For a field that [`Self::auto_grow`] has grow.
+    pub fn grow_by_scroll_height(mut self, above: Pixels, most: Pixels) -> Self {
+        if let LayoutMode::AutoGrow { scrolled, .. } = &mut self.mode {
+            *scrolled = Some(ScrollHeight { above, most });
+        }
         self
     }
 }

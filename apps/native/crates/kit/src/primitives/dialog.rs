@@ -540,7 +540,7 @@ impl RenderOnce for Dialog {
             .clone();
         // The bar runs down beside them too, and they end where what is above them does.
         let beside = match stuck && scrolled.max_offset().y > px(0.) {
-            true => cx.scrollbar_room() / window.page_zoom(),
+            true => cx.scrollbar_room(window),
             false => px(0.),
         };
         let actions = (!self.actions.is_empty()).then(|| {

@@ -2398,8 +2398,9 @@ impl App {
 
     /// How wide a scrollbar beside content is, for what lays out its own: nothing where none is drawn, or over it.
     /// In a window that is zoomed, that many of the screen's px ([`Window::page_zoom`]).
-    pub fn scrollbar_room(&self) -> Pixels {
-        crate::elements::scrollbar_gutter(&crate::Style::default(), 1., self).right(true)
+    pub fn scrollbar_room(&self, window: &Window) -> Pixels {
+        crate::elements::scrollbar_gutter(&crate::Style::default(), window.screen(), self)
+            .right(true)
     }
 
     /// Whether a click in a scrollbar's track goes to the spot clicked, as the person has set their Mac.

@@ -126,12 +126,11 @@ const STEP_ZOOM = 1.2
 /** The dot grid's spacing, before zooming. */
 const DOTS = 18
 
-/** How wide it is laid out, padding and all: on the screen it is smaller where the graph is drawn smaller, as in the welcome's picture. */
-const widthOf = (element: HTMLElement) => {
-  const { width, paddingLeft, paddingRight } = getComputedStyle(element)
-  // None of them is a number where nothing is laid out.
-  return [width, paddingLeft, paddingRight].reduce((sum, one) => sum + (parseFloat(one) || 0), 0)
-}
+/**
+ * How wide it is laid out: on the screen it is smaller where the graph is drawn smaller, as in the welcome's picture. A
+ * box's `width` has its padding in it here (`box-sizing: border-box`, base.css). It is no number where nothing is laid out.
+ */
+const widthOf = (element: HTMLElement) => parseFloat(getComputedStyle(element).width) || 0
 
 const LOOKS: readonly EdgeLook[] = ['done', 'next', 'live', 'you', 'round']
 /** Each look's line and head, by class. */

@@ -427,6 +427,27 @@ mod tests {
         );
     }
 
+    /// The focus its heading took as it opened, put down by the person, stays down.
+    #[test]
+    fn the_focus_put_down_just_after_it_opens_stays_down() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            ConnectCard::new("card", "Connect Forgejo").into_any_element()
+        });
+        frame(cx);
+        assert!(
+            cx.update(|window, _| window.focus_stands()),
+            "it opens with it"
+        );
+        cx.update(|window, cx| window.blur(cx));
+        frame(cx);
+        frame(cx);
+        assert!(
+            !cx.update(|window, _| window.focus_stands()),
+            "it took it back"
+        );
+    }
+
     /// What takes the focus out of sight is scrolled to, as a browser does what it focuses.
     #[test]
     fn a_heading_that_takes_the_focus_out_of_sight_is_scrolled_to() {
