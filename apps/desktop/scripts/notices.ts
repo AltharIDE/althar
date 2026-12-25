@@ -237,8 +237,15 @@ const OWN: ReadonlyArray<{
   },
 ]
 
+/** Who wrote a package, by name: npm's one line is `name <email> (site)`, and some name more than one so. */
 const personOf = (author: unknown): string | undefined => {
-  if (typeof author === 'string') return author.replaceAll(/\s*[<(].*?[>)]/g, '') || undefined
+  if (typeof author === 'string')
+    return (
+      author
+        .split(';')
+        .map((one) => one.split(/[<(]/, 1)[0]!.trim())
+        .join('; ') || undefined
+    )
   return typeof author === 'object' && author !== null && 'name' in author ? String(author.name) : undefined
 }
 
