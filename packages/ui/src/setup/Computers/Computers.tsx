@@ -25,6 +25,7 @@ import tt from '../ToolTiles/ToolTiles.module.css'
 import { SetupBoard } from '../SetupWalk/SetupBoard'
 import { SetupCommand, SetupSteps } from '../SetupWalk/SetupSteps'
 import { CloudLine, type CloudUse } from './Cloud'
+import { WorkerRemovedStrip, type WorkerRemovedView } from './WorkerRemovedStrip'
 import s from './Computers.module.css'
 import { WorkerReachStrip, type WorkerReachView } from './WorkerReachStrip'
 import { WorkerUpdateStrip } from './WorkerUpdateStrip'
@@ -184,11 +185,33 @@ export type ComputersText = Words['kit']['setup']['computers'] & {
 
 export const computersText: ComputersText = { ...words.kit.setup.computers, commands: COMMANDS, hostCommands: HOST_COMMANDS }
 
+/** A task on a worker that its removal moves back: planned to start there, or placed there. */
+export interface WorkerRemoveTask {
+  /** As the worker's own `tasks` have it, so one at work there is told apart. */
+  id: string
+  title: string
+  project: string
+  on: 'planned' | 'placed'
+}
+
+/**
+ * The tasks a worker's removal moves back, as far as they are known: being read, couldn't be read, or read (none, it may
+ * be). Remove waits until they are read, so the person always sees what moves.
+ */
+export type WorkerRemoveTasks = { state: 'reading' } | { state: 'failed' } | { state: 'read'; tasks: readonly WorkerRemoveTask[] }
+
 /** Out of reach, out of room, or not ready for a task: said in the danger colour. */
 const troubled = (state: WorkerState) => state === 'offline' || state === 'full' || state === 'unready'
 
 /** What takes a worker its workspace set up off its computer, run there as its login (apps/worker/src/uninstall.rs). */
 export const UNINSTALL = '"${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program/current/althar-worker" uninstall'
+
+/**
+ * What takes away the AppArmor rule a worker's setup made for its sandbox, which only root may (apps/worker/src/uninstall.rs
+ * runs it itself where its login may use sudo without a password): the window's own line, for the one rule a worker has.
+ */
+export const UNINSTALL_RULE =
+  "sudo sh -c 'apparmor_parser -R /etc/apparmor.d/althar-worker-bwrap 2>/dev/null; rm -f -- /etc/apparmor.d/althar-worker-bwrap'"
 
 /** What runs a worker's own check now, there, as its service's start runs it (apps/host/src/setup/workerSetup.ts). */
 export const CHECK_NOW = 'systemctl --user start althar-worker-check.service'
@@ -302,8 +325,23 @@ export interface ComputersProps {
   opened: string | null
   onOpen: (id: string | null) => void
   onAdd: () => void
-  /** Takes a worker out of the workspace, once the person says so. */
-  onRemove: (id: string) => void
+  /**
+   * Takes a worker out of the workspace, its tasks moving back first, once the person says so; `stopWork`, where its tasks' leads
+   * are at work there, stops them first.
+   */
+  onRemove: (id: string, stopWork: boolean) => void
+  /**
+   * The tasks planned or placed on the worker opened out, which its removal moves back, as far as they are known. None
+   * from a workspace too old to say, whose removal moves none.
+   */
+  removeTasks?: WorkerRemoveTasks | undefined
+  /** Reads them again, where they couldn't be read. */
+  onRetryRemoveTasks?: (() => void) | undefined
+  /** The worker whose removal was refused as its tasks' leads are at work there: its Remove offers to stop that work. */
+  removeRefusedAtWork?: string | null | undefined
+  /** Workers removed since, and what came of each taking itself off its computer. */
+  removed?: readonly WorkerRemovedView[] | undefined
+  onDismissRemoved?: ((id: string) => void) | undefined
   /** Whether this connection may take workers out: a window on a device paired over the network may not. */
   canRemove?: boolean | undefined
   /** Opens a task at work on a worker. */
@@ -357,6 +395,11 @@ export function Computers({
   onAdd,
   onRemove,
   canRemove = true,
+  removeTasks,
+  onRetryRemoveTasks,
+  removeRefusedAtWork,
+  removed = [],
+  onDismissRemoved,
   onTask,
   onAtOnce,
   onUpdate,
@@ -403,7 +446,10 @@ export function Computers({
           worker={worker}
           workspace={workspace.name}
           onBack={() => onOpen(null)}
-          onRemove={canRemove ? () => onRemove(worker.id) : null}
+          onRemove={canRemove ? (stopWork) => onRemove(worker.id, stopWork) : null}
+          removeTasks={removeTasks}
+          onRetryRemoveTasks={onRetryRemoveTasks}
+          refusedAtWork={removeRefusedAtWork === worker.id}
           onTask={onTask}
           onAtOnce={onAtOnce === undefined ? undefined : (count) => onAtOnce(worker.id, count)}
           onUpdate={onUpdate}
@@ -444,6 +490,16 @@ export function Computers({
         {...(list.length > 0 ? { action: <LinkButton onClick={onAdd}>{t.add}</LinkButton> } : {})}
       >
         <div className={s.workers}>
+          {removed.map((one) => (
+            <WorkerRemovedStrip
+              key={one.id}
+              removed={one}
+              workspace={workspace.name}
+              uninstall={UNINSTALL}
+              administrator={UNINSTALL_RULE}
+              onDismiss={onDismissRemoved === undefined ? undefined : () => onDismissRemoved(one.id)}
+            />
+          ))}
           {fleet !== null && <WorkerUpdateStrip fleet={fleet} onUpdate={onUpdate} onCancel={onCancelUpdate} onAnyway={onUpdateAnyway} />}
           <div className={s.grid}>
             {workers === null ? (
@@ -535,6 +591,9 @@ function WorkerSheet({
   workspace,
   onBack,
   onRemove,
+  removeTasks,
+  onRetryRemoveTasks,
+  refusedAtWork,
   onTask,
   onAtOnce,
   onUpdate,
@@ -557,7 +616,11 @@ function WorkerSheet({
   workspace: string
   onBack: () => void
   /** Null where this connection can't take workers out. */
-  onRemove: (() => void) | null
+  onRemove: ((stopWork: boolean) => void) | null
+  removeTasks: WorkerRemoveTasks | undefined
+  onRetryRemoveTasks: (() => void) | undefined
+  /** Its removal was refused as its tasks' leads are at work there, whatever its activity said since. */
+  refusedAtWork: boolean
   onTask: ((id: string) => void) | undefined
   onAtOnce: ((count: number | null) => void) | undefined
   onUpdate: ((ids: readonly string[]) => void) | undefined
@@ -581,11 +644,16 @@ function WorkerSheet({
   const [asking, setAsking] = useState(false)
   // Online, the tasks at work there; offline, the one it went offline during, said in its line already.
   const tasks = worker.state === 'offline' ? [] : worker.tasks
-  // A worker at work keeps its tasks: taking it out under them would leave them without their checkouts. So does one gone
-  // offline during a task, until it says that work stopped.
-  const working = worker.state === 'working' || worker.inUse === true
-  const stranded = !working && worker.stranded === true
-  const why = onRemove === null ? t.removeElsewhere(workspace) : working ? t.removeLater : stranded ? t.removeStranded : null
+  // Its tasks move back as it goes, its leads at work there stopped first where the person says to. One gone offline during
+  // a task keeps it until it says that work stopped.
+  const stranded = worker.state === 'offline' && worker.stranded === true
+  const why = onRemove === null ? t.removeElsewhere(workspace) : stranded ? t.removeStranded : null
+  const moving = removeTasks?.state === 'read' ? removeTasks.tasks : []
+  // Known once read, or from a workspace too old to say, which moves none: until then Remove waits.
+  const known = removeTasks === undefined || removeTasks.state === 'read'
+  // At work there: its tasks' leads in a turn, as the worker says, or as its removal was refused; its Remove stops them first.
+  const atWork = new Set(worker.state === 'offline' ? [] : worker.tasks.map((task) => task.id))
+  const stops = refusedAtWork || moving.some((task) => atWork.has(task.id)) || (worker.state === 'working' && worker.tasks.length > 0)
   const update = fleetUpdate([worker])
   // Its check runs from here over the SSH address it was set up at; else, where its workspace set it up, it says what runs it.
   const checks = onCheck !== undefined && worker.reachable === true && worker.state !== 'offline'
@@ -769,16 +837,54 @@ function WorkerSheet({
               <Button onClick={() => setAsking(false)}>{t.cancel}</Button>
               <Button
                 variant="danger"
+                disabled={!known}
                 onClick={() => {
                   setAsking(false)
-                  onRemove?.()
+                  onRemove?.(stops)
                 }}
               >
-                {t.removeConfirm}
+                {stops ? t.removeStop : t.removeConfirm}
               </Button>
             </>
           }
         >
+          {removeTasks?.state === 'reading' && (
+            <div className={s.leftToDo}>
+              <span className={s.addressHint}>{t.removeTasksReading}</span>
+            </div>
+          )}
+          {removeTasks?.state === 'failed' && (
+            <div className={s.leftToDo}>
+              <span className={s.addressHint}>{t.removeTasksFailed}</span>
+              {onRetryRemoveTasks !== undefined && <LinkButton onClick={onRetryRemoveTasks}>{t.removeTasksRetry}</LinkButton>}
+            </div>
+          )}
+          {moving.length === 0 && stops && known && (
+            <div className={s.leftToDo}>
+              <span className={s.addressHint}>{t.removeWorking(workspace)}</span>
+            </div>
+          )}
+          {moving.length > 0 && (
+            <div className={s.leftToDo}>
+              <span className={s.addressHint}>{t.removeTasks(workspace)}</span>
+              <ul className={s.removeTasks}>
+                {moving.map((task) => (
+                  <li key={task.id} className={s.removeTask}>
+                    <span className={s.removeTaskName} title={`${task.title} · ${task.project}`}>
+                      {task.title}
+                    </span>
+                    <span className={s.removeTaskOn} data-working={atWork.has(task.id)}>
+                      {atWork.has(task.id) ? t.removeTaskOn.working : t.removeTaskOn[task.on]}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {stops && <span className={s.addressHint}>{t.removeWorking(workspace)}</span>}
+              {worker.state === 'offline' && moving.some((task) => task.on === 'placed') && (
+                <span className={s.addressHint}>{t.removeTasksOffline}</span>
+              )}
+            </div>
+          )}
           {worker.managed === true && worker.state === 'offline' && (
             <div className={s.leftToDo}>
               <span className={s.addressHint}>{t.removeOffline(workspace)}</span>

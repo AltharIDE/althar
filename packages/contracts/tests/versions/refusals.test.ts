@@ -252,6 +252,8 @@ const WORDED = new Set([
   'SkillRefused',
   // New with codes: no client before them was ever sent it, and its words name the worker.
   'NotInWorkspace',
+  // New: no client before it was ever sent it, and its words name the worker and the task.
+  'WorkerRemoveRefused',
 ])
 
 describe('a refusal', () => {

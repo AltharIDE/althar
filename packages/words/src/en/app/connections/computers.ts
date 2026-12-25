@@ -18,7 +18,6 @@ const workers = {
   kind: (platform: string, architecture: string, cores: string) => `${platform} · ${architecture} · ${cores}`,
   gigabytes: (amount: number) => `${amount} GB`,
   megabytes: (amount: number) => `${amount} MB`,
-  removeFailed: 'Couldn’t remove the worker.',
   projectsFailed: 'Couldn’t change its projects.',
   atOnceFailed: 'Couldn’t change how many it runs at once.',
   signInFailed: 'The sign-in couldn’t start.',

@@ -12,7 +12,9 @@
 //! older than Althar. So does the login's lingering, and the login Althar made where it was set up as root.
 //!
 //! The person runs it as `althar-worker uninstall`. When its home says it was removed, the service starts it in a unit
-//! of its own (`begin`), which outlives the service it stops.
+//! of its own (`begin`), which outlives the service it stops, naming the worker it takes off (`uninstall_expecting`):
+//! by the time that unit runs, this login may be set up as another worker, so it takes the lock setting one up takes
+//! (apps/host/bootstrap/ssh.sh), reads the enrollment again under it, and touches nothing of another worker's.
 
 use std::{
     env, fs, io,
@@ -38,6 +40,10 @@ const RUN_UNITS: [&str; 3] = [
 ];
 const APPARMOR_RULE: &str = "/etc/apparmor.d/althar-worker-bwrap";
 const UNINSTALL_UNIT: &str = "althar-worker-uninstall";
+/// The lock setting a worker up on this login and taking one off it hold, beside its folder, which taking it off removes.
+const LOCK: &str = "althar-worker.lock";
+/// How long it waits for a setup holding the lock before it gives up, touching nothing.
+const LOCK_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn home() -> io::Result<PathBuf> {
     env::var_os("HOME")
@@ -105,6 +111,61 @@ fn root_script(rule: Option<&str>, program: &Path) -> Option<String> {
 /// it stays.
 pub async fn uninstall(folder: &Path) -> io::Result<()> {
     uninstall_with(folder, &units_folder()?).await
+}
+
+/// Takes the worker in `folder` off this computer only while it is still `expected`, as its enrollment names it: under the
+/// lock setting a worker up takes, held until it is done, so none set up meanwhile is touched.
+pub async fn uninstall_expecting(folder: &Path, expected: &str) -> io::Result<()> {
+    uninstall_expecting_with(folder, expected, &units_folder()?).await
+}
+
+async fn uninstall_expecting_with(folder: &Path, expected: &str, units: &Path) -> io::Result<()> {
+    let (folder, _) = places(folder)?;
+    let _held = locked(&folder.with_file_name(LOCK)).await?;
+    // The worker's ID is its enrollment's second line, as serve reads it.
+    let now = fs::read_to_string(folder.join("enrollment"))
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .nth(1)
+                .map(str::to_owned)
+        });
+    if let Some(now) = now
+        && now != expected
+    {
+        return Err(io::Error::other(format!(
+            "This login is set up as another worker now ({now}), so nothing of it was taken off."
+        )));
+    }
+    uninstall_with(&folder, units).await
+}
+
+/// The lock at `path`, made where it isn't there, held until what it returns is dropped.
+async fn locked(path: &Path) -> io::Result<fs::File> {
+    use rustix::fs::{FlockOperation, flock};
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    let started = std::time::Instant::now();
+    loop {
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(file),
+            Err(error)
+                if error == rustix::io::Errno::WOULDBLOCK && started.elapsed() < LOCK_WITHIN =>
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            Err(error) => {
+                return Err(io::Error::other(format!(
+                    "A worker is being set up on this login, so nothing was taken off: {error}"
+                )));
+            }
+        }
+    }
 }
 
 async fn uninstall_with(folder: &Path, units: &Path) -> io::Result<()> {
@@ -197,7 +258,7 @@ async fn uninstall_with(folder: &Path, units: &Path) -> io::Result<()> {
 }
 
 /// From the worker's own service: starts `uninstall` in a unit of its own, which stops the service and outlives it.
-pub async fn begin(folder: &Path) -> io::Result<()> {
+pub async fn begin(folder: &Path, worker_id: &str) -> io::Result<()> {
     places(folder)?;
     let executable = env::current_exe()?;
     let started = Command::new("systemd-run")
@@ -205,6 +266,7 @@ pub async fn begin(folder: &Path) -> io::Result<()> {
         .arg(&executable)
         .arg("uninstall")
         .arg(folder)
+        .arg(worker_id)
         .stdin(std::process::Stdio::null())
         .status()
         .await?;
@@ -252,6 +314,75 @@ mod tests {
                 .contains("No worker is set up for this login")
         );
         assert!(!folder.exists() && !units.exists());
+        Ok(())
+    }
+
+    /// A worker's folder as setting one up leaves it, enrolled as `worker`.
+    fn enrolled(root: &Path, worker: &str) -> io::Result<PathBuf> {
+        let folder = root.join("althar-worker");
+        fs::create_dir_all(&folder)?;
+        fs::write(
+            folder.join("enrollment"),
+            format!("hom_1\n{worker}\nhome\n"),
+        )?;
+        Ok(folder)
+    }
+
+    #[tokio::test]
+    async fn takes_nothing_of_another_worker_this_login_is_set_up_as_now() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let folder = enrolled(temp.path(), "wrk_other")?;
+        let units = temp.path().join("units");
+        let error = uninstall_expecting_with(&folder, "wrk_removed", &units)
+            .await
+            .expect_err("another worker's");
+        assert!(error.to_string().contains("set up as another worker now"));
+        assert!(folder.join("enrollment").exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn waits_for_a_setup_under_way_and_reads_the_enrollment_again_after_it() -> io::Result<()>
+    {
+        use rustix::fs::{FlockOperation, flock};
+        let temp = tempfile::tempdir()?;
+        let folder = enrolled(temp.path(), "wrk_removed")?;
+        let units = temp.path().join("units");
+        // Setting this login up again holds the lock, and enrolls it as another worker before it lets go.
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(temp.path().join(LOCK))?;
+        flock(&lock, FlockOperation::LockExclusive)?;
+        let uninstall = tokio::spawn({
+            let (folder, units) = (folder.clone(), units.clone());
+            async move { uninstall_expecting_with(&folder, "wrk_removed", &units).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(!uninstall.is_finished());
+        fs::write(folder.join("enrollment"), "hom_2\nwrk_other\nhome\n")?;
+        drop(lock);
+        let error = uninstall
+            .await
+            .expect("ran")
+            .expect_err("another worker's now");
+        assert!(error.to_string().contains("set up as another worker now"));
+        assert!(folder.join("enrollment").exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn goes_on_past_the_check_where_no_worker_is_enrolled() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let folder = temp.path().join("althar-worker");
+        let units = temp.path().join("units");
+        // Nothing there: past the check, it finds nothing to take, as without one.
+        let error = uninstall_expecting_with(&folder, "wrk_removed", &units)
+            .await
+            .expect_err("nothing to take");
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(temp.path().join(LOCK).exists());
         Ok(())
     }
 

@@ -1,4 +1,4 @@
-/* A worker: adding one, its update and the fleet's, and why it can't reach its home. */
+/* A worker: adding one, its update and the fleet's, why it can't reach its workspace, and what came of removing one. */
 
 import { formats } from '../../../../formats'
 
@@ -246,4 +246,47 @@ const workerReach: WorkerReachText = {
   tried: 'What it tried',
 }
 
-export const workerWords = { addWorker, workerUpdate, workerReach }
+/**
+ * A removed worker taking itself off its computer, as the window found it out. `name` is the worker, `workspace` its workspace. The
+ * lines to run there are the kit's own, the same in every language.
+ */
+interface WorkerRemovedText {
+  asking: (name: string) => string
+  gone: (name: string) => string
+  goneLine: string
+  /** Gone but for the sandbox's rule. */
+  ruleStays: (name: string) => string
+  ruleLine: string
+  stays: (name: string) => string
+  staysLine: string
+  thenRule: string
+  later: (name: string, workspace: string) => string
+  elsewhere: (name: string) => string
+  elsewhereLine: string
+  off: (name: string) => string
+  offLine: (workspace: string) => string
+  unknown: (name: string) => string
+  unknownLine: string
+  dismiss: string
+}
+
+const workerRemoved: WorkerRemovedText = {
+  asking: (name) => `Taking ${name} off its computer…`,
+  gone: (name) => `${name} is off its computer`,
+  goneLine: 'Its agents stay signed in there.',
+  ruleStays: (name) => `${name} is off its computer, but for its sandbox rule`,
+  ruleLine: 'Only an administrator can take away the AppArmor rule its setup added. Run this there:',
+  stays: (name) => `Some of ${name} stays on its computer`,
+  staysLine: 'Run this there, as the worker’s own login:',
+  thenRule: 'Then, as an administrator:',
+  later: (name, workspace) => `${name} takes itself off its computer once it next reaches ${workspace}`,
+  elsewhere: (name) => `${name}’s computer is set up as another worker now`,
+  elsewhereLine: 'So nothing there was touched.',
+  off: (name) => `Couldn’t reach ${name} over SSH to see it go`,
+  offLine: (workspace) => `It takes itself off once it next reaches ${workspace}. To do it now, run this there:`,
+  unknown: (name) => `Couldn’t tell whether ${name} is off its computer`,
+  unknownLine: 'To make sure, run this there:',
+  dismiss: 'Dismiss',
+}
+
+export const workerWords = { addWorker, workerUpdate, workerReach, workerRemoved }

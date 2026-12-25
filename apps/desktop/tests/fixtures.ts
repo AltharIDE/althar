@@ -1278,6 +1278,8 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     getLoad: vi.fn(async () => load),
     getPlaces: vi.fn(async () => ({ busy: 2, configured: 4, atOnce: 4, why: null, waiting: 0 })),
     getWorkers: vi.fn(async () => ({ enabled: false, workers: [] })),
+    // No task planned or placed on a worker: its Remove moves none.
+    getWorkerTasks: vi.fn(async () => ({ tasks: [] })),
     addWorker: vi.fn(async () => {
       throw new Error('No worker to add here.')
     }),
