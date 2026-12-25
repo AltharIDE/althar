@@ -856,6 +856,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     operations until it is finished (`Scene::put_together_once`). It was put together in new room each time, and is now in
     what the last one left. Every entity read was told off and told again, and every element's state was moved from one
     frame's table to the next's: now only those that came or went are.
+205. **A window resized draws what goes by its size** (`gpui`, `gpui-base`). A new size drew the whole window anew. A kept part
+    now says it went by the window's size, or by where the window is, as it says what else it asked (`Window::viewport_size`,
+    `bounds`), and one that didn't is copied where it stands; `viewport_size_unasked` is for what says so itself. What is
+    around a part can end elsewhere, as the box that scrolls it does: it stands where all that comes near it of that cut,
+    square and round, is the same. The check for what is stale compares each thing drawn by its cut as far as that reaches it.
 
 ### What the patches don't do yet
 

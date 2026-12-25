@@ -29,7 +29,7 @@ use super::{
     select::Of,
     sheet::{self, Cmp, Condition, Declaration, Sheet, Term},
     tree::{GLOBAL, Tree},
-    value::{CONTAINER, CURRENT, INVALID, TOKEN, written},
+    value::{CONTAINER, CURRENT, INVALID, TOKEN, by_viewport, viewport_read, written},
 };
 
 /// What the window is, as `@media` asks.
@@ -137,9 +137,9 @@ fn holds(
         Cmp::More => value > to,
         Cmp::AtLeast => value >= to,
     };
-    let term = |term: &Term, (width, height): (f32, f32)| match *term {
-        Term::Width(cmp, to) => compare(cmp, width, to),
-        Term::Height(cmp, to) => compare(cmp, height, to),
+    let term = |term: &Term, size: &dyn Fn() -> (f32, f32)| match *term {
+        Term::Width(cmp, to) => compare(cmp, size().0, to),
+        Term::Height(cmp, to) => compare(cmp, size().1, to),
         Term::ReducedMotion(reduce) => media.reduced_motion == reduce,
         Term::Hover(hover) => media.hover == hover,
         Term::FinePointer(fine) => media.fine_pointer == fine,
@@ -149,7 +149,9 @@ fn holds(
     conditions
         .iter()
         .all(|condition| match &sheet.conditions[*condition as usize] {
-            Condition::Media(terms) => terms.iter().all(|own| term(own, media.viewport)),
+            Condition::Media(terms) => {
+                (terms.iter()).all(|own| term(own, &|| viewport_read(media.viewport)))
+            }
             Condition::Starting => starting,
             Condition::Container(name, terms) => {
                 // The nearest container above it, of that name where the query gives one; none, and it doesn't hold.
@@ -159,7 +161,7 @@ fn holds(
                     if let Some((own, size)) = &parent.container
                         && name.is_none_or(|name| own.as_deref() == Some(name))
                     {
-                        return terms.iter().all(|own| term(own, *size));
+                        return terms.iter().all(|own| term(own, &|| *size));
                     }
                     above = parent.parent;
                 }
@@ -231,11 +233,23 @@ pub fn cascade(
 
 type Key = Box<[u64]>;
 
-/// A style kept, or that its style reads its container's size (`cqw`), which it is then kept by as well.
+/// A style kept, or that it goes by a size, which it is then kept by as well.
 #[derive(Clone)]
 enum Kept {
     Style(Rc<Css>, Vars),
-    ByContainer,
+    By(Sizes),
+}
+
+/// The sizes a style goes by: its container's (`cqw`), and the window's (`vw`).
+#[derive(Clone, Copy)]
+struct Sizes {
+    container: bool,
+    viewport: bool,
+}
+
+/// A size exactly, for a key.
+fn size_key((across, down): (f32, f32)) -> u64 {
+    u64::from(across.to_bits()) << 32 | u64::from(down.to_bits())
 }
 
 thread_local! {
@@ -265,8 +279,8 @@ fn container_size(tree: &Tree, node: u32, pseudo: bool, media: &Media) -> (f32, 
         above = at.parent;
     }
     (
-        across.unwrap_or(media.viewport.0),
-        down.unwrap_or(media.viewport.1),
+        across.unwrap_or_else(|| viewport_read(media.viewport).0),
+        down.unwrap_or_else(|| viewport_read(media.viewport).1),
     )
 }
 
@@ -303,7 +317,6 @@ pub fn resolve(
     let mut key = Vec::with_capacity(applied.len() + 8);
     key.extend(colour_key(inherited));
     key.push(std::ptr::from_ref(media.theme) as u64);
-    key.push(u64::from(media.viewport.0.to_bits()) << 32 | u64::from(media.viewport.1.to_bits()));
     key.push(above.hash());
     let mut hasher = DefaultHasher::new();
     inline.hash(&mut hasher);
@@ -320,21 +333,26 @@ pub fn resolve(
             .iter()
             .map(|applied| u64::from(applied.sheet) << 32 | u64::from(applied.rule)),
     );
-    // A style that reads its container's size is kept by that size too; whether it does is known once it is read.
+    // A style that reads its container's size, or the window's, is kept by that size too; whether it does is known once it is
+    // read.
     let container = || container_size(tree, node, pseudo.is_some(), media);
-    let sized = |key: &[u64]| -> Key {
-        let (across, down) = container();
+    let sized = |key: &[u64], by: Sizes| -> Key {
         let mut key = key.to_vec();
-        key.push(u64::from(across.to_bits()) << 32 | u64::from(down.to_bits()));
+        if by.container {
+            key.push(size_key(container()));
+        }
+        if by.viewport {
+            key.push(size_key(viewport_read(media.viewport)));
+        }
         key.into()
     };
     let mut key: Key = key.into();
-    let mut by_container = false;
+    let mut by_size = false;
     match STYLES.with_borrow_mut(|styles| styles.used(&key)) {
         Some(Kept::Style(css, vars)) => return (css, vars),
-        Some(Kept::ByContainer) => {
-            by_container = true;
-            key = sized(&key);
+        Some(Kept::By(sizes)) => {
+            by_size = true;
+            key = sized(&key, sizes);
             if let Some(Kept::Style(css, vars)) = STYLES.with_borrow_mut(|styles| styles.used(&key))
             {
                 return (css, vars);
@@ -348,14 +366,23 @@ pub fn resolve(
         let (across, down) = container();
         Rc::from(format!("{across} {down}"))
     };
-    let (css, vars) = compute(
-        &applied, &awaited, agent, inline, above, inherited, media, &said,
-    );
+    let ((css, vars), viewport) = by_viewport(|| {
+        compute(
+            &applied, &awaited, agent, inline, above, inherited, media, &said,
+        )
+    });
+    if viewport {
+        viewport_read(media.viewport);
+    }
     let found = (Rc::new(css), vars);
+    let sizes = Sizes {
+        container: asked.get(),
+        viewport,
+    };
     STYLES.with_borrow_mut(|styles| {
-        if asked.get() && !by_container {
-            let by_size = sized(&key);
-            styles.keep(std::mem::replace(&mut key, by_size), Kept::ByContainer);
+        if (sizes.container || sizes.viewport) && !by_size {
+            let by_size = sized(&key, sizes);
+            styles.keep(std::mem::replace(&mut key, by_size), Kept::By(sizes));
         }
         styles.keep(key, Kept::Style(found.0.clone(), found.1.clone()));
     });
@@ -638,8 +665,11 @@ fn colour_key(colour: Option<gpui_kit::Hsla>) -> [u64; 3] {
 
 type Frames = Rc<Vec<(f32, Css)>>;
 
+/// The frames of an animation, and the window's size where they go by it.
+type FramesBy = (Frames, Option<(f32, f32)>);
+
 thread_local! {
-    static FRAMES: RefCell<Lately<[u64; 7], Frames>> = RefCell::new(Lately::new(KEPT));
+    static FRAMES: RefCell<Lately<[u64; 6], FramesBy>> = RefCell::new(Lately::new(KEPT));
 }
 
 /// The frames of the `@keyframes` an `animation` of `node`'s names, each with what it declares, read with the custom
@@ -667,14 +697,18 @@ pub fn keyframes(tree: &Tree, node: u32, name: &str, media: &Media) -> Option<Fr
     let key = [
         std::ptr::from_ref(found) as u64,
         std::ptr::from_ref(media.theme) as u64,
-        u64::from(media.viewport.0.to_bits()) << 32 | u64::from(media.viewport.1.to_bits()),
         own.vars.hash(),
         has,
         hs,
         la,
     ];
-    if let Some(frames) = FRAMES.with_borrow_mut(|frames| frames.used(&key)) {
-        return Some(frames);
+    match FRAMES.with_borrow_mut(|frames| frames.used(&key)) {
+        Some((frames, None)) => return Some(frames),
+        Some((frames, Some(size))) if size == media.viewport => {
+            viewport_read(size);
+            return Some(frames);
+        }
+        _ => {}
     }
     let current = own.colour.map(written);
     let var = |name: &str| match name {
@@ -686,10 +720,8 @@ pub fn keyframes(tree: &Tree, node: u32, name: &str, media: &Media) -> Option<Fr
         var: &var,
         viewport: media.viewport,
     };
-    let frames: Frames = Rc::new(
-        found
-            .frames
-            .iter()
+    let (frames, by_size): (Vec<_>, _) = by_viewport(|| {
+        (found.frames.iter())
             .map(|frame| {
                 let mut css = Css::default();
                 for declaration in sheet.declarations_of(&frame.declarations) {
@@ -697,9 +729,11 @@ pub fn keyframes(tree: &Tree, node: u32, name: &str, media: &Media) -> Option<Fr
                 }
                 (frame.offset, css)
             })
-            .collect(),
-    );
-    FRAMES.with_borrow_mut(|kept| kept.keep(key, frames.clone()));
+            .collect()
+    });
+    let frames = Frames::new(frames);
+    let size = by_size.then(|| viewport_read(media.viewport));
+    FRAMES.with_borrow_mut(|kept| kept.keep(key, (frames.clone(), size)));
     Some(frames)
 }
 
