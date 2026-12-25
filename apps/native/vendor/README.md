@@ -936,6 +936,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 220. **What is under a group that fades is seen through what it holds** (`gpui`). A renderer that keeps its last frame (184)
     draws again the squares whose drawing changed, and what is under an opaque box is left out, as hidden. In a group that
     fades as one it shows through all of it, so a change there was never drawn. An opaque box hides nothing in one.
+222. **A long line of figures costs its length to shape** (`cosmic-text`). The letter-spacing after a figure goes by the script
+    of the letter before it (patch 195), looked for back to the start of the line, for each figure in it: the first field of
+    several lines an app draws finds its font's widths by a line of thousands of one, and took 300 ms, between the press that
+    opened it and its frame. A line of ASCII alone has no letters that join, and isn't looked through.
 
 ### What the patches don't do yet
 
