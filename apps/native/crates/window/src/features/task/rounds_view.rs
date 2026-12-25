@@ -20,7 +20,7 @@ use althar_kit_reads::markdown::Markdown;
 use althar_kit_thread::althar_line::AltharLine;
 use althar_kit_thread::furniture::ThreadDivider;
 use althar_kit_thread::gallery::shot_name;
-use althar_kit_thread::part::{Held, IntoEl, lazy};
+use althar_kit_thread::part::{Held, IntoEl, Landing, lazy};
 use althar_kit_thread::relayed::Relayed;
 use althar_kit_thread::review_line::{ReviewLine, ReviewLineProps};
 use althar_kit_thread::reviewer::{Reviewer, ReviewerFinding, ReviewerProps};
@@ -627,7 +627,7 @@ impl Rounds {
             )));
             held
         };
-        let mut held = Vec::new();
+        let mut held = Landing::default();
         if let Some(work) = work {
             // Its work: what it said first, then each step, thought and word of it on the way.
             let mut trail = Vec::new();
@@ -654,7 +654,7 @@ impl Rounds {
                 }
                 _ => None,
             }));
-            held.push(draws.worked_for(
+            let worked = draws.worked_for(
                 &block.id,
                 &took_of(work),
                 work.spent.as_ref(),
@@ -664,10 +664,14 @@ impl Rounds {
                 trail,
                 window,
                 cx,
-            ));
+            );
+            held.add("worked", [worked]);
         }
-        held.extend(draws.mcp_acts(&block.parts, window, cx));
-        held.extend(draws.rule_receipt(&block.id, &block.parts, window, cx));
+        held.add("acts", draws.mcp_acts(&block.parts, window, cx));
+        held.add(
+            "receipt",
+            draws.rule_receipt(&block.id, &block.parts, window, cx),
+        );
         let pictures = |sets: &[Part]| -> Vec<Held> {
             sets.iter()
                 .filter_map(|part| match part {
@@ -678,27 +682,34 @@ impl Rounds {
                 })
                 .collect()
         };
-        held.extend(pictures(&block.shown.before));
+        held.add("before", pictures(&block.shown.before));
         // What it writes now, and then the same words as its result, stand in one place.
         match (&block.result, &block.writing) {
             (Some(result), _) => {
-                held.extend(self.said(result, without_shot_list(&result.text, &names), showing()))
+                let said = without_shot_list(&result.text, &names);
+                held.add("said", self.said(result, said, showing()))
             }
             (None, Some(writing)) => {
-                held.extend(self.said(writing, writing.text.clone(), Vec::new()))
+                held.add("said", self.said(writing, writing.text.clone(), Vec::new()))
             }
             (None, None) => {}
         }
         // What it handed over along the way, with no result yet to stand with.
         if block.result.is_none() {
-            held.extend(self.pictures_of(&block.id, &block.handed));
-            held.extend(draws.handed_back(
-                &block.id,
-                &Handed {
-                    pictures: Vec::new(),
-                    ..block.handed.clone()
-                },
-            ));
+            held.add(
+                "handed-pictures",
+                self.pictures_of(&block.id, &block.handed),
+            );
+            held.add(
+                "handed",
+                draws.handed_back(
+                    &block.id,
+                    &Handed {
+                        pictures: Vec::new(),
+                        ..block.handed.clone()
+                    },
+                ),
+            );
         }
         // Its report's words stand for its answer where it gave none, once its turn is over.
         if block.result.is_none()
@@ -711,24 +722,30 @@ impl Rounds {
                 .built
                 .clone()
                 .unwrap_or_else(|| report.result.summary.clone());
-            held.push(Held::any(Provide::new(
-                Rc::new(NamedIn(report.id.clone())),
-                Markdown::new(id_of("report", &report.id), said),
-            )));
-            held.extend(showing());
+            held.add(
+                "report",
+                [Held::any(Provide::new(
+                    Rc::new(NamedIn(report.id.clone())),
+                    Markdown::new(id_of("report", &report.id), said),
+                ))],
+            );
+            held.add("shown", showing());
         }
-        held.extend(pictures(&block.shown.after));
+        held.add("after", pictures(&block.shown.after));
         for part in &block.drawn {
-            held.extend(draws.part(part, window, cx));
+            held.add(part.id(), draws.part(part, window, cx));
         }
         if let Some(failed) = &block.failed {
             let last = self.last.as_deref() == Some(block.id.as_str());
-            held.push(draws.failed_turn(failed, block.agent_id.as_deref(), last));
+            held.add(
+                "failed",
+                [draws.failed_turn(failed, block.agent_id.as_deref(), last)],
+            );
         }
         let mut round = self
             .round_of(&block.id, block.agent_id.as_deref(), block.model.as_deref())
             .at(block.at.clone())
-            .held(held);
+            .landing(held);
         if !block.live
             && let Some(said) = block.result.as_ref().or(block.ack.as_ref())
         {

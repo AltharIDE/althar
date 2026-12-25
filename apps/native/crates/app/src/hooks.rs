@@ -120,6 +120,7 @@
 //! - `frames`: how many frames the window has drawn and presented;
 //! - `moving <x> <y> <width> <height> <ms>`: what keeps changing in that box of the window over `ms`;
 //! - `listen <card>`, `heard`: what animates in the conversation and which of its blocks move, but the card of that name;
+//! - `moved <ms>`: what moved since last asked, once what moves has ended or `ms` later (moved.rs);
 //! - `words watch <word>`, `words seen`: each line painted on any frame since that held the word;
 //! - `dock`: the picture last put on the Dock;
 //! - `grow cards`: each card of a task that isn't at work grows, as one does when a line comes under its title;
@@ -138,6 +139,7 @@ pub mod felt;
 mod hand;
 mod hold;
 mod key;
+mod moved;
 mod said;
 mod served;
 mod size;
@@ -803,6 +805,7 @@ async fn run(
             watch::listen(window, card, cx)
         }
         ["heard"] => watch::heard(),
+        ["moved", most] => moved::moved(window, most, cx).await,
         ["words", "watch", word] => watch::watch_words(window, (*word).to_owned(), cx),
         ["words", "seen"] => Ok(watch::words_seen()),
         ["dock"] => Ok(watch::dock()),

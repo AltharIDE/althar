@@ -39,7 +39,7 @@ use althar_kit_thread::gallery::{Gallery, GalleryProps, GalleryShot};
 use althar_kit_thread::mcp_act::McpAct;
 use althar_kit_thread::merge_line::{MergeLine, MergeLineProps, MergeLineRow};
 use althar_kit_thread::note_details::NoteDetails;
-use althar_kit_thread::part::{Held, lazy};
+use althar_kit_thread::part::{Held, Landing, lazy};
 use althar_kit_thread::permission::{Allowed, AllowedItem, AllowedProps};
 use althar_kit_thread::plan::{Plan, PlanStep};
 use althar_kit_thread::question::{
@@ -1381,7 +1381,7 @@ impl Draws {
             .join("\n\n");
         // At work, what it said on the way so far; once it answers, that folds with the rest of its work.
         let working = block.live && !block.answering;
-        let mut held = Vec::new();
+        let mut held = Landing::default();
         if !block.work.is_empty() {
             let on_the_way = if working {
                 block
@@ -1408,7 +1408,7 @@ impl Draws {
             let took = time
                 .as_ref()
                 .map_or_else(|| block.took.clone(), |time| duration(time.work));
-            held.push(self.worked_for(
+            let worked = self.worked_for(
                 &block.id,
                 &took,
                 time.as_ref(),
@@ -1418,26 +1418,31 @@ impl Draws {
                 trail,
                 window,
                 cx,
-            ));
+            );
+            held.add("worked", [worked]);
         }
-        held.extend(self.rule_receipt(&block.id, &block.parts, window, cx));
+        held.add(
+            "receipt",
+            self.rule_receipt(&block.id, &block.parts, window, cx),
+        );
         for (at, part) in block.said.iter().enumerate() {
             let ends = last && !block.live && at + 1 == block.said.len();
             match part {
                 // The thread's last turn, where it failed: the problem with its ways out beside it.
                 Part::Notice(notice) if ends && notice.tone == NoticeItemContentSeverity::Error => {
-                    held.push(self.failed_turn(notice, block.agent_id.as_deref(), true));
+                    let failed = self.failed_turn(notice, block.agent_id.as_deref(), true);
+                    held.add(&notice.id, [failed]);
                 }
-                part => held.extend(self.part(part, window, cx)),
+                part => held.add(part.id(), self.part(part, window, cx)),
             }
         }
-        held.extend(self.handed_back(&block.id, &block.handed));
+        held.add("handed", self.handed_back(&block.id, &block.handed));
         let mut turn = Turn::new(
             id_of("turn", &block.id),
             self.speaker(block.agent_id.as_deref(), block.model.as_deref()),
         )
         .at(block.at.clone())
-        .held(held);
+        .landing(held);
         if !copy.is_empty() && !block.live {
             turn = turn.copy(copy);
         }

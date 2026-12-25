@@ -23,7 +23,8 @@ import {
   windowIdOf,
 } from '../support'
 import { aloudInPage } from './aloud'
-import { keepsSteps, step } from './steps'
+import { movedInPage } from './moved'
+import { keepsMotion, keepsSteps, step } from './steps'
 import type {
   App,
   AppMenu,
@@ -119,6 +120,7 @@ const before = (page: Page, what: string) =>
     still: () => still(page),
     screenshot: (path) => page.screenshot({ path, scale: 'css', animations: 'disabled' }),
     aloud: () => aloudInPage(page, true),
+    moved: (most) => movedInPage(page, most),
   })
 
 /** The same, once what is pressed is there and in view, where Playwright scrolls to it. */
@@ -126,7 +128,7 @@ const beforePress = async (locator: Locator, what: string) => {
   if (!keepsSteps) return
   await locator.waitFor().catch(() => {})
   await locator.scrollIntoViewIfNeeded({ timeout: budget.small }).catch(() => {})
-  await before(locator.page(), what)
+  await before(locator.page(), keepsMotion ? `${what} ${locator.toString()}` : what)
 }
 
 const loc = (locator: Locator): Loc => {
