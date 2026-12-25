@@ -202,8 +202,14 @@ export const landWhole = <E, T, R>(
 /** The folder a repository's clone goes in: its name, as its host names it, the last part of its path. */
 export const cloneFolderOf = (path: ReadonlyArray<string>) => (path.at(-1) ?? '').replace(/\.git$/, '')
 
+/** What git, or the ssh it runs, says of a host it had no connection to. */
+const UNREACHED =
+  /could not resolve (?:host|proxy)|temporary failure in name resolution|failed to connect to|could(?: not|n't) connect to server|network is unreachable|no route to host|(?:connection|operation) timed out/i
+
 /** Reads git's words for why a clone failed: which of CloneRefused's reasons, and where the person can sign in, for single sign-on. */
-export const whyCloneFailed = (stderr: string): { readonly reason: 'sso' | 'not_found' | 'failed'; readonly url?: string } => {
+export const whyCloneFailed = (stderr: string): { readonly reason: CloneRefused['reason']; readonly url?: string } => {
+  // Before the rest: a host's own address, which these name, may hold any of their words.
+  if (UNREACHED.test(stderr)) return { reason: 'unreachable' }
   if (/SAML|single sign-on|SSO/i.test(stderr)) {
     const url = /https:\/\/\S+\/sso\S*/.exec(stderr)?.[0]
     return url === undefined ? { reason: 'sso' } : { reason: 'sso', url }
@@ -220,7 +226,8 @@ export const whyCloneFailed = (stderr: string): { readonly reason: 'sso' | 'not_
  * into place once it's whole, and only where that is still free: two clones
  * of one name at once never meet, and the one that finds the place taken
  * takes away only its own. Where the clone fails, or is stopped, what it made
- * goes, so trying again finds the place free.
+ * goes, so trying again finds the place free. With no git to clone with, it
+ * fails as git's own.
  */
 export const cloneRepository = (input: {
   readonly parent: string
@@ -229,7 +236,7 @@ export const cloneRepository = (input: {
   readonly host: string
   readonly folder: string
   readonly target: { readonly url: string; readonly header: string | null }
-}): Effect.Effect<string, FolderRefused | CloneRefused> =>
+}): Effect.Effect<string, FolderRefused | CloneRefused | GitFailed> =>
   Effect.gen(function* () {
     const parent = real(input.parent)
     const path = join(parent, input.folder)
@@ -244,6 +251,7 @@ export const cloneRepository = (input: {
       (staging) =>
         cloneInto(parent, basename(staging), input.target).pipe(
           Effect.mapError((failed) => {
+            if (failed.missing !== undefined) return failed
             const why = whyCloneFailed(failed.stderr)
             return new CloneRefused({
               ...why,

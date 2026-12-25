@@ -132,6 +132,7 @@
 }
 .quote {
   color: var(--t-1);
+  overflow-wrap: anywhere;
 }
 .colour {
   display: inline-flex;

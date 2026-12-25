@@ -101,6 +101,7 @@
   font-weight: 500;
   line-height: 1.35;
   color: var(--t-1);
+  overflow-wrap: anywhere;
 }
 .rowMark {
   display: inline-grid;

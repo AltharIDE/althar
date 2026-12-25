@@ -5,6 +5,7 @@
  * sentence that places elements.
  */
 
+export { forgetAllHalfWritten } from './dom/halfWritten'
 export { inOrder } from './dom/inOrder'
 export { useStickToBottom } from './dom/stick'
 export { bringItemIntoView, virtualThreadIn, type VirtualStop, type VirtualThread } from './dom/virtual'

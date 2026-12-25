@@ -21,7 +21,7 @@ import { callsIn } from './calls'
 import type { Cards } from './cards'
 import { itemOf } from './items'
 import { AT_ONCE, type QueriesKit, SETTLED_SHOWN, type Store } from './kit'
-import { BY_RECORD, type CardRow, itemsMoved, ownCard, projectObject, taskCard } from './objects'
+import { BY_RECORD, type CardRow, itemsMoved, ownCard, projectObject, taskCardAtOnce } from './objects'
 
 /*
  * Collections read for a client (docs/plans/sync.md, "Collections", 2.2): the members of each asked, as the objects the
@@ -31,6 +31,10 @@ import { BY_RECORD, type CardRow, itemsMoved, ownCard, projectObject, taskCard }
  * knows how much it holds, and where it reaches the start, that it holds it whole. A thread or a project the workspace has
  * none of is not found, never an empty collection, which a client would draw as empty. A thread's items and a project's
  * settled cards are read a page at a time (`COLLECTION_PAGE`); its open cards and the projects whole.
+ *
+ * A card is read as it was last written, or from the record, never waiting on git (`Cards.atOnce`): a window opens on these
+ * reads, and git takes up to a second a task's folder in a large repository. The watcher looks at each again after, and the
+ * feed says what git changed.
  *
  * All read at one place in the workspace's order, taken before any row, as every read says it (`readAt`): each member is
  * as new as it and may show more.
@@ -63,7 +67,7 @@ export const collectionReads = (
   cards: Cards,
   reads: Pick<Queries['Service'], 'shown' | 'projects'>,
 ) => {
-  const cardOf = taskCard(instance.deviceId, cards)
+  const cardOf = taskCardAtOnce(instance.deviceId, cards)
 
   /** A thread's project and the version of its conversation: what a cleared view or an undo moves. */
   const threadOf = (threadId: string) =>
@@ -98,9 +102,13 @@ export const collectionReads = (
         ...(typeof before === 'number' ? { before } : {}),
         limit: ask.limit ?? COLLECTION_PAGE.unsaid,
       })
-      const shown = yield* Effect.forEach(read.items, (row) => (row.kind === 'task' ? cards.cardOf(row) : Effect.succeed(itemOf(row))), {
-        concurrency: AT_ONCE,
-      })
+      const shown = yield* Effect.forEach(
+        read.items,
+        (row) => (row.kind === 'task' ? cards.cardOfAtOnce(row) : Effect.succeed(itemOf(row))),
+        {
+          concurrency: AT_ONCE,
+        },
+      )
       const members = shown.flatMap((item): Array<ItemObject> =>
         item === undefined ? [] : [{ kind: 'item', id: item.id, threadId, at, item }],
       )
@@ -179,8 +187,9 @@ export const collectionReads = (
       const sql = yield* SqlClient.SqlClient
       // As the board reads its tasks (boardProjections.ts): the open ones, an artifact's chat only while open, and the
       // newest settled, which can be ready again.
-      const rows = yield* sql<CardRow>`
-        SELECT k.id, k.project_id, k.state, k.created_at, k.settled_at FROM tasks k
+      const rows = yield* sql<CardRow & { readonly view: string | null; readonly keptAt: string | null }>`
+        SELECT k.id, k.project_id, k.state, k.created_at, k.settled_at, k.kept_at, v.view FROM tasks k
+        LEFT JOIN board_card_views v ON v.task_id = k.id
         WHERE k.project_id = ${projectId}
           AND (k.artifact_chat = 0 OR k.state = 'open')
           AND (k.state NOT IN ('done', 'abandoned') OR k.id IN (
@@ -206,8 +215,9 @@ export const collectionReads = (
       if (project === undefined) return NOT_FOUND
       const limit = ask.limit ?? COLLECTION_PAGE.unsaid
       const [time, id] = ask.before ?? []
-      const rows = yield* sql<CardRow>`
-        SELECT id, project_id, state, created_at, settled_at FROM tasks
+      const rows = yield* sql<CardRow & { readonly view: string | null; readonly keptAt: string | null }>`
+        SELECT id, project_id, state, created_at, settled_at, kept_at, v.view FROM tasks
+        LEFT JOIN board_card_views v ON v.task_id = tasks.id
         WHERE project_id = ${projectId} AND state IN ('done', 'abandoned') AND artifact_chat = 0
           AND ${
             typeof time === 'string' && typeof id === 'string'

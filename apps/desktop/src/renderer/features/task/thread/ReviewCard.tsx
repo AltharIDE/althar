@@ -29,6 +29,8 @@ export interface ReviewActions {
       readonly summary?: string
       readonly comments?: ReadonlyArray<{ readonly id: string; readonly kept?: boolean; readonly body?: string }>
     },
+    /** Called where it didn't go through, for the form to stay on what the person wrote. */
+    refused?: () => void,
   ) => Promise<void>
   /** Posts it as its card shows it: the draft's revision, which the runtime refuses where it changed since. */
   readonly onPost: (draftId: string, revision?: number) => void
@@ -65,6 +67,8 @@ export function ReviewCard({ draft, actions }: { draft: ReviewDraftContent; acti
   const [verdict, setVerdict] = useState<Verdict | null>(null)
   const [kept, setKept] = useState<Readonly<Record<string, boolean>>>({})
   const [saving, setSaving] = useState(false)
+  // Where it didn't take it, the form stays on what the person wrote.
+  const [refused, setRefused] = useState(false)
   const shown = verdict ?? draft.verdict
   // An automation's first review waits for the person, who can let its next ones post themselves from here.
   const automation = draft.automation ?? null
@@ -113,12 +117,17 @@ export function ReviewCard({ draft, actions }: { draft: ReviewDraftContent; acti
         }}
         onChange={(edit) => {
           setSaving(true)
-          void actions.onChange(draft.draftId, { summary: edit.summary, comments: edit.comments }).finally(() => setSaving(false))
+          setRefused(false)
+          void actions
+            .onChange(draft.draftId, { summary: edit.summary, comments: edit.comments }, () => setRefused(true))
+            .finally(() => setSaving(false))
         }}
         onPost={() => actions.onPost(draft.draftId, draft.revision)}
         {...(asksOnce ? { onPostFromNow: () => fromNow(draft.draftId, automation.id, draft.revision) } : {})}
         onDiscard={() => actions.onDiscard(draft.draftId)}
+        memory={`review:${draft.draftId}`}
         saving={saving}
+        refused={refused}
       />
     </>
   )

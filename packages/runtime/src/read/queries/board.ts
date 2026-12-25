@@ -23,7 +23,7 @@ export const boardReads = (
       const [counted] = yield* sql<{
         total: number
       }>`SELECT COUNT(*) AS total FROM tasks WHERE project_id = ${projectId} AND state IN ('done', 'abandoned')`
-      const tasks = yield* Effect.forEach(rows, cached ? getProjected : onBoard, { concurrency: AT_ONCE })
+      const tasks = yield* Effect.forEach(rows, cached ? (row) => getProjected(row) : onBoard, { concurrency: AT_ONCE })
       // Only what the board still shows is kept.
       const shown = new Set(rows.map((row) => `${row.id}:${row.settledAt}`))
       for (const key of settledCards.keys()) if (!shown.has(key)) settledCards.delete(key)

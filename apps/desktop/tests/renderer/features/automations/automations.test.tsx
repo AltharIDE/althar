@@ -423,6 +423,18 @@ describe('an automation’s page', () => {
       automationId: 'auto1',
       definition: expect.objectContaining({ name: 'Review of the morning' }),
     })
+    // One that didn't go through is what the next rename opens on.
+    const rename = async () => {
+      await userEvent.click(screen.getByRole('button', { name: 'More' }))
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+      return screen.findByRole('textbox', { name: 'Name' })
+    }
+    vi.mocked(client.changeAutomation).mockRejectedValueOnce(new ApiError({ reason: 'SqlError', message: 'Althar couldn’t record that.' }))
+    await userEvent.clear(await rename())
+    await userEvent.keyboard('Evening{Enter}')
+    expect(await screen.findByText('Althar couldn’t record that.')).toBeTruthy()
+    expect(await rename()).toHaveProperty('value', 'Evening')
+    await userEvent.keyboard('{Escape}')
 
     await userEvent.click(screen.getByRole('switch', { name: 'Allow everything' }))
     expect(client.changeAutomation).toHaveBeenLastCalledWith({
@@ -794,6 +806,40 @@ describe('an automation’s page', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Althar couldn’t pause it.')
     await waitFor(() => expect(getAutomation.mock.calls.length).toBeGreaterThan(1))
     await waitFor(() => expect(screen.getByRole('switch', { name: 'On' }).getAttribute('aria-checked')).toBe('true'))
+  })
+
+  it('says a press refused whatever was changed since, its buttons waiting until it is answered', async () => {
+    let refuse: (why: unknown) => void = () => undefined
+    const { client } = fakeClient({
+      getAutomation: vi.fn(async () => ({ cursor: 6, automation: automationView({ runs: [] }) })),
+      runAutomationNow: vi.fn(() => new Promise<void>((_, reject) => (refuse = reject))),
+    })
+    withServices(<Room opening="auto1" />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Run now' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'What each run is asked' }), ' Say what is missing.')
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(client.changeAutomation).toHaveBeenCalledTimes(1))
+    await act(async () => refuse(new ApiError({ reason: 'Busy', message: 'Althar couldn’t run it.' })))
+    expect((await screen.findByRole('alert')).textContent).toBe('Althar couldn’t run it.')
+  })
+
+  it('has a prompt that didn’t go through there again to edit', async () => {
+    const { client } = fakeClient({
+      getAutomation: vi.fn(async () => ({ cursor: 6, automation: automationView() })),
+      changeAutomation: vi.fn(async () => {
+        throw new ApiError({ reason: 'Busy', message: 'Althar couldn’t change it.' })
+      }),
+    })
+    withServices(<Room opening="auto1" />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    const field = screen.getByRole('textbox', { name: 'What each run is asked' })
+    await userEvent.clear(field)
+    await userEvent.type(field, 'Look at every one.')
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await screen.findByRole('alert')
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByRole('textbox', { name: 'What each run is asked' })).toHaveProperty('value', 'Look at every one.')
   })
 
   it('paused itself: says why, and runs it now or turns it back on from there', async () => {

@@ -272,17 +272,35 @@ export interface CardRow {
 export const taskCard =
   (deviceId: string, { cardSeen, turnsAt }: Pick<Cards, 'cardSeen' | 'turnsAt'>) =>
   (row: CardRow, at: number, calls: ReadonlyArray<{ readonly call: BoardCall }>) =>
-    Effect.map(cardSeen(row), (shown) =>
-      cardObject({
-        id: row.id,
-        projectId: row.projectId,
-        at,
-        task: shown.read[0],
-        calls: calls.filter((one) => one.call.taskId === row.id).map((one) => one.call),
-        turnsAt: turnsAt(row.id),
-        deviceId,
-      }),
-    )
+    Effect.map(cardSeen(row), (shown) => cardOfRow(deviceId, turnsAt, row, at, calls, shown.read[0]))
+
+/** The same, for a read a screen opens on: its card at once, as last written, with no word from git (`Cards.atOnce`). */
+export const taskCardAtOnce =
+  (deviceId: string, { atOnce, turnsAt }: Pick<Cards, 'atOnce' | 'turnsAt'>) =>
+  (
+    row: CardRow & { readonly view: string | null; readonly keptAt: string | null },
+    at: number,
+    calls: ReadonlyArray<{ readonly call: BoardCall }>,
+  ) =>
+    Effect.map(atOnce(row), ([task]) => cardOfRow(deviceId, turnsAt, row, at, calls, task))
+
+const cardOfRow = (
+  deviceId: string,
+  turnsAt: Cards['turnsAt'],
+  row: CardRow,
+  at: number,
+  calls: ReadonlyArray<{ readonly call: BoardCall }>,
+  task: BoardSnapshot['tasks'][number] | undefined,
+) =>
+  cardObject({
+    id: row.id,
+    projectId: row.projectId,
+    at,
+    task,
+    calls: calls.filter((one) => one.call.taskId === row.id).map((one) => one.call),
+    turnsAt: turnsAt(row.id),
+    deviceId,
+  })
 
 /**
  * A project's own card: the calls of no task, which wait in its coordinator's conversation, and the issue drafts its
