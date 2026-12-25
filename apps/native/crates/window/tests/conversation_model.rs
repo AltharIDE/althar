@@ -7,9 +7,11 @@ mod support;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use althar_client::CallPort;
 use althar_client::reads::{Read, ReadKey};
-use althar_contract::{CoordinatorSnapshotAccepting, ErrorCode, ErrorCodeNotFound, SessionSummary};
+use althar_client::{CallPort, Failed};
+use althar_contract::{
+    ApiError, CoordinatorSnapshotAccepting, ErrorCode, ErrorCodeNotFound, SessionSummary,
+};
 use althar_window::shared::composer::attachments::Outgoing;
 use althar_window::shared::conversation::model::{Conversation, ConversationOf, Head, SEND};
 use althar_window::shared::items::images::sent_of;
@@ -379,4 +381,37 @@ fn hands_over_to_another_agent_with_what_goes_with_the_words() {
         switch["images"],
         json!([{ "digest": "abc", "name": "shot.png" }])
     );
+}
+
+/// Shown from the press, and gone with why where the agent that would read it can't start, or the connection closed as it
+/// did: nothing was said to it.
+#[test]
+fn takes_back_what_was_said_to_an_agent_that_couldnt_start() {
+    for why in [
+        ApiError::coded(not_found(), "gone"),
+        ApiError::connection_closed(),
+    ] {
+        let opened = opened();
+        let conversation = talking(&opened, json!({ "threadId": "t1", "session": null }), true);
+        let held = || {
+            opened
+                .workspace
+                .synced()
+                .store()
+                .screens()
+                .presses_held()
+                .read(&opened.workspace.synced().snapshot())
+                .len()
+        };
+        let start = async move { Err(Failed::of(why)) }.boxed_local();
+        let said =
+            conversation.say_with("Why?", false, 1.0, &Outgoing::default(), Some(start), None);
+        assert_eq!(held(), 1);
+        let sent = went(&opened, said);
+        opened.runtime.run();
+        assert_eq!(sent.get(), Some(false));
+        assert_eq!(held(), 0);
+        assert!(opened.calls.made_of("Send").is_empty());
+        assert!(conversation.error().is_some_and(|why| !why.is_empty()));
+    }
 }

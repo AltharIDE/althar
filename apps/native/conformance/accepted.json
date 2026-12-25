@@ -382,6 +382,14 @@
     "by": "native-p3-shell"
   },
   {
+    "case": "board-chips--pictures/*@1",
+    "component": "Chips",
+    "threshold": 0.0065,
+    "reason": "Every pixel that differs is of a letter under 4 px tall, in an SVG picture of an app drawn as a thumbnail: resvg smooths such letters otherwise than Skia; its boxes and colours agree",
+    "by": "native-p3-window-home",
+    "whole": "The letters are in every picture, none of them over the limit in a spot of its own: only all of them together say it"
+  },
+  {
     "case": "composer-mergingpill--many-in-a-short-window/*@*",
     "component": "MergingPill",
     "rules": ["motion"],
@@ -523,5 +531,21 @@
     "saying": ["at 16 ms, part \"card div*\": dy 0 → 102.2*, height 88 → 292.5*"],
     "reason": "The web's own captures of it differ from run to run (of two of each theme and scale, one of each had it): the card is measured at the height of the step coming in for the one frame, before it eases there. Native eases from where it stands. Every other sample is compared",
     "by": "native-engine"
+  },
+  {
+    "case": "setup-connectcard--long-name/*@*",
+    "component": "ConnectCard",
+    "rules": ["texts", "pixels"],
+    "saying": ["*Phone*", "*Partners*", "a spot at *"],
+    "reason": "A word longer than its line breaks a letter sooner or later: Chromium measures the letter at the break by itself, native with its kerning to the next (docs/plans/native/left.md)",
+    "by": "native-audit-app"
+  },
+  {
+    "case": "thread-question--long-words/*@*",
+    "component": "Question",
+    "rules": ["texts", "pixels"],
+    "saying": ["*Phone*", "*Partners*", "a spot at *"],
+    "reason": "A word longer than its line breaks a letter sooner or later: Chromium measures the letter at the break by itself, native with its kerning to the next (docs/plans/native/left.md)",
+    "by": "native-audit-app"
   }
 ]

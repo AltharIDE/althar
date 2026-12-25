@@ -263,7 +263,12 @@ impl RenderOnce for Button {
             );
         }
         button
-            .child(el(&STYLES, "name").tag("span").text(self.name))
+            .child(
+                el(&STYLES, "name")
+                    .attr("dir", "auto")
+                    .tag("span")
+                    .text(self.name),
+            )
             .child(
                 el(&STYLES, "chevron")
                     .tag("svg")

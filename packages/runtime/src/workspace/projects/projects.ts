@@ -461,7 +461,7 @@ export class Projects extends Context.Service<
   Projects,
   {
     /** What opening a folder would make, and the project it already is, read without changing anything. */
-    read(path: string): Effect.Effect<Reading, FolderRefused | Failure>
+    read(path: string): Effect.Effect<Reading, FolderRefused | GitFailed | Failure>
     /**
      * Opens a folder as a project, or finds the project it already is: the
      * repository it is or is in, or the repositories directly inside it, all
@@ -687,6 +687,12 @@ export class Projects extends Context.Service<
       const read = (opened: string) =>
         Effect.gen(function* () {
           const reading = yield* readFolder(opened)
+          // With no git here every folder reads as one git has yet to start in, a repository too: said now, not as it is opened.
+          if (reading.repositories.length === 0)
+            yield* topLevel(reading.path ?? opened).pipe(
+              Effect.asVoid,
+              Effect.catch((failure) => (failure.missing === undefined ? Effect.void : Effect.fail(failure))),
+            )
           const known = yield* knownAt(real(opened), reading.kind)
           // Said before it is opened, so the window can say it comes back rather than make a new one.
           const removed = known === undefined ? yield* knownAt(real(opened), reading.kind, true) : undefined

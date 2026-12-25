@@ -128,8 +128,9 @@ impl EdgeScreen {
             focused: false,
             _telling: telling,
             _observing: cx.observe(&live, |this: &mut EdgeScreen, _, cx| {
-                this.model.refresh();
-                cx.notify();
+                if this.model.refresh() {
+                    cx.notify();
+                }
             }),
         }
     }

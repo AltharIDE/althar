@@ -21,8 +21,18 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 - Ctrl+Backspace, Ctrl and an arrow and a double press take one character of Chinese or Japanese, where Chromium takes a word
   (だけ): ICU's list of them is 2 MB, 1.3 MB in the download. No line breaks by it. [the person's to decide]
+- A word longer than its line may break a letter sooner or later than in Chromium, which measures the letter at the break by
+  itself, and native with its kerning to the next. No other word is touched. [to do: shape the line's end again, in GPUI's
+  wrapping and the kit's inline text]
 - H.264 and AAC, so most .mp4 and .m4a files don't play ([shell.md](shell.md)): a licence. [the person's to decide]
-- On Linux, an Arabic name set semibold is drawn in the system font's bold, where Electron's is lighter. [engine]
+- On Windows, words no font of the kit has are drawn in other faces than Electron's: Japanese and Thai narrower, Arabic among
+  monospaced words wider, so a title may be cut or wrap elsewhere. DirectWrite is asked for them by the app's own list; Chromium
+  has one by script. Emoji are flat there, without their newer font's gradients, a swatch alone (💱🏽) is another sign, and two
+  accents on one letter (n̂̃) stand beside it. Read by its hard words on a Server 2025 runner; nothing of it looked for yet. [to do]
+- On a Mac, a project's Arabic name in its tab is lighter and 12 px narrower than Electron's, though the same inside the window,
+  and each emoji 1 to 1.5 px wider. [to do]
+- On Linux, an Arabic title cut inside a word can run 3 px past its box, so its "…" shows two dots (`bun run windows --words right
+  --screens 'project--board*'`, the first card). Not so with the fonts the kit's tests have. [to find]
 
 ## When something fails, or is unusual
 
@@ -34,6 +44,13 @@ Found on 24 December by reading Electron's main process, its preload and the run
   the Debian computers that say what they have (popcon, December 2026), 92 have a portal for every 100 with an X server. GTK's
   would be a process of its own that loads GTK. [the person's to decide]
 - A link with a name in it (`https://me@host`) isn't opened, on purpose; Electron opened it. [the person's to decide]
+
+- A merge kept for later and put on hold doesn't hear that the person merged its pull request by hand: the task is Done, and the
+  merging pill still says "#1 sent back. On hold. It goes back in when you say." In both apps, as it is the runtime's: the card's
+  row is said from the held errand (`packages/runtime/src/coordinator/mergeLine.ts`, "On hold. It goes back in when you say."),
+  and the errand stays `paused` with its step `waiting` (`connections/errands/errands.ts`). Until its step is done when its pull
+  request merges, a notice's `errand` stays with the runtime too (`read/queries/items.ts`): passed on, the pill would say of the
+  others merged by hand that they wait. `e2e/taskMerge.spec.ts` ends where it shows. [to do, after the switch]
 
 ## Once the branches rest
 

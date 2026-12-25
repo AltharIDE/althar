@@ -101,6 +101,41 @@ Read in its code, but where it says otherwise. The commits are on this branch an
 
 The rest are native's alone. The window's state is Chromium's to keep, and so are its frames, its helper and `/dev/shm`; Node reads what isn't UTF-8 with a letter lost; Chromium makes the runtime's calls and checks the spelling; main has one thread, so two of a thing at once don't meet; and a page's own `window.open` and `history.back` are told from Althar's by who started them.
 
+## Floods
+
+What a program, an agent or a page can send that nobody means, given to each app's own parts: Electron's kit in Chromium, native's in its test window, built for release. Each figure is the longest the window's thread was held, in ms, before and after; native's with a frame as it is drawn after. Memory is said where it was the trouble. Native's records what it draws for the tests as well, so the app takes less.
+
+| Sent | Electron before | Electron now | Native before | Native now |
+|---|---|---|---|---|
+| Terminal: insert or delete lines, scroll, tabs, two thousand million of each | for good | 73 | 5 | 5 |
+| Terminal: 1 MB of colours asked for in one list | for good | 25 | 0 | 0 |
+| Terminal: a title of 50 MB that never ends | 10 MB kept at most | the same | 50 MB kept, more as it goes on | 4 kB |
+| Terminal: a link or title of 5 MB, sixel or kitty pictures, a line of 10 MB, a million empty lines | about 200, a first draw's own | the same | under 10 | under 10 |
+| `- ` a thousand times, 2 kB | **the window crashed, each time its thread was opened** | 17 | 3 | 3 |
+| Alerts in alerts, 300 deep | 4,100, and 1.5 GB | 220 | 28 | 28 |
+| Ten thousand `>` | an error in place of the thread | 40 | 20 | 20 |
+| Lists nested a thousand deep by their indents, 1 MB | the window crashed | 460 | over 25 s | 31, as written |
+| A table of 3,000 short rows under 3,000 columns, 25 kB | over 40 s | 24, as written | 5,600, and 1.6 GB | 300, as written |
+| A table of 10,000 cells | 81 | 68 | 2,600; 560 a frame | 255; 133 a frame |
+| 50,000 `*` in a row | 9,000 | 28 | 14 | 14 |
+| 20,000 items in a list | 490 | 440 | over 25 s | 250; 10 a frame |
+| A fence never closed, 1 MB of code | 430 | 430 | over 25 s | 270; 26 a frame |
+| One line of 1 MB in a fence | 330 | 310 | over 25 s | 490; 17 a frame |
+| 1 MB of plain words in one paragraph | 130 | 140 | over 25 s | 560; 19 a frame |
+| Half a million blank lines | 26 | 26 | over 25 s | 790 |
+| 8,000 links in one paragraph | not measured | 735, on the slower computer | over 25 s | 1,560; **840 a frame** |
+| 30,000 names in backticks in one paragraph | 240 | 220 | over 25 s | 1,860; **760 a frame** |
+| A file's HTML: 900 cells each over 60 rows and columns | over 40 s | 14 | 116 | 116 |
+| A mind map of 1,000 branches, 8 kB | over 40 s | its source, at once | in a process of its own, for 20 s at most | the same |
+| A diff of two lines of 1 MB | 620 | 620 | 280; 170 a frame | 540; **320 a frame** |
+| A file of 19,000 lines | 120 | 120 | 510; 19 a frame | 1,210; 34 a frame |
+| JSON 100,000 deep, shown as a file | 22 | 22 | 24 | 24 |
+| A picture that says it is 60,000 across | by reading: Chromium's own limit | | by reading: refused by its header, over 1 GB | |
+
+Native's "now" was measured on a computer about half as fast as its "before", so what didn't change reads as slower: a diff's lines and a file's take the same with these changes and without on one computer, as do lists, tables, links and code of an ordinary size (sixty frames of each, eight times). Not mended: what is in bold, a hundred kilobytes and more of links or code in one paragraph and lines of a megabyte in a diff, which native lays out anew each frame; and in Electron what grows with its size alone. Not looked into: a file's name with line ends or marks of direction in it.
+
+Two faults native's reader had whatever was sent went with these: markdown-rs looked for each edit among all before it (vendor patch 0214), and a long message that begins with a list moved by 3 px as it was scrolled.
+
 ## Left
 
 - **Two profiles share the updater's folder**: one's download can take away the other's.
@@ -158,6 +193,19 @@ Read since, for the same faults: the kit's composer, outputs, chrome and screens
 The task's views and the project's conversation's were read after, whole, for the same faults.
 
 A host or command for the sandbox's lists that was refused late lost its words, in both apps. It is in the field again, though the list was closed meanwhile, or next there once what has been typed since is done with.
+
+Rules, automations, runs, a task's team, the pages beside a conversation and phones, their models read whole and their views where they ask or keep something:
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| Words typed in Run's branch picker before the remotes had answered were never searched. | "Searching" for ever, and an older pull request not found. Only the native app. | They are searched once the host says it has more than it listed. |
+| A team saved while its plan was still being held went with the screen, where that was left before the hold answered. | What they picked never kept, and the task not started. Only the native app. | It goes whether or not the screen stays. |
+| An automation's Turn on, Pause or Run now refused was said only where nothing of it was changed since, and a change's own answer let its buttons go meanwhile. | It showed as on or off, and wasn't. | It says why, and its buttons wait for its own answer. |
+| An automation's prompt that was refused went back as it was. | What they wrote gone. | Edit begins from it. |
+| Something to run being kept, its dialog closed, kept the next one busy, and its refusal was said there. | Another's refusal under what they were writing. | Its answer is the dialog's that asked alone. |
+| The phones paired weren't read again where the workspace says to read all of it afresh, as after a long while away. | One paired or taken off elsewhere missing, or still there. | They are. |
+
+All but the first two were Electron's too, and are mended in both. The pages and the rules' lists had none more.
 
 ## The changes, the board, home and a project
 

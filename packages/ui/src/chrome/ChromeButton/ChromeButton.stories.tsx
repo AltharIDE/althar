@@ -36,6 +36,9 @@ export const Marked: Story = {
   },
 }
 
+/** How many it opens to, beside its name. */
+export const Counted: Story = { args: { icon: 'comment', label: 'Comments', 'aria-label': 'Comments, 3', count: 3 } }
+
 export const Pressing: Story = {
   args: { compact: true },
   play: async ({ args, canvasElement }) => {

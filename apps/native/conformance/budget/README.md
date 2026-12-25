@@ -86,7 +86,7 @@ runtime and the window are also counted together. On Linux each sample says:
 | PSS's parts | Its anonymous, file and shared-memory pages | |
 | PSS of anon and shmem | Without the files' pages | Counts none of the code the window runs |
 | USS | What each process maps alone, summed | Leaves out what the window's own processes share with each other: most of Electron's executable |
-| **Alone** | **Every page the window side's processes map, counted once among them, divided with no process outside them** | **The budget's**, less the software graphics driver's files |
+| **Alone** | **Every page the window side's processes map, counted once among them, divided with no process outside them** | **The budget's**, less the software graphics driver |
 | Window + runtime | PSS summed, and each page counted once among all the app's processes | What the person's computer pays for the app, reported beside |
 
 PSS isn't fair between the two apps. Electron's runtime is a utility process of the same executable as its
@@ -115,8 +115,10 @@ rest, those of a MiB or more, and beside them the clean pages of files, code amo
 On a computer with no graphics card, as Linux's runners are, the native app draws with Mesa's software Vulkan, whose
 files are its window's own to hold; a computer with a card maps none of them. So the verdict leaves them out, for both
 apps alike (Electron's own software driver, SwiftShader, and any of Mesa's it maps): the owner's call on 22 December.
-Only pages of the driver's files are left out. What the driver allocates as it draws is still counted, as it can't be
-told from the app's own. The table and the verdict print the full figure beside the one held to.
+What the driver holds with nothing asked of it is left out too, since 25 December: `idle.c` makes a device and a queue on it,
+no more, in a process of its own in the same run, and that is taken once from each process that has the driver loaded.
+What it allocates for what an app asks of it (pipelines, textures, buffers) is still counted. The table and the verdict
+print all three: in full, without the driver's files, and without either, which is held to.
 
 `readme-pictures` is a README rendered with its ten moving pictures and its stills, the first on show. On 23 December, on
 Linux, the native app held 269 MB there (120 of its own, 30 shared) and Electron 469 with its own driver's files counted;
@@ -164,8 +166,8 @@ some of it, and `--shots` saves what each row was taken on.
 With no graphics card, as there, each app draws with the processor, Electron only what changed and the native app the
 whole window through Mesa's software Vulkan, 13 to 17 ms of all four cores at 1440 by 900. So beside each of the native
 app's rows is its own work a frame, what its thread spends to ask, lay out and paint: all that is left of it where a
-card draws, and what to compare before and after a change. Where it is wheeled, so is how late each notch left: what held
-the window's thread, between frames too. Nothing is held to a limit yet.
+card draws, and what to compare before and after a change. Where it is wheeled, so is how late each notch left: by what held
+the window's thread between frames, or by a timer the system stretched. Nothing is held to a limit yet.
 
 A computer with a graphics card is measured from inside each app (`inside.ts`, `--inside`; always so on macOS and Windows,
 where no program may press on a runner's display or look at it). The same acts come to the window as the system's events

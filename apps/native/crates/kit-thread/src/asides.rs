@@ -326,7 +326,12 @@ impl RenderOnce for AsideGhost {
             .style("max-width", "none")
             .style("background", "var(--n-0)")
             .style("box-shadow", "0 12px 30px rgb(0 0 0 / 0.2)")
-            .child(el(&STYLES, "name").tag("span").text(self.aside.title))
+            .child(
+                el(&STYLES, "name")
+                    .attr("dir", "auto")
+                    .tag("span")
+                    .text(self.aside.title),
+            )
             .child(
                 el(&STYLES, "chev")
                     .tag("svg")
@@ -717,7 +722,12 @@ impl RenderOnce for HeadingButton {
             _ => name,
         };
         heading = heading
-            .child(el(&STYLES, "name").tag("span").text(shown))
+            .child(
+                el(&STYLES, "name")
+                    .attr("dir", "auto")
+                    .tag("span")
+                    .text(shown),
+            )
             .child(
                 el(&STYLES, "chev").tag("svg").styling(
                     Turning::over((id.clone(), "chev"), 12.)
@@ -992,7 +1002,7 @@ impl RenderOnce for Search {
                 },
             );
             let mut text = el(&STYLES, "text").child({
-                let mut name = holding("rowName", &row.name);
+                let mut name = holding("rowName", &row.name).attr("dir", "auto");
                 if row.untitled {
                     name = name.attr("data-new", "true");
                 }

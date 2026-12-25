@@ -33,8 +33,12 @@ const mac = process.platform === 'darwin'
 const apps = join(import.meta.dirname, '..', '..', '..')
 export const ELECTRONS = process.env.ALTHAR_ELECTRON_PACKAGES ?? join(apps, 'desktop', 'out', 'dist')
 export const NATIVES = process.env.ALTHAR_NATIVE_PACKAGES ?? join(apps, 'native', 'out', 'dist')
+/** Electron's again, as what the native app updates back into: on a Mac one that says it is newer, as its updater asks the app itself. */
+export const BACK = process.env.ALTHAR_BACK_PACKAGES ?? ELECTRONS
 /** The Electron version most people have, as published, where the way from it is tried too. */
 export const PUBLISHED = process.env.ALTHAR_PUBLISHED_PACKAGES
+/** And the one before it, as published, which some have still. */
+export const OLDER = process.env.ALTHAR_OLDER_PACKAGES
 /** The native packages built to fail their trial (ALTHAR_TRIAL_FAILS=1), for a Mac and Windows. */
 export const FAILING = process.env.ALTHAR_FAILING_PACKAGES
 
@@ -167,8 +171,8 @@ const digest = (file: string) => createHash('sha256').update(readFileSync(file))
 
 /** Electron's code by its files' names, each of which says what is in it. */
 const codeIn = (electrons: string) => readdirSync(join(electrons, 'dist'), { recursive: true, encoding: 'utf8' }).toSorted().join()
-/** The published version's, once it is installed. */
-let published: string | undefined
+/** The published version put there: its package, and its code once it is installed. */
+let published: { readonly file: string; readonly code?: string } | undefined
 
 /** Which app is in the app's place. */
 export const inPlace = (home: string): 'published' | 'electron' | 'native' | 'neither' => {
@@ -176,10 +180,12 @@ export const inPlace = (home: string): 'published' | 'electron' | 'native' | 'ne
   if (!existsSync(program)) return 'neither'
   if (windows || mac) {
     if (!existsSync(electrons)) return 'native'
-    return published !== undefined && codeIn(electrons) === published ? 'published' : 'electron'
+    // An installer is still at it.
+    if (!existsSync(join(electrons, 'dist', 'main'))) return 'neither'
+    return published?.code !== undefined && codeIn(electrons) === published.code ? 'published' : 'electron'
   }
   const has = digest(folder)
-  if (PUBLISHED !== undefined && has === digest(packageIn(PUBLISHED))) return 'published'
+  if (published !== undefined && has === digest(published.file)) return 'published'
   return has === digest(packageIn(ELECTRONS)) ? 'electron' : has === digest(packageIn(NATIVES)) ? 'native' : 'neither'
 }
 
@@ -190,9 +196,10 @@ export const macSigner = (home: string): string | undefined => {
   return requirement === undefined || requirement.includes('cdhash') ? undefined : requirement
 }
 
-/** Puts an Electron version in the app's place, by hand: this one, or the one published. */
-export const installElectron = async (home: string, from: 'electron' | 'published' = 'electron') => {
-  const file = packageIn(from === 'electron' ? ELECTRONS : (PUBLISHED ?? ''))
+/** Puts an Electron version in the app's place, by hand: this one, or a published one, by its folder. */
+export const installElectron = async (home: string, from?: string) => {
+  const file = packageIn(from ?? ELECTRONS)
+  published = from === undefined ? undefined : { file }
   const { folder, electrons } = placeIn(home)
   if (windows) execFileSync(file, ['/S'], { stdio: 'inherit' })
   else if (mac) {
@@ -204,12 +211,19 @@ export const installElectron = async (home: string, from: 'electron' | 'publishe
     cpSync(file, folder)
     chmodSync(folder, 0o755)
   }
-  if (from === 'published' && (windows || mac)) {
+  if (from !== undefined && (windows || mac)) {
     await expect.poll(() => existsSync(electrons)).toBe(true)
-    published = codeIn(electrons)
+    await installerGone()
+    published = { file, code: codeIn(electrons) }
   }
-  await expect.poll(() => inPlace(home)).toBe(from)
+  await expect.poll(() => inPlace(home)).toBe(from === undefined ? 'electron' : 'published')
 }
+
+/** Waits until Windows' installer has ended, which goes on a little after the app is in its place. */
+export const installerGone = () =>
+  expect
+    .poll(() => windows && spawnSync('tasklist', { encoding: 'utf8' }).stdout.toLowerCase().includes('-setup'), { timeout: budget.large })
+    .toBe(false)
 
 /** Every launch's log of the main process, whichever app's. */
 export const logOf = (home: string) => {
@@ -263,19 +277,41 @@ export const openElectron = async (home: string, feed: string, more: Record<stri
     /** Waits until it has quit, whoever asked it to. */
     gone: async () => {
       await expect.poll(() => ended(child), { timeout: budget.medium }).toBe(true)
-      await browser.close().catch(() => undefined)
+      // Not waited for: it takes half a minute to let go of an app that has gone.
+      void browser.close().catch(() => undefined)
     },
     quit: async () => {
       if (windows) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'])
       else process.kill(Number(/.*message="Althar started".* pid=(\d+)/s.exec(logOf(home))?.[1] ?? child.pid), 'SIGTERM')
       await expect.poll(() => ended(child), { timeout: budget.medium }).toBe(true)
-      await browser.close().catch(() => undefined)
+      // Not waited for: it takes half a minute to let go of an app that has gone.
+      void browser.close().catch(() => undefined)
     },
   }
 }
 
-/** Ends the app that an update opened, by no process known here: whichever runs where it is installed. */
-export const endOpened = async (home: string) => {
+/**
+ * Ends the app that an update opened, by no process known here: whichever runs where it is installed, or for an AppImage, which runs
+ * from where it unpacked itself, the one that said so in the log since `from`.
+ */
+export const endOpened = async (home: string, from = 0) => {
+  if (process.getuid?.() === 0) {
+    // For root Chromium starts with no sandbox to have or not at all: it has gone by itself.
+    await expect.poll(() => spawnSync('pgrep', ['-f', placeIn(home).program]).status).toBe(1)
+    return
+  }
+  if (!windows && !mac) {
+    const started = () => /.*message="Althar started".* pid=(\d+)/s.exec(logOf(home).slice(from))?.[1]
+    await expect.poll(started, { timeout: budget.medium }).toBeDefined()
+    const pid = Number(started())
+    // Once it has drawn, so nothing it is still at stops halfway.
+    await expect.poll(() => logOf(home).slice(from).includes('stage=first-screen-drawn'), { timeout: budget.medium }).toBe(true)
+    process.kill(pid, 'SIGTERM')
+    await expect
+      .poll(() => /^(Z.*)?$/.test(spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim()))
+      .toBe(true)
+    return
+  }
   const running = () =>
     windows
       ? spawnSync('tasklist', ['/FI', 'IMAGENAME eq Althar.exe'], { encoding: 'utf8' }).stdout.includes('Althar.exe')

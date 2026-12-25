@@ -127,6 +127,19 @@ describe('a lead’s helpers', () => {
       )
       assert.include(told[0]?.body ?? '', "What it said, which is its own and not the person's:")
       assert.isTrue(existsSync(`${task.path}/.althar/scratch/helpers/${done?.id ?? ''}.md`))
+      // Its row in the lead's thread opens to its own thread, which is read as a task's is: what it said, as it said it.
+      const queries = yield* Queries
+      const rows = (yield* queries.thread(task.threadId)).items
+      assert.isTrue(
+        rows.some((item) => item.kind === 'notice' && item.content.step?.kind === 'helper' && item.content.step.thread === done?.threadId),
+      )
+      const own = (yield* queries.thread(done?.threadId ?? '')).items
+      assert.isTrue(own.some((item) => item.kind === 'agent_message' && item.content.text.includes('what I was asked is there')))
+      // Another step's thread stays the workflow's own.
+      const step = `thr_${'0'.repeat(32)}`
+      yield* sql`INSERT INTO threads (id, project_id, kind, task_id, execution_id, node_key, created_at)
+        SELECT ${step}, project_id, kind, task_id, execution_id, 'implement', created_at FROM threads WHERE id = ${done?.threadId ?? ''}`
+      assert.strictEqual((yield* Effect.flip(queries.thread(step)))._tag, 'NotFound')
       // Its commits are on the change's branch: nothing needs bringing back.
       yield* until(
         Effect.sync(() => git(task.path, 'rev-parse', 'HEAD')),

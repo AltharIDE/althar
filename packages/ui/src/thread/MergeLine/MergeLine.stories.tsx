@@ -52,6 +52,22 @@ export const FourInTheLine: Story = {
   },
 }
 
+/** Into a branch other than the default: the card names it. */
+export const IntoABranch: Story = {
+  args: {
+    branch: 'release/0.8.0',
+    rows: [pull(778, 'Follow-up PRs say what they do', 'merged'), pull(783, 'The model picker shows a change at once', 'queued')],
+  },
+}
+
+/** All in, into a branch other than the default: the line it folds to names the branch. */
+export const AllIntoABranch: Story = {
+  args: {
+    branch: 'release/0.8.0',
+    rows: [pull(778, 'Follow-up PRs say what they do', 'merged'), pull(783, 'The model picker shows a change at once', 'merged')],
+  },
+}
+
 /** Asked for, and behind the first: nothing is running yet. */
 export const Waiting: Story = {
   args: { rows: [pull(779, 'A queued task can be held', 'waiting'), pull(780, 'Plan card loses clutter', 'waiting')] },

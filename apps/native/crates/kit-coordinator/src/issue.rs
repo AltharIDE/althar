@@ -175,7 +175,10 @@ impl Issue {
         };
         let focus = focus_handle(&id, window, cx);
         let (logo, top) = head(props.mark, &props.source, &props.id);
-        let mut title = el(&STYLES, "title").tag("span").text(props.title.clone());
+        let mut title = el(&STYLES, "title")
+            .attr("dir", "auto")
+            .tag("span")
+            .text(props.title.clone());
         let opens = text.opens_in(&props.source);
         let opens_said = SharedString::from(opens.clone());
         if link.is_some() {

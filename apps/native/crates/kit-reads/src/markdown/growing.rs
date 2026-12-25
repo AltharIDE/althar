@@ -76,6 +76,91 @@ fn a_long_text_in_part_is_laid_out_as_it_is_whole() {
     }
 }
 
+/// A list of thousands of items, thousands of lines of code and a table of hundreds of rows, each laid out in part, stand as they do whole: what shows at
+/// the top, in the middle and at the end is where it would be, and an item is numbered as it is.
+#[test]
+fn a_long_list_and_long_code_in_part_are_laid_out_as_they_are_whole() {
+    let items: String = (1..=1_500)
+        .map(|at| match at % 7 {
+            0 => format!("{at}. item {at}\n      - one in it\n"),
+            1 => format!("{at}. item {at}, {}\n", "of many words ".repeat(12)),
+            _ => format!("{at}. item {at}\n"),
+        })
+        .collect();
+    let code: String = (1..=2_000)
+        .map(|at| format!("const line{at} = {}\n", "1 + ".repeat(at % 40)))
+        .collect();
+    // And a text of many blocks that begins with a list, whose first item's margin moves all of it.
+    let blocks = format!("- one\n- two\n\n{}", "Some words.\n\n".repeat(600));
+    // A table, whose columns are as wide as its widest cells, wherever those are.
+    let rows: String = (1..=700)
+        .map(|at| {
+            let words = match at % 97 {
+                0 => "a reason of a good many words, which takes two lines or three of its column"
+                    .repeat(at % 4),
+                _ => format!("reason {at}"),
+            };
+            format!("| {at} | {words} | `code_{}` |\n", "x".repeat(at % 13))
+        })
+        .collect();
+    let table = format!("| n | why | what |\n| --: | --- | --- |\n{rows}");
+    for text in [items, format!("```ts\n{code}```"), blocks, table] {
+        let drawn = |whole: bool| {
+            super::long::WHOLE.set(whole);
+            let mut app = app();
+            let handle = gpui_kit::ScrollHandle::new();
+            let cx = open(&mut app, {
+                let (text, handle) = (text.clone(), handle.clone());
+                move |_, _| {
+                    div()
+                        .id("scroller")
+                        .w(px(700.))
+                        .h(px(500.))
+                        .overflow_y_scroll()
+                        .track_scroll(&handle)
+                        .child(Markdown::new("said", text.clone()))
+                        .into_any_element()
+                }
+            });
+            (0..if whole { 3 } else { 110 }).for_each(|_| frame(cx));
+            let mut seen = Vec::new();
+            for at in [0., 9_000., 1_000_000.] {
+                handle.set_offset(gpui_kit::point(px(0.), px(-at)));
+                (0..3).for_each(|_| frame(cx));
+                let dom = cx.update(|window, _| althar_kit::observe::dom(window));
+                let tall = (dom.iter())
+                    .find(|one| one.classes.iter().any(|class| &**class == "md"))
+                    .map(|one| f32::from(one.bounds.size.height).round());
+                let shown: Vec<(String, [f32; 3])> = (dom.iter())
+                    .filter(|one| matches!(&*one.tag, "li" | "td"))
+                    .map(|one| {
+                        let at = [one.bounds.top(), one.bounds.left(), one.bounds.size.width];
+                        (one.text.to_string(), at.map(|at| f32::from(at).round()))
+                    })
+                    .filter(|(_, at)| (16. ..516.).contains(&at[0]))
+                    .collect();
+                seen.push((tall, shown, dom.len()));
+            }
+            super::long::WHOLE.set(false);
+            seen
+        };
+        let (whole, part) = (drawn(true), drawn(false));
+        for ((tall, shown, _), (tall_in_part, shown_in_part, _)) in whole.iter().zip(&part) {
+            assert_eq!(tall, tall_in_part);
+            assert_eq!(shown, shown_in_part);
+        }
+        if text.starts_with(['1', '|']) {
+            assert!(part[1].1.len() > 10);
+            assert!(
+                part[0].2 * 4 < whole[0].2,
+                "{} of {}",
+                part[0].2,
+                whole[0].2
+            );
+        }
+    }
+}
+
 /// The class its consumer gives it stands on the text's own root, whose blocks its CSS reads.
 #[test]
 fn a_consumers_class_stands_on_the_text() {
