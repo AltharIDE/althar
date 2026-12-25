@@ -78,7 +78,7 @@ with the next native release, whose `latest*.yml` names the newest Electron vers
 
    **For the testers,** with a lead at work, what no runner can be put through ([the rest was](shell.md#what-a-computer-goes-through-while-althar-is-open)):
    - a real sleep of some hours, a Mac's lid closed and a Windows computer's, and the wake;
-   - on Windows, a second monitor at another scale, plugged in and unplugged with the window on it; the network gone and back; a real
+   - on Windows, a second monitor at another scale, plugged in and unplugged with the window on it; the Wi-Fi off and on; a real
      driver's reset (Win+Ctrl+Shift+B);
    - on a Mac with two graphics cards, the change from one to the other; on any, a real monitor rather than a virtual one.
 
@@ -89,10 +89,30 @@ whether to host a copy, some 800 MB a version, before a build is taken down ther
 
 | From | Linux (AppImage) | Windows | A Mac |
 | --- | --- | --- | --- |
-| 0.12.1, to a later Electron version by a native release's feed | tried here, as published | the same code, not tried | not tried |
-| 0.13.0 as published, straight to the native app, a harder move than it will make | tried here | `move-over`, in CI | by hand in CI, as only Althar's own signature passes |
-| An app with 0.14.0's updater, to the native one | in the package's own spec, by hand | that spec passed in CI on 24 December | passed in CI, both signed by one made up there |
-| The same, where the native app can't open | tried | in CI | in CI |
+| 0.12.1 as published, to 0.14.0 by its own updater | in CI | in CI | by hand alone: only Althar's own signature passes |
+| 0.13.0 as published, to 0.14.0 by its own updater | in CI | in CI | in CI, 0.14.0 dragged over it |
+| 0.14.0, to the native app by its own updater | in CI | in CI | in CI, both signed by one made up there |
+| The same, where the native app can't open | in CI | in CI | in CI |
+| 0.13.0 straight to the native app, a harder move than it will make | tried here | `move-over`, in CI | by hand in CI |
+| The native app, back to 0.14.0 by its own updater | in CI | in CI | in CI, signed as above |
+
+**Walked as one person lives it** on 25 December, on each system's own packages (`e2e/theSwitch.spec.ts`, by `native-package.yml`'s `move`), 0.14.0 being
+this branch's Electron app. In 0.13.0: a project, a task done, GitHub signed in with its token in the system's keyring, a schedule, a
+notification turned off, dark, larger text, a phone let in, another computer paired and open in a window, and a message half written.
+Then 0.14.0, the native app with a task run and other words half written, and back.
+
+| Seconds, on CI's computers | Linux | Windows | A Mac |
+| --- | --- | --- | --- |
+| Restart in 0.13.0, until 0.14.0 is in its place | 3 | 16 to 23 | 2, dragged |
+| 0.14.0 finds the native app, brings it down and tries it, unseen | 17 | 12 to 13, not tried yet | 27 to 31 |
+| **Restart, until the native app has drawn** | 8 | **37 to 62** | 11 to 16 |
+| Quit in the native app, until 0.14.0 is in its place | 5 | 22 to 41 | 6 |
+
+- **All of it is there at each step, with nothing asked again,** and a task run in the native app is there in 0.14.0.
+- **What is lost is one thing:** a message half written in one app isn't in the other after going back. Each keeps its own, so Electron's is as
+  it was left. Tabs too.
+- **On Windows nothing is on the screen for those 37 to 62 seconds:** the installer, silent, unpacks the native app to try it, takes it away and unpacks
+  it again. Between two Electron versions it is 16 to 30. A person may think it gone and open Althar meanwhile. Not mended; the release's notes can say it.
 
 - **deb and rpm** don't update themselves, before or after: they are downloaded again. The native deb takes the Electron one's place.
 - **A beta person: there is none.** Althar has no beta channel, and `release.yml` takes no version such as 0.15.0-beta.1. A tester is
@@ -101,7 +121,17 @@ whether to host a copy, some 800 MB a version, before a build is taken down ther
   people (`stagingPercentage`), but a published feed can't be changed, so widening it takes another release. Not built. **The owner decides** if the
   pre-release is enough.
 
-**Not tried by anyone:** a Mac's update with Althar's real signature, which only the first draft has; Windows' installer with SmartScreen, unsigned as today; dictation by a microphone on Windows, as a runner has none (a Mac's and Linux's are heard in CI, the speech model stood in for); and a notification's banner there, which a runner keeps in its notification centre, where a press on it opens the task.
+**What no runner can do, by hand on the draft, in order; ten minutes a computer.** Use 0.13.0 as a person has it, with a project, a sign-in and a
+message half written, pinned to the Dock or the taskbar.
+
+1. *A Mac:* let 0.13.0 update to 0.14.0 by itself, and 0.14.0 to the native app: the only try of Althar's real signature. Nothing is asked for: no
+   keychain, no microphone, no folder.
+2. *Windows:* open 0.14.0's installer from the browser, unsigned as today: what SmartScreen says, and that "Run anyway" installs it. Then the update to
+   the native app: count the seconds with nothing on the screen.
+3. The pin opens the native app; the project, the sign-in and the message are there.
+4. *Windows:* dictate a sentence by the microphone. A runner has none; a Mac's and Linux's are heard in CI, the speech model stood in for.
+5. *Windows:* a task finishing while another app is in front shows a banner, and a press on it opens the task. A runner keeps it in its notification centre.
+6. Quit, open 0.14.0's installer again, and all but the last half-written message is there.
 
 ## 5. Taking it back
 
@@ -152,12 +182,14 @@ since. A hole found in that mend since, at the very top of a thread, may have be
 
 ## What is left
 
+On 25 December:
+
 | Before | What | Who |
 | --- | --- | --- |
-| 1 | The two pull requests; a whole `post-merge` on what they hold | the lead, then the owner |
-| 2 | `release/0.13` cut; 0.14.0's notes and release | the owner |
-| 3 | `native.yml` last passed whole on 23 December, at 02:20, on fewer specs than it has now; `native-budget`'s thread of 282 failed on Linux in the morning's run, and its mend is in but not yet run there | the native sessions |
-| 3 | The numbers, the copy of the web engine, how long 0.14.x lives, what stops it | the owner |
+| 1 | The two pull requests, made again from main as it is, and a whole `post-merge` on what they hold. It passed on the port's branch today, at f98e87270 (run 51737292616) | the lead, then the owner |
+| 2 | `release/0.13`, which isn't cut; 0.14.0's notes and release | the owner |
 | 2 | Whether the Electron app goes on shipping the GLSL grammar, whose project states no licence; the native one leaves it out, so a shader in a C++ string has no colours | the owner |
+| 3 | A whole `native.yml` on the commit to be tagged. The one under way today at 742d18834 (run 51734481246) has one job failed, "Native app on macOS": the test's own fault, mended since (it took a program caught as it started for one that held the runtime's pipe). `native-package`, `native-web` and `native-budget` have each passed since midnight, the last on that commit, its thread of 282 among it | the native sessions |
+| 3 | The numbers, the copy of the web engine, how long 0.14.x lives, what stops it | the owner |
 | 3 | Whether a page of the web beside a conversation goes on reading from this computer and its network unasked, as Electron lets it (tried in Electron 44). It is looser than Chromium's own, which asks first: any site opened there can reach what is served on this computer, as far as each server lets it. Refusing would cost pages of the web that work with something here, a local API or a tool of the person's own, which work in Electron today; asking, a prompt the app doesn't have | the owner |
-| 3 | A Mac's real update, and what only a person can try, on the draft | the owner, or a tester |
+| 3 | A Mac's real update, and the ten minutes by hand of [What each person gets](#4-what-each-person-gets) and [what only a person can try](../native.md#what-only-a-person-can-try), on the draft | the owner, or a tester |

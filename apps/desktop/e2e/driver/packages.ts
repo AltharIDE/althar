@@ -180,6 +180,8 @@ export const inPlace = (home: string): 'published' | 'electron' | 'native' | 'ne
   if (!existsSync(program)) return 'neither'
   if (windows || mac) {
     if (!existsSync(electrons)) return 'native'
+    // An installer is still at it.
+    if (!existsSync(join(electrons, 'dist', 'main'))) return 'neither'
     return published?.code !== undefined && codeIn(electrons) === published.code ? 'published' : 'electron'
   }
   const has = digest(folder)
@@ -211,6 +213,7 @@ export const installElectron = async (home: string, from?: string) => {
   }
   if (from !== undefined && (windows || mac)) {
     await expect.poll(() => existsSync(electrons)).toBe(true)
+    await installerGone()
     published = { file, code: codeIn(electrons) }
   }
   await expect.poll(() => inPlace(home)).toBe(from === undefined ? 'electron' : 'published')
