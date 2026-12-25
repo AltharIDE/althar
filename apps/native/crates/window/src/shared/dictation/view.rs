@@ -332,7 +332,7 @@ impl Render for DictationOver {
         let shown = match (state, carrying) {
             (Some(state), _) => Some(
                 el(&STYLES, "dock")
-                    .child(el(&STYLES, "tray").element(tray(&self.voice, state)))
+                    .element(tray(&self.voice, state).class(&STYLES, "tray"))
                     .into_any_element(),
             ),
             (None, carrying) if carrying.here.is_none() => carrying.key.and_then(|key| {
@@ -348,5 +348,46 @@ impl Render for DictationOver {
             .left_0()
             .size_full()
             .children(shown)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{TestAppContext, div, px, size};
+
+    use super::*;
+
+    struct Over;
+
+    impl Render for Over {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Over>) -> impl IntoElement {
+            let state = DictationState::Offer {
+                size: "670 MB".into(),
+            };
+            let tray = DictationTray::new("tray", state).class(&STYLES, "tray");
+            div().size_full().child(el(&STYLES, "dock").element(tray))
+        }
+    }
+
+    /// At the window's foot the tray is a card of its own, round at each corner: joined to no composer.
+    #[gpui_kit::test]
+    fn over_the_window_the_tray_is_round_at_its_foot_too(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::views::init(cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Over);
+        cx.simulate_resize(size(px(900.), px(600.)));
+        cx.run_until_parked();
+        let corners = cx.update(|window, _| {
+            let quads = window.painted_quads().into_iter();
+            (quads.filter(|quad| f32::from(quad.bounds.size.width) >= 430.))
+                .map(|quad| f32::from(quad.corner_radii.bottom_left))
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            !corners.is_empty() && corners.iter().all(|radius| *radius > 8.),
+            "{corners:?}"
+        );
     }
 }
