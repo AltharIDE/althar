@@ -232,6 +232,8 @@ export function ChangeView({
   const current = files.find((file) => file.path === selected) ?? files[0]
   const on = findings.find((one) => one.id === finding)
   // How each markdown file is shown, where the person chose: a page, a page with its change marked, or its diff.
+  // What is being written on each file's lines, so going to another file and back finds it.
+  const [writings] = useState(fileWritings)
   const [chosen, setChosen] = useState<ReadonlyMap<string, PageWay>>(new Map())
   // On what isn't about a file: where the finding you're on is about none, until a file is picked.
   const [apart, setApart] = useState(on !== undefined && on.path === null)
@@ -491,6 +493,7 @@ export function ChangeView({
                   {current.uncommitted && <p className={s.note}>{t.uncommittedNote}</p>}
                   <FileBody
                     key={current.path}
+                    writing={writings.of(current.path)}
                     file={current}
                     view={view}
                     notes={notes}
@@ -537,10 +540,50 @@ function FindingMark({ here, t }: { here: readonly ViewedFinding[]; t: ChangeVie
 
 /** The lines of a file not read yet: the same each time it is drawn. */
 const NO_LINES: readonly DiffLine[] = []
+/** The lines picked to comment on, in the lines they were picked in. */
+interface Picking {
+  readonly lines: readonly DiffLine[]
+  readonly anchor: number
+  readonly focus: number
+}
+
+/** What is being written on a file's lines, kept while another file is on show. */
+const fileWriting = () => {
+  const written = writtenNote()
+  let picking: Picking | null = null
+  let editing: string | null = null
+  return {
+    written,
+    hold: (now: { readonly picking: Picking | null; readonly editing: string | null }) => {
+      picking = now.picking
+      editing = now.editing
+    },
+    /** The box as it was left, where something is written in it. */
+    left: () => ({
+      picking: (written.read(NEW)?.note.trim() ?? '') === '' ? null : picking,
+      editing: editing === null || written.read(editing) === undefined ? null : editing,
+    }),
+  }
+}
+type FileWriting = ReturnType<typeof fileWriting>
+
+/** Each file's, by its path. */
+const fileWritings = () => {
+  const files = new Map<string, FileWriting>()
+  return {
+    of: (path: string): FileWriting => {
+      const has = files.get(path) ?? fileWriting()
+      files.set(path, has)
+      return has
+    },
+  }
+}
+
 /** A comment not gathered yet, among those being written. */
 const NEW = 'new'
 
 function FileBody({
+  writing,
   file,
   view,
   notes: found,
@@ -558,6 +601,8 @@ function FileBody({
   onEditComment,
   onRemoveComment,
 }: {
+  /** What was being written on its lines, and is as it is left. */
+  writing: FileWriting
   file: ViewedFile
   view: FileView
   notes: readonly DiffNote[]
@@ -585,9 +630,10 @@ function FileBody({
   // are now, and where they aren't there any more the box stands over the file: a comment is never made on lines other
   // than those it showed, and what is being written stays. And the comment waiting to go that is open again in its box.
   const lines = view.state === 'ready' ? view.lines : NO_LINES
-  const [picking, pickAt] = useState<{ readonly lines: readonly DiffLine[]; readonly anchor: number; readonly focus: number } | null>(null)
-  const [editing, edit] = useState<string | null>(null)
-  const [written] = useState(writtenNote)
+  const { written } = writing
+  const [picking, pickAt] = useState(() => writing.left().picking)
+  const [editing, edit] = useState(() => writing.left().editing)
+  useEffect(() => writing.hold({ picking, editing }), [writing, picking, editing])
   const setPicking = (next: null) => {
     written.clear(NEW)
     pickAt(next)

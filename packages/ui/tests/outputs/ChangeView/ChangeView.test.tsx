@@ -270,6 +270,41 @@ describe('a comment being written on a file’s lines', () => {
     expect(field()?.value).toBe('')
   })
 
+  it('is there on coming back from another file, each file with its own', () => {
+    const ROUTER = 'src/refunds/router.ts'
+    const LIMIT = 'src/charges/limit.ts'
+    const shown = (selected: string) => (
+      <ChangeView
+        branch="b"
+        files={FILES}
+        selected={selected}
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+        onComment={vi.fn()}
+        view={selected === ROUTER ? read('a', 'b', 'c') : read('x', 'y')}
+      />
+    )
+    const { rerender } = render(shown(ROUTER))
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 2' }))
+    write('Rename it')
+    rerender(shown(LIMIT))
+    expect(field()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 1' }))
+    write('Why?')
+    rerender(shown(ROUTER))
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Comment on line 2' }).value).toBe('Rename it')
+    fireEvent.keyDown(field() as HTMLElement, { key: 'Escape' })
+    rerender(shown(LIMIT))
+    expect(field()?.value).toBe('Why?')
+    // Put away, or with nothing written, there is none to come back to.
+    rerender(shown(ROUTER))
+    expect(field()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 3' }))
+    rerender(shown(LIMIT))
+    rerender(shown(ROUTER))
+    expect(field()).toBeNull()
+  })
+
   it('keeps what one gathered before is changed to, though its lines are gone', () => {
     const one = { id: 'c1', path: 'src/refunds/router.ts', note: 'Was', state: 'draft', side: 'new', start: 2, end: 2, n: 1 } as const
     const code = [{ kind: 'added', text: 'b' }] as const
