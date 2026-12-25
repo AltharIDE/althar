@@ -934,6 +934,58 @@ mod tests {
         assert_eq!(name_problem(&"a".repeat(201)), Some(text().name_long));
     }
 
+    /// Refused, or changed elsewhere, while it is typed in again: what is typed stays, and is kept as the field is left.
+    #[test]
+    fn what_is_being_typed_stays_where_the_name_changes_under_it() {
+        use std::cell::RefCell;
+
+        use althar_kit::harness;
+        use gpui_kit::Role;
+
+        let (name, kept) = (
+            Rc::new(RefCell::new(String::from("Mara"))),
+            Rc::new(RefCell::new(Vec::new())),
+        );
+        let (now, keeps) = (name.clone(), kept.clone());
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, move |_, _| {
+            let keeps = keeps.clone();
+            let person = ProfilePerson {
+                name: now.borrow().clone().into(),
+                handle: None,
+                picture: None,
+            };
+            ProfileHead::new("profile", person, ProfileProblems::default())
+                .on_name(move |name, _, _| keeps.borrow_mut().push(name))
+                .into_any_element()
+        });
+        // It hears its field left only in the window in front.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        harness::frame(cx);
+        let field = (harness::nodes(cx).into_iter())
+            .find(|node| node.node.role() == Role::TextInput)
+            .expect("the name's field");
+        harness::click(field.bounds.center(), cx);
+        harness::keys("end", cx);
+        harness::typed(" O", cx);
+        *name.borrow_mut() = "Maria".to_owned();
+        harness::frame(cx);
+        harness::typed("k", cx);
+        harness::keys("enter", cx);
+        harness::frame(cx);
+        assert_eq!(kept.borrow().len(), 1);
+        assert_eq!(kept.borrow()[0].to_string(), "Mara Ok");
+        // Changed while nothing is typed, the field shows it.
+        *name.borrow_mut() = "Mara Okafor".to_owned();
+        harness::frame(cx);
+        harness::frame(cx);
+        let field = (harness::nodes(cx).into_iter())
+            .find(|node| node.node.role() == Role::TextInput)
+            .expect("the name's field");
+        assert_eq!(field.node.value().unwrap_or_default(), "Mara Okafor");
+    }
+
     /// A name refused stays in its field with why under it, to send again; Escape puts back the one kept.
     #[test]
     fn a_name_that_didnt_go_through_stays_in_its_field() {
@@ -990,57 +1042,5 @@ mod tests {
         harness::frame(cx);
         give(Some("Mara O."), cx);
         assert_eq!(value(cx).as_deref(), Some("Mar"));
-    }
-
-    /// Refused, or changed elsewhere, while it is typed in again: what is typed stays, and is kept as the field is left.
-    #[test]
-    fn what_is_being_typed_stays_where_the_name_changes_under_it() {
-        use std::cell::RefCell;
-
-        use althar_kit::harness;
-        use gpui_kit::Role;
-
-        let (name, kept) = (
-            Rc::new(RefCell::new(String::from("Mara"))),
-            Rc::new(RefCell::new(Vec::new())),
-        );
-        let (now, keeps) = (name.clone(), kept.clone());
-        let mut app = harness::app();
-        let cx = harness::open(&mut app, move |_, _| {
-            let keeps = keeps.clone();
-            let person = ProfilePerson {
-                name: now.borrow().clone().into(),
-                handle: None,
-                picture: None,
-            };
-            ProfileHead::new("profile", person, ProfileProblems::default())
-                .on_name(move |name, _, _| keeps.borrow_mut().push(name))
-                .into_any_element()
-        });
-        // It hears its field left only in the window in front.
-        cx.update(|window, _| window.activate_window());
-        cx.run_until_parked();
-        harness::frame(cx);
-        let field = (harness::nodes(cx).into_iter())
-            .find(|node| node.node.role() == Role::TextInput)
-            .expect("the name's field");
-        harness::click(field.bounds.center(), cx);
-        harness::keys("end", cx);
-        harness::typed(" O", cx);
-        *name.borrow_mut() = "Maria".to_owned();
-        harness::frame(cx);
-        harness::typed("k", cx);
-        harness::keys("enter", cx);
-        harness::frame(cx);
-        assert_eq!(kept.borrow().len(), 1);
-        assert_eq!(kept.borrow()[0].to_string(), "Mara Ok");
-        // Changed while nothing is typed, the field shows it.
-        *name.borrow_mut() = "Mara Okafor".to_owned();
-        harness::frame(cx);
-        harness::frame(cx);
-        let field = (harness::nodes(cx).into_iter())
-            .find(|node| node.node.role() == Role::TextInput)
-            .expect("the name's field");
-        assert_eq!(field.node.value().unwrap_or_default(), "Mara Okafor");
     }
 }

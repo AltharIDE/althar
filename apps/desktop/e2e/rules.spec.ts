@@ -74,6 +74,21 @@ test('changes a project’s rules from its settings, and keeps them', async () =
     await expect(rule(page, 'terraform *')).toHaveText('Ask me')
     await page.screenshot({ path: 'test-results/rules.png', animations: 'disabled' })
 
+    // What goes past the sandbox, a list each, opened over the rules: one added goes in its group, and is taken out from there.
+    await page.getByRole('button', { name: 'Show sites without asking' }).click()
+    const adder = page.getByRole('textbox', { name: 'Add a site, such as registry.npmjs.org' })
+    await adder.fill('*.example.test')
+    await page.keyboard.press('Enter')
+    await expect(page.getByText('One site at a time, such as pkgs.example.com')).toBeVisible()
+    await adder.fill('pkgs.example.test')
+    await expect(page.getByText('Goes in')).toBeVisible()
+    await page.keyboard.press('Enter')
+    const takeOut = page.getByRole('button', { name: 'Take out pkgs.example.test' })
+    await expect(takeOut).toBeVisible()
+    await page.screenshot({ path: 'test-results/rules-sandbox.png', animations: 'disabled' })
+    await takeOut.click()
+    await expect(takeOut).toHaveCount(0)
+
     // How a task ends is the project's Tasks, not its rules: the sentence is there, with the pull request it makes.
     await expect(sentence(page, 'Finished')).toHaveCount(0)
     await projectSettings(page, 'Tasks')
