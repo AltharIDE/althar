@@ -354,6 +354,15 @@ const workerSetup = {
   checkingReach: (name: string) => `Checking whether ${name} reaches its workspace`,
   signInStopped: 'The sign-in stopped.',
   signInUnreachable: 'The worker couldn’t be reached over SSH.',
+  /** The worker's release is from before it could take the browser's way back from this computer. */
+  signInNeedsUpdate: 'This worker’s release can’t finish this sign-in. Update the worker, then sign in again.',
+  /** Pasted where the page's code was asked for, and far too long to be one. */
+  signInWrongCode: 'That isn’t the code the page shows. Copy just the code.',
+  /** Pasted where the address the browser ended on was asked for. */
+  signInWrongAddress: 'That isn’t the address this sign-in ended on. Copy the whole address from your browser.',
+  /** The pages the browser may end on, served from this computer: the sign-in passed on, and anything else that asks there. */
+  signInBack: { title: 'Back to Althar', body: 'You can close this page. Althar says how the sign-in went.' },
+  signInStray: { title: 'Nothing here', body: 'Althar is waiting for a sign-in to come back here, and this isn’t it.' },
 }
 
 /** Copying the files of a task that runs on a worker onto this computer. */

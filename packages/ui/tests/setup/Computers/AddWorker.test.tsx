@@ -390,6 +390,13 @@ describe('a worker’s sheet', () => {
     await userEvent.type(screen.getByLabelText('Code from the page'), ' abc123 ')
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(onPaste).toHaveBeenCalledWith('abc123')
+    // Nothing to paste: approving it is all; where this computer couldn't listen, the address it ended on.
+    at({ kind: 'browser', link: 'https://accounts.google.com/auth', paste: false })
+    expect(screen.getByText('Approve it in your browser.')).toBeTruthy()
+    at({ kind: 'browser', link: 'https://accounts.google.com/auth', paste: true, address: true })
+    await userEvent.type(screen.getByLabelText('Address your browser ended on'), 'http://127.0.0.1:54761/?code=x')
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(onPaste).toHaveBeenLastCalledWith('http://127.0.0.1:54761/?code=x')
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(onCancel).toHaveBeenCalledOnce()
     at({ kind: 'failed', message: 'The worker couldn’t be reached over SSH.' })

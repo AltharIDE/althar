@@ -805,7 +805,8 @@ export interface WorkerSignInView {
     /** Its sign-in is its own command: the line that runs it on the worker, for a terminal here, then Check. */
     | { kind: 'terminal'; command: string; checking?: boolean; notYet?: boolean }
     | { kind: 'code'; code: string; page: string }
-    | { kind: 'browser'; link: string | null; paste: boolean; refused?: string | null | undefined }
+    /** `address`: what is pasted back is the address the browser ended on, rather than a code the page shows. */
+    | { kind: 'browser'; link: string | null; paste: boolean; address?: boolean; refused?: string | null | undefined }
     | { kind: 'failed'; message: string }
 }
 
@@ -947,7 +948,13 @@ function Agents({
                 )}
                 {signing.step.kind === 'browser' && (
                   <>
-                    <span className={s.addressHint}>{t.signInSteps.browser}</span>
+                    <span className={s.addressHint}>
+                      {signing.step.address === true
+                        ? t.signInSteps.address
+                        : signing.step.paste || signing.step.link === null
+                          ? t.signInSteps.browser
+                          : t.signInSteps.approve}
+                    </span>
                     {signing.step.link !== null && (
                       <span className={s.signInRow}>
                         <LinkButton
@@ -968,8 +975,8 @@ function Agents({
                         }}
                       >
                         <Field
-                          aria-label={t.signInSteps.paste}
-                          placeholder={t.signInSteps.pasteHint}
+                          aria-label={signing.step.address === true ? t.signInSteps.addressLabel : t.signInSteps.paste}
+                          placeholder={signing.step.address === true ? t.signInSteps.addressHint : t.signInSteps.pasteHint}
                           value={pasted}
                           onChange={(event) => setPasted(event.target.value)}
                           className={s.address}

@@ -88,6 +88,9 @@ describe('an agent’s sign-in on a worker', () => {
     expect(result.current.signingIn?.step).toEqual({ kind: 'getting', percent: 100 })
     say({ kind: 'browser', link: 'https://claude.ai/oauth', paste: true })
     expect(result.current.signingIn?.step).toEqual({ kind: 'browser', link: 'https://claude.ai/oauth', paste: true })
+    say({ kind: 'browser', link: 'https://claude.ai/oauth', paste: true, address: true })
+    expect(result.current.signingIn?.step).toMatchObject({ paste: true, address: true })
+    say({ kind: 'browser', link: 'https://claude.ai/oauth', paste: true })
     act(() => result.current.paste('CODE#1'))
     expect(bridge.signInAct).toHaveBeenCalledWith({ paste: 'CODE#1' })
     // Check is a terminal sign-in's: on a page's, it shows no checking.

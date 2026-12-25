@@ -441,6 +441,89 @@ export const WorkerSigningIn: Story = {
   },
 }
 
+const ANTIGRAVITY: ComputerWorker = {
+  ...ADDED,
+  projects: ['kestrel'],
+  projectIds: ['proj_kestrel'],
+  agents: [...ADDED.agents, { id: 'antigravity', name: 'Google Antigravity', signedIn: false }],
+}
+
+/** Its page comes back to this computer, which passes it to the worker: approving it is all. */
+export const WorkerSignInComesBack: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: { enabled: true, list: [ANTIGRAVITY] },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+    onSignIn: fn(),
+    onPaste: fn(),
+    onCancelSignIn: fn(),
+    onOpenLink: fn(),
+    signingIn: {
+      workerId: ADDED.id,
+      agent: 'antigravity',
+      step: { kind: 'browser', link: 'https://accounts.google.com/o/oauth2/v2/auth', paste: false },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Approve it in your browser.')).toBeInTheDocument()
+    await expect(c.queryByRole('textbox', { name: 'Address your browser ended on' })).toBeNull()
+  },
+}
+
+/** Another program has the port the page comes back to here: the address the browser ended on is pasted instead. */
+export const WorkerSignInPastesAddress: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: { enabled: true, list: [ANTIGRAVITY] },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+    onSignIn: fn(),
+    onPaste: fn(),
+    onCancelSignIn: fn(),
+    onOpenLink: fn(),
+    signingIn: {
+      workerId: ADDED.id,
+      agent: 'antigravity',
+      step: {
+        kind: 'browser',
+        link: 'https://accounts.google.com/o/oauth2/v2/auth',
+        paste: true,
+        address: true,
+        refused: 'That isn’t the address this sign-in ended on. Copy the whole address from your browser.',
+      },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('textbox', { name: 'Address your browser ended on' })).toBeInTheDocument()
+  },
+}
+
+/** The worker's release is from before it could take the page's way back. */
+export const WorkerSignInNeedsUpdate: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: { enabled: true, list: [ANTIGRAVITY] },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+    onSignIn: fn(),
+    onPaste: fn(),
+    onCancelSignIn: fn(),
+    onOpenLink: fn(),
+    signingIn: {
+      workerId: ADDED.id,
+      agent: 'antigravity',
+      step: { kind: 'failed', message: 'This worker’s release can’t finish this sign-in. Update the worker, then sign in again.' },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText(/Update the worker, then sign in again/)).toBeInTheDocument()
+  },
+}
+
 /** Signing Codex in on a worker that hasn't its program yet: it downloads to the worker first. */
 export const WorkerAgentDownloading: Story = {
   args: {

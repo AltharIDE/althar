@@ -115,7 +115,11 @@ export type WorkerSetupAction =
 
 /** An agent's sign-in on a worker, as its steps come: the sign-in flow's own, and a page to open in the browser here. */
 export type WorkerSignInEvent =
-  | { readonly kind: 'browser'; readonly link: string | null; readonly paste: boolean }
+  /**
+   * Waiting on the browser; `paste`: what the page gives can be pasted back, a code it shows, or, with `address`, the
+   * address the browser ended on, where this computer couldn't listen for it.
+   */
+  | { readonly kind: 'browser'; readonly link: string | null; readonly paste: boolean; readonly address?: true }
   /** The agent's own program, downloading to the worker before its sign-in starts; its whole where it is known. */
   | { readonly kind: 'getting'; readonly bytes: number; readonly totalBytes?: number }
   /** Its sign-in is its own command, run in a terminal here: this line reaches the worker over SSH and runs it there. */
