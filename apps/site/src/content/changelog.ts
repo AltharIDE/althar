@@ -35,6 +35,60 @@ export const releaseUrl = (version: string) => `${REPO}/releases/tag/v${version}
 /** The releases' notes as written, newest first; RELEASES dates each that is out by its publish time. */
 const WRITTEN: readonly Release[] = [
   {
+    version: '0.13.1',
+    date: '2026-12-25',
+    title: 'Fixes, and projects that open at once',
+    changes: [
+      {
+        kind: 'improved',
+        text: 'Opening a project: its board and conversation show at once as they last stood, instead of waiting on git for every task, and catch up as you look.',
+      },
+      {
+        kind: 'improved',
+        text: 'Your words are kept: a comment, answer, prompt, goal, name, rule or command that didn’t go through is there again to send, and one half written is there when you come back to it.',
+      },
+      {
+        kind: 'improved',
+        text: 'No git, no connection: Althar says when git isn’t installed and how to get it, and when a clone couldn’t reach its host.',
+      },
+      { kind: 'improved', text: 'Licences: Settings › About opens the licences of what Althar is made with.' },
+      { kind: 'improved', text: 'Claude Code’s adapter is 0.119.2 and Codex’s is 2.18.0.' },
+      { kind: 'fixed', text: 'A message with very deep lists or quotes, or a huge table, no longer crashes the window.' },
+      { kind: 'fixed', text: 'Stray output in a terminal or an enormous diagram no longer freezes the window.' },
+      {
+        kind: 'fixed',
+        text: 'A full disk no longer leaves a conversation thinking forever: Althar says the disk is full, and still quits.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A task settles once its last pull request merges, even when some of its changes were kept together or dropped.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A task’s conversation shows its changes and helpers as they come, with See its work, Keep them together and Drop it.',
+      },
+      { kind: 'fixed', text: 'Pull requests in Althar’s own lines are links again, and failed checks’ logs can be opened from them.' },
+      { kind: 'fixed', text: 'Althar offers to trust a review bot from the conversation it commented in.' },
+      { kind: 'fixed', text: 'Althar quits when you log out or shut down, and opens again if you start it while it is still quitting.' },
+      {
+        kind: 'fixed',
+        text: 'Settings that can’t be read are no longer overwritten, and neither is your `known_hosts` when you add a worker.',
+      },
+      { kind: 'fixed', text: 'A preview on a worker that crashed says so and loads again.' },
+      { kind: 'fixed', text: 'Enter picks the row you’re on, even when the list changes under you.' },
+      { kind: 'fixed', text: 'A dialog you’ve just opened is no longer closed by the answer to the one before it.' },
+      { kind: 'fixed', text: 'A task with changes in two repositories of the same name shows each one’s files.' },
+      {
+        kind: 'fixed',
+        text: 'Reading back through a long conversation no longer jumps as earlier turns load, and a new answer no longer lands out of view.',
+      },
+      { kind: 'fixed', text: 'A task whose agent has stopped no longer says Thinking.' },
+      { kind: 'fixed', text: 'A preference changed in one window shows in the others.' },
+      { kind: 'fixed', text: 'Long names, links and file paths break or shorten instead of running out of their cards.' },
+      { kind: 'fixed', text: 'Arabic and Hebrew names read from the right everywhere they appear.' },
+    ],
+  },
+  {
     version: '0.13.0',
     date: '2026-12-23',
     title: 'Automations that start on their own',
