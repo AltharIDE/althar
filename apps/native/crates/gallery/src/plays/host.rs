@@ -131,6 +131,8 @@ pub struct Published {
     /// Where focus is, and whether the last input was the keyboard's.
     pub focused: Option<FocusHandle>,
     pub keyboard: bool,
+    /// How many of the display's pixels a pixel is.
+    pub scale: f32,
 }
 
 /// A window in one of the capture's apps, as the driver acts on it.
@@ -218,6 +220,7 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
                     slots: observe::slots(window),
                     focused: window.focused(cx),
                     keyboard: althar_kit::control::focus_shows(window),
+                    scale: window.scale_factor(),
                 };
             }
             window.keep_painted_text(false);

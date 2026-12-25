@@ -445,10 +445,7 @@ impl Shell {
             view.on_tools_here(move |id| shell.tools_here(id, &async_cx));
             view.go(Place::on(id.to_owned(), At::Home { chat: None }), cx);
         });
-        // What it reads of its workspace's projects is told as it changes.
-        let (shell, on) = (self.clone(), id.to_owned());
-        cx.observe(&view, move |view, cx| shell.report_of(&on, &view, cx))
-            .detach();
+        // What it reads of its workspace's projects is told as it changes, drawn or not.
         let (shell, on) = (self.clone(), id.to_owned());
         cx.subscribe(&view, move |view, _: &ProjectsMoved, cx| {
             shell.report_of(&on, &view, cx);

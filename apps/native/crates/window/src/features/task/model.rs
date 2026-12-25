@@ -58,6 +58,7 @@ use crate::shared::thread::lines::fold_lines::fold_lines;
 use crate::shared::thread::rounds::{Round, RoundAtWork, RoundBlock, rounds_at_work};
 use crate::shared::thread::turn_time::turns_by_id;
 use crate::shared::thread::writing::{Heard, Streams};
+use crate::shared::unsent::Unsent;
 use crate::shared::words::{ago, clock};
 
 /// Where a task runs that isn't on one of the workspace's workers.
@@ -168,6 +169,8 @@ pub struct TaskModel {
     ship_pressed: State<Option<ShipUnderWay>>,
     /// What the person changed the goal to, where that didn't hold: there again to save.
     goal_unsent: State<Option<String>>,
+    /// The title the person gave it, where that didn't hold.
+    title_unsent: Unsent,
     shown: Cell<bool>,
     seen: Cell<bool>,
     /// It was ready as it was last read.
@@ -258,6 +261,7 @@ impl TaskModel {
             pressed: Cell::new(0),
             ship_pressed: State::new(None, scope),
             goal_unsent: State::new(None, scope),
+            title_unsent: Unsent::new(scope),
             shown: Cell::new(false),
             seen: Cell::new(false),
             ready: Cell::new(false),
@@ -1015,14 +1019,26 @@ impl TaskModel {
 
     pub fn rename(&self, title: &str) {
         let shown = title.to_owned();
-        self.go(self.on_task::<calls::RenameTask>(
+        let sending = self.title_unsent.say("title", title);
+        let renaming = self.on_task::<calls::RenameTask>(
             presses::ACT,
             Some((
                 Some("title"),
                 Rc::new(move |task: &mut ThreadSnapshotTask| task.title = shown.clone()),
             )),
             json!({ "title": title }),
-        ));
+        );
+        self.go(async move {
+            let went = renaming.await;
+            sending.went(went);
+            went
+        }
+        .boxed_local());
+    }
+
+    /// The title that didn't go through, to rename it from.
+    pub fn title_unsent(&self) -> Option<String> {
+        self.title_unsent.of("title")
     }
 
     /// Whether its lead resolves conflicts on its own, otherwise than its project says; none goes back to the project.

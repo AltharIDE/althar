@@ -326,7 +326,7 @@ impl WindowView {
     }
 
     /// How many wait on the person in a project: its board's count from the press of a merge on, else the runtime's.
-    fn yours_in(&self, project: &ProjectSummary) -> u32 {
+    pub fn yours_in(&self, project: &ProjectSummary) -> u32 {
         match self.waiting.get(&project.id) {
             Some(count) => *count as u32,
             None => project.yours.get() as u32,

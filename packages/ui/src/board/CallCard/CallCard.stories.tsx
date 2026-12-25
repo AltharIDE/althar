@@ -4,6 +4,7 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 import { CALLS, QUESTION_CALL, STUCK_CALL } from '../../fixtures/work/board'
 import { QUESTION_LONG } from '../../fixtures/home/home'
 import { NextStep } from '../../primitives/NextStep/NextStep'
+import { LONG_WORD, keepsIn } from '../../storybook/longWord'
 import { States, statesOn } from '../../storybook/States'
 import { cardStates, laneDecorator } from '../../storybook/lane'
 import { CallCard } from './CallCard'
@@ -55,6 +56,14 @@ export const StuckSignedOut: Story = {
     await expect(card.queryByText('Decide')).not.toBeInTheDocument()
   },
 }
+/** An option with nowhere to break breaks within the card. */
+export const LongWord: Story = {
+  args: { ...DECISION, options: [LONG_WORD, 'Neither'] },
+  play: async ({ canvas }) => {
+    await keepsIn(canvas.getByRole('article'))
+  },
+}
+
 /** Open beside the board. */
 export const Current: Story = { args: { current: true } }
 

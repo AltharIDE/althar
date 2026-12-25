@@ -18,7 +18,7 @@ use ureq::http::{self, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, h
 use url::Url;
 
 use super::control::Hidden;
-use crate::net::Agents;
+use crate::net::{self, Agents};
 
 /// Pieces of an answer that may be on their way before the runtime says one is taken; it has the same.
 const AHEAD: usize = 8;
@@ -341,7 +341,7 @@ fn request(
 /// Makes a call and says its answer as it comes: false where it was called off.
 fn make(
     request_id: &str,
-    call: &Call,
+    call: &Arc<Call>,
     mut request: Request,
     mut body: Vec<u8>,
     says: &Says,
@@ -418,7 +418,7 @@ fn make(
 fn ask(
     request: &Request,
     body: &[u8],
-    call: &Call,
+    call: &Arc<Call>,
 ) -> Result<Option<http::Response<ureq::Body>>, Failed> {
     static AGENTS: Agents = Agents::new();
     let mut asked = http::Request::builder()
@@ -435,11 +435,21 @@ fn ask(
     }
     // One with no body says nothing of one, but for those a server expects the length of.
     let sized = [Method::POST, Method::PUT, Method::PATCH].contains(&request.method);
-    Ok(Some(if body.is_empty() && !sized {
-        agent.run(asked.body(()).map_err(bad)?)?
-    } else {
-        agent.run(asked.body(body).map_err(bad)?)?
-    }))
+    let wanted = {
+        let call = call.clone();
+        move || !call.state().cancelled
+    };
+    let answered = net::while_wanted(wanted, || {
+        Ok::<_, Failed>(if body.is_empty() && !sized {
+            agent.run(asked.body(()).map_err(bad)?)?
+        } else {
+            agent.run(asked.body(body).map_err(bad)?)?
+        })
+    });
+    match answered {
+        Err(_) if call.state().cancelled => Ok(None),
+        answered => answered.map(Some),
+    }
 }
 
 /// Where a redirect leads; none for an answer that isn't one.

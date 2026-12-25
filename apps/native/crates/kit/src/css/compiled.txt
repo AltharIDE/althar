@@ -15,6 +15,7 @@ D font-feature-settings 'cv05' 1, 'cv11' 1, 'ss03' 1
 D -webkit-font-smoothing antialiased
 D -moz-osx-font-smoothing grayscale
 D text-rendering optimizeLegibility
+D overflow-wrap break-word
 R - :where(.ch-root) :where(button, input, textarea, select)
 D font inherit
 D letter-spacing inherit
@@ -926,6 +927,7 @@ D background var(--signal-paper)
 D font-size 12px
 D line-height 1.3
 D color var(--t-1)
+D overflow-wrap anywhere
 R - .key
 D flex none
 D display grid
@@ -5547,6 +5549,7 @@ D color var(--t-1)
 D overflow-wrap anywhere
 R - .quote
 D color var(--t-1)
+D overflow-wrap anywhere
 R - .colour
 D display inline-flex
 D align-items center
@@ -7483,6 +7486,7 @@ D gap 4px 10px
 D margin 0
 D font-size 12.5px
 D color var(--t-2)
+D overflow-wrap anywhere
 R - .name
 D font-weight 600
 D color var(--t-1)
@@ -8918,6 +8922,7 @@ D padding-top 16px
 D border-top 1px solid var(--line)
 D font-size 12px
 D color var(--t-3)
+D overflow-wrap anywhere
 R 1 .body
 D animation none
 S dock/ListPeek/ListPeek.module.css 170
@@ -8948,6 +8953,7 @@ D gap 7px
 D font-size 13px
 D line-height 1.4
 D color var(--t-1)
+D overflow-wrap anywhere
 R - .flag
 D flex none
 D align-self center
@@ -9008,6 +9014,7 @@ D gap 4px 8px
 D font-size 12.5px
 D font-weight 550
 D color var(--t-1)
+D overflow-wrap anywhere
 R - .next .label
 D font-weight 500
 D color var(--t-3)
@@ -11143,9 +11150,11 @@ D margin-bottom 10px
 R - .filePath
 D font 600 12.5px var(--mono)
 D color var(--t-1)
+D overflow-wrap anywhere
 R - .from
 D font 12px var(--mono)
 D color var(--t-3)
+D overflow-wrap anywhere
 R - .ways
 D margin-left auto
 D align-self center
@@ -11504,6 +11513,10 @@ D font 12.5px/1.3 var(--mono)
 D animation arrive var(--enter) var(--ease-out) both
 R - .name
 D flex none
+D max-width 100%
+D overflow hidden
+D text-overflow ellipsis
+D white-space nowrap
 D color var(--t-1)
 R - .dir
 D color var(--t-3)
@@ -12074,6 +12087,7 @@ D align-items center
 D gap 5px
 D font-size 11.5px
 D color var(--t-3)
+D overflow-wrap anywhere
 R - .what
 D margin 7px 0 9px
 D font-size 13.5px
@@ -12390,6 +12404,7 @@ D gap 4px 8px
 D font-size 12.5px
 D font-weight 550
 D color var(--t-1)
+D overflow-wrap anywhere
 R - .queued .name
 R - .skipped .name
 D color var(--t-3)
@@ -12578,6 +12593,7 @@ D font-size 15px
 D font-weight 600
 D line-height 1.35
 D color var(--t-1)
+D overflow-wrap anywhere
 R - .description
 D margin 8px 0 0
 D font-size 13px
@@ -12918,6 +12934,7 @@ R - .kv dt
 D color var(--t-3)
 R - .kv dd
 D margin 0
+D overflow-wrap anywhere
 D color var(--t-1)
 S primitives/LinkButton/LinkButton.module.css 22
 R - .link
@@ -12927,6 +12944,7 @@ D text-decoration underline
 D text-decoration-color var(--line-2)
 D text-underline-offset 2px
 D transition color var(--fast) var(--ease), text-decoration-color var(--fast) var(--ease), opacity var(--fast) var(--ease)
+D max-width 100%
 R - .link:hover:not(:disabled)
 D color var(--t-1)
 D text-decoration-color currentColor
@@ -16999,7 +17017,7 @@ D display inline-flex
 D align-items center
 D gap 6px
 D min-width 0
-D white-space nowrap
+D overflow-wrap anywhere
 R - .noHost
 D flex none
 D border 1px dashed var(--line-3)
@@ -17193,6 +17211,7 @@ D color var(--t-2)
 R - .in
 D color var(--t-3)
 D font-size 12px
+D overflow-wrap anywhere
 R - .more
 D margin 6px 0 0
 D font-size 12px
@@ -20694,6 +20713,8 @@ D text-overflow ellipsis
 D white-space nowrap
 D font 500 15px/1.35 var(--mono)
 D color var(--t-1)
+R - .note code
+D font-family var(--mono)
 R - .exact
 D flex none
 D margin-right 6px
@@ -21526,6 +21547,7 @@ R - .wayTitle
 D font-size 12.5px
 D font-weight 500
 D color var(--t-1)
+D overflow-wrap anywhere
 R - .reachFold
 D display flex
 D flex-direction column
@@ -21612,12 +21634,14 @@ D font-size 17px
 D font-weight 650
 D letter-spacing -0.015em
 D color var(--t-1)
+D overflow-wrap anywhere
 R - .line
 D max-width 360px
 D margin 0
 D font-size 12.5px
 D line-height 1.5
 D color var(--t-2)
+D overflow-wrap anywhere
 R - .body
 D display grid
 D gap 12px
@@ -22408,6 +22432,7 @@ F 80
 D transform translateY(0)
 R - .detail
 D display grid
+D grid-template-columns minmax(0, 1fr)
 D gap 10px
 D animation in var(--slow) var(--ease-fold)
 K - in
@@ -22432,6 +22457,7 @@ D font-size 14px
 D font-weight 650
 D letter-spacing -0.01em
 D color var(--t-1)
+D max-width calc(100% - 40px)
 R - .beside
 D display flex
 D min-width 0
@@ -25444,6 +25470,7 @@ R - .repoName
 D font-size 13.5px
 D font-weight 600
 D color var(--t-1)
+D overflow-wrap anywhere
 R - .repoWhere
 D font 11.5px/1.4 var(--mono)
 D color var(--t-3)
@@ -25781,6 +25808,7 @@ D font-size 13px
 D font-weight 500
 D line-height 1.35
 D color var(--t-1)
+D overflow-wrap anywhere
 R - .rowMark
 D display inline-grid
 D place-items center
@@ -26741,6 +26769,7 @@ R - .changePath code
 R - .findings code
 D font-family var(--mono)
 D font-size 11.5px
+D overflow-wrap anywhere
 R - .card
 D display grid
 D gap 14px
@@ -26756,6 +26785,7 @@ D margin 0
 D font-family var(--mono)
 D font-size 14px
 D color var(--t-1)
+D overflow-wrap anywhere
 R - .facts
 D display grid
 D grid-template-columns auto minmax(0, 1fr)
@@ -26771,6 +26801,7 @@ D color var(--t-2)
 R - .part
 D display grid
 D gap 6px
+D overflow-wrap anywhere
 R - .findings ul
 D margin 0
 D padding-left 18px
@@ -28486,6 +28517,7 @@ D align-items center
 D gap 6px
 D font-size 12px
 D color var(--t-3)
+D overflow-wrap anywhere
 R - .head b
 D font-weight 550
 D color var(--t-1)
@@ -28519,6 +28551,7 @@ D gap 4px 10px
 D margin 6px 0 0 26px
 D font-size 12px
 D color var(--t-3)
+D overflow-wrap anywhere
 S thread/Asides/Asides.module.css 52
 R - .strip
 D position relative
@@ -29720,6 +29753,7 @@ D background var(--note-paper)
 D font-size 12px
 D line-height 18px
 D color var(--t-2)
+D overflow-wrap anywhere
 R - .note button
 D flex none
 D margin-left auto
@@ -30045,6 +30079,7 @@ D text-decoration underline dotted var(--line-3)
 D text-underline-offset 2px
 D cursor pointer
 D transition text-decoration-color var(--fast) var(--ease)
+D max-width 100%
 R - .plain:hover
 D text-decoration-color currentColor
 R - .ref[data-open]
@@ -30641,6 +30676,10 @@ D color var(--t-3)
 R - .aside
 D margin-left auto
 D flex none
+D max-width 50%
+D overflow hidden
+D text-overflow ellipsis
+D white-space nowrap
 D font-size 11.5px
 D color var(--t-3)
 R - .body
@@ -31577,6 +31616,7 @@ D text-decoration-color var(--line-3)
 D text-underline-offset 2px
 D cursor pointer
 D transition text-decoration-color var(--fast) var(--ease)
+D max-width 100%
 R - .fileLink:hover
 D text-decoration-color currentColor
 R - .md img
@@ -32000,6 +32040,7 @@ R - .scopeLine
 D display inline-flex
 D align-items center
 D gap 6px
+D overflow-wrap anywhere
 R - .scopeOnly
 D color var(--t-1)
 R - .note
@@ -32147,6 +32188,7 @@ R - .tool
 D font-family var(--mono)
 D font-size 11.5px
 D color var(--t-4)
+D overflow-wrap anywhere
 R - .throughCommand
 D display block
 D max-height 7.5em
@@ -32198,6 +32240,8 @@ R - .done .mark
 D background var(--ink-fill)
 D box-shadow none
 D color var(--on-ink)
+R - .text
+D overflow-wrap anywhere
 R - .done .text
 D color var(--t-3)
 R - .running .mark
@@ -32223,6 +32267,7 @@ D gap 7px
 D min-width 0
 D font-size 11.5px
 D color var(--t-3)
+D overflow-wrap anywhere
 R - .glyph
 D flex none
 D color var(--t-3)
@@ -32712,6 +32757,7 @@ D min-height 18px
 R - .at
 D font 11.5px var(--mono)
 D color var(--t-3)
+D max-width 100%
 R - .by
 D display inline-flex
 D align-items center
@@ -32737,6 +32783,7 @@ D margin 6px 0 0
 D font-size 12px
 D line-height 1.5
 D color var(--t-2)
+D overflow-wrap anywhere
 R - .line > svg
 D align-self center
 D color var(--t-2)
@@ -32878,6 +32925,7 @@ D font-size 13px
 D line-height 1.55
 D color var(--t-2)
 D overflow-wrap anywhere
+D min-width 0
 R - .plain
 D margin 0
 D white-space pre-wrap
@@ -32952,6 +33000,7 @@ D padding 8px 16px 10px
 D border-top 1px solid var(--line)
 D font-size 12px
 D color var(--t-3)
+D overflow-wrap anywhere
 R - .lock
 D flex none
 R - .form

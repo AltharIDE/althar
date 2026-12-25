@@ -27,10 +27,11 @@ pub use list::*;
 pub(crate) use middle_scroll::MiddleScroll;
 pub use scaled::*;
 pub(crate) use scrollbars::{
-    ScrollArea, ScrollsByKey, gutter as scrollbar_gutter, reserve as reserve_scrollbars,
+    Screen, ScrollArea, ScrollsByKey, gutter as scrollbar_gutter, reserve as reserve_scrollbars,
 };
 pub use scrollbars::{
-    ScrollbarColor, ScrollbarGutter, ScrollbarLook, ScrollbarSize, Scrollbars, ScrollbarsOver, scrollbars_over,
+    ScrollbarColor, ScrollbarGutter, ScrollbarLook, ScrollbarSize, Scrollbars, ScrollbarsOver,
+    scrollbars_over,
 };
 pub use surface::*;
 pub use svg::*;
