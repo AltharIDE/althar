@@ -341,8 +341,7 @@ impl EndDot for althar_kit::css::El {
 
 /// A list of rows.
 fn rows(
-    list: &ElementId,
-    name: &'static str,
+    (list, name): (&ElementId, &'static str),
     chats: &[ChatListItem],
     open: Option<&SharedString>,
     ways: &RowWays,
@@ -478,8 +477,7 @@ impl RenderOnce for ChatList {
         let mut lists = el(&STYLES, "lists");
         if !chats.is_empty() {
             lists = lists.child(rows(
-                &self.id,
-                "rows",
+                (&self.id, "rows"),
                 &chats,
                 open.as_ref(),
                 &self.ways,
@@ -494,8 +492,7 @@ impl RenderOnce for ChatList {
                 ..RowWays::default()
             };
             let inside = rows(
-                &self.id,
-                "archived-rows",
+                (&self.id, "archived-rows"),
                 &archived,
                 open.as_ref(),
                 &put_away,
