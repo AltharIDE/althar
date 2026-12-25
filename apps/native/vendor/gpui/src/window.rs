@@ -1766,6 +1766,8 @@ pub struct Window {
     /// How far what is scaled or moved is drawn from there, its corner on a whole pixel
     /// ([`Self::with_paint_corner`]); none in what isn't transformed, or is zoomed.
     paint_shift: Option<Point<Pixels>>,
+    /// Whether what is painted is put by it where nothing scales it, too ([`Self::with_paint_on_pixel`]).
+    paint_on_pixel: bool,
     /// How the glyphs and SVGs painted now are rotated ([`Self::with_paint_rotation`]).
     sprite_rotation: TransformationMatrix,
     /// The first baseline the leaf being measured reported ([`Window::report_first_baseline`]),
@@ -1879,6 +1881,8 @@ pub struct Window {
     /// Incremented every time focus moves. Used to invalidate a
     /// pending keyboard activation state when focus changes.
     pub(crate) focus_generation: u64,
+    /// Which frame is being drawn, counted from the window's first.
+    pub(crate) frame_serial: u64,
     pending_input: Option<PendingInput>,
     pending_modifier: ModifierState,
     pub(crate) pending_input_observers: SingleSubscriberSet<AnyObserver>,
@@ -3274,6 +3278,7 @@ impl Window {
             painted_opacity: 1.0,
             paint_scale: PaintScale::default(),
             paint_shift: None,
+            paint_on_pixel: false,
             sprite_rotation: TransformationMatrix::unit(),
             reported_first_baseline: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -3352,6 +3357,7 @@ impl Window {
             tab_place: None,
             focus_enabled: true,
             focus_generation: 0,
+            frame_serial: 0,
             pending_input: None,
             pending_modifier: ModifierState::default(),
             pending_input_observers: SingleSubscriberSet::new(),
@@ -5283,6 +5289,7 @@ impl Window {
     }
 
     fn draw_frame_now(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        self.frame_serial += 1;
         // Drain every draw in profiler builds so a previous frame's
         // first-invalidation timestamp can't be attributed to this one.
         #[cfg(feature = "profiler")]
@@ -6364,7 +6371,7 @@ impl Window {
         corner: Point<Pixels>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        let previous = self.paint_shift;
+        let previous = (self.paint_shift, std::mem::take(&mut self.paint_on_pixel));
         if self.paint_scale.is_identity() {
             let scale_factor = self.scale_factor();
             let whole = corner.map(|c| {
@@ -6373,8 +6380,21 @@ impl Window {
             self.paint_shift = Some(whole - corner);
         }
         let result = f(self);
-        self.paint_shift = previous;
+        (self.paint_shift, self.paint_on_pixel) = previous;
         result
+    }
+
+    /// As [`Self::with_paint_corner`], where nothing scales it or moves it by part of a pixel, too: each box in what `f`
+    /// paints is as wide wherever `corner` is, as Chromium draws what is under `will-change: transform`.
+    pub fn with_paint_on_pixel<R>(
+        &mut self,
+        corner: Point<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.with_paint_corner(corner, |window| {
+            window.paint_on_pixel = window.paint_shift.is_some();
+            f(window)
+        })
     }
 
     /// Draws what `f` paints as under CSS's `zoom`, which lays its boxes out at the size they are drawn: none is put
@@ -6387,6 +6407,7 @@ impl Window {
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let shift = self.painted_shift();
+        let on_pixel = std::mem::take(&mut self.paint_on_pixel);
         let (previous, scale) = (self.paint_shift.take(), self.paint_scale);
         self.paint_scale.offset += shift;
         self.paint_scale = self.paint_scale.then(PaintScale {
@@ -6395,6 +6416,7 @@ impl Window {
         });
         let result = f(self);
         (self.paint_shift, self.paint_scale) = (previous, scale);
+        self.paint_on_pixel = on_pixel;
         result
     }
 
@@ -6624,7 +6646,8 @@ impl Window {
     #[inline]
     fn painted_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
         if self.paint_scale.is_identity() {
-            self.snap_bounds(bounds)
+            // Put on a pixel, it is snapped from there.
+            self.snap_bounds(Bounds::new(bounds.origin + self.painted_shift(), bounds.size))
         } else {
             let whole = 1. / self.scale_factor();
             if self.paint_scale.zoomed {
@@ -6642,10 +6665,15 @@ impl Window {
         }
     }
 
+    /// Whether what is painted is drawn where it is laid out, neither scaled nor put on a pixel.
+    fn paints_in_place(&self) -> bool {
+        self.paint_scale.is_identity() && !self.paint_on_pixel
+    }
+
     /// How far what is painted now is put from where it is laid out, for the corner of what is scaled round it to be on
     /// a whole pixel ([`Self::with_paint_corner`]): what is rounded to a pixel is rounded from there.
     pub(crate) fn painted_shift(&self) -> Point<Pixels> {
-        match self.paint_scale.is_identity() {
+        match self.paints_in_place() {
             true => Point::default(),
             false => self.paint_shift.unwrap_or_default(),
         }
@@ -6655,7 +6683,7 @@ impl Window {
     /// pixel its corner is put on.
     #[inline]
     fn drawn_scale(&self) -> PaintScale {
-        match self.paint_scale.is_identity() {
+        match self.paints_in_place() {
             true => self.paint_scale,
             false => PaintScale {
                 offset: self.paint_scale.offset + self.painted_shift(),
@@ -7799,7 +7827,8 @@ impl Window {
 
     /// Paints an emoji glyph into the scene for the next frame at the current z-index.
     ///
-    /// The y component of the origin is the baseline of the glyph.
+    /// The y component of the origin is the baseline of the glyph. Its colours are its own, but it is as faint as its
+    /// text is, `alpha`, as a browser draws one.
     /// You should generally prefer to use the [`ShapedLine::paint`](crate::ShapedLine::paint) or
     /// [`WrappedLine::paint`](crate::WrappedLine::paint) methods in the [`TextSystem`](crate::TextSystem).
     /// This method is only useful if you need to paint a single emoji that has already been shaped.
@@ -7811,6 +7840,7 @@ impl Window {
         font_id: FontId,
         glyph_id: GlyphId,
         font_size: Pixels,
+        alpha: f32,
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
@@ -7838,7 +7868,7 @@ impl Window {
                 size: tile.bounds.size.map(Into::into),
             };
             let content_mask = self.snapped_content_mask();
-            let opacity = self.painted_opacity;
+            let opacity = self.painted_opacity * alpha;
 
             self.next_frame.scene.insert_primitive(PolychromeSprite {
                 order: 0,

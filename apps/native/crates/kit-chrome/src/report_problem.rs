@@ -393,7 +393,7 @@ impl RenderOnce for ReportProblem {
                         Some(laid.into_any_element())
                     }
                     None => cover_document(address)
-                        .map(|document| Picture::new(document).into_any_element()),
+                        .map(|document| Picture::new(document).image().into_any_element()),
                 })
                 .flatten()
                 .map(|picture| {

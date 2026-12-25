@@ -2,7 +2,11 @@
 //! ([`crate::Window::with_stacking`]).
 
 use crate::scene::PaintOperation;
+use smallvec::{SmallVec, smallvec};
 use std::ops::Range;
+
+/// Stretches of what is painted. Most stacks have one or two, kept in place, as every frame lists them anew.
+type Ranges = SmallVec<[Range<usize>; 2]>;
 
 /// One thing [`crate::Window::with_stacking`] painted or prepainted, by where it is among the rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,13 +23,13 @@ pub(crate) enum StackMark {
 pub(crate) fn stacked(
     marks: impl Iterator<Item = (usize, StackMark)>,
     len: usize,
-) -> Option<Vec<Range<usize>>> {
+) -> Option<Ranges> {
     /// A stack being read: what is behind its content, then its content's parts, each with its level.
     #[derive(Default)]
     struct Open {
         level: i32,
-        behind: Vec<Range<usize>>,
-        parts: Vec<(i32, Vec<Range<usize>>)>,
+        behind: Ranges,
+        parts: SmallVec<[(i32, Ranges); 2]>,
     }
     impl Open {
         fn add(&mut self, range: Range<usize>) {
@@ -34,11 +38,11 @@ pub(crate) fn stacked(
             }
             match self.parts.last_mut() {
                 Some((0, ranges)) => ranges.push(range),
-                _ => self.parts.push((0, vec![range])),
+                _ => self.parts.push((0, smallvec![range])),
             }
         }
 
-        fn close(mut self, sorted: &mut bool) -> Vec<Range<usize>> {
+        fn close(mut self, sorted: &mut bool) -> Ranges {
             *sorted &= self.parts.is_sorted_by_key(|(level, _)| *level);
             self.parts.sort_by_key(|(level, _)| *level);
             let mut all = self.behind;
@@ -96,7 +100,7 @@ pub(crate) fn stacked_operations(operations: &[PaintOperation]) -> Option<Vec<Ra
         }
         None
     });
-    stacked(marks, operations.len())
+    stacked(marks, operations.len()).map(SmallVec::into_vec)
 }
 
 /// The hitboxes a frame has out of the order they were inserted in.

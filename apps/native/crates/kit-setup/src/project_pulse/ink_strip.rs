@@ -498,11 +498,7 @@ impl RenderOnce for InkStrip {
             .icon(IconName::Reload)
             .on_click(roll);
 
-        // The ring is a spread shadow round nothing, which the engine fills in: drawn as an outline instead.
-        let mut notch = el(&STYLES, "notch")
-            .tag("span")
-            .style("box-shadow", "none")
-            .style("outline", "2px solid var(--t-1)");
+        let mut notch = el(&STYLES, "notch").tag("span");
         if landed > 0 {
             notch = notch.attr("data-landed", if landed % 2 == 1 { "odd" } else { "even" });
         }

@@ -83,6 +83,19 @@ pub struct Squares {
     moved: Vec<u64>,
     /// Those drawn again, whatever their numbers say.
     forced: Vec<bool>,
+    search: Search,
+}
+
+/// What [`Squares::moved`] looks through, kept for its room: while something scrolls, every frame looks.
+#[derive(Default)]
+struct Search {
+    /// Which items of the last frame, and of this one, are in squares that changed.
+    last: Vec<u32>,
+    now: Vec<u32>,
+    /// Where each was in the last frame, along the way looked in, and what it was cut to.
+    places: FxHashMap<u64, SmallVec<[(f32, Bounds<ScaledPixels>); FEW]>>,
+    /// How many moved by how much, in which mask.
+    votes: FxHashMap<(i32, [u32; 4]), usize>,
 }
 
 /// What a frame draws, in order, and what that comes to in each square.
@@ -162,7 +175,7 @@ impl Squares {
         let mut moved = None;
         let of = |changed: &[bool]| changed.iter().filter(|changed| **changed).count();
         if of(&changed) as f32 > count as f32 * WORTH_MOVING
-            && let Some(found) = self.moved(&changed, grid)
+            && let Some(found) = self.look_for_moved(&changed, grid)
         {
             grid.fold_moved(&self.last, &found, &mut self.moved);
             let after = self.changed(&self.moved);
@@ -194,28 +207,45 @@ impl Squares {
 
     /// The part of the last frame that shows in this one somewhere else, as what scrolls does: by how much most of what is
     /// drawn in the squares that changed has moved, up or down or else sideways, and in what it is cut to.
-    fn moved(&self, changed: &[bool], grid: Grid) -> Option<Moved> {
-        let within = |item: &&Item| {
-            let mut some = false;
-            grid.each(item.drawn, |square| some |= changed[square]);
-            some
+    fn look_for_moved(&mut self, changed: &[bool], grid: Grid) -> Option<Moved> {
+        let mut search = std::mem::take(&mut self.search);
+        let found = self.moved(&mut search, changed, grid);
+        self.search = search;
+        found
+    }
+
+    fn moved(&self, search: &mut Search, changed: &[bool], grid: Grid) -> Option<Moved> {
+        let Search {
+            last,
+            now,
+            places,
+            votes,
+        } = search;
+        let within = |items: &[Item], found: &mut Vec<u32>| {
+            found.clear();
+            found.extend((0..).zip(items).filter_map(|(index, item)| {
+                let mut some = false;
+                grid.each(item.drawn, |square| some |= changed[square]);
+                some.then_some(index)
+            }));
         };
-        let last: Vec<&Item> = self.last.items.iter().filter(within).collect();
-        let now: Vec<&Item> = self.now.items.iter().filter(within).collect();
+        within(&self.last.items, last);
+        within(&self.now.items, now);
         [1, 0].into_iter().find_map(|along| {
             let across = 1 - along;
             let key = |item: &Item| mix(item.number, u64::from(item.at[across].to_bits()));
-            let mut places: FxHashMap<u64, SmallVec<[(f32, Bounds<ScaledPixels>); 2]>> =
-                FxHashMap::default();
-            for item in &last {
+            places.clear();
+            for index in last.iter() {
+                let item = &self.last.items[*index as usize];
                 let those = places.entry(key(item)).or_default();
                 // A letter is in many lines: a few of them say as much as all.
                 if those.len() < FEW {
                     those.push((item.at[along], item.mask));
                 }
             }
-            let mut votes: FxHashMap<(i32, [u32; 4]), usize> = FxHashMap::default();
-            for item in &now {
+            votes.clear();
+            for index in now.iter() {
+                let item = &self.now.items[*index as usize];
                 for (was, mask) in places.get(&key(item)).into_iter().flatten() {
                     let by = item.at[along] - was;
                     if by != 0. && by.fract() == 0. && *mask == item.mask {
@@ -225,7 +255,7 @@ impl Squares {
                     }
                 }
             }
-            let ((by, mask), votes) = (votes.into_iter())
+            let ((by, mask), votes) = (votes.drain())
                 .max_by_key(|((by, _), votes)| (*votes, std::cmp::Reverse(by.abs())))?;
             if votes < 4 {
                 return None;
@@ -536,8 +566,22 @@ impl Grid {
         }
     }
 
-    fn sides_of(self, square: usize) -> [f32; 4] {
-        let (row, column) = (square as i32 / self.columns, square as i32 % self.columns);
+    /// Has `item` show in each square of `squares` it is in and that `takes` it.
+    fn show(self, item: &Item, squares: &mut [u64], takes: impl Fn(i32, i32) -> bool) {
+        let Some([left, top, right, bottom]) = covers(item.drawn, self) else {
+            return;
+        };
+        for row in top..=bottom {
+            for column in left..=right {
+                if takes(row, column) {
+                    let square = &mut squares[(row * self.columns + column) as usize];
+                    item.show(square, self.sides_of(row, column));
+                }
+            }
+        }
+    }
+
+    fn sides_of(self, row: i32, column: i32) -> [f32; 4] {
         let (right, bottom) = ((column + 1) * SIDE, (row + 1) * SIDE);
         // Those along the window's far sides are cut short by them.
         let (right, bottom) = (
@@ -551,9 +595,7 @@ impl Grid {
         squares.clear();
         squares.resize((self.columns * self.rows) as usize, 0);
         for item in items {
-            self.each(item.drawn, |square| {
-                item.show(&mut squares[square], self.sides_of(square));
-            });
+            self.show(item, squares, |_, _| true);
         }
     }
 
@@ -593,21 +635,14 @@ impl Grid {
         let [left, top] = moved.to.map(|side| side as i32 / SIDE);
         let right = (moved.to[0] + moved.size[0]).div_ceil(SIDE as u32) as i32;
         let bottom = (moved.to[1] + moved.size[1]).div_ceil(SIDE as u32) as i32;
-        let within = |square: usize| {
-            let (row, column) = (square as i32 / self.columns, square as i32 % self.columns);
-            (left..right).contains(&column) && (top..bottom).contains(&row)
-        };
+        let within =
+            |row: i32, column: i32| (left..right).contains(&column) && (top..bottom).contains(&row);
         for row in top..bottom {
             squares[(row * self.columns + left) as usize..(row * self.columns + right) as usize]
                 .fill(0);
         }
         for item in &frame.items {
-            let item = item.moved(by);
-            self.each(item.drawn, |square| {
-                if within(square) {
-                    item.show(&mut squares[square], self.sides_of(square));
-                }
-            });
+            self.show(&item.moved(by), squares, within);
         }
     }
 }
@@ -862,11 +897,23 @@ fn bytes_of<T: Copy>(it: &T, skip: usize) -> u64 {
     number_of_bytes(&bytes[skip..])
 }
 
+/// Every byte of a frame goes through here each time one is drawn: in four chains side by side, which a processor does at
+/// once, where each step of one waits for the step before it.
 fn number_of_bytes(bytes: &[u8]) -> u64 {
-    let (words, rest) = bytes.as_chunks::<8>();
-    let mut number = bytes.len() as u64;
-    for word in words {
-        number = mix(number, u64::from_ne_bytes(*word));
+    let word = |word: &[u8; 8]| u64::from_ne_bytes(*word);
+    let (blocks, rest) = bytes.as_chunks::<32>();
+    let mut chains = [1, 2, 3, 4].map(|chain| bytes.len() as u64 * 8 + chain);
+    for block in blocks {
+        let (words, _) = block.as_chunks::<8>();
+        for (chain, next) in chains.iter_mut().zip(words) {
+            *chain = mix(*chain, word(next));
+        }
+    }
+    let [one, two, three, four] = chains;
+    let mut number = mix(mix(one, two), mix(three, four));
+    let (words, rest) = rest.as_chunks::<8>();
+    for next in words {
+        number = mix(number, word(next));
     }
     rest.iter()
         .fold(number, |number, byte| mix(number, u64::from(*byte)))
@@ -880,8 +927,9 @@ impl PaintedPath {
                 std::slice::from_raw_parts(those.as_ptr().cast::<u8>(), size_of_val(those))
             })
         }
-        let (tiles, curves) = self.shape();
-        mix(mix(bytes_of(&self.paint, 0), all(tiles)), all(curves))
+        // The shape is shared by the frames that show it, and as large as the path is: it is read once.
+        let shape = self.shape_number(|(tiles, curves)| mix(all(tiles), all(curves)));
+        mix(bytes_of(&self.paint, 0), shape)
     }
 }
 

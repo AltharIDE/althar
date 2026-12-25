@@ -1843,32 +1843,45 @@ impl TalkComposer {
         }
     }
 
-    /// The person's first words in a new aside, sent to it, which opens; they come back where they couldn't go, the line
-    /// over the composer saying why.
-    fn start_aside(&self, body: &str, cx: &mut Context<TalkComposer>) {
-        if body.trim().is_empty() {
-            return;
-        }
+    /// The person's first words in a new aside, sent to it with the images, files and comments waiting beside them, and it
+    /// opens. All of it comes back where it couldn't go, the line over the composer saying why. False where an image or
+    /// file can't go yet, when the composer says why and keeps it all.
+    fn start_aside(&self, body: &str, cx: &mut Context<TalkComposer>) -> bool {
         let model = self.model.clone();
+        let receiver = match model.head() {
+            Some(head) => self.receiver(&head),
+            None => return false,
+        };
+        let Some(message) = model.composer().take(&receiver, body) else {
+            return false;
+        };
         model.composing().drafts.sent(model.draft());
-        // Its picks as the aside's agent names them; what comes back is as the person wrote it.
-        let saying = self.asides.say(&model.composer().said_as(body));
+        let saying = self.asides.say(&message.words, body, &message.outgoing);
+        // What comes back is as the person wrote it.
         let (body, moves) = (body.to_owned(), self.asides.moves().clone());
         cx.spawn(async move |_, _| {
-            let Err(unsaid) = saying.await else { return };
+            let Err(unsaid) = saying.await else {
+                return (message.kept)();
+            };
             (model.composing().drafts).set_text(model.draft(), |now| with_queued(now, &body));
+            (message.back)();
             if let Unsaid::Failed(failed) = unsaid {
                 moves.start_failed(&failed.words());
             }
         })
         .detach();
+        true
     }
 
     /// `/aside` with words: a new aside opens, and the words are its first, as + and then typing them would do.
     fn start_aside_from(&self, words: &str, cx: &mut Context<TalkComposer>) {
         self.asides.begin(None);
         if matches!(self.asides.open(), AsideOpen::New { .. }) {
-            self.start_aside(words, cx);
+            // What can't go yet waits with the words, in the new aside's composer.
+            if !self.start_aside(words, cx) {
+                let drafts = &self.model.composing().drafts;
+                drafts.set_text(self.model.draft(), |_| words.to_owned());
+            }
         }
     }
 
@@ -1889,7 +1902,11 @@ impl TalkComposer {
     }
 
     fn receiver(&self, head: &CoordinatorSnapshot) -> Receiver {
-        let receiving = self.model.receiving(head);
+        // A new aside's words go to who leads it, whoever has the coordinator.
+        let receiving = match self.talking_to() {
+            AsideOpen::New { .. } => self.asides.lead().map(|lead| lead.agent_id),
+            _ => self.model.receiving(head),
+        };
         let models = self.model.models();
         Receiver {
             name: receiving
