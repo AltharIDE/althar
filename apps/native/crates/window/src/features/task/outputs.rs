@@ -2,7 +2,8 @@
 //! the outputs' part of `useTask.ts`): its pull requests and its branch, what each waits on, and the presses that take
 //! them on: accepting in turn, merging and pushing here, Ship's route, and Merge when checks pass.
 
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
 use althar_client::reads::keys;
@@ -481,6 +482,17 @@ impl Outputs {
             .and_then(|_| self.0.pressed.read(|pressed| pressed.refused_merge.clone()))
     }
 
+    /// The presses under way on them, as they stand: a merge its queue took out again is the person's, no longer busy,
+    /// though its press hasn't answered.
+    pub fn busy(&self, changes: &[ChangeSummary]) -> BTreeSet<Cow<'static, str>> {
+        let mut busy = self.0.conversation.busy();
+        let merges = self.0.pressed.read(|pressed| pressed.merging.is_some());
+        if merges && self.merging(changes).is_none() {
+            busy.remove(doing::ACCEPT);
+        }
+        busy
+    }
+
     /// Of its pull requests accepted in turn, the one merging now: none where its queue took it out again.
     pub fn merging(&self, changes: &[ChangeSummary]) -> Option<String> {
         self.0
@@ -630,8 +642,16 @@ impl Outputs {
             }
             // The next builds on this one, so it merges only once this one has landed. Pressed again, what is left merges
             // from there.
-            if at + 1 < changes.len() && !self.landed(&change.url).await? {
-                break;
+            if at + 1 < changes.len() {
+                match self.landed(&change.url).await {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    // Not known to have landed: the rest wait, and nothing is under way.
+                    Err(failed) => {
+                        went = Err(failed);
+                        break;
+                    }
+                }
             }
             self.forget(&[change.url.as_str()]);
         }
