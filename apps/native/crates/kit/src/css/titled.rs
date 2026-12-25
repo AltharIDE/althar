@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, AnyTooltip, App, AppContext as _, Bounds, Context, Element, ElementId, Global,
+    AnyElement, AnyTooltip, App, AppContext as _, Bounds, Context, Element, ElementId, EntityId,
     GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent,
     LayoutId, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Refineable as _,
     Render, ScrollEvent, SharedString, Styled as _, Task, Window, WindowId, div, point, px,
@@ -18,6 +18,7 @@ use gpui_kit::{
 use crate::{
     ActiveTheme as _,
     fonts::Family,
+    noted::noted,
     text::{Line, Type, Typed as _},
     theme::colour,
 };
@@ -51,6 +52,8 @@ struct Resting {
     /// Whether an element inside has taken the move being heard.
     taken: bool,
     shown: Option<(gpui_kit::Entity<Words>, Point<Pixels>)>,
+    /// The part of the window the element is drawn in: it alone is drawn again as they show and go.
+    part: Option<EntityId>,
     /// Shows them, then puts them away.
     waits: Option<Task<()>>,
 }
@@ -58,19 +61,19 @@ struct Resting {
 #[derive(Default)]
 struct Titles(HashMap<WindowId, Resting>);
 
-impl Global for Titles {}
-
-fn state<'a>(window: &Window, cx: &'a mut App) -> &'a mut Resting {
+fn resting<R>(window: &Window, cx: &mut App, with: impl FnOnce(&mut Resting) -> R) -> R {
     let id = window.window_handle().window_id();
-    cx.default_global::<Titles>().0.entry(id).or_default()
+    noted::<Titles, _>(cx, |titles| with(titles.0.entry(id).or_default()))
 }
 
 /// Puts the words away; the pointer has to leave the element and come back for them.
-fn put_away(window: &mut Window, cx: &mut App) {
-    let resting = state(window, cx);
-    resting.waits = None;
-    if resting.shown.take().is_some() {
-        window.refresh();
+fn put_away(window: &Window, cx: &mut App) {
+    let (waits, shown, part) = resting(window, cx, |resting| {
+        (resting.waits.take(), resting.shown.take(), resting.part)
+    });
+    drop(waits);
+    if let (Some(_), Some(part)) = (shown, part) {
+        cx.notify(part);
     }
 }
 
@@ -179,23 +182,24 @@ impl Element for Titled {
         self.child.prepaint(window, cx);
         // Over what is in it, which would keep the pointer to itself (a button), and lets it through.
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let resting = state(window, cx);
+        let shown = resting(window, cx, |resting| {
+            let ours = resting.on.as_ref() == Some(&self.key);
+            resting.shown.clone().filter(|_| ours)
+        });
         // Not read with the page: a browser's aren't on it.
         #[cfg(feature = "test-support")]
         let read = window.keeps_painted_text();
         #[cfg(not(feature = "test-support"))]
         let read = false;
-        if resting.on.as_ref() == Some(&self.key)
-            && !read
-            && let Some((view, at)) = resting.shown.clone()
-        {
+        if !read && let Some((view, at)) = shown {
             let key = self.key.clone();
             window.set_tooltip(AnyTooltip {
                 view: view.into(),
                 mouse_position: at + point(px(0.), px(UNDER)),
                 check_visible_and_update: Rc::new(move |_, window, cx| {
-                    let resting = state(window, cx);
-                    resting.on.as_ref() == Some(&key) && resting.shown.is_some()
+                    resting(window, cx, |resting| {
+                        resting.on.as_ref() == Some(&key) && resting.shown.is_some()
+                    })
                 }),
             });
         }
@@ -213,29 +217,32 @@ impl Element for Titled {
         cx: &mut App,
     ) {
         let (hitbox, key, title) = (hitbox.clone(), self.key.clone(), self.title.clone());
+        let part = window.current_view();
         window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
-            let hovered = hitbox.is_hovered(window);
-            let resting = state(window, cx);
             if phase.capture() {
-                resting.taken = false;
-                return;
+                return resting(window, cx, |resting| resting.taken = false);
             }
-            let ours = resting.on.as_ref() == Some(&key);
+            let hovered = hitbox.is_hovered(window);
+            let (ours, taken) = resting(window, cx, |resting| {
+                (resting.on.as_ref() == Some(&key), resting.taken)
+            });
             // What is drawn last hears first: an element inside another before it.
-            if !hovered || resting.taken {
+            if !hovered || taken {
                 if ours {
-                    resting.on = None;
                     put_away(window, cx);
+                    resting(window, cx, |resting| resting.on = None);
                 }
                 return;
             }
-            resting.taken = true;
-            if ours {
-                return;
+            if !ours {
+                put_away(window, cx);
             }
-            resting.on = Some(key.clone());
-            put_away(window, cx);
-            rest(title.clone(), window, cx);
+            resting(window, cx, |resting| {
+                (resting.taken, resting.on, resting.part) = (true, Some(key.clone()), Some(part));
+            });
+            if !ours {
+                rest(title.clone(), part, window, cx);
+            }
         });
         window.on_mouse_event(|_: &MouseDownEvent, phase, window, cx| {
             if phase.capture() {
@@ -257,31 +264,31 @@ impl Element for Titled {
 }
 
 /// Shows `title` once the pointer has rested, and puts it away in time.
-fn rest(title: SharedString, window: &mut Window, cx: &mut App) {
+fn rest(title: SharedString, part: EntityId, window: &mut Window, cx: &mut App) {
     let waits = window.spawn(cx, async move |cx| {
         cx.background_executor().timer(AFTER).await;
         let shown = cx.update(|window, cx| {
             let words = cx.new(|_| Words(title));
             let at = window.mouse_position();
-            state(window, cx).shown = Some((words, at));
-            window.refresh();
+            resting(window, cx, |resting| resting.shown = Some((words, at)));
+            cx.notify(part);
         });
         if shown.is_err() {
             return;
         }
         cx.background_executor().timer(FOR).await;
         cx.update(|window, cx| {
-            state(window, cx).shown = None;
-            window.refresh();
+            resting(window, cx, |resting| resting.shown = None);
+            cx.notify(part);
         })
         .ok();
     });
-    state(window, cx).waits = Some(waits);
+    resting(window, cx, |resting| resting.waits = Some(waits));
 }
 
 /// The words shown in a window now, for a test.
 #[cfg(feature = "test-support")]
 pub fn said(window: &Window, cx: &mut App) -> Option<SharedString> {
-    let shown = state(window, cx).shown.clone()?;
+    let shown = resting(window, cx, |resting| resting.shown.clone())?;
     Some(shown.0.read(cx).0.clone())
 }
