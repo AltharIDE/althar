@@ -25,6 +25,8 @@ pub(super) struct KeptField {
     pub id: ElementId,
     pub label: SharedString,
     pub value: SharedString,
+    /// What was kept that didn't go through: it stays in the field, to send again.
+    pub unsent: Option<SharedString>,
     /// What was typed, kept as the field is left or Enter is pressed, where it changed and nothing is wrong with it.
     pub on_keep: OnKeep,
     /// What is wrong with what is typed, said under it as it is typed; none where nothing is.
@@ -40,10 +42,11 @@ pub(super) struct KeptField {
 /// What the field holds as it is typed.
 #[derive(Default)]
 struct Draft {
-    /// What the field was given last: kept elsewhere, or put back, the field shows it, but over what is being typed.
+    /// What is kept, and what didn't go through, as last given: the field shows them anew, unless more is typed.
     was: Option<SharedString>,
-    /// What the field's line was given last.
-    given: SharedString,
+    unsent: Option<SharedString>,
+    /// Goes up as the field is given something anew.
+    given: usize,
     text: SharedString,
     typed: bool,
     on_keep: Option<OnKeep>,
@@ -111,14 +114,16 @@ impl RenderOnce for KeptField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let draft = window.use_keyed_state(sub(&self.id, "draft"), cx, |_, _| Draft::default());
         let (text, typed, given) = draft.update(cx, |draft, _| {
-            if draft.was.as_ref() != Some(&self.value) {
+            if draft.was.as_ref() != Some(&self.value) || draft.unsent != self.unsent {
                 draft.was = Some(self.value.clone());
+                draft.unsent.clone_from(&self.unsent);
                 if !draft.typed {
-                    (draft.given, draft.text) = (self.value.clone(), self.value.clone());
+                    draft.text = self.unsent.clone().unwrap_or(self.value.clone());
+                    draft.given += 1;
                 }
             }
             draft.on_keep = Some(self.on_keep);
-            (draft.text.clone(), draft.typed, draft.given.clone())
+            (draft.text.clone(), draft.typed, draft.given)
         });
         let refused = self.refused.filter(|_| !typed).map(|said| said.to_string());
         let problem = (self.problem_of)(&text).or(refused);
@@ -139,8 +144,8 @@ impl RenderOnce for KeptField {
         let mut input = Field::new(field.clone())
             .spell_check(false)
             .aria_label(self.label.to_string())
-            .default_value(given.to_string())
-            .given_again_on(given)
+            .default_value(text.to_string())
+            .given_again_on(given.to_string())
             .invalid(problem.is_some())
             .w_full();
         if self.prefix.is_some() {

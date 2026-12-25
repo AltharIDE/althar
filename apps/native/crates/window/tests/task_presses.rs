@@ -313,3 +313,18 @@ fn what_a_goal_was_changed_to_is_there_again_where_it_didnt_hold() {
     view.model.put_goal_back();
     assert_eq!(view.model.goal_unsent(), None);
 }
+
+#[test]
+fn a_title_that_didnt_hold_is_there_again_to_send() {
+    let view = view(json!({}));
+    view.opened.calls.refuse(
+        "RenameTask",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    view.model.rename("Add a retry to checkout");
+    assert_eq!(view.task().title, "Add a retry to checkout", "at once");
+    view.opened.runtime.run();
+    assert_eq!(view.task().title, "Add a retry");
+    let unsent = view.model.title_unsent();
+    assert_eq!(unsent.as_deref(), Some("Add a retry to checkout"));
+}
