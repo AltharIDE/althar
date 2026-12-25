@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 05:59:04 +0000
+Subject: [PATCH] An edit of a text's events is found by its place
+
+Each was looked for among all those before it, so whatever is read took time growing with the square of the text.
+---
+ markdown/src/util/edit_map.rs | 34 ++++++++++++++++++----------------
+ 1 file changed, 18 insertions(+), 16 deletions(-)
+
+diff --git a/markdown/src/util/edit_map.rs b/markdown/src/util/edit_map.rs
+index 91c93d4..a4b213e 100644
+--- a/markdown/src/util/edit_map.rs
++++ b/markdown/src/util/edit_map.rs
+@@ -9,7 +9,7 @@
+ //! through another tokenizer and inject the result.
+ 
+ use crate::event::Event;
+-use alloc::{vec, vec::Vec};
++use alloc::{collections::BTreeMap, vec, vec::Vec};
+ 
+ /// Shift `previous` and `next` links according to `jumps`.
+ ///
+@@ -59,12 +59,17 @@ fn shift_links(events: &mut [Event], jumps: &[(usize, usize, usize)]) {
+ pub struct EditMap {
+     /// Record of changes.
+     map: Vec<(usize, usize, Vec<Event>)>,
++    /// Where in `map` the change at a place is.
++    places: BTreeMap<usize, usize>,
+ }
+ 
+ impl EditMap {
+     /// Create a new edit map.
+     pub fn new() -> EditMap {
+-        EditMap { map: vec![] }
++        EditMap {
++            map: vec![],
++            places: BTreeMap::new(),
++        }
+     }
+     /// Create an edit: a remove and/or add at a certain place.
+     pub fn add(&mut self, index: usize, remove: usize, add: Vec<Event>) {
+@@ -116,33 +121,30 @@ impl EditMap {
+         }
+ 
+         self.map.truncate(0);
++        self.places.clear();
+     }
+ }
+ 
+ /// Create an edit.
+ fn add_impl(edit_map: &mut EditMap, at: usize, remove: usize, mut add: Vec<Event>, before: bool) {
+-    let mut index = 0;
+-
+     if remove == 0 && add.is_empty() {
+         return;
+     }
+ 
+-    while index < edit_map.map.len() {
+-        if edit_map.map[index].0 == at {
+-            edit_map.map[index].1 += remove;
+-
+-            if before {
+-                add.append(&mut edit_map.map[index].2);
+-                edit_map.map[index].2 = add;
+-            } else {
+-                edit_map.map[index].2.append(&mut add);
+-            }
++    if let Some(index) = edit_map.places.get(&at) {
++        let change = &mut edit_map.map[*index];
++        change.1 += remove;
+ 
+-            return;
++        if before {
++            add.append(&mut change.2);
++            change.2 = add;
++        } else {
++            change.2.append(&mut add);
+         }
+ 
+-        index += 1;
++        return;
+     }
+ 
++    edit_map.places.insert(at, edit_map.map.len());
+     edit_map.map.push((at, remove, add));
+ }

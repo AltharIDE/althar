@@ -30,9 +30,10 @@ use super::{
     changes::decoded,
     changes::resolve_path,
     diagram::{Diagram, closed_fence, is_diagram},
+    long::{self, Longs},
 };
 use crate::{
-    code::{CodeRef, FoundCode, PLAIN_PATH, may_be_code, plain_paths},
+    code::{CodeRef, FoundCode, may_be_code, paths_in, plain_paths},
     shell::{CodeShell, FoundNames, Handler, LinkNote, ThreadShell},
     table::{Cell, ColumnAlign, Table},
 };
@@ -45,19 +46,27 @@ static CODE: Module = Module::new("primitives/Code/Code.module.css");
 /// app with it. A browser stops too, further down.
 pub(super) const DEEPEST: usize = 64;
 
+/// What a text's blocks are known by is this many bits apart, and what a long list's items are.
+pub(super) const PLACES: u32 = 36;
+const ITEM_PLACES: u32 = 12;
+
 /// How many inline tags of a file's HTML are drawn around one another: each takes several times what a level does.
 pub(super) const TAGS_DEEP: usize = 32;
 
-/// How many quotes and lists one line may open: reading more takes as long as their square, and a text with such a line is
-/// shown as it is written.
+/// How many quotes and lists one line may open, or be in by how far in it starts: reading more takes as long as their square,
+/// and a text with such a line is shown as it is written.
 const MOST_OPENED: usize = 100;
+
+/// How many cells a table has, its short rows filled out; past it, its text shows as it is written (reader.ts).
+const MOST_CELLS: usize = 20_000;
 
 /// Whether a line of `source` opens more quotes and lists than are read.
 fn opens_too_many(source: &str) -> bool {
     source.lines().any(|line| {
-        let mut opened = 0;
         let mut rest = line.trim_start();
-        while opened <= MOST_OPENED {
+        // A list in a list starts two columns further in at least.
+        let mut opened = (line.len() - rest.len()) / 2;
+        loop {
             let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
             let after = &rest[digits..];
             let Some(mark) = after.chars().next() else {
@@ -72,9 +81,11 @@ fn opens_too_many(source: &str) -> bool {
                 return false;
             }
             opened += 1;
+            if opened > MOST_OPENED {
+                return true;
+            }
             rest = next.trim_start();
         }
-        true
     })
 }
 
@@ -115,6 +126,26 @@ fn level(node: &mut Node, left: usize) {
     }
 }
 
+/// Has each table of more cells than anyone reads be its text as it is written.
+fn written_out(node: &mut Node, source: &str) {
+    if let Node::Table(table) = &*node
+        && table.align.len() * (table.children.len() + 1) > MOST_CELLS
+    {
+        let text = (table.position.as_ref())
+            .and_then(|at| source.get(at.start.offset..at.end.offset))
+            .unwrap_or_default();
+        let mut paragraph = plain_paragraph(text.to_owned());
+        if let Some(at) = node.position().cloned() {
+            paragraph.position_set(Some(at));
+        }
+        *node = paragraph;
+        return;
+    }
+    for child in node.children_mut().into_iter().flatten() {
+        written_out(child, source);
+    }
+}
+
 /// The source's top-level blocks, without the definitions links are read with.
 pub fn blocks_of(source: &str) -> Vec<Node> {
     if opens_too_many(source) {
@@ -123,6 +154,7 @@ pub fn blocks_of(source: &str) -> Vec<Node> {
     let mut blocks = read(source);
     for block in &mut blocks {
         level(block, DEEPEST);
+        written_out(block, source);
     }
     blocks
 }
@@ -213,6 +245,8 @@ pub struct Drawing<'a> {
     pub tags: usize,
     /// Where a file's headings are drawn, for a link in it to one of them.
     pub anchors: Option<Anchors>,
+    /// What of it is long itself, laid out about what shows.
+    pub longs: Longs,
 }
 
 /// What a thread's host does with a web link: opens it as it chooses, and what the link says it does.
@@ -313,6 +347,7 @@ impl Drawing<'_> {
             held: None,
             tags: 0,
             anchors: self.anchors.clone(),
+            longs: self.longs.clone(),
         };
         for block in &blocks_of(text) {
             group = drawing.block_in(group, block);
@@ -533,6 +568,49 @@ impl Drawing<'_> {
         }
     }
 
+    /// Adds a list's item to it, told which it is where those before it may not be drawn.
+    fn item(&mut self, out: El, item: &Node, loose: bool, which: Option<usize>) -> El {
+        let Node::ListItem(item) = item else {
+            return out;
+        };
+        let id = self.next_id("item");
+        let mut li = El::new()
+            .tag("li")
+            .on(div().id(id).role(Role::ListItem))
+            .observed();
+        if let Some(which) = which {
+            li = li.attr("value", which.to_string());
+        }
+        if let Some(checked) = item.checked {
+            li = li.class(&STYLES, "task");
+            let said = if checked {
+                self.text.done
+            } else {
+                self.text.not_done
+            };
+            let mut tick = el(&STYLES, "box").tag("span");
+            if checked {
+                tick = tick.attr("data-checked", "true");
+            }
+            li = li.child(tick.element(VisuallyHidden::new(format!("{said}: "))));
+        }
+        for child in &item.children {
+            li = match child {
+                // A tight list's items hold their words, not paragraphs.
+                Node::Paragraph(paragraph) if !loose => {
+                    li.child(self.inline(El::new().tag("span"), &paragraph.children))
+                }
+                child => {
+                    let nested = std::mem::replace(&mut self.nested, true);
+                    let li = self.block_in(li, child);
+                    self.nested = nested;
+                    li
+                }
+            };
+        }
+        out.child(li)
+    }
+
     /// A block.
     pub fn block(&mut self, node: &Node) -> Drawn {
         Drawn::El(Box::new(match node {
@@ -558,49 +636,35 @@ impl Drawing<'_> {
                 let id = self.next_id("list");
                 let mut out = El::new()
                     .tag(if list.ordered { "ol" } else { "ul" })
-                    .on(div().id(id).role(Role::List))
                     .observed();
-                for item in &list.children {
-                    let Node::ListItem(item) = item else { continue };
-                    let id = self.next_id("item");
-                    let mut li = El::new()
-                        .tag("li")
-                        .on(div().id(id).role(Role::ListItem))
-                        .observed();
-                    if let Some(checked) = item.checked {
-                        li = li.class(&STYLES, "task");
-                        let said = if checked {
-                            self.text.done
-                        } else {
-                            self.text.not_done
-                        };
-                        let mut tick = el(&STYLES, "box").tag("span");
-                        if checked {
-                            tick = tick.attr("data-checked", "true");
-                        }
-                        li = li.child(tick.element(VisuallyHidden::new(format!("{said}: "))));
-                    }
-                    for child in &item.children {
-                        li = match child {
-                            // A tight list's items hold their words, not paragraphs.
-                            Node::Paragraph(paragraph) if !loose => {
-                                li.child(self.inline(El::new().tag("span"), &paragraph.children))
-                            }
-                            child => {
-                                let nested = std::mem::replace(&mut self.nested, true);
-                                let li = self.block_in(li, child);
-                                self.nested = nested;
-                                li
-                            }
-                        };
-                    }
-                    out = out.child(li);
-                }
-                if let (true, Some(start)) = (list.ordered, list.start)
-                    && start != 1
-                {
+                let start = (list.ordered.then_some(list.start).flatten()).unwrap_or(1);
+                if start != 1 {
                     out = out.attr("start", start.to_string());
                 }
+                let host = div().id(id.clone()).role(Role::List);
+                let count = list.children.len();
+                if !long::is_long_list(count) {
+                    let mut out = out.on(host);
+                    for item in &list.children {
+                        out = self.item(out, item, loose, None);
+                    }
+                    return Drawn::El(Box::new(out));
+                }
+                let (longs, place) = (self.longs.clone(), self.made);
+                let guess = |at: usize| tall(&list.children[at]);
+                let out = longs.draw(
+                    id,
+                    out,
+                    host,
+                    (count, long::ITEM_MARGIN),
+                    guess,
+                    |out, at| {
+                        // Its parts are known by the item they are in, whichever are drawn.
+                        self.made = place + ((at + 1) << ITEM_PLACES);
+                        self.item(out, &list.children[at], loose, Some(start as usize + at))
+                    },
+                );
+                self.made = place + ((count + 1) << ITEM_PLACES);
                 out
             }
             Node::Code(code) if is_diagram(code.lang.as_deref()) => {
@@ -619,7 +683,7 @@ impl Drawing<'_> {
             }
             Node::Code(code) => {
                 let id = self.next_id("copy");
-                code_block(id, &code.value)
+                code_block(id, &code.value, Some(&self.longs))
             }
             Node::Blockquote(quote) => {
                 if let Some((kind, rest)) = alert_of(&quote.children) {
@@ -712,6 +776,7 @@ impl Drawing<'_> {
                         held: None,
                         tags: 0,
                         anchors: anchors.clone(),
+                        longs: Longs::default(),
                     }
                     .inline(el, &children)
                 })
@@ -818,12 +883,12 @@ impl Drawing<'_> {
             return self.said(parent, text, from);
         }
         let mut at = 0;
-        for found in PLAIN_PATH.find_iter(text).filter_map(Result::ok) {
-            let Some(named) = self.named(found.as_str()) else {
+        for found in paths_in(text) {
+            let Some(named) = self.named(&text[found.clone()]) else {
                 continue;
             };
-            if found.start() > at {
-                parent = self.said(parent, &text[at..found.start()], from.map(|from| from + at));
+            if found.start > at {
+                parent = self.said(parent, &text[at..found.start], from.map(|from| from + at));
             }
             let id = self.next_id("ref");
             parent = parent.inline(CodeRef {
@@ -832,7 +897,7 @@ impl Drawing<'_> {
                 plain: true,
                 code: self.code.clone(),
             });
-            at = found.end();
+            at = found.end;
         }
         if at < text.len() {
             parent = self.said(parent, &text[at..], from.map(|from| from + at));
@@ -859,20 +924,48 @@ impl Drawing<'_> {
     }
 }
 
+/// How tall a list's item may be, from how much of the text it is.
+fn tall(item: &Node) -> f32 {
+    let bytes = (item.position()).map_or(0, |at| at.end.offset - at.start.offset);
+    (bytes / 90 + 1) as f32 * 13. * 1.6
+}
+
 /// A fenced block's text, as code, with its copy waiting in the corner over a band the code keeps clear of; beside a
 /// single line instead.
-pub(super) fn code_block(copy: ElementId, text: &str) -> El {
+pub(super) fn code_block(copy: ElementId, text: &str, longs: Option<&Longs>) -> El {
     let words = SharedString::from(text.to_owned());
     let mut block = el(&STYLES, "block");
     if !text.contains('\n') {
         block = block.class(&STYLES, "oneLine");
     }
+    let code = |text: &str| El::new().tag("code").text(text.to_owned());
+    let pre = El::new().tag("pre");
+    let parts = match longs {
+        Some(_) => long::parts_of(text),
+        None => Vec::new(),
+    };
+    let pre = match longs.filter(|_| !parts.is_empty()) {
+        None => pre.child(code(text)),
+        Some(longs) => {
+            let host = div().id((copy.clone(), "lines"));
+            // As many lines as it has, each as many as it wraps to.
+            let guess = |at: usize| {
+                let part = &text[parts[at].clone()];
+                let rows = part.split('\n').map(|line| line.len() / 95 + 1);
+                rows.sum::<usize>() as f32 * 11.5 * 1.6
+            };
+            longs.draw(
+                copy.clone(),
+                pre,
+                host,
+                (parts.len(), 0.),
+                guess,
+                |pre, at| pre.child(code(&text[parts[at].clone()]).style("display", "block")),
+            )
+        }
+    };
     block
-        .child(
-            El::new()
-                .tag("pre")
-                .child(El::new().tag("code").text(text.to_owned())),
-        )
+        .child(pre)
         // Drawn alone as it comes and goes with the pointer over the block, and not all that the text says with it.
         .element_like(
             el(&STYLES, "copy").tag("span"),
@@ -1071,6 +1164,32 @@ mod tests {
             })
             .collect();
         assert_eq!(ranks, vec![1, 2, 4, 6]);
+    }
+
+    #[test]
+    fn a_list_as_deep_by_its_indents_and_a_table_of_a_million_cells_show_as_they_are_written() {
+        let nested = |deep: usize| {
+            let lines = (0..deep).map(|at| format!("{}- item {at}", "  ".repeat(at)));
+            lines.collect::<Vec<_>>().join("\n")
+        };
+        assert!(matches!(blocks_of(&nested(40))[0], Node::List(_)));
+        let deep = nested(400);
+        let blocks = blocks_of(&deep);
+        assert!(matches!(blocks[..], [Node::Paragraph(_)]));
+        assert_eq!(words_of(&blocks[0]), deep);
+        // Code as far in is code.
+        let code = format!("```\n{}x\n```", " ".repeat(300));
+        assert!(matches!(blocks_of(&code)[0], Node::Code(_)));
+
+        let table = |columns: usize, rows: usize| {
+            let row = |cell: &str| format!("|{}\n", cell.repeat(columns));
+            format!("{}{}{}", row("a|"), row("-|"), "|x|\n".repeat(rows))
+        };
+        assert!(matches!(blocks_of(&table(10, 1_000))[0], Node::Table(_)));
+        let wide = format!("Before.\n\n{}", table(1_000, 1_000));
+        let blocks = blocks_of(&wide);
+        assert!(matches!(blocks[1], Node::Paragraph(_)));
+        assert_eq!(words_of(&blocks[1]), wide["Before.\n\n".len()..].trim_end());
     }
 
     #[test]

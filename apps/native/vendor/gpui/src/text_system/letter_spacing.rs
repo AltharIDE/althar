@@ -28,6 +28,17 @@ pub fn letter_start(text: &str, at: usize) -> usize {
     cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(at)
 }
 
+/// Has each glyph of a run that reads from the left at no later a place in its text than those drawn after it. `places` has
+/// each glyph's, in the order they are drawn: a vowel sign drawn before the letters it is written after (क्षि) is where they
+/// start, as HarfBuzz has it, so what is selected from there has them.
+pub fn places_as_drawn(places: &mut [usize]) {
+    let mut after = usize::MAX;
+    for place in places.iter_mut().rev() {
+        after = after.min(*place);
+        *place = after;
+    }
+}
+
 /// The blocks of Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Manichaean, Psalter Pahlavi, Hanifi Rohingya, Sogdian
 /// and Adlam.
 fn is_of_joined_letters(letter: char) -> bool {
@@ -51,6 +62,18 @@ fn is_of_joined_letters(letter: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_drawn_before_its_letters_is_where_they_start() {
+        // `क्षि ह é`: the sign, its letters as one glyph, a space, and on.
+        let mut places = [3, 0, 4, 5, 6, 7];
+        places_as_drawn(&mut places);
+        assert_eq!(places, [0, 0, 4, 5, 6, 7]);
+        // An accent drawn after its letter keeps its own.
+        let mut places = [0, 1, 2];
+        places_as_drawn(&mut places);
+        assert_eq!(places, [0, 1, 2]);
+    }
 
     #[test]
     fn letters_that_join_are_told_with_what_stands_among_them() {

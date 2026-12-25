@@ -60,7 +60,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     f32::consts::FRAC_PI_2,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
@@ -216,6 +216,8 @@ impl El {
         let sheet = module.sheet();
         for name in class.split_ascii_whitespace() {
             if sheet.has_class(name) {
+                #[cfg(feature = "test-support")]
+                super::reached::drawn(sheet.path, name);
                 self.node.class(sheet, name);
             }
         }
@@ -808,6 +810,10 @@ pub struct Run {
     pub align: Option<TextAlign>,
     /// `text-align: left`, said of what reads from the right too.
     pub left: bool,
+    /// The block's own `unicode-bidi: plaintext`.
+    pub plaintext: bool,
+    /// Whether it is in what has `dir="auto"`, whose direction what is inside inherits.
+    pub auto: bool,
     pub indent: f32,
     pub white_space: Option<WhiteSpace>,
     pub word_break: Option<WordBreak>,
@@ -827,6 +833,7 @@ impl Run {
         Run {
             ellipsis: false,
             clamp: None,
+            plaintext: false,
             ..self
         }
     }
@@ -848,7 +855,7 @@ fn inline_run(pieces: Vec<Piece>, run: Run, place: Option<(ElementId, Stand)>) -
         && !run.ellipsis
         && run.clamp.is_none()
         && !crate::text::clamp::counts()
-        // A code block's words start at its left, whichever way they read, which a formatting context knows.
+        // Which side words that read from the right start at, a formatting context knows.
         && !gpui_kit::has_right_to_left(text)
         && place.is_none()
     {
@@ -870,7 +877,7 @@ fn inline_run(pieces: Vec<Piece>, run: Run, place: Option<(ElementId, Stand)>) -
     if let Some(wrap) = run.wrap {
         inline = inline.text_wrap(wrap);
     }
-    inline = inline.ellipsis(run.ellipsis);
+    inline = inline.ellipsis(run.ellipsis).plaintext(run.plaintext);
     if let Some(lines) = run.clamp {
         inline = inline.line_clamp(lines);
     }
@@ -1764,6 +1771,8 @@ impl Type {
                 // Neither inherits: they are the block's own, which [`Build::emit`] says.
                 ellipsis: false,
                 clamp: None,
+                plaintext: css.plaintext || self.run.auto,
+                auto: self.run.auto,
                 // Of no matter where no words are to be selected: what is under it isn't another for it.
                 selects: (crate::text::selection::within())
                     .and(css.extra.selects.or(self.run.selects)),
@@ -1816,10 +1825,19 @@ enum Spot {
     Hung(u32),
 }
 
-/// A container's size as last measured: the viewport's until it is known.
+/// A container's size as last measured. Until it is known, that of the last one of its classes ([`CONTAINERS`]), or the
+/// viewport's.
 struct Measured {
     size: (f32, f32),
     known: bool,
+}
+
+type Classes = Vec<(u16, &'static str)>;
+
+thread_local! {
+    /// The size last measured of a container of these classes. One that is new, as each of a task opened, is mostly that wide
+    /// too: gone by, its queries hold as it is first laid out, and it isn't laid out twice before it shows.
+    static CONTAINERS: RefCell<HashMap<Classes, (f32, f32)>> = RefCell::default();
 }
 
 /// Whether a box went from one width to the other by a step, as while an edge is dragged: what goes by its width can be a
@@ -2129,11 +2147,14 @@ impl Build {
                 let size = match self.parts[at].key() {
                     Some(key) => {
                         let viewport = self.media.viewport;
+                        let classes = &self.tree.node(node).classes;
                         let measured = window.use_keyed_state(
                             ElementId::from((key, "css-container")),
                             cx,
-                            move |_, _| Measured {
-                                size: viewport,
+                            |_, _| Measured {
+                                size: CONTAINERS
+                                    .with_borrow(|all| all.get(classes).copied())
+                                    .unwrap_or(viewport),
                                 known: false,
                             },
                         );
@@ -2283,7 +2304,8 @@ impl Build {
                 .use_keyed_state(key, cx, |window, cx| {
                     let handle = cx.focus_handle();
                     let (around, this) = (handle.clone(), cx.entity().downgrade());
-                    window.on_next_frame(move |window, cx| {
+                    // After this frame, not in one asked for: most have the focus nowhere in them.
+                    window.defer(cx, move |window, cx| {
                         if crate::primitives::overlay::focus_within(&around, window, cx) {
                             let _ = this.update(cx, |_, cx| cx.notify());
                         }
@@ -2734,6 +2756,9 @@ impl Build {
     /// What the part `at` inherits: a control takes no `text-transform` and no indent of what holds it, which a
     /// browser's own sheet sets anew on it.
     fn passed_to(&self, at: usize, inherited: Type) -> Type {
+        let mut inherited = inherited;
+        inherited.run.auto |= (self.tree.node(self.parts[at].node).attr("dir"))
+            .is_some_and(|dir| dir.as_ref() == "auto");
         match &*self.tree.node(self.parts[at].node).tag {
             tag @ ("button" | "input" | "select" | "textarea") => Type {
                 case: None,
@@ -3779,6 +3804,10 @@ impl Build {
             let padding =
                 |side: usize| css.padding[side].and_then(|len| len.px(font)).unwrap_or(0.);
             let (across, down) = (padding(1) + padding(3), padding(0) + padding(2));
+            // Its queries, and shares of it, go by its height only where that is contained too: one that grows with what it
+            // holds is as it was to them.
+            let block = css.extra.container_block == Some(true);
+            let classes = self.tree.node(part.node).classes.clone();
             held.push(
                 canvas(
                     move |bounds, window, cx| {
@@ -3787,13 +3816,17 @@ impl Build {
                             (across, down),
                         );
                         let was = measured.read(cx);
-                        if was.size != size {
-                            let steps = was.known && is_a_step(was.size.0, size.0);
-                            measured.update(cx, |was, _| *was = Measured { size, known: true });
-                            match steps {
-                                true => window.refresh(),
-                                false => window.refresh_before_shown(),
-                            }
+                        let stands = was.size.0 == size.0 && (!block || was.size.1 == size.1);
+                        if stands && was.known {
+                            return;
+                        }
+                        let steps = was.known && is_a_step(was.size.0, size.0);
+                        measured.update(cx, |was, _| *was = Measured { size, known: true });
+                        CONTAINERS.with_borrow_mut(|all| all.insert(classes, size));
+                        match (stands, steps) {
+                            (true, _) => {}
+                            (_, true) => window.refresh(),
+                            (_, false) => window.refresh_before_shown(),
                         }
                     },
                     |_, _, _, _| {},
@@ -7076,6 +7109,43 @@ mod tests {
         assert!((inset("50px") - 6.).abs() < 0.02, "{}", inset("50px"));
     }
 
+    /// A container is laid out twice before it first shows, by its own width the second time; another of its classes is taken
+    /// to be as wide, so where it is it is laid out once. And one that only grows down the page isn't laid out again, as no
+    /// query of it goes by its height.
+    #[test]
+    fn a_new_container_starts_as_wide_as_the_last_of_its_classes() {
+        let at = Rc::new(Cell::new((0usize, 540., 100.)));
+        let drawn = Rc::new(Cell::new(0));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let (at, drawn) = (at.clone(), drawn.clone());
+            move |_, _| {
+                drawn.set(drawn.get() + 1);
+                let (which, width, height) = at.get();
+                El::new()
+                    .style("width", format!("{width}px"))
+                    .child(
+                        el(&TABS, "body")
+                            .id(("container", which))
+                            .style("container-type", "inline-size")
+                            .child(El::new().style("height", format!("{height}px"))),
+                    )
+                    .into_any_element()
+            }
+        });
+        let mut draws = |which, width, height| {
+            at.set((which, width, height));
+            let before = drawn.get();
+            frame(cx);
+            drawn.get() - before
+        };
+        draws(0, 540., 100.);
+        assert_eq!(draws(0, 540., 100.), 1);
+        assert_eq!(draws(1, 540., 100.), 1, "as wide as the one before");
+        assert_eq!(draws(2, 300., 100.), 2, "of another width");
+        assert_eq!(draws(2, 300., 400.), 1, "taller alone");
+    }
+
     /// What is pressed is let go of though a control in it keeps the click to itself: RepositoryPick's row, with a
     /// checkbox in it.
     #[cfg(feature = "test-support")]
@@ -8110,8 +8180,9 @@ mod tests {
         assert_eq!(f32::from(first.origin.y - before.bottom()), 12.);
     }
 
-    /// Words that read from the right start at the right, but where what is around them says `text-align: left`: a
-    /// project's name in Home's list.
+    /// Words that read from the right start at the right where their block says so (`unicode-bidi: plaintext`, as base.css has
+    /// a paragraph's and what has `dir="auto"`), but where what is around them says `text-align: left`: a project's name in
+    /// Home's list. In a block that doesn't they start at the left, and what is around them stays in its own order.
     #[cfg(feature = "test-support")]
     #[test]
     fn what_reads_from_the_right_keeps_to_the_left_where_it_is_said() {
@@ -8123,12 +8194,24 @@ mod tests {
                     Some(align) => row.style("text-align", align),
                     None => row,
                 };
-                row.child(El::new().text("מוצר"))
+                row.child(El::new().style("unicode-bidi", "plaintext").text("מוצר"))
             };
             El::new()
                 .child(line(None))
                 .child(line(Some("start")))
                 .child(line(Some("left")))
+                .child(
+                    El::new()
+                        .style("width", "300px")
+                        .child(El::new().text("מוצר v2")),
+                )
+                // A heading's button, and what another part draws in it, take it from the heading.
+                .child(
+                    El::new()
+                        .style("width", "300px")
+                        .attr("dir", "auto")
+                        .child(El::new().element(El::new().style("display", "block").text("מוצר"))),
+                )
                 .into_any_element()
         });
         cx.update(|window, _| window.keep_painted_text(true));
@@ -8138,7 +8221,9 @@ mod tests {
             .iter()
             .map(|line| line.bounds.origin.x.into())
             .collect();
-        assert_eq!(at.len(), 3);
+        assert_eq!(at.len(), 5);
+        assert_eq!(at[0], at[4]);
+        assert_eq!(at[2], at[3]);
         assert_eq!(at[0], at[1]);
         assert!(at[0] - at[2] > 200., "{at:?}");
     }

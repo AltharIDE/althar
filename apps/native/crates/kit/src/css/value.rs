@@ -282,6 +282,8 @@ pub struct Css {
     pub text_align: Option<TextAlign>,
     /// `text-align: left`, which a line that reads from the right keeps to, as one that says `start` doesn't.
     pub text_left: bool,
+    /// `unicode-bidi: plaintext`: each of its paragraphs starts at the side its first letter reads from, not at its left.
+    pub plaintext: bool,
     pub ellipsis: Option<bool>,
     /// `box-decoration-break: clone`: an inline element's border, padding and corners on every line it takes.
     pub decoration_clone: Option<bool>,
@@ -1475,8 +1477,10 @@ impl Css {
             | "-webkit-tap-highlight-color"
             // The legacy clip of what is hidden from the eye alone, which its size and its overflow already hide.
             | "clip" => {}
-            // Every paragraph's words are laid out so (`text/inline.rs`): from the side its first letter reads from.
-            "unicode-bidi" => return ident() == Some("plaintext"),
+            "unicode-bidi" => {
+                self.plaintext = ident() == Some("plaintext");
+                return self.plaintext;
+            }
             _ => return false,
         }
         true

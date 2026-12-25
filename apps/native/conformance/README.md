@@ -464,7 +464,8 @@ What a test or a picture reaches is measured. With `ALTHAR_REACHED` naming a
 file, a build with the driver, or the gallery, writes there each class it
 draws. `bun conformance/ledger/parity.ts --specs <a file for each spec>
 --stories <the gallery's>` writes `parity.json`: the specs that draw each
-module, and the classes nothing has drawn.
+module, and the classes nothing has drawn. The kit's of those are sorted by why in
+`ledger/unseen.ts`: carried by a part of native's own, in a state nothing shows, or dead.
 
 ## Whole windows
 

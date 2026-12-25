@@ -13,6 +13,7 @@ use althar_contract::transport::ssh::SshTarget;
 use althar_window::features::workspaces::manage::{
     Liveness, Manage, WorkspacesHost, opened_ago, where_of,
 };
+use althar_window::shared::words::device;
 use futures_lite::future::{BoxedLocal, block_on};
 
 fn saved(digit: &str, name: &str) -> RemoteWorkspace {
@@ -385,7 +386,7 @@ mod menu {
         assert_eq!(names("local"), ["kestrel", "osprey"]);
         assert_eq!(
             names(&overview.workspaces[0].workspace_id),
-            ["This computer", "osprey"]
+            [device().This, "osprey"]
         );
         assert!(goes_elsewhere("local", Some(&overview)));
         assert!(!goes_elsewhere("local", None));

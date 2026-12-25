@@ -369,11 +369,28 @@ jobs:
           ALTHAR_TRIAL_FAILS=1 bun run package --unsigned
           mv out/dist "$GITHUB_WORKSPACE/moving/failing"
           mv ../desktop/out/dist "$GITHUB_WORKSPACE/moving/electron"
+          # And Electron's again as a version newer than any, to go back to: the native app takes a Mac's only if the app in it is the
+          # version the feed says.
+          if [ "$RUNNER_OS" = macOS ]; then
+            cd "$GITHUB_WORKSPACE/moving" && mkdir back
+            zip="$(basename "$(ls electron/*-"$(uname -m | sed 's/x86_64/x64/')"-mac.zip)")"
+            ditto -x -k "electron/$zip" "$RUNNER_TEMP/back"
+            app="$RUNNER_TEMP/back/Althar.app"
+            for said in CFBundleShortVersionString CFBundleVersion; do
+              /usr/libexec/PlistBuddy -c "Set :$said 99.0.0" "$app/Contents/Info.plist"
+            done
+            codesign --force --sign "$ALTHAR_MAC_IDENTITY" --options runtime --preserve-metadata=identifier,entitlements,requirements "$app"
+            codesign --verify --deep --strict "$app"
+            ditto -c -k --keepParent "$app" "back/$zip"
+            sum="$(openssl dgst -sha512 -binary "back/$zip" | base64 | tr -d '\n')"
+            printf "version: 99.0.0\nfiles:\n  - url: %s\n    sha512: %s\n    size: %s\npath: %s\nsha512: %s\nreleaseDate: '2026-12-25T00:00:00.000Z'\n" \
+              "$zip" "$sum" "$(stat -f %z "back/$zip")" "$zip" "$sum" > back/latest-mac.yml
+          fi
           cd "$GITHUB_WORKSPACE/moving"
           # What an update is read from alone.
           find . -mindepth 2 -maxdepth 2 ! -name '*.yml' ! -name '*-setup.exe' ! -name '*-mac.zip' ! -name '*.blockmap' ! -name '*.AppImage' \
             -exec rm -rf {} +
-          ls -la good failing electron
+          ls -la ./*
       - uses: actions/upload-artifact@v6
         with:
           name: native-moving-${{ matrix.os }}
@@ -403,9 +420,11 @@ jobs:
       ALTHAR_ELECTRON_PACKAGES: ${{ github.workspace }}/moving/electron
       ALTHAR_NATIVE_PACKAGES: ${{ github.workspace }}/moving/good
       ALTHAR_FAILING_PACKAGES: ${{ github.workspace }}/moving/failing
+      ALTHAR_BACK_PACKAGES: ${{ github.workspace }}/moving/${{ startsWith(matrix.os, 'macos') && 'back' || 'electron' }}
       # What most people have: 0.13.0, as it was published, and as its tag builds with the specs' hooks.
       ALTHAR_PUBLISHED_PACKAGES: ${{ github.workspace }}/moving/published
       ALTHAR_PUBLISHED_APP: ${{ github.workspace }}/published/apps/desktop
+      ALTHAR_OLDER_PACKAGES: ${{ github.workspace }}/moving/older
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -445,19 +464,30 @@ jobs:
             security add-generic-password -a "$application Key" -s "$application Safe Storage" -w "$(openssl rand -base64 24)" -A "$keychain"
             security set-generic-password-partition-list -S 'apple-tool:,apple:,unsigned:' -s "$application Safe Storage" -k "$password" "$keychain" > /dev/null || true
           done
+      # A runner's screen starts smaller than the walk's window.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - if: runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: swift .github/scripts/larger-display.swift
       - name: 0.13.0, as published and as its tag builds
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p moving/published
+          mkdir -p moving/published moving/older
           case "$RUNNER_OS-$(uname -m)" in
             Windows-*) files=(latest.yml '*-setup.exe') ;;
             macOS-arm64) files=(latest-mac.yml '*-arm64-mac.zip') ;;
             macOS-*) files=(latest-mac.yml '*-x64-mac.zip') ;;
             *) files=(latest-linux.yml '*.AppImage') ;;
           esac
-          for file in "${files[@]}"; do gh release download v0.13.0 --pattern "$file" --dir moving/published; done
-          ls -la moving/published
+          for file in "${files[@]}"; do
+            gh release download v0.13.0 --pattern "$file" --dir moving/published
+            gh release download v0.12.1 --pattern "$file" --dir moving/older
+          done
+          ls -la moving/published moving/older
           git fetch --depth 1 origin tag v0.13.0
           git worktree add --detach published v0.13.0
           cd published && bun install --frozen-lockfile && cd apps/desktop && bun run build

@@ -21,6 +21,8 @@ export class GitFailed extends Schema.TaggedError<GitFailed>()('GitFailed', {
   timedOut: Schema.optional(Schema.Boolean),
   timeout: Schema.optional(Schema.Number),
   missing: Schema.optional(Schema.Literals(['macos', 'windows', 'linux'])),
+  /** The folder it was to run in isn't there. */
+  gone: Schema.optional(Schema.Boolean),
 }) {
   /** What git said, in a line with no secret in it, so a pretty-printed cause, as a log's, says it after `GitFailed:`. */
   override get message() {

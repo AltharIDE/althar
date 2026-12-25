@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test'
+import { deepEqual, equal, notDeepEqual, ok } from 'node:assert/strict'
+import { test } from 'node:test'
 
 import type { Element, Line, Tree } from '../../../desktop/e2e/driver/nativeTree'
 import { chanceOf, chosen, onlyLater, partsOf, shortest, whereStale, wrongIn } from './steps'
@@ -38,8 +39,8 @@ test('the same seed takes the same steps', () => {
     const chance = chanceOf(seed)
     return Array.from({ length: 50 }, () => chosen(parts, chance))
   }
-  expect(walk(7)).toEqual(walk(7))
-  expect(walk(7)).not.toEqual(walk(8))
+  deepEqual(walk(7), walk(7))
+  notDeepEqual(walk(7), walk(8))
 })
 
 test('presses only what is shown and enabled, and never what reaches outside', () => {
@@ -57,24 +58,28 @@ test('presses only what is shown and enabled, and never what reaches outside', (
     ]),
     named,
   )
-  expect(parts.map(({ name, nth }) => [name, nth])).toEqual([
-    ['Send', 0],
-    ['Send', 1],
-  ])
+  deepEqual(
+    parts.map(({ name, nth }) => [name, nth]),
+    [
+      ['Send', 0],
+      ['Send', 1],
+    ],
+  )
 })
 
 test('says what is wrong with a window as it stands', () => {
-  expect(
+  deepEqual(
     wrongIn(
       tree([part('textinput', 'Find', { focused: true, path: ['a', 'b'] }), part('combobox', 'Find', { focused: true, path: ['a'] })]),
     ),
-  ).toEqual([])
-  expect(wrongIn(tree([part('button', 'One', { focused: true }), part('button', 'Two', { focused: true })]))).toHaveLength(1)
-  expect(wrongIn(tree([part('menu', 'More', { from: 3, to: 3 })]))).toHaveLength(1)
-  expect(wrongIn(tree([part('menu', 'More', { from: 0, to: 1 })], [line('Rename', 10, 40)]))).toEqual([])
-  expect(wrongIn(tree([], [line('A long title', 700, 200)]))).toHaveLength(1)
+    [],
+  )
+  equal(wrongIn(tree([part('button', 'One', { focused: true }), part('button', 'Two', { focused: true })])).length, 1)
+  equal(wrongIn(tree([part('menu', 'More', { from: 3, to: 3 })])).length, 1)
+  deepEqual(wrongIn(tree([part('menu', 'More', { from: 0, to: 1 })], [line('Rename', 10, 40)])), [])
+  equal(wrongIn(tree([], [line('A long title', 700, 200)])).length, 1)
   // Cut by what it is seen through, which ends inside the window.
-  expect(wrongIn(tree([], [line('A long title', 500, 400, { clip: { x: 400, y: 0, width: 300, height: 100 } })]))).toEqual([])
+  deepEqual(wrongIn(tree([], [line('A long title', 500, 400, { clip: { x: 400, y: 0, width: 300, height: 100 } })])), [])
 })
 
 test('cuts a walk down to the steps that matter', async () => {
@@ -84,21 +89,22 @@ test('cuts a walk down to the steps that matter', async () => {
     tried += 1
     return some.includes(13) && some.includes(80)
   }
-  expect(await shortest(walk, fails)).toEqual([13, 80])
-  expect(tried).toBeLessThan(100)
-  expect(await shortest(walk, fails, () => true)).toEqual(walk)
+  deepEqual(await shortest(walk, fails), [13, 80])
+  ok(tried < 100)
+  deepEqual(await shortest(walk, fails, () => true), walk)
 })
 
 test('says what stands where something was drawn stale', () => {
   const box = (x: number) => `bounds: Bounds { origin: Point { x: ${x}px (scaled), y: 12px (scaled) }, size: Size { 5px (scaled) } }`
   const window = tree([part('button', 'Send')], [line('Send it', 200, 60)])
-  expect(whereStale(`glyph 1 of 2 is Some("${box(20)}"), and drawn whole, of 2, Some("${box(210)}")`, window, window)).toBe(
+  equal(
+    whereStale(`glyph 1 of 2 is Some("${box(20)}"), and drawn whole, of 2, Some("${box(210)}")`, window, window),
     'it was at 21, 13: button "Send"; whole at 211, 13: "Send it"',
   )
 })
 
 test('lets pass what is stale only of a clock that turned', () => {
-  expect(onlyLater('it was at 5, 7: button "Plan, 1m ago"; whole at 5, 7: button "Plan, 2m ago"')).toBe(true)
-  expect(onlyLater('it was at 5, 7: button "Plan, 2m ago"; whole at 5, 8: button "Plan, 2m ago"')).toBe(false)
-  expect(onlyLater('it was at 5, 7: button "Latest"; whole at 9, 9: "Reply"')).toBe(false)
+  equal(onlyLater('it was at 5, 7: button "Plan, 1m ago"; whole at 5, 7: button "Plan, 2m ago"'), true)
+  equal(onlyLater('it was at 5, 7: button "Plan, 2m ago"; whole at 5, 8: button "Plan, 2m ago"'), false)
+  equal(onlyLater('it was at 5, 7: button "Latest"; whole at 9, 9: "Reply"'), false)
 })

@@ -41,6 +41,9 @@ export const Ringing: Story = { args: { ring: true } }
 export const NothingNeedsYou: Story = { args: { yours: 0 } }
 export const NothingRunning: Story = { args: { running: 0, yours: 0 } }
 
+/** With nowhere to go from it, the count is words. */
+export const OnlySaid: Story = { args: { onYours: undefined } }
+
 /** Pointed at, the count shows what waits on you; each opens its own. */
 export const ShowingWhatNeedsYou: Story = {
   args: { needs },

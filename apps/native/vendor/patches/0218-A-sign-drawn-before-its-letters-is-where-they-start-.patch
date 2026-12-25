@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 08:43:51 +0000
+Subject: [PATCH] A sign drawn before its letters is where they start, on a Mac
+ too
+
+---
+ gpui/src/text_system.rs                |  2 +-
+ gpui/src/text_system/letter_spacing.rs | 23 +++++++++++++++++++++
+ gpui_platform_apple/src/text_system.rs | 28 ++++++++++++++++++++++----
+ 3 files changed, 48 insertions(+), 5 deletions(-)
+
+diff --git a/gpui/src/text_system.rs b/gpui/src/text_system.rs
+index f7fee30..e14ff97 100644
+--- a/gpui/src/text_system.rs
++++ b/gpui/src/text_system.rs
+@@ -11,7 +11,7 @@ pub use emoji::emoji_clusters;
+ pub use bidi::{Bidi, has_right_to_left, reading_levels, starts_at_right};
+ pub use font_fallbacks::*;
+ pub use font_features::*;
+-pub use letter_spacing::{letter_start, letters_join};
++pub use letter_spacing::{letter_start, letters_join, places_as_drawn};
+ pub use line::*;
+ pub use line_layout::*;
+ pub use line_wrapper::*;
+diff --git a/gpui/src/text_system/letter_spacing.rs b/gpui/src/text_system/letter_spacing.rs
+index 03ef896..e291974 100644
+--- a/gpui/src/text_system/letter_spacing.rs
++++ b/gpui/src/text_system/letter_spacing.rs
+@@ -28,6 +28,17 @@ pub fn letter_start(text: &str, at: usize) -> usize {
+     cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(at)
+ }
+ 
++/// Has each glyph of a run that reads from the left at no later a place in its text than those drawn after it. `places` has
++/// each glyph's, in the order they are drawn: a vowel sign drawn before the letters it is written after (क्षि) is where they
++/// start, as HarfBuzz has it, so what is selected from there has them.
++pub fn places_as_drawn(places: &mut [usize]) {
++    let mut after = usize::MAX;
++    for place in places.iter_mut().rev() {
++        after = after.min(*place);
++        *place = after;
++    }
++}
++
+ /// The blocks of Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Manichaean, Psalter Pahlavi, Hanifi Rohingya, Sogdian
+ /// and Adlam.
+ fn is_of_joined_letters(letter: char) -> bool {
+@@ -52,6 +63,18 @@ fn is_of_joined_letters(letter: char) -> bool {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_sign_drawn_before_its_letters_is_where_they_start() {
++        // `क्षि ह é`: the sign, its letters as one glyph, a space, and on.
++        let mut places = [3, 0, 4, 5, 6, 7];
++        places_as_drawn(&mut places);
++        assert_eq!(places, [0, 0, 4, 5, 6, 7]);
++        // An accent drawn after its letter keeps its own.
++        let mut places = [0, 1, 2];
++        places_as_drawn(&mut places);
++        assert_eq!(places, [0, 1, 2]);
++    }
++
+     #[test]
+     fn letters_that_join_are_told_with_what_stands_among_them() {
+         let joined = |text: &str| -> String {
+diff --git a/gpui_platform_apple/src/text_system.rs b/gpui_platform_apple/src/text_system.rs
+index 21d8cad..a3e7ed5 100644
+--- a/gpui_platform_apple/src/text_system.rs
++++ b/gpui_platform_apple/src/text_system.rs
+@@ -36,7 +36,7 @@ use gpui::{
+     Bounds, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontMetrics, FontRun,
+     FontStyle, FontWeight, GlyphId, LineLayout, Pixels, PlatformTextSystem, RenderGlyphParams,
+     Result, SUBPIXEL_VARIANTS_X, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString, Size,
+-    TextRenderingMode, letter_start, letters_join, point, px, size, swap_rgba_pa_to_bgra,
++    TextRenderingMode, letter_start, letters_join, places_as_drawn, point, px, size, swap_rgba_pa_to_bgra,
+ };
+ use gpui_util::collections::{FxHashMap, FxHashSet};
+ use objc2_core_text::{CTParagraphStyle, CTParagraphStyleSetting, CTParagraphStyleSpecifier};
+@@ -777,6 +777,7 @@ impl AppleTextSystemState {
+                 _ => 0.0,
+             }
+         });
++        let from_left = !gpui::has_right_to_left(text);
+         for run in glyph_runs.into_iter() {
+             let attributes = run.attributes().unwrap();
+             let font = unsafe {
+@@ -809,14 +810,19 @@ impl AppleTextSystemState {
+                 .skip(1)
+                 .map(|next| next.x)
+                 .chain(std::iter::once(run_end));
+-            for (((&glyph_id, position), end), &glyph_utf16_ix) in run
++            let mut places: Vec<usize> = (run.string_indices().iter())
++                .map(|&place| usize::try_from(place).unwrap())
++                .collect();
++            if from_left {
++                places_as_drawn(&mut places);
++            }
++            for (((&glyph_id, position), end), glyph_utf16_ix) in run
+                 .glyphs()
+                 .iter()
+                 .zip(positions.iter())
+                 .zip(ends)
+-                .zip(run.string_indices().iter())
++                .zip(places)
+             {
+-                let glyph_utf16_ix = usize::try_from(glyph_utf16_ix).unwrap();
+                 if ix_converter.utf16_ix > glyph_utf16_ix {
+                     // We cannot reuse current index converter, as it can only seek forward. Restart the search.
+                     ix_converter = StringIndexConverter::new(text);
+@@ -1483,6 +1489,20 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn test_layout_line_places_a_sign_drawn_first_at_its_letters() {
++        let fonts = AppleTextSystem::new();
++        let font_id = fonts.font_id(&font("Helvetica")).unwrap();
++        let text = "क्षि ह";
++        let runs = [FontRun {
++            font_id,
++            len: text.len(),
++        }];
++        let layout = fonts.layout_line(text, px(16.), &runs);
++        assert_eq!(layout.closest_index_for_x(px(0.)), 0);
++        assert_eq!(layout.runs[0].glyphs[0].index, 0);
++    }
++
+     #[test]
+     fn test_layout_line_zwnj_insertion() {
+         let fonts = AppleTextSystem::new();
