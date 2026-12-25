@@ -3,13 +3,15 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { type Words, words } from '@althar/words'
 
 import { cx } from '../../lib/dom/cx'
+import { focusIsIdle } from '../../lib/dom/focusQuietly'
 import { Button } from '../Button/Button'
 import { Field, FieldError } from '../Field/Field'
 import s from './NoteForm.module.css'
 
 /*
  * A one-line note sent with an action: sending a change back, saying why.
- * It takes focus when it appears. Enter or the button sends it; sent empty,
+ * It takes focus when it appears; given back what didn't go through
+ * (`unsent`), only while nothing else has it. Enter or the button sends it; sent empty,
  * it says what is missing rather than greying the button out. Escape or
  * Cancel, from anywhere in the form, puts it away.
  */
@@ -23,20 +25,23 @@ export interface NoteFormProps {
   onCancel: () => void
   /** What the field starts with. */
   defaultValue?: string
+  /** What was written and didn't go through: there again to send, taking no focus from where the person went on to. */
+  unsent?: string
   /** Sending: the button says so and ignores presses. */
   pending?: boolean
   className?: string
   text?: Partial<NoteFormText>
 }
 
-export function NoteForm({ onSubmit, onCancel, defaultValue = '', pending = false, className, text }: NoteFormProps) {
+export function NoteForm({ onSubmit, onCancel, defaultValue = '', unsent, pending = false, className, text }: NoteFormProps) {
   const t = { ...noteFormText, ...text }
-  const [draft, setDraft] = useState(defaultValue)
+  const [draft, setDraft] = useState(unsent ?? defaultValue)
   const [missing, setMissing] = useState(false)
   const field = useRef<HTMLInputElement>(null)
   const errorId = useId()
+  const givenBack = useRef(unsent !== undefined)
   useEffect(() => {
-    field.current?.focus()
+    if (!givenBack.current || focusIsIdle()) field.current?.focus()
   }, [])
   return (
     <form
