@@ -680,13 +680,11 @@ mod tests {
 
     use super::*;
 
-    /// Moved to with the arrows, a match stays the one Return opens where another takes its place.
-    #[test]
-    fn the_match_moved_to_stays_lit_where_the_matches_change() {
-        let row = |id: &'static str, at: &'static str| ArtifactRow {
+    fn row(id: &'static str, title: &'static str, at: &'static str) -> ArtifactRow {
+        ArtifactRow {
             id: id.into(),
             name: "".into(),
-            title: "Plan".into(),
+            title: title.into(),
             kind: CanvasKind::Html,
             version: 1.,
             by: "".into(),
@@ -698,10 +696,15 @@ mod tests {
             drawing: false,
             stalled: false,
             fresh: false,
-        };
+        }
+    }
+
+    /// Moved to with the arrows, a match stays the one Return opens where another takes its place.
+    #[test]
+    fn the_match_moved_to_stays_lit_where_the_matches_change() {
         let rows = Rc::new(RefCell::new(vec![
-            row("a", "2026-03-03T10:00:00Z"),
-            row("b", "2026-03-02T10:00:00Z"),
+            row("a", "Plan", "2026-03-03T10:00:00Z"),
+            row("b", "Plan", "2026-03-02T10:00:00Z"),
         ]));
         let opened = Rc::new(RefCell::new(Vec::new()));
         let (now, opens) = (rows.clone(), opened.clone());
@@ -728,7 +731,7 @@ mod tests {
         harness::typed("Plan", cx);
         harness::keys("down", cx);
         rows.borrow_mut()
-            .insert(0, row("c", "2026-03-04T10:00:00Z"));
+            .insert(0, row("c", "Plan", "2026-03-04T10:00:00Z"));
         harness::frame(cx);
         harness::keys("enter", cx);
         assert_eq!(*opened.borrow(), ["b"]);
@@ -737,25 +740,9 @@ mod tests {
     /// Come back to by its key, the search has the words looked for before chosen: the next typed take their place.
     #[test]
     fn come_back_to_by_its_key_the_search_is_typed_over() {
-        let mut app = app();
-        let cx = open(&mut app, |_, _| {
-            let none = SharedString::default();
-            let canvases = vec![ArtifactRow {
-                id: "a".into(),
-                name: none.clone(),
-                title: "Sign-in".into(),
-                kind: CanvasKind::Markdown,
-                version: 1.,
-                by: none.clone(),
-                when: none,
-                at: "2026-11-10T14:32".into(),
-                open_comments: 0.,
-                picture: None,
-                saved: None,
-                drawing: false,
-                stalled: false,
-                fresh: false,
-            }];
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, |_, _| {
+            let canvases = vec![row("a", "Sign-in", "2026-11-10T14:32:00Z")];
             let view = Artifacts::new(
                 "artifacts",
                 ArtifactsProps {
@@ -767,24 +754,24 @@ mod tests {
                     error: None,
                 },
             );
-            div().w(gpui_kit::px(900.)).child(view).into_any_element()
+            div().w(px(900.)).child(view).into_any_element()
         });
-        frame(cx);
+        harness::frame(cx);
         let shown = |cx: &mut gpui_kit::VisualTestContext| {
-            nodes(cx)
+            harness::nodes(cx)
                 .into_iter()
                 .find_map(|node| node.node.value().map(str::to_owned))
         };
-        let search = nodes(cx)
+        let search = harness::nodes(cx)
             .into_iter()
             .find(|node| node.node.role() == Role::ComboBox)
             .expect("the search");
-        althar_kit::harness::click(search.bounds.center(), cx);
-        typed("sign", cx);
+        harness::click(search.bounds.center(), cx);
+        harness::typed("sign", cx);
         assert_eq!(shown(cx).as_deref(), Some("sign"));
-        keys("cmd-f ctrl-f", cx);
-        frame(cx);
-        typed("in", cx);
+        harness::keys("cmd-f ctrl-f", cx);
+        harness::frame(cx);
+        harness::typed("in", cx);
         assert_eq!(shown(cx).as_deref(), Some("in"));
     }
 }
