@@ -1,12 +1,12 @@
 # Stories that differ from the web
 
-All 3,050 stories in light and dark at 1x, on 25 December, native at b9b4b34b8. The web was taken whole at 20780bac4, and the stories of each component
-changed since once more. 2x was last counted whole at 34647db2d.
+All 3,063 stories in light and dark at 1x, on 25 December, native at 45b19c4c0. The web was taken whole at 20780bac4, and the stories of each component
+changed since once more. The 387 with a dialog were counted again with patches 217 and 219: no other fails, and three new ones, which close one in view, pass. 2x was last counted whole at 34647db2d.
 
 | | pass | accepted | fail |
 | --- | --- | --- | --- |
-| light | 2,987 | 40 | 23 |
-| dark | 2,988 | 41 | 21 |
+| light | 2,999 | 41 | 23 |
+| dark | 3,002 | 40 | 21 |
 
 23 stories fail somewhere, all but two of them in both themes. What is accepted is in `conformance/accepted.json`, 56 entries, each with its reason; an
 entry that only raises a threshold leaves its story counted as passing, so it isn't unused for that.
@@ -28,8 +28,8 @@ Judged by their numbers, not by eye. Where no cause is said, it wasn't looked fo
 - `setup-plansandreviews--changed`: the content is 1 px down in one frame of the web's.
 - `primitives-segmented--choosing-by-keyboard`, `setup-taskpreviews-planpreview--changing-the-setting`: the segments glide by up to 4 px and by a
   thirtieth of one otherwise, on their way.
-- `outputs-shipbutton--guide-edits`, `--guide-no-reviewer`: the guide's switch glides 0.16 px otherwise and its options a step behind; the dialog it opens is
-  named by the web alone.
+- `outputs-shipbutton--guide-edits`, `--guide-no-reviewer`: the guide's switch glides 0.16 px otherwise and its options a step behind. The dialog it opens
+  vanished as it closed, as most did; it fades now (patch 219).
 - `screens-whatsnew--narrow`: two bars of the log are half a pixel narrower.
 - `outputs-whatitmade--amended-feature`, `setup-agenttabs--turned-off`, `setup-taskfolders--remove-asks-first`, `thread-code--on-the-workbench`: native goes on
   naming a part that the web has let go.

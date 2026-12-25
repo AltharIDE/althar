@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { Dash } from '../../fixtures/world/Dash'
@@ -14,7 +15,8 @@ import {
   SHOT_SMALL,
   SHOT_UNSIZED,
 } from '../../fixtures/thread/shots'
-import { Lightbox } from './Lightbox'
+import { Button } from '../../primitives/Button/Button'
+import { Lightbox, type LightboxProps } from './Lightbox'
 
 const meta = {
   title: 'Thread/Lightbox',
@@ -168,6 +170,28 @@ export const Gallery: Story = {
     await expect(args.onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: SHOT_AFTER.name }))
     await userEvent.keyboard('{Escape}')
     await expect(args.onClose).toHaveBeenCalledOnce()
+  },
+}
+
+function Opened({ images }: Pick<LightboxProps, 'images'>) {
+  const [open, setOpen] = useState(true)
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>Look again</Button>
+      {open && <Lightbox images={images} onClose={() => setOpen(false)} />}
+    </>
+  )
+}
+
+/** Closed once it is all there, it fades. */
+export const Closing: Story = {
+  render: () => <Opened images={[SHOT_AFTER]} />,
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body)
+    await page.findByRole('dialog', { name: 'After' })
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    await userEvent.keyboard('{Escape}')
+    await expect(page.queryByRole('dialog')).toBeNull()
   },
 }
 

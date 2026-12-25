@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 11:57:37 +0000
+Subject: [PATCH] What is under a group that fades is seen through what it
+ holds
+
+A renderer that keeps its last frame tells what changed by what is drawn in each square, and what is under an opaque box
+there is hidden by it. In a group that fades as one nothing is: the copy of what was under it is laid back over all of
+it, so a change behind an opaque box in one was never drawn. Such a box hides nothing in a group.
+---
+ gpui/src/damage.rs | 39 ++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/gpui/src/damage.rs b/gpui/src/damage.rs
+index 5c0e2fb..2f2e999 100644
+--- a/gpui/src/damage.rs
++++ b/gpui/src/damage.rs
+@@ -291,6 +291,8 @@ fn items_of(
+         bounds
+     };
+     let nowhere = ContentMask::default;
++    // How many groups that fade as one what comes next is in: what is under them shows through all of it.
++    let mut groups = 0usize;
+     for batch in scene.batches() {
+         match batch {
+             PrimitiveBatch::Shadows(range) => items.extend(scene.shadows[range].iter().map(|it| {
+@@ -328,7 +330,7 @@ fn items_of(
+                     &it.content_mask,
+                     it.rounding,
+                 );
+-                item.plain = (it.plain()).map(|(inside, colour)| {
++                item.plain = (it.plain().filter(|_| groups == 0)).map(|(inside, colour)| {
+                     // The pixels all of which are.
+                     let [left, top, right, bottom] = sides(&inside);
+                     let corner = |x, y| point(ScaledPixels(x), ScaledPixels(y));
+@@ -443,6 +445,11 @@ fn items_of(
+             }
+             PrimitiveBatch::Backdrop(index) => {
+                 let backdrop = &scene.backdrops[index];
++                match backdrop.kind {
++                    BackdropKind::Blur => {}
++                    BackdropKind::Keep(_) => groups += 1,
++                    BackdropKind::LayBack { .. } => groups = groups.saturating_sub(1),
++                }
+                 let mut number = match backdrop.kind {
+                     BackdropKind::Blur => 0,
+                     BackdropKind::Keep(_) => 1,
+@@ -1085,6 +1092,36 @@ mod tests {
+         );
+     }
+ 
++    /// What is under a group shows through it, an opaque box in it too: as opaque as the group is.
++    #[test]
++    fn what_changes_under_an_opaque_box_of_a_group_is_drawn_again() {
++        let region = boxed(64., 64., 128., 128.);
++        let group = |kind| {
++            Primitive::Backdrop(Backdrop {
++                kind,
++                bounds: region,
++                content_mask: ContentMask { bounds: region },
++                ..Backdrop::default()
++            })
++        };
++        let with = |color| {
++            vec![
++                quad(boxed(80., 80., 10., 10.), color),
++                group(BackdropKind::Keep(0)),
++                quad(region, crate::blue()),
++                group(BackdropKind::LayBack {
++                    group: 0,
++                    from: 0,
++                    to: 0,
++                }),
++            ]
++        };
++        assert_eq!(
++            after(with(black()), with(crate::red())),
++            parts(&[[64, 64, 128, 128]])
++        );
++    }
++
+     #[test]
+     fn a_part_of_a_scene_is_what_touches_it() {
+         let whole = scene(vec![
