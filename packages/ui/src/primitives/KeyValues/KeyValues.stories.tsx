@@ -20,8 +20,8 @@ type Story = StoryObj<typeof meta>
 /** A value with nowhere to break, such as a path, breaks where its column ends. */
 export const LongWord: Story = {
   args: { items: [['Needs', LONG_WORD]] },
-  play: async ({ canvas }) => {
-    await keepsIn(canvas.getByRole('term').closest('dl')!)
+  play: async ({ canvasElement }) => {
+    await keepsIn(canvasElement)
   },
 }
 

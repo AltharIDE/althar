@@ -217,7 +217,7 @@ impl SheetView {
                     .style("left", "0px")
                     .style("width", format!("{wide}px"))
                     .style("height", format!("{high}px"))
-                    .element(althar_kit::foundations::picture::Picture::new(svg));
+                    .element(althar_kit::foundations::picture::Picture::new(svg).image());
                 let measure = {
                     let room = room.clone();
                     canvas(
