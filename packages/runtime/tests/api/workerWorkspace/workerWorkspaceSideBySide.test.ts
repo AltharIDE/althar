@@ -26,6 +26,7 @@ import { mirrorCanvases, readHomeCanvases } from '../../../src/api/workerWorkspa
 import { workerExecution, type WorkerLedger } from '../../../src/api/workerWorkspace/execution'
 import { heldCommits } from '../../../src/api/workerWorkspace/workerFolder'
 import { type WorkerOpening, WorkerPushFailed, type WorkerSetAside } from '../../../src/store/plans/workerExecution'
+import { holdOn } from '../../../src/store/plans/workerWait'
 import { repository, until } from '../../support/support'
 
 /*
@@ -115,6 +116,7 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
         return stopped
       },
       ownsRun: () => owns && !away.has(runId),
+      release: () => void away.add(runId),
       away: () => away.has(runId),
       // Its task's own folder, kept there: the workspace brings refs into it, and the task's branch goes up from it.
       ...(options.keepsFolders === true
@@ -1274,6 +1276,67 @@ it.live('says the workspace’s copy is behind where its worker stopped keeping 
     )
     service.kept!.lost(workerId, runId)
     assert.include(service.behind!(worktree), 'stopped keeping the task’s folder')
+  }),
+)
+
+it.live('reopens a retired lead beside another task’s terminal and releases both idle streams together for the update', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker({ keepsFolders: true })
+    const { ledger } = ledgerOf()
+    let update: 'waiting' | 'started' | 'current' | undefined
+    const pool: AgentWorkerPool = {
+      ...worker.pool,
+      update: () => {
+        update = 'waiting'
+        return true
+      },
+      updateOf: () => (update === undefined ? undefined : { state: update }),
+      list: (project) => worker.pool.list(project).map((one) => ({ ...one, busy: update === 'waiting' || update === 'started' })),
+      ranHere: (id, folder) => id === workerId && worker.asked.runs.some((run) => run.folderId === folder),
+    }
+    const service = workerExecution(
+      () => pool,
+      () => ledger,
+    )
+    const one = 'ws_' + 'a'.repeat(32)
+    const two = 'ws_' + 'b'.repeat(32)
+    const lead = { workerId, projectId, folderId: one, providerId: 'codex', worktree: repository(), toolPort: 3200 }
+    yield* Effect.scoped(service.open(lead))
+    yield* service.pushFrom!(push(lead.worktree))
+    yield* waitFor(() => worker.asked.stopped.length === 1)
+    const other = repository()
+    const terminal = yield* Scope.make()
+    yield* service.openTerminal!({
+      workerId,
+      projectId,
+      worktree: other,
+      directory: '',
+      cols: 80,
+      rows: 24,
+      output: () => undefined,
+      front: () => undefined,
+      opening: openingOf(other, two),
+    }).pipe(Scope.provide(terminal))
+    yield* service.update!(workerId)
+    assert.deepStrictEqual(holdOn(service, projectId, workerId, 'new'), { kind: 'updating' })
+    assert.isUndefined(holdOn(service, projectId, workerId, one))
+    yield* Effect.scoped(service.open(lead))
+    assert.deepStrictEqual(
+      worker.asked.runs.map((run) => run.folderId),
+      [one, two, one],
+    )
+    assert.strictEqual(worker.away.size, 0)
+    assert.isUndefined(holdOn(service, projectId, workerId, one))
+    assert.isTrue((yield* Effect.scoped(service.open(lead))).joined)
+    yield* Scope.close(terminal, Exit.void)
+    assert.strictEqual(worker.away.size, 2)
+    assert.lengthOf(worker.asked.stopped, 1)
+    update = 'started'
+    assert.deepStrictEqual(holdOn(service, projectId, workerId, one), { kind: 'updating' })
+    update = 'current'
+    assert.deepStrictEqual(holdOn(service, projectId, workerId, one), { kind: 'away' })
+    worker.away.clear()
+    assert.isUndefined(holdOn(service, projectId, workerId, one))
   }),
 )
 

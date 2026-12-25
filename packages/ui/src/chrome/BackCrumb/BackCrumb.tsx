@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
+import { useUnsent, type Went } from '../../lib/dom/unsent'
 import { Field } from '../../primitives/Field/Field'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
@@ -15,7 +16,8 @@ import s from './BackCrumb.module.css'
  * task this is. Given a way to rename it, the title is a button that turns
  * into a field in place: Enter keeps what was typed, Escape puts it back,
  * and leaving the field keeps it too, as a project's name does. A title
- * emptied is not kept.
+ * emptied is not kept; one that didn't go through is what the next rename
+ * opens on.
  */
 
 export type BackCrumbText = Words['kit']['chrome']['backCrumb']
@@ -35,8 +37,8 @@ export interface BackCrumbProps {
   shown?: string
   /** The title as the page's heading, at this rank, where the bar is all the head the page has. */
   titleLevel?: HeadingLevel
-  /** Renames it to a new title, trimmed and different from the one it has. Without it, the title is only read. */
-  onRename?: (title: string) => void
+  /** Renames it to a new title, trimmed and different from the one it has; false where that didn't go through. Without it, the title is only read. */
+  onRename?: (title: string) => Went
   /** How long a title may be. */
   maxLength?: number
   /** Whether the title is being edited, where the consumer starts that too (its menu); otherwise the crumb keeps track. */
@@ -69,13 +71,14 @@ export function BackCrumb({
   // What is typed while editing; the title itself until then.
   const [draft, setDraft] = useState('')
   const [problem, setProblem] = useState(false)
+  const [unsent, follow] = useUnsent()
   const field = useRef<HTMLInputElement>(null)
   // Set once the edit is over, so the blur of a field taken away doesn't keep it a second time.
   const finished = useRef(false)
   useEffect(() => {
     if (!editing) return
     finished.current = false
-    setDraft(title ?? '')
+    setDraft(unsent ?? title ?? '')
     setProblem(false)
     field.current?.focus()
     field.current?.select()
@@ -96,7 +99,7 @@ export function BackCrumb({
     }
     finished.current = true
     setEditing(false)
-    if (trimmed !== title) onRename?.(trimmed)
+    if (trimmed !== title && onRename !== undefined) follow(trimmed, onRename(trimmed))
   }
   const heading = (inside: ReactNode) =>
     titleLevel === undefined ? (
@@ -111,7 +114,7 @@ export function BackCrumb({
   const back = (
     <button type="button" className={s.back} onClick={onBack} aria-label={t.back(to)}>
       <Icon name="arrow" size={12} className={s.arrow} />
-      {to}
+      <span className={s.to}>{to}</span>
     </button>
   )
   return (

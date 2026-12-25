@@ -21,7 +21,9 @@ test('Althar’s tab: news after an update, What’s new and Coming next, and th
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repository(projects))
-    // The window last looked at 0.8.0's news: this Althar is an update from it.
+    // The window last looked at 0.8.0's news: this Althar is an update from it. Written only once the window has kept the
+    // version of its first launch, which it does once its runtime says it (useNews): written before, it would go under that.
+    await page.waitForFunction(() => window.localStorage.getItem('althar.news') !== null)
     await page.evaluate(() => window.localStorage.setItem('althar.news', JSON.stringify({ seen: '0.8.0' })))
     await page.reload()
 

@@ -10,7 +10,7 @@ import type { ProjectSettingsModel } from './useProjectSettings'
  * The notes a project's coordinator keeps (ADR-031), newest first, each
  * saying who kept it and when; one is said in the person's words, or dropped
  * when it no longer holds, from its card, and goes back as it was, saying
- * why, where that didn't hold.
+ * why, where that didn't hold: open on what the person said of it, to say again.
  */
 
 export const text = words.app.settings.notes
@@ -28,6 +28,8 @@ export function NotesSection({ model }: { model: ProjectSettingsModel }) {
     <ProjectNotes
       notes={model.notes.toReversed().map((note) => keptOf(note))}
       onEdit={(id, body) => void model.editNote(id, body)}
+      unsent={model.notesUnsent}
+      onPutBack={model.putNoteBack}
       onRemove={(id) => void model.dropNote(id)}
       limit={NOTE_LENGTH}
       {...(model.noteFailed === null ? {} : { error: model.noteFailed })}

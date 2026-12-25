@@ -150,6 +150,7 @@ interface Page {
   covered: boolean
   pointing: Promise<Pointed | null> | null
   line: PageLine | null
+  previewFiles: number
   pins: ReadonlyArray<PagePin>
   hiddenSince: number
   /* What the page is emulated as now: a device at a scale, or nothing; and whether that is a touch screen's. */
@@ -208,6 +209,7 @@ const sessionFor = (
   owner: Owner,
   options: PagesOptions,
   refused: (contents: WebContents, line: PageLine) => void,
+  loaded: (contents: WebContents) => void,
   failed: (webContentsId: number | undefined, text: string) => void,
 ): Session => {
   const partition = partitionOf(owner)
@@ -228,12 +230,23 @@ const sessionFor = (
       })
       answer({ requestHeaders: secret === null ? details.requestHeaders : { ...details.requestHeaders, [PREVIEW_HEADER]: secret } })
     })
-  // What fails to load is the lead's to read (page_logs): a request that ended in an error, or in a status of 400 or more. A load someone cancelled isn't a failure.
+  // The worker can serve hundreds of modules before the first paint. Count what arrives and surface
+  // a failed script or stylesheet on the page itself. Its error response can't be seen in the document.
+  const asset = (details: Electron.OnCompletedListenerDetails | Electron.OnErrorOccurredListenerDetails, ok: boolean) => {
+    const contents = details.webContents
+    if (tunnels === undefined || contents === undefined || contents.isDestroyed()) return
+    const run = tunnels.runOf(details.url)
+    if (run === null || tunnels.runOf(contents.getURL())?.id !== run.id) return
+    if (ok) loaded(contents)
+    else if (details.resourceType === 'script' || details.resourceType === 'stylesheet') refused(contents, { kind: 'preview' })
+  }
   made.webRequest.onErrorOccurred((details) => {
     if (details.error === 'net::ERR_ABORTED') return
+    asset(details, false)
     failed(details.webContentsId, `${details.method} ${details.url} failed: ${details.error}`)
   })
   made.webRequest.onCompleted((details) => {
+    asset(details, details.statusCode < 400)
     if (details.statusCode < 400) return
     const status = details.statusLine.replace(/^HTTP\/[\d.]+\s*/, '').trim()
     failed(details.webContentsId, `${details.method} ${details.url} answered ${status === '' ? details.statusCode : status}`)
@@ -328,7 +341,7 @@ export const startPages = (options: PagesOptions) => {
     return {
       owner: page.owner.id,
       address,
-      ...(run === null ? {} : { run }),
+      ...(run === null ? {} : { run, previewFiles: page.previewFiles }),
       title: page.contents.getTitle(),
       loading: page.contents.isLoading(),
       back: history.canGoBack(),
@@ -493,6 +506,13 @@ export const startPages = (options: PagesOptions) => {
         const page = byContents(contents)
         if (page !== undefined) said(page, line)
       },
+      (contents) => {
+        const page = byContents(contents)
+        if (page === undefined || !contents.isLoading()) return
+        page.previewFiles++
+        // A burst of modules only needs a few updates in the window.
+        if (page.previewFiles % 10 === 0) tell(page)
+      },
       (id, text) => {
         // A session is one owner's alone, so a request nobody owns (a worker's) is still its page's.
         const page = [...pages.values()].find((one) => !one.contents.isDestroyed() && one.contents.id === id) ?? pages.get(owner.id)
@@ -530,6 +550,7 @@ export const startPages = (options: PagesOptions) => {
       covered: false,
       pointing: null,
       line: null,
+      previewFiles: 0,
       pins: [],
       hiddenSince: 0,
       emulating: null,
@@ -577,6 +598,7 @@ export const startPages = (options: PagesOptions) => {
       if (!event.isMainFrame || event.isSameDocument) return
       // One a document in the page started never goes as where Althar sent it (workerTunnels.ts).
       if (event.initiator != null) options.tunnels?.settled(page.owner.id)
+      page.previewFiles = 0
       page.starting = event.url
       // A new page clears what was said of the last, and ends pointing at it.
       page.line = null

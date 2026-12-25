@@ -1,3 +1,7 @@
+import { formats } from '../../../formats'
+
+const { number, plural } = formats('en-GB')
+
 /** A project's status line of runs and terminals, and its drawer. */
 const foot = {
   label: 'Runs and terminals',
@@ -55,6 +59,9 @@ const pageView = {
   download: (name: string) => `${name} wasn’t downloaded here.`,
   downloadOutside: 'Download in your browser',
   failed: (host: string) => `${host === '' ? 'The page' : host} didn’t answer.`,
+  previewLoading: (n: number) =>
+    plural(n, { one: 'Loading preview… 1 file received', other: `Loading preview… ${number(n)} files received` }),
+  previewFailed: 'The preview couldn’t load a file it needs. Check the run’s output.',
   gone: 'The page stopped.',
   reload: 'Reload',
   /** A run the page shows, once it ended or was stopped: where it answered no longer does. */

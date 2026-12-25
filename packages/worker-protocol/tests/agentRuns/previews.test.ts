@@ -59,6 +59,15 @@ describe('a worker’s preview', () => {
     await new Promise((resolve) => duplex.once('end', resolve))
   })
 
+  it('cancels the worker stream when the browser leaves, even in the middle of a large module', async () => {
+    const { call, duplex } = await opened()
+    for (let at = 0; at < 100 && !call.paused; at++) send(call, { case: 'data', value: Buffer.alloc(2_048) })
+    expect(call.paused).toBe(true)
+    duplex.destroy()
+    await nextTurn()
+    expect(ended(call)).toEqual([{ code: status.CANCELLED, message: 'The worker preview was closed.' }])
+  })
+
   it('waits for whichever side is slower', async () => {
     const { call, duplex } = await opened()
     call.write = (bytes: Buffer) => (call.written.push(bytes), false)

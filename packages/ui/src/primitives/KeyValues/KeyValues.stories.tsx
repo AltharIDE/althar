@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
+import { LONG_WORD, keepsIn } from '../../storybook/longWord'
 import { States } from '../../storybook/States'
 import { KeyValues } from './KeyValues'
 
@@ -15,6 +16,14 @@ const meta = {
 } satisfies Meta<typeof KeyValues>
 export default meta
 type Story = StoryObj<typeof meta>
+
+/** A value with nowhere to break, such as a path, breaks where its column ends. */
+export const LongWord: Story = {
+  args: { items: [['Needs', LONG_WORD]] },
+  play: async ({ canvasElement }) => {
+    await keepsIn(canvasElement)
+  },
+}
 
 /** Narrow keys: a narrower key column, for short keys. */
 export const AllStates: Story = {

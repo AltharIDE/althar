@@ -1,10 +1,11 @@
 import { Dialog } from 'radix-ui'
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
+import { halfWritten, useHalfWritten } from '../../lib/dom/halfWritten'
 import { formatOf, isShownFormat, isWrittenFormat } from '../../lib/files/formats'
 import { Path } from '../../primitives/Path/Path'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
@@ -33,8 +34,10 @@ import {
   LineCommentNote,
   type LineCommentsText,
   lineCommentsText,
+  pickedAgain,
   pickedLines,
   type ViewedComment,
+  writtenNote,
 } from '../LineComments/LineComments'
 import { ChangeRange, type ChangeRangeProps, SINCE_BASE } from './ChangeRange'
 import s from './ChangeView.module.css'
@@ -196,6 +199,8 @@ export interface ChangeViewProps {
    * macOS, so the view stays below that row; none: it may reach the top.
    */
   lights?: 'space' | 'none'
+  /** What is being written on its lines is kept under this name while it is closed, its own among every view's. */
+  memory?: string
   text?: Partial<ChangeViewText>
 }
 
@@ -234,6 +239,7 @@ export function ChangeView({
   markdown,
   viewer,
   lights = 'none',
+  memory,
   text,
 }: ChangeViewProps) {
   const t = { ...changeViewText, ...text }
@@ -258,6 +264,9 @@ export function ChangeView({
   const current = files.find((file) => file.path === selected) ?? files[0]
   const on = findings.find((one) => one.id === finding)
   // How each markdown file is shown, where the person chose: a page, a page with its change marked, or its diff.
+  // What is being written on each file's lines, so going to another file and back finds it, and closing it too.
+  const [writings] = useState(() => halfWritten<FileWritings>(memory) ?? fileWritings())
+  useHalfWritten(memory, writings)
   const [chosen, setChosen] = useState<ReadonlyMap<string, PageWay>>(new Map())
   // On what isn't about a file: where the finding you're on is about none, until a file is picked.
   const [apart, setApart] = useState(on !== undefined && on.path === null)
@@ -554,6 +563,7 @@ export function ChangeView({
                   <FileBody
                     key={current.path}
                     since={since}
+                    writing={writings.of(current.path)}
                     file={current}
                     view={view}
                     notes={notes}
@@ -598,11 +608,58 @@ function FindingMark({ here, t }: { here: readonly ViewedFinding[]; t: ChangeVie
   )
 }
 
+/** The lines of a file not read yet: the same each time it is drawn. */
+const NO_LINES: readonly DiffLine[] = []
+/** The lines picked to comment on, in the lines they were picked in. */
+interface Picking {
+  readonly lines: readonly DiffLine[]
+  readonly anchor: number
+  readonly focus: number
+}
+
+/** What is being written on a file's lines, kept while another file is on show. */
+const fileWriting = () => {
+  const written = writtenNote()
+  let picking: Picking | null = null
+  let editing: string | null = null
+  return {
+    written,
+    hold: (now: { readonly picking: Picking | null; readonly editing: string | null }) => {
+      picking = now.picking
+      editing = now.editing
+    },
+    /** The box as it was left, where something is written in it. */
+    left: () => ({
+      picking: (written.read(NEW)?.note.trim() ?? '') === '' ? null : picking,
+      editing: editing === null || written.read(editing) === undefined ? null : editing,
+    }),
+  }
+}
+type FileWriting = ReturnType<typeof fileWriting>
+
+/** Each file's, by its path. */
+const fileWritings = () => {
+  const files = new Map<string, FileWriting>()
+  return {
+    of: (path: string): FileWriting => {
+      const has = files.get(path) ?? fileWriting()
+      files.set(path, has)
+      return has
+    },
+  }
+}
+
+type FileWritings = ReturnType<typeof fileWritings>
+
+/** A comment not gathered yet, among those being written. */
+const NEW = 'new'
+
 function FileBody({
   since,
+  writing,
   file,
   view,
-  notes: found,
+  notes: raised,
   comments,
   comment,
   next,
@@ -619,6 +676,8 @@ function FileBody({
 }: {
   /** Measured from a point other than the base: its old lines are numbered as the file was then. */
   since: boolean
+  /** What was being written on its lines, and is as it is left. */
+  writing: FileWriting
   file: ViewedFile
   view: FileView
   notes: readonly DiffNote[]
@@ -642,47 +701,73 @@ function FileBody({
   onRemoveComment?: (id: string) => void
 }) {
   // The lines picked to comment on, by their place in the lines they were picked in: from the line first picked to the
-  // one last picked, Shift moving the last. Lines read again, as the change moves, leave nothing picked, so a comment is
-  // never made on lines other than those it showed. And the comment waiting to go that is open again in its box.
-  const lines = view.state === 'ready' ? view.lines : []
-  const [picking, setPicking] = useState<{ readonly lines: readonly DiffLine[]; readonly anchor: number; readonly focus: number } | null>(
-    null,
+  // one last picked, Shift moving the last. Lines read again, as the change moves, have the same ones picked where they
+  // are now, and where they aren't there any more the box stands over the file: a comment is never made on lines other
+  // than those it showed, and what is being written stays. And the comment waiting to go that is open again in its box.
+  const lines = view.state === 'ready' ? view.lines : NO_LINES
+  const { written } = writing
+  const [picking, pickAt] = useState(() => writing.left().picking)
+  const [editing, edit] = useState(() => writing.left().editing)
+  useEffect(() => writing.hold({ picking, editing }), [writing, picking, editing])
+  const setPicking = (next: null) => {
+    written.clear(NEW)
+    pickAt(next)
+  }
+  const setEditing = (next: string | null) => {
+    if (editing !== null) written.clear(editing)
+    edit(next)
+  }
+  const first = useMemo(
+    () => (picking === null ? null : { from: Math.min(picking.anchor, picking.focus), to: Math.max(picking.anchor, picking.focus) }),
+    [picking],
   )
-  const [editing, setEditing] = useState<string | null>(null)
-  const pick: DiffPick | null =
-    picking === null || picking.lines !== lines
-      ? null
-      : { from: Math.min(picking.anchor, picking.focus), to: Math.max(picking.anchor, picking.focus) }
-  const setPick = (next: null) => setPicking(next)
-  // Lines only taken out, in a diff since a point, are numbered as the file was then, not as the base: not picked.
-  const picked = pick === null ? null : ((found) => (since && found?.side === 'old' ? null : found))(pickedLines(lines, pick))
+  const found = useMemo(
+    () => (picking === null || first === null ? null : picking.lines === lines ? first : pickedAgain(picking.lines, first, lines)),
+    [picking, first, lines],
+  )
+  // Lines only taken out, in a diff since a point, are numbered as the file was then, not as the base: none is picked there,
+  // and a comment begun on such lines of the whole change stands over the file, by the numbers they have in the base.
+  const takesOut = (now: readonly DiffLine[], at: DiffPick) => since && pickedLines(now, at)?.side === 'old'
+  const pick = found !== null && takesOut(lines, found) ? null : found
+  const picked = picking === null || first === null ? null : pick === null ? pickedLines(picking.lines, first) : pickedLines(lines, pick)
   const onPick =
     onComment === undefined
       ? undefined
       : (at: number, extend: boolean) => {
-          setEditing(null)
-          setPicking((now) => {
-            const current = now !== null && now.lines === lines ? now : null
-            if (extend && current !== null) return { ...current, focus: at }
-            return current?.anchor === at && current.focus === at ? null : { lines, anchor: at, focus: at }
+          if (!extend && takesOut(lines, { from: at, to: at })) return
+          if (editing !== null) setEditing(null)
+          if (!extend && pick?.from === at && pick.to === at) return setPicking(null)
+          // Taken to another line, the box goes there with what is written in it, and the focus.
+          written.press(NEW)
+          pickAt((now) => {
+            const anchored = () => {
+              if (!extend || now === null) return at
+              if (now.lines === lines) return now.anchor
+              const here = pickedAgain(now.lines, { from: Math.min(now.anchor, now.focus), to: Math.max(now.anchor, now.focus) }, lines)
+              return here === null ? at : now.anchor <= now.focus ? here.from : here.to
+            }
+            const anchor = anchored()
+            return takesOut(lines, { from: Math.min(anchor, at), to: Math.max(anchor, at) }) ? now : { lines, anchor, focus: at }
           })
         }
   const ct = { ...lineCommentsText, ...t.comments }
   // One on lines the whole change took out sits above a diff since a point, whose old lines are numbered otherwise.
   const takenOut = since ? comments.filter((one) => one.line !== null && one.side === 'old') : []
   const said: DiffNote[] = comments.flatMap((one) =>
-    one.line === null || takenOut.includes(one)
+    (one.line === null || takenOut.includes(one)) && editing !== one.id
       ? []
       : [
           {
             key: `comment-${one.id}`,
-            line: one.line,
+            line: one.line ?? 0,
             old: one.side === 'old',
             node:
               editing === one.id && onEditComment !== undefined ? (
                 <LineCommentBox
                   lines={ct.lines(one.side, one.start, one.end)}
                   n={one.n ?? next}
+                  of={one.id}
+                  written={written}
                   defaultValue={one.note}
                   existing
                   text={t.comments}
@@ -713,40 +798,50 @@ function FileBody({
         ],
   )
   const box: DiffNote[] =
-    pick === null || picked === null || onComment === undefined
+    picked === null || onComment === undefined
       ? []
       : [
           {
             key: 'comment-new',
             line: 0,
-            at: Math.max(pick.from, pick.to),
+            ...(pick === null ? {} : { at: pick.to }),
             node: (
               <LineCommentBox
                 lines={ct.lines(picked.side, picked.start, picked.end)}
                 n={next}
                 text={t.comments}
+                of={NEW}
+                written={written}
                 onSubmit={(note) => {
                   onComment({ path: file.path, ...picked, note })
-                  setPick(null)
+                  setPicking(null)
                 }}
-                onCancel={() => setPick(null)}
+                onCancel={() => setPicking(null)}
               />
             ),
           },
         ]
-  const notes = [...found, ...said, ...box]
+  // What is written on lines that aren't among those shown, or are being read again, stands over the file until they are.
+  const edited = editing === null ? undefined : comments.find((one) => one.id === editing)
+  const over = [
+    ...(pick === null ? box : []),
+    ...(edited !== undefined && (edited.line === null || view.state === 'loading' || takenOut.includes(edited))
+      ? said.filter((one) => one.key === `comment-${edited.id}`)
+      : []),
+  ]
+  const notes = [...raised, ...said, ...box]
   // Comments whose lines are gone from the file's change: above it, saying so; and, since a point, those on lines taken out.
   const gone = (
     <>
       <EarlierLineNotes
-        comments={comments.filter((one) => one.line === null)}
+        comments={comments.filter((one) => one.line === null && one.id !== editing)}
         current={comment}
         text={t.comments}
         onRemove={onRemoveComment}
         caption={t.commentsGone}
       />
       <EarlierLineNotes
-        comments={takenOut.map((one) => ({ ...one, line: null }))}
+        comments={takenOut.filter((one) => one.id !== editing).map((one) => ({ ...one, line: null }))}
         current={comment}
         text={t.comments}
         onRemove={onRemoveComment}
@@ -760,6 +855,13 @@ function FileBody({
   const alone = notes.length > 0 && (
     <div className={s.apart}>
       {notes.map((note) => (
+        <div key={note.key}>{note.node}</div>
+      ))}
+    </div>
+  )
+  const writes = over.length > 0 && (
+    <div className={s.apart}>
+      {over.map((note) => (
         <div key={note.key}>{note.node}</div>
       ))}
     </div>
@@ -794,6 +896,7 @@ function FileBody({
       return (
         <>
           {gone}
+          {writes}
           <p className={s.quiet}>
             <Spinner size="small" />
             {t.loading}
@@ -854,13 +957,14 @@ function FileBody({
       return (
         <>
           {gone}
+          {writes}
           <Diff
             lines={view.lines}
             label={file.path}
             path={file.path}
             oldNumbers
             fold={3}
-            notes={notes}
+            notes={notes.filter((one) => !over.includes(one))}
             className={s.diff}
             {...(onPick === undefined ? {} : { onPick, picked: pick })}
           />

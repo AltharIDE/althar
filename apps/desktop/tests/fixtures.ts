@@ -1499,7 +1499,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
 }
 
 /** The app's preferences as a main process would keep them: where each starts, then each change. */
-const keptPreferences = (): Pick<Host, 'preferences' | 'setPreference'> => {
+const keptPreferences = (): Pick<Host, 'preferences' | 'setPreference' | 'onPreferences'> => {
   let kept: AppPreferences = DEFAULT_PREFERENCES
   return {
     preferences: vi.fn(async () => kept),
@@ -1507,6 +1507,7 @@ const keptPreferences = (): Pick<Host, 'preferences' | 'setPreference'> => {
       kept = { ...kept, [key]: value }
       return kept
     }),
+    onPreferences: vi.fn(() => () => {}),
   }
 }
 

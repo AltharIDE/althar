@@ -292,6 +292,8 @@ export interface WorkerAdmin {
 }
 
 export interface WorkerExecutionPlatform {
+  /** A returning task can join or reopen its folder, or is waiting for its kept run to reconnect. */
+  readonly resumeOf?: (workerId: string, folderId: string) => 'ready' | 'away' | undefined
   /** Agent programs installed on the workspace, for the workers it manages. */
   readonly wantAgents?: (ids: ReadonlyArray<string>) => void
   /**

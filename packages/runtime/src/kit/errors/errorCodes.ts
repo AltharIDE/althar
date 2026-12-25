@@ -5,6 +5,7 @@ import { products } from '@althar/connectors'
 import { Option, Schema } from 'effect'
 
 import { redacted } from '../git/gitSaid'
+import { saysFull } from './diskFull'
 
 /*
  * The code of an error the runtime tells a client of (docs/plans/refactor.md, 3.6): its stable name and the facts
@@ -54,7 +55,6 @@ const BARE = [
   'NothingToWaitFor',
   'NotHeld',
   'RulesChanged',
-  'GitFailed',
   'OutwardUncertain',
   'DraftUntitled',
   'CommandIdReused',
@@ -131,6 +131,9 @@ const made = (error: unknown): unknown => {
   const tag = fieldOf(error, '_tag')
   if ((BARE as ReadonlyArray<unknown>).includes(tag)) return { _tag: tag }
   switch (tag) {
+    // The store's own failures say nothing to a person, but for the one they can put right.
+    case 'SqlError':
+      return saysFull(error) ? { _tag: 'DiskFull' } : undefined
     case 'NotFound': {
       const kind = text(error, 'kind')
       const what = Object.hasOwn(gone, kind) ? gone[kind] : undefined
@@ -190,10 +193,14 @@ const made = (error: unknown): unknown => {
         ...(why === 'repositories_inside' && Array.isArray(fieldOf(error, 'names')) ? { names: strings(error, 'names') } : {}),
       }
     }
+    case 'GitFailed': {
+      const on = text(error, 'missing')
+      return on === '' ? { _tag: tag } : { _tag: 'GitMissing', on }
+    }
     case 'CloneRefused':
       return {
         _tag: tag,
-        why: oneOf(fieldOf(error, 'reason'), ['sso', 'not_found'], 'failed'),
+        why: oneOf(fieldOf(error, 'reason'), ['sso', 'not_found', 'unreachable'], 'failed'),
         remote: text(error, 'remote'),
         host: text(error, 'host'),
       }

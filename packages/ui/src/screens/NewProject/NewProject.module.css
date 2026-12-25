@@ -33,6 +33,7 @@
   width: 100%;
   max-width: 380px;
   margin-top: -60px;
+  min-width: 0;
 }
 .mark,
 .blank {
@@ -93,6 +94,7 @@
   line-height: 1.45;
 }
 .made {
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -107,7 +109,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .noHost {
   flex: none;
@@ -349,6 +351,7 @@
 .in {
   color: var(--t-3);
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .more {
   margin: 6px 0 0;
