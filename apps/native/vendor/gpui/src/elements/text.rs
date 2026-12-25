@@ -663,7 +663,7 @@ impl TextMeasure {
         available_space: Size<crate::AvailableSpace>,
         final_layout: bool,
         window: &mut Window,
-        cx: &mut App,
+        _cx: &mut App,
     ) -> Size<Pixels> {
         let Self {
             text,
@@ -745,7 +745,9 @@ impl TextMeasure {
         let (text, runs) = if let Some(truncate_width) = truncate_width {
             // Taking a wrapper from the pool locks it twice and moves its
             // character width cache around, so only do it when truncating.
-            let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
+            let mut line_wrapper = window
+                .text_system()
+                .line_wrapper(text_style.font(), font_size);
             if let Some(max_lines) = text_style.line_clamp
                 && let Some(wrap_width) = wrap_width
             {

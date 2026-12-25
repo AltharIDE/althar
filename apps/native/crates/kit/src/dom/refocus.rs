@@ -62,7 +62,8 @@ pub fn takes_lost_focus(
             }));
         });
     }
-    if opened {
+    // Once the part has the focus, nothing that opened it still holds it: put down from here on, it stays down.
+    if opened && !to.is_focused(window) {
         let until = cx.background_executor().now() + LEAVING;
         waiting.update(cx, |waiting, _| waiting.leaving = Some(until));
     }
@@ -70,6 +71,7 @@ pub fn takes_lost_focus(
         return;
     }
     if !window.focus_stands() {
+        waiting.update(cx, |waiting, _| waiting.leaving = None);
         return focus_in_view(to, window, cx);
     }
     waiting.update(cx, |waiting, _| waiting.moved = true);

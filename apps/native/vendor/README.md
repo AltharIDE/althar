@@ -835,6 +835,16 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     at many sizes stood a pixel lower than its, and a row of two sizes on one baseline was a pixel taller. The app says where
     it is so (`gpui::keep_descenders`), which the gallery's captures, set as headless Chromium sets them, don't. What
     is kept of a painted line for a test says its baseline by the display's pixels, as it is drawn.
+202. **A font is set at the size Chromium cuts it to** (`gpui`, `gpui_renderer_wgpu`). Blink keeps its fonts by hundredths of
+    a device pixel, cut and cut again (`FontDescription::EffectiveFontSize`, `FontCacheKey::PrecisionMultiplier`), and on
+    Linux Skia cuts to the 64ths of one that a font is scaled by. A window's text system asks for that size of all it sets
+    and measures, `ch` too (`PlatformTextSystem::scaled_font_size`). At a scale between whole ones a line was up to 0.2%
+    wider than its, so it wrapped elsewhere. Read from Chromium on Linux at every hundredth from 8 to 40px; Windows and
+    macOS have the cut to hundredths, which is Blink's own, and it is not measured there.
+203. **Scrollbars and a growing field are measured in the display's whole pixels** (`gpui`, `gpui-base`). A scrollbar's
+    thickness and how far in its thumb is are rounded to them, as Chromium's theme has them: 10px are 13 of them at a
+    scale of 1.25, which moved what was centred beside one. A field that grows can be held at a browser's `scrollHeight`,
+    no more than some height, as a page's script holds one (`grow_by_scroll_height`).
 
 ### What the patches don't do yet
 

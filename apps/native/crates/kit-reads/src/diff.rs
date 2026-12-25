@@ -1046,10 +1046,10 @@ fn near(places: &[(usize, f32, f32)], (top, foot): (f32, f32), reach: f32) -> BT
 }
 
 /// How far out of a view `screen` high a strip is drawn: no further than it, as one that moves is drawn again; but a screen
-/// where something reads the page whole.
+/// and a half where something reads the page whole, as far as Chromium draws what is `content-visibility: auto`.
 fn reach(screen: f32, window: &Window) -> f32 {
     match window.is_read_whole() {
-        true => screen,
+        true => screen * 1.5,
         false => 0.,
     }
 }
