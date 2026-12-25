@@ -1,7 +1,16 @@
 import { words } from '@althar/words'
 import { useRef, useState } from 'react'
 
-import type { AgentStatus, ChangeSummary, PlanStep, Product, ProjectWorker, TaskEnd as End, WorksIn as Where } from '@althar/contracts'
+import type {
+  AgentStatus,
+  ChangeSummary,
+  PlanStep,
+  Product,
+  ProjectWorker,
+  ShortUsage,
+  TaskEnd as End,
+  WorksIn as Where,
+} from '@althar/contracts'
 import { AsideCard, AsideState, type IssueRefProps, type LaunchStep, PresetOffer, TaskCard, TaskLaunch } from '@althar/ui/coordinator'
 import { device } from '@althar/ui/device'
 import { TaskEnd, TaskStatus, taskStatusText, WorksIn } from '@althar/ui/foundations'
@@ -141,6 +150,20 @@ const fromOf = (card: TaskCardContent): IssueRefProps | undefined => {
   return { ...refOf(card.issue), ...(also.length === 0 ? {} : { also }) }
 }
 
+/** Under a step whose model is short of usage: what is left, and what the project's rule then does. */
+const shortOf = (short: ShortUsage | undefined): Pick<LaunchStep, 'short'> =>
+  short === undefined
+    ? {}
+    : {
+        short: words.app.projects.card.short(
+          Math.floor(short.leftPercent),
+          words.app.settings.plan.limit(words.app.settings.plan.limitOf[short.kind], short.label ?? ''),
+          short.resetsAt === null ? null : clock(short.resetsAt),
+          short.rule,
+          short.atStart,
+        ),
+      }
+
 /**
  * The plan's steps as the kit shows them, by model; the agent's id rides on
  * the model's runtime. A review of someone else's pull request has one, its
@@ -155,6 +178,8 @@ const launchSteps = (
   leadElsewhere = false,
 ): ReadonlyArray<LaunchStep> =>
   plan.steps.map((step) => ({
+    // Said only of the model it was read for: one picked instead drops it at once, and the runtime's next copy says any of its own.
+    ...shortOf(plan.short?.find((one) => one.step === step.key && one.agentId === step.agentId && one.model === step.model)),
     id: step.key,
     label: text.label[reviews ? 'review' : step.key],
     agents: [named(step.agentId, step.model)],

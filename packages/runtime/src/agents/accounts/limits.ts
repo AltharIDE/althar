@@ -15,7 +15,7 @@ import { SqlClient, type SqlError } from 'effect/sql'
 import { type Account, Accounts } from './accounts'
 import { Agents } from '../../store/instance/config'
 import { NotFound } from '../../kit/errors/errors'
-import { accountsOf, accountStrategyOf, Policies, usageLimitOf } from '../../policy/policies'
+import { accountsOf, accountStrategyOf, Policies, type UsageLimit, usageLimitOf } from '../../policy/policies'
 import { timestamp } from '../../store/records/records'
 import { SignIns } from './signIns'
 import { type AgentModels, Models, takesWork } from '../models/models'
@@ -82,6 +82,12 @@ const UNKNOWN_RESET = Duration.hours(1)
 /** Under this share of its tightest window left, an account is nearly out: new steps go elsewhere, as the project's rule says. */
 export const NEARLY_OUT = 5
 
+/**
+ * Under this share left, a plan that names the agent says so, on its card and to the coordinator (`short`). Only a warning:
+ * where a step goes is NEARLY_OUT's to say.
+ */
+export const SHORT = 10
+
 /** How much room an account's plan has: its tightest window as last read. */
 export interface Room {
   readonly agentId: string
@@ -93,6 +99,15 @@ export interface Room {
   /** The agent's name for the window, where it gave one: a model's. */
   readonly label: string | null
 }
+
+/** The room of an agent short of usage, and what the project does with work on it once it is out. */
+export interface Short extends Room {
+  readonly rule: UsageLimit
+}
+
+/** Whether two resets are one: an agent's error gives its reset to the second, a reading to the millisecond, a moment apart. */
+const sameReset = (one: string | null, other: string | null): boolean =>
+  one !== null && other !== null && Math.abs(Date.parse(one) - Date.parse(other)) < 60_000
 
 /** A window as a sentence names it: "five-hour limit", "weekly Opus limit". */
 export const windowWords = (room: Pick<Room, 'kind' | 'label'>): string => {
@@ -334,6 +349,13 @@ export class Limits extends Context.Service<
      * room left, to say how little; none where any has room, or isn't read.
      */
     nearlyOut(agentId: string, projectId?: string, model?: string): Effect.Effect<Option.Option<Room>, Failure>
+    /**
+     * Whether work planned on the agent would find it short of usage: every account it could run on here has under SHORT
+     * percent left as last read, or is out (then with none left, until it is back). The one with the most room, to say how
+     * little; none where any has more, or isn't read. It asks nothing afresh, neither a sign-in nor a plan's usage, so what
+     * shows it never waits. With it, the project's rule, which says what its steps then do.
+     */
+    short(agentId: string, projectId: string, model?: string): Effect.Effect<Option.Option<Short>, Failure>
     /**
      * The account a session on the agent runs on, of those the project
      * allows and, where the model is named, not known not to offer it: the
@@ -873,6 +895,38 @@ export class Limits extends Context.Service<
           return Option.fromUndefinedOr(low.toSorted((a, b) => b.leftPercent - a.leftPercent)[0])
         })
 
+      const short = (agentId: string, projectId: string, model?: string) =>
+        Effect.gen(function* () {
+          const open: Array<Account> = []
+          for (const account of yield* allowed(agentId, projectId))
+            if ((yield* signIns.cached(account))?.status !== 'signed_out') open.push(account)
+          const lacking = model === undefined ? [] : yield* models.lacking(agentId, model)
+          const found: Array<{ readonly room: Room; readonly until: string }> = []
+          // As `runnable`: where the project doesn't rotate, only the first can take the work.
+          for (const account of (yield* rotating(projectId)) ? open : open.slice(0, 1)) {
+            if (lacking.includes(account.id)) continue
+            const out = Option.getOrUndefined(yield* outOf(account))
+            const room = Option.getOrUndefined(yield* roomOf(account, model))
+            if (out !== undefined) {
+              // Nothing is left whatever was read last, if anything was. The limit it ran out of is named only where the reading
+              // is of that very window, by its reset: the tightest one read may be another.
+              const { kind, label } =
+                room !== undefined && sameReset(room.resetsAt, out.resetsAt) ? room : { kind: 'other' as const, label: null }
+              found.push({
+                room: { agentId, accountId: account.id, leftPercent: 0, resetsAt: out.resetsAt, kind, label },
+                until: out.until,
+              })
+              continue
+            }
+            if (room === undefined || room.leftPercent >= SHORT) return Option.none<Short>()
+            found.push({ room, until: '' })
+          }
+          // The most room, or, with every one out, the first back, as `out` picks it.
+          const [most] = found.toSorted((a, b) => b.room.leftPercent - a.room.leftPercent || a.until.localeCompare(b.until))
+          if (most === undefined) return Option.none<Short>()
+          return Option.some<Short>({ ...most.room, rule: usageLimitOf((yield* policies.current(projectId as ProjectId)).rules) })
+        })
+
       const choices = (input: {
         readonly accountId: string | null
         readonly projectId: string
@@ -976,6 +1030,7 @@ export class Limits extends Context.Service<
         out,
         standing,
         nearlyOut,
+        short,
         spent: (lead, projectId) =>
           Effect.gen(function* () {
             const list =

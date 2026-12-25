@@ -152,6 +152,7 @@ import {
   whenOn,
 } from './automationAsks'
 import { describeModels, usableModels } from '../agents/models/usableModels'
+import { shortLine } from '../agents/accounts/shortUsage'
 import { agentsOff } from '../agents/models/preferences'
 import { waitFor } from '../workspace/tasks/waits'
 
@@ -2101,33 +2102,34 @@ export class Coordinator extends Context.Service<
                 ? ` It runs on ${placed.name}.`
                 : ` It is placed on ${placed.name}, which can't take it as it stands: ${problem}`
           const where = `${preset === undefined ? '' : ` As ${preset}.`}${yield* localLine(access.projectId, task.id, worksIn)}${runsLine}${waitsSaid}`
+          // Short of usage, said before it starts: read of the plan as it stands, a preset's parts and all.
+          const [planned] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE id = ${planId}`
+          const effective =
+            planned === undefined ? undefined : yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(planned.parameters)
+          const short = yield* shortLine(access.projectId, effective?.steps ?? []).pipe(Effect.orElseSucceed(() => ''))
           if (held !== undefined)
-            return `Changed ${task.slug}'s plan.${where} It stays held until the person starts it; they see it as a card, so there's no need to describe the plan again.`
+            return `Changed ${task.slug}'s plan.${where} It stays held until the person starts it; they see it as a card, so there's no need to describe the plan again.${short}`
           if (problem !== undefined)
-            return `Planned ${task.slug}.${where} So it is held for the person rather than starting; they see it as a card, with why, so there's no need to describe the plan again.`
+            return `Planned ${task.slug}.${where} So it is held for the person rather than starting; they see it as a card, with why, so there's no need to describe the plan again.${short}`
           if (small) {
             // A preset may replace these parts, and a small plan can explicitly have no reviewer.
-            const sql = yield* SqlClient.SqlClient
-            const [effective] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE id = ${planId}`
-            const actual =
-              effective === undefined
-                ? undefined
-                : yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(effective.parameters)
-            const reviewer = actual?.steps.find((step) => step.key === 'review' && (!step.skipped || actual.reviewAfterMerge === true))
+            const reviewer = effective?.steps.find(
+              (step) => step.key === 'review' && (!step.skipped || effective.reviewAfterMerge === true),
+            )
             const after = (yield* afterMergeNow(task.id)).holds
             const reviewed =
               reviewer === undefined
                 ? 'This task has no reviewer'
-                : actual?.reviewAfterMerge !== true
+                : effective?.reviewAfterMerge !== true
                   ? 'Its reviewer reads the work before it ships'
                   : after === 'none'
                     ? "The project's rule has no review after it merges"
                     : after === 'all'
                       ? 'It is reviewed after it merges, and any finding comes back to the person'
                       : 'It is reviewed after it merges, and only blocking and major findings come back to the person'
-            return `Planned ${task.slug} as a small change: ${where} It starts at once, on ${smallSteps?.[0]?.model ?? 'its lightest model'}, with no countdown. ${reviewed}; the card in its thread says what it skipped, so there's no need to repeat it.`
+            return `Planned ${task.slug} as a small change: ${where} It starts at once, on ${smallSteps?.[0]?.model ?? 'its lightest model'}, with no countdown. ${reviewed}; the card in its thread says what it skipped, so there's no need to repeat it.${short}`
           }
-          return `Planned ${task.slug}.${where} It starts in 25 seconds unless the person holds or changes it; they see it as a card, so there's no need to describe the plan again.`
+          return `Planned ${task.slug}.${where} It starts in 25 seconds unless the person holds or changes it; they see it as a card, so there's no need to describe the plan again.${short}`
         })
 
       /* ---- The window's buttons on a task's lead (ADR-097, "Matching the window") ---- */
@@ -2171,7 +2173,7 @@ export class Coordinator extends Context.Service<
        * is in, by the same handover as its model picker, which gives the new agent the thread so far; the reviewer until its
        * review round starts, from the next round during one, and once a review of it ran, for what ships next. A plan not
        * started yet takes its new team as it is. The lead's own step, held for an agent's usage limit, goes to the lead named at
-       * once, as the held card's Hand over does.
+       * once, as the held card's Hand over does; so does a review held for one, to the reviewer named (`changeTeam`).
        */
       const changeLead = (access: ToolAccess, asked: typeof Relead.Type) =>
         Effect.gen(function* () {
@@ -3710,7 +3712,7 @@ export class Coordinator extends Context.Service<
           name: 'change_lead',
           roles: POOL,
           description:
-            "Changes who leads or reviews a task, as its Change the team dialog does, at any time and either way, on the person's word: any task's, your own included (a lead leaves task out for its own, and its own new lead takes over from its next turn). The lead changes from its next turn, never in the one it is in: another model, effort or agent takes over as the task's model picker and Hand over do, briefed with the thread so far, and message, where you give one, is said to it first. The reviewer changes until its review round starts, from the next round during one, and once a review of it ran or it merged, for what ships next; null for review removes it. A review that was skipped, never planned, or planned for after a merge that hasn't come, isn't a done one: added here, it reads the work before it ships, and where the work is in an open pull request already that starts a review round on its head, reading what changed since the last review, or all of it where none ran; its findings go to the lead to settle. A plan not started yet takes its new team as it is. Name models as list_models writes them. The lead's own step, held for an agent's usage limit, goes to the lead named at once, as the held card's Hand over does. It acts at once, with a line in your thread and the task's.",
+            "Changes who leads or reviews a task, as its Change the team dialog does, at any time and either way, on the person's word: any task's, your own included (a lead leaves task out for its own, and its own new lead takes over from its next turn). The lead changes from its next turn, never in the one it is in: another model, effort or agent takes over as the task's model picker and Hand over do, briefed with the thread so far, and message, where you give one, is said to it first. The reviewer changes until its review round starts, from the next round during one, and once a review of it ran or it merged, for what ships next; null for review removes it. A review that was skipped, never planned, or planned for after a merge that hasn't come, isn't a done one: added here, it reads the work before it ships, and where the work is in an open pull request already that starts a review round on its head, reading what changed since the last review, or all of it where none ran; its findings go to the lead to settle. A plan not started yet takes its new team as it is. Name models as list_models writes them. The lead's own step, held for an agent's usage limit, goes to the lead named at once, as the held card's Hand over does, and a review held for one starts now on the reviewer named. It acts at once, with a line in your thread and the task's.",
           input: {
             type: 'object',
             properties: {

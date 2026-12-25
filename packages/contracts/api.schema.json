@@ -4308,6 +4308,19 @@
                     }
                   ]
                 },
+                "short": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/$defs/ShortUsage"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "startsAfter": {
                   "anyOf": [
                     {
@@ -17526,6 +17539,19 @@
                     }
                   ]
                 },
+                "short": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/$defs/ShortUsage"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "startsAfter": {
                   "anyOf": [
                     {
@@ -26132,6 +26158,70 @@
       "required": ["route", "at"],
       "type": "object"
     },
+    "ShortUsage": {
+      "additionalProperties": true,
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "atStart": {
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/UsageWindowKind"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "leftPercent": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "enum": ["Infinity", "-Infinity", "NaN"],
+              "type": "string"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resetsAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "$ref": "#/$defs/UsageLimit"
+        },
+        "step": {
+          "enum": ["implement", "review"],
+          "type": "string"
+        }
+      },
+      "required": ["step", "agentId", "model", "leftPercent", "resetsAt", "kind", "label", "rule", "atStart"],
+      "type": "object"
+    },
     "ShownPicture": {
       "additionalProperties": true,
       "properties": {
@@ -28599,6 +28689,19 @@
                     {
                       "enum": ["Infinity", "-Infinity", "NaN"],
                       "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "short": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/$defs/ShortUsage"
+                      },
+                      "type": "array"
                     },
                     {
                       "type": "null"

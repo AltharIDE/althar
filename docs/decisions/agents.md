@@ -177,7 +177,7 @@ earlier conversation before it carries on.
 
 ## Reading plan usage
 
-Althar shows how much of each plan's windows is left, and steers new work away from an account that is nearly out. ACP doesn't carry plan windows, so Althar reads them from the agent first: Claude's live `_meta`, Codex's app-server, and OpenCode's own server for OpenCode Go. Where the agent says nothing, Althar may make one **usage read**. That is the single exception to the rule that Althar never reads an agent's credentials.
+Althar shows how much of each plan's windows is left, and steers new work away from an account that is nearly out. A plan that names a model with under 10% left says so before it starts, on its card and to the coordinator, with what the project's rule will do; it still starts as it would have, since the person may well want it to wait. ACP doesn't carry plan windows, so Althar reads them from the agent first: Claude's live `_meta`, Codex's app-server, and OpenCode's own server for OpenCode Go. Where the agent says nothing, Althar may make one **usage read**. That is the single exception to the rule that Althar never reads an agent's credentials.
 
 - **What a usage read may do:** read one account's access token into memory, from where its agent keeps it, and make one `GET` to that provider's usage URL with it. It then parses the answer into windows and drops the token.
 - **What it may never do:**

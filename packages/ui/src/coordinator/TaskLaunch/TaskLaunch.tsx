@@ -83,6 +83,8 @@ export interface LaunchStep {
   fixed?: string
   /** A line under it the person should know, as why its model isn't the one planned. */
   note?: string
+  /** Its model is short of usage: what is left, and what happens to the step then. A line of its own, under any other. */
+  short?: string
   skipped?: boolean
   /** Its runtime is out, so it waits for the reset. */
   waits?: boolean
@@ -410,6 +412,7 @@ function Row({
   label,
   struck = false,
   under,
+  short,
   who,
   pick,
   chevron = true,
@@ -422,6 +425,8 @@ function Row({
   label: ReactNode
   struck?: boolean
   under?: ReactNode
+  /** Its model's usage, where it is short: wrapped rather than cut, as the person has to read it whole. */
+  short?: ReactNode
   who: ReactNode
   /** What changes it, given where the pointer pressed. */
   pick?: (onOpenChange: (open: boolean) => void) => ReactNode
@@ -443,6 +448,7 @@ function Row({
         <span className={s.lines}>
           <span className={cx(s.label, struck && s.struck)}>{label}</span>
           {under !== undefined && under !== null && <span className={s.under}>{under}</span>}
+          {short}
         </span>
         <span className={cx(s.who, truncating && s.truncating)}>
           {who}
@@ -843,6 +849,13 @@ export function TaskLaunch({
               ) : i === 0 && phase === 'sizing' ? (
                 <Going key="sizing">{t.going(t.phase.sizing)}</Going>
               ) : null
+            const short =
+              st.skipped === true || st.short === undefined ? null : (
+                <span className={s.short}>
+                  <Icon name="clock" size={10} />
+                  <span>{st.short}</span>
+                </span>
+              )
             // The effort it runs at: the one set for it, or else its default.
             const chosen = st.effort != null && st.effort !== ''
             const effort = (chosen ? st.effort : st.defaultEffort) ?? ''
@@ -898,6 +911,7 @@ export function TaskLaunch({
                 label={st.label}
                 struck={st.skipped === true}
                 under={under}
+                short={short}
                 who={who}
                 out={st.waits === true && st.skipped !== true}
                 {...(pick === undefined ? {} : { pick })}

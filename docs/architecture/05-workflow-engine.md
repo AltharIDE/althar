@@ -757,7 +757,18 @@ the reset, or asked about, with the agent itself among the ways on; the
 thread says why ("Codex has 3% of its five-hour limit left, until 14:00, so
 Claude Code takes the review instead, on Sonnet 5.5"). A step already running
 is never stopped for it. The coordinator's `list_models` says each model's
-room, so it plans with it.
+room, so it plans with it, and leaves out a way to a model with nothing left
+as last read, as it does an account out.
+
+A plan says so before it starts. Where a step's agent has under 10% left on
+every account it could run on here (`SHORT`, `Limits.short`), or is out, the
+plan's card says under that step what is left, until when, and what the
+project's rule then does, and `propose_plan`'s answer tells the coordinator
+the same, so it can ask the person or choose another model. It is only a
+warning: the plan counts down and starts as it would have, and where a step
+goes is still decided as it starts, under 5%. It goes by the readings Althar
+has, starting none and no sign-in check, and says nothing of an agent with an
+account whose usage isn't read.
 
 Under the default project rule, the paused work moves on, in this order:
 1. the same agent's next account that the project allows;
@@ -796,7 +807,14 @@ keeps who could take it over, so the task offers them while it waits, without
 asking: the person can move it to one (as answering the call below would; a
 lead's step waits its turn for a place among the agents at work, as work
 under way), keep waiting, or skip a review. Moving it ends the hold, so the
-reset brings nothing back. Under the ask
+reset brings nothing back. A review held so has no reviewer at it, so changing
+its reviewer moves it too, at once and the same way (`changeTeam`, through
+`handOverHeld`), from the Change the team dialog, `change_lead` or
+`change_part`; the coordinator's `answer_stuck_step` hands on any held step.
+Whichever comes first, the change, Hand over or the reset, has the round, so
+there is one review; a change that comes after waits for the next round. The
+one named may be out too: the round is then held for its own limit, and says
+so. Under the ask
 rule, or when the agent didn't say when it resets, the work needs the person:
 an attention request names whose limit it is, when it resets, and each
 account that could take the work over, with the model it would run. The

@@ -23,8 +23,8 @@ import { ENDS, endOf } from '../project/Card'
  * free agent, nothing of it begun, can still change (`planWaits`), as its
  * card says. Once it has begun, its team still changes until it is settled, through
  * ChangeTeam: its lead from its next turn, its reviewer until its review round
- * starts, from the next round during one, and once a review of it ran to its end or
- * it merged, for what ships next: a review that was skipped, or never planned, is not
+ * starts, from the next round during one (one held for a usage limit starts on it
+ * at once), and once a review of it ran to its end or it merged, for what ships next: a review that was skipped, or never planned, is not
  * a done one, and can be added at any time.
  */
 
@@ -35,7 +35,7 @@ type Plan = NonNullable<BoardTask['plan']>
 /** A task whose team can change, as the board reads it. */
 export type Teamed = Pick<
   BoardTask,
-  'taskId' | 'title' | 'phase' | 'plan' | 'planWaits' | 'queued' | 'reviewing' | 'kind' | 'change' | 'reviewerChange'
+  'taskId' | 'title' | 'phase' | 'plan' | 'planWaits' | 'queued' | 'reviewing' | 'kind' | 'change' | 'reviewerChange' | 'step' | 'waits'
 > &
   Partial<Pick<BoardTask, 'holdable'>>
 
@@ -45,6 +45,9 @@ export type Teamed = Pick<
  * starts it.
  */
 export const canHold = (task: Teamed): boolean => task.plan !== null && (task.phase === 'planned' || task.holdable === true)
+
+/** Whether its review waits for an agent's usage limit to reset, with no reviewer at it. */
+const reviewHeld = (task: Teamed): boolean => task.step === 'review' && task.waits != null
 
 /** Whether its team changes with it held: a plan on its countdown, or a small change started with its first step still waiting. */
 const holdsFor = (task: Teamed): boolean =>
@@ -325,11 +328,13 @@ export function ChangeTeam({
                       ? text.nextTurn
                       : now.reviewerChange === 'next_round'
                         ? text.nextRound
-                        : now.reviewerChange === 'next_ship' || now.change?.state === 'merged'
-                          ? text.nextShip
-                          : step.key === 'review' && !step.skipped && wasUnreviewed && now.change?.state === 'open'
-                            ? text.readsNow
-                            : undefined,
+                        : reviewHeld(now) && now.reviewerChange === 'now'
+                          ? text.heldNow
+                          : now.reviewerChange === 'next_ship' || now.change?.state === 'merged'
+                            ? text.nextShip
+                            : step.key === 'review' && !step.skipped && wasUnreviewed && now.change?.state === 'open'
+                              ? text.readsNow
+                              : undefined,
                 }
               : step.key === 'implement' && plan.reason !== null
                 ? { why: plan.reason }
