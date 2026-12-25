@@ -23,9 +23,9 @@ Most were found by reading. The run's secret given to a page was also seen on th
 | A server or proxy answering a code host's call with a status outside 200–599 threw in the runtime, which took it for the app gone. | Every agent stopped; Althar quit after four in a minute. | That call fails alone, at both ends of the pipe. |
 | After Althar was killed, the next one found the profile held by the runtime still stopping, and said another Althar had it open. A runtime that hung as it stopped held it until ended by hand. | Nothing to close, and nothing to do. | It waits out the runtime an earlier Althar left (`runtime.pid` in the profile), and a runtime whose app has gone ends within 20 seconds. |
 | Opening Althar while it quit was heard by the one quitting, and opened nothing; after five seconds of it, a second Althar opened with no lock on the profile. | Althar closed and didn't come back, or two wrote over each other. | The launch waits for the first to go, and takes its place. |
-| A restart into an update that couldn't go in quit, and opened nothing. | Althar gone. | The version there is opens again. |
+| A restart into an update that can't go in opens nothing | No, by reading electron-updater: it installs before it quits, and stays open where that fails | |
 | One environment variable or argument that isn't Unicode ended Althar as it started. | No window, at each launch. | Left out, or read without that letter. |
-| Trying again on a profile in use, once the runtime that said so had gone, started nothing. | The opening screen for ever. | A runtime starts. |
+| Trying again on a profile in use starts nothing once the runtime that said so has gone | Yes | `4f72f39a1` |
 
 ## Freezes, or grows without end
 
@@ -76,6 +76,8 @@ Windows showed one fault reading had not: a copied socket there keeps a time lim
 - **A call called off while it connects** was still sent. It is asked once more, the last thing before it goes.
 - **Quitting on a full disk** took ten seconds, waiting for room. One last try, and it goes.
 
+- **An unpacked AppImage opened while it quits** (a Linux with no FUSE) would have started without its files, which go with the one quitting. It has them unpacked again, in both apps.
+
 ## Which Electron has too
 
 Read in its code, but where it says otherwise. The commits are on this branch and go onto main as it stood on 25 December by cherry-pick, their tests passing there, with no conflict but the one count named.
@@ -86,13 +88,16 @@ Read in its code, but where it says otherwise. The commits are on this branch an
 | `known_hosts` written anew; a key that can't be kept leaves "Running" for ever | Yes | `9516ce823` |
 | A worker's preview whose page crashed says nothing | Yes: a blank window | `00fe474b0` |
 | Quitting on a full disk waits ten seconds | Yes, once it has the reserve | `bf62996d3`, after `20a47e0a0` and `bf14d1e89`; the count pinned in `errorSentences.test.ts` is 98 there |
-| Trying again on a profile in use starts nothing once the runtime that said so has gone | Yes | None yet: `runtimeProcess.ts` has no test to hold it by |
-| Althar opened while it quits: heard by the one quitting, and nothing opens | Yes; never a second one, as Chromium keeps the lock | None yet: the first would have to open itself again, by each package's own way |
-| A screenshot's or a canvas's page that crashes is waited for until its time runs out | Yes | None yet |
+| Trying again on a profile in use starts nothing once the runtime that said so has gone | Yes | `4f72f39a1` |
+| Althar opened while it quits: heard by the one quitting, and nothing opens | Yes; never a second one, as Chromium keeps the lock. A runtime that ignored being told to stop also outlived it, holding the profile | `e7230cf62`, after `3db23ed94` |
+| A screenshot's or a canvas's page that crashes is waited for until its time runs out | Yes | `a4a131c22` |
+| A terminal's repeats and marks without end hold the window | Yes, and worse: 15 bytes held it for as long as it was watched, 40 seconds | `f3163e08f` |
 | Two profiles share the updater's folder | Yes | None: electron-updater's own |
-| A restart into an update that can't go in opens nothing | Not looked into: electron-updater's own | |
-| The runtime left holding the profile after a crash | Taken not to: its process is Electron's, and ends with it. Not tried | |
-| Notifications before the desktop's server is up; a file manager that hangs; a failed read on a hidden screen; the terminal's marks and repeats | Not looked into | |
+| A restart into an update that can't go in opens nothing | No, by reading electron-updater: it installs before it quits, and stays open where that fails | |
+| The runtime left holding the profile after a crash | No: tried on Linux with a lead at work, it ends 51 ms after the app is killed. Not tried elsewhere | |
+| A failed read on a hidden screen | No, by reading: a hidden screen listens to nothing, and asks again as it shows | |
+| A file manager that hangs | No, by reading: Electron asks it and goes on | |
+| Notifications before the desktop's server is up | Not looked into: Electron's own, and none is lost, only a click on it | |
 
 The rest are native's alone. The window's state is Chromium's to keep, and so are its frames, its helper and `/dev/shm`; Node reads what isn't UTF-8 with a letter lost; Chromium makes the runtime's calls and checks the spelling; main has one thread, so two of a thing at once don't meet; and a page's own `window.open` and `history.back` are told from Althar's by who started them.
 
