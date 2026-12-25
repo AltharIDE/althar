@@ -1,3 +1,5 @@
+import { createContext, useContext } from 'react'
+
 /** The nearest ancestor that scrolls by its own overflow: the thread's scroller, not the shell around it. */
 function scroller(el: HTMLElement): HTMLElement | null {
   for (let at = el.parentElement; at !== null; at = at.parentElement) {
@@ -25,6 +27,13 @@ export function revealInScroller(el: HTMLElement, block: 'nearest' | 'center' = 
     box.scrollTop += Math.min(a.bottom - b.bottom, a.top - b.top)
   }
 }
+
+/**
+ * Whether what is drawn can take focus yet: not while the launch is over it, which keeps it inert, and a browser forgets a
+ * focus asked for then. What takes focus as it arrives asks once this says so.
+ */
+export const TakesFocus = createContext(true)
+export const useTakesFocus = () => useContext(TakesFocus)
 
 /** Moves focus without letting the browser scroll every ancestor to reveal it; the thread's own scroller shows it if need be. */
 export function focusQuietly(el: HTMLElement | null | undefined) {

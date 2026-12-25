@@ -1435,6 +1435,13 @@ pub(super) fn reveal_path_internal(
         .detach();
 }
 
+/// Whether a press at `now` came soon enough after the one at `last` to be its second, by the times the display server gave them,
+/// in ms that begin again at 0 after 49 days: however late either is heard, as where a long frame stood between them.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) fn is_within_click_interval(last: Option<u32>, now: u32) -> bool {
+    last.is_some_and(|last| u128::from(now.wrapping_sub(last)) < DOUBLE_CLICK_INTERVAL.as_millis())
+}
+
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(super) fn is_within_click_distance(a: Point<Pixels>, b: Point<Pixels>) -> bool {
     let diff = a - b;
@@ -2043,6 +2050,15 @@ mod tests {
             error.to_string(),
             "libxkbcommon failed to create an XKB context"
         );
+    }
+
+    #[test]
+    fn a_second_press_is_told_by_when_it_was_made() {
+        assert!(!is_within_click_interval(None, 60));
+        assert!(is_within_click_interval(Some(1000), 1060));
+        assert!(!is_within_click_interval(Some(1000), 1400));
+        // As the server's clock begins again.
+        assert!(is_within_click_interval(Some(u32::MAX - 20), 40));
     }
 
     #[test]

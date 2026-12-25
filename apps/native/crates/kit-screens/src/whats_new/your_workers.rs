@@ -1182,7 +1182,8 @@ impl RenderOnce for YourWorkers {
             observe::moves_by_script();
         }
         if plays || (moving && !loops::sampled()) {
-            window.request_animation_frame();
+            let view = window.current_view();
+            observe::on_endless_frame(window, move |_, cx| cx.notify(view));
         }
         let (clock, ran) = (kept.read(cx).clock, kept.read(cx).ran);
         let time = match (self.at, clock) {

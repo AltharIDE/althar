@@ -424,6 +424,7 @@ jobs:
       # What most people have: 0.13.0, as it was published, and as its tag builds with the specs' hooks.
       ALTHAR_PUBLISHED_PACKAGES: ${{ github.workspace }}/moving/published
       ALTHAR_PUBLISHED_APP: ${{ github.workspace }}/published/apps/desktop
+      ALTHAR_OLDER_PACKAGES: ${{ github.workspace }}/moving/older
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -463,19 +464,30 @@ jobs:
             security add-generic-password -a "$application Key" -s "$application Safe Storage" -w "$(openssl rand -base64 24)" -A "$keychain"
             security set-generic-password-partition-list -S 'apple-tool:,apple:,unsigned:' -s "$application Safe Storage" -k "$password" "$keychain" > /dev/null || true
           done
+      # A runner's screen starts smaller than the walk's window.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - if: runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: swift .github/scripts/larger-display.swift
       - name: 0.13.0, as published and as its tag builds
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p moving/published
+          mkdir -p moving/published moving/older
           case "$RUNNER_OS-$(uname -m)" in
             Windows-*) files=(latest.yml '*-setup.exe') ;;
             macOS-arm64) files=(latest-mac.yml '*-arm64-mac.zip') ;;
             macOS-*) files=(latest-mac.yml '*-x64-mac.zip') ;;
             *) files=(latest-linux.yml '*.AppImage') ;;
           esac
-          for file in "${files[@]}"; do gh release download v0.13.0 --pattern "$file" --dir moving/published; done
-          ls -la moving/published
+          for file in "${files[@]}"; do
+            gh release download v0.13.0 --pattern "$file" --dir moving/published
+            gh release download v0.12.1 --pattern "$file" --dir moving/older
+          done
+          ls -la moving/published moving/older
           git fetch --depth 1 origin tag v0.13.0
           git worktree add --detach published v0.13.0
           cd published && bun install --frozen-lockfile && cd apps/desktop && bun run build

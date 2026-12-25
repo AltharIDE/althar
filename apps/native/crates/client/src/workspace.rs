@@ -205,6 +205,16 @@ impl Workspace {
     /// is let go once what it caused arrives, or taken back where the workspace took nothing, with why for the screen
     /// to say. The send is begun only once what it shows is in the store, so nothing waits on it to show.
     pub fn press<C: Call>(&self, press: Press<C>) -> BoxedLocal<Result<(), Failed>> {
+        self.press_after(None, press)
+    }
+
+    /// The same, its command sent once `first` went, as an agent is started before what is said to it. Where `first`
+    /// fails nothing was sent, and what the press shows is taken back as a refused one's is.
+    pub fn press_after<C: Call>(
+        &self,
+        first: Option<BoxedLocal<Result<(), Failed>>>,
+        press: Press<C>,
+    ) -> BoxedLocal<Result<(), Failed>> {
         debug_assert_eq!(
             C::RULES.kind,
             CallKind::Command,
@@ -218,7 +228,21 @@ impl Workspace {
                 async move { Err(failed) }.boxed_local()
             }
         };
-        self.synced.press(stored, send)
+        let Some(first) = first else {
+            return self.synced.press(stored, send);
+        };
+        let after = async move {
+            if let Err(failed) = first.await {
+                // The store holds a press that had no answer until its time is out: this one never left.
+                return Err(if failed.answered() {
+                    failed
+                } else {
+                    Failed::not_sent()
+                });
+            }
+            send.await
+        };
+        self.synced.press(stored, after.boxed_local())
     }
 
     /// The same, with what the workspace answered, for a press whose answer the screen needs.

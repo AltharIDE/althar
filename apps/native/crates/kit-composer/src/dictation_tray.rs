@@ -124,6 +124,7 @@ pub struct DictationTray {
     on_open_settings: Option<Handler>,
     on_discard: Option<Handler>,
     on_dismiss: Option<Handler>,
+    class: Option<(&'static Module, &'static str)>,
 }
 
 impl DictationTray {
@@ -138,7 +139,14 @@ impl DictationTray {
             on_open_settings: None,
             on_discard: None,
             on_dismiss: None,
+            class: None,
         }
+    }
+
+    /// A class of the screen's own on the tray, as a consumer's `className`: how it is drawn where no composer carries it.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> DictationTray {
+        self.class = Some((module, class));
+        self
     }
 
     pub fn props(mut self, props: DictationTrayProps) -> DictationTray {
@@ -362,83 +370,86 @@ impl RenderOnce for DictationTray {
 
         let escape = self.on_dismiss.clone();
         let facts = view.facts.filter(|facts| !facts.is_empty());
-        el(&STYLES, "tray")
-            .on(div()
-                .id(id.clone())
-                .role(Role::Group)
-                .aria_label(SharedString::from(t.label.clone()))
-                .key_context("DictationTray")
-                .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                    let Some(dismiss) = escape.as_ref() else {
-                        return;
-                    };
-                    if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
-                        cx.stop_propagation();
-                        dismiss(window, cx);
-                    }
-                }))
-            // What its `rise` is kept by, from frame to frame.
+        let mut root = el(&STYLES, "tray").tag("div");
+        if let Some((module, class)) = self.class {
+            root = root.class(module, class);
+        }
+        root.on(div()
             .id(id.clone())
-            .observed()
-            .child(
-                el(&STYLES, if view.problem { "main problem" } else { "main" })
-                    .child(
-                        el(&STYLES, "icon").tag("svg").styling(
-                            Icon::new(if view.problem {
-                                IconName::Problem
-                            } else {
-                                IconName::Mic
-                            })
-                            .size(14.),
-                        ),
-                    )
-                    .child(
-                        el(&STYLES, "words")
-                            .child(
-                                el(&STYLES, "head")
-                                    .tag("p")
-                                    // `<output>`: inline, its words in the headline's own line, with the
-                                    // facts after them; a live region with no name of its own.
-                                    .child(
-                                        el(&STYLES, "live")
-                                            .tag("output")
-                                            .on(div()
-                                                .id((id.clone(), "status"))
-                                                .role(Role::Status)
-                                                .aria_label(SharedString::default()))
-                                            .finish(|host| {
-                                                host.aria(Aria {
-                                                    live: Some(Live::Polite),
-                                                    ..Aria::default()
-                                                })
-                                                .observe()
-                                                .into_any_element()
-                                            })
-                                            .text(view.head),
-                                    )
-                                    .when_some(facts, |head, facts| {
-                                        head.child(
-                                            el(&STYLES, "facts")
-                                                .tag("span")
-                                                .text(format!(" · {facts}")),
-                                        )
-                                    }),
-                            )
-                            .when_some(view.note.filter(|note| !note.is_empty()), |words, note| {
-                                words.child(el(&STYLES, "note").tag("p").text(note))
-                            }),
+            .role(Role::Group)
+            .aria_label(SharedString::from(t.label.clone()))
+            .key_context("DictationTray")
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let Some(dismiss) = escape.as_ref() else {
+                    return;
+                };
+                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                    cx.stop_propagation();
+                    dismiss(window, cx);
+                }
+            }))
+        // What its `rise` is kept by, from frame to frame.
+        .id(id.clone())
+        .observed()
+        .child(
+            el(&STYLES, if view.problem { "main problem" } else { "main" })
+                .child(
+                    el(&STYLES, "icon").tag("svg").styling(
+                        Icon::new(if view.problem {
+                            IconName::Problem
+                        } else {
+                            IconName::Mic
+                        })
+                        .size(14.),
                     ),
-            )
-            .child(
-                view.actions
-                    .into_iter()
-                    .fold(el(&STYLES, "actions"), |actions, action| {
-                        actions.element(action)
-                    }),
-            )
-            .when_some(view.bar, |tray, share| {
-                tray.child(bar(&id, &t.progress, share, view.stopped))
-            })
+                )
+                .child(
+                    el(&STYLES, "words")
+                        .child(
+                            el(&STYLES, "head")
+                                .tag("p")
+                                // `<output>`: inline, its words in the headline's own line, with the
+                                // facts after them; a live region with no name of its own.
+                                .child(
+                                    el(&STYLES, "live")
+                                        .tag("output")
+                                        .on(div()
+                                            .id((id.clone(), "status"))
+                                            .role(Role::Status)
+                                            .aria_label(SharedString::default()))
+                                        .finish(|host| {
+                                            host.aria(Aria {
+                                                live: Some(Live::Polite),
+                                                ..Aria::default()
+                                            })
+                                            .observe()
+                                            .into_any_element()
+                                        })
+                                        .text(view.head),
+                                )
+                                .when_some(facts, |head, facts| {
+                                    head.child(
+                                        el(&STYLES, "facts")
+                                            .tag("span")
+                                            .text(format!(" · {facts}")),
+                                    )
+                                }),
+                        )
+                        .when_some(view.note.filter(|note| !note.is_empty()), |words, note| {
+                            words.child(el(&STYLES, "note").tag("p").text(note))
+                        }),
+                ),
+        )
+        .child(
+            view.actions
+                .into_iter()
+                .fold(el(&STYLES, "actions"), |actions, action| {
+                    actions.element(action)
+                }),
+        )
+        .when_some(view.bar, |tray, share| {
+            tray.child(bar(&id, &t.progress, share, view.stopped))
+        })
     }
 }
 

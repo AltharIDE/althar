@@ -10,6 +10,7 @@ import { BrandMark } from '../../foundations/Marks/Marks'
 import { RuntimeState, TaskStatus } from '../../foundations/vocabulary'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
+import { useTakesFocus } from '../../lib/dom/focusQuietly'
 import { useDragOver } from '../../lib/dom/dragOver'
 import { Button } from '../../primitives/Button/Button'
 import { Field } from '../../primitives/Field/Field'
@@ -216,11 +217,13 @@ export function Welcome({
   }, [made, step, after, setStep])
 
   // Each step's main button takes the focus as the step arrives, so Return goes on; the project's step is about finding a
-  // repository, so its field takes it, where there are any to find.
+  // repository, so its field takes it, where there are any to find. Under the launch, once that opens.
+  const takes = useTakesFocus()
   useLayoutEffect(() => {
+    if (!takes) return
     const find = step === 'project' ? root.current?.querySelector<HTMLInputElement>('input[type="search"]:not(:disabled)') : null
     ;(find ?? primary.current)?.focus({ preventScroll: true })
-  }, [step])
+  }, [step, takes])
 
   // The arrows walk the tour while focus is in the welcome, not anywhere on the page it sits in.
   useEffect(() => {

@@ -90,11 +90,11 @@ use super::{
 };
 
 use crate::linux::{
-    DOUBLE_CLICK_INTERVAL, LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES,
-    capslock_from_xkb, cursor_style_to_icon_names, dragged_in, dragged_out, get_xkb_compose_state,
-    is_within_click_distance, keystroke_from_xkb, keystroke_underlying_dead_key,
-    modifiers_from_xkb, new_xkb_context, open_uri_internal, read_fd_with_timeout,
-    reveal_path_internal,
+    LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES, capslock_from_xkb,
+    cursor_style_to_icon_names, dragged_in, dragged_out, get_xkb_compose_state,
+    is_within_click_distance, is_within_click_interval, keystroke_from_xkb,
+    keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context, open_uri_internal,
+    read_fd_with_timeout, reveal_path_internal,
     wayland::{
         clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES, offered_as},
         cursor::Cursor,
@@ -554,7 +554,8 @@ pub(crate) struct ExternalDrag {
 
 pub struct ClickState {
     last_mouse_button: Option<MouseButton>,
-    last_click: Instant,
+    /// When the last press was made, by the compositor.
+    last_click: Option<u32>,
     last_location: Point<Pixels>,
     current_count: usize,
 }
@@ -1118,7 +1119,7 @@ impl WaylandConnection {
             },
             external_drag: None,
             click: ClickState {
-                last_click: Instant::now(),
+                last_click: None,
                 last_mouse_button: None,
                 last_location: Point::default(),
                 current_count: 0,
@@ -2608,6 +2609,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
             }
             wl_pointer::Event::Button {
                 serial,
+                time,
                 button,
                 state: WEnum::Value(button_state),
                 ..
@@ -2649,9 +2651,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                                 state = client.borrow_mut();
                             }
                         }
-                        let click_elapsed = state.click.last_click.elapsed();
-
-                        if click_elapsed < DOUBLE_CLICK_INTERVAL
+                        if is_within_click_interval(state.click.last_click, time)
                             && state
                                 .click
                                 .last_mouse_button
@@ -2666,7 +2666,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                             state.click.current_count = 1;
                         }
 
-                        state.click.last_click = Instant::now();
+                        state.click.last_click = Some(time);
                         state.click.last_mouse_button = Some(button);
                         state.click.last_location = state.mouse_location.unwrap();
 
