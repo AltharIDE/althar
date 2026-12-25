@@ -233,6 +233,8 @@ impl Screen {
 enum Reach {
     Pointer,
     Focus,
+    /// The row chosen in the finder.
+    Chosen,
 }
 
 /// What the window does once, when it comes to it.
@@ -324,6 +326,7 @@ pub struct WindowView {
     observing: HashMap<String, Subscription>,
     pointer: Resting,
     focus: Resting,
+    chosen: Resting,
     shows: Shows,
     goes: Goes,
     /// What it showed couldn't be drawn, and again as it was made anew.
@@ -453,6 +456,7 @@ impl WindowView {
             observing: HashMap::new(),
             pointer: Resting::default(),
             focus: Resting::default(),
+            chosen: Resting::default(),
             shows: Shows::Screen,
             goes,
             broke: false,
@@ -617,7 +621,14 @@ impl WindowView {
             let (host, goes) = (self.host.clone(), self.goes.clone());
             let (preferences, saved) = (self.preferences.clone(), self.saved.clone());
             let end = cx.new(|cx| BarEnd::new(&live, host, goes, &preferences, saved, cx));
-            let hearing = cx.observe(&end, |_: &mut WindowView, _, cx| cx.notify());
+            // The bar draws it, and is drawn again as it moves; the window's own draw goes by its versions alone.
+            let mut apart = end.read(cx).versions_apart();
+            let hearing = cx.observe(&end, move |_: &mut WindowView, end, cx| {
+                let now = end.read(cx).versions_apart();
+                if std::mem::replace(&mut apart, now) != now {
+                    cx.notify();
+                }
+            });
             self.bar_ends.insert(id.to_owned(), (end, hearing));
             self.lives.insert(id.to_owned(), (live, observing));
             self.sync(cx);
@@ -871,6 +882,15 @@ impl WindowView {
                     self.focus.leave(&key);
                 }
             }
+            Going::Chosen(Some(place)) => {
+                if self.task_key(&place).is_none() {
+                    self.chosen.settle(None);
+                }
+                self.rests(Reach::Chosen, place, cx);
+            }
+            Going::Chosen(None) => {
+                self.chosen.settle(None);
+            }
             Going::LeaveHomeChat(workspace) => self.navigator.leave_home_chat(&workspace),
             Going::CloseTab(tab) => self.close_tab(tab, cx),
             Going::Bar(bar) => self.on_bar(bar, cx),
@@ -990,6 +1010,7 @@ impl WindowView {
         match reach {
             Reach::Pointer => &mut self.pointer,
             Reach::Focus => &mut self.focus,
+            Reach::Chosen => &mut self.chosen,
         }
     }
 

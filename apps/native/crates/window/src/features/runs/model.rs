@@ -111,6 +111,8 @@ pub struct RunsModel {
     gone: Rc<GoneAtOnce>,
     inner: State<Inner>,
     puts: Rc<Cell<u64>>,
+    /// Which keeping the dialog open waits for: one closed since, or opened anew, waits for none.
+    keeps: Rc<Cell<u64>>,
     scope: Scope,
 }
 
@@ -123,6 +125,7 @@ impl RunsModel {
             gone: Rc::new(GoneAtOnce::new()),
             inner: State::new(Inner::default(), scope),
             puts: Rc::default(),
+            keeps: Rc::default(),
             scope: scope.clone(),
             project_id: project_id.to_owned(),
             workspace,
@@ -164,8 +167,14 @@ impl RunsModel {
         self.inner.read(|inner| inner.error.clone())
     }
 
-    pub fn dismiss_error(&self) {
-        self.inner.update(|inner| inner.error = None);
+    /// Another dialog opens, or none: what went wrong in the last is done with, and what it was keeping is no longer
+    /// waited for, so its answer neither closes this one nor speaks in it.
+    pub fn leave(&self) {
+        self.keeps.set(self.keeps.get() + 1);
+        self.inner.update(|inner| {
+            inner.error = None;
+            inner.busy = false;
+        });
     }
 
     /// One is being kept: the dialog waits for its answer, so a refusal lands in it.
@@ -222,14 +231,16 @@ impl RunsModel {
         }
     }
 
-    /// Keeps each of these in turn, busy until they are, then does `then` where all were.
+    /// Keeps each of these in turn, busy until they are, then does `then` where all were and the dialog still waits.
     fn keep_all(&self, payloads: Vec<KeepRunnablePayload>, then: impl FnOnce() + 'static) {
         self.inner.update(|inner| {
             inner.busy = true;
             inner.error = None;
         });
+        let mine = self.keeps.get() + 1;
+        self.keeps.set(mine);
         let (workspace, inner) = (self.workspace.clone(), self.inner.clone());
-        let project_id = self.project_id.clone();
+        let (project_id, keeps) = (self.project_id.clone(), self.keeps.clone());
         self.scope.detach(async move {
             let mut failed: Option<Failed> = None;
             for payload in payloads {
@@ -241,6 +252,9 @@ impl RunsModel {
             }
             // The change only marks this read: the conversation reads it again, and in Settings none shows.
             RunsModel::read_again(&workspace, &project_id);
+            if keeps.get() != mine {
+                return;
+            }
             let went = failed.is_none();
             inner.update(|inner| {
                 inner.busy = false;
