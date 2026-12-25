@@ -112,12 +112,15 @@ pub mod doing {
 
 type Change = Rc<dyn Fn(&mut ThreadSnapshotTask)>;
 
+/// What a press changes, by name: an issue's part of the task by the issue too.
+type Setting = Cow<'static, str>;
+
 /// What a press shows of the task before the runtime says so, and the setting it changes: once a press is confirmed, an
 /// earlier one of the same setting still waiting for its answer shows no more, as the later is what the person wants.
 #[derive(Clone)]
 struct Showing {
     id: u64,
-    setting: Option<&'static str>,
+    setting: Option<Setting>,
     show: Change,
 }
 
@@ -780,11 +783,11 @@ impl TaskModel {
     fn press(
         &self,
         which: impl Into<Cow<'static, str>>,
-        show: Option<(Option<&'static str>, Change)>,
+        show: Option<(Option<Setting>, Change)>,
         send: impl Future<Output = Result<(), Failed>> + 'static,
     ) -> BoxedLocal<bool> {
         let id = self.next_press();
-        let setting = show.as_ref().and_then(|(setting, _)| *setting);
+        let setting = show.as_ref().and_then(|(setting, _)| setting.clone());
         let shows_any = show.is_some();
         if let Some((setting, show)) = show {
             self.shows
@@ -819,7 +822,7 @@ impl TaskModel {
     fn on_task<C: Call>(
         &self,
         which: &'static str,
-        show: Option<(Option<&'static str>, Change)>,
+        show: Option<(Option<Setting>, Change)>,
         more: Value,
     ) -> BoxedLocal<bool>
     where
@@ -853,9 +856,9 @@ impl TaskModel {
     fn goal_shown(
         change: GoalChange,
         by: Option<ThreadGoalSetBy>,
-    ) -> Option<(Option<&'static str>, Change)> {
+    ) -> Option<(Option<Setting>, Change)> {
         Some((
-            Some("goal"),
+            Some("goal".into()),
             Rc::new(move |task: &mut ThreadSnapshotTask| {
                 task.goal = next_goal(task.goal.as_ref(), &change, by.clone());
             }),
@@ -874,6 +877,13 @@ impl TaskModel {
         self.scope().detach(async move {
             sending.await;
         });
+    }
+
+    /// The same, from beside the conversation, as its outputs are: what is asked is the lead's on it, so one picked to take
+    /// over waits for the person's own words no more.
+    pub fn say_to_lead(&self, words: &str) {
+        self.lead.keep();
+        self.ask_lead(words);
     }
 
     /// Says something to the lead. With no lead working, `start` names the one to start: the message is its first turn. A
@@ -1042,7 +1052,7 @@ impl TaskModel {
         let renaming = self.on_task::<calls::RenameTask>(
             presses::ACT,
             Some((
-                Some("title"),
+                Some("title".into()),
                 Rc::new(move |task: &mut ThreadSnapshotTask| task.title = shown.clone()),
             )),
             json!({ "title": title }),
@@ -1065,7 +1075,7 @@ impl TaskModel {
         self.go(self.on_task::<calls::SetTaskResolveConflicts>(
             presses::ACT,
             Some((
-                Some("resolveConflicts"),
+                Some("resolveConflicts".into()),
                 Rc::new(move |task: &mut ThreadSnapshotTask| task.resolve_conflicts.task = on),
             )),
             json!({ "resolveConflicts": on }),
@@ -1094,7 +1104,7 @@ impl TaskModel {
         self.go(self.on_task::<calls::SetTaskAllowEverything>(
             presses::ACT,
             Some((
-                Some("allowEverything"),
+                Some("allowEverything".into()),
                 Rc::new(move |task: &mut ThreadSnapshotTask| task.allow_everything.task = on),
             )),
             json!({ "allowEverything": on }),
@@ -1106,7 +1116,7 @@ impl TaskModel {
         self.go(self.on_task::<calls::ShelveTask>(
             presses::ACT,
             Some((
-                Some("shelf"),
+                Some("shelf".into()),
                 Rc::new(move |task: &mut ThreadSnapshotTask| task.scratch = Some(scratch)),
             )),
             json!({ "shelf": scratch.then_some("scratch") }),
@@ -1309,7 +1319,7 @@ impl TaskModel {
         self.go(self.press(
             which,
             Some((
-                Some("phase"),
+                Some("phase".into()),
                 Rc::new(move |task: &mut ThreadSnapshotTask| task.phase = Some(wanted)),
             )),
             async move {
@@ -1345,10 +1355,10 @@ impl TaskModel {
 
     /// Settles it without its change; its worktree and branch stay. A merged one settles without the commits after its
     /// pull request. Then closes on their hosts the pull requests the person left on, each with its branch where they said:
-    /// whether it was abandoned.
-    pub fn abandon(&self, close: Vec<ToClose>) -> BoxedLocal<bool> {
+    /// those still open, by address, or none where it wasn't abandoned.
+    pub fn abandon(&self, close: Vec<ToClose>) -> BoxedLocal<Option<Vec<String>>> {
         let Some(head) = self.conversation.head() else {
-            return async { false }.boxed_local();
+            return async { None }.boxed_local();
         };
         let id = head.task.id.clone();
         let payload = json!({ "taskId": id });
@@ -1359,13 +1369,13 @@ impl TaskModel {
             self.conversation.call::<calls::AbandonTask>(payload)
         };
         let calls = self.workspace.calls().clone();
-        let abandoned = Rc::new(Cell::new(false));
+        let abandoned: Rc<RefCell<Option<Vec<String>>>> = Rc::default();
         let done = abandoned.clone();
         let press = self.press(presses::ABANDON, None, async move {
             call.await?;
-            done.set(true);
+            *done.borrow_mut() = Some(Vec::new());
             let text = &words().app.task.use_task;
-            let mut said = Vec::new();
+            let (mut said, mut left) = (Vec::new(), Vec::new());
             // One at a time, each on its own: one its host refuses doesn't keep the next open.
             for one in close {
                 let payload = command::<calls::ClosePullRequest>(json!({
@@ -1377,18 +1387,22 @@ impl TaskModel {
                             said.push(text.branch_kept(&one.name, &why));
                         }
                     }
-                    Err(failed) => said.push(text.still_open(&one.name, &failed.words())),
+                    Err(failed) => {
+                        said.push(text.still_open(&one.name, &failed.words()));
+                        left.push(one.url);
+                    }
                 }
             }
             if said.is_empty() {
                 Ok(())
             } else {
+                *done.borrow_mut() = Some(left);
                 Err(Failed::said(&said.join(" ")))
             }
         });
         async move {
             press.await;
-            abandoned.get()
+            abandoned.borrow_mut().take()
         }
         .boxed_local()
     }
@@ -1596,7 +1610,7 @@ impl TaskModel {
         self.go(self.on_task::<calls::MoveTaskTo>(
             presses::ACT,
             Some((
-                Some("place"),
+                Some("place".into()),
                 // Going there at once; the runtime's word says whether it is there or waits for its lead's turn.
                 Rc::new(move |task: &mut ThreadSnapshotTask| {
                     let stays = place == task.worker_id.as_deref().unwrap_or(WORKSPACE);
@@ -1710,7 +1724,7 @@ impl TaskModel {
         self.go(self.on_task::<calls::SetTaskIssuePart>(
             presses::ACT,
             Some((
-                None,
+                Some(format!("issuePartOf:{issue}").into()),
                 Rc::new(move |task: &mut ThreadSnapshotTask| {
                     let is = |one: &TaskIssue| {
                         one.link.as_deref() == Some(named.as_str()) || one.r#ref == named
