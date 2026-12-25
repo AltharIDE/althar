@@ -2003,7 +2003,7 @@ export function TaskView({
                 maxLength={TITLE_LENGTH}
                 editing={renaming}
                 onEditingChange={setRenaming}
-                onRename={(title) => void model.rename(title)}
+                onRename={model.rename}
                 onBack={onBack}
               />
             </TitleBar>

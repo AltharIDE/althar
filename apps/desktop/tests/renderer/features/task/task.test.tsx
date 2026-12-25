@@ -2937,6 +2937,16 @@ describe('a task', () => {
     await waitFor(() => expect(client.renameTask).toHaveBeenCalledTimes(1))
     expect(client.renameTask).toHaveBeenCalledWith({ taskId: 't1', title: 'Retry the checkout' })
     expect(screen.queryByRole('textbox', { name: 'Rename' })).toBeNull()
+    // One that didn't go through is what the next opens on.
+    vi.mocked(client.renameTask).mockRejectedValueOnce(new ApiError({ reason: 'SqlError', message: 'Althar couldn’t record that.' }))
+    await userEvent.click(screen.getByRole('button', { name: `Rename: ${title}` }))
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Rename' }))
+    await userEvent.keyboard('Retry it all{Enter}')
+    expect(await screen.findByText('Althar couldn’t record that.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: `Rename: ${title}` }))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Rename' }).value).toBe('Retry it all')
+    await userEvent.keyboard('{Escape}')
+    vi.mocked(client.renameTask).mockClear()
     // From the menu too.
     await userEvent.click(await screen.findByRole('button', { name: 'More for this task' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: /Rename/ }))

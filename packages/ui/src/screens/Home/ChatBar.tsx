@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import type { Went } from '../../lib/dom/unsent'
 import { BackCrumb } from '../../chrome/BackCrumb/BackCrumb'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import type { ProjectRef } from '../../home/ProjectWord/ProjectWord'
@@ -31,8 +32,8 @@ export interface ChatBarProject {
 /** The chat open, as its bar is given it. */
 export interface HomeOpenChat {
   title: string
-  /** Renames it, trimmed and different. Without it, the title is only read. */
-  onRename?: (title: string) => void
+  /** Renames it, trimmed and different; false where that didn't go through. Without it, the title is only read. */
+  onRename?: (title: string) => Went
   /** How long a title may be. */
   maxLength?: number
   pinned?: boolean
