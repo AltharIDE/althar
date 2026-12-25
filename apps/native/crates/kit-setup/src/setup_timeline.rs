@@ -209,9 +209,7 @@ struct Open {
 }
 
 /// The field a line or a step's foot opens: its words, with the focus as it opens, what is typed kept, and its
-/// leaving heard (the focus going out of it).
-///
-/// The field's own line isn't reached from here, so what it holds isn't selected as it opens, as the web's is.
+/// leaving heard (the focus going out of it). What it holds is chosen whole as it opens.
 #[allow(clippy::too_many_arguments)]
 fn field(
     id: ElementId,
@@ -241,6 +239,7 @@ fn field(
         .spell_check(false)
         .default_value(first.to_string())
         .focus_when(focus)
+        .selects_on_focus()
         .aria_label(label)
         .on_change(move |value, _, cx| {
             if let Some(open) = typed.upgrade() {
@@ -1057,6 +1056,24 @@ mod tests {
         keys("enter", cx);
         frame(cx);
         assert_eq!(changes.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_line_opened_is_typed_over() {
+        let changes = Changes::default();
+        let mut app = app();
+        let cx = show(&mut app, Some(setup()), None, &changes, &Default::default());
+        press(cx, Some(FILES), ".env");
+        typed(cx, ".env.local");
+        keys("enter", cx);
+        assert_eq!(
+            *changes.borrow(),
+            [lines(
+                &[".env.local"],
+                &["bun install", "bun run build"],
+                &[]
+            )]
+        );
     }
 
     #[test]

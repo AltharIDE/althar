@@ -4,6 +4,7 @@ import { type Words, words } from '@althar/words'
 
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
+import { halfWritten, useHalfWritten } from '../../lib/dom/halfWritten'
 import type { RootProps } from '../../lib/dom/props'
 import { AskAnswered, AskCard, AskFoot } from '../../primitives/Ask/Ask'
 import { Button } from '../../primitives/Button/Button'
@@ -85,6 +86,8 @@ export type QuestionProps = RootProps<
     onUndo?: (answer: QuestionAnswer) => void
     /** Picked or written before the person touches it, by question: a draft, not an answer. */
     defaultPick?: QuestionAnswer
+    /** What is half written in it is kept under this name while it isn't drawn, its own among every card's. */
+    memory?: string
     /**
      * The person was brought here to answer it: once shown, it comes into
      * view and its first question takes focus, so keys pick at once.
@@ -102,6 +105,9 @@ interface Draft {
 }
 
 const EMPTY: Draft = { optionIds: [], other: false, words: '' }
+const isEmpty = (draft: Draft) => draft.optionIds.length === 0 && !draft.other && draft.words === ''
+/* Each question's, by its id. */
+type Drafts = Readonly<Record<string, Draft>>
 
 /* A question with no options is answered in words whatever it says. */
 const takesWords = (part: QuestionPart) => part.options.length === 0 || part.words !== false
@@ -166,6 +172,7 @@ export function Question({
   withdrawn,
   onUndo,
   defaultPick,
+  memory,
   focusOnMount = false,
   text,
   className,
@@ -177,9 +184,10 @@ export function Question({
   /* focus was in the form: if it goes, answered or withdrawn from elsewhere, focus goes to what replaces it */
   const [focusIn, setFocusIn] = useState(false)
   const start = defaultPick ?? defaultAnswer
-  const [drafts, setDrafts] = useState<Readonly<Record<string, Draft>>>(() =>
-    Object.fromEntries(parts.map((p) => [p.id, draftOf(p, start?.[p.id])])),
+  const [drafts, setDrafts] = useState<Drafts>(
+    () => halfWritten<Drafts>(memory) ?? Object.fromEntries(parts.map((p) => [p.id, draftOf(p, start?.[p.id])])),
   )
+  useHalfWritten(memory, answer !== null || withdrawn !== undefined || Object.values(drafts).every(isEmpty) ? undefined : drafts)
   const [missing, setMissing] = useState<ReadonlySet<string>>(new Set())
   const base = useId()
   const kicker = useId()

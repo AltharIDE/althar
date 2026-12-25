@@ -61,6 +61,8 @@ pub struct RulesLook {
     open: Option<Opened>,
     /// The command just added, lit a moment where it landed.
     fresh: Option<String>,
+    /// A command added that wasn't kept: adding one again starts from it.
+    unkept: Option<CommandAdded>,
     /// What was opened last, and its button, which has the focus again once it closes.
     opener: Option<(Opened, FocusHandle)>,
 }
@@ -243,10 +245,9 @@ impl Rules<'_> {
     ) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
         let look = self.look.clone();
         move |_, _, cx| {
-            look.set(RulesLook {
-                open: Some(what),
-                fresh: None,
-                opener: Some((what, cx.focus_handle())),
+            let opener = Some((what, cx.focus_handle()));
+            look.update(|look| {
+                (look.open, look.fresh, look.opener) = (Some(what), None, opener);
             });
         }
     }
@@ -259,6 +260,8 @@ impl Rules<'_> {
         let composer = CommandComposer::new(
             rules.clone(),
             move |command: CommandAdded, window, cx| {
+                look.update(|look| look.unkept = None);
+                let (unkept, again) = (look.clone(), command.clone());
                 let CommandAdded {
                     decision,
                     typed,
@@ -270,11 +273,12 @@ impl Rules<'_> {
                     look.update(|look| look.closed(window, cx));
                     return;
                 };
-                model.change(
+                model.change_or(
                     move |now| match with_command(now, decision, &typed, exact) {
                         Added::Commands(commands) => Some(one("commands", commands)),
                         _ => None,
                     },
+                    move || unkept.update(|look| look.unkept = Some(again)),
                 );
                 look.update(|look| {
                     look.fresh = commands.last().map(command_id);
@@ -282,7 +286,8 @@ impl Rules<'_> {
                 });
             },
             self.close(),
-        );
+        )
+        .starts(self.look.read(|look| look.unkept.clone()));
         SettingDrill::new("rules-add", t.commands.composer, t.back, composer)
             .heading_level(HeadingLevel::H3)
             .on_back(self.close())

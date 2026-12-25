@@ -815,7 +815,8 @@ impl Element for ItemElement {
         cx: &mut App,
     ) -> Drawn {
         let now = cx.background_executor().now();
-        let viewport = window.viewport_size();
+        // For a move made now, and nothing it draws goes by it later.
+        let viewport = window.viewport_size_unasked();
         let (key, seen, held, copy) = (self.key.clone(), self.seen, self.held, self.copy.clone());
         let journey = self.state.update(cx, |state, _| {
             if held {

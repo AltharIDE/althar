@@ -87,9 +87,9 @@ test('asks the person a question on the home, keeps it across a restart, and car
 
 /*
  * A screen left for another tab is as it was left: a choice picked and not answered yet is still picked, and coming back
- * takes the focus from nothing.
+ * takes the focus from nothing. So is an answer half written, as the person looks at what the task made.
  */
-test('keeps what the person picked while another tab is on show', async () => {
+test('keeps what the person picked while another tab is on show, or what the task made', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
   const app = await launch(home)
@@ -111,6 +111,15 @@ test('keeps what the person picked while another tab is on show', async () => {
     await tabs.getByRole('button', { name: /^kestrel/ }).click()
     await expect(picked).toBeChecked()
     await expect(page.getByRole('radio', { name: 'Postgres' })).not.toBeFocused()
+
+    // So is an answer half written as they look at what the task made, though the conversation isn't drawn meanwhile.
+    const own = page.getByRole('textbox', { name: 'Something else, in your words' })
+    await own.fill('Neither, a file')
+    const face = (name: RegExp) => page.getByRole('radiogroup', { name: 'Face' }).getByRole('radio', { name })
+    await face(/Outputs/).click()
+    await expect(own).toHaveCount(0)
+    await face(/Conversation/).click()
+    await expect(own).toHaveValue('Neither, a file')
   } finally {
     await app.close()
   }
