@@ -14,6 +14,7 @@ import { launchElectron } from './driver/electron'
 import { shown, startTask } from './driver/flows'
 import { launchNative } from './driver/native'
 import {
+  BACK,
   ELECTRONS,
   endOpened,
   inPlace,
@@ -277,7 +278,7 @@ test.describe.serial('the switch, walked', () => {
   })
 
   test('and back to the last Electron version, by the native app’s own updater', async () => {
-    await by(ELECTRONS, 'althar', async (url) => {
+    await by(BACK, 'althar', async (url) => {
       const from = logOf(home).length
       const native = await throughNative(home, url, from, env, false)
       await timed('the native app finds 0.14.0 again and brings it down', () =>
