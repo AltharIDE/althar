@@ -39,6 +39,7 @@ const git = vi.hoisted(() => {
     gate: Promise.resolve(),
     hold(folders: Array<string>) {
       this.folders = folders
+      this.asked = []
       this.gate = new Promise((resolve) => {
         letGo = resolve
       })
@@ -242,7 +243,6 @@ describe('the read a window opens on', () => {
       const held = [...folders].filter(([taskId]) => taskId !== moves)
       assert.isAbove(held.length, 4)
 
-      git.asked = []
       git.hold(held.map(([, path]) => path))
       yield* Effect.gen(function* () {
         const queries = yield* Queries
