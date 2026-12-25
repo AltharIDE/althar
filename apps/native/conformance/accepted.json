@@ -504,14 +504,8 @@
     "case": "outputs-linecomments--empty/*@*",
     "component": "LineComments",
     "rules": ["motion"],
-    "saying": [
-      "at * ms, part \"sign span*\": color *",
-      "at * ms, part \"line span*\": color *",
-      "native has no sample at 1500 ms",
-      "native has no sample at 2000 ms",
-      "native has no sample at 2500 ms"
-    ],
-    "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later",
+    "saying": ["at * ms, part \"sign span*\": color *", "at * ms, part \"line span*\": color *", "native has no sample at * ms"],
+    "reason": "The syntax colours of the lines the change adds start to fade in a frame later on the web: its highlighter answers from a worker once the lines are drawn, where native has the colours with the lines. The same words, places and opacity in every sample; closing it would only make native later. The web goes on moving for one second in some of its runs and for five in others",
     "by": "native-engine-paint"
   },
   {
