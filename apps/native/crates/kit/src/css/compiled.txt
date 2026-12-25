@@ -11520,6 +11520,8 @@ D white-space nowrap
 D color var(--t-1)
 R - .dir
 D color var(--t-3)
+D min-width 0
+D overflow hidden
 K - arrive
 F 0
 D transform translateY(-6px)
@@ -16958,6 +16960,7 @@ D gap 8px
 D width 100%
 D max-width 380px
 D margin-top -60px
+D min-width 0
 R - .mark
 R - .blank
 D margin-bottom 26px
