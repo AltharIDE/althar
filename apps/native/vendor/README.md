@@ -870,10 +870,18 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     device pixel over the width it has (`LineBreaker::AvailableWidthToFit`); GPUI's text did a 2048th over. A title beside
     words that give way first lost its last letter to "…" though it fitted, as a flex item's share is truncated to a
     LayoutUnit here and rounded to one there: a line that is cut has one more.
+205. **A window resized draws what goes by its size** (`gpui`, `gpui-base`). A new size drew the whole window anew. A kept part
+    now says it went by the window's size, or by where the window is, as it says what else it asked (`Window::viewport_size`,
+    `bounds`), and one that didn't is copied where it stands; `viewport_size_unasked` is for what says so itself. What is
+    around a part can end elsewhere, as the box that scrolls it does: it stands where all that comes near it of that cut,
+    square and round, is the same. The check for what is stale compares each thing drawn by its cut as far as that reaches it.
 206. **What the window takes for a moment goes back to the system** (`gpui_renderer_wgpu`). A fade or a blur takes textures of
     the window's size, which, let go of, stood in blocks of up to 64 MB among what stays: their pages were kept until
     Althar quit. Blocks are 4 MB, the least wgpu makes, and go back whole; the glyphs' first texture is made with the atlas;
     and what draws a blur goes once none has shown for ten seconds. The launch had cost 5.1 MB for good, and costs 2.1.
+208. **A key takes as long as its letter takes to show, on a Mac too** (`gpui`). AppKit gives a field its letter once the key's
+    own event is over, so `Window::on_took` said each letter had shown at once, and the log of slow presses never had one. A
+    key that leaves nothing to draw is said a turn of the main thread later, by when its letter has asked for its frame.
 212. **Each element of one id is told of the pointer by itself** (`gpui`). What an element was last told of the pointer is
    kept by its id, and two of one id in a frame shared it: with the pointer over one, each frame found that wrong for one
    of them and told it (`on_hover`), which drew the next, a core at work for as long as the pointer stayed. Each has its

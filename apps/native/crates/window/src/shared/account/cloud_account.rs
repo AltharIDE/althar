@@ -352,6 +352,8 @@ pub struct CloudAccountModel {
     asked: Timestamp,
     presses: Presses,
     picture_presses: Presses,
+    /// How many changes of the name and the handle were made, and which was the last of each.
+    changes: Cell<[u64; 3]>,
     picture_turn: Cell<u64>,
     picture_sent: Rc<Turns>,
     /// The sign-in that proved it was handled once, as it came done.
@@ -382,6 +384,7 @@ impl CloudAccountModel {
             asked: now,
             presses: Presses::new(),
             picture_presses: Presses::latest(),
+            changes: Cell::default(),
             picture_turn: Cell::new(0),
             picture_sent: Rc::new(Turns::default()),
             handled_sign_in: Cell::new(false),
@@ -483,6 +486,12 @@ impl CloudAccountModel {
             (_, Some(handle)) => (handle.to_owned(), "handle"),
             _ => return,
         };
+        let last = if field == "name" { 1 } else { 2 };
+        let mut changes = self.changes.get();
+        changes[0] += 1;
+        changes[last] = changes[0];
+        self.changes.set(changes);
+        let this = changes[0];
         let sending = self.unsent.say(&self.profile(field), &value);
         let (shown, kept, back) = (self.clone(), self.clone(), self.clone());
         let send = self.workspace.calls().call::<calls::ChangeCloudProfile>(
@@ -511,14 +520,25 @@ impl CloudAccountModel {
                 },
                 send,
                 move |failed, _| {
-                    back.read_account_again();
-                    back.held.update(|held| {
-                        set_problem(&mut held.problems, field, Some(failed.words()))
-                    });
+                    let changes = back.changes.get();
+                    // Changed since: its own answer has the account as the cloud keeps it, and why this one was refused
+                    // is said only of a field left as it was.
+                    if changes[0] == this {
+                        back.read_account_again();
+                    }
+                    if changes[last] == this {
+                        back.held.update(|held| {
+                            set_problem(&mut held.problems, field, Some(failed.words()))
+                        });
+                    }
                     sending.went(false);
                 },
             )
-            .kept(move |person, _| kept.person(|_| person)),
+            .kept(move |person, _| {
+                if kept.changes.get()[0] == this {
+                    kept.person(|_| person);
+                }
+            }),
         );
     }
 

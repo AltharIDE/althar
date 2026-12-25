@@ -3,6 +3,7 @@
 use althar_contract::ThreadSnapshot;
 use althar_kit::primitives::{Align, Button, ButtonSize, Menu, MenuItem, SplitButton};
 use althar_words::words;
+use futures_lite::future::BoxedLocal;
 use gpui_kit::{AnyElement, App, Context, IntoElement as _, ParentElement as _};
 use std::rc::Rc;
 
@@ -11,6 +12,7 @@ use crate::features::canvases::beside::opens_artifact;
 use crate::features::report::words::About;
 use crate::features::task::calls_view::CallAct;
 use crate::features::task::changes_view::{OpenPath, editor_line};
+use crate::features::task::stuck_view::held_as;
 use crate::navigation::{At as Where, Place};
 use crate::shared::calls::reply_of;
 use crate::shared::cards::run_of::{fix_of, printed_by};
@@ -222,12 +224,23 @@ impl TaskScreen {
         }
     }
 
+    /// Starts the card of its step held for a usage limit afresh where what was pressed on it didn't go through.
+    fn held_afresh_where_refused(&self, answering: BoxedLocal<bool>, cx: &mut Context<TaskScreen>) {
+        let head = self.model.head();
+        if let Some(waits) = head.as_ref().and_then(|head| head.task.waits.as_ref()) {
+            self.afresh_where_refused(held_as(waits), None, answering, cx);
+        }
+    }
+
     /// Answers a call: its card shows the answer from the press, and starts afresh where it didn't go through.
     pub(super) fn call(&mut self, act: CallAct, cx: &mut Context<TaskScreen>) {
         match act {
             CallAct::AllowEverything => self.model.set_allow_everything(true),
             CallAct::Rules => self.rules(cx),
-            CallAct::Checkout { id, answer } => self.model.answer_checkout(&id, answer),
+            CallAct::Checkout { id, answer } => {
+                let answering = self.model.answer_checkout(&id, answer);
+                self.afresh_where_refused(id, None, answering, cx);
+            }
             CallAct::Permission { id, answer } => {
                 let reply = reply_of(&answer);
                 let answering =
@@ -255,10 +268,17 @@ impl TaskScreen {
                 .detach();
             }
             CallAct::HandOverHeld(to) => {
-                self.model
-                    .hand_over_held(&to.agent_id, Some(&to.account_id), to.model.as_deref())
+                let handing = self.model.hand_over_held(
+                    &to.agent_id,
+                    Some(&to.account_id),
+                    to.model.as_deref(),
+                );
+                self.held_afresh_where_refused(handing, cx);
             }
-            CallAct::SkipReview => self.model.skip_review(),
+            CallAct::SkipReview => {
+                let skipping = self.model.skips_review();
+                self.held_afresh_where_refused(skipping, cx);
+            }
             CallAct::Settings(section) => self.settings(section, cx),
             CallAct::SignIn(agent) => self.sign_in(agent, cx),
             CallAct::Install(agent) => self.goes.tell(Going::OpenAgent(agent), cx),

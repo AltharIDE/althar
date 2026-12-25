@@ -157,7 +157,12 @@ fn main() {
             activation::of_this_launch().as_deref(),
         ),
     ) {
-        Ok(instance::Claimed::First(launches)) => Some(launches),
+        Ok(instance::Claimed::First(launches)) => {
+            if instance::took_over() && unpacked::starts_over() {
+                return;
+            }
+            Some(launches)
+        }
         Ok(instance::Claimed::Second) => {
             unpacked::leaves_the_files();
             return;
