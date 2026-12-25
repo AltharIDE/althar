@@ -532,8 +532,11 @@ impl RenderOnce for Light {
         if moving && drift.is_none() {
             if drifting {
                 crate::observe::never_ends();
+                let view = window.current_view();
+                crate::observe::on_endless_frame(window, move |_, cx| cx.notify(view));
+            } else {
+                window.request_animation_frame();
             }
-            window.request_animation_frame();
         }
         let (poses, swayed) = match &drift {
             Some(_) => (COLUMNS.iter().map(|one| moment.at_rest(one)).collect(), 0.),
