@@ -44,6 +44,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/control.rs", "ENDED_ON", Event),
     ("kit/src/control.rs", "FieldsetOff", Around),
     ("kit/src/css/el.rs", "ABOVE", Around),
+    ("kit/src/css/el.rs", "CONTAINERS", Stays),
     ("kit/src/css/el.rs", "ROOT", Within),
     ("kit/src/css/reached.rs", "SEEN", Stays),
     ("kit/src/css/resolve.rs", "FRAMES", Cache),
