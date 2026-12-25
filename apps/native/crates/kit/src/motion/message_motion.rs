@@ -53,6 +53,12 @@ impl MessageMotion {
         self
     }
 
+    /// What else stands under them, as [`Options::under`] has it: a reply coming in after the last.
+    pub fn under(mut self, under: u64) -> MessageMotion {
+        self.options.under = under;
+        self
+    }
+
     /// The conversation is shown again: its messages come in ([`Options::appear`]).
     pub fn appear(mut self, appear: bool) -> MessageMotion {
         self.options.appear = appear;

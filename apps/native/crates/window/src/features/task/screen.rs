@@ -224,6 +224,9 @@ pub struct TaskScreen {
     rounds_made: u64,
     /// Told how often anything it hears moved.
     heard: u64,
+    /// What stands above the person's last message, which is what moves one.
+    stands:
+        crate::shared::conversation::moving::StandsOn<crate::shared::thread::rounds::RoundBlock>,
     /// What streams on it, which it draws alone.
     streams: Entity<Streams>,
     /// Its composer's dictation: read there, each letter written would draw the thread too.
@@ -539,6 +542,7 @@ impl TaskScreen {
             streams_in: None,
             rounds_made: 0,
             heard: 0,
+            stands: Default::default(),
             streams,
             parts,
             opened,
