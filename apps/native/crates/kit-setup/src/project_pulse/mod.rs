@@ -626,6 +626,10 @@ mod tests {
         frame(cx);
         assert!(renamed.borrow().is_empty());
         assert_eq!(field(cx).node.value(), Some("Kestrel"));
+        // The caret stays after it, as in an `<input>`.
+        cx.simulate_input("!");
+        frame(cx);
+        assert_eq!(field(cx).node.value(), Some("Kestrel!"));
     }
 
     #[test]

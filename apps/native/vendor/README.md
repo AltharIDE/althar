@@ -862,6 +862,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     (`LayoutUnit::FromFloatRound`), where it was truncated here (patch 6): a title beside words that give way first lost
     its last letter to "…" though it fitted.
 
+207. **An emoji is as faint as its text** (`gpui`). Its colours are its own, but Chromium draws it by its text's alpha; GPUI drew
+    it whole. In the composer, whose field goes clear under the words being heard, an emoji after the caret stayed under them.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,
