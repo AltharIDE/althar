@@ -20,6 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use althar_kit::half_written::{half_written, keep_half_written};
 use althar_kit::{
     control::{Pointer, focus_handle},
     css::{El, Module, el},
@@ -110,6 +111,9 @@ pub struct PermissionRequest {
     pub irreversible: Option<IrreversibleWords>,
     /// What to do instead, as the person wrote it with a Deny that didn't go through: there again, to be sent.
     pub unsent: Option<SharedString>,
+    /// What the person is writing with a Deny is kept under this name while its card isn't drawn, its own among every
+    /// card's.
+    pub memory: Option<SharedString>,
     /// How many of the person's answers to it didn't go through: one more, and it waits in its stack again, behind the
     /// card in front.
     pub refused: usize,
@@ -279,10 +283,18 @@ fn named(id: &ElementId, what: impl Into<String>) -> ElementId {
 
 /// What a card keeps across frames.
 struct CardKept {
+    /// What its note started from: what didn't go through, or was half written as it was last drawn.
+    given: Option<SharedString>,
     pick: Decision,
     scope: PermissionScope,
     note: SharedString,
     brought: bool,
+}
+
+/// Keeps what is being written with its Deny, while its card isn't drawn.
+fn keep_note(request: &PermissionRequest, kept: &CardKept, answered: bool) {
+    let writing = kept.pick == Decision::Deny && !answered && !kept.note.trim().is_empty();
+    keep_half_written(request.memory.as_ref(), writing.then(|| kept.note.clone()));
 }
 
 /// One card, as a lone permission and a stack's front draw it.
@@ -437,8 +449,10 @@ impl Card<'_> {
         let offers = offers_for(request);
         let unsent = request.unsent.clone();
         let kept = window.use_keyed_state(named(&id, "kept"), cx, {
-            let (offers, unsent) = (offers.clone(), unsent.clone());
+            let offers = offers.clone();
+            let unsent = unsent.or_else(|| half_written(request.memory.as_ref()));
             move |_, _| CardKept {
+                given: unsent.clone(),
                 pick: (unsent.is_some().then_some(Decision::Deny))
                     .or(default_decision)
                     .filter(|d| offers.contains(d))
@@ -449,7 +463,9 @@ impl Card<'_> {
                 brought: false,
             }
         });
+        let unsent = kept.read(cx).given.clone();
         let pick = kept.read(cx).pick;
+        keep_note(request, kept.read(cx), answered);
         let scope = kept.read(cx).scope;
         let no = refuses(pick);
         let denying = pick == Decision::Deny;
@@ -734,6 +750,7 @@ impl Card<'_> {
                 }
                 let asked = asked.read(cx).clone();
                 let in_note = in_note.clone();
+                let noted = request.clone();
 
                 option = option.child(
                     el(&STYLES, "note")
@@ -753,6 +770,7 @@ impl Card<'_> {
                                 .on_change(move |value, _, cx| {
                                     let value = value.clone();
                                     kept.update(cx, |kept, _| kept.note = value);
+                                    keep_note(&noted, kept.read(cx), false);
                                 }),
                         ),
                 );

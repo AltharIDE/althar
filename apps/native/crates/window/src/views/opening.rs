@@ -68,6 +68,14 @@ impl Opening {
         }
     }
 
+    /// How much longer what comes first is waited for, where it is: nothing else may draw the window by then.
+    pub fn waits(&self, now: Instant) -> Option<Duration> {
+        let since = self.unknown.filter(|_| !self.settled())?;
+        LONGEST
+            .checked_sub(now.saturating_duration_since(since))
+            .filter(|left| !left.is_zero())
+    }
+
     /// Whether it plays now, and what: `ready` to open, and at once (`quick`) where there is something to come back to.
     /// A page that says why nothing opens, or how a workspace elsewhere does, has nothing over it: what opens after is
     /// opened onto then.
@@ -130,5 +138,19 @@ mod tests {
         assert!(window.onto(Opens::Ready, false, after(4_900)) == Opens::Waits);
         assert!(window.onto(Opens::Ready, false, after(5_100)) == Opens::Ready);
         assert!(window.onto(Opens::Says, false, start) == Opens::Says);
+    }
+
+    #[test]
+    fn it_says_how_long_it_still_waits_to_know_what_comes_first() {
+        let mut window = Opening::new(true);
+        let began = Instant::now();
+        let at = |ms| began + Duration::from_millis(ms);
+        assert_eq!(window.waits(at(0)), None);
+        assert!(window.onto(Opens::Ready, false, at(0)) == Opens::Waits);
+        assert_eq!(window.waits(at(2_000)), Some(Duration::from_secs(3)));
+        assert_eq!(window.waits(at(5_000)), None);
+        // Known by then, it waits no more.
+        window.now(Opens::Ready, true, false);
+        assert_eq!(window.waits(at(2_000)), None);
     }
 }
