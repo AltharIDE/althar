@@ -166,6 +166,8 @@ pub struct TaskModel {
     showing: RefCell<Option<Showed>>,
     pressed: Cell<u64>,
     ship_pressed: State<Option<ShipUnderWay>>,
+    /// What the person changed the goal to, where that didn't hold: there again to save.
+    goal_unsent: State<Option<String>>,
     shown: Cell<bool>,
     seen: Cell<bool>,
     /// It was ready as it was last read.
@@ -255,6 +257,7 @@ impl TaskModel {
             showing: RefCell::default(),
             pressed: Cell::new(0),
             ship_pressed: State::new(None, scope),
+            goal_unsent: State::new(None, scope),
             shown: Cell::new(false),
             seen: Cell::new(false),
             ready: Cell::new(false),
@@ -918,6 +921,10 @@ impl TaskModel {
         start: Option<&Choice>,
         restore: impl FnOnce() + 'static,
     ) {
+        // A goal set, changed or cleared since is what it is now.
+        if !matches!(change, GoalChange::Pause | GoalChange::Resume) {
+            self.goal_unsent.set(None);
+        }
         let control = match &change {
             GoalChange::Set(objective) => json!({ "action": "set", "objective": objective }),
             GoalChange::Edit(objective) => json!({ "action": "edit", "objective": objective }),
@@ -944,6 +951,24 @@ impl TaskModel {
                 restore();
             }
         });
+    }
+
+    /// Changes its goal's words where they are; where that didn't hold, they are there again to save.
+    pub fn edit_goal(&self, objective: &str) {
+        let (unsent, said) = (self.goal_unsent.clone(), objective.to_owned());
+        self.set_goal(GoalChange::Edit(objective.to_owned()), None, move || {
+            unsent.set(Some(said))
+        });
+    }
+
+    /// What the person changed the goal to, where that didn't hold.
+    pub fn goal_unsent(&self) -> Option<String> {
+        self.goal_unsent.get().clone()
+    }
+
+    /// Lets go of it: the goal stays as it was.
+    pub fn put_goal_back(&self) {
+        self.goal_unsent.set(None);
     }
 
     /// Interrupted, its goal pauses, as the runtime pauses it.

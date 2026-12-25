@@ -427,7 +427,8 @@ impl ChangeView {
 }
 
 /// The lines picked to comment on, from the line first picked to the one last picked, with the lines they were picked
-/// in: lines read again, as the change moves, leave nothing picked.
+/// in: read again, as the change moves, the same ones are picked where they are now ([`picked_again`]), and where they
+/// aren't there any more what is being written of them stands over the file.
 #[derive(Clone)]
 struct Picking {
     lines: DiffLines,
@@ -436,39 +437,69 @@ struct Picking {
 }
 
 impl Picking {
-    /// The same lines in `now`, the change read again since they were picked: the stretch that says what theirs did, the
-    /// nearest to where it was; none where none does.
-    fn again(&self, now: &DiffLines) -> Option<Picking> {
-        let (from, to) = (self.anchor.min(self.focus), self.anchor.max(self.focus));
-        let was = self.lines.get(from..=to)?;
-        let last = now.len().checked_sub(was.len())?;
-        let start = (0..=last)
-            .filter(|at| {
-                was.iter()
-                    .zip(&now[*at..])
-                    .all(|(was, now)| was.text() == now.text() && was.kind() == now.kind())
-            })
-            .min_by_key(|at| at.abs_diff(from))?;
+    fn range(&self) -> ShownPick {
+        ShownPick {
+            from: self.anchor.min(self.focus),
+            to: self.anchor.max(self.focus),
+        }
+    }
+
+    /// As it is in `lines`, where it still is.
+    fn within(&self, lines: &DiffLines) -> Option<Picking> {
+        if self.lines == *lines {
+            return Some(self.clone());
+        }
+        let was = self.range();
+        let now = picked_again(&self.lines, was, lines)?;
+        let place = |at: usize| now.from + at - was.from;
         Some(Picking {
-            lines: now.clone(),
-            anchor: start + (self.anchor - from),
-            focus: start + (self.focus - from),
+            lines: lines.clone(),
+            anchor: place(self.anchor),
+            focus: place(self.focus),
         })
     }
 }
 
-/// What is written in a comment's box: of which comment, none for a new one.
-#[derive(Clone, PartialEq)]
-struct Written {
-    of: Option<SharedString>,
-    note: SharedString,
+fn same_line(a: &ShownLine, b: &ShownLine) -> bool {
+    match (a, b) {
+        (ShownLine::Hunk { .. }, ShownLine::Hunk { .. }) => true,
+        (ShownLine::Context { text: a, .. }, ShownLine::Context { text: b, .. })
+        | (ShownLine::Added { text: a, .. }, ShownLine::Added { text: b, .. })
+        | (ShownLine::Removed { text: a, .. }, ShownLine::Removed { text: b, .. }) => a == b,
+        _ => false,
+    }
 }
 
-/// A comment being written in a file, and what it is on.
-struct Unfinished {
+/// Where a stretch picked in `was` is in lines read again: the same lines, one after another, those nearest where they
+/// were; none where they aren't there any more.
+fn picked_again(was: &[ShownLine], pick: ShownPick, now: &[ShownLine]) -> Option<ShownPick> {
+    let run = was.get(pick.from..=pick.to)?;
+    (now.windows(run.len()).enumerate())
+        .filter(|(_, here)| run.iter().zip(*here).all(|(a, b)| same_line(a, b)))
+        .map(|(at, _)| at)
+        .min_by_key(|at| at.abs_diff(pick.from))
+        .map(|from| ShownPick {
+            from,
+            to: from + run.len() - 1,
+        })
+}
+
+/// A comment not gathered yet, among those being written.
+const NEW: &str = "new";
+
+/// What is written in a comment's box so far, for the one drawn in its place.
+#[derive(Clone)]
+struct Written {
+    note: SharedString,
+    /// The person's press takes the box to other lines: it takes the focus there.
+    pressed: bool,
+}
+
+/// A comment half written on a file's lines, as it was left for another file.
+struct Left {
     picking: Option<Picking>,
     editing: Option<SharedString>,
-    written: Written,
+    written: HashMap<SharedString, Written>,
 }
 
 /// What the view keeps across frames.
@@ -488,56 +519,48 @@ struct Kept {
     shown: bool,
     picking: Option<Picking>,
     editing: Option<SharedString>,
-    /// What is written in the box open: it outlasts the box, which goes as the change is read again.
-    written: Option<Written>,
-    /// Where that box was last drawn: elsewhere since, it is the same box, which takes the focus only where it had it.
-    drawn_at: Option<ElementId>,
-    /// What was being written in the files left, by path, for as they are shown again.
-    unfinished: HashMap<SharedString, Unfinished>,
+    /// By the comment's id, or [`NEW`].
+    written: HashMap<SharedString, Written>,
+    /// What is being written on the lines of the files not on show, by their paths.
+    elsewhere: HashMap<SharedString, Left>,
     opener: Option<WeakFocusHandle>,
     /// The note last brought into view, and in which body.
     brought: Option<(SharedString, usize)>,
 }
 
 impl Kept {
-    /// The box is done with, sent or left: what was written in it goes with it.
-    fn close_box(&mut self) {
+    /// Shows another file: what is being written on this one's lines waits for it to be shown again.
+    fn turn_to(&mut self, path: Option<SharedString>) {
+        let mut left = Left {
+            picking: self.picking.take(),
+            editing: self.editing.take(),
+            written: std::mem::take(&mut self.written),
+        };
+        let blank = |written: &Written| written.note.trim().is_empty();
+        if left.written.get(NEW).is_none_or(blank) {
+            left.picking = None;
+        }
+        left.editing = (left.editing).filter(|id| left.written.contains_key(id));
+        let left = (left.picking.is_some() || left.editing.is_some()).then_some(left);
+        if let (Some(was), Some(left)) = (std::mem::replace(&mut self.path, path), left) {
+            self.elsewhere.insert(was, left);
+        }
+        if let Some(left) = (self.path.as_ref()).and_then(|path| self.elsewhere.remove(path)) {
+            (self.picking, self.editing, self.written) = (left.picking, left.editing, left.written);
+        }
+    }
+
+    /// No comment is open to change.
+    fn edited(&mut self) {
+        if let Some(id) = self.editing.take() {
+            self.written.remove(&id);
+        }
+    }
+
+    /// Nothing is picked to comment on.
+    fn unpick(&mut self) {
         self.picking = None;
-        self.editing = None;
-        self.written = None;
-        self.drawn_at = None;
-    }
-
-    /// What is written of the comment `of`, or of a new one, where anything is.
-    fn written_of(&self, of: Option<&SharedString>) -> Option<&SharedString> {
-        (self.written.as_ref())
-            .filter(|written| written.of.as_ref() == of && !written.note.trim().is_empty())
-            .map(|written| &written.note)
-    }
-
-    /// The file on show is `path` now: what was being written in the last one is kept with it, and what was in this one is
-    /// back.
-    fn show_file(&mut self, path: Option<SharedString>) {
-        let was = std::mem::replace(&mut self.path, path);
-        let (picking, editing) = (self.picking.take(), self.editing.take());
-        self.drawn_at = None;
-        if let (Some(was), Some(written)) = (was, self.written.take())
-            && !written.note.trim().is_empty()
-        {
-            let unfinished = Unfinished {
-                picking,
-                editing,
-                written,
-            };
-            self.unfinished.insert(was, unfinished);
-        }
-        if let Some(back) = (self.path.as_ref()).and_then(|path| self.unfinished.remove(path)) {
-            self.picking = back.picking;
-            self.editing = back.editing;
-            self.written = Some(back.written);
-            // The person is going through the files, not writing.
-            self.drawn_at = Some("away".into());
-        }
+        self.written.remove(NEW);
     }
 }
 
@@ -668,16 +691,16 @@ impl ChangeView {
             .cloned()
             .collect();
 
-        // A new file starts at its top, and fresh.
+        // A new file starts at its top, and fresh, but for a comment half written on its lines.
         let path_now = body_of.map(|file| file.path.clone());
         if kept.read(cx).path != path_now {
             let shown = body_of.is_some_and(|file| {
                 !file.generated || !noted.is_empty() || !comments_of.is_empty()
             });
             kept.update(cx, |kept, _| {
-                kept.show_file(path_now.clone());
                 kept.generation += 1;
-                kept.shown = shown;
+                kept.turn_to(path_now.clone());
+                kept.shown = shown || kept.picking.is_some();
             });
             scroll.set_offset(point(px(0.), px(0.)));
         }
@@ -768,7 +791,11 @@ impl ChangeView {
             Rc::new(move |_, window, cx| {
                 // Escape in a comment's box leaves the box, not the view.
                 if box_focus.contains_focused(window, cx) {
-                    let _ = kept.update(cx, |kept, _| kept.close_box());
+                    let _ = kept.update(cx, |kept, _| {
+                        kept.picking = None;
+                        kept.editing = None;
+                        kept.written.clear();
+                    });
                     // Its focus goes to the view, as below.
                     content.focus(window, cx);
                     window.refresh();
@@ -1612,6 +1639,10 @@ impl Parts {
     }
 }
 
+/// A note under the file's lines: its key, its line, whether of those taken out, where it stands among the lines shown for
+/// one not yet made, and what is drawn.
+type Found = (SharedString, u32, bool, Option<usize>, AnyElement);
+
 /// The file you're on, under its head.
 struct Body<'a> {
     file: &'a ViewedFile,
@@ -1645,30 +1676,17 @@ impl Body<'_> {
         let kept = parts.kept.clone();
         let generation = kept.read(cx).generation;
         let lines = self.lines;
-        // Lines read again as the change moves leave nothing picked, but where a comment is being written: it goes with its
-        // lines, and stands over the file while they aren't there.
-        kept.update(cx, |kept, _| {
-            let moved = (kept.picking.as_ref()).filter(|picking| picking.lines != lines);
-            if let Some(again) = moved.and_then(|picking| picking.again(&lines))
-                && kept.written_of(None).is_some()
-            {
-                kept.picking = Some(again);
-            }
-        });
-        let (placed, lost): (Option<Picking>, Option<Picking>) = match &kept.read(cx).picking {
-            Some(picking) if picking.lines == lines => (Some(picking.clone()), None),
-            Some(picking) if kept.read(cx).written_of(None).is_some() => {
-                (None, Some(picking.clone()))
-            }
-            _ => (None, None),
-        };
-        let picking = placed.as_ref().or(lost.as_ref());
-        let range = picking.map(|picking| ShownPick {
-            from: picking.anchor.min(picking.focus),
-            to: picking.anchor.max(picking.focus),
-        });
-        let pick_range = range.filter(|_| placed.is_some());
-        let picked = picking.zip(range).and_then(|(picking, range)| {
+        let picking = kept.read(cx).picking.clone();
+        let placed = picking.as_ref().and_then(|picking| picking.within(&lines));
+        if let Some(placed) = placed
+            .as_ref()
+            .filter(|_| (picking.as_ref()).is_some_and(|picking| picking.lines != lines))
+        {
+            kept.update(cx, |kept, _| kept.picking = Some(placed.clone()));
+        }
+        let pick_range = placed.as_ref().map(Picking::range);
+        let picked = placed.or(picking).and_then(|picking| {
+            let range = picking.range();
             picked_lines(
                 &quoted(&picking.lines),
                 QuotePick {
@@ -1677,9 +1695,31 @@ impl Body<'_> {
                 },
             )
         });
-        let editing = kept.read(cx).editing.clone();
-
-        let mut found: Vec<(SharedString, u32, bool, Option<usize>, AnyElement)> = self
+        let editing = kept
+            .read(cx)
+            .editing
+            .clone()
+            .filter(|_| self.on_edit.is_some());
+        // Written on lines that aren't among those shown, or are being read again: over the file, until they are.
+        let mut over: Vec<Found> = Vec::new();
+        let loading = matches!(self.view, None | Some(FileView::Loading));
+        // A box drawn anew has what was written in it, and the focus where the person is still in it.
+        let idle = self.box_focus.contains_focused(window, cx)
+            || (window.focused(cx)).is_none_or(|at| Some(&at) == self.view_focus.as_ref());
+        let again = |one: LineCommentBox, of: SharedString, start: SharedString, cx: &App| {
+            let written = kept.read(cx).written.get(&of).cloned();
+            let writes = kept.clone();
+            one.takes_focus(idle || (written.as_ref()).is_none_or(|written| written.pressed))
+                .default_value(written.map_or(start, |written| written.note))
+                .on_write(move |note, cx| {
+                    let note = Written {
+                        note: note.clone(),
+                        pressed: false,
+                    };
+                    writes.update(cx, |kept, _| kept.written.insert(of.clone(), note));
+                })
+        };
+        let mut found: Vec<Found> = self
             .notes
             .iter()
             .map(|one| {
@@ -1692,46 +1732,13 @@ impl Body<'_> {
                 )
             })
             .collect();
-        let boxed = Cell::new(false);
-        // The box as it is drawn at `at`, with what is written in it (`of` the comment open, none for a new one), on `lines`.
-        // Drawn elsewhere than it was, by no press of the person's, it has the focus where it had it.
-        let box_around = |one: LineCommentBox,
-                          at: String,
-                          of: Option<SharedString>,
-                          lines: CommentedLines,
-                          window: &mut Window,
-                          cx: &mut App| {
-            boxed.set(true);
-            let at = parts.child(&at);
-            let inside = self.box_focus.contains_focused(window, cx);
-            let (quiet, written) = kept.update(cx, |kept, _| {
-                let was = kept.drawn_at.replace(at.clone());
-                (
-                    was.is_some_and(|was| was != at) && !inside,
-                    kept.written_of(of.as_ref()).cloned(),
-                )
-            });
-            let keeps = kept.clone();
-            let one = one.quiet(quiet).on_write(move |note, cx| {
-                keeps.update(cx, |kept, _| {
-                    kept.written = Some(Written {
-                        of: of.clone(),
-                        note: note.clone(),
-                    });
-                });
-            });
-            let one = match written {
-                Some(written) => one.goes_on(written),
-                None => one,
-            };
+        let box_around = |one: LineCommentBox| {
             div()
-                .id(at)
+                .id(parts.child("box"))
                 .track_focus(&self.box_focus)
-                .child(one.alone(self.file.path.clone(), lines))
+                .child(one.alone(self.file.path.clone()))
                 .into_any_element()
         };
-        // A box whose lines aren't there now.
-        let mut over: Vec<AnyElement> = Vec::new();
         // The box goes, and the view takes its focus back, as Radix's `FocusScope` does: Tab would else go on from the
         // window's first control, behind the view.
         let focus_back: Act = {
@@ -1745,6 +1752,10 @@ impl Body<'_> {
             })
         };
         for one in &self.comments {
+            let edited = editing.as_ref() == Some(&one.id);
+            if one.line.is_none() && !edited {
+                continue;
+            }
             let node = match (&editing, &self.on_edit) {
                 (Some(editing), Some(on_edit)) if *editing == one.id => {
                     let (id, on_edit, submit) = (one.id.clone(), on_edit.clone(), kept.clone());
@@ -1760,44 +1771,38 @@ impl Body<'_> {
                         one.n.unwrap_or(self.next),
                         move |note, window, cx| {
                             on_edit(&id, note, window, cx);
-                            submit.update(cx, |kept, _| kept.close_box());
+                            submit.update(cx, |kept, _| kept.edited());
                             sent(window, cx);
                             window.refresh();
                         },
                         move |window, cx| {
-                            cancel.update(cx, |kept, _| kept.close_box());
+                            cancel.update(cx, |kept, _| kept.edited());
                             left(window, cx);
                             window.refresh();
                         },
                     )
-                    .default_value(one.note.clone())
                     .existing(true)
                     .text(ct);
+                    editor = again(editor, one.id.clone(), one.note.clone(), cx);
                     if let Some(remove) = parts.on_remove.clone() {
                         let (id, kept) = (one.id.clone(), kept.clone());
                         let gone = focus_back.clone();
                         editor = editor.on_remove(move |window, cx| {
                             remove(&id, window, cx);
-                            kept.update(cx, |kept, _| kept.close_box());
+                            kept.update(cx, |kept, _| kept.edited());
                             gone(window, cx);
                             window.refresh();
                         });
                     }
-                    let at = match one.line {
-                        Some(line) => format!("box-{line}"),
-                        None => "box-over".to_owned(),
-                    };
-                    let (id, lines) = (one.id.clone(), one.lines.clone());
-                    box_around(editor, at, Some(id), lines, window, cx)
+                    box_around(editor)
                 }
-                _ if one.line.is_none() => continue,
                 _ => {
                     let mut note = parts.note(one);
                     if one.state == CommentState::Draft && self.on_edit.is_some() {
                         let (id, kept) = (one.id.clone(), kept.clone());
                         note = note.on_edit(move |window, cx| {
                             kept.update(cx, |kept, _| {
-                                kept.close_box();
+                                kept.edited();
                                 kept.editing = Some(id.clone());
                             });
                             window.refresh();
@@ -1809,31 +1814,30 @@ impl Body<'_> {
                     }
                 }
             };
-            let Some(line) = one.line else {
-                over.push(node);
-                continue;
+            let among = match edited && (loading || one.line.is_none()) {
+                true => &mut over,
+                false => &mut found,
             };
-            found.push((
+            among.push((
                 format!("comment-{}", one.id).into(),
-                line,
+                one.line.unwrap_or(0),
                 one.lines.side == CommentSide::Old,
                 None,
                 node,
             ));
         }
-        if let (Some(range), Some(picked), Some(on_comment)) =
-            (range, picked, self.on_comment.clone())
-        {
+        if let (Some(picked), Some(on_comment)) = (picked, self.on_comment.clone()) {
             let (path, submit, cancel) = (self.file.path.clone(), kept.clone(), kept.clone());
             let (sent, left) = (focus_back.clone(), focus_back.clone());
             let lines_words =
                 ct.lines(side_of(picked.side), picked.start as f64, picked.end as f64);
             // Keyed by the line it stands under, as the web's box is drawn anew where the range takes it to another, and
             // takes the focus again.
-            let under = range.from.max(range.to);
-            let of = picked.clone();
             let new = LineCommentBox::new(
-                parts.child(&format!("new-{under}")),
+                parts.child(&match pick_range {
+                    Some(range) => format!("new-{}", range.to),
+                    None => "new-over".to_owned(),
+                }),
                 lines_words,
                 self.next,
                 move |note, window, cx| {
@@ -1846,29 +1850,29 @@ impl Body<'_> {
                         window,
                         cx,
                     );
-                    submit.update(cx, |kept, _| kept.close_box());
+                    submit.update(cx, |kept, _| kept.unpick());
                     sent(window, cx);
                     window.refresh();
                 },
                 move |window, cx| {
-                    cancel.update(cx, |kept, _| kept.close_box());
+                    cancel.update(cx, |kept, _| kept.unpick());
                     left(window, cx);
                     window.refresh();
                 },
             )
             .text(ct);
-            match pick_range {
-                Some(_) => {
-                    let new = box_around(new, format!("box-new-{under}"), None, of, window, cx);
-                    found.push(("comment-new".into(), 0, false, Some(under), new));
-                }
-                None => over.push(box_around(new, "box-over".to_owned(), None, of, window, cx)),
-            }
-        }
-
-        // A box that went with its lines, or with the file it was in, gives the view its focus back.
-        if !boxed.get() {
-            focus_back(window, cx);
+            let new = again(new, NEW.into(), SharedString::default(), cx);
+            let among = match pick_range {
+                None => &mut over,
+                Some(_) => &mut found,
+            };
+            among.push((
+                "comment-new".into(),
+                0,
+                false,
+                pick_range.map(|range| range.to),
+                box_around(new),
+            ));
         }
 
         // Comments whose lines are gone from the file's change: above it, saying so.
@@ -1879,35 +1883,31 @@ impl Body<'_> {
             .cloned()
             .collect();
         let gone = parts.earlier(&gone, false, Some(t.comments_gone));
-        if !over.is_empty() {
-            section = section.child(over.into_iter().fold(el(&STYLES, "apart"), |apart, one| {
-                apart.child(el(&STYLES, "").element(one))
-            }));
-        }
         let with_gone = |section: El, gone: Option<El>| match gone {
             Some(gone) => section.child(gone),
             None => section,
         };
         // Where there are no lines to put them under, the notes go first.
-        let alone =
-            |section: El, found: Vec<(SharedString, u32, bool, Option<usize>, AnyElement)>| {
-                if found.is_empty() {
-                    return section;
-                }
-                let mut apart = el(&STYLES, "apart");
-                for (_, _, _, _, node) in found {
-                    apart = apart.child(el(&STYLES, "").element(node));
-                }
-                section.child(apart)
-            };
+        let alone = |section: El, found: Vec<Found>| {
+            if found.is_empty() {
+                return section;
+            }
+            let mut apart = el(&STYLES, "apart");
+            for (_, _, _, _, node) in found {
+                apart = apart.child(el(&STYLES, "").element(node));
+            }
+            section.child(apart)
+        };
         let quiet = |words: String| el(&STYLES, "quiet").tag("p").text(words);
 
         if let Some(viewed) = self.shown {
-            section = alone(with_gone(section, gone), found);
+            over.append(&mut found);
+            section = alone(with_gone(section, gone), over);
             return section.child(el(&STYLES, "viewer").element(viewed));
         }
         if self.file.binary {
-            return alone(with_gone(section, gone), found).child(quiet(t.binary.into()));
+            over.append(&mut found);
+            return alone(with_gone(section, gone), over).child(quiet(t.binary.into()));
         }
         if !kept.read(cx).shown {
             let show = kept.clone();
@@ -1931,7 +1931,7 @@ impl Body<'_> {
             );
         }
         match self.view {
-            None | Some(FileView::Loading) => with_gone(section, gone).child(
+            None | Some(FileView::Loading) => alone(with_gone(section, gone), over).child(
                 el(&STYLES, "quiet")
                     .tag("p")
                     .element(Spinner::new(parts.child("spinner")).size(SpinnerSize::Small))
@@ -1950,18 +1950,21 @@ impl Body<'_> {
                             .on_click(move |_, window, cx| retry(window, cx)),
                     );
                 }
-                alone(with_gone(section, gone), found).child(el(&STYLES, "failed").element(problem))
+                over.append(&mut found);
+                alone(with_gone(section, gone), over).child(el(&STYLES, "failed").element(problem))
             }
             Some(FileView::Ready { .. }) if lines.is_empty() => {
                 let words = match &self.file.from {
                     Some(from) => t.moved(from),
                     None => t.empty.into(),
                 };
-                alone(with_gone(section, gone), found).child(quiet(words))
+                over.append(&mut found);
+                alone(with_gone(section, gone), over).child(quiet(words))
             }
             Some(FileView::Ready { truncated, .. }) => {
                 if let Some((source, marks)) = self.page {
-                    let section = alone(with_gone(section, gone), found);
+                    over.append(&mut found);
+                    let section = alone(with_gone(section, gone), over);
                     let markdown = self.markdown.unwrap_or_default();
                     let (pick, has) = (self.pick.clone(), self.has);
                     let open: Option<OpenPath> = markdown.open.map(|open| {
@@ -2017,31 +2020,31 @@ impl Body<'_> {
                         .picked(pick_range)
                         .on_pick(move |at, extend, window, cx| {
                             kept.update(cx, |kept, _| {
-                                // What is written of a new one goes on, on the lines picked now.
-                                if kept.editing.take().is_some() {
-                                    kept.written = None;
+                                kept.edited();
+                                // Taken to another line, the box goes there with what is written in it, and the focus.
+                                if let Some(written) = kept.written.get_mut(NEW) {
+                                    written.pressed = true;
                                 }
-                                kept.drawn_at = None;
-                                let now =
-                                    kept.picking.take().filter(|picking| picking.lines == lines);
+                                let now = kept.picking.take();
+                                let now = now.and_then(|picking| picking.within(&lines));
                                 kept.picking = match now {
                                     Some(now) if extend => Some(Picking { focus: at, ..now }),
-                                    Some(now) if now.anchor == at && now.focus == at => None,
+                                    Some(now) if now.anchor == at && now.focus == at => {
+                                        kept.written.remove(NEW);
+                                        None
+                                    }
                                     _ => Some(Picking {
                                         lines: lines.clone(),
                                         anchor: at,
                                         focus: at,
                                     }),
                                 };
-                                if kept.picking.is_none() {
-                                    kept.close_box();
-                                }
                             });
                             window.refresh();
                         });
                 }
                 // `.code .diff { min-width: min-content }`: its lines are never wrapped, so as wide as the widest of them.
-                let section = with_gone(section, gone).child(
+                let section = alone(with_gone(section, gone), over).child(
                     el(&STYLES, "diff")
                         .style("min-width", format!("{width}px"))
                         .holding()
@@ -2136,7 +2139,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::harness::{after, app, click, keys, nodes, open, typed};
+    use crate::harness::{after, app, click, keys, nodes, open};
 
     #[derive(Clone, Default)]
     struct Heard(Rc<RefCell<Vec<String>>>);
@@ -2290,13 +2293,14 @@ mod tests {
             self.cx.update(|window, cx| window.focused(cx).is_some())
         }
 
-        fn keys(&mut self, pressed: &str) {
-            keys(pressed, self.cx);
+        fn keys(&mut self, typed: &str) {
+            keys(typed, self.cx);
             after(Duration::from_secs(1), self.cx);
         }
 
-        fn type_in(&mut self, words: &str) {
-            typed(words, self.cx);
+        /// Words typed where the focus is.
+        fn type_(&mut self, words: &str) {
+            self.cx.simulate_input(words);
             after(Duration::from_secs(1), self.cx);
         }
 
@@ -2634,74 +2638,126 @@ mod tests {
         assert!(shown.has_the_focus());
     }
 
-    /// The change with a comment being written on the first line `limits` of its README, as the person has typed `said`.
-    fn writing(said: &str) -> Shown {
-        let mut shown = show_with(
-            props(json!({ "view": { "state": "ready", "lines": code(0) } })),
-            |view, heard| {
-                let heard = heard.clone();
-                view.on_comment(move |one, _, _| {
-                    let lines = &one.lines;
-                    heard.hear(format!("{}–{} {}", lines.start, lines.end, one.note))
-                })
-            },
-        );
-        shown.press(R::Button, "line 3");
-        shown.type_in(said);
-        shown
+    fn added(texts: &[&str]) -> serde_json::Value {
+        let lines: Vec<_> = (texts.iter().zip(1..))
+            .map(|(text, at)| json!({ "kind": "added", "new": at, "text": text, "changed": [] }))
+            .collect();
+        json!({ "state": "ready", "lines": lines })
     }
 
-    /// Five lines of code, `above` of another before them.
-    fn code(above: u32) -> serde_json::Value {
-        let line = |new: u32, text: String| json!({ "kind": "added", "new": new, "text": text });
-        let more = (1..=above).map(|n| line(n, format!("import {n}")));
-        more.chain((1..=5).map(|n| line(above + n, format!("const n{n} = {n}"))))
-            .collect()
+    /// The view with lines to comment on; a comment made is heard with its lines and the first it quotes.
+    fn commenting(over: serde_json::Value) -> Shown {
+        show_with(props(over), |view, heard| {
+            let (made, changed) = (heard.clone(), heard.clone());
+            view.on_comment(move |one, _, _| {
+                made.hear(format!(
+                    "{}–{} {}: {}",
+                    one.lines.start, one.lines.end, one.lines.code[0].text, one.note
+                ))
+            })
+            .on_edit_comment(move |id, note, _, _| changed.hear(format!("{id}: {note}")))
+        })
     }
 
     #[test]
-    fn a_comment_being_written_goes_with_its_lines_as_the_change_is_read_again() {
-        let mut shown = writing("why");
+    fn a_comment_being_written_stays_as_the_diff_is_read_again() {
+        let mut shown = commenting(json!({ "view": added(&["a", "b", "c"]) }));
+        shown.press(R::Button, "line 2");
+        shown.type_("Rename it");
         shown.set("view", json!({ "state": "loading" }));
-        assert!(shown.text().contains("why"), "while it is read");
-        shown.type_in(" me");
-        shown.set("view", json!({ "state": "ready", "lines": code(4) }));
-        assert!(shown.text().contains("why me"), "{}", shown.text());
-        // The focus is where it was, after what was written.
-        shown.type_in(" now");
+        assert!(shown.has(R::Form, "Comment on line 2"));
+        // Still in it: typing goes on, and its line is where it is now.
+        shown.type_(" now");
+        shown.set("view", added(&["new", "a", "b", "c"]));
+        assert!(shown.has(R::Form, "Comment on line 3"));
+        shown.type_("!");
         shown.keys("enter");
-        assert_eq!(shown.heard.all(), ["7–7 why me now"]);
+        assert_eq!(shown.heard.last(), "3–3 b: Rename it now!");
         assert!(!shown.has(R::Form, "Comment on"));
     }
 
     #[test]
-    fn a_comment_whose_lines_are_gone_as_it_is_written_is_still_sent_on_what_they_were() {
-        let mut shown = writing("why");
-        shown.set("view", json!({ "state": "ready", "lines": readme() }));
-        assert!(shown.text().contains("why"));
-        shown.press(R::Button, "Comment");
-        assert_eq!(shown.heard.all(), ["3–3 why"]);
+    fn a_comment_being_written_on_lines_gone_is_of_those_it_showed() {
+        let mut shown = commenting(json!({ "view": added(&["a", "b", "c"]) }));
+        shown.press(R::Button, "line 2");
+        shown.type_("Rename it");
+        shown.set("view", added(&["a", "other", "c"]));
+        assert!(shown.has(R::Form, "Comment on line 2"));
+        shown.keys("enter");
+        assert_eq!(shown.heard.last(), "2–2 b: Rename it");
+        // Put away, the next starts empty.
+        shown.press(R::Button, "line 1");
+        shown.type_("Another");
+        shown.press(R::Button, "Cancel");
+        shown.press(R::Button, "line 1");
+        shown.keys("enter");
+        assert_eq!(shown.heard.last(), "2–2 b: Rename it");
     }
 
     #[test]
-    fn a_box_with_nothing_written_goes_as_its_lines_are_read_again() {
-        let mut shown = writing("");
-        assert!(shown.has(R::Form, "Comment on"));
-        shown.set("view", json!({ "state": "ready", "lines": code(4) }));
+    fn a_gathered_comment_being_changed_keeps_its_words_though_its_lines_are_gone() {
+        let comments = |line: Option<u32>| {
+            json!([{
+                "id": "c1", "path": "src/refunds/router.ts", "note": "Was", "state": "draft", "side": "new",
+                "start": 2, "end": 2, "n": 1, "line": line, "code": [{ "kind": "added", "text": "b" }],
+            }])
+        };
+        let mut shown =
+            commenting(json!({ "view": added(&["a", "b"]), "comments": comments(Some(2)) }));
+        shown.press(R::Button, "Edit");
+        shown.type_(" and is");
+        shown.set("view", json!({ "state": "loading" }));
+        shown.set("comments", comments(None));
+        shown.set("view", added(&["a"]));
+        shown.keys("enter");
+        assert_eq!(shown.heard.last(), "c1: Was and is");
+    }
+
+    #[test]
+    fn a_comment_half_written_is_there_on_coming_back_from_another_file() {
+        let (router, limit) = ("src/refunds/router.ts", "src/charges/limit.ts");
+        let mut shown = commenting(json!({ "view": added(&["a", "b", "c"]) }));
+        shown.press(R::Button, "line 2");
+        shown.type_("Rename it");
+        let to = |shown: &mut Shown, path: &str| {
+            shown.data.borrow_mut()["view"] = added(match path == router {
+                true => &["a", "b", "c"],
+                false => &["x", "y"],
+            });
+            shown.set("selected", json!(path));
+        };
+        to(&mut shown, limit);
+        assert!(!shown.has(R::Form, "Comment on"));
+        shown.press(R::Button, "line 1");
+        shown.type_("Why?");
+        to(&mut shown, router);
+        assert!(shown.has(R::Form, "Comment on line 2"));
+        shown.press(R::MultilineTextInput, "Comment on");
+        shown.keys("enter");
+        assert_eq!(shown.heard.last(), "2–2 b: Rename it");
+        to(&mut shown, limit);
+        shown.press(R::Button, "Cancel");
+        to(&mut shown, router);
+        assert!(!shown.has(R::Form, "Comment on"));
+        // With nothing written, there is none to come back to.
+        shown.press(R::Button, "line 3");
+        to(&mut shown, limit);
+        to(&mut shown, router);
         assert!(!shown.has(R::Form, "Comment on"));
     }
 
     #[test]
-    fn a_comment_being_written_is_there_as_its_file_is_shown_again() {
-        let mut shown = writing("why");
-        let first = shown.data.borrow()["selected"].clone();
-        shown.set("selected", json!("src/charges/limit.ts"));
-        assert!(!shown.text().contains("why"));
-        shown.set("selected", first);
-        assert!(shown.text().contains("why"));
-        // Going through the files, its keys are still the view's.
-        shown.keys("k");
-        assert_eq!(shown.heard.last(), "select src/charges/limit.ts");
+    fn lines_read_again_are_found_the_nearest_of_those_alike() {
+        let lines = |texts: &[&str]| -> Vec<ShownLine> {
+            serde_json::from_value(added(texts)["lines"].clone()).expect("lines")
+        };
+        let was = lines(&["x", "a", "b"]);
+        let pick = ShownPick { from: 1, to: 2 };
+        let found = |now: &[&str]| picked_again(&was, pick, &lines(now)).map(|pick| pick.from);
+        assert_eq!(found(&["a", "b", "y", "z", "a", "b"]), Some(0));
+        assert_eq!(found(&["x", "y", "a", "b"]), Some(2));
+        assert_eq!(found(&["a", "c", "b"]), None);
+        assert_eq!(found(&[]), None);
     }
 
     /// Its lines are dragged over and copied, their numbers and signs left out, and its keys still work.

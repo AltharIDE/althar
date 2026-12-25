@@ -225,8 +225,8 @@ pub fn said(note: &str) -> Option<String> {
 }
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
-type OnNote = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnWrite = Rc<dyn Fn(&SharedString, &mut App)>;
+type OnNote = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// The box a comment is written in, under the lines it is on.
 #[derive(Clone, IntoElement)]
@@ -236,12 +236,12 @@ pub struct LineCommentBox {
     n: u32,
     default_value: SharedString,
     existing: bool,
+    /// It takes the focus as it appears.
+    takes_focus: bool,
+    on_write: Option<OnWrite>,
     on_submit: OnNote,
     on_cancel: Act,
     on_remove: Option<Act>,
-    on_write: Option<OnWrite>,
-    quiet: bool,
-    goes_on: bool,
     text: LineCommentsText,
 }
 
@@ -260,12 +260,11 @@ impl LineCommentBox {
             n,
             default_value: SharedString::default(),
             existing: false,
+            takes_focus: true,
+            on_write: None,
             on_submit: Rc::new(on_submit),
             on_cancel: Rc::new(on_cancel),
             on_remove: None,
-            on_write: None,
-            quiet: false,
-            goes_on: false,
             text: words().kit.outputs.line_comments,
         }
     }
@@ -287,34 +286,27 @@ impl LineCommentBox {
         self
     }
 
-    pub fn on_remove(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> LineCommentBox {
-        self.on_remove = Some(Rc::new(on));
-        self
-    }
-
-    /// Drawn again as it is written in: what is written so far, its caret after it.
-    pub fn goes_on(mut self, written: impl Into<SharedString>) -> LineCommentBox {
-        self.default_value = written.into();
-        self.goes_on = true;
-        self
-    }
-
-    /// Hears each letter written, for whoever keeps what is written while the box can't be drawn.
+    /// Hears what is written as it is, for the box to have it again where it is drawn anew.
     pub fn on_write(mut self, on: impl Fn(&SharedString, &mut App) + 'static) -> LineCommentBox {
         self.on_write = Some(Rc::new(on));
         self
     }
 
-    /// Drawn again where the person wasn't in it: it takes no focus as it appears.
-    pub fn quiet(mut self, quiet: bool) -> LineCommentBox {
-        self.quiet = quiet;
+    /// Whether it takes the focus as it appears: not where it is drawn anew and the person is elsewhere by now.
+    pub fn takes_focus(mut self, takes: bool) -> LineCommentBox {
+        self.takes_focus = takes;
         self
     }
 
-    /// The box as a part of its own, on `of` in the change of the file at `path`: a letter written in it draws it, and none
-    /// of the thousands of lines around it.
-    pub fn alone(self, path: SharedString, of: CommentedLines) -> AnyElement {
-        let key = (path, of, self.lines.clone(), self.n, self.existing);
+    pub fn on_remove(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> LineCommentBox {
+        self.on_remove = Some(Rc::new(on));
+        self
+    }
+
+    /// The box as a part of its own, in the change of the file at `path`: a letter written in it draws it, and none of the
+    /// thousands of lines around it.
+    pub fn alone(self, path: SharedString) -> AnyElement {
+        let key = (path, self.lines.clone(), self.n, self.existing);
         css::kept((self.id.clone(), "alone"), key, move |_, _| self.clone()).into_any_element()
     }
 }
@@ -337,10 +329,10 @@ impl RenderOnce for LineCommentBox {
             }
         };
         // The field takes the focus as the box appears.
-        let quiet = self.quiet;
-        let asked = window.use_keyed_state((id.clone(), "asked"), cx, move |_, _| {
-            Rc::new(Cell::new(!quiet))
-        });
+        let takes = self.takes_focus;
+        let writes = self.on_write.clone();
+        let asked =
+            window.use_keyed_state((id.clone(), "asked"), cx, |_, _| Rc::new(Cell::new(takes)));
         let asked = asked.read(cx).clone();
         let field = Field::area((id.clone(), "field"))
             .focus_when(asked)
@@ -348,14 +340,13 @@ impl RenderOnce for LineCommentBox {
             .placeholder(t.placeholder)
             .default_value(self.default_value.to_string())
             .max_length(COMMENT_NOTE)
-            .goes_on(self.goes_on)
             .rows(2)
             .on_change({
-                let (kept, on_write) = (kept.clone(), self.on_write.clone());
+                let kept = kept.clone();
                 move |text, _, cx| {
                     let text = text.clone();
-                    if let Some(on_write) = &on_write {
-                        on_write(&text, cx);
+                    if let Some(on) = &writes {
+                        on(&text, cx);
                     }
                     // Heard by the box alone, not by the change around it.
                     kept.update(cx, |note, cx| {

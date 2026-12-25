@@ -82,6 +82,8 @@ export type IssueDraftProps = RootProps<
     onAlwaysAsk?: () => void
     /** A save is under way: the form's save button shows it. */
     saving?: boolean
+    /** The change that was being saved didn't go through: the form stays, on what the person wrote. */
+    refused?: boolean
     headingLevel?: HeadingLevel
     text?: Partial<IssueDraftText>
   }
@@ -120,6 +122,7 @@ export function IssueDraft({
   onAlwaysAtOnce,
   onAlwaysAsk,
   saving = false,
+  refused = false,
   headingLevel = 3,
   text,
   ref,
@@ -199,6 +202,7 @@ export function IssueDraft({
           onDiscard={onDiscard}
           onAlwaysAtOnce={onAlwaysAtOnce}
           saving={saving}
+          refused={refused}
           headingLevel={headingLevel}
           t={t}
         />
@@ -236,12 +240,13 @@ interface CardProps {
   onDiscard?: () => void
   onAlwaysAtOnce?: () => void
   saving: boolean
+  refused: boolean
   headingLevel: HeadingLevel
   t: IssueDraftText
 }
 
 /** The draft before it is filed: what it says, and the buttons that file it, change it, or throw it away. */
-function DraftCard({ root, draft, state, onFile, onChange, onDiscard, onAlwaysAtOnce, saving, headingLevel, t }: CardProps) {
+function DraftCard({ root, draft, state, onFile, onChange, onDiscard, onAlwaysAtOnce, saving, refused, headingLevel, t }: CardProps) {
   const { mark, source, container, title, body, bodyView, labels, priority, details = [], error, waitingUntil } = draft
   const quiet = [...(priority ? [t.prioritised(priority)] : []), ...details, ...(labels.length > 0 ? [t.labelled(labels)] : [])]
   const { className, ...rest } = root
@@ -258,10 +263,10 @@ function DraftCard({ root, draft, state, onFile, onChange, onDiscard, onAlwaysAt
   const failed = state === IssueDraftState.Failed
   const unsure = state === IssueDraftState.Uncertain
   const open = editing && !busy
-  /* saved: the form stays while the save is under way, and closes once it isn't */
+  /* saved: the form stays while the save is under way, and closes once it isn't, unless it didn't go through */
   if (sent && !saving) {
     setSent(false)
-    setEditing(false)
+    if (!refused) setEditing(false)
   }
   const edit = useRefocus<HTMLButtonElement>(open)
   const long = body.length > LONG_CHARS || body.split('\n').length > LONG_LINES

@@ -115,7 +115,6 @@ pub struct Field {
     attrs: Vec<(SharedString, SharedString)>,
     given_on: Option<SharedString>,
     selects: bool,
-    goes_on: bool,
     /// What the consumer sets on the root, as a `className` or a `style` does.
     style: StyleRefinement,
 }
@@ -159,7 +158,6 @@ impl Field {
             attrs: Vec::new(),
             given_on: None,
             selects: false,
-            goes_on: false,
             forced: forced::take(Kind::new(if area { "textarea" } else { "input" })),
             style: StyleRefinement::default(),
         }
@@ -263,12 +261,6 @@ impl Field {
     /// An area's height, in lines.
     pub fn rows(mut self, rows: usize) -> Field {
         self.props.rows = Some(rows);
-        self
-    }
-
-    /// Its caret after what an area starts with, whose words the person was writing when it was last drawn.
-    pub fn goes_on(mut self, goes_on: bool) -> Field {
-        self.goes_on = goes_on;
         self
     }
 
@@ -544,17 +536,19 @@ impl RenderOnce for Field {
             window.request_animation_frame();
         }
         let kept = if self.area {
-            let (first, sends, goes_on) = (default.clone(), self.enter_sends, self.goes_on);
+            let (first, sends) = (default.clone(), self.enter_sends);
+            let goes_on = (self.focus_when.as_ref()).is_some_and(|focus| focus.get());
             let area = window.use_keyed_state((self.id.clone(), "area"), cx, |window, cx| {
                 let mut area = TextareaState::new(window, cx)
                     .rows(rows)
                     .placeholder(placeholder.clone())
                     .submit_on_enter(sends);
                 if let Some(value) = first {
-                    let last = value.len();
+                    let end = value.len();
                     area = area.default_value(value);
+                    // Opened to go on with what is there: the caret after it.
                     if goes_on {
-                        area.set_selected_range(last..last, cx);
+                        area.set_selected_range(end..end, cx);
                     }
                 }
                 area
