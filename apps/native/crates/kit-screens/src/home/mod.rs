@@ -436,7 +436,7 @@ impl RenderOnce for Home {
             .child(
                 el(&STYLES, "side")
                     .on(div().id((id, "side")).overflow_y_scroll())
-                    .child(el(&STYLES, "projects").styling(self.projects))
+                    .child(el(&STYLES, "projects").holding().styling(self.projects))
                     .children(self.chats.into_iter().map(|one| El::new().element(one))),
             )
     }

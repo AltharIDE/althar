@@ -161,6 +161,7 @@ pub struct Behind {
     id: ElementId,
     props: BehindProps,
     on_stop_held: Option<OnId>,
+    sources: Option<fn(f64) -> String>,
     on_front: Option<OnNone>,
     on_start_anyway: Option<OnNone>,
     on_stop: Option<OnId>,
@@ -178,6 +179,7 @@ impl Behind {
             id: id.into(),
             props,
             on_stop_held: None,
+            sources: None,
             on_front: None,
             on_start_anyway: None,
             on_stop: None,
@@ -193,6 +195,12 @@ impl Behind {
     /// Stop what a holder left running, freeing its place.
     pub fn on_stop_held(mut self, on: impl Fn(&str, &mut Window, &mut App) + 'static) -> Behind {
         self.on_stop_held = Some(Rc::new(on));
+        self
+    }
+
+    /// What it listens to, counted, in the consumer's words.
+    pub fn sources(mut self, counted: fn(f64) -> String) -> Behind {
+        self.sources = Some(counted);
         self
     }
 
@@ -322,7 +330,11 @@ impl RenderOnce for Behind {
         };
         let source_words: String = match p.sources.as_slice() {
             [only] => only.label.to_string(),
-            _ => t.sources(p.sources.len() as f64),
+            _ => self
+                .sources
+                .unwrap_or(|n| words().kit.composer.behind.sources(n))(
+                p.sources.len() as f64
+            ),
         };
         let held = p.wait.as_ref().and_then(|w| w.held.clone());
         let wait_words = if held.is_none() { t.waiting } else { t.held };
@@ -1039,5 +1051,30 @@ mod tests {
         assert_eq!(heard.key, HeardKey::Number(1.));
         let heard: Heard = serde_json::from_str(r#"{"key":"x","text":"a"}"#).unwrap();
         assert_eq!(heard.key, HeardKey::Text("x".into()));
+    }
+
+    #[test]
+    fn counts_what_it_listens_to_in_the_consumers_words() {
+        let source = |id: &'static str| ListenSource {
+            id: id.into(),
+            mark: None,
+            label: id.into(),
+            place: None,
+            what: None,
+            last: None,
+        };
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            let props = BehindProps {
+                sources: vec![source("PR #1"), source("PR #2")],
+                ..BehindProps::default()
+            };
+            Behind::new("behind", props)
+                .sources(|count| format!("{count} pull requests"))
+                .into_any_element()
+        });
+        let said = lines(cx).join("\n");
+        assert!(said.contains("2 pull requests"), "{said}");
+        assert!(!said.contains("sources"), "{said}");
     }
 }

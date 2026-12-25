@@ -101,7 +101,7 @@ whether to host a copy, some 800 MB a version, before a build is taken down ther
   people (`stagingPercentage`), but a published feed can't be changed, so widening it takes another release. Not built. **The owner decides** if the
   pre-release is enough.
 
-**Not tried by anyone:** a Mac's update with Althar's real signature, which only the first draft has; Windows' installer with SmartScreen, unsigned as today.
+**Not tried by anyone:** a Mac's update with Althar's real signature, which only the first draft has; Windows' installer with SmartScreen, unsigned as today; dictation by a microphone on Windows, as a runner has none (a Mac's and Linux's are heard in CI, the speech model stood in for); and a notification's banner there, which a runner keeps in its notification centre, where a press on it opens the task.
 
 ## 5. Taking it back
 

@@ -54,3 +54,34 @@ fn clears_what_every_page_kept_and_nothing_elses() {
     assert!(of("canvases").join("Cookies").exists());
     let _ = std::fs::remove_dir_all(cache);
 }
+
+/// Two asks at once, a press and what shows the place saying so, open one page: another would run on with nobody to close it.
+#[cfg(unix)]
+#[test]
+fn a_page_asked_for_twice_at_once_is_one() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let cache = std::env::temp_dir().join(format!("althar-twice-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&cache);
+    std::fs::create_dir_all(&cache).unwrap();
+    let helper = cache.join("helper");
+    std::fs::write(&helper, "#!/bin/sh\nexec cat > /dev/null\n").unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let web = Web::new(
+        helper,
+        cache.clone(),
+        format!("twice-{}", std::process::id()),
+    );
+    web.set_cef(cache.clone());
+    let beside = Beside::new(web.clone(), String::new());
+    let owner = crate::cookies::owner_of_str("task_0123456789abcdef0123456789abcdef").unwrap();
+    let opened: Vec<_> = std::thread::scope(|scope| {
+        let asks: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| beside.open(&owner, BLANK).map(|(page, _)| page)))
+            .collect();
+        asks.into_iter().map(|ask| ask.join().unwrap()).collect()
+    });
+    assert_eq!(web.pages(), 1);
+    assert!(opened.iter().all(|page| page == &opened[0]));
+    web.stop_now();
+    let _ = std::fs::remove_dir_all(&cache);
+}

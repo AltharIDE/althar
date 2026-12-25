@@ -46,6 +46,7 @@ pub struct NoteForm {
     on_submit: On<SharedString>,
     on_cancel: Then,
     default_value: Option<SharedString>,
+    given_back: bool,
     pending: bool,
     text: NoteFormText,
     style: StyleRefinement,
@@ -62,6 +63,7 @@ impl NoteForm {
             on_submit: Rc::new(on_submit),
             on_cancel: Rc::new(on_cancel),
             default_value: None,
+            given_back: false,
             pending: false,
             text: NoteFormText::default(),
             style: StyleRefinement::default(),
@@ -72,6 +74,15 @@ impl NoteForm {
     pub fn default_value(mut self, value: impl Into<SharedString>) -> NoteForm {
         self.default_value = Some(value.into());
         self
+    }
+
+    /// The note sent before, which didn't go through: there again, to be sent or changed. It came by itself, so it takes
+    /// focus only where nothing else has it.
+    pub fn unsent(self, note: impl Into<SharedString>) -> NoteForm {
+        NoteForm {
+            given_back: true,
+            ..self.default_value(note)
+        }
     }
 
     /// Sending: the button says so and ignores presses.
@@ -112,9 +123,11 @@ impl RenderOnce for NoteForm {
         // It takes focus as it appears: its field's.
         if !draft.read(cx).shown {
             draft.update(cx, |draft, _| draft.shown = true);
-            let focus = focus.clone();
+            let (focus, given_back) = (focus.clone(), self.given_back);
             after_frame(window, cx, move |window, cx| {
-                focus_first(&focus, window, cx);
+                if !given_back || window.focused(cx).is_none() {
+                    focus_first(&focus, window, cx);
+                }
             });
         }
         let missing = draft.read(cx).missing;
@@ -229,7 +242,11 @@ impl RenderOnce for NoteForm {
 mod plays {
     use std::{cell::RefCell, rc::Rc, time::Duration};
 
-    use gpui_kit::{IntoElement as _, SharedString, VisualTestContext, accesskit};
+    use althar_words::words;
+    use gpui_kit::{
+        InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
+        VisualTestContext, accesskit, div,
+    };
 
     use super::{NoteForm, NoteFormText};
     use crate::harness::{Count, after, app, click, keys, nodes, open};
@@ -293,6 +310,43 @@ mod plays {
         let field = textbox(cx);
         assert_eq!(field.invalid(), Some(accesskit::Invalid::True));
         assert_eq!(field.description(), Some("Write a note first"));
+    }
+
+    /// One that didn't go through is there again to send, and takes nothing from the field the person writes in by then.
+    #[test]
+    fn one_given_back_is_sent_as_it_was_and_leaves_focus_where_it_is() {
+        let sent: Rc<RefCell<Vec<SharedString>>> = Rc::default();
+        let mut app = app();
+        let back = Rc::new(std::cell::Cell::new(false));
+        let (heard, shown) = (sent.clone(), back.clone());
+        let elsewhere = Rc::new(RefCell::new(None));
+        let kept = elsewhere.clone();
+        let cx = open(&mut app, move |window, cx| {
+            let focus = crate::control::focus_handle(&"elsewhere".into(), window, cx);
+            *kept.borrow_mut() = Some(focus.clone());
+            let heard = heard.clone();
+            let form = shown.get().then(|| {
+                NoteForm::new(
+                    "note",
+                    move |note, _, _| heard.borrow_mut().push(note),
+                    |_, _| {},
+                )
+                .unsent("Keep the old cache")
+            });
+            div()
+                .child(div().id("elsewhere").track_focus(&focus))
+                .children(form)
+                .into_any_element()
+        });
+        let elsewhere = elsewhere.borrow().clone().expect("drawn");
+        cx.update(|window, cx| elsewhere.focus(window, cx));
+        back.set(true);
+        cx.update(|window, _| window.refresh());
+        after(Duration::from_millis(100), cx);
+        cx.update(|window, _| assert!(elsewhere.is_focused(window)));
+        let send = words().kit.primitives.note_form.submit;
+        click(named(accesskit::Role::Button, send, cx).bounds.center(), cx);
+        assert_eq!(*sent.borrow(), [SharedString::from("Keep the old cache")]);
     }
 
     /// `Sends`: focus is in its field as it appears, and what is written there is sent.

@@ -351,7 +351,9 @@ fn make(
         if call.state().cancelled {
             return Ok(false);
         }
-        let answered = ask(&request, &body)?;
+        let Some(answered) = ask(&request, &body, call)? else {
+            return Ok(false);
+        };
         let leads = leads(&request, &answered);
         match (request.redirect, leads) {
             (Redirect::Error, Some(_)) => return Err(Failed::said("unexpected redirect")),
@@ -368,6 +370,13 @@ fn make(
     let Some(answer) = answer else {
         return Err(Failed::said("redirect count exceeded"));
     };
+    // A server or a proxy may say any three digits: the runtime's `Response` takes these alone.
+    if !(200..=599).contains(&answer.status().as_u16()) {
+        return Err(Failed::said(format!(
+            "the answer's status is {}",
+            answer.status().as_u16()
+        )));
+    }
     let headers: Vec<(&str, String)> = (answer.headers().iter())
         .map(|(name, value)| {
             let value = value.as_bytes().iter().map(|one| char::from(*one));
@@ -405,8 +414,12 @@ fn make(
     }
 }
 
-/// Asks once, by the system's way to where it goes now.
-fn ask(request: &Request, body: &[u8]) -> Result<http::Response<ureq::Body>, Failed> {
+/// Asks once, by the system's way to where it goes now; none where it was called off meanwhile.
+fn ask(
+    request: &Request,
+    body: &[u8],
+    call: &Call,
+) -> Result<Option<http::Response<ureq::Body>>, Failed> {
     static AGENTS: Agents = Agents::new();
     let mut asked = http::Request::builder()
         .method(request.method.clone())
@@ -415,14 +428,18 @@ fn ask(request: &Request, body: &[u8]) -> Result<http::Response<ureq::Body>, Fai
         headers.clone_from(&request.headers);
     }
     let bad = |_: http::Error| Failed::said("the request can't be read");
+    // A proxy's script run, or proxies tried in turn, this may take a while.
     let agent = AGENTS.for_url(request.url.as_str());
+    if call.state().cancelled {
+        return Ok(None);
+    }
     // One with no body says nothing of one, but for those a server expects the length of.
     let sized = [Method::POST, Method::PUT, Method::PATCH].contains(&request.method);
-    Ok(if body.is_empty() && !sized {
+    Ok(Some(if body.is_empty() && !sized {
         agent.run(asked.body(()).map_err(bad)?)?
     } else {
         agent.run(asked.body(body).map_err(bad)?)?
-    })
+    }))
 }
 
 /// Where a redirect leads; none for an answer that isn't one.
@@ -605,6 +622,16 @@ mod tests {
             .collect();
         assert_eq!(ones, ["a", "b"]);
         assert_eq!(String::from_utf8(body).unwrap(), "{\"query\":\"é\"}");
+    }
+
+    #[test]
+    fn a_status_no_response_can_have_is_a_failure() {
+        for status in ["999 No", "600 Odd", "101 Switching Protocols"] {
+            let at = server(move |_, _, stream| says(stream, status, "body"));
+            let (fetching, told) = calls();
+            hear(&fetching, asks(&at, json!({})));
+            assert_eq!(next(&told)["type"], "fetch-failed", "{status}");
+        }
     }
 
     #[test]

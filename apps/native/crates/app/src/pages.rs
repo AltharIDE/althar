@@ -755,7 +755,7 @@ fn comments_of(origin: &Origin, cx: &App) -> Option<Rc<dyn PageComments>> {
     let draft = match origin {
         Origin::Task { draft, .. } | Origin::Project { draft, .. } => draft.clone(),
     };
-    Some(of_draft(tabs.0.read(cx).comments(cx)?, draft))
+    Some(of_draft(tabs.0.read(cx).comments()?, draft))
 }
 
 /// The pages in tabs of their own, each with its pane.

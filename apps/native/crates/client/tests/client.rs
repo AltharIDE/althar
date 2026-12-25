@@ -338,4 +338,19 @@ fn what_failed_while_a_workspace_was_away_is_read_again_once_it_is_back() {
     runtime.run();
     assert!(home.failed().is_none());
     assert_eq!(home.data().as_deref(), Some(&7));
+    // One hidden as the workspace came back is read as it shows.
+    away.set(true);
+    workspace
+        .reads()
+        .refetch(&ReadKey::new("home"), Lane::Immediate);
+    runtime.run();
+    assert!(home.failed().is_some());
+    home.set_shown(false);
+    away.set(false);
+    workspace.reads().refetch_failed(Lane::Immediate);
+    runtime.run();
+    assert!(home.failed().is_some());
+    home.set_shown(true);
+    runtime.run();
+    assert!(home.failed().is_none());
 }

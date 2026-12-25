@@ -4,15 +4,15 @@
 
 use std::collections::HashMap;
 
+use althar_client::Workspace;
 use althar_client::reads::cache::Watch;
 use althar_client::reads::keys;
-use althar_client::{HERE, Workspace};
 use althar_contract::{BoardTask, Machine, ProjectInk};
 
 use crate::data::boards::board_snapshot_of;
 use crate::features::home::ask::ChatPlace;
 use crate::features::home::needs::ProjectRef;
-use crate::shared::words::workspace_name;
+use crate::shared::words::name_of;
 
 /// The read of this computer, where the workspace can be asked for it.
 pub fn watch_machine(
@@ -25,11 +25,11 @@ pub fn watch_machine(
 }
 
 /// Where a chat on no project goes, by the computer's name; none where the workspace keeps none, or before it is read.
-pub fn chat_place(workspace: &str, machine: Option<&Machine>) -> Option<ChatPlace> {
+pub fn chat_place(workspace: &Workspace, machine: Option<&Machine>) -> Option<ChatPlace> {
     let chats = machine?.chats.as_ref()?;
     Some(ChatPlace {
         project_id: chats.project_id.clone(),
-        computer: workspace_name(workspace != HERE, None).title,
+        computer: name_of(workspace).title,
     })
 }
 

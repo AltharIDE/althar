@@ -755,6 +755,7 @@ impl RenderOnce for SmallChange {
             .child(feel.clone());
         let card = el(&STYLES, "card")
             .attr("data-rhythm", Rhythm::Card.name())
+            .holding()
             .styling(card);
         feel.felt("card", card, window, cx)
     }

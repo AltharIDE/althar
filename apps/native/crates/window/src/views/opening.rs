@@ -1,6 +1,11 @@
 //! When a window opens under Althar's light and mark ([`Launch`](althar_kit_screens::Launch)), as the web's page does
 //! (apps/desktop/src/renderer/main.tsx): once, onto the first it has to show.
 
+use std::time::{Duration, Instant};
+
+/// How long what comes first is waited for, once connected: past it, what there is is shown, as a read may never come.
+const LONGEST: Duration = Duration::from_secs(5);
+
 /// Whether a window opens under the light and the mark: always, but in an app the end-to-end specs drive, where one that
 /// is about it asks for it (`ALTHAR_LAUNCH=play`) and the rest go straight to what they are about.
 fn launches() -> bool {
@@ -25,6 +30,8 @@ pub struct Opening {
     plays: bool,
     /// It has had something to open onto.
     reached: bool,
+    /// Since when it has been connected, not yet knowing what comes first.
+    unknown: Option<Instant>,
     /// This computer's couldn't open before: tried again, as the web's page is loaded again, the mark is there a moment.
     again: bool,
 }
@@ -38,7 +45,26 @@ impl Opening {
         Opening {
             plays,
             reached: false,
+            unknown: None,
             again: false,
+        }
+    }
+
+    /// Whether what it opens onto is settled: it has it, or it opens under nothing.
+    pub fn settled(&self) -> bool {
+        self.reached || !self.plays
+    }
+
+    /// `opens`, waited with until it is `known` whether the home or the welcome comes first, which neither shows under the
+    /// paper before the other.
+    pub fn onto(&mut self, opens: Opens, known: bool, now: Instant) -> Opens {
+        if opens != Opens::Ready || known || self.reached {
+            return opens;
+        }
+        let since = *self.unknown.get_or_insert(now);
+        match now.saturating_duration_since(since) < LONGEST {
+            true => Opens::Waits,
+            false => Opens::Ready,
         }
     }
 
@@ -92,5 +118,17 @@ mod tests {
         window.now(Opens::Ready, true, true);
         assert_eq!(window.now(Opens::Says, true, true), None);
         assert_eq!(window.now(Opens::Ready, true, true), None);
+    }
+
+    #[test]
+    fn it_opens_onto_what_comes_first_once_that_is_known_and_not_for_ever() {
+        let (mut window, start) = (Opening::new(true), Instant::now());
+        let after = |ms| start + Duration::from_millis(ms);
+        assert!(window.onto(Opens::Waits, false, start) == Opens::Waits);
+        assert!(window.onto(Opens::Ready, false, start) == Opens::Waits);
+        assert!(window.onto(Opens::Ready, true, after(40)) == Opens::Ready);
+        assert!(window.onto(Opens::Ready, false, after(4_900)) == Opens::Waits);
+        assert!(window.onto(Opens::Ready, false, after(5_100)) == Opens::Ready);
+        assert!(window.onto(Opens::Says, false, start) == Opens::Says);
     }
 }

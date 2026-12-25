@@ -97,7 +97,10 @@ impl Shared {
 
     /// Changes the setup, logs a step reached, and tells the window; nothing where there is no setup.
     fn set(&self, change: impl FnOnce(&mut WorkerSetup)) {
-        let mut state = self.state();
+        self.set_in(&mut self.state(), change);
+    }
+
+    fn set_in(&self, state: &mut State, change: impl FnOnce(&mut WorkerSetup)) {
         let Some(setup) = state.setup.as_mut() else {
             return;
         };
@@ -141,8 +144,14 @@ impl Shared {
 impl Run {
     /// A change from a run that was called off is dropped: whatever replaced it speaks for the setup now.
     fn set(&self, change: impl FnOnce(&mut WorkerSetup)) {
+        self.changes(|state| self.shared.set_in(state, change));
+    }
+
+    /// Does `change` where this run speaks for the setup still, which nothing takes from it meanwhile.
+    fn changes(&self, change: impl FnOnce(&mut State)) {
+        let mut state = self.shared.state();
         if !self.cancel.is_cancelled() {
-            self.shared.set(change);
+            change(&mut state);
         }
     }
 
@@ -236,6 +245,9 @@ impl Workers {
         ssh_arguments(&target, None, None).map_err(|error| error.message)?;
         {
             let mut state = self.shared.state();
+            if let Some(before) = state.running.take() {
+                before.cancel("replaced");
+            }
             state.here = here;
             state.found = None;
             let setup = WorkerSetup {
@@ -358,7 +370,13 @@ impl Workers {
                 } else {
                     "\n"
                 };
-                system.write_file(Path::new(&file), &format!("{kept}{separator}{line}\n"))?;
+                // Added to its end, never written anew: one that can't be read keeps every host trusted before.
+                let added = system.append_file(Path::new(&file), &format!("{separator}{line}\n"));
+                if let Err(why) = added {
+                    let said = words().main.app.setup.key_not_kept(&file, Some(&why));
+                    self.go(move |_| Err(Fail::said("KnownHostsUnwritable", REACH, Some(said))));
+                    return Ok(());
+                }
                 shared.say(words().main.app.worker_setup.trusted(
                     setup.host_key.as_ref().map(|key| key.fingerprint.as_str()),
                     &file,
@@ -525,9 +543,9 @@ impl Run {
         if let Some(said) = &said
             && code != "NoWorkerRelease"
         {
-            shared.say(said.clone());
+            self.say(said.clone());
         }
-        shared.set(|setup| {
+        self.set(|setup| {
             setup.phase = WorkerPhase::Failed;
             setup.at = step;
             setup.problem = Some(WorkerProblem { code, said });
@@ -543,13 +561,15 @@ impl Run {
                 ("fingerprint", json!(key.fingerprint)),
             ],
         );
-        self.shared.state().pending_key = Some((key.file, key.line));
-        self.shared.set(|setup| {
-            setup.phase = WorkerPhase::Trust;
-            setup.host_key = Some(HostKey {
-                host: key.host,
-                kind: key.kind,
-                fingerprint: key.fingerprint,
+        self.changes(|state| {
+            state.pending_key = Some((key.file, key.line));
+            self.shared.set_in(state, |setup| {
+                setup.phase = WorkerPhase::Trust;
+                setup.host_key = Some(HostKey {
+                    host: key.host,
+                    kind: key.kind,
+                    fingerprint: key.fingerprint,
+                });
             });
         });
     }

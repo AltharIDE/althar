@@ -30,6 +30,10 @@ on:
         description: Whether to run the specs on the Electron app too, after the native one, to see what differs.
         type: boolean
         default: false
+      words:
+        description: Which words both apps' windows are read with, a part each, instead of the specs.
+        type: string
+        default: ''
       built:
         description: The run whose build to take instead of making one, by its id.
         type: string
@@ -128,7 +132,7 @@ jobs:
     needs: build
     if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.built) }}
     runs-on: ${{ inputs.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.words && 70 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -213,7 +217,21 @@ jobs:
           New-Item -Force $key | Out-Null
           New-ItemProperty -Force $key -Name DumpFolder -PropertyType ExpandString -Value "$env:RUNNER_TEMP\crashed" | Out-Null
           New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 1 | Out-Null
+      # The running apps beside each other, their homes saying what is hard to draw (conformance/windows).
+      - name: The windows, with hard words
+        if: inputs.words
+        working-directory: apps/native
+        run: bun run windows --words "$PART" --sizes 1280x840 --themes light
+        env:
+          PART: ${{ matrix.part }}
+      - if: ${{ !cancelled() && inputs.words }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-windows-${{ inputs.os }}-${{ matrix.part }}
+          path: apps/native/conformance/out
+          retention-days: 7
       - name: The specs
+        if: ${{ !inputs.words }}
         working-directory: apps/desktop
         env:
           SPECS: ${{ inputs.specs }}

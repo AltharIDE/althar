@@ -5,6 +5,7 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection};
@@ -12,9 +13,21 @@ use rustls::{ClientConfig, ClientConnection};
 /// As much as is passed on at once.
 const PIECE: usize = 16 * 1024;
 
+/// How long the server may say nothing before it has shown who it is.
+const SHOWS_WITHIN: Duration = Duration::from_secs(20);
+
 /// Speaks TLS on `there`, to a server of this name, and gives the end of a connection whose other end is it: what is
 /// written here goes there sealed, and what comes back is read here opened. Blocking until the server showed who it is.
 pub fn over_tls(config: Arc<ClientConfig>, there: TcpStream, name: &str) -> io::Result<TcpStream> {
+    over_tls_within(config, there, name, SHOWS_WITHIN)
+}
+
+fn over_tls_within(
+    config: Arc<ClientConfig>,
+    there: TcpStream,
+    name: &str,
+    within: Duration,
+) -> io::Result<TcpStream> {
     let name = name
         .trim_start_matches('[')
         .trim_end_matches(']')
@@ -22,10 +35,16 @@ pub fn over_tls(config: Arc<ClientConfig>, there: TcpStream, name: &str) -> io::
     let name = ServerName::try_from(name).map_err(io::Error::other)?;
     let mut tls = ClientConnection::new(config, name).map_err(io::Error::other)?;
     let mut to_there = there.try_clone()?;
+    // On the end that is read and written here: on Windows, its copy waits by a limit of its own.
+    to_there.set_read_timeout(Some(within))?;
+    to_there.set_write_timeout(Some(within))?;
     while tls.is_handshaking() {
         tls.complete_io(&mut to_there)?;
     }
-    there.set_read_timeout(None)?;
+    for end in [&there, &to_there] {
+        end.set_read_timeout(None)?;
+        end.set_write_timeout(None)?;
+    }
     let (given, own) = pair()?;
     let (from_own, to_own) = (own.try_clone()?, own);
     let tls = Arc::new(Mutex::new(tls));
@@ -166,6 +185,19 @@ mod tests {
             }
         });
         port
+    }
+
+    #[test]
+    fn a_server_that_never_shows_who_it_is_is_given_up() {
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let to = TcpStream::connect(silent.local_addr().unwrap()).unwrap();
+        let config = althar_contract::transport::tls::pinned_config(PIN);
+        let within = Duration::from_millis(200);
+        let (tell, told) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            tell.send(over_tls_within(config, to, "workspace.test", within).is_err())
+        });
+        assert_eq!(told.recv_timeout(Duration::from_secs(10)), Ok(true));
     }
 
     #[test]

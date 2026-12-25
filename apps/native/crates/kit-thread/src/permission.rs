@@ -108,6 +108,8 @@ pub struct PermissionRequest {
     pub scopes: Option<HashMap<Decision, Vec<PermissionScope>>>,
     /// What can't be undone.
     pub irreversible: Option<IrreversibleWords>,
+    /// What to do instead, as the person wrote it with a Deny that didn't go through: there again, to be sent.
+    pub unsent: Option<SharedString>,
 }
 
 /// An answer: what was decided about which command, and how far an "always" reaches or what to do instead.
@@ -430,15 +432,17 @@ impl Card<'_> {
         }
 
         let offers = offers_for(request);
+        let unsent = request.unsent.clone();
         let kept = window.use_keyed_state(named(&id, "kept"), cx, {
-            let offers = offers.clone();
+            let (offers, unsent) = (offers.clone(), unsent.clone());
             move |_, _| CardKept {
-                pick: default_decision
+                pick: (unsent.is_some().then_some(Decision::Deny))
+                    .or(default_decision)
                     .filter(|d| offers.contains(d))
                     .or(offers.first().copied())
                     .unwrap_or(Decision::AllowOnce),
                 scope: default_scope,
-                note: SharedString::default(),
+                note: unsent.unwrap_or_default(),
                 brought: false,
             }
         });
@@ -715,7 +719,9 @@ impl Card<'_> {
                 let kept = kept.clone();
                 let field_id = named(&id, "instead");
                 // as Deny is picked its note takes focus, once
-                let noting = window.use_keyed_state(named(&id, "noting"), cx, |_, _| false);
+                // but not for one given back, which came by itself
+                let given_back = unsent.is_some();
+                let noting = window.use_keyed_state(named(&id, "noting"), cx, |_, _| given_back);
                 let asked = window.use_keyed_state(named(&id, "asked"), cx, |_, _| {
                     Rc::new(std::cell::Cell::new(false))
                 });
@@ -739,6 +745,7 @@ impl Card<'_> {
                                     aria_label: Some(t.instead.to_owned()),
                                     ..FieldProps::default()
                                 })
+                                .default_value(unsent.clone().unwrap_or_default().to_string())
                                 .focus_when(asked)
                                 .on_change(move |value, _, cx| {
                                     let value = value.clone();
@@ -2013,6 +2020,24 @@ mod tests {
             press(Role::Button, t().undo, cx);
             assert_eq!(*undone.borrow(), [denied]);
             assert!(form(cx));
+        }
+
+        /// A no that didn't go through asks again with the words that went with it, which send as they are.
+        #[test]
+        fn a_note_that_did_not_go_through_is_there_again() {
+            let answers = Log::default();
+            let mut app = app();
+            let again = PermissionRequest {
+                unsent: Some("Use the snapshot".into()),
+                ..staging("")
+            };
+            let cx = asked(&mut app, props(again, "{}"), &answers, None);
+            submit(t().deny, cx);
+            settle(cx);
+            let denied = answer(&format!(
+                r#"{{ "decision": "deny", "cmd": "{CMD}", "note": "Use the snapshot" }}"#
+            ));
+            assert_eq!(*answers.borrow(), [denied]);
         }
 
         /// An answer nobody can take back has no Undo.

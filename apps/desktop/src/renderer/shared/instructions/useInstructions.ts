@@ -15,8 +15,8 @@ import { useServices } from '../../data/Services'
  * What the person writes is held here until it is saved, so a look at
  * another section loses nothing: the page holds the hook, not the section.
  * A save shows at once (data/press.ts); where the runtime can't keep it,
- * what they wrote comes back into the field, saying why, and what is kept
- * is read again.
+ * what they wrote comes back into the field, saying why, unless they have
+ * gone on writing there, and what is kept is read again.
  */
 
 export interface InstructionsModel {
@@ -64,8 +64,8 @@ export const useInstructions = (projectId: string | null): InstructionsModel => 
       },
       send: () => client.setInstructions({ ...(projectId === null ? {} : { projectId }), body }),
       back: (failure) => {
-        // What they wrote, back where they wrote it, and what is kept read again.
-        setDraft(draft)
+        // What they wrote, back where they wrote it, unless they have gone on writing there; and what is kept read again.
+        setDraft((now) => now ?? draft)
         setFailed(messageOf(failure))
         void cache.invalidateQueries({ queryKey: keys.instructions(projectId) })
       },
