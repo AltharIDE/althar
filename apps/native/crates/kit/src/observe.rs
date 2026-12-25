@@ -1532,6 +1532,7 @@ mod recording {
         });
         // What is left of a modal's parts, each another of its name, as the web's copy is.
         let left = window.left_behind().iter();
+        let page = Bounds::new(Default::default(), window.viewport_size_unasked());
         parts.extend(left.filter_map(|left| {
             let goes = left
                 .about
@@ -1561,7 +1562,8 @@ mod recording {
                 painted: true,
                 left: false,
                 opacity,
-                visible: shows(left.bounds, window),
+                // Read once the frame is drawn: it is cut by the window alone.
+                visible: left.bounds.intersects(&page),
                 layer: 0,
             })
         }));
