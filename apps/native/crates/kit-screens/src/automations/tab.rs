@@ -199,6 +199,7 @@ impl Automations {
                                 el(&STYLES, "cardName")
                                     .attr("dir", "auto")
                                     .tag("button")
+                                    .attr("dir", "auto")
                                     .id(name)
                                     .pointer(pointer)
                                     .on(root)

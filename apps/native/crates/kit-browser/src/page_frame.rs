@@ -143,7 +143,7 @@ impl RenderOnce for PageFrame {
                     el(&STYLES, "still")
                         .tag("img")
                         .attr("alt", "")
-                        .element(Picture::new(svg)),
+                        .element(Picture::new(svg).image()),
                 );
             } else if still.is_some() {
                 area = area.child(el(&STYLES, "still").tag("img").attr("alt", ""));

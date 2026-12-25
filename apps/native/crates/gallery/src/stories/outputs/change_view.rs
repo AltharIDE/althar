@@ -47,7 +47,7 @@ fn picture(image: &FileImage, _: &mut Window, _: &mut App) -> AnyElement {
         .observed()
         .style("width", "420px")
         .style("height", "90px")
-        .element(div().size_full().child(Picture::new(svg)))
+        .element(div().size_full().child(Picture::new(svg).image()))
         .into_any_element()
 }
 

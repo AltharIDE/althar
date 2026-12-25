@@ -188,7 +188,11 @@ impl Trace {
         let over = || div().absolute().top(px(-OUT)).left(px(-OUT));
         let picture = if self.along {
             let shape = div().w_full().pt(relative(self.height / self.width));
-            let over = over().right(px(-OUT)).bottom(px(-OUT));
+            // As much larger as the drawing is itself, so it keeps its shape.
+            let (across, down) = (relative(-OUT / self.width), relative(-OUT / self.height));
+            let over = (div().absolute().top(down).bottom(down))
+                .left(across)
+                .right(across);
             div()
                 .relative()
                 .w_full()

@@ -357,7 +357,7 @@ impl RenderOnce for ArtifactPicture {
                                     .style("aspect-ratio", format!("{width} / {height}"))
                                     .style("max-height", "none")
                             })
-                            .element(Picture::new(svg))
+                            .element(Picture::new(svg).image())
                     }
                     None => match src.and_then(|src| Some((addressed(src)?, read(src, cx)))) {
                         // As wide as it is, or as the well lets it be, and as tall as its shape makes that: the row the
