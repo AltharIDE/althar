@@ -2213,7 +2213,7 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
         "ink2": "#45454c", "line": "#6f6f77", "fill2": "#e7e3da", "fill3": "#fbfaf7",
     });
     let drawn = diagrams
-        .draw("graph LR\n  A[Plan] --> B[Build it]", &colours)
+        .draw("graph LR\n  A[Plan] --> B[Build it]", &colours, 1.)
         .unwrap();
     let words: Vec<&str> = drawn["words"]
         .as_array()
@@ -2242,7 +2242,7 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
         .filter(|one| one["theme"] == "light" && one["error"].is_null())
     {
         let source = one["source"].as_str().unwrap();
-        let drawn = diagrams.draw(source, &colours).unwrap();
+        let drawn = diagrams.draw(source, &colours, 1.).unwrap();
         let near = |a: &serde_json::Value, b: &serde_json::Value| {
             (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1.5
         };
@@ -2263,8 +2263,24 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
         assert!(near(&drawn["width"], &one["width"]), "{source}");
     }
 
+    // On a display at 1.25 or 1.5 its words are measured there, as the web's are: the web draws the sequence at 537, and the
+    // flowchart as tall as at 1.
+    let height = |kind: &str, scale: f32| {
+        let one = (gallery.iter())
+            .find(|one| {
+                one["theme"] == "light" && one["source"].as_str().unwrap().starts_with(kind)
+            })
+            .unwrap();
+        let drawn = diagrams.draw(one["source"].as_str().unwrap(), &colours, scale);
+        drawn.unwrap()["height"].as_f64().unwrap()
+    };
+    let heights = |kind: &str| [1., 1.25, 1.5].map(|scale| height(kind, scale).round());
+    assert_eq!(heights("sequenceDiagram"), [551., 537., 537.]);
+    assert_eq!(heights("flowchart TD"), [761., 761., 761.]);
+    assert_eq!(web.pages(), 1, "a page at a time");
+
     let why = diagrams
-        .draw("graph LR\n  A[Plan --> ", &colours)
+        .draw("graph LR\n  A[Plan --> ", &colours, 1.)
         .unwrap_err();
     assert!(why.contains("Parse error"), "{why}");
 
@@ -2274,7 +2290,7 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
     let picture = format!(
         "flowchart LR\n  A@{{ img: \"http://127.0.0.1:{port}/a.png\", label: \"Seen\", w: 60, h: 60 }} --> B[On]"
     );
-    let _ = diagrams.draw(&picture, &colours);
+    let _ = diagrams.draw(&picture, &colours, 1.);
     std::thread::sleep(Duration::from_millis(500));
     assert!(server.accept().is_err(), "the picture was asked for");
 
@@ -2284,9 +2300,9 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
         std::thread::sleep(Duration::from_millis(50));
     }
     // Opened ahead of one that is coming, it draws in the page that is there.
-    diagrams.ready();
+    diagrams.ready(1.);
     assert!(diagrams.is_open() && web.pages() == 1);
-    assert!(diagrams.draw("graph LR\n  A --> B", &colours).is_ok());
+    assert!(diagrams.draw("graph LR\n  A --> B", &colours, 1.).is_ok());
     web.stop();
 }
 

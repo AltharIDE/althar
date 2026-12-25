@@ -53,7 +53,7 @@ pub fn draw_diagrams(cx: &mut App) {
             .collect(),
     );
     Diagrams::set(
-        move |source, colours, _| {
+        move |source, colours, _, _| {
             Task::ready(
                 drawn
                     .get(&(colours.dark, source))
