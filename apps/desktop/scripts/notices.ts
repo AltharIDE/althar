@@ -237,9 +237,15 @@ const OWN: ReadonlyArray<{
   },
 ]
 
+/** Who wrote a package, by name: npm's one line is `name <email> (site)`, and some name more than one so. */
 const personOf = (author: unknown): string | undefined => {
-  // `Their name <their address> (their page)`: what stands before either.
-  if (typeof author === 'string') return author.split(/[<(]/, 1)[0]!.trim() || undefined
+  if (typeof author === 'string')
+    return (
+      author
+        .split(';')
+        .map((one) => one.split(/[<(]/, 1)[0]!.trim())
+        .join('; ') || undefined
+    )
   return typeof author === 'object' && author !== null && 'name' in author ? String(author.name) : undefined
 }
 
@@ -295,9 +301,11 @@ export const bundled = (folders: readonly string[]) => {
   const found = new Set<string>()
   const copied = new Set<string>()
   for (const folder of folders) {
-    const scripts = globSync('**/*.js', { cwd: folder }).filter((script) => !script.startsWith('node_modules'))
+    const scripts = globSync('**/*.js', { cwd: folder })
+      .map((script) => script.replaceAll('\\', '/'))
+      .filter((script) => !script.startsWith('node_modules'))
     for (const script of scripts) {
-      const whole = COPIED.find(([at]) => at.test(dirname(script).replaceAll('\\', '/')))?.[1]
+      const whole = COPIED.find(([at]) => at.test(dirname(script)))?.[1]
       if (whole !== undefined) {
         copied.add(whole)
         continue
@@ -305,8 +313,7 @@ export const bundled = (folders: readonly string[]) => {
       const map = join(folder, `${script}.map`)
       // What the bundler splits off with nothing in it of its own (a few lines of glue) has a map no more than a script does.
       if (!existsSync(map)) {
-        if (readFileSync(join(folder, script), 'utf8').length > 4096)
-          throw new Error(`${script.replaceAll('\\', '/')} has no map beside it to say what is in it`)
+        if (readFileSync(join(folder, script), 'utf8').length > 4096) throw new Error(`${script} has no map beside it to say what is in it`)
         continue
       }
       const { sources } = JSON.parse(readFileSync(map, 'utf8')) as { readonly sources: ReadonlyArray<string | null> }

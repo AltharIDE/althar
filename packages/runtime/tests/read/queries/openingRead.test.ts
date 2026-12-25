@@ -39,6 +39,7 @@ const git = vi.hoisted(() => {
     gate: Promise.resolve(),
     hold(folders: Array<string>) {
       this.folders = folders
+      this.asked = []
       this.gate = new Promise((resolve) => {
         letGo = resolve
       })
@@ -242,7 +243,6 @@ describe('the read a window opens on', () => {
       const held = [...folders].filter(([taskId]) => taskId !== moves)
       assert.isAbove(held.length, 4)
 
-      git.asked = []
       git.hold(held.map(([, path]) => path))
       yield* Effect.gen(function* () {
         const queries = yield* Queries
@@ -264,17 +264,18 @@ describe('the read a window opens on', () => {
         git.release()
         // The record goes on growing, as while agents work, and each is looked at all the same.
         const all = new Set(held.map(([, path]) => path))
-        const began = Date.now()
-        let again = 0
+        const by = Date.now() + 10_000
+        let moved = 0
         yield* until(
-          Effect.map(
-            Effect.suspend(() => retitle(`Moved again ${(again += 1)}`)),
-            () => new Set(git.asked).size,
-          ),
+          Effect.gen(function* () {
+            const looked = new Set(git.asked).size
+            assert.isBelow(Date.now(), by, `looked at ${looked} of ${all.size} in ten seconds`)
+            if (looked < all.size) yield* retitle(`Moved again ${moved++}`)
+            return looked
+          }),
           (looked) => looked >= all.size,
-          'each to be looked at',
+          'every card to be looked at',
         )
-        assert.isBelow(Date.now() - began, 10_000)
       }).pipe(Effect.ensuring(Effect.sync(git.release)), Effect.provide(althar(folder)), Effect.scoped)
     }).pipe(Effect.ensuring(Effect.sync(() => removeTreeSync(folder))))
   })
