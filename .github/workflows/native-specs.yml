@@ -236,7 +236,11 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: native-windows-${{ inputs.os }}-${{ matrix.part }}
-          path: apps/native/conformance/out
+          # But the engine the app fetched, and the homes.
+          path: |
+            apps/native/conformance/out
+            !apps/native/conformance/out/**/web/**
+            !apps/native/conformance/out/**/*.tar
           retention-days: 7
       - name: The specs
         if: ${{ !inputs.words }}
