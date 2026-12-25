@@ -34,6 +34,10 @@ on:
         description: Which words both apps' windows are read with, a part each, instead of the specs.
         type: string
         default: ''
+      wander:
+        description: Whether to use the app at random for an hour from each seed the parts name, instead of the specs.
+        type: boolean
+        default: false
       built:
         description: The run whose build to take instead of making one, by its id.
         type: string
@@ -132,7 +136,7 @@ jobs:
     needs: build
     if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.built) }}
     runs-on: ${{ inputs.os }}
-    timeout-minutes: ${{ inputs.words && 70 || 30 }}
+    timeout-minutes: ${{ inputs.wander && 100 || inputs.words && 70 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -242,8 +246,29 @@ jobs:
             !apps/native/conformance/out/**/web/**
             !apps/native/conformance/out/**/*.tar
           retention-days: 7
+      # The app used at random: with its agents at work, then with none, where a window at rest is held to asking for nothing.
+      - name: An hour at random
+        if: inputs.wander
+        working-directory: apps/native
+        env:
+          SEED: ${{ matrix.part }}
+        run: |
+          if [ "$WEB" = true ]; then export ALTHAR_NATIVE_WEB="${GITHUB_WORKSPACE//\\//}/native-web"; fi
+          on=()
+          if [ "$RUNNER_OS" = Linux ]; then on=(xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session --); fi
+          if [ "$RUNNER_OS" = Windows ]; then on=(env PATH="/c/Program Files/Git/cmd:$PATH"); fi
+          ${on[@]+"${on[@]}"} bun run wander --seed "$SEED" --steps 1000 --minutes 40 || failed=$?
+          ${on[@]+"${on[@]}"} bun run wander --quiet --seed "$SEED" --steps 1000 --minutes 20 || failed=$?
+          exit "${failed:-0}"
+      - if: ${{ !cancelled() && inputs.wander }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-wander-${{ inputs.os }}-${{ matrix.part }}
+          path: apps/native/conformance/out/wander
+          if-no-files-found: ignore
+          retention-days: 7
       - name: The specs
-        if: ${{ !inputs.words }}
+        if: ${{ !inputs.words && !inputs.wander }}
         working-directory: apps/desktop
         env:
           SPECS: ${{ inputs.specs }}
