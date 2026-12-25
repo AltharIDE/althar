@@ -4,6 +4,7 @@ import type { AgentStatus, PlanStep } from '@althar/contracts'
 
 import { draftKey, draftSent, focusDraft, setDraftText } from '../../shared/composer/drafts'
 import { sayToCoordinator } from '../../shared/composer/openCoordinator'
+import { withQueued } from '../../shared/items/items'
 import type { Choice } from '../../shared/models/models'
 import { askedBefore, keepAsked } from './asked'
 import { asAsked, IN_A_PROJECT, ON_THIS_COMPUTER } from './ideas'
@@ -70,9 +71,9 @@ export function useAsk({
     }
     keepAsked({ place, lead: chosen })
     draftSent(draftKey.home)
-    // Given back unsaid, the project left before its view took them, they wait in the home's composer again; refused, in the project's.
+    // Given back unsaid, the project left before its view took them, they wait in the home's composer again, after what is written there since; refused, in the project's.
     void sayToCoordinator(place, words).then((said) => {
-      if (said === 'unclaimed') setDraftText(draftKey.home, (now) => (now.trim() === '' ? words : now))
+      if (said === 'unclaimed') setDraftText(draftKey.home, (now) => withQueued(now, words))
     })
     onTalk(place)
     return true

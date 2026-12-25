@@ -496,6 +496,7 @@ fn box_of(shown: &Shown, on: &On, morph: &Morph, window: &mut Window, cx: &mut A
         words: shown.field.clone(),
         placeholder: shown.placeholder.clone(),
         on: on.clone(),
+        ended: morph.ended.clone(),
     });
     // `.box .field`, bare: the words first.
     let bar = el(&PARTS, "field")
@@ -532,7 +533,12 @@ fn box_of(shown: &Shown, on: &On, morph: &Morph, window: &mut Window, cx: &mut A
         .role(Role::Dialog)
         .aria_label(shown.label)
         .occlude()
-        .capture_key_down(keys_of(shown.field.is_empty(), on, &morph.reveal))
+        .capture_key_down(keys_of(
+            shown.field.is_empty(),
+            on,
+            &morph.reveal,
+            &morph.ended,
+        ))
         // Tab asks the coordinator with the words, and Tab again goes back to searching.
         .on_tab(
             move |back, window, cx| {
@@ -563,12 +569,30 @@ fn box_of(shown: &Shown, on: &On, morph: &Morph, window: &mut Window, cx: &mut A
         .into_any_element()
 }
 
+/// Whether the field's caret is at the end of its words, as the field drawn last says.
+#[derive(Clone, Default)]
+pub struct Ended(Rc<RefCell<Option<Says>>>);
+
+type Says = Box<dyn Fn(&App) -> bool>;
+
+impl Ended {
+    fn follow(&self, says: impl Fn(&App) -> bool + 'static) {
+        *self.0.borrow_mut() = Some(Box::new(says));
+    }
+
+    fn is_at_end(&self, cx: &App) -> bool {
+        self.0.borrow().as_ref().is_none_or(|says| says(cx))
+    }
+}
+
 /// The field, a component of its own: it gives its words to the field it draws, whose state GPUI keeps by where it is.
 #[derive(IntoElement)]
 struct Typing {
     words: String,
     placeholder: String,
     on: On,
+    /// Told where its caret is.
+    ended: Ended,
 }
 
 impl RenderOnce for Typing {
@@ -588,6 +612,11 @@ impl RenderOnce for Typing {
             let line = Field::state(id, window, cx);
             line.update(cx, |line, cx| line.set_value(self.words, window, cx));
         }
+        let line = Field::state(id, window, cx);
+        self.ended.follow(move |cx| {
+            let line = line.read(cx);
+            line.selected_range().start == line.value().len()
+        });
         let focus: Rc<Cell<bool>> = window
             .use_keyed_state("finder-focus", cx, |_, _| Rc::new(Cell::new(true)))
             .read(cx)
@@ -619,8 +648,9 @@ fn keys_of(
     empty: bool,
     on: &On,
     reveal: &Reveal,
+    ended: &Ended,
 ) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
-    let (on, reveal) = (on.clone(), reveal.clone());
+    let (on, reveal, ended) = (on.clone(), reveal.clone(), ended.clone());
     move |event, window, cx| {
         let key = &event.keystroke;
         let command =
@@ -638,8 +668,8 @@ fn keys_of(
             "end" => FinderIntent::Last,
             "enter" => FinderIntent::Enter,
             "escape" => FinderIntent::Escape,
-            // The kit's field doesn't say where its caret is: → counts as at the end of the words.
-            "right" => FinderIntent::Right { at_end: true },
+            // Before the end of the words, → moves the caret.
+            "right" if ended.is_at_end(cx) => FinderIntent::Right { at_end: true },
             // Only with nothing in the field, which has the key's other work to do.
             "backspace" if empty => FinderIntent::Backspace { empty },
             "left" if empty => FinderIntent::Left { empty },

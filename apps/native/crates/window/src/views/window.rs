@@ -258,6 +258,9 @@ pub struct WindowView {
     pub(super) chrome: super::WindowChrome,
     /// Each workspace whose store is open, said changed as it moves.
     lives: HashMap<String, (Entity<Live>, Subscription)>,
+    /// The workspace of each of those: what draws reads it here, as what reads a [`Live`] is drawn again for every move of its
+    /// store, whatever moved. What of the store the window itself draws, [`Self::moved`] tells it of.
+    opened: HashMap<String, Rc<Workspace>>,
     navigator: Navigator,
     /// The projects' tabs, kept between launches as the renderer kept them (`althar.tabs`).
     tabs: Tabs,
@@ -414,6 +417,7 @@ impl WindowView {
             workspaces: workspaces.clone(),
             chrome: super::WindowChrome::default(),
             lives: HashMap::new(),
+            opened: HashMap::new(),
             navigator: Navigator::new(),
             tabs: Tabs::new(saved.clone()),
             projects_read: RefCell::default(),
@@ -568,6 +572,11 @@ impl WindowView {
         self.live_of(&self.navigator.asked().workspace)
     }
 
+    /// The workspace the window is on, once it is open ([`Self::opened`]).
+    fn workspace_on(&self) -> Option<&Rc<Workspace>> {
+        self.opened.get(&self.navigator.asked().workspace)
+    }
+
     fn live_of(&self, workspace: &str) -> Option<&Entity<Live>> {
         self.lives.get(workspace).map(|(live, _)| live)
     }
@@ -598,6 +607,8 @@ impl WindowView {
                 let (saved, goes) = (self.saved.clone(), self.goes.clone());
                 self.dictation = Some(DictationOver::new(host, &workspace, &saved, goes, cx));
             }
+            workspace.name(self.name_of(id));
+            self.opened.insert(id.to_owned(), workspace.clone());
             let live = Live::new(workspace, cx);
             let observing = cx.observe(&live, |this: &mut WindowView, _, cx| this.moved(cx));
             let (host, goes) = (self.host.clone(), self.goes.clone());
@@ -614,6 +625,10 @@ impl WindowView {
                 }
             }
         } else if let Some((end, _)) = self.bar_ends.get(id) {
+            // Renamed, it is called so from here on.
+            if let (Some((live, _)), name) = (self.lives.get(id), self.name_of(id)) {
+                live.read(cx).workspace().name(name);
+            }
             // Connected again, it may run another release: an update of it is over.
             end.update(cx, |end, cx| end.connected_again(cx));
         }
@@ -755,8 +770,8 @@ impl WindowView {
     }
 
     /// The comments waiting in the window's composers, which a page's are among; none before a workspace is open.
-    pub fn comments(&self, cx: &App) -> Option<Comments> {
-        let runtime = self.live()?.read(cx).workspace().runtime().clone();
+    pub fn comments(&self) -> Option<Comments> {
+        let runtime = self.workspace_on()?.runtime().clone();
         let scope = Scope::new(runtime, || {});
         Some(Composing::of(&self.saved, &scope).comments)
     }
@@ -899,14 +914,14 @@ impl WindowView {
     }
 
     /// Whether the window may pair a phone with the workspace it is on.
-    pub(crate) fn pairs_phones(&self, cx: &App) -> bool {
-        self.live()
-            .is_some_and(|live| live.read(cx).workspace().calls().can_call("GetPhoneAccess"))
+    pub(crate) fn pairs_phones(&self) -> bool {
+        self.workspace_on()
+            .is_some_and(|workspace| workspace.calls().can_call("GetPhoneAccess"))
     }
 
     /// Pair a phone, with the workspace the window is on.
     fn pair_phone(&mut self, cx: &mut Context<WindowView>) {
-        let Some(workspace) = self.live().map(|live| live.read(cx).workspace().clone()) else {
+        let Some(workspace) = self.workspace_on().cloned() else {
             return;
         };
         let name = if workspace.id == HERE {
@@ -976,11 +991,11 @@ impl WindowView {
 
     /// The key of the screen a task's thread opens. None of a project's own conversation, which opens as its project, nor
     /// before the projects are read, when which it is can't be told.
-    fn task_key(&self, place: &Place, cx: &App) -> Option<String> {
+    fn task_key(&self, place: &Place) -> Option<String> {
         let At::Thread { thread_id } = &place.at else {
             return None;
         };
-        let projects = self.projects_of(&place.workspace, cx)?;
+        let projects = self.projects_of(&place.workspace)?;
         let conversation = (projects.iter())
             .any(|one| one.coordinator_thread_id.as_deref() == Some(thread_id.as_str()));
         (!conversation).then(|| key_of(place)).flatten()
@@ -990,7 +1005,7 @@ impl WindowView {
     /// still rests there, its screen is made ahead, hidden, so the click shows it as a kept one shows again. A screen
     /// kept already is read all the same: it may be out of date.
     fn rests(&mut self, reach: Reach, place: Place, cx: &mut Context<WindowView>) {
-        let Some(key) = self.task_key(&place, cx) else {
+        let Some(key) = self.task_key(&place) else {
             return;
         };
         let Some(rest) = self.resting(reach).settle(Some(&key)) else {
@@ -999,10 +1014,10 @@ impl WindowView {
         let timer = cx.background_executor().timer(Duration::from_millis(REST));
         cx.spawn(async move |this, cx| {
             timer.await;
-            let read = this.update(cx, |this, cx| {
+            let read = this.update(cx, |this, _| {
                 this.resting(reach)
                     .still(&key, rest)
-                    .then(|| this.read_ahead(&place, cx))
+                    .then(|| this.read_ahead(&place))
                     .flatten()
             });
             let Ok(Some(read)) = read else {
@@ -1024,22 +1039,22 @@ impl WindowView {
     /// The pointer presses on a place: its task is read at once, its click on its way, and not again as the pointer
     /// goes on resting there. Its screen isn't made ahead: the click follows too soon for that.
     fn pressed(&mut self, place: Place, cx: &mut Context<WindowView>) {
-        let Some(key) = self.task_key(&place, cx) else {
+        let Some(key) = self.task_key(&place) else {
             return;
         };
         self.pointer.press(&key);
-        if let Some(read) = self.read_ahead(&place, cx) {
+        if let Some(read) = self.read_ahead(&place) {
             cx.spawn(async move |_, _| read.await).detach();
         }
     }
 
     /// Reads a task's thread ahead, its head and its items, both of which its screen waits for: held until read, then
     /// let go, the store keeping them. Only a task's: nothing else is read ahead.
-    fn read_ahead(&self, place: &Place, cx: &App) -> Option<BoxedLocal<()>> {
+    fn read_ahead(&self, place: &Place) -> Option<BoxedLocal<()>> {
         let At::Thread { thread_id } = &place.at else {
             return None;
         };
-        let workspace = self.live_of(&place.workspace)?.read(cx).workspace().clone();
+        let workspace = self.opened.get(&place.workspace)?.clone();
         workspace.reads().read_ahead(&keys::thread(thread_id));
         Some(items_ahead(workspace, thread_id))
     }
@@ -1049,10 +1064,9 @@ impl WindowView {
         if self.first_screen.is_some() || self.navigator.opening() {
             return;
         }
-        let (Some(live), Some(projects)) = (
-            self.live_of(&self.on).cloned(),
-            self.projects_of(&self.on, cx),
-        ) else {
+        let (Some(live), Some(projects)) =
+            (self.live_of(&self.on).cloned(), self.projects_of(&self.on))
+        else {
             return;
         };
         let workspace = live.read(cx).workspace().clone();
@@ -1070,11 +1084,10 @@ impl WindowView {
     /// Counts what waits in the projects of the workspace on show whose merges are under way, for the bar.
     fn count_yours(&mut self, cx: &mut Context<WindowView>) {
         let on = self.navigator.asked().workspace.clone();
-        let Some(live) = self.live_of(&on).cloned() else {
+        let Some(workspace) = self.opened.get(&on).cloned() else {
             self.waiting.clear();
             return;
         };
-        let workspace = live.read(cx).workspace().clone();
         if !matches!(&self.yours, Some((yours, _)) if yours.of(&workspace)) {
             let (scope, hearing) = super::live::scope(&workspace, cx);
             let merges = Merges::of(&workspace, &scope);
@@ -1116,9 +1129,8 @@ impl WindowView {
 
     /// A workspace's projects, once its store has read them whole: read from the store's objects again only as they
     /// change, since this is asked as anything in the window moves, each streamed word among it.
-    pub fn projects_of(&self, workspace: &str, cx: &App) -> Option<Rc<Vec<ProjectSummary>>> {
-        let (live, _) = self.lives.get(workspace)?;
-        let snapshot = live.read(cx).workspace().synced().snapshot();
+    pub fn projects_of(&self, workspace: &str) -> Option<Rc<Vec<ProjectSummary>>> {
+        let snapshot = self.opened.get(workspace)?.synced().snapshot();
         let listed = snapshot.collections.get(&CollectionKey::Projects.name())?;
         if !(listed.read && listed.whole) {
             return None;
@@ -1153,7 +1165,7 @@ impl WindowView {
     /// Once its workspace's projects are read: the tabs a window opens with where it kept none (the busy projects, else
     /// the one worked in last), and those of projects removed since forgotten.
     fn seed_tabs(&mut self, cx: &mut Context<WindowView>) {
-        let Some(projects) = self.projects_of(&self.on, cx) else {
+        let Some(projects) = self.projects_of(&self.on) else {
             return;
         };
         let known: BTreeSet<String> = projects.iter().map(|project| project.id.clone()).collect();
@@ -1219,10 +1231,14 @@ impl WindowView {
         self.first_screen(cx);
         self.keep_warm(cx);
         self.tell_projects(cx);
+        // The bar counts what waits in a project by its board from the press of a merge on.
+        if (self.yours.as_ref()).is_some_and(|(yours, _)| yours.counts_by_board()) {
+            cx.notify();
+        }
     }
 
     fn tell_projects(&mut self, cx: &mut Context<WindowView>) {
-        let Some(projects) = self.projects_of(&self.on, cx) else {
+        let Some(projects) = self.projects_of(&self.on) else {
             return;
         };
         self.count_yours(cx);
@@ -1231,6 +1247,11 @@ impl WindowView {
         };
         if self.told.as_ref().is_some_and(same) {
             return;
+        }
+        // The window's bar shows them.
+        let shown = |(told, waiting): &ProjectsTold| *told == projects && *waiting == self.waiting;
+        if !self.told.as_ref().is_some_and(shown) {
+            cx.notify();
         }
         if self.on == HERE
             && let Some(live) = self.live_of(HERE)
@@ -1265,7 +1286,7 @@ impl WindowView {
         }
         if self.navigator.asked().workspace != HERE
             || self
-                .projects_of(HERE, cx)
+                .projects_of(HERE)
                 .is_none_or(|projects| !projects.is_empty())
         {
             return;
@@ -1297,7 +1318,7 @@ impl WindowView {
         if on == HERE {
             return;
         }
-        let (Some(projects), Some(live)) = (self.projects_of(&on, cx), self.live_of(&on).cloned())
+        let (Some(projects), Some(live)) = (self.projects_of(&on), self.live_of(&on).cloned())
         else {
             return;
         };
@@ -1640,21 +1661,19 @@ impl WindowView {
             let shows = !self.parked && *workspace == self.navigator.asked().workspace;
             end.read(cx).set_shown(shows);
         }
-        self.says_where(cx);
+        self.says_where();
         self.first_screen(cx);
         self.keep_warm(cx);
     }
 
     /// Says where the person looks to the workspace on show; to none while the window is parked, or on none open.
-    fn says_where(&mut self, cx: &App) {
+    fn says_where(&mut self) {
         let kept = self.navigator.kept();
         let place = (self.navigator.shown())
             .and_then(|shown| kept.screens().iter().find(|screen| screen.key == shown))
             .map(|screen| &screen.place);
         let on = place.map_or(&self.navigator.asked().workspace, |place| &place.workspace);
-        let told = (self.lives.get(on))
-            .filter(|_| !self.parked)
-            .map(|(live, _)| live.read(cx).workspace().clone());
+        let told = self.opened.get(on).filter(|_| !self.parked).cloned();
         match (told, &self.looks) {
             (None, _) => self.looks = None,
             (Some(told), Some(looks)) if looks.tells(&told) => looks.at(place),
@@ -2232,7 +2251,7 @@ impl WindowView {
         let opens = self
             .opening
             .onto(opens, known, cx.background_executor().now());
-        let projects = self.projects_of(&workspace, cx);
+        let projects = self.projects_of(&workspace);
         let comes_back = projects.is_some_and(|projects| !projects.is_empty());
         let (ready, quick) = self.opening.now(opens, workspace == HERE, comes_back)?;
         Some(Launch::new("launch").ready(ready).quick(quick))
@@ -2244,7 +2263,7 @@ impl WindowView {
         if !matches!(self.navigator.asked().at, At::Home { .. }) {
             return true;
         }
-        let Some(projects) = self.projects_of(workspace, cx) else {
+        let Some(projects) = self.projects_of(workspace) else {
             return false;
         };
         let (welcome, chats) = match workspace == HERE {

@@ -12,6 +12,7 @@ fn ids(names: &[&str]) -> Vec<SharedString> {
 /// The rows 50 px high, one under the other, as a browser lays them out.
 fn dragged(from: usize, count: usize, y: f32) -> Dragged {
     Dragged {
+        ids: Vec::new(),
         pointer: 1,
         from,
         y,

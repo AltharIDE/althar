@@ -32,7 +32,11 @@ test('searches real task text and files, morphs into actions without emptying, a
     await expect(task).toBeVisible()
     await expect(task).toHaveAttribute('aria-selected', 'true')
     await dialog.screenshot({ path: 'test-results/search-light.png' })
-    // → lists the chosen row's actions; pressed while the index is still ranking again, it waits for the top hit, as Enter does.
+    // Before the end of the words → moves the caret, and the row stays as it was.
+    await field.press('ArrowLeft')
+    await field.press('ArrowRight')
+    await expect(dialog.getByRole('option', { name: 'Copy', exact: true })).toHaveCount(0)
+    // At their end → lists the chosen row's actions; pressed while the index is still ranking again, it waits for the top hit, as Enter does.
     await field.press('ArrowRight')
     await expect(dialog.getByRole('option', { name: 'Copy', exact: true })).toBeVisible()
     // No real row or chip is hidden for the length of a spring: the row whose actions these are is the field's chip.

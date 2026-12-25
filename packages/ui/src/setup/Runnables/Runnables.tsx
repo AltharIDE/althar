@@ -343,6 +343,8 @@ export interface RunnablesProps extends Omit<RunnableListProps, 'text'> {
 /** A row being dragged: the rows as they stood when it was picked up, how far it has come, and where it would land. */
 interface Dragged {
   pointer: number
+  /** The list as it was picked up in. */
+  ids: readonly string[]
   from: number
   /** Where the pointer went down. */
   y: number
@@ -394,12 +396,16 @@ export function RunnableList({ runnables, onOrder, onDefault, onEdit, onRemove, 
   const [find, setFind] = useState('')
   const [kind, setKind] = useState<RunKind>('all')
   const [all, setAll] = useState(false)
-  const [dragged, setDragged] = useState<Dragged | null>(null)
+  const [held, setDragged] = useState<Dragged | null>(null)
   // The order it was put in shows until the list it is given changes, or says what went wrong, so a row dropped doesn't jump back while it is kept.
   const given = [...runnables.map((one) => one.id), error ?? ''].join('\n')
   const [put, setPut] = useState<{ given: string; ids: readonly string[] } | null>(null)
   const shown = put?.given === given ? put.ids.flatMap((id) => runnables.filter((one) => one.id === id)) : runnables
   const ids = shown.map((one) => one.id)
+  // A list that changes under a drag, as an agent adds one, puts the row back: where it was picked up isn't its place any more.
+  const same = held === null || (held.ids.length === ids.length && held.ids.every((id, at) => id === ids[at]))
+  if (!same) setDragged(null)
+  const dragged = same ? held : null
   const long = shown.length > LONG_LIST
   // The kinds there are: sorting by who added each is offered where there are two or more.
   const kinds = (['person', 'repository', 'agents'] as const).filter((one) => shown.some((it) => kindOf(it.from) === one))
@@ -434,6 +440,7 @@ export function RunnableList({ runnables, onOrder, onDefault, onEdit, onRemove, 
     event.preventDefault()
     setDragged({
       pointer: event.pointerId,
+      ids,
       from,
       y: event.clientY,
       rows: [...(list.current?.children ?? [])].map((row) => {

@@ -1066,7 +1066,7 @@ impl Shell {
             return;
         };
         let window = window.read(cx);
-        let Some(projects) = window.projects_of(id, cx) else {
+        let Some(projects) = window.projects_of(id) else {
             return;
         };
         let told: Vec<serde_json::Value> = projects

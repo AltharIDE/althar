@@ -2,6 +2,7 @@
 //! its name (runner-1), this one's as this computer is named, in a sentence (`name`, this Mac) and at its start
 //! (`title`, This Mac).
 
+use althar_client::{HERE, Workspace};
 use althar_words::words;
 
 use super::device::device;
@@ -35,6 +36,11 @@ pub fn workspace_name(remote: bool, current: Option<&str>) -> WorkspaceName {
         name,
         title,
     }
+}
+
+/// The workspace a screen is on, as the window calls it.
+pub fn name_of(workspace: &Workspace) -> WorkspaceName {
+    workspace_name(workspace.id != HERE, workspace.named().as_deref())
 }
 
 #[cfg(test)]

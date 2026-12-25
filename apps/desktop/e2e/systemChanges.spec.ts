@@ -9,6 +9,7 @@ import { type App, appKind, expect, launch, type Win } from './driver/driver'
 import { waits, within } from './driver/probe'
 import { openFirstProject, say, shown, startTask, toConversation } from './driver/flows'
 import {
+  clockHeld,
   clockMoves,
   macWindow,
   networkGoes,
@@ -19,6 +20,7 @@ import {
   setScaleStep,
   textSize,
   windowsSleeps,
+  windowsWindow,
 } from './driver/system'
 import { mayChange } from './driver/thisComputer'
 
@@ -77,24 +79,18 @@ test('clock', async () => {
   try {
     await say(page, 'Hello there.')
     await expect(shown(page, /^just now$/).first()).toBeVisible()
-    const was = Date.now()
-    probe('clock moves', clockMoves(3), Date.now() - was)
+    const back = MAC ? clockHeld(3) : (clockMoves(3), () => void clockMoves(-3))
+    const was = performance.now()
     try {
-      await waits(5000)
-      probe('clock now', Date.now() - was)
-      probe('clock +3', await texts(page))
-      await waits(65000)
-      probe('clock +3 a minute on', await texts(page))
+      const said = await within(100_000, () => page.getByText('3h ago', { exact: true }).first().isVisible())
+      probe('3h ago', said, Math.round(performance.now() - was), new Date().toISOString())
       await shot(page, 'clock-on')
-      await say(page, 'And later.')
-      await waits(4000)
-      probe('said later', await texts(page))
     } finally {
-      clockMoves(-3)
+      back()
     }
-    await waits(65000)
-    probe('clock back', await texts(page))
-    await shot(page, 'clock-back')
+    const again = performance.now()
+    const undone = await within(100_000, async () => !(await page.getByText('3h ago', { exact: true }).first().isVisible()))
+    probe('and back', undone, Math.round(performance.now() - again), new Date().toISOString(), await texts(page))
     await answers(app)
   } finally {
     await app.close()
@@ -136,8 +132,10 @@ test('sleep', async () => {
     await toConversation(page)
     await say(page, '[lead:computer] Verify the report using Writer and Reader.')
     await expect(page.getByRole('region', { name: 'Computer use' }).getByRole('button', { name: 'Allow for this turn' })).toBeVisible()
-    probe('told', windowsSleeps(processOf(app), true))
-    const said = await within(15_000, () => page.getByText('The computer went to sleep.').first().isVisible())
+    const told = windowsSleeps(processOf(app), true)
+    probe('told', told)
+    probe('still there', await within(3000, () => page.getByRole('region', { name: 'Computer use' }).isVisible()).catch(String))
+    const said = await within(15_000, () => page.getByText('The computer went to sleep.').first().isVisible()).catch(String)
     probe('stopped', said)
     windowsSleeps(processOf(app), false)
     await shot(page, 'sleep')
@@ -169,7 +167,11 @@ test('scale', async () => {
   const app = await opened()
   const { window: page } = app
   try {
-    probe('before', await measured(page))
+    probe(
+      'before',
+      await measured(page),
+      tries(() => (MAC ? macWindow : windowsWindow)(processOf(app))),
+    )
     if (MAC) {
       probe(
         'retina',
@@ -193,7 +195,12 @@ test('scale', async () => {
           tries(() => setScaleStep(now < most ? now + 1 : least)),
         )
         await waits(4000)
-        probe('at', await measured(page), tries(scaleSteps))
+        probe(
+          'at',
+          await measured(page),
+          tries(scaleSteps),
+          tries(() => windowsWindow(processOf(app))),
+        )
         await shot(page, 'scale')
         probe(
           'back',
@@ -202,7 +209,11 @@ test('scale', async () => {
         await waits(4000)
       }
     }
-    probe('after', await measured(page))
+    probe(
+      'after',
+      await measured(page),
+      tries(() => (MAC ? macWindow : windowsWindow)(processOf(app))),
+    )
     await answers(app)
     await shot(page, 'scale-back')
   } finally {
@@ -226,7 +237,7 @@ test('second screen', async () => {
       const [, , x = 0, y = 0] = second.at.split(' ').map(Number)
       probe(
         'moved',
-        tries(() => macWindow(process, [x + 60, y + 60])),
+        tries(() => macWindow(process, [x + 60, y + 110])),
       )
       await waits(2000)
       await shot(app.window, 'second')
