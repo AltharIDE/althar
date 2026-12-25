@@ -1,0 +1,289 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 23:10:54 +0000
+Subject: [PATCH] A font is set at the size Chromium cuts it to
+
+---
+ gpui/src/elements/text.rs                    |  6 +-
+ gpui/src/platform.rs                         |  4 +
+ gpui/src/text_system.rs                      | 97 ++++++++++++++++++++
+ gpui/src/text_system/bidi.rs                 |  6 +-
+ gpui/src/window.rs                           |  3 +
+ gpui_renderer_wgpu/src/cosmic_text_system.rs |  5 +
+ 6 files changed, 116 insertions(+), 5 deletions(-)
+
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index eaee2ff..b4be714 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -663,7 +663,7 @@ impl TextMeasure {
+         available_space: Size<crate::AvailableSpace>,
+         final_layout: bool,
+         window: &mut Window,
+-        cx: &mut App,
++        _cx: &mut App,
+     ) -> Size<Pixels> {
+         let Self {
+             text,
+@@ -745,7 +745,9 @@ impl TextMeasure {
+         let (text, runs) = if let Some(truncate_width) = truncate_width {
+             // Taking a wrapper from the pool locks it twice and moves its
+             // character width cache around, so only do it when truncating.
+-            let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
++            let mut line_wrapper = window
++                .text_system()
++                .line_wrapper(text_style.font(), font_size);
+             if let Some(max_lines) = text_style.line_clamp
+                 && let Some(wrap_width) = wrap_width
+             {
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index ec938c1..9687770 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -1751,6 +1751,10 @@ pub trait PlatformTextSystem: Send + Sync {
+     ) -> Result<(Size<DevicePixels>, Vec<u8>)>;
+     /// Layout a line of text with the given font runs.
+     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout;
++    /// The size in device pixels the platform scales a font to that is set at `device_size` of them.
++    fn scaled_font_size(&self, device_size: f32) -> f32 {
++        device_size
++    }
+     /// Returns the recommended text rendering mode for the given font and size.
+     fn recommended_rendering_mode(&self, _font_id: FontId, _font_size: Pixels)
+     -> TextRenderingMode;
+diff --git a/gpui/src/text_system.rs b/gpui/src/text_system.rs
+index e8dd157..f68b3f2 100644
+--- a/gpui/src/text_system.rs
++++ b/gpui/src/text_system.rs
+@@ -706,6 +706,7 @@ pub struct WindowTextSystem {
+     line_layout_cache: LineLayoutCache,
+     font_runs_buffer: Cell<Vec<FontRun>>,
+     font_cache: RefCell<WindowFontCache>,
++    scale_factor: Cell<f32>,
+     #[deref]
+     text_system: Arc<TextSystem>,
+ }
+@@ -725,10 +726,45 @@ impl WindowTextSystem {
+                 font_ids_by_font: FxHashMap::default(),
+                 font_metrics: Vec::new(),
+             }),
++            scale_factor: Cell::new(1.),
+             text_system,
+         }
+     }
+ 
++    /// Tells the scale the window draws at, which says the size its fonts are set at.
++    pub(crate) fn set_scale_factor(&self, scale_factor: f32) {
++        self.scale_factor.set(scale_factor);
++    }
++
++    /// The size a font of `font_size` is set and drawn at on this window's display, as Chromium sets it and then as the
++    /// platform scales it ([`PlatformTextSystem::scaled_font_size`]).
++    fn drawn_font_size(&self, font_size: Pixels) -> Pixels {
++        let scale_factor = self.scale_factor.get();
++        let device_size = chromium_font_size(f32::from(font_size) * scale_factor);
++        px(self
++            .text_system
++            .platform_text_system
++            .scaled_font_size(device_size)
++            / scale_factor)
++    }
++
++    /// See [`TextSystem::line_wrapper`]: it measures at the size the window's lines are set at.
++    pub fn line_wrapper(&self, font: Font, font_size: Pixels) -> LineWrapperHandle {
++        let font_size = self.drawn_font_size(font_size);
++        self.text_system.line_wrapper(font, font_size)
++    }
++
++    /// See [`TextSystem::advance`]: of the character as the window's lines set it.
++    pub fn advance(&self, font_id: FontId, font_size: Pixels, ch: char) -> Result<Size<Pixels>> {
++        self.text_system
++            .advance(font_id, self.drawn_font_size(font_size), ch)
++    }
++
++    /// See [`TextSystem::ch_advance`]: what CSS's `ch` is where the window's lines are set at this size.
++    pub fn ch_advance(&self, font_id: FontId, font_size: Pixels) -> Result<Pixels> {
++        Ok(self.advance(font_id, font_size, '0')?.width)
++    }
++
+     /// See [`TextSystem::resolve_font`].
+     pub fn resolve_font(&self, font: &Font) -> FontId {
+         let generation = self.font_generation();
+@@ -908,6 +944,7 @@ impl WindowTextSystem {
+         overflow_wrap: OverflowWrap,
+         line_clamp: Option<usize>,
+     ) -> Result<SmallVec<[WrappedLine; 1]>> {
++        let font_size = self.drawn_font_size(font_size);
+         let mut runs = runs.iter().filter(|run| run.len > 0).cloned().peekable();
+         let mut font_runs = self.font_runs_buffer.take();
+ 
+@@ -1048,6 +1085,7 @@ impl WindowTextSystem {
+         Text: AsRef<str>,
+         SharedString: From<Text>,
+     {
++        let font_size = self.drawn_font_size(font_size);
+         let font_runs = self.font_runs(runs);
+         let layout = self
+             .line_layout_cache
+@@ -1096,6 +1134,7 @@ impl WindowTextSystem {
+     pub fn layout_width(&self, font_id: FontId, font_size: Pixels, ch: char) -> Pixels {
+         let mut buffer = [0; 4];
+         let buffer: &_ = ch.encode_utf8(&mut buffer);
++        let font_size = self.drawn_font_size(font_size);
+         self.line_layout_cache
+             .layout_line(
+                 buffer,
+@@ -1469,6 +1508,15 @@ pub fn baseline_in_line(line_height: Pixels, ascent: Pixels, descent: Pixels) ->
+     ((line_height - ascent - descent) / 2.).floor() + ascent
+ }
+ 
++/// The size Chromium sets a font at that is asked for at `device_size` device pixels: cut, not rounded, to hundredths of
++/// one, the precision its font cache tells sizes apart by (`FontDescription::EffectiveFontSize`), and cut again as the
++/// cache makes the font (`FontCacheKey::PrecisionMultiplier`), which takes a hundredth more where a 32-bit float falls just
++/// short of one. On a display whose scale isn't whole a line of words is up to 0.2% narrower for it, and wraps elsewhere.
++pub fn chromium_font_size(device_size: f32) -> f32 {
++    let cut = |size: f32| (size * 100.).trunc() / 100.;
++    cut(cut(device_size))
++}
++
+ /// Whether a font's descent rounded down takes a pixel of its ascent ([`keep_descenders`]).
+ static KEEPS_DESCENDERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ 
+@@ -1644,6 +1692,9 @@ pub(crate) mod font_resolution_tests {
+         fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
+             NoopTextSystem::new().layout_line(text, font_size, runs)
+         }
++        fn scaled_font_size(&self, device_size: f32) -> f32 {
++            device_size.trunc()
++        }
+         fn recommended_rendering_mode(
+             &self,
+             font_id: FontId,
+@@ -1653,6 +1704,52 @@ pub(crate) mod font_resolution_tests {
+         }
+     }
+ 
++    /// Read from Chromium on Linux: the 64ths of a pixel by which it scales a font asked for at each size.
++    #[test]
++    fn a_font_is_set_at_the_size_chromium_sets_it() {
++        for (asked, sixty_fourths) in [
++            (8.15, 520.),
++            (9.4, 600.),
++            (9.41, 602.),
++            (11., 704.),
++            (11.5, 736.),
++            (13.2, 844.),
++            (14.375, 919.),
++            (16.25, 1040.),
++            (19.96, 1276.),
++            (21.62, 1383.),
++            (39.1, 2501.),
++        ] {
++            assert_eq!(
++                (chromium_font_size(asked) * 64.).trunc(),
++                sixty_fourths,
++                "asked for {asked}"
++            );
++        }
++    }
++
++    /// Every way a window sets a line asks once for the size it is drawn at, by the pixels of the window's display.
++    #[test]
++    fn a_window_sets_its_lines_at_the_size_they_are_drawn_at() {
++        let text_system = Arc::new(TextSystem::new(Arc::new(CountingTextSystem::new(3))));
++        let window = WindowTextSystem::new(text_system);
++        let run = TextRun {
++            len: 2,
++            font: font("Test Mono"),
++            ..Default::default()
++        };
++        for (scale_factor, drawn) in [(1., 11.), (2., 11.5), (1.25, 11.2)] {
++            window.set_scale_factor(scale_factor);
++            let runs = std::slice::from_ref(&run);
++            let line = window.shape_line("ab".into(), px(11.5), runs, None);
++            assert_eq!(line.layout.font_size, px(drawn), "at {scale_factor}");
++            let lines = window
++                .shape_text("ab".into(), px(11.5), runs, Some(px(500.)), None)
++                .unwrap();
++            assert_eq!(lines[0].unwrapped_layout.font_size, px(drawn));
++        }
++    }
++
+     #[test]
+     fn window_text_system_caches_font_resolution_and_metrics() {
+         let platform = Arc::new(CountingTextSystem::new(3));
+diff --git a/gpui/src/text_system/bidi.rs b/gpui/src/text_system/bidi.rs
+index d760d5c..bfb36b6 100644
+--- a/gpui/src/text_system/bidi.rs
++++ b/gpui/src/text_system/bidi.rs
+@@ -549,7 +549,7 @@ mod tests {
+         }
+     }
+ 
+-    /// `text` at a size its letters are 10px wide.
++    /// `text` at a size its letters are 10px wide, to the hundredth of a pixel a font's size is cut to.
+     fn shaped(text: &'static str) -> ShapedLine {
+         let system = system();
+         let one = system.shape_line("a".into(), px(10.), &[run("a")], None);
+@@ -611,7 +611,7 @@ mod tests {
+         // its left.
+         assert_eq!(rows(&line), [" והד גבא", "טחז"]);
+         assert_eq!(line.row(1).unwrap().0, 14..20);
+-        assert_eq!(line.widest_row(), px(70.));
++        assert_eq!(line.widest_row().round(), px(70.));
+     }
+ 
+     #[test]
+@@ -643,7 +643,7 @@ mod tests {
+         let line = wrapped("אבג דהו", 30.);
+         let at = |index| line.position_for_index(index, px(20.)).unwrap();
+         // The row it is on, from where that row stands.
+-        assert_eq!(at(0), point(px(40.), px(0.)));
++        assert_eq!(at(0).map(|side| side.round()), point(px(40.), px(0.)));
+         assert_eq!((at(9).y, at(13).x.round()), (px(20.), px(0.)));
+         for index in [0, 2, 4, 9, 11, 13] {
+             let position = at(index) + point(px(0.), px(5.));
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 504911c..44908cc 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -2512,6 +2512,7 @@ impl Window {
+         let scale_factor = platform_window.scale_factor();
+         let appearance = platform_window.appearance();
+         let text_system = Rc::new(WindowTextSystem::new(cx.text_system().clone()));
++        text_system.set_scale_factor(scale_factor);
+         let invalidator = WindowInvalidator::new(handle.window_id());
+         let active = Rc::new(Cell::new(platform_window.is_active()));
+         let visibility = platform_window.visibility();
+@@ -4292,6 +4293,7 @@ impl Window {
+         let scale_factor = self.platform_window.scale_factor() * zoom;
+         if self.scale_factor != scale_factor {
+             self.scale_factor = scale_factor;
++            self.text_system.set_scale_factor(scale_factor);
+             if let Some(layout_engine) = self.layout_engine.as_mut() {
+                 layout_engine.clear_layout_cache();
+             }
+@@ -4723,6 +4725,7 @@ impl Window {
+     pub fn set_scale_factor(&mut self, scale_factor: f32) {
+         if self.scale_factor != scale_factor {
+             self.scale_factor = scale_factor;
++            self.text_system.set_scale_factor(scale_factor);
+             if let Some(layout_engine) = self.layout_engine.as_mut() {
+                 layout_engine.clear_layout_cache();
+             }
+diff --git a/gpui_renderer_wgpu/src/cosmic_text_system.rs b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+index e02007f..f43ef82 100644
+--- a/gpui_renderer_wgpu/src/cosmic_text_system.rs
++++ b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+@@ -347,6 +347,11 @@ impl PlatformTextSystem for CosmicTextSystem {
+         self.0.write().layout_line(text, font_size, runs)
+     }
+ 
++    /// Skia cuts a size to the 64ths of a pixel that fonts are scaled by on Linux.
++    fn scaled_font_size(&self, device_size: f32) -> f32 {
++        (device_size * 64.).trunc() / 64.
++    }
++
+     fn recommended_rendering_mode(
+         &self,
+         _font_id: FontId,

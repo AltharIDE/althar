@@ -104,6 +104,24 @@ describe('IssueDraft', () => {
     expect(screen.queryByRole('form')).not.toBeInTheDocument()
   })
 
+  it('stays open on what was written where the save didn’t go through', async () => {
+    function Refused() {
+      const [state, setState] = useState({ saving: false, refused: false })
+      const save = () => {
+        setState({ saving: true, refused: false })
+        window.setTimeout(() => setState({ saving: false, refused: true }), 0)
+      }
+      return <IssueDraft {...pending} {...state} onChange={save} />
+    }
+    render(<Refused />)
+    fireEvent.click(screen.getByRole('button', { name: issueDraftText.edit }))
+    fireEvent.change(screen.getByRole('textbox', { name: issueDraftText.bodyLabel }), { target: { value: 'Rewritten' } })
+    fireEvent.click(screen.getByRole('button', { name: issueDraftText.save }))
+    await act(() => new Promise((done) => window.setTimeout(done, 10)))
+    expect(screen.getByRole('textbox', { name: issueDraftText.bodyLabel })).toHaveValue('Rewritten')
+    expect(screen.getByRole('button', { name: issueDraftText.save })).not.toHaveAttribute('aria-busy', 'true')
+  })
+
   it('takes its own Escape, and leaves other keys alone', () => {
     const outer = vi.fn()
     /* a panel round it that hears Escape */

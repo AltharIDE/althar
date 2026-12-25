@@ -110,6 +110,9 @@ pub struct PermissionRequest {
     pub irreversible: Option<IrreversibleWords>,
     /// What to do instead, as the person wrote it with a Deny that didn't go through: there again, to be sent.
     pub unsent: Option<SharedString>,
+    /// How many of the person's answers to it didn't go through: one more, and it waits in its stack again, behind the
+    /// card in front.
+    pub refused: usize,
 }
 
 /// An answer: what was decided about which command, and how far an "always" reaches or what to do instead.
@@ -1199,8 +1202,11 @@ impl RenderOnce for Permission {
 /// What a stack keeps across frames.
 #[derive(Default)]
 struct StackKept {
-    answers: BTreeMap<SharedString, PermissionAnswer>,
+    /// Each with how many before it hadn't gone through: one more since, and it is no answer.
+    answers: BTreeMap<SharedString, (PermissionAnswer, usize)>,
     answered_here: bool,
+    /// The card that came to the front as the last was answered: it stays there.
+    front: Option<SharedString>,
     /// The card in front while its motion plays: its id, whether it was a no, and when.
     leaving: Option<(SharedString, bool, Instant)>,
 }
@@ -1307,15 +1313,30 @@ impl RenderOnce for Permissions {
         if leaving.is_some() && phase.is_none() {
             kept.update(cx, |kept, _| kept.leaving = None);
         }
-        let leaving_id = phase.and(leaving.map(|(id, ..)| id));
-        let answers = kept.read(cx).answers.clone();
+        let answers: BTreeMap<SharedString, PermissionAnswer> = {
+            let kept = &kept.read(cx).answers;
+            (items.iter())
+                .filter_map(|it| {
+                    let (answer, refused) = kept.get(&it.id)?;
+                    (*refused == it.refused).then(|| (it.id.clone(), answer.clone()))
+                })
+                .collect()
+        };
+        // Unless it didn't go through meanwhile: then it is there to answer at once.
+        let leaving_id =
+            (phase.and(leaving.map(|(id, ..)| id))).filter(|leaving| answers.contains_key(leaving));
         let waiting: Vec<&PermissionRequest> = items
             .iter()
             .filter(|it| !answers.contains_key(&it.id) || leaving_id.as_ref() == Some(&it.id))
             .collect();
         let answered_here = kept.read(cx).answered_here;
 
-        let Some(current) = waiting.first().copied() else {
+        let front = kept.read(cx).front.clone();
+        let in_front = (leaving_id.iter().chain(&front))
+            .find_map(|id| waiting.iter().find(|it| it.id == *id))
+            .or(waiting.first())
+            .copied();
+        let Some(current) = in_front else {
             let given: Vec<(&PermissionRequest, &PermissionAnswer)> = items
                 .iter()
                 .filter_map(|it| answers.get(&it.id).map(|a| (it, a)))
@@ -1361,6 +1382,9 @@ impl RenderOnce for Permissions {
         let peeks = waiting.len().saturating_sub(1).min(2);
         let record = {
             let kept = kept.clone();
+            let refused: Vec<(SharedString, usize)> = (items.iter())
+                .map(|it| (it.id.clone(), it.refused))
+                .collect();
             Rc::new(
                 move |next: BTreeMap<SharedString, PermissionAnswer>,
                       front: SharedString,
@@ -1369,7 +1393,14 @@ impl RenderOnce for Permissions {
                       cx: &mut App| {
                     let at = heard(cx);
                     kept.update(cx, |kept, _| {
-                        kept.answers = next;
+                        kept.front = (refused.iter())
+                            .find(|(id, _)| !next.contains_key(id))
+                            .map(|(id, _)| id.clone());
+                        kept.answers = (refused.iter())
+                            .filter_map(|(id, times)| {
+                                Some((id.clone(), (next.get(id)?.clone(), *times)))
+                            })
+                            .collect();
                         kept.answered_here = true;
                         kept.leaving = Some((front, denied, at));
                     });
@@ -2311,6 +2342,67 @@ mod tests {
             assert!(content(cx).contains(&t().stack_done(2., 1.)));
             press(Role::Button, t().undo, cx);
             assert!(content(cx).contains(&t().position(1., 3.)));
+        }
+
+        /// One whose answer didn't go through waits again behind the card in front, whose note stays.
+        #[test]
+        fn has_one_that_didnt_go_through_wait_again_behind_the_card_in_front() {
+            let answers = Each::default();
+            let refused = Rc::new(std::cell::Cell::new(0));
+            let mut app = app();
+            let cx = {
+                let (answers, refused) = (answers.clone(), refused.clone());
+                open(&mut app, move |_, _| {
+                    let answers = answers.clone();
+                    let mut two = requests();
+                    two.truncate(2);
+                    if refused.get() > 0 {
+                        two[0].refused = refused.get();
+                        two[0].unsent = Some("Not there".into());
+                    }
+                    let stack = Permissions::new("permissions", two, PROJECT).on_answer(
+                        move |request, answer, _, _| {
+                            answers
+                                .borrow_mut()
+                                .push((request.id.clone(), answer.clone()))
+                        },
+                    );
+                    div().w(px(700.)).child(stack).into_any_element()
+                })
+            };
+            let denies = |words: &str, cx: &mut VisualTestContext| {
+                press(Role::RadioButton, radio(Decision::Deny), cx);
+                frame(cx);
+                cx.simulate_input(words);
+                frame(cx);
+            };
+            denies("Not there", cx);
+            submit(t().deny, cx);
+            settle(cx);
+            denies("Use the ", cx);
+            refused.set(1);
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+            // Still in it: typing goes on.
+            cx.simulate_input("snapshot");
+            submit(t().deny, cx);
+            settle(cx);
+            // Then the first again, with what was written with it.
+            submit(t().deny, cx);
+            settle(cx);
+            let ids: Vec<SharedString> = requests().into_iter().map(|it| it.id).collect();
+            let given: Vec<_> = (answers.borrow().iter())
+                .map(|(id, answer)| (id.clone(), answer.note.clone().unwrap_or_default()))
+                .collect();
+            let said = |id: &SharedString, note: &str| (id.clone(), note.to_owned().into());
+            assert_eq!(
+                given,
+                [
+                    said(&ids[0], "Not there"),
+                    said(&ids[1], "Use the snapshot"),
+                    said(&ids[0], "Not there"),
+                ]
+            );
         }
 
         /// With nothing denied, the stack's line counts what was allowed alone.

@@ -880,8 +880,9 @@ impl<H: Host> Driver<'_, H> {
                 let room = page.dom[at].bounds.bottom() - from.y;
                 from.y += (room - bounds.size.height) / 2.;
             }
-            // To a whole pixel, half of one up, as Chromium's goes.
-            let whole = |to: Pixels| (to + px(0.5)).floor();
+            // To a whole pixel of the display, half of one up, as Chromium's goes.
+            let scale = page.scale;
+            let whole = |to: Pixels| (to * scale + px(0.5)).floor() / scale;
             let to = point(
                 whole(far.x + bounds.left() - from.x).clamp(px(0.), most.x),
                 whole(far.y + bounds.top() - from.y).clamp(px(0.), most.y),

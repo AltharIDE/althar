@@ -29,7 +29,8 @@ pub trait DraftActions {
     /// Files it as its card shows it: the draft's revision, which the runtime refuses where it changed since; `at_once`,
     /// and once it went, the rest at once from now on.
     fn on_file(&self, draft_id: &str, revision: Option<i64>, at_once: bool);
-    fn on_change(&self, draft_id: &str, edit: DraftEdit) -> BoxedLocal<()>;
+    /// Changes what it says: whether it went through.
+    fn on_change(&self, draft_id: &str, edit: DraftEdit) -> BoxedLocal<bool>;
     fn on_discard(&self, draft_id: &str);
     /// Issues filed and changed at once from now on, or each on a card first: said to the coordinator.
     fn on_prefer(&self, at_once: bool);
@@ -87,6 +88,8 @@ pub struct DraftCard {
     actions: Rc<dyn DraftActions>,
     /// A change saved shows as saving until the runtime has it; its card then reads it back.
     saving: State<bool>,
+    /// The runtime didn't take the last change saved: the form stays on what the person wrote.
+    refused: State<bool>,
     scope: Scope,
 }
 
@@ -96,6 +99,7 @@ impl DraftCard {
             draft,
             actions,
             saving: State::new(false, scope),
+            refused: State::new(false, scope),
             scope: scope.clone(),
         }
     }
@@ -138,6 +142,10 @@ impl DraftCard {
         *self.saving.get()
     }
 
+    pub fn refused(&self) -> bool {
+        *self.refused.get()
+    }
+
     pub fn file(&self) {
         self.actions
             .on_file(&self.draft.draft_id, self.draft.revision, false);
@@ -146,12 +154,13 @@ impl DraftCard {
     /// Saves what the person changed: saving until the runtime has it.
     pub fn change(&self, edit: DraftEdit) {
         self.saving.set(true);
-        let (done, saving) = (
+        let (done, saving, refused) = (
             self.actions.on_change(&self.draft.draft_id, edit),
             self.saving.clone(),
+            self.refused.clone(),
         );
         self.scope.detach(async move {
-            done.await;
+            refused.set(!done.await);
             saving.set(false);
         });
     }

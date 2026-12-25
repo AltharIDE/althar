@@ -92,9 +92,9 @@ export const networkGoes = (): (() => void) => {
 }
 
 /** Tells the app that Windows goes to sleep, or woke, as Windows tells its windows; gives which heard it. */
-export const windowsSleeps = (process: number, sleeps: boolean): string =>
+export const windowsSleeps = (pid: number, sleeps: boolean): string =>
   windows(`
-    $family = @(${process}); do { $before = $family.Count; $family += @(Get-CimInstance Win32_Process | Where-Object { $family -contains $_.ParentProcessId -and $family -notcontains $_.ProcessId } | ForEach-Object ProcessId) } while ($family.Count -ne $before)
+    $family = @(${pid}); do { $before = $family.Count; $family += @(Get-CimInstance Win32_Process | Where-Object { $family -contains $_.ParentProcessId -and $family -notcontains $_.ProcessId } | ForEach-Object ProcessId) } while ($family.Count -ne $before)
     $told = @()
     $tell = { param($window)
       $of = 0; [void][Althar]::GetWindowThreadProcessId($window, [ref]$of)
@@ -122,26 +122,6 @@ export const textSize = (percent: number): void =>
 export const scaleSteps = (): ReadonlyArray<number> => windows(`[Althar]::Steps() -join ' '`).split(' ').map(Number)
 
 export const setScaleStep = (step: number): void => void windows(`[Althar]::Step(${step})`)
-
-/** Puts a Mac's screen at twice the pixels for each point, as a Retina one is, or at one; gives what it was put at. */
-export const retina = (doubled: boolean): string =>
-  execFileSync('swift', ['-'], {
-    encoding: 'utf8',
-    input: `import CoreGraphics
-let display = CGMainDisplayID()
-let now = CGDisplayCopyDisplayMode(display)!
-let modes = CGDisplayCopyAllDisplayModes(display, [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue!] as CFDictionary) as! [CGDisplayMode]
-let fits = modes.filter { $0.pixelWidth == $0.width * ${doubled ? 2 : 1} && $0.width <= 1920 && $0.isUsableForDesktopGUI() }
-let wanted = fits.first { $0.width == now.width && $0.height == now.height } ?? fits.max { $0.width * $0.height < $1.width * $1.height }
-print(Set(modes.map { "\\($0.width)x\\($0.height)@\\($0.pixelWidth / $0.width)" }).sorted().joined(separator: " "))
-if let wanted {
-  var change: CGDisplayConfigRef?
-  CGBeginDisplayConfiguration(&change)
-  CGConfigureDisplayWithDisplayMode(change, display, wanted, nil)
-  let done = CGCompleteDisplayConfiguration(change, .forSession)
-  print("put at", wanted.width, wanted.height, wanted.pixelWidth, done.rawValue)
-} else { print("none") }`,
-  }).trim()
 
 /** A second screen beside a Mac's own, until it is unplugged. */
 export const secondScreen = async (): Promise<{ readonly at: string; readonly unplug: () => void }> => {
@@ -202,12 +182,12 @@ int main(void) {
 }
 
 /** Where a Mac has the app's window, in the screens' own points. */
-export const macWindow = (process: number, to?: readonly [x: number, y: number]): string =>
+export const macWindow = (pid: number, to?: readonly [x: number, y: number]): string =>
   execFileSync(
     'osascript',
     [
       '-e',
-      `tell application "System Events" to tell (first process whose unix id is ${process})
+      `tell application "System Events" to tell (first process whose unix id is ${pid})
         ${to === undefined ? '' : `set position of window 1 to {${to[0]}, ${to[1]}}\ndelay 1`}
         return (position of window 1 as list) & (size of window 1 as list)
       end tell`,
@@ -228,14 +208,14 @@ export const processOf = (app: App): number => {
 }
 
 /** Where Windows has the app's window, in the screen's pixels, and its scale. */
-export const windowsWindow = (process: number): string =>
+export const windowsWindow = (pid: number): string =>
   windows(`
     Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Where { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, int[] r); [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr w); [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c); }'
     [void][Where]::SetProcessDpiAwarenessContext([IntPtr](-4))
     $script:window = [IntPtr]::Zero; $script:most = 0; $script:found = $null
     [void][Althar]::EnumWindows({ param($one, $with)
       $of = 0; [void][Althar]::GetWindowThreadProcessId($one, [ref]$of); $at = New-Object int[] 4; [void][Where]::GetWindowRect($one, $at)
-      $size = ($at[2] - $at[0]) * ($at[3] - $at[1]); if ($of -eq ${process} -and $size -gt $script:most) { $script:most = $size; $script:window = $one; $script:found = $at }; $true }, [IntPtr]::Zero)
+      $size = ($at[2] - $at[0]) * ($at[3] - $at[1]); if ($of -eq ${pid} -and $size -gt $script:most) { $script:most = $size; $script:window = $one; $script:found = $at }; $true }, [IntPtr]::Zero)
     "$script:found $([Where]::GetDpiForWindow($script:window))"`)
 
 /** Keeps a Mac's clock so many hours on until it is told to stop: a runner's own host puts it right within the minute. */

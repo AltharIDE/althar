@@ -537,13 +537,19 @@ impl RenderOnce for Field {
         }
         let kept = if self.area {
             let (first, sends) = (default.clone(), self.enter_sends);
+            let goes_on = (self.focus_when.as_ref()).is_some_and(|focus| focus.get());
             let area = window.use_keyed_state((self.id.clone(), "area"), cx, |window, cx| {
                 let mut area = TextareaState::new(window, cx)
                     .rows(rows)
                     .placeholder(placeholder.clone())
                     .submit_on_enter(sends);
                 if let Some(value) = first {
+                    let end = value.len();
                     area = area.default_value(value);
+                    // Opened to go on with what is there: the caret after it.
+                    if goes_on {
+                        area.set_selected_range(end..end, cx);
+                    }
                 }
                 area
             });
@@ -853,6 +859,9 @@ impl RenderOnce for Field {
             })
             .when(!disabled, |field| field.cursor_text());
         field.style().refine(&self.style);
+        // What it is given to be set in says how wide a letter is, too.
+        let mono = field.style().text.font_family == Some(Family::Mono.name());
+        let family = if mono { Family::Mono } else { Family::Sans };
         // An area is as tall as its rows, in the type and between the edges it is given.
         let rem = window.rem_size();
         let tall = |rows: usize, style: &StyleRefinement| {
@@ -896,7 +905,7 @@ impl RenderOnce for Field {
                     .h_full()
                     .when(!self.area, |words| {
                         words.items_center().w(px(input_width(
-                            Family::Sans,
+                            family,
                             20,
                             font,
                             window.scale_factor(),

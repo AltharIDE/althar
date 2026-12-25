@@ -2,11 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { budget } from '@althar/testing/budget'
 import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { type App, appKind, expect, launch, type Win } from './driver/driver'
-import { waits, within } from './driver/probe'
 import { openFirstProject, say, shown, startTask, toConversation } from './driver/flows'
 import {
   clockHeld,
@@ -14,7 +14,6 @@ import {
   macWindow,
   networkGoes,
   processOf,
-  retina,
   scaleSteps,
   secondScreen,
   setScaleStep,
@@ -25,8 +24,9 @@ import {
 import { mayChange } from './driver/thisComputer'
 
 /*
- * What happens to a computer while Althar is open on it: its clock put off, its network gone, asleep, its graphics device lost,
- * its screen at another scale, another one beside it.
+ * What happens to a computer while Althar is open on it, brought about in macOS and Windows themselves: its clock put off, its
+ * network gone, asleep, its text larger, its screen at another scale, another one beside it. What is set on it, and Linux's, are
+ * in thisComputer.spec.ts and docs/plans/native/shell.md.
  */
 
 test.skip(!mayChange() || process.platform === 'linux', 'macOS’ and Windows’ own ways, on a computer thrown away after')
@@ -39,92 +39,78 @@ const opened = async (env: Record<string, string> = {}) => {
   return app
 }
 const shot = (page: Win, name: string) => page.screenshot({ path: `test-results/${name}-${appKind()}.png` })
-const probe = (...said: ReadonlyArray<unknown>) =>
-  console.warn('PROBE', appKind(), ...said.map((one) => (typeof one === 'string' ? one : JSON.stringify(one))))
-const tries = <A>(what: () => A): A | string => {
-  try {
-    return what()
-  } catch (error) {
-    return `failed: ${String(error).slice(0, 900)}`
-  }
+
+/** Where a button at the window's right edge is, and how large: what a size or a scale of the system's would change. */
+const run = async (page: Win) => {
+  const box = await page.getByRole('button', { name: 'Run', exact: true }).first().boundingBox()
+  if (box === null) throw new Error('No Run')
+  return [box.x, box.y, box.width, box.height].map(Math.round)
 }
-const texts = async (page: Win) => {
-  const found = page.getByText(/ago$|just now|yesterday/i).filter({ visible: true })
-  const said: Array<string | null> = []
-  for (let at = 0; at < (await found.count()); at += 1) said.push(await found.nth(at).textContent())
-  return said
-}
-const measured = async (page: Win) => ({
-  run: await page.getByRole('button', { name: 'Run', exact: true }).first().boundingBox(),
-  close: await page
-    .getByRole('button', { name: /^(Close Home|Althar settings)$/ })
-    .first()
-    .boundingBox(),
-})
-/** The app still answers. */
-const answers = async (app: App) => {
+
+/** The app goes on: Settings opens at a press, and the project comes back at another. */
+const goesOn = async (app: App) => {
   const { window: page } = app
+  const settings = page.getByRole('navigation', { name: 'Settings' })
   await page.keyboard.press('ControlOrMeta+Shift+Comma')
-  await expect(page.getByRole('navigation', { name: 'Settings' })).toBeVisible()
+  await expect(settings).toBeVisible()
   await page
     .getByRole('button', { name: /^kestrel/ })
     .first()
     .click()
-  await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+  await expect(settings).toHaveCount(0)
 }
 
-test('clock', async () => {
+test('says how long ago by the clock as it is now, put on and put back', async () => {
   const app = await opened()
   const { window: page } = app
   try {
     await say(page, 'Hello there.')
-    await expect(shown(page, /^just now$/).first()).toBeVisible()
-    const back = MAC ? clockHeld(3) : (clockMoves(3), () => void clockMoves(-3))
-    const was = performance.now()
+    await expect(shown(page, 'just now', { exact: true }).first()).toBeVisible()
+    const later = page.getByText('3h ago', { exact: true }).filter({ visible: true })
+    const back = MAC ? clockHeld(3) : (clockMoves(3), () => clockMoves(-3))
     try {
-      const said = await within(100_000, () => page.getByText('3h ago', { exact: true }).first().isVisible())
-      probe('3h ago', said, Math.round(performance.now() - was), new Date().toISOString())
+      // Times are said again each minute, and Chromium reads Windows’ clock again within another.
+      await expect(later.first()).toBeVisible({ timeout: budget.large })
       await shot(page, 'clock-on')
     } finally {
       back()
     }
-    const again = performance.now()
-    const undone = await within(100_000, async () => !(await page.getByText('3h ago', { exact: true }).first().isVisible()))
-    probe('and back', undone, Math.round(performance.now() - again), new Date().toISOString(), await texts(page))
-    await answers(app)
+    await expect(later).toHaveCount(0, { timeout: budget.large })
+    await goesOn(app)
   } finally {
     await app.close()
   }
 })
 
-test('network', async () => {
-  test.skip(!MAC, 'the runner is heard through it')
+test('says it is offline while the network is gone, and that it is back', async () => {
+  test.skip(!MAC, 'a runner of Windows is heard through the one it has')
   const app = await opened()
-  const { window: page } = app
+  const offline = app.window.getByRole('status').filter({ hasText: /^Offline$/ })
   try {
-    const offline = page.getByRole('status').filter({ hasText: /^Offline$/ })
-    const at = Date.now()
+    await expect(offline).toHaveCount(0)
     const back = networkGoes()
     try {
-      const said = await within(20_000, () => offline.isVisible())
-      probe('offline', said, Date.now() - at)
-      await shot(page, 'network-gone')
+      await expect(offline).toBeVisible()
+      await shot(app.window, 'network-gone')
     } finally {
       back()
     }
-    const after = Date.now()
     await expect(offline).toHaveCount(0)
-    probe('online after', Date.now() - after)
-    await answers(app)
+    await goesOn(app)
   } finally {
     await app.close()
   }
 })
 
-test('sleep', async () => {
-  test.skip(MAC, 'only the kernel tells a Mac’s programs')
+test('stops an agent using the computer as Windows says it goes to sleep, and goes on after', async () => {
+  test.skip(MAC, 'only its kernel tells a Mac’s programs')
+  test.skip(
+    appKind() === 'electron',
+    'Chromium closes its connections as the computer sleeps, the driver’s among them; its process was seen to go on (25 December 2026)',
+  )
   const app = await opened({ ALTHAR_TEST_COMPUTER: '1' })
   const { window: page } = app
+  const of = processOf(app)
   try {
     await startTask(page, 'Verify the desktop report')
     await expect(page.getByText('Ready', { exact: true })).toBeVisible()
@@ -132,125 +118,79 @@ test('sleep', async () => {
     await toConversation(page)
     await say(page, '[lead:computer] Verify the report using Writer and Reader.')
     await expect(page.getByRole('region', { name: 'Computer use' }).getByRole('button', { name: 'Allow for this turn' })).toBeVisible()
-    const told = windowsSleeps(processOf(app), true)
-    probe('told', told)
-    probe('still there', await within(3000, () => page.getByRole('region', { name: 'Computer use' }).isVisible()).catch(String))
-    const said = await within(15_000, () => page.getByText('The computer went to sleep.').first().isVisible()).catch(String)
-    probe('stopped', said)
-    windowsSleeps(processOf(app), false)
-    await shot(page, 'sleep')
+    expect(windowsSleeps(of, true)).not.toBe('')
+    await expect(page.getByText('The computer went to sleep.').first()).toBeVisible()
+    windowsSleeps(of, false)
+    await shot(page, 'slept')
+    await goesOn(app)
   } finally {
     await app.close()
   }
 })
 
-test('text size', async () => {
+test('keeps its own text size as Windows’ is made larger', async () => {
   test.skip(MAC, 'a Mac says it to each app alone')
   const app = await opened()
   try {
-    probe('before', await measured(app.window))
+    const before = await run(app.window)
     textSize(150)
     try {
-      await waits(6000)
-      probe('text 150', await measured(app.window))
-      await shot(app.window, 'text')
+      await goesOn(app)
+      expect(await run(app.window)).toEqual(before)
     } finally {
       textSize(100)
     }
-    await answers(app)
   } finally {
     await app.close()
   }
 })
 
-test('scale', async () => {
+test('is drawn at the screen’s scale as that changes, as large in it as before', async () => {
+  test.skip(MAC, 'a runner’s own screen has one scale: the second screen’s test has another')
   const app = await opened()
   const { window: page } = app
+  const [, now = 0, most = 0] = scaleSteps()
+  test.skip(now >= most, 'this screen has one scale')
   try {
-    probe(
-      'before',
-      await measured(page),
-      tries(() => (MAC ? macWindow : windowsWindow)(processOf(app))),
-    )
-    if (MAC) {
-      probe(
-        'retina',
-        tries(() => retina(true)),
-      )
-      await waits(4000)
-      probe('at 2', await measured(page), macWindow(processOf(app)))
+    const before = await run(page)
+    const at = appKind() === 'native' ? windowsWindow(processOf(app)) : undefined
+    const near = (other: ReadonlyArray<number>) => other.every((part, index) => Math.abs(part - (before[index] ?? 0)) <= 3)
+    setScaleStep(now + 1)
+    try {
+      if (at !== undefined) await expect.poll(() => windowsWindow(processOf(app)).split(' ').at(-1)).toBe('120')
+      await expect.poll(async () => near(await run(page))).toBe(true)
       await shot(page, 'scale')
-      probe(
-        'back',
-        tries(() => retina(false)),
-      )
-      await waits(4000)
-    } else {
-      const steps = tries(scaleSteps)
-      probe('steps', steps)
-      if (typeof steps !== 'string') {
-        const [least = 0, now = 0, most = 0] = steps
-        probe(
-          'set',
-          tries(() => setScaleStep(now < most ? now + 1 : least)),
-        )
-        await waits(4000)
-        probe(
-          'at',
-          await measured(page),
-          tries(scaleSteps),
-          tries(() => windowsWindow(processOf(app))),
-        )
-        await shot(page, 'scale')
-        probe(
-          'back',
-          tries(() => setScaleStep(now)),
-        )
-        await waits(4000)
-      }
+      await goesOn(app)
+    } finally {
+      setScaleStep(now)
     }
-    probe(
-      'after',
-      await measured(page),
-      tries(() => (MAC ? macWindow : windowsWindow)(processOf(app))),
-    )
-    await answers(app)
-    await shot(page, 'scale-back')
+    if (at !== undefined) await expect.poll(() => windowsWindow(processOf(app))).toBe(at)
+    await expect.poll(async () => await run(page)).toEqual(before)
   } finally {
     await app.close()
   }
 })
 
-test('second screen', async () => {
+test('goes to a second screen, as sharp as that is, and back to the first as it is unplugged', async () => {
   test.skip(!MAC, 'Windows takes a driver for one')
   const app = await opened()
+  const of = processOf(app)
+  const where = () => macWindow(of).split(', ').map(Number)
   try {
-    const process = processOf(app)
-    probe(
-      'at',
-      tries(() => macWindow(process)),
-    )
-    const second = await secondScreen().catch(String)
-    probe('second', typeof second === 'string' ? second : second.at)
-    if (typeof second === 'string') return
+    const second = await secondScreen()
     try {
       const [, , x = 0, y = 0] = second.at.split(' ').map(Number)
-      probe(
-        'moved',
-        tries(() => macWindow(process, [x + 60, y + 110])),
-      )
-      await waits(2000)
-      await shot(app.window, 'second')
+      macWindow(of, [x + 60, y + 110])
+      await expect.poll(where).toEqual([x + 60, y + 110, 1280, 840])
+      await shot(app.window, 'second-screen')
+      await goesOn(app)
     } finally {
       second.unplug()
     }
-    await waits(5000)
-    probe(
-      'unplugged',
-      tries(() => macWindow(process)),
-    )
-    await shot(app.window, 'second-gone')
-    await answers(app)
+    // Whole on the screen left, under its menu bar.
+    await expect.poll(() => where().every((part, index) => part >= [0, 24, 1280, 840][index]!)).toBe(true)
+    await shot(app.window, 'second-screen-gone')
+    await goesOn(app)
   } finally {
     await app.close()
   }

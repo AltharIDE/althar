@@ -8,6 +8,7 @@
     color var(--fast) var(--ease),
     text-decoration-color var(--fast) var(--ease),
     opacity var(--fast) var(--ease);
+  max-width: 100%;
 }
 .link:hover:not(:disabled) {
   color: var(--t-1);
