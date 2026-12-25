@@ -160,6 +160,8 @@ export function SmallChangeOf({
   const reviewStep = savedReview === undefined ? card.reviewer : savedReview.skipped ? null : savedReview
   // What the person just chose, shown at once until the card read again says it.
   const [chosen, setChosen] = useState<SmallChangeReviewWhen | null>(null)
+  // Which choice it is, of those made: an earlier one's refusal leaves it.
+  const choices = useRef(0)
   const kept = whenOf(card, reviewStep)
   useEffect(() => setChosen(null), [kept])
   const change = (card.change === null ? undefined : changes?.find((one) => one.url === card.change?.url)) ?? card.change
@@ -212,6 +214,7 @@ export function SmallChangeOf({
     (checks.state === 'passed' || checks.state === 'none')
   const choose = (next: SmallChangeReviewWhen) => {
     if (next === when) return
+    const mine = ++choices.current
     setError(null)
     setChosen(next)
     const done =
@@ -222,7 +225,7 @@ export function SmallChangeOf({
             review: next === 'none' ? 'none' : card.afterMerge?.project === 'none' ? 'review' : null,
           })
     done.catch((failure: unknown) => {
-      setChosen(null)
+      if (choices.current === mine) setChosen(null)
       setError(messageOf(failure))
     })
   }
