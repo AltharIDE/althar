@@ -59,7 +59,7 @@ export const approvalClientData = (encoded: string) => {
 }
 
 /** A separate WebAuthn assertion for each decision. A device's transport key only lets it request this ceremony. */
-export const makePermissionApprovals = (origin: URL, homeId: string, registrations: ApprovalCredentials) => {
+export const makePermissionApprovals = (origin: URL, workspaceId: string, registrations: ApprovalCredentials) => {
   const rpID = origin.hostname
   if (origin.protocol !== 'https:' || isIP(rpID) !== 0 || rpID.startsWith('[')) throw refused()
   const credentials = new Map<string, WebAuthnCredential>()
@@ -90,7 +90,7 @@ export const makePermissionApprovals = (origin: URL, homeId: string, registratio
       const credential = credentials.get(identity.deviceId)
       if (
         identity.role !== 'socket' ||
-        identity.homeId !== homeId ||
+        identity.workspaceId !== workspaceId ||
         credential === undefined ||
         pending.size >= maxPending ||
         [...pending.values()].filter((entry) => entry.identity.deviceId === identity.deviceId).length >= maxPerDevice

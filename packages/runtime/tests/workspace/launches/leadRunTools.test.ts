@@ -77,7 +77,7 @@ const taskIn = (path: string, setup?: string) =>
 const setUps = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const rows = yield* sql<{ setup: string | null }>`SELECT setup FROM workspaces WHERE task_id = ${taskId} ORDER BY rowid`
+    const rows = yield* sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${taskId} ORDER BY rowid`
     return rows.map((row) => (row.setup === null ? null : (JSON.parse(row.setup) as Record<string, unknown>)))
   })
 
@@ -112,7 +112,7 @@ describe('install_dependencies', () => {
           `Althar ran \`${SETUP}\` in the worktree, outside your sandbox, and it went through. The end of what it printed:\n\`\`\`\nadded 12 packages, run 2\n\`\`\``,
         )
         assert.strictEqual(readFileSync(join(task.worktree, 'installs.txt'), 'utf8'), '2')
-        // The thread shows each, as the person sees the first; the workspace keeps the last.
+        // The thread shows each, as the person sees the first; the folder keeps the last.
         const shown = yield* setupItems(task.threadId)
         assert.lengthOf(shown, 2)
         assert.deepInclude((shown[1]?.ended ?? {}) as object, { code: 0, timedOut: false })

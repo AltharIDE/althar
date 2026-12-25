@@ -1,6 +1,6 @@
 # @althar/ui
 
-Althar's interface components: the thread (messages, tool calls, steps, permissions), the composer, the coordinator's cards, the board, the dock beside it, a task's outputs, the window's chrome, and the primitives they are built from. Each component has Storybook stories for its states.
+Althar's interface components: the thread (messages, tool calls, steps, permissions), the composer, the coordinator's cards, the board, the dock beside it, a task's outputs, the viewer a file opens in, the window's chrome, and the primitives they are built from. Each component has Storybook stories for its states.
 
 The components are presentational. Data comes in as props, already resolved, and effects go out as callbacks. Nothing inside fetches, stores, or knows which project it is in. The app that uses them wires them to its own state.
 
@@ -34,7 +34,7 @@ export function Example({ onStart }: { onStart: () => void }) {
 
 - **Styles.** Import `@althar/ui/styles.css` once. It holds only the tokens and a base layer that any component rule overrides. Wrap the UI in `.ch-root`, which sets the type the components inherit, in portals too.
 - **Fonts.** The tokens ask for Inter and JetBrains Mono, and fall back to system fonts. The consumer loads them; the example uses the Fontsource packages Storybook uses.
-- **Copy.** A component's own words come from its `text` prop, with English defaults exported beside it (`workedForText`). Translations live in the consumer. Content such as a message or a title is an ordinary prop.
+- **Copy.** A component's own words come from its `text` prop, with defaults exported beside it (`workedForText`), read from `@althar/words` in the language in use. Content such as a message or a title is an ordinary prop.
 - **Entries.** Each area of the kit is an entry of its own: `@althar/ui/primitives`, `@althar/ui/thread`, `@althar/ui/setup` and the rest, one for each folder under `src`. A name is imported from the entry of the area that makes it. Whole screens (Welcome, Home, NewProject, ProjectRules) are `@althar/ui/screens`, so the parts' entries stay general. There is no entry for the whole kit.
 - **Peers.** React 19. Overlays are built on Radix (`radix-ui`), which comes with the package.
 
@@ -62,6 +62,7 @@ A new component gets a folder under its layer with the component (`Name.tsx`), i
 | `src/primitives` | General parts: buttons, menus, popovers, fields, panels |
 | `src/thread`, `src/composer` | What appears in a conversation, and what writes into one |
 | `src/coordinator`, `src/board`, `src/dock` | The coordinator's cards, the board of work, and what opens beside it |
+| `src/files` | A file shown as what it is: PDF, Office, notebooks, tables, pictures, film and sound |
 | `src/outputs`, `src/chrome`, `src/setup` | What a task made, the window's furniture, and what comes before a project |
 | `src/screens` | Whole screens made from the rest |
 | `src/lib` | Helpers that know nothing of Althar: `motion/`, `code/` and `dom/` |

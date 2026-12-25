@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Verdict } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -19,19 +21,9 @@ export interface ReviewerFinding {
   readonly claim: string
 }
 
-export interface ReviewerText {
-  pass: string
-  passWith: (count: number) => string
-  changes: (count: number) => string
-  weight: Record<FindingWeight, string>
-}
+export type ReviewerText = Words['kit']['thread']['reviewer']
 
-export const reviewerText: ReviewerText = {
-  pass: 'Looks good to me.',
-  passWith: (count) => `Looks good, with ${count === 1 ? 'one note' : `${count} notes`}:`,
-  changes: (count) => (count === 0 ? 'Needs changes.' : `Needs changes: ${count === 1 ? 'one finding' : `${count} findings`}.`),
-  weight: { blocking: 'Blocking', major: 'Major', minor: 'Minor', nit: 'Nit' },
-}
+export const reviewerText: ReviewerText = words.kit.thread.reviewer
 
 export type ReviewerProps = RootProps<
   'div',

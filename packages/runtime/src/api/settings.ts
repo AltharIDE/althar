@@ -20,6 +20,7 @@ import {
   declinePresetOffer,
   BUILT_IN,
   describe as describePreset,
+  presetNames,
   editPreset,
   partsOfTask,
   presetsIn,
@@ -40,7 +41,7 @@ import type { ApiKit } from './kit'
  * The person's settings for every project: the settings read, each switch, presets and applying one.
  * The setting changes an agent asks for or made, answered and undone.
  */
-export const settingsHandlers = ({ actorId, api, envelope }: ApiKit) =>
+export const settingsHandlers = ({ actorId, api, envelope, settingLogged }: ApiKit) =>
   Effect.gen(function* () {
     const plans = yield* Plans
     const sql = yield* SqlClient.SqlClient
@@ -103,18 +104,23 @@ export const settingsHandlers = ({ actorId, api, envelope }: ApiKit) =>
             yield* Effect.provideContext(setInstructions({ envelope: said, projectId: of, body }), store)
           }),
         ).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
-      SetCoAuthor: ({ on }) => api(setCoAuthor(on)).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
-      SetReviewSeal: ({ on }) => api(setReviewSeal(on)).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
-      SetReviewSealStyle: ({ style }) => api(setReviewSealStyle(style)).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
-      SetAgentsAtOnce: ({ count }) => api(busy.set(count)),
+      SetCoAuthor: ({ on }) => api(settingLogged('coAuthor')(setCoAuthor(on))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      SetReviewSeal: ({ on }) => api(settingLogged('reviewSeal')(setReviewSeal(on))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      SetReviewSealStyle: ({ style }) =>
+        api(settingLogged('reviewSeal')(setReviewSealStyle(style))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      // It wakes what waits for a place as it writes: said after.
+      SetAgentsAtOnce: ({ count }) => api(settingLogged('agentsAtOnce', 'after')(busy.set(count))),
       SetPlansAndReviews: ({ commandId: _commandId, ...change }) =>
-        api(setPlansAndReviews(change)).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+        api(settingLogged('plansAndReviews')(setPlansAndReviews(change))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
       SetNewProjectDefaults: ({ commandId: _commandId, ...change }) =>
-        api(setNewProjectDefaults(change)).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
-      SetPostTeamReviews: ({ on }) => api(setPostTeamReviews(on)).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
-      SetSendMidTurn: ({ to }) => api(setSendMidTurn(to)).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
-      SetShipRoute: ({ route }) => api(setShipRoute(route)).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
-      SetRunOutside: ({ to }) => api(setRunOutside(to)).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+        api(settingLogged('newProjects')(setNewProjectDefaults(change))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      SetPostTeamReviews: ({ on }) =>
+        api(settingLogged('postTeamReviews')(setPostTeamReviews(on))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      SetSendMidTurn: ({ to }) =>
+        api(settingLogged('sendMidTurn')(setSendMidTurn(to))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      SetShipRoute: ({ route }) =>
+        api(settingLogged('shipRoute')(setShipRoute(route))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      SetRunOutside: ({ to }) => api(settingLogged('runOutside')(setRunOutside(to))).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
       AnswerSettingChange: ({ itemId, yes }) => api(settingsTools.answer(itemId, yes)),
       UndoSettingChange: ({ itemId }) => api(settingsTools.undo(itemId)),
       GetSettingChanges: ({ projectId }) => api(settingsTools.changed(projectId)),
@@ -146,6 +152,7 @@ export const settingsHandlers = ({ actorId, api, envelope }: ApiKit) =>
               return {
                 ...one,
                 about: describePreset(one.parts, models),
+                ...presetNames(one.parts, models),
                 ...(built === undefined ? {} : { asBuilt: { parts: built.parts, about: describePreset(built.parts, models) } }),
                 ...(keptTo === undefined ? {} : { keptTo }),
                 ...(from === undefined ? {} : { from }),
@@ -154,11 +161,7 @@ export const settingsHandlers = ({ actorId, api, envelope }: ApiKit) =>
           }).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
         ),
       EditPreset: ({ id, name, parts, projectOnly }) =>
-        api(
-          editPreset({ id, name, parts, ...(projectOnly === undefined ? {} : { projectOnly }) }).pipe(
-            Effect.provideService(SqlClient.SqlClient, sql),
-          ),
-        ),
+        api(Effect.provideContext(editPreset({ id, name, parts, ...(projectOnly === undefined ? {} : { projectOnly }) }), store)),
       SavePreset: ({ name, taskId, parts, projectOnly, asNew }) =>
         api(
           Effect.provideContext(
@@ -178,8 +181,8 @@ export const settingsHandlers = ({ actorId, api, envelope }: ApiKit) =>
             folderStore,
           ),
         ),
-      TunePreset: ({ id, tuning }) => api(tunePreset(id, tuning).pipe(Effect.asVoid, Effect.provideService(SqlClient.SqlClient, sql))),
-      ResetPreset: ({ id }) => api(resetPreset(id).pipe(Effect.asVoid, Effect.provideService(SqlClient.SqlClient, sql))),
+      TunePreset: ({ id, tuning }) => api(Effect.provideContext(Effect.asVoid(tunePreset(id, tuning)), store)),
+      ResetPreset: ({ id }) => api(Effect.provideContext(Effect.asVoid(resetPreset(id)), store)),
       RemovePreset: ({ id }) => api(Effect.provideContext(removePreset(id), folderStore)),
       DeclinePresetOffer: ({ taskId }) => api(Effect.provideContext(declinePresetOffer(taskId, actorId), folderStore)),
     } satisfies Partial<ApiHandlers>

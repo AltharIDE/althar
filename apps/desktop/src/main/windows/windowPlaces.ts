@@ -1,16 +1,16 @@
 /*
- * Homes switched in place (docs/decisions/desktop-app.md, "Homes in one
+ * Workspaces switched in place (docs/decisions/desktop-app.md, "Workspaces in one
  * window"): a window the person moves to another
- * home doesn't open another beside it. The home's own window takes its place,
+ * workspace doesn't open another beside it. The workspace's own window takes its place,
  * at its size and where it was, maximized or full screen as it was, and the
  * window it took the place of is parked: hidden, still on its home and
  * connected, its tabs and drafts as they were, until the person comes back to
- * it, which is as quick again. Each home keeps a window of its own underneath,
+ * it, which is as quick again. Each workspace keeps a window of its own underneath,
  * its storage, connection and cache apart as before (ARCHITECTURE.md,
- * "Personal home connections").
+ * "Personal workspace connections").
  *
  * A place is the windows that take turns in it, one shown at a time; closing
- * the one shown closes the window, every home parked behind it with it.
+ * the one shown closes the window, every workspace parked behind it with it.
  */
 
 /** What taking a place needs of a window: Electron's BrowserWindow has all of it. */
@@ -164,7 +164,7 @@ export const windowPlaces = <W>() => {
       const place = placeOf.get(window)
       if (place !== undefined) place.next = undefined
     },
-    /** It goes to a place of its own, as a home opened in a window apart does: shown there, or once it has drawn. */
+    /** It goes to a place of its own, as a workspace opened in a window apart does: shown there, or once it has drawn. */
     apart: (window: W) => {
       join(window)
       parked.delete(window)

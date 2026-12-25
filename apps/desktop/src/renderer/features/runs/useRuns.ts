@@ -1,5 +1,6 @@
+import { words } from '@althar/words'
 import type { RepositoryScript, Runnable } from '@althar/contracts'
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 
 import { messageOf } from '../../data/client'
 import { useGoneAtOnce } from '../../data/goneAtOnce'
@@ -18,11 +19,10 @@ import { draftKey, focusDraft, setDraftText } from '../../shared/composer/drafts
  */
 
 /** What the coordinator is asked, in the person's words, to work out what the project runs. */
-export const askText =
-  'Please work out what this project runs besides its default, and keep each thing worth running by hand, such as a dev server, Storybook, the app itself or the tests in watch mode. Then tell me what you kept.'
+export const askText = words.app.projects.runsAsk.ask
 
 /** The same, following on from what the person had written already. */
-export const askAfterText = `And p${askText.slice(1)}`
+export const askAfterText = words.app.projects.runsAsk.askAfter
 
 /**
  * The coordinator's draft with the ask in it: alone in an empty one; on a new line after what the person had written,
@@ -59,7 +59,11 @@ export interface RunsModel {
   readonly readScripts: () => Promise<void>
   readonly busy: boolean
   readonly error: string | null
-  readonly dismissError: () => void
+  /**
+   * Another dialog opens, or none: what went wrong in the last is done with, and what it was keeping is no longer
+   * waited for, so its answer neither closes this one nor speaks in it.
+   */
+  readonly leave: () => void
 }
 
 /** A script's name as something to run: Storybook for storybook; with its package, for a workspace's. */
@@ -83,18 +87,22 @@ export function useRuns({
   const [error, setError] = useState<string | null>(null)
   const [scripts, setScripts] = useState<ReadonlyArray<RepositoryScript> | null>(null)
 
-  /** Runs an action, saying what went wrong if it did: whether it went. */
+  // Which keeping the dialog open waits for: one closed since, or opened anew, waits for none.
+  const keeps = useRef(0)
+
+  /** Runs an action, saying what went wrong if it did: whether it went, while the dialog that asked still waits for it. */
   const act = useCallback(async (action: () => Promise<unknown>) => {
+    const mine = ++keeps.current
     setError(null)
     setBusy(true)
     try {
       await action()
-      return true
+      return mine === keeps.current
     } catch (failure) {
-      setError(messageOf(failure))
+      if (mine === keeps.current) setError(messageOf(failure))
       return false
     } finally {
-      setBusy(false)
+      if (mine === keeps.current) setBusy(false)
     }
   }, [])
 
@@ -136,6 +144,10 @@ export function useRuns({
     },
     busy,
     error,
-    dismissError: () => setError(null),
+    leave: () => {
+      keeps.current++
+      setError(null)
+      setBusy(false)
+    },
   }
 }

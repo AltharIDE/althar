@@ -12,6 +12,7 @@ import {
   SettingItem,
   SettingItems,
 } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { PartPending } from '../../shared/window/Pending'
 import { ReadFailed } from '../../shared/window/ReadFailed'
@@ -26,44 +27,15 @@ import { hostOf, hostsCode, SERVICES } from './ways'
  * Settings › Code hosts and trackers: the code hosts, then the trackers, each a section whose ⓘ says what that kind is
  * for. What is connected comes first, a module for each connection, by where it reaches where that isn't the hosted
  * service, saying who Althar is there, or in violet that it is signed out, with Sign in again; Disconnect on hover. Then,
- * on a panel of their own, every other service the home can connect, as the list of its products says: its mark, its
+ * on a panel of their own, every other service the workspace can connect, as the list of its products says: its mark, its
  * name, where a project's code already is on it (those first), and Connect at its end. Adding another
  * of a connected service, a company's own server or another of Linear's workspaces, is the section's action. Connect,
  * Sign in again and Add open the service's walk in, in place of the page, as a module opens; it comes back as the walk
- * ends. On another computer's home they are that home's, connected there from here; an older home that can't connect
+ * ends. On another computer's workspace they are that workspace's, connected there from here; an older workspace that can't connect
  * one from here offers its update in their place.
  */
 
-export const text = {
-  kinds: {
-    hosts: {
-      title: 'Code hosts',
-      note: 'Where your projects’ code is. Connected, Althar opens pull requests there and follows their checks and review comments.',
-      offered: 'Code hosts to connect',
-    },
-    trackers: {
-      title: 'Trackers',
-      note: 'Where your issues are. Connected, an issue can become a task, and a task’s issue moves along with it.',
-      offered: 'Trackers to connect',
-    },
-  },
-  connected: (login: string) => `Connected as ${login}`,
-  signedOut: (login: string) => `Signed out as ${login}`,
-  connect: 'Connect',
-  /** Over the services to connect, after those connected. */
-  another: 'Connect another',
-  /** Connect's name for a screen reader, saying which it connects. */
-  connectOne: (service: string) => `Connect ${service}`,
-  signInAgain: 'Sign in again',
-  signInAgainTo: (which: string) => `Sign in again to ${which}`,
-  disconnect: 'Disconnect',
-  disconnectOne: (which: string) => `Disconnect ${which}`,
-  add: { server: 'Add a server…', workspace: 'Add a workspace…', either: 'Add…' },
-  /** In the menu, where more than one service takes another. */
-  addOne: { server: (service: string) => `A ${service} server`, workspace: (service: string) => `A ${service} workspace` },
-  addLabel: { server: 'Add a server', workspace: 'Add a workspace', either: 'Add a server or a workspace' },
-  back: connectionsText.backToList,
-}
+export const text = words.app.connections.codeHosts
 
 type Kind = keyof typeof text.kinds
 
@@ -132,7 +104,7 @@ function KindSection({
   )
   if (services.length === 0) return null
   const connections = connectionsOf(list)
-  const words = text.kinds[kind]
+  const said = text.kinds[kind]
   const adds = addsOf(services, connections)
   const add = (one: Adding) => {
     if (!isService(one.service.id)) return
@@ -150,9 +122,9 @@ function KindSection({
     .filter((service) => !connected.includes(service))
     .toSorted((one, other) => Number(other.what !== undefined) - Number(one.what !== undefined))
   return (
-    <SettingGroup title={words.title} note={words.note} {...(adds.length === 0 ? {} : { action: <AddAction adds={adds} onAdd={add} /> })}>
+    <SettingGroup title={said.title} note={said.note} {...(adds.length === 0 ? {} : { action: <AddAction adds={adds} onAdd={add} /> })}>
       {connected.length > 0 && (
-        <SettingItems label={words.title}>
+        <SettingItems label={said.title}>
           {connected.flatMap((service) =>
             connections
               .filter((connection) => connection.service === service.id)
@@ -168,7 +140,7 @@ function KindSection({
         </p>
       )}
       {offered.length > 0 && (
-        <SettingItems label={connected.length === 0 ? words.title : words.offered}>
+        <SettingItems label={connected.length === 0 ? said.title : said.offered}>
           {offered.map((service) => (
             <SettingItem
               key={service.id}
@@ -204,7 +176,7 @@ function Connected({
   onWalk: (walking: Walking) => void
 }) {
   const where = whereOf(connection)
-  const name = where === undefined ? service.name : `${service.name} · ${where}`
+  const name = where === undefined ? service.name : text.named(service.name, where)
   const which = where ?? service.name
   return (
     <SettingItem

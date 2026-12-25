@@ -3,6 +3,7 @@ import { useCallback, useMemo } from 'react'
 
 import type { LaunchStep } from '@althar/ui/coordinator'
 import type { ModelInfo } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import { useModels } from '../../data/models'
 import { reads } from '../../data/reads'
@@ -74,8 +75,10 @@ export const useModelNames = (): NameModel => {
       if (account === null) return info
       // Keep the way it goes (OpenCode Go) under the account the line names.
       const agentName = catalog.runtimes.find((runtime) => runtime.id === agentId)?.name ?? agentId
-      const route = info.via?.startsWith('via ') ? info.via.slice(4) : agentName
-      return { ...info, via: viaOf(route, account) }
+      return {
+        ...info,
+        via: info.via === undefined ? viaOf(agentName, account) : words.app.conversation.models.withAccount(info.via, account),
+      }
     },
     [catalog],
   )

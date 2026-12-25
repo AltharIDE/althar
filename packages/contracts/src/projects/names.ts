@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 /*
  * How a task's branch and its pull request's title are named, by a pattern:
  * the project's rule, or what a repository's own docs say. `{key}` is the
@@ -38,13 +40,13 @@ export const branchNameOk = (name: string) => name !== '' && name !== '@' && !RE
 
 /** What is wrong with a pattern, in words, or null where nothing is. */
 export const patternProblem = (kind: NameKind, pattern: string): string | null => {
-  const places = PLACES[kind].map((name) => `{${name}}`).join(' and ')
+  const said = words.errors.project.pattern
+  const places = PLACES[kind].map((name) => `{${name}}`)
   const unknown = [...pattern.matchAll(/\{([^{}]*)\}/g)].map((match) => match[1] ?? '').find((name) => !PLACES[kind].includes(name))
-  if (unknown !== undefined) return `{${unknown}} isn't something Althar can fill. Use ${places}.`
+  if (unknown !== undefined) return said.unknownPlace(unknown, places)
   // What's left of a brace once the placeholders are out, `{{slug}}`, would be in every name.
-  if (/[{}]/.test(pattern.replace(/\{(\w+)\}/g, ''))) return `Braces go round a placeholder only: ${places}.`
-  if (!pattern.includes(`{${NEEDED[kind]}}`)) return `It needs {${NEEDED[kind]}}, so each task's is its own.`
-  if (kind === 'branch' && !branchNameOk(fillPattern(pattern, { key: 'KEY-1', slug: 'slug' })))
-    return 'Git doesn’t allow that branch name. Avoid spaces, “..” and ~ ^ : ? * [ \\. No part can end in “.lock”.'
+  if (/[{}]/.test(pattern.replace(/\{(\w+)\}/g, ''))) return said.braces(places)
+  if (!pattern.includes(`{${NEEDED[kind]}}`)) return said.needs(NEEDED[kind])
+  if (kind === 'branch' && !branchNameOk(fillPattern(pattern, { key: 'KEY-1', slug: 'slug' }))) return said.gitRefuses
   return null
 }

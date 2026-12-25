@@ -118,7 +118,7 @@ const RUNTIME_PARTS = ['packages/runtime 1/4', 'packages/runtime 2/4', 'packages
 
 describe('the merge queue’s selection', () => {
   it('runs only the tests that both an entry and what landed beneath it reach', () => {
-    // A runtime change beneath a UI change: the app's home test reaches both, the runtime's own tests only one.
+    // A runtime change beneath a UI change: the app's workspace test reaches both, the runtime's own tests only one.
     const entries = [
       { pr: 2, changes: ['packages/ui/src/chrome/TaskHeader/TaskHeader.tsx'], since: ['apps/desktop/src/renderer/features/home.tsx'] },
     ]
@@ -282,6 +282,26 @@ describe('the selection', () => {
     // The app builds on the UI kit, so its checks run too, and its tests that reach the header.
     expect(plan(changed, REPO, 'desktop')).toMatchObject({ e2e: true, windowsE2e: false })
     expect(runs(plan(changed, REPO, 'desktop').jobs)).toEqual({ 'apps/desktop': ['apps/desktop checked: tests/home.test.tsx'] })
+  })
+
+  it('splits the desktop app’s tests between up to three machines, the checks and the specs’ guard with the first', () => {
+    const withTests = (count: number): Repository => {
+      const files: Record<string, string> = { ...FILES, 'packages/testing/tests/e2eImports.test.ts': '' }
+      for (let index = 0; index < count; index += 1)
+        files[`apps/desktop/tests/many/${index}.test.ts`] = "import { seal } from '../../src/main/keyring'"
+      return { files: Object.keys(files), read: (path) => files[path] ?? '' }
+    }
+    const parts = (count: number) =>
+      plan(['apps/desktop/package.json'], withTests(count), 'desktop').jobs.map((job) => [
+        job.name,
+        ...job.parts.map((part) => `${part.dir}${part.check ? ' checked' : ''} ${part.shard ?? 'whole'}`),
+      ])
+    expect(parts(0)).toEqual([['apps/desktop', 'apps/desktop checked whole', 'packages/testing whole']])
+    expect(parts(400)).toEqual([
+      ['apps/desktop 1/3', 'apps/desktop checked 1/3', 'packages/testing whole'],
+      ['apps/desktop 2/3', 'apps/desktop 2/3'],
+      ['apps/desktop 3/3', 'apps/desktop 3/3'],
+    ])
   })
 
   it('runs a runtime change in the tests that reach it, split as they take, and both end-to-end runs', () => {

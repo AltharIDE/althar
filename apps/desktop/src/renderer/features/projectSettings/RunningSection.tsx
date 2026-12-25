@@ -4,6 +4,7 @@ import type { KeptSetup, ProjectRepository, Runnable, WorksIn } from '@althar/co
 import { Icon } from '@althar/ui/foundations'
 import { Button, Code, IconButton, Problem } from '@althar/ui/primitives'
 import { SettingDrill, SettingGroup, SettingItem, SettingItems, SettingList, SettingRow, SetupTimeline } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { shortFolder } from '../../shared/words/folders'
 import { RunDialogs, useRunDialogs } from '../runs/Runs'
@@ -25,45 +26,16 @@ import { useSetups } from './useSetups'
 /** How many of what it runs show until all are asked for. */
 export const SHOWN = 6
 
-export const text = {
-  runs: 'What Run starts',
-  runsNote:
-    'Run starts the first; the rest are in its list. An agent runs the first unless it’s told otherwise. What a repository says it runs is worked out; what you, the coordinator or an agent kept is theirs.',
-  add: 'Add',
-  first: 'Run',
-  makeFirst: (label: string) => `Make ${label} what Run starts`,
-  up: (label: string) => `Move ${label} up`,
-  edit: (label: string) => `Change ${label}`,
-  remove: (label: string) => `Take out ${label}`,
-  all: (n: number) => `All ${n}`,
-  fewer: 'Fewer',
-  empty: 'Nothing to run yet',
-  emptyLine: 'Add what you start by hand, such as a dev server, and Run starts it with no agent.',
-  from: { repository: 'worked out', person: 'yours', coordinator: 'the coordinator’s', agent: 'an agent’s' } satisfies Record<
-    Runnable['from'],
-    string
-  >,
-  setups: 'Setup and teardown',
-  setupsNote:
-    'How a task’s copy of each repository is made ready before its lead starts, and what is undone as its folder goes. New tasks use what’s here; folders already made keep theirs. An agent may record a setup as it finds one, and asks before replacing yours.',
-  byAgent: 'By an agent',
-  back: 'Running',
-  where: 'Where its work goes',
-  worktrees: 'Worktrees',
-  worktreesUnmade: 'Made with its first task',
-  checkout: 'Your own checkout',
-  checkoutNote: 'New tasks start in it, one at a time, beside your own edits.',
-  change: 'Change',
-}
+export const text = words.app.settings.running
 
 /** A setup in a few words: what it runs and copies, and whether anything is undone as its folder goes. */
 export const setupLine = (setup: KeptSetup | null): string => {
   const teardown = setup?.teardown ?? []
-  if (setup === null || (setup.commands.length === 0 && setup.copy.length === 0 && teardown.length === 0)) return 'Nothing to set up'
+  if (setup === null || (setup.commands.length === 0 && setup.copy.length === 0 && teardown.length === 0)) return text.nothingToSetUp
   return [
-    setup.commands.length === 0 ? null : setup.commands.length === 1 ? setup.commands[0] : `${setup.commands.length} commands`,
-    setup.copy.length === 0 ? null : `${setup.copy.length} ${setup.copy.length === 1 ? 'file' : 'files'} copied`,
-    teardown.length === 0 ? null : 'undone as it goes',
+    setup.commands.length === 0 ? null : setup.commands.length === 1 ? setup.commands[0] : text.commands(setup.commands.length),
+    setup.copy.length === 0 ? null : text.filesCopied(setup.copy.length),
+    teardown.length === 0 ? null : text.undone,
   ]
     .filter((one) => one !== null)
     .join(' · ')

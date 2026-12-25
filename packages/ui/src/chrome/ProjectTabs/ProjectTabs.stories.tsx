@@ -320,8 +320,8 @@ export const WithAPage: Story = {
 }
 export const WithAPageDark: Story = { ...WithAPage, globals: { theme: 'dark' } }
 
-/** The window on one of several homes: the home leads the bar, before its tabs, as the desktop puts it there (`start`). */
-export const OnAHome: Story = {
+/** The window on one of several workspaces: the home leads the bar, before its tabs, as the desktop puts it there (`start`). */
+export const OnAWorkspace: Story = {
   args: {
     start: <ChromeButton icon="home" label="studio" kbd="⌘⇧H" />,
   },
@@ -333,7 +333,7 @@ export const OnAHome: Story = {
     await expect(home.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   },
 }
-export const OnAHomeDark: Story = { ...OnAHome, globals: { theme: 'dark' } }
+export const OnAWorkspaceDark: Story = { ...OnAWorkspace, globals: { theme: 'dark' } }
 
 /** With another project to open, New project is the + menu's last item; with none, the + starts one at once. */
 export const StartingANewProject: Story = {

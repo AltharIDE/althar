@@ -16,6 +16,7 @@ import {
   type SignInWay,
   yourAccountText,
 } from '@althar/ui/screens'
+import { datesIn, words } from '@althar/words'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
@@ -60,32 +61,17 @@ export interface Proving {
 }
 
 const PROVIDER_NAMES: Readonly<Record<CloudProvider, string>> = { github: 'GitHub', google: 'Google', apple: 'Apple' }
-const METHOD_WORDS: Readonly<Record<string, string>> = {
-  passkey: 'with a passkey',
-  email_code: 'with a code by email',
-  github: 'with GitHub',
-  google: 'with Google',
-  apple: 'with Apple',
-}
-
 /** A day as the person reads it: 5 January, and the year where it isn't this one, or where asked. */
 export const dayOf = (iso: string, year = false, now: Date = new Date()): string => {
   const at = new Date(iso)
   if (Number.isNaN(at.getTime())) return ''
   const withYear = year || at.getFullYear() !== now.getFullYear()
-  return at.toLocaleDateString(undefined, { day: 'numeric', month: 'long', ...(withYear ? { year: 'numeric' } : {}) })
+  return at.toLocaleDateString(datesIn, { day: 'numeric', month: 'long', ...(withYear ? { year: 'numeric' } : {}) })
 }
 
-export const text = {
-  codeByEmail: 'A code by email',
-  added: (day: string) => `Added ${day}`,
-  lastUsed: (when: string) => `Last used ${when}`,
-  linked: (day: string) => `Linked ${day}`,
-  here: (day: string) => `${device.This} · Signed in ${day}`,
-  seen: (when: string, how?: string) => `Last seen ${when}${how === undefined ? '' : ` · signed in ${how}`}`,
-  browser: 'In a browser',
-  aComputer: 'A computer',
-}
+export const text = words.app.connections.cloudAccount
+
+const METHOD_WORDS: Readonly<Record<string, string>> = text.methods
 
 /** The ways in as rows: the passkeys, then the code by email, then the accounts elsewhere. */
 export const wayRows = (ways: CloudSignInWays, now: Date = new Date()): ReadonlyArray<SignInWay> => [
@@ -110,7 +96,12 @@ export const placeRows = (places: ReadonlyArray<CloudPlace>, now: Date = new Dat
     .map((place): SignedInPlace => {
       const how = place.method === undefined || place.method === 'unknown' ? undefined : METHOD_WORDS[place.method]
       if (place.here)
-        return { id: place.id, kind: 'here', title: place.device ?? device.This, note: text.here(dayOf(place.signedInAt, false, now)) }
+        return {
+          id: place.id,
+          kind: 'here',
+          title: place.device ?? device.This,
+          note: text.here(device.This, dayOf(place.signedInAt, false, now)),
+        }
       return place.via === 'browser'
         ? { id: place.id, kind: 'browser', title: text.browser, note: text.seen(ago(place.lastSeenAt, now), how) }
         : { id: place.id, kind: 'app', title: place.device ?? text.aComputer, note: text.seen(ago(place.lastSeenAt, now), how) }
@@ -131,8 +122,9 @@ export interface CloudAccountModel {
   /** Who is signed in; undefined until read. */
   readonly account: CloudAccount | undefined
   readonly problems: ProfileProblems
-  readonly setName: (name: string) => void
-  readonly setHandle: (handle: string) => void
+  /** Each says whether it went through. */
+  readonly setName: (name: string) => Promise<boolean>
+  readonly setHandle: (handle: string) => Promise<boolean>
   readonly choosePicture: (file: File) => void
   readonly removePicture: () => void
   readonly ways: { readonly rows: ReadonlyArray<SignInWay> | undefined; readonly failed?: string; readonly said?: string }
@@ -194,25 +186,35 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
     setDeletingSaid(yourAccountText.anotherAccount)
   }
 
+  /** How many changes of the name and the handle were made, and which was the last of each. */
+  const changes = useRef({ count: 0, name: 0, handle: 0 })
   const person = (change: (was: CloudPerson) => CloudPerson) =>
     cache.setQueryData<CloudAccount>(keys.cloudAccount, (was) => (was?.person == null ? was : { ...was, person: change(was.person) }))
   const readAccountAgain = () => void cache.invalidateQueries({ queryKey: keys.cloudAccount, exact: true })
   const readWaysAgain = () => void cache.invalidateQueries({ queryKey: keys.cloudSignInWays, exact: true })
   const readPlacesAgain = () => void cache.invalidateQueries({ queryKey: keys.cloudPlaces, exact: true })
 
-  const change = (field: 'name' | 'handle', value: string) =>
-    void press({
+  const change = (field: 'name' | 'handle', value: string) => {
+    const made = changes.current
+    const mine = (made.count += 1)
+    made[field] = mine
+    return press({
       show: () => {
         setProblems((was) => ({ ...was, [field]: undefined }))
         person((was) => ({ ...was, [field]: value }))
       },
       send: () => client.changeCloudProfile(field === 'name' ? { name: value } : { handle: value }),
-      kept: (kept) => person(() => kept),
+      kept: (kept) => {
+        if (made.count === mine) person(() => kept)
+      },
       back: (failure) => {
-        readAccountAgain()
-        setProblems((was) => ({ ...was, [field]: messageOf(failure) }))
+        // Changed since: its own answer has the account as the cloud keeps it, and why this one was refused is said only
+        // of a field left as it was.
+        if (made.count === mine) readAccountAgain()
+        if (made[field] === mine) setProblems((was) => ({ ...was, [field]: messageOf(failure) }))
       },
     })
+  }
 
   /** Opens the page where the person proves it is them, in their browser, through the runtime. */
   const openProofPage = () =>

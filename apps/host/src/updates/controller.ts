@@ -95,7 +95,7 @@ export const recoverBeforeStart = async (root: string, dependencies: ControllerD
   if (transaction !== undefined) {
     if (await controllerAlive(transaction.controller)) {
       if (transaction.phase !== 'starting')
-        throw updateError('UpdateBusy', 'An update owns this home. It is not ready for the service to start yet.')
+        throw updateError('UpdateBusy', 'An update owns this workspace. It is not ready for the service to start yet.')
       return
     }
     await recoverTransaction(installation)
@@ -145,9 +145,9 @@ const prepareActivation = async (
       code: 'UpdateIncompatible',
       message:
         from.info.apiVersion !== to.info.apiVersion
-          ? `This release serves API version ${to.info.apiVersion}, and this home serves ${from.info.apiVersion}: its clients must update too. Apply it with --allow-incompatible once they have.`
+          ? `This release serves API version ${to.info.apiVersion}, and this workspace serves ${from.info.apiVersion}: its clients must update too. Apply it with --allow-incompatible once they have.`
           : from.info.storage !== to.info.storage
-            ? 'This release moves the home’s data to a new format. A snapshot is kept, but the home can’t go back to its current release after. Apply it with --allow-incompatible.'
+            ? 'This release moves the workspace’s data to a new format. A snapshot is kept, but the workspace can’t go back to its current release after. Apply it with --allow-incompatible.'
             : 'An earlier update needs recovery. Apply a corrected release with --allow-incompatible.',
     })
   await checkCandidate(to.folder, to.info, dependencies.execute)
@@ -174,8 +174,9 @@ const prepareActivation = async (
     const result: unknown = JSON.parse(
       await runRelease(to, ['prepare-update', '--installation', installation.root, '--json'], dependencies.execute),
     )
-    if (typeof result !== 'object' || result === null || !('homeId' in result) || result.homeId !== installation.config.homeId)
-      throw updateError('UpdateFailed', 'The candidate did not validate the expected home during migration.')
+    // What a release prints is read by the updater of another: the workspace's id keeps its key from before, `homeId`.
+    if (typeof result !== 'object' || result === null || !('homeId' in result) || result.homeId !== installation.config.workspaceId)
+      throw updateError('UpdateFailed', 'The candidate did not validate the expected workspace during migration.')
     state = { ...state, active: to.id, transaction: { ...transaction, phase: 'starting' } }
     await saveState(installation.root, state)
     await pointRelease(installation.root, 'active', to.id)
@@ -216,7 +217,7 @@ export const applyStaged = async (
       !('state' in info) ||
       info.state !== 'ready' ||
       !('homeId' in info) ||
-      info.homeId !== installation.config.homeId ||
+      info.homeId !== installation.config.workspaceId ||
       !('version' in info) ||
       info.version !== prepared.to.info.version
     )
@@ -237,10 +238,10 @@ export const applyStaged = async (
 }
 
 /** The host calls this after authenticating its own API, before announcing systemd readiness. */
-export const commitReadyRelease = async (root: string, homeId: string, info: ReleaseInfo) => {
+export const commitReadyRelease = async (root: string, workspaceId: string, info: ReleaseInfo) => {
   const installation = await loadInstallation(root)
-  if (homeId !== installation.config.homeId)
-    throw updateError('UpdateRecoveryRequired', 'This service opened a different home than its managed installation.')
+  if (workspaceId !== installation.config.workspaceId)
+    throw updateError('UpdateRecoveryRequired', 'This service opened a different workspace than its managed installation.')
   const release = await readRelease(installation, installation.state.active)
   if (release.info.version !== info.version || !compatible(release.info, info))
     throw updateError('UpdateRecoveryRequired', 'The running host does not match its selected release.')
@@ -250,7 +251,7 @@ export const commitReadyRelease = async (root: string, homeId: string, info: Rel
     return
   }
   if (transaction.phase !== 'starting' || transaction.to !== release.id)
-    throw updateError('UpdateBusy', 'The updater has not authorized this release to serve the home.')
+    throw updateError('UpdateBusy', 'The updater has not authorized this release to serve the workspace.')
   await assertReservation(installation, transaction)
   const { staged: _, failed: __, ...rest } = withoutTransaction(installation.state)
   await saveState(root, { ...rest, current: release.id, active: release.id })

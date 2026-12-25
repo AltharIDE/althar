@@ -1,10 +1,12 @@
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { Icon } from '../../foundations/Icon/Icon'
 import { Spinner } from '../../primitives/Spinner/Spinner'
 import s from './RelayWire.module.css'
 
 /*
- * The relay, drawn as Connect a home draws a connection: this computer, Althar's relay and your phone (a worker, at Add
+ * The relay, drawn as Connect a workspace draws a connection: this computer, Althar's relay and your phone (a worker, at Add
  * a worker's foot) on a dotted board, joined by lines drawn as the link stands. Pencilled while it isn't on; marching
  * from the computer while it links; inked, with work travelling along both lines, once it's on; broken where it stopped, in the danger colour where
  * another computer took its place with a copy of its key. As a card's head (`card`), a band's picture (`band`) or a
@@ -16,31 +18,9 @@ import s from './RelayWire.module.css'
 export type WireStage = 'off' | 'connecting' | 'on' | 'stopped' | 'copied'
 export type WireSize = 'card' | 'band' | 'mini'
 
-export interface RelayWireText {
-  relay: string
-  linking: string
-  displaced: string
-  endToEnd: string
-  anywhere: string
-  wifiOnly: string
-  linked: string
-  yourPhone: string
-  yourWorker: string
-  networkOnly: string
-}
+export type RelayWireText = Words['kit']['setup']['relayWire']
 
-export const relayWireText: RelayWireText = {
-  relay: 'Althar’s relay',
-  linking: 'linking',
-  displaced: 'displaced',
-  endToEnd: 'end to end',
-  anywhere: 'Anywhere',
-  wifiOnly: 'On its Wi-Fi only',
-  linked: 'Linked',
-  yourPhone: 'Your phone',
-  yourWorker: 'Your worker',
-  networkOnly: 'On its network only',
-}
+export const relayWireText: RelayWireText = words.kit.setup.relayWire
 
 export interface RelayWireProps {
   readonly stage: WireStage

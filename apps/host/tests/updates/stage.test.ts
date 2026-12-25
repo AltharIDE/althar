@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { stageUpdate, checkCandidate, findManifest } from '../../src/updates/stage'
 import { authenticateRelease, digest } from '../../src/updates/release'
 import { loadInstallation, readState, saveState } from '../../src/updates/store'
-import { fixtureFiles, updateFixture, NEXT_VERSION } from './updateFixture'
+import { fixtureFiles, updateFixture, NEXT_VERSION, OTHER_API_VERSION } from './updateFixture'
 import { temporary } from '../support'
 
 const downloadable = async () => {
@@ -60,7 +60,7 @@ describe('release staging without service interruption', () => {
     for (const change of [
       { version: '9.0.0' },
       { updaterProtocol: 2 },
-      { apiVersion: 2 },
+      { apiVersion: OTHER_API_VERSION },
       { storage: 'c'.repeat(64) },
       { platform: 'darwin' },
       { arch: at.nextInfo.arch === 'x64' ? 'arm64' : 'x64' },

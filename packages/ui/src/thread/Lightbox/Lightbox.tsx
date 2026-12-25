@@ -1,6 +1,8 @@
 import { Dialog } from 'radix-ui'
 import { useCallback, useEffect, useState, type CSSProperties, type KeyboardEvent } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { useControlled } from '../../lib/dom/controlled'
 import { useModalExit } from '../../lib/motion/leaveBehind'
@@ -11,12 +13,9 @@ import s from './Lightbox.module.css'
 import { recordingPoster } from './poster'
 import { savable, type SavePictureText, savePictureText, savingLooks, useSaving } from './SavePicture'
 
-export interface ImageViewText {
-  /** Said in the picture's place when it couldn't be shown. */
-  failed: string
-}
+export type ImageViewText = Words['kit']['thread']['imageView']
 
-export const imageViewText: ImageViewText = { failed: 'Couldn’t show this image' }
+export const imageViewText: ImageViewText = words.kit.thread.imageView
 
 export interface ImageViewProps {
   image: ImageRef
@@ -136,35 +135,9 @@ function Unshown({ image, className, text }: { image: ImageRef; className: strin
   )
 }
 
-export interface LightboxText {
-  play: string
-  pause: string
-  open: string
-  close: string
-  closeKey: string
-  previous: string
-  next: string
-  /** Where this one is among the set: 2 of 5. */
-  position: (n: number, of: number) => string
-  /** Announced as another one shows. */
-  moved: (name: string, n: number, of: number) => string
-  image: Partial<ImageViewText>
-  save: Partial<SavePictureText>
-}
+export type LightboxText = Words['kit']['thread']['lightbox'] & { image: Partial<ImageViewText>; save: Partial<SavePictureText> }
 
-export const lightboxText: LightboxText = {
-  play: 'Play recording',
-  pause: 'Pause recording',
-  open: 'Open in viewer',
-  close: 'Close',
-  closeKey: 'esc',
-  previous: 'Previous image',
-  next: 'Next image',
-  position: (n, of) => `${n} of ${of}`,
-  moved: (name, n, of) => `${name}, ${n} of ${of}`,
-  image: {},
-  save: {},
-}
+export const lightboxText: LightboxText = { ...words.kit.thread.lightbox, image: {}, save: {} }
 
 export interface LightboxProps {
   /** The images it can show: one, or the set it was opened from, such as a turn's screenshots. */

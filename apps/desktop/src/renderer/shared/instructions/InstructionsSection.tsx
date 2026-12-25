@@ -1,6 +1,7 @@
 import { INSTRUCTIONS_LENGTH } from '@althar/contracts'
 import { type HeadingLevel, LinkButton } from '@althar/ui/primitives'
 import { Instructions, InstructionsShown, SettingGroup } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { PartPending, pendingText } from '../window/Pending'
 import type { InstructionsModel } from './useInstructions'
@@ -13,21 +14,7 @@ import type { InstructionsModel } from './useInstructions'
  * the way to Settings, where they are changed.
  */
 
-export const instructionsText = {
-  everywhere: {
-    title: 'For every project',
-    note: 'The coordinator and every task’s lead follow these from their next turn; reviewers don’t. A project’s own come after them, in its settings.',
-  },
-  project: {
-    title: 'For this project',
-    note: 'The coordinator and every task’s lead here follow these from their next turn, after your instructions for every project; reviewers don’t.',
-  },
-  others: {
-    title: 'For every project',
-    note: 'Given before those for this project.',
-    edit: 'Edit in Settings',
-  },
-}
+export const instructionsText = words.app.conversation.instructionsSection
 
 export function InstructionsSection({
   model,
@@ -44,11 +31,11 @@ export function InstructionsSection({
   headingLevel?: HeadingLevel
 }) {
   if (model.kept === undefined) return <PartPending label={pendingText.page} />
-  const words = project ? instructionsText.project : instructionsText.everywhere
+  const said = project ? instructionsText.project : instructionsText.everywhere
   const everywhere = model.everywhere ?? ''
   return (
     <>
-      <SettingGroup title={words.title} note={words.note} headingLevel={headingLevel}>
+      <SettingGroup title={said.title} note={said.note} headingLevel={headingLevel}>
         <Instructions
           value={model.value}
           changed={model.changed}

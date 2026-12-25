@@ -117,7 +117,7 @@ flowchart LR
   W -->|no| P[Project rules and irreversible asks]
 ```
 
-Review workspaces and review-only tool lists remain with the task-as-parts work.
+Review folders and review-only tool lists remain with the task-as-parts work.
 An outside author's code still does not run without the person's word.
 
 ## Althar tools
@@ -438,8 +438,10 @@ resumed and completed errands leave lines in the thread, in plain words
 words Althar derives from the tool, target and wait kind, never the raw record.
 The kept line names the steps in order and what the first waits for, the
 person's own words folded under it; each step's note says what comes next, or
-that the errand is done. Task cards show the
-open wait, and fresh coordinator and lead briefs include the open records.
+that the errand is done. A task's card in the coordinator's thread says its
+open wait in one plain line at most; its card on the board says none, its
+status alone carrying where it stands. Fresh coordinator and lead briefs
+include the open records.
 `read_errands` reads the complete steps. Resuming records the fresh message
 separately, preserving the original request. An objection uses `pause_errand`;
 only fresh word can resume or cancel.
@@ -505,10 +507,31 @@ first acting tool on it is the merge, below.
 `merge_pull_request` (`mergeLine.ts`) merges any of the project's pull
 requests, in any of its repositories, at the head the coordinator read and
 in a way the repository allows. A task's lead calls it too, on the person's
-word in its own thread, for its task's pull request where it names none or
-any other they ask for: the same errand and line. Every merge is an errand kept from the
-person's message, with one step, `merge`, so "merge it once it's green" and
-"merge it" are the same call:
+word in its own thread, for its task's pull requests, all it has open, where
+it names none, or any other they ask for: the same errand and line. Every
+merge is an errand kept from the person's message, with a step for each pull
+request (`merge`, `merge-2`, …), so "merge it once it's green" and "merge it"
+are the same call:
+
+- **A whole task's merge:** a step kept on `task:<slug>` is of every pull
+  request the task has open. Once its run has opened them all and none is a
+  draft, the sweep binds it (`bindTaskMerge`): a step for each, in the order
+  its card shows them, each at the head it has then. One stacked on another
+  is left as a step that still names the task, and is bound once the one
+  below is in and it goes where that went. The card and the line share the
+  order (`byChange` in the contract), so a pull request that replaces a closed
+  one merges in its place. A way to merge the person asked for that one of the
+  repositories doesn't allow merges none of them: the errand goes on hold and
+  says which. `task_merged`, and a tag of `task:<slug>`, wait until all of them
+  are in, those that were in before the errand named any included.
+- **Don't merge** calls off the one errand the card shows the pull request
+  waiting in (`whenGreen.errand`), with every step of it. Another merge kept
+  for the same pull request goes on, shown in its place, and the pull request
+  stays in its host's queue for it.
+- **A kept merge that can't go on** (it can't be bound, it is on hold, or
+  the host refused it) never stands as under way: `whenGreen` reads
+  `sent_back` with why, so the task is the person's, its change card says
+  what is stuck, and Merge is there to press.
 
 - **The host's own queue** (GitHub's merge queue on the branch, Bitbucket
   Cloud's, GitLab's merge trains): the step puts it there at its head, and

@@ -4,6 +4,7 @@ import type { ReviewBrief, ReviewDraftState as State, ReviewVerdict as Verdict, 
 import { type ReachPhrase } from '@althar/ui/chrome'
 import { Outside, ReviewDraftState, ReviewVerdict } from '@althar/ui/foundations'
 import { Markdown, ReviewDraft } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { productBrand, productName } from '../../../shared/words/products'
 import type { ReviewDraftContent } from '../../../shared/thread/thread'
@@ -28,6 +29,8 @@ export interface ReviewActions {
       readonly summary?: string
       readonly comments?: ReadonlyArray<{ readonly id: string; readonly kept?: boolean; readonly body?: string }>
     },
+    /** Called where it didn't go through, for the form to stay on what the person wrote. */
+    refused?: () => void,
   ) => Promise<void>
   /** Posts it as its card shows it: the draft's revision, which the runtime refuses where it changed since. */
   readonly onPost: (draftId: string, revision?: number) => void
@@ -64,6 +67,8 @@ export function ReviewCard({ draft, actions }: { draft: ReviewDraftContent; acti
   const [verdict, setVerdict] = useState<Verdict | null>(null)
   const [kept, setKept] = useState<Readonly<Record<string, boolean>>>({})
   const [saving, setSaving] = useState(false)
+  // Where it didn't take it, the form stays on what the person wrote.
+  const [refused, setRefused] = useState(false)
   const shown = verdict ?? draft.verdict
   // An automation's first review waits for the person, who can let its next ones post themselves from here.
   const automation = draft.automation ?? null
@@ -112,12 +117,17 @@ export function ReviewCard({ draft, actions }: { draft: ReviewDraftContent; acti
         }}
         onChange={(edit) => {
           setSaving(true)
-          void actions.onChange(draft.draftId, { summary: edit.summary, comments: edit.comments }).finally(() => setSaving(false))
+          setRefused(false)
+          void actions
+            .onChange(draft.draftId, { summary: edit.summary, comments: edit.comments }, () => setRefused(true))
+            .finally(() => setSaving(false))
         }}
         onPost={() => actions.onPost(draft.draftId, draft.revision)}
         {...(asksOnce ? { onPostFromNow: () => fromNow(draft.draftId, automation.id, draft.revision) } : {})}
         onDiscard={() => actions.onDiscard(draft.draftId)}
+        memory={`review:${draft.draftId}`}
         saving={saving}
+        refused={refused}
       />
     </>
   )
@@ -127,7 +137,7 @@ export function ReviewCard({ draft, actions }: { draft: ReviewDraftContent; acti
 export const reviewedUnfurl = (review: ReviewBrief): Unfurl => ({
   kind: 'change',
   product: review.product,
-  key: `PR ${numberOf(review.product, review.number)}`,
+  key: words.app.task.reviewCard.key(numberOf(review.product, review.number)),
   title: review.title,
   url: review.url,
   // Open as it was when the review began: Althar doesn't listen to someone else's pull request.
@@ -135,29 +145,7 @@ export const reviewedUnfurl = (review: ReviewBrief): Unfurl => ({
   repository: review.repository,
 })
 
-export const reachText = {
-  reads: (author: string) => `Reads ${author}’s branch`,
-  readsMeans: 'A copy of the pull request’s head, which the agent can’t change.',
-  runs: 'runs nothing of it',
-  runsMeans: 'No install, build, tests or scripts. Commands that only look are allowed.',
-  runsSafely: 'runs it safely, offline',
-  runsSafelyMeans:
-    'Its packages installed from the lockfile with install scripts off, from the registries its base branch names. Its tests and app run in the sandbox, with no network.',
-  runsTrusted: 'runs it as your team’s code',
-  runsTrustedMeans: 'Set up with the repository’s setup and files, install scripts and the network.',
-  /** Run it, the person's word: how far to trust the pull request's code. */
-  runSafely: 'Run safely',
-  trustFully: 'Trust fully',
-  runIt: 'Run it',
-  stopRunning: 'Stop running it',
-  offline: 'no network',
-  offlineMeans: (source: string) =>
-    `From outside the team. The agent sees its code, and its description, checks and comments on ${source}.`,
-  posts: 'posts nothing until you do',
-  postsMeans: (source: string) => `Nothing reaches ${source} until you post the draft.`,
-  postsItself: 'posts once drafted',
-  postsItselfMeans: (source: string) => `Your team’s reviews post on ${source} once drafted. Change it in Settings.`,
-}
+export const reachText = words.app.task.reach
 
 /** What a review task's lead can reach, as the sentence under its header says it. */
 export const reachOf = (review: ReviewBrief, postsItself: boolean, text = reachText): ReadonlyArray<ReachPhrase> => {

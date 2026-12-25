@@ -3,6 +3,7 @@ import { useState } from 'react'
 
 import { refusedAs } from '@althar/contracts'
 import { RunCard, type RunOutput } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { messageOf, type RunRef } from '../../data/client'
 import { useServices } from '../../data/Services'
@@ -18,9 +19,7 @@ import type { RunContent } from '../thread/thread'
  * while its console is open, again and again while it runs.
  */
 
-export const text = {
-  notKept: 'Output not kept.',
-}
+export const text = words.app.conversation.runOf
 
 /** It ended by itself, not well. */
 const runFailed = (run: RunContent) => run.ended !== null && !run.ended.stopped && run.ended.code !== 0

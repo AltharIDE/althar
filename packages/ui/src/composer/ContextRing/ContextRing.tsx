@@ -1,5 +1,7 @@
 import type { ReactNode, Ref } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { type UsageLine, type UsageText, usageFigure, usageWhat } from '../../outputs/Usage/Usage'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
@@ -8,37 +10,9 @@ import { Popover } from '../../primitives/Popover/Popover'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import s from './ContextRing.module.css'
 
-export interface ContextRingText {
-  /** The ring's name. */
-  label: (percent: number) => string
-  /** The panel's name, for assistive technology. */
-  panel: string
-  /** The panel's one large figure: the share of the context used. */
-  share: (percent: number) => string
-  /** Used of total, in thousands of tokens. */
-  amount: (used: number, total: number) => string
-  /** The action that compacts it. */
-  compact: string
-  /** While it compacts. */
-  compacting: string
-  /** The action that clears the chat; it asks first. */
-  clear: string
-  /** An account's line, as the pointer rests on it: its name, and what ran on it. */
-  usageTitle: (account: string, what: string) => string
-}
+export type ContextRingText = Words['kit']['composer']['contextRing']
 
-const k = (n: number) => (n >= 1000 ? `${n / 1000}M` : `${n}k`)
-
-export const contextRingText: ContextRingText = {
-  label: (p) => `Context ${p}% used`,
-  panel: 'Context',
-  share: (p) => `${p}%`,
-  amount: (used, total) => `${k(used)} of ${k(total)} tokens`,
-  compact: 'Compact',
-  compacting: 'Compacting…',
-  clear: 'Clear chat…',
-  usageTitle: (account, what) => `${account}: ${what}`,
-}
+export const contextRingText: ContextRingText = words.kit.composer.contextRing
 
 /** What the task, or the day, used of each account (ADR-084), for the ring to say under the context. */
 export interface ContextUsage {

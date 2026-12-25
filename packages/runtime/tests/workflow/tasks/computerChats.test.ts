@@ -28,7 +28,7 @@ import { Folders } from '../../../src/workspace/projects/folders'
 import { fakeAgents, fakeConnectors, late, repository, ROOMY, tick } from '../../support/support'
 
 /*
- * The person's chats with no project, on a home that is their own computer (workflow/tasks/computerChats.ts): a place
+ * The person's chats with no project, on a workspace that is their own computer (workflow/tasks/computerChats.ts): a place
  * Althar makes once, in the profile, which no list of projects shows; its chats asides in copies of an empty repository with
  * no remote, briefed as a chat of no project, with everything allowed but what can't be undone; pins, one person's own;
  * and the chats quiet a week put away, unless pinned.
@@ -83,7 +83,7 @@ const connected = (options: { readonly database?: string; readonly ownComputer?:
     return { client, store, sql }
   })
 
-/** The place's id, as GetMachine says it, or a failure where the home keeps none. */
+/** The place's id, as GetMachine says it, or a failure where the workspace keeps none. */
 const placeOf = (client: Effect.Success<ReturnType<typeof connected>>['client']) =>
   Effect.map(client.GetMachine({}), (machine) => machine.chats?.projectId ?? assert.fail('No place for chats with no project'))
 
@@ -149,7 +149,7 @@ describe('chats with no project, on the person’s own computer', () => {
     })
   })
 
-  it.live('keep no place on a home that isn’t the person’s own computer', () =>
+  it.live('keep no place on a workspace that isn’t the person’s own computer', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { client, sql } = yield* connected()
@@ -178,13 +178,13 @@ describe('chats with no project, on the person’s own computer', () => {
         )
         played(agent)
         // A copy of the place's empty repository, with nothing fetched into it and no remote to fetch from.
-        const [copy] = yield* sql((sql) => sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${chat.id}`)
+        const [copy] = yield* sql((sql) => sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${chat.id}`)
         const folder = copy?.path ?? assert.fail('The chat has no folder')
         assert.strictEqual(git(folder, 'remote'), '')
         assert.strictEqual(git(folder, 'rev-parse', 'HEAD'), git(yield* folderOf(sql, place), 'rev-parse', 'main'))
         // Briefed lightly, as a chat on this computer of no project: no coordinator, no board.
         const prompt = agent.given[0]?.prompt ?? assert.fail('The chat was given no prompt')
-        assert.include(prompt, "You are a quick chat in Althar, which the person opened from Althar's home, on their own computer")
+        assert.include(prompt, "You are a quick chat in Althar, which the person opened from Althar's workspace, on their own computer")
         assert.include(prompt, 'a greeting gets a greeting back')
         assert.include(prompt, `You start in a folder of your own, ${folder}`)
         assert.include(prompt, "Deleting or moving away what isn't your own asks them first")

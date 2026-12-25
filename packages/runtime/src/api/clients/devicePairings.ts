@@ -23,7 +23,7 @@ import { Instance } from '../../store/instance/instance'
 
 const LIFETIME = 5 * 60_000
 const MAX_INVITATIONS = 32
-/** How long past a code's five minutes the home still says which device used it. */
+/** How long past a code's five minutes the workspace still says which device used it. */
 const FOLLOW_UP = 10 * 60_000
 const refused = () => codedError({ _tag: 'PairingRefused', why: 'code' })
 
@@ -34,7 +34,7 @@ interface Pending {
   deviceId?: string
 }
 
-/** Where phones reach the home, once its HTTPS listener is up: what a pairing code carries besides its token. */
+/** Where phones reach the workspace, once its HTTPS listener is up: what a pairing code carries besides its token. */
 export interface PhoneReach {
   readonly origin: string
   readonly tlsKeyPin: string
@@ -42,12 +42,12 @@ export interface PhoneReach {
   readonly tlsCertificate: string
 }
 
-/** Turns This Mac's listener for phones on or off, where the home can (the desktop's own). The listener says where it answers (reachable). */
+/** Turns This Mac's listener for phones on or off, where the workspace can (the desktop's own). The listener says where it answers (reachable). */
 export type PhoneSwitch = (on: boolean) => Effect.Effect<void, ApiError>
 
 const unreachable = () => codedError({ _tag: 'PairingRefused', why: 'unreachable' }, { reason: 'PhonesCantReach' })
 
-/** Invitations deliberately expire on restart; registered device identities persist in the home. */
+/** Invitations deliberately expire on restart; registered device identities persist in the workspace. */
 export class DevicePairings extends Context.Service<
   DevicePairings,
   {
@@ -58,16 +58,16 @@ export class DevicePairings extends Context.Service<
     create(): Effect.Effect<PairingCodeMade, ApiError>
     /** Whether a code made here is still waiting, ran out, or paired a device (and which). */
     status(tokenHash: string): Effect.Effect<PairingStatus, ApiError>
-    /** Where phones reach the home, and whether it can be switched from a window. */
+    /** Where phones reach the workspace, and whether it can be switched from a window. */
     access(): Effect.Effect<PhoneAccess>
     setAccess(on: boolean): Effect.Effect<PhoneAccess, ApiError>
     /** The HTTPS listener says where it answers as it starts, and null as it stops. */
     reachable(reach: PhoneReach | null): Effect.Effect<void>
-    /** The relayed door gives the home's relay names, in order, as it opens, and null as it closes. */
+    /** The relayed door gives the workspace's relay names, in order, as it opens, and null as it closes. */
     relayed(names: ReadonlyArray<string> | null): Effect.Effect<void>
-    /** The home's relay names, which pairing codes and connection info carry, and its workers hear as theirs: none without a relay. */
+    /** The workspace's relay names, which pairing codes and connection info carry, and its workers hear as theirs: none without a relay. */
     relays(): Effect.Effect<ReadonlyArray<string>>
-    /** The desktop's own home lets a window turn its listener on and off. */
+    /** The desktop's own workspace lets a window turn its listener on and off. */
     switchable(change: PhoneSwitch, on: boolean): Effect.Effect<void>
   }
 >()('@althar/runtime/DevicePairings') {
@@ -85,7 +85,7 @@ export class DevicePairings extends Context.Service<
       let change: PhoneSwitch | null = null
       let on = false
       // Its workers hear its names for them at the relay with each heartbeat (apps/relay/PROTOCOL.md, section 9): told as
-      // they change, and given to a worker port that opens later as it opens (api/workerHome/execution.ts).
+      // they change, and given to a worker port that opens later as it opens (api/workerWorkspace/execution.ts).
       const workers = (yield* RuntimeConfig).workers
       const access = () =>
         Effect.succeed<PhoneAccess>({
@@ -99,18 +99,18 @@ export class DevicePairings extends Context.Service<
           const at = yield* Clock.currentTimeMillis
           for (const [key, pending] of invitations) if (pending.expiresAt <= at) invitations.delete(key)
           const existing = invitations.get(hash)
-          if (existing !== undefined) return { homeId: instance.homeId, expiresAt: existing.expiresAt }
+          if (existing !== undefined) return { workspaceId: instance.workspaceId, expiresAt: existing.expiresAt }
           if (invitations.size >= MAX_INVITATIONS)
             return yield* codedError({ _tag: 'PairingRefused', why: 'too_many' }, { reason: 'PairingLimit' })
           const expiresAt = at + LIFETIME
           invitations.set(hash, { expiresAt })
-          return { homeId: instance.homeId, expiresAt }
+          return { workspaceId: instance.workspaceId, expiresAt }
         })
       const complete = (given: PairingRegistration) =>
         Effect.gen(function* () {
-          const input = yield* Schema.decodeUnknownEffect(PairingRegistration)(given).pipe(Effect.mapError(refused))
+          const input = yield* Schema.decodeUnknownEffect(Schema.toType(PairingRegistration))(given).pipe(Effect.mapError(refused))
           if (
-            input.homeId !== instance.homeId ||
+            input.workspaceId !== instance.workspaceId ||
             input.name !== input.name.trim() ||
             Array.from(input.name).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) ||
             Buffer.from(input.token, 'base64url').toString('base64url') !== input.token ||

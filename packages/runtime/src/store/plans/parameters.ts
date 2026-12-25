@@ -52,11 +52,11 @@ export const PlanParameters = Schema.Struct({
    */
   here: Schema.optional(Schema.Boolean),
   /**
-   * Whether it runs only on this home (`homeOnly` in its worker requirements): as `here` says, without it. A task started
+   * Whether it runs only on this workspace (`workspaceOnly` in its worker requirements): as `here` says, without it. A task started
    * at once and placed on a worker (`start_task` with `runs_on`) keeps `here`, so nothing of it goes up when it is done,
-   * and sets this false, so it runs where it was placed; its work comes home at each turn's end as any worker's does.
+   * and sets this false, so it runs where it was placed; its work comes back at each turn's end as any worker's does.
    */
-  homeOnly: Schema.optional(Schema.Boolean),
+  workspaceOnly: Schema.optional(Schema.Boolean),
   /**
    * An aside the person started (`StartTask` with `chat`, docs/decisions/tasks.md, "Asides"): its first step ends with its
    * lead's turn, its reply the answer, as a turn after a plan does, and the coordinator hears nothing of it. Not once it is
@@ -84,7 +84,7 @@ export const PlanParameters = Schema.Struct({
       from: Schema.Record(Schema.String, Schema.String),
       /** Explicit Open draft PR applies to this Ship only, including later groups, without changing the task's ending. */
       openDraft: Schema.optional(Schema.Boolean),
-      /** The accepted committed boundary, persisted before publication, by workspace. Later work waits for another Ship. */
+      /** The accepted committed boundary, persisted before publication, by folder. Later work waits for another Ship. */
       heads: Schema.optional(Schema.Record(Schema.String, Schema.String)),
       /** The immutable copy the latest review reads, until its tree is resolved to an actual committed boundary. */
       snapshots: Schema.optional(Schema.Record(Schema.String, Schema.String)),
@@ -109,14 +109,14 @@ export const PlanParameters = Schema.Struct({
        */
       at: Schema.optional(Schema.Literals(['ready', 'merge'])),
       /**
-       * The change this Ship sends, by workspace, where its task has several (a task is a conversation plus parts, "Each
+       * The change this Ship sends, by folder, where its task has several (a task is a conversation plus parts, "Each
        * change ships and is followed on its own"): its review reads it alone, and only it goes up. Absent where the task has
        * one, which ships whole as before.
        */
       only: Schema.optional(Schema.Array(Schema.String)),
       /**
        * The changes that ship after it, each in a Ship of its own with its own review, in order: the bottom of a stack first.
-       * Each is its workspaces' ids, joined by commas: a change in several repositories ships as one.
+       * Each is its folders' ids, joined by commas: a change in several repositories ships as one.
        */
       next: Schema.optional(Schema.Array(Schema.String)),
       /**

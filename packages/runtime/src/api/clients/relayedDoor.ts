@@ -22,16 +22,16 @@ import { Instance } from '../../store/instance/instance'
 import { doorway, MAX_BODY, rejected, reply, type Services } from './networkApi'
 
 /*
- * The home's door for phones that come through Althar's relay
+ * The workspace's door for phones that come through Althar's relay
  * (apps/relay/PROTOCOL.md, section 9). The link hands it each stream the
- * relay opens; the phone's TLS runs inside it to the home's own certificate
+ * relay opens; the phone's TLS runs inside it to the workspace's own certificate
  * and key, the ones it pinned when it paired, so the relay reads nothing.
  * Behind this door are only the challenge and the API: pairing, the approval
- * pages and the home's info stay on its own network, so the relay never
+ * pages and the workspace's info stay on its own network, so the relay never
  * introduces a device. It needs no listener of its own, and works whether or
- * not the home's network listener is up.
+ * not the workspace's network listener is up.
  *
- * Anyone who knows the home's relay name can knock, and the name is in the
+ * Anyone who knows the workspace's relay name can knock, and the name is in the
  * clear in every phone's TLS. So no number of strangers may keep out a phone
  * that has proved its key: a stream past the device proof is never let go to
  * make room, and a full door makes room by letting go of a stream that isn't,
@@ -40,7 +40,7 @@ import { doorway, MAX_BODY, rejected, reply, type Services } from './networkApi'
  * other network is down to as few as it has.
  */
 
-/** Streams the relay may hold open to this home at once, of the 256 a link allows. */
+/** Streams the relay may hold open to this workspace at once, of the 256 a link allows. */
 const MAX_RELAYED = 64
 /** Of those, from one phone's address. */
 const PER_CLIENT = 8
@@ -48,7 +48,7 @@ const PER_CLIENT = 8
 const PER_MINUTE = 30
 /** Addresses and networks remembered; past this, the least recently seen with nothing open is forgotten. */
 const REMEMBERED = 256
-/** For TLS through a stream the relay brought, as the home's own listener allows. */
+/** For TLS through a stream the relay brought, as the workspace's own listener allows. */
 const HANDSHAKE_WITHIN = 10_000
 /** From the relay's stream to the API, through TLS, the request and the upgrade; or the challenge answered. */
 const THROUGH_WITHIN = 20_000
@@ -98,14 +98,14 @@ export const relayedNetworkKey = (address: string): string => {
 }
 
 export interface RelayedDoorOptions {
-  /** The home's TLS certificate and key: the ones its network listener uses, and its phones pinned. */
+  /** The workspace's TLS certificate and key: the ones its network listener uses, and its phones pinned. */
   readonly certificate: Buffer
   readonly key: Buffer
-  /** The home's relay names, in order: the only names a phone may give in TLS and Host here. */
+  /** The workspace's relay names, in order: the only names a phone may give in TLS and Host here. */
   readonly names: ReadonlyArray<string>
   /**
-   * The home's door for its workers (PROTOCOL.md, section 9): its worker listener, which takes a connection whose TLS
-   * hasn't begun and runs it as one on its port, mutual TLS and all. None where the home takes no workers now.
+   * The workspace's door for its workers (PROTOCOL.md, section 9): its worker listener, which takes a connection whose TLS
+   * hasn't begun and runs it as one on its port, mutual TLS and all. None where the workspace takes no workers now.
    */
   readonly workers?: () => ((connection: Duplex, verified: () => void) => void) | null
 }
@@ -233,7 +233,7 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
       client: (request) => bySocket.get(request.socket)?.key ?? '',
       // Each stream carries one request at a time, so the door's own cap is the one that counts, and eviction frees it.
       inFlight: MAX_RELAYED,
-      // Only the challenge, and the API's upgrade (doorway's); the rest is the home's own network's.
+      // Only the challenge, and the API's upgrade (doorway's); the rest is the workspace's own network's.
       elsewhere: 404,
       routes: (request, response, { challenge }) =>
         Effect.gen(function* () {
@@ -276,7 +276,7 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
       socket.once('close', () => cut(stream))
       duplex.once('close', () => socket.destroy())
       socket.once('secure', () => {
-        // The relay routed by this name; it is one of the home's, or nothing here is for it.
+        // The relay routed by this name; it is one of the workspace's, or nothing here is for it.
         const name = typeof socket.servername === 'string' ? socket.servername.toLowerCase().replace(/\.$/, '') : ''
         if (!open || stream.done || !names.has(name)) return cut(stream)
         stream.secure = true
@@ -309,7 +309,7 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
 
     const answer: RelayDoor = (client: RelayClient): RelayAnswer => {
       if (!open) return { status: 503 }
-      // A home that takes no workers has no door for them.
+      // A workspace that takes no workers has no door for them.
       if (client.door === 'workers' && (given.workers?.() ?? null) === null) return { status: 404 }
       const now = clock.currentTimeMillisUnsafe()
       const key = relayedClientKey(client.address)
@@ -366,11 +366,11 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
     }
   })
 
-/** How often the home looks for a renewed pass where its pass is kept, besides whenever the link asks for one. */
+/** How often the workspace looks for a renewed pass where its pass is kept, besides whenever the link asks for one. */
 const RENEWAL_LOOK = '10 minutes'
 
 /**
- * What a link's event says in the home's log, in words its person can act on.
+ * What a link's event says in the workspace's log, in words its person can act on.
  * Two things in it are the relay's own text: a node's name, which the link
  * takes only as `[A-Za-z0-9._-]{1,64}`, and the time a pass ends, which it
  * takes only as an instant in the protocol's form. Neither can carry a line
@@ -379,7 +379,7 @@ const RENEWAL_LOOK = '10 minutes'
 export const relayEventLog = (event: RelayLinkEvent): Effect.Effect<void> => {
   switch (event.type) {
     case 'linked':
-      return Effect.logInfo(`Linked to Althar’s relay at ${event.node}, in ${event.region}: phones can reach this home through it.`)
+      return Effect.logInfo(`Linked to Althar’s relay at ${event.node}, in ${event.region}: phones can reach this workspace through it.`)
     case 'lost':
       return Effect.logWarning(`The link to the relay at ${event.node} was lost. Linking again.`)
     case 'unreachable':
@@ -387,52 +387,52 @@ export const relayEventLog = (event: RelayLinkEvent): Effect.Effect<void> => {
     case 'refused':
       return Effect.logWarning(
         event.reason === 'revoked'
-          ? 'The relay refused this home’s pass: it was revoked. Phones can’t reach this home through the relay until it has a new pass.'
+          ? 'The relay refused this workspace’s pass: it was revoked. Phones can’t reach this workspace through the relay until it has a new pass.'
           : event.reason === 'expired' || event.reason === 'pass'
-            ? 'The relay refused this home’s pass as ended or unknown to it. Trying again; a renewed pass fixes it.'
+            ? 'The relay refused this workspace’s pass as ended or unknown to it. Trying again; a renewed pass fixes it.'
             : event.reason === 'proof'
-              ? 'The relay refused this home’s relay key: it doesn’t match the pass. Trying again.'
+              ? 'The relay refused this workspace’s relay key: it doesn’t match the pass. Trying again.'
               : 'The relay turned the link away for now. Trying again.',
       )
     case 'expiring': {
       // The link takes nothing but an instant here; checked again, as this is what goes into the log.
       const when = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(event.notAfter) ? `at ${event.notAfter}` : 'soon'
-      return Effect.logWarning(`This home’s relay pass ends ${when}, and the relay hasn’t had a renewal. Looking for one now.`)
+      return Effect.logWarning(`This workspace’s relay pass ends ${when}, and the relay hasn’t had a renewal. Looking for one now.`)
     }
     case 'draining':
       return Effect.logInfo(`The relay node ${event.node} is going away. Linking to another.`)
     case 'displaced':
       // A security event: two computers hold one relay key.
       return Effect.logError(
-        'Another computer linked to the relay with this home’s relay key, so this home was cut off. If you didn’t move this home, its relay key was copied: make a new key and get a new pass for it. Linking again in a minute.',
+        'Another computer linked to the relay with this workspace’s relay key, so this workspace was cut off. If you didn’t move this workspace, its relay key was copied: make a new key and get a new pass for it. Linking again in a minute.',
       )
     case 'waiting':
       return Effect.logWarning(
         event.why === 'revoked'
-          ? 'This home’s relay pass was revoked. Phones can’t reach it through the relay until it has a new one.'
+          ? 'This workspace’s relay pass was revoked. Phones can’t reach it through the relay until it has a new one.'
           : event.why === 'refused'
-            ? 'The relay won’t take this home’s pass. Phones can’t reach it through the relay until it has a new one.'
-            : 'This home’s relay pass has ended. Phones can’t reach it through the relay until it has a new one.',
+            ? 'The relay won’t take this workspace’s pass. Phones can’t reach it through the relay until it has a new one.'
+            : 'This workspace’s relay pass has ended. Phones can’t reach it through the relay until it has a new one.',
       )
     case 'needs-pass':
       return event.why === 'due'
-        ? Effect.logInfo('This home’s relay pass is due for renewal. Looking for a new one.')
-        : Effect.logWarning('This home needs a new relay pass. Looking for one.')
+        ? Effect.logInfo('This workspace’s relay pass is due for renewal. Looking for a new one.')
+        : Effect.logWarning('This workspace needs a new relay pass. Looking for one.')
     case 'renewed':
-      return Effect.logInfo('Gave the relay this home’s renewed pass.')
+      return Effect.logInfo('Gave the relay this workspace’s renewed pass.')
   }
 }
 
 export interface RelayOptions extends Pick<RelayedDoorOptions, 'certificate' | 'key' | 'workers'> {
   /** The relay's zone: althar-relay.net, or a self-hosted relay's. */
   readonly domain: string
-  /** The home's relay key, which its pass names. */
+  /** The workspace's relay key, which its pass names. */
   readonly relayKey: RelayKey
   /** The signed pass as it was loaded. */
   readonly pass: unknown
-  /** What the home runs, for the relay's logs. */
+  /** What the workspace runs, for the relay's logs. */
   readonly software: string
-  /** Reads the home's pass afresh from where its renewals land; none, and the pass is only ever the one given. */
+  /** Reads the workspace's pass afresh from where its renewals land; none, and the pass is only ever the one given. */
   readonly renewal?: Effect.Effect<unknown, unknown>
   readonly ca?: RelayLinkOptions['ca']
   readonly nodes?: RelayLinkOptions['nodes']
@@ -440,7 +440,7 @@ export interface RelayOptions extends Pick<RelayedDoorOptions, 'certificate' | '
 }
 
 /**
- * Why the home won't serve the relay: told to the host that asked, which says it as its configuration's fault. No
+ * Why the workspace won't serve the relay: told to the host that asked, which says it as its configuration's fault. No
  * client hears it, so it is no ApiError.
  */
 export class RelayRefused extends Data.TaggedError('RelayRefused')<{ readonly message: string }> {}
@@ -448,33 +448,33 @@ export class RelayRefused extends Data.TaggedError('RelayRefused')<{ readonly me
 /**
  * Phones in through the relay: the relayed door, the link that brings them
  * to it, and the pass kept current, for as long as the scope is open. Fails
- * only on a pass that isn't this home's; one that has ended waits for its
+ * only on a pass that isn't this workspace's; one that has ended waits for its
  * renewal.
  */
 export const serveRelay = (given: RelayOptions): Effect.Effect<RelayLink, ApiError | RelayRefused, Services | Scope.Scope> =>
   Effect.gen(function* () {
     const instance = yield* Instance
     const refused = (message: string) => new RelayRefused({ message })
-    const first = readRelayPass(given.pass, { home: instance.homeId, key: given.relayKey.publicKey })
+    const first = readRelayPass(given.pass, { home: instance.workspaceId, key: given.relayKey.publicKey })
     if (!first.ok)
       return yield* refused(
-        first.reason === 'other_home'
-          ? 'This relay pass is for another home.'
+        first.reason === 'other_workspace'
+          ? 'This relay pass is for another workspace.'
           : first.reason === 'other_key'
             ? 'This relay pass is for another relay key.'
-            : 'This relay pass can’t be read. Get a new one for this home.',
+            : 'This relay pass can’t be read. Get a new one for this workspace.',
       )
     const door = yield* openRelayedDoor({
       certificate: given.certificate,
       key: given.key,
-      names: relayNamesOf(instance.homeId, first.signed.pass.regions, given.domain),
+      names: relayNamesOf(instance.workspaceId, first.signed.pass.regions, given.domain),
       ...(given.workers === undefined ? {} : { workers: given.workers }),
     })
-    // The link asking for a new pass, as the relay says the pass is ending or refuses it, sends the home to look for one at once.
+    // The link asking for a new pass, as the relay says the pass is ending or refuses it, sends the workspace to look for one at once.
     const asked = yield* Queue.dropping<void>(1)
     const report = given.report ?? relayEventLog
     const link = yield* relayLink({
-      homeId: instance.homeId,
+      workspaceId: instance.workspaceId,
       domain: given.domain,
       key: given.relayKey,
       pass: given.pass,
@@ -493,14 +493,14 @@ export const serveRelay = (given: RelayOptions): Effect.Effect<RelayLink, ApiErr
             yield* loop.round(
               Effect.gen(function* () {
                 const read = yield* renewal
-                const next = readRelayPass(read, { home: instance.homeId, key: given.relayKey.publicKey })
+                const next = readRelayPass(read, { home: instance.workspaceId, key: given.relayKey.publicKey })
                 if (!next.ok || next.signed.pass.serial === (yield* link.pass).serial) return
                 yield* link.renew(read)
-                yield* door.rename(relayNamesOf(instance.homeId, next.signed.pass.regions, given.domain))
+                yield* door.rename(relayNamesOf(instance.workspaceId, next.signed.pass.regions, given.domain))
               }).pipe(
                 Effect.catch((error) =>
                   Effect.logWarning(
-                    'This home’s renewed relay pass couldn’t be taken; it keeps the one it has.',
+                    'This workspace’s renewed relay pass couldn’t be taken; it keeps the one it has.',
                     error instanceof Error ? error.message : 'Its pass couldn’t be read.',
                   ),
                 ),

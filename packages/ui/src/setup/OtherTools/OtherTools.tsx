@@ -1,6 +1,8 @@
 import { Checkbox } from 'radix-ui'
 import { type CSSProperties, Fragment, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -10,7 +12,7 @@ import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import s from './OtherTools.module.css'
 
 /*
- * What other tools left for a project, to bring in (docs/decisions/workspaces-and-runs.md, "Bringing in other tools'
+ * What other tools left for a project, to bring in (docs/decisions/folders-and-runs.md, "Bringing in other tools'
  * work"): a tile for each tool, its mark, how much it has and its most pressing fact. A press on a tile takes all of
  * it, or leaves all of it; its chevron opens what's in it in a panel under its row, to pick inside. The panel grows
  * out of its row on the kit's fold, a notch under the tile it opened from; another tile in the row slides the notch
@@ -49,25 +51,9 @@ export interface OtherToolTile {
   readonly groups: ReadonlyArray<OtherToolGroup>
 }
 
-export interface OtherToolsText {
-  heading: string
-  all: string
-  none: string
-  /** The chevron's name: what's in a tool. */
-  inside: (tool: string) => string
-  lookInside: string
-  /** Part of a tool picked. */
-  someOf: (picked: number, of: number) => string
-}
+export type OtherToolsText = Words['kit']['setup']['otherTools']
 
-export const otherToolsText: OtherToolsText = {
-  heading: 'Found',
-  all: 'All',
-  none: 'None',
-  inside: (tool) => `What’s in ${tool}`,
-  lookInside: 'Look inside',
-  someOf: (picked, of) => `${picked} of ${of}`,
-}
+export const otherToolsText: OtherToolsText = words.kit.setup.otherTools
 
 export type OtherToolsProps = RootProps<
   'div',

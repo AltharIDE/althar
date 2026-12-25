@@ -206,7 +206,7 @@ describe('what a task’s repositories need, each in its folder', () => {
       ]),
     ).toEqual({
       conflict:
-        'web pins Bun 1.3 (bun.lock) and api pins Bun 1.2.0 (package.json): a worker runs a task with one of each. Run it on the home, or pin the same version in both.',
+        'web pins Bun 1.3 (bun.lock) and api pins Bun 1.2.0 (package.json): a worker runs a task with one of each. Run it on the workspace, or pin the same version in both.',
     })
     // For Runs on's preview: each tool once, as the first folder names it; the run itself refuses.
     expect(await needsInAll([join(root, 'web', 'app'), join(root, 'api')])).toEqual([

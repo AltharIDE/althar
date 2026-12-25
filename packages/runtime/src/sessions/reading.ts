@@ -7,7 +7,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Artifacts } from '../store/artifacts/artifacts'
 import { DocumentRefused, NotFound, TableRefused } from '../kit/errors/errors'
-import { markOf, rowsIn, separatorOf } from '../kit/files/delimited'
+import { markOf, rowsIn, separatorOf } from '@althar/contracts/delimited'
 import { gitExactly } from '../kit/git/git'
 import { countLines, inside } from '../store/artifacts/handed'
 

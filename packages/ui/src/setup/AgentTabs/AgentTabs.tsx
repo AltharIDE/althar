@@ -1,6 +1,8 @@
 import { Tabs } from 'radix-ui'
 import { Fragment, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { BrandChip } from '../../foundations/Marks/Marks'
 import { cx } from '../../lib/dom/cx'
@@ -56,15 +58,9 @@ export function AgentTabs({ value, onValueChange, children, className }: AgentTa
   )
 }
 
-export interface AgentTabListText {
-  yours: string
-  /** Said after an agent's name where it isn't on this machine. */
-  away: string
-  /** Said after an agent's name where the person turned it off. */
-  off: string
-}
+export type AgentTabListText = Words['kit']['setup']['agentTabList']
 
-export const agentTabListText: AgentTabListText = { yours: 'needs you', away: 'not on this Mac', off: 'off' }
+export const agentTabListText: AgentTabListText = words.kit.setup.agentTabList
 
 export interface AgentTabListProps {
   /** What the tabs are, for a screen reader: Agents. */
@@ -108,17 +104,9 @@ export function AgentTabList({ label, agents, className, text }: AgentTabListPro
   )
 }
 
-export interface AgentTabPanelText {
-  /** The switch's name, for a screen reader: Use OpenCode. */
-  use: (agent: string) => string
-  /** Under its head while it is off: what that means for its work. */
-  off: (agent: string) => string
-}
+export type AgentTabPanelText = Words['kit']['setup']['agentTabPanel']
 
-export const agentTabPanelText: AgentTabPanelText = {
-  use: (agent) => `Use ${agent}`,
-  off: (agent) => `No work goes to ${agent}: its models leave every picker, and its steps go to the next agent with room.`,
-}
+export const agentTabPanelText: AgentTabPanelText = words.kit.setup.agentTabPanel
 
 export interface AgentTabPanelProps {
   /** The chosen agent. */

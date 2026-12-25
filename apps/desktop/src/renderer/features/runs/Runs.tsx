@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { Launch, OfferedRefs, ProjectRepository, RepositoryScript, Runnable } from '@althar/contracts'
 import {
   type AddWay,
@@ -61,23 +62,13 @@ const runOf = (launch: Launch, now: string): RunTargetRun =>
         ? { state: 'starting' }
         : { state: 'running', ...onOf(launch.workerId), since: running(launch.startedAt, now) }
 
-export const text = {
-  /** Work toward moved while something runs on the old branch's copy. */
-  runsOn: (names: ReadonlyArray<string>, where: string, next: string) =>
-    `${names.join(', ')} ${names.length === 1 ? 'runs' : 'run'} on ${where} until stopped. The next run takes ${next}.`,
-}
+export const text = words.app.projects.runs
 
 /** The default branch, where the project's Run runs until another place is picked. */
 export const MAIN: RunPlace = { key: 'main', kind: 'main', label: 'main' }
 
 /** Said of several repositories that go different ways: which one moved, and how many stay on their defaults. */
-export const mixText = {
-  /** None moved, and their defaults differ. */
-  defaults: 'Default branches',
-  one: (repository: string, branch: string, rest: number) => `${repository}: ${branch} · ${rest} on ${rest === 1 ? 'default' : 'defaults'}`,
-  several: (moved: number, rest: number) => `${moved} moved · ${rest} on ${rest === 1 ? 'default' : 'defaults'}`,
-  all: (moved: number) => `${moved} repositories moved`,
-}
+export const mixText = words.app.projects.runsMix
 
 /** The branch a repository's Run copies: the one its project works toward in it, else its default. */
 const branchOf = (one: Pick<ProjectRepository, 'defaultBranch' | 'workToward'>) => one.workToward ?? one.defaultBranch ?? MAIN.label
@@ -248,6 +239,8 @@ export interface RunDialogsModel {
   readonly showing: RunDialog
   /** Opens one, or closes them with null: each says only what went wrong in it, and adding reads the repository's scripts. */
   readonly show: (next: RunDialog) => void
+  /** Has `from` give way to another, or to none, where it is still the one open: one kept late closes none opened since. */
+  readonly giveWay: (from: RunDialog, to: RunDialog) => void
   /**
    * Asks the coordinator to work out what the project runs: its conversation, at once, the ask in its composer unsent,
    * after what the person had written there, for them to change or send. Any dialog open closes.
@@ -259,14 +252,20 @@ export interface RunDialogsModel {
 export const useRunDialogs = (projectId: string, runnables: ReadonlyArray<Runnable> | null = null): RunDialogsModel => {
   const runs = useRuns({ projectId, runnables })
   const [showing, setShowing] = useState<RunDialog>(null)
+  const shown = useRef(showing)
+  shown.current = showing
   const navigate = useNavigate()
+  const show = (next: RunDialog) => {
+    runs.leave()
+    setShowing(next)
+    if (next?.kind === 'add') void runs.readScripts()
+  }
   return {
     runs,
     showing,
-    show: (next) => {
-      runs.dismissError()
-      setShowing(next)
-      if (next?.kind === 'add') void runs.readScripts()
+    show,
+    giveWay: (from, to) => {
+      if (shown.current === from) show(to)
     },
     ask: () => {
       setShowing(null)
@@ -299,7 +298,7 @@ export function RunDialogs({
 }) {
   const { client } = useServices()
   const repositories = (useQuery(reads(client).repositories(projectId)).data ?? []).map((one) => one.name)
-  const { runs: model, showing, show, ask } = dialogs
+  const { runs: model, showing, show, giveWay, ask } = dialogs
   const close = () => show(null)
   const error = model.error === null ? {} : { error: model.error }
   // As the person left them: one removed gone at once.
@@ -326,11 +325,11 @@ export function RunDialogs({
           }
           // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks: it stays open, busy, until kept, so a refusal lands at its field.
           onAdd={async ({ name, command, repository }) => {
-            if (await model.keep({ name, command, ...(repository === null ? {} : { repository }) })) close()
+            if (await model.keep({ name, command, ...(repository === null ? {} : { repository }) })) giveWay(showing, null)
           }}
           // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks: it stays open, busy, until kept, so a refusal lands at its field.
           onAddScripts={async (picked) => {
-            if (await model.keepScripts((fresh ?? []).filter((script) => picked.includes(scriptId(script))))) close()
+            if (await model.keepScripts((fresh ?? []).filter((script) => picked.includes(scriptId(script))))) giveWay(showing, null)
           }}
           // In the coordinator's composer, unsent: the person changes or sends it there.
           onAsk={ask}
@@ -362,7 +361,7 @@ export function RunDialogs({
           repositories={repositories.length > 0 ? repositories : [editing.repository]}
           // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks: it stays open, busy, until kept, so a refusal lands at its field.
           onSave={async ({ name, command, repository }) => {
-            if (await model.keep({ id: editing.id, name, command, repository })) show(afterEdit)
+            if (await model.keep({ id: editing.id, name, command, repository })) giveWay(showing, afterEdit)
           }}
           // Gone at once, and back to where it was opened from; where it couldn't be removed, that list says why.
           onRemove={() => {
@@ -523,16 +522,16 @@ const saidAt = (
   const failed = [
     ...here
       .filter((launch) => launch.ended !== null && launch.ended.code !== 0)
-      .map((launch) => `${nameOf(launch.runnableId)} exited${launch.ended?.code == null ? '' : ` ${launch.ended.code}`}`),
+      .map((launch) => text.exited(nameOf(launch.runnableId), launch.ended?.code ?? null)),
     ...runnables
       .filter((one) => attempts.get(attemptKey(place, one.id))?.state === 'unfetched')
-      .map((one) => `${nameOf(one.id)} couldn’t be fetched`),
+      .map((one) => text.unfetched(nameOf(one.id))),
   ]
   const live = here.filter((launch) => launch.ended === null).map((launch) => nameOf(launch.runnableId))
   return {
     ...place,
     ...(live.length === 0 ? {} : { running: live }),
-    ...(failed.length === 0 ? {} : { failed: failed.length === 1 ? failed[0]! : `${failed.length} failed` }),
+    ...(failed.length === 0 ? {} : { failed: failed.length === 1 ? failed[0]! : text.failed(failed.length) }),
   }
 }
 

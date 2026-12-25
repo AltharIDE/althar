@@ -49,7 +49,7 @@ const workspaces = () => {
   return { althar, fnt }
 }
 
-const withWorkspaces = (services: ReturnType<typeof workspaces>, database = ':memory:', keychain?: Map<string, string>) =>
+const withFolders = (services: ReturnType<typeof workspaces>, database = ':memory:', keychain?: Map<string, string>) =>
   Queries.layer.pipe(
     Layer.provideMerge(
       runtime(
@@ -156,7 +156,7 @@ describe('several Linear workspaces', () => {
         (yield* connections.list).filter((one) => one.product === 'linear').map((one) => one.workspace?.key),
         ['althar'],
       )
-    }).pipe(Effect.provide(withWorkspaces(services)))
+    }).pipe(Effect.provide(withFolders(services)))
   })
 
   it.live('send each project to its own: its issues listed, bare keys read, and drafts filed there', () => {
@@ -203,7 +203,7 @@ describe('several Linear workspaces', () => {
         yield* callTool(loose.access, 'draft_issue', { title: 'Loose', description: '' }),
         /Linear \(FNT\), Linear \(althar\)|Linear \(althar\), Linear \(FNT\)/,
       )
-    }).pipe(Effect.provide(withWorkspaces(services)))
+    }).pipe(Effect.provide(withFolders(services)))
   })
 
   it.live('serve several projects from one connection, each bound to its own team there', () => {
@@ -224,7 +224,7 @@ describe('several Linear workspaces', () => {
       )
       // Both list the workspace's issues, as the team is where they file, not what they read.
       assert.deepStrictEqual(yield* titles(app.projectId), yield* titles(site.projectId))
-    }).pipe(Effect.provide(withWorkspaces(services)))
+    }).pipe(Effect.provide(withFolders(services)))
   })
 
   it.live('go on through a workspace removed and connected again: its issues, drafts and binding, never another’s', () => {
@@ -247,7 +247,7 @@ describe('several Linear workspaces', () => {
       assert.strictEqual(yield* issueConnection(ours.projectId, taskId), back.id)
       assert.strictEqual(yield* issueConnection(ours.projectId, theirs), fnt.id)
       assert.deepStrictEqual(yield* draftConnections(ours.projectId), [back.id])
-    }).pipe(Effect.provide(withWorkspaces(services)))
+    }).pipe(Effect.provide(withFolders(services)))
   })
 
   it.live('move what a workspace removed before left behind to the same one connected since, at launch', () => {
@@ -266,9 +266,9 @@ describe('several Linear workspaces', () => {
         yield* sql`UPDATE external_links SET connection_id = ${althar.id} WHERE task_id = ${taskId}`
         yield* sql`UPDATE connections SET workspace_key = NULL, workspace_name = NULL WHERE id = ${althar.id}`
         return { projectId, taskId, back }
-      }).pipe(Effect.provide(withWorkspaces(services, file)))
+      }).pipe(Effect.provide(withFolders(services, file)))
 
-      const after = yield* issueConnection(projectId, taskId).pipe(Effect.provide(withWorkspaces(services, file)))
+      const after = yield* issueConnection(projectId, taskId).pipe(Effect.provide(withFolders(services, file)))
       assert.strictEqual(after, back.id)
     })
   })
@@ -288,7 +288,7 @@ describe('several Linear workspaces', () => {
         assert.strictEqual((yield* (yield* Connections).resolve('https://linear.app/blushh/issue/ENG-1/x'))?.connectionId, fnt.id)
         return { althar, fnt }
       }).pipe(
-        Effect.provide(withWorkspaces(services, file, keychain)),
+        Effect.provide(withFolders(services, file, keychain)),
         // Prepare the old store before this launch's background lookup can learn its workspace.
         Effect.provideService(AfterOpen, Effect.never),
       )
@@ -311,7 +311,7 @@ describe('several Linear workspaces', () => {
           title: 'Althar’s ENG-1',
           connectionId: althar.id,
         })
-      }).pipe(Effect.provide(withWorkspaces(services, file, keychain)))
+      }).pipe(Effect.provide(withFolders(services, file, keychain)))
     })
   })
 
@@ -336,7 +336,7 @@ describe('several Linear workspaces', () => {
         yield* callTool(theirs.access, 'draft_issue', { title: 'Named', description: '', tracker: 'Linear', container: 'ALT' }),
         /^Drafted the issue “Named” on Linear, in Althar\./,
       )
-    }).pipe(Effect.provide(withWorkspaces(services)))
+    }).pipe(Effect.provide(withFolders(services)))
   })
 
   it.live('keep a project bound to a workspace that needs signing in again from drafting to another in its place', () => {
@@ -359,7 +359,7 @@ describe('several Linear workspaces', () => {
         yield* callTool(theirs.access, 'draft_issue', { title: 'Named', description: '', tracker: 'Linear', container: 'ALT' }),
         /^Drafted the issue “Named” on Linear, in Althar\./,
       )
-    }).pipe(Effect.provide(withWorkspaces(services)))
+    }).pipe(Effect.provide(withFolders(services)))
   })
 
   it.live('bind a project only to a connection there, and through it again once its workspace is connected anew', () => {
@@ -391,6 +391,6 @@ describe('several Linear workspaces', () => {
       // Unbound again, it goes back to learning.
       yield* projects.setTracker(projectId, null)
       assert.isNull(yield* projectTracker(projectId))
-    }).pipe(Effect.provide(withWorkspaces(services)))
+    }).pipe(Effect.provide(withFolders(services)))
   })
 })

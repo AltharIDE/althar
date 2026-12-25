@@ -221,7 +221,7 @@ const INPUT_ROLES: Readonly<Record<string, string | null>> = {
 /** Input types that hold text a person types. */
 const TYPED = new Set(['text', 'email', 'tel', 'url', 'search', 'password', 'number', 'date', 'datetime-local', 'month', 'time', 'week'])
 
-const BUTTON_WORDS: Readonly<Record<string, string>> = {
+const BUTTON_NAMES: Readonly<Record<string, string>> = {
   submit: 'Submit',
   reset: 'Reset',
   image: 'Submit',
@@ -382,12 +382,12 @@ const nativeName = (element: Element): string => {
   switch (element.localName) {
     case 'input': {
       const type = inputType(element)
-      if (type === 'image') return squash(attribute(element, 'alt') ?? '') || BUTTON_WORDS[type] || ''
+      if (type === 'image') return squash(attribute(element, 'alt') ?? '') || BUTTON_NAMES[type] || ''
       if (type === 'button' || type === 'submit' || type === 'reset') {
         const value = squash((element as HTMLInputElement).value)
         if (value !== '') return value
         const labels = labelsOf(element)
-        return labels !== '' ? labels : (BUTTON_WORDS[type] ?? '')
+        return labels !== '' ? labels : (BUTTON_NAMES[type] ?? '')
       }
       return labelsOf(element) || (type === 'file' ? 'Choose file' : '')
     }

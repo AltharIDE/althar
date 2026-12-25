@@ -273,8 +273,8 @@ describe('A step a restart stopped', () => {
       aDayLater(file)
       yield* Effect.gen(function* () {
         // Started again at once, its first two turns end having done nothing: told to carry on after a pause, it does. A turn
-        // is kept pending first and delivered once its prompt is ready, so the third is read once it has gone either way.
-        const turns = yield* until(turnsOf(task.threadId), (rows) => rows.length === 3 && rows[2]?.state !== 'pending')
+        // is kept pending first and delivered once its prompt is ready, so the third is read once it is.
+        const turns = yield* until(turnsOf(task.threadId), (rows) => rows.length === 3 && rows[2]?.state === 'delivered')
         assert.deepStrictEqual(
           turns.map((turn) => [turn.state, turn.tokens]),
           [

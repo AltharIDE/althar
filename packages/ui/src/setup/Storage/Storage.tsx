@@ -1,5 +1,7 @@
 import { type ComponentProps, useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
@@ -45,65 +47,12 @@ export interface StoragePlaceRow {
   readonly problem?: string
 }
 
-export interface StorageText {
-  title: string
-  measuring: string
-  /** The size, in bytes, as words: 2.3 GB. */
-  size: (bytes: number) => string
-  /** The walk ran out of time, so the size is a lower bound: at least this much. */
-  approximate: (size: string) => string
-  /** Some entries couldn't be read and are left out of the size. */
-  unreadable: (count: number) => string
-  /** Opening the place failed, with what the system said. */
-  couldntOpen: (why: string) => string
-  missing: string
-  failed: string
-  /** Opens the place in the system's file manager: Show in Finder. */
-  show: string
-  /** Names a Show button for a screen reader: what it does, then the place. */
-  showLabel: (show: string, place: string) => string
-  /** A tile's share of all the places: 81%, or under 1%. */
-  share: (fraction: number) => string
-  /** Names a Copy path button: what it does, then the place. */
-  copyPath: (place: string) => string
-  /** Names the path, to select, where the clipboard refused it. */
-  pathOf: (place: string) => string
-  /** Where the place that can be freed is freed. */
-  freeUp: string
-  measureAgain: string
-}
-
-const unit = (bytes: number, power: number) => {
-  const value = bytes / 1024 ** power
-  return value < 10 ? value.toFixed(1) : String(Math.round(value))
-}
+export type StorageText = Words['kit']['setup']['storage']
 
 /** Bytes as words: 12 KB, 640 MB, 2.3 GB. */
-export const storageSize = (bytes: number): string => {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} KB`
-  if (bytes < 1024 ** 3) return `${unit(bytes, 2)} MB`
-  if (bytes < 1024 ** 4) return `${unit(bytes, 3)} GB`
-  return `${unit(bytes, 4)} TB`
-}
+export const storageSize = (bytes: number): string => words.kit.setup.storage.size(bytes)
 
-export const storageText: StorageText = {
-  title: 'Storage',
-  measuring: 'measuring…',
-  size: storageSize,
-  approximate: (size) => `at least ${size}`,
-  couldntOpen: (why) => `Couldn’t open it: ${why}`,
-  unreadable: (count) => (count === 1 ? '1 item couldn’t be read' : `${count} items couldn’t be read`),
-  missing: 'not there yet',
-  failed: 'couldn’t be measured',
-  show: 'Show in Files',
-  showLabel: (show, place) => `${show}, ${place}`,
-  share: (fraction) => (fraction < 0.01 ? '<1%' : `${Math.round(fraction * 100)}%`),
-  copyPath: (place) => `Copy path, ${place}`,
-  pathOf: (place) => `Path, ${place}`,
-  freeUp: 'Free up space',
-  measureAgain: 'Measure again',
-}
+export const storageText: StorageText = words.kit.setup.storage
 
 export interface StorageProps {
   places: ReadonlyArray<StoragePlaceRow>

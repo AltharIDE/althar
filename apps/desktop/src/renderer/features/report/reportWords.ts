@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { ReportItem } from '@althar/ui/chrome'
 
 import type { AgentSignIn } from '../../../main/report/facts'
@@ -12,54 +13,15 @@ import { device } from '../../shared/words/device'
  * what's sent lists them.
  */
 
+const said = words.app.projects.report
+
 export const text = {
-  byMail: 'Saved to Downloads, with a message in your mail app.',
-  about: (what: string) => `About ${what}.`,
-  update: 'an update that couldn’t move your data',
-  /** A stuck step, as the report's about line has it: the stuck Implement step. */
-  stuck: (step: string) => `the stuck ${step} step`,
-  sent: { title: 'Report sent', line: 'It reached the people who make Althar.' },
-  saved: (file: string) => ({ title: 'Report saved', line: `It’s in Downloads as ${file}. Attach it to the message in your mail app.` }),
-  couldNotOpen: 'Althar couldn’t open a report.',
-  item: {
-    app: 'Althar',
-    system: 'System',
-    agents: 'Agents',
-    screen: 'Screen',
-    profile: 'Profile',
-    install: 'Install id',
-    screenshot: 'Screenshot',
-    errors: 'Last errors',
-  },
+  ...said,
   value: {
-    app: (version: string, electron: string) => `${version}, Electron ${electron}`,
-    system: (os: string, arch: string) => `${os}, ${arch}`,
-    noRuntime: 'Not read: the runtime didn’t answer',
-    version: (version: string | null) => version ?? 'Version not known',
-    adapter: (version: string) => `adapter ${version}`,
-    signIn: {
-      signed_in: 'signed in',
-      signed_out: 'signed out',
-      unknown: 'sign-in not known',
-      not_installed: `not on ${device.this}`,
-    } satisfies Record<AgentSignIn, string>,
-    notHere: `Not on ${device.this}`,
-    screenshot: 'This window, as it was',
-    errors: (count: number) => (count === 0 ? 'None' : count === 1 ? 'One line' : `${count} lines`),
-    log: (bytes: number) => `Its last ${bytes < 1_000 ? `${bytes} bytes` : `${Math.round(bytes / 1_000)} KB`}`,
-    migrations: (count: number, last: string | null) =>
-      count === 0 ? 'No migrations' : `${count} migration${count === 1 ? '' : 's'}${last === null ? '' : `, the last ${last}`}`,
+    ...said.value,
+    signIn: { ...said.value.signIn, not_installed: said.value.signIn.not_installed(device.this) } satisfies Record<AgentSignIn, string>,
+    notHere: said.value.notHere(device.this),
   },
-  screens: {
-    home: 'Home',
-    project: 'Project',
-    rules: 'Rules',
-    repositories: 'Repositories',
-    task: 'Task',
-    settings: 'Settings',
-    update: 'Update',
-    unknown: 'Unknown',
-  } as Readonly<Record<string, string>>,
 }
 
 /** Where the window is, from the place in its address (the router keeps it in the hash): the screen and the ids it names. */
@@ -77,7 +39,7 @@ export const placeOf = (hash: string): Pick<ReportContext, 'screen' | 'projectId
 export const contextOf = (about: ProblemAbout, hash: string): ReportContext => {
   switch (about.kind) {
     case 'update':
-      return { screen: 'update', projectId: null, taskId: null, threadId: null, about: `${text.update}: ${about.reason}` }
+      return { screen: 'update', projectId: null, taskId: null, threadId: null, about: text.aboutUpdate(about.reason) }
     case 'failed':
       return { screen: 'task', projectId: about.projectId, taskId: about.taskId, threadId: about.threadId, about: about.what }
     case 'asked':
@@ -104,11 +66,11 @@ export const itemsOf = (preview: ReportPreview): ReadonlyArray<ReportItem> => [
         value:
           agent.signIn === 'not_installed'
             ? text.value.notHere
-            : [
+            : text.value.agent([
                 text.value.version(agent.version),
                 ...(agent.adapter === null ? [] : [text.value.adapter(agent.adapter)]),
                 text.value.signIn[agent.signIn],
-              ].join(', '),
+              ]),
       }))),
   { id: 'screen', label: text.item.screen, value: screenLine(preview.context) },
   ...(preview.migrations === null

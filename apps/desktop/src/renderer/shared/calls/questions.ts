@@ -1,5 +1,6 @@
 import type { AttentionRequest, FieldAnswer, QuestionField } from '@althar/contracts'
 import type { QuestionAnswer, QuestionPart } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 /*
  * An agent's question (DEV-13) between the runtime's terms and the kit's: its
@@ -9,18 +10,7 @@ import type { QuestionAnswer, QuestionPart } from '@althar/ui/thread'
 
 type AskedQuestion = NonNullable<AttentionRequest['question']>
 
-export const questionText = {
-  /** Why a question no longer waits. */
-  withdrawn: {
-    turn: 'The agent went on without an answer.',
-    task: 'The task stopped.',
-  },
-  answer: 'Answer',
-  /** Under a question in a list, where the agent said nothing first: who asks, and where. */
-  asks: (model: string, where: string | null) => (where === null ? `${model} asks, as the coordinator` : `${model} asks, in ${where}`),
-  /** Under a question in a list: the others asked with it. */
-  more: (n: number) => (n === 1 ? 'and 1 more question' : `and ${n} more questions`),
-}
+export const questionText = words.app.conversation.questions
 
 /** Whether a field takes an answer in the person's own words. */
 const takesWords = (field: QuestionField) => field.type === 'text' || field.type === 'number' || field.wordsField !== undefined

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { FERROUS, HALYARD, KESTREL, PROJECT_LIST, RUNNING, SINCE } from '../../../src/fixtures/home/home'
 import { QUIET_FOLD } from '../../../src/home/ProjectList/ProjectList'
-import { type HomeNeed, type HomeProject, type HomeProps, Home } from '../../../src/screens/Home/Home'
+import { type HomeNeed, type WorkspaceProject, type HomeProps, Home } from '../../../src/screens/Home/Home'
 
 const need = (key: string, project: typeof KESTREL, words: string): HomeNeed => ({ key, project, line: <p>{words}</p> })
 
@@ -107,7 +107,7 @@ describe('Home', () => {
   })
 
   it('folds the quiet projects away only once there are many', () => {
-    const quiet = (i: number): HomeProject => ({
+    const quiet = (i: number): WorkspaceProject => ({
       id: `q${i}`,
       project: { ...FERROUS, seed: `q${i}`, name: `Quiet ${i}` },
       yours: 0,

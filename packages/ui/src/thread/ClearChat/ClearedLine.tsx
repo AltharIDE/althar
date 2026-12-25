@@ -1,23 +1,12 @@
 import { useEffect, useRef } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { ThreadDivider } from '../Furniture/Furniture'
 
-export interface ClearedLineText {
-  cleared: string
-  earlier: string
-  showEarlier: string
-  backToNow: string
-  undo: string
-}
+export type ClearedLineText = Words['kit']['thread']['clearedLine']
 
-export const clearedLineText: ClearedLineText = {
-  cleared: 'Cleared',
-  earlier: 'Earlier conversation',
-  showEarlier: 'Show earlier',
-  backToNow: 'Back to now',
-  undo: 'Undo',
-}
+export const clearedLineText: ClearedLineText = words.kit.thread.clearedLine
 
 export interface ClearedLineProps {
   /** The conversation before the clear is read in the thread's place. */

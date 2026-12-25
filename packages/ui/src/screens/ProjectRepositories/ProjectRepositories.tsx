@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Afterimage } from '../../lib/motion/Afterimage'
 import { cx } from '../../lib/dom/cx'
 import { useDragOver } from '../../lib/dom/dragOver'
@@ -24,26 +26,9 @@ import s from './ProjectRepositories.module.css'
 /** How long a picture of what chose one stays after it is put away, for it to fold away rather than vanish: the kit's --fold, and a little. */
 const FOLDED = 400
 
-export interface ProjectRepositoriesText {
-  title: string
-  /** While a folder is held over them. */
-  dropping: string
-  add: string
-  clone: string
-  /** With none: how one gets here. */
-  none: string
-  /** With none, where one can be cloned too. */
-  noneClone: string
-}
+export type ProjectRepositoriesText = Words['kit']['screens']['projectRepositories']
 
-export const projectRepositoriesText: ProjectRepositoriesText = {
-  title: 'Repositories',
-  dropping: 'Let go to add it',
-  add: 'Add a folder',
-  clone: 'Clone',
-  none: 'None yet: add the folder its code is in, or drop it here',
-  noneClone: 'None yet: clone its repository, or add the folder its code is in',
-}
+export const projectRepositoriesText: ProjectRepositoriesText = words.kit.screens.projectRepositories
 
 export type ProjectRepositoriesProps = RootProps<
   'section',

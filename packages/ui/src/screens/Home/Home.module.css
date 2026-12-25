@@ -32,7 +32,7 @@
   inset: 0;
   overflow-y: auto;
 }
-/* what waits in the person's other homes: over the middle's top, scrolling with the page and moving nothing */
+/* what waits in the person's other workspaces: over the middle's top, scrolling with the page and moving nothing */
 .elsewhere {
   position: absolute;
   z-index: 1;

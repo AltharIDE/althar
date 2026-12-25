@@ -2,6 +2,7 @@ import { useState } from 'react'
 
 import { Problem } from '@althar/ui/primitives'
 import { ModelMove } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { messageOf } from '../../../data/client'
 import { useServices } from '../../../data/Services'
@@ -49,7 +50,7 @@ export function ModelMoveOf({ move, itemId, named }: { move: ModelMoveContent; i
         onKeep={() => act(true, () => client.keepTheModel({ itemId }))}
         onUndo={() => act(false, () => client.undoTheModelMove({ itemId }))}
       />
-      {error !== null && <Problem className={s.failure}>That didn’t go through. {error}</Problem>}
+      {error !== null && <Problem className={s.failure}>{words.app.task.modelMove.failed(error)}</Problem>}
     </>
   )
 }

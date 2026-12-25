@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { HoverCard } from '../../primitives/HoverCard/HoverCard'
 import s from './SettingParts.module.css'
@@ -10,11 +12,9 @@ import s from './SettingParts.module.css'
  * goes here.
  */
 
-export interface SettingInfoText {
-  label: string
-}
+export type SettingInfoText = Words['kit']['setup']['settingInfo']
 
-export const settingInfoText: SettingInfoText = { label: 'More about this' }
+export const settingInfoText: SettingInfoText = words.kit.setup.settingInfo
 
 export interface SettingInfoProps {
   children: ReactNode

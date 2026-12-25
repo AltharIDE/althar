@@ -65,13 +65,13 @@ describe('an agent taking a thread over', () => {
         const [created] = yield* until(
           sql<{ taskId: string; threadId: string; branch: string }>`
           SELECT k.id AS task_id, t.id AS thread_id, w.branch FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
-          JOIN workspaces w ON w.task_id = k.id WHERE k.title = 'Try the slider'`,
+          JOIN folders w ON w.task_id = k.id WHERE k.title = 'Try the slider'`,
           (rows) => rows.length === 1,
         )
         if (created === undefined) return yield* Effect.die(new Error('No task'))
         // Its turn over, what it wrote put the task's work on a branch of its own.
         yield* until(
-          sql<{ branched: string | null }>`SELECT branched_at AS branched FROM workspaces WHERE task_id = ${created.taskId}`,
+          sql<{ branched: string | null }>`SELECT branched_at AS branched FROM folders WHERE task_id = ${created.taskId}`,
           (rows) => rows[0]?.branched != null,
         )
         yield* sessions.stop(created.threadId)

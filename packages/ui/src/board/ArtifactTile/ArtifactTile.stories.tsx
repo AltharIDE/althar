@@ -103,7 +103,7 @@ export const NoPicture: Story = {
 
 /** Before anything is drawn: the board's own card, said to be an artifact, nothing moving. */
 export const FirstDrawing: Story = {
-  render: () => <BoardCard status={TaskStatus.Running} word="Drawing" artifact at="2m" title={STORE_TITLE} onOpen={fn()} />,
+  render: () => <BoardCard status={TaskStatus.Running} word="Drawing" artifact title={STORE_TITLE} onOpen={fn()} />,
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).getByText('Artifact')).toBeVisible()
   },

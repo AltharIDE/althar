@@ -1,5 +1,7 @@
 import { type ReactNode, useId } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { Logo } from '../../foundations/Logo/Logo'
 import { cx } from '../../lib/dom/cx'
@@ -17,28 +19,9 @@ import s from './AboutAlthar.module.css'
  * Report a problem where the app can report. Monochrome: nothing here needs the person.
  */
 
-export interface AboutHeaderText {
-  /** The label over the name, which says what stage Althar is at. */
-  stage: string
-  name: (version: string) => string
-  website: string
-  notes: string
-  community: string
-  report: string
-  check: string
-  checking: string
-}
+export type AboutHeaderText = Words['kit']['setup']['aboutHeader']
 
-export const aboutHeaderText: AboutHeaderText = {
-  stage: 'Early access',
-  name: (version) => `Althar ${version}`,
-  website: 'Website',
-  notes: 'What’s new',
-  community: 'Discord',
-  report: 'Report a problem',
-  check: 'Check for updates',
-  checking: 'Checking…',
-}
+export const aboutHeaderText: AboutHeaderText = words.kit.setup.aboutHeader
 
 export interface AboutHeaderProps {
   /** As words: 0.1.0; the name alone until it is known. */
@@ -51,6 +34,8 @@ export interface AboutHeaderProps {
   community?: string
   /** What's new, in the window: where given, it opens there rather than the notes in the browser. */
   onNotes?: () => void
+  /** Opens the licences of what Althar is made with; without it, the app carries none to show. */
+  onLicences?: () => void
   /** Report a problem; without it, the app can't report. */
   onReport?: () => void
   /** Checks for a newer version now, under the name while no update is ready; without it, the app doesn't update. */
@@ -68,6 +53,7 @@ export function AboutHeader({
   notes,
   community,
   onNotes,
+  onLicences,
   onReport,
   onCheck,
   checking = false,
@@ -106,6 +92,11 @@ export function AboutHeader({
         <Out href={community} mark={<DiscordMark />}>
           {t.community}
         </Out>
+        {onLicences !== undefined && (
+          <Button variant="quiet" size="small" onClick={onLicences}>
+            {t.licences}
+          </Button>
+        )}
         {onReport !== undefined && (
           <Button variant="quiet" size="small" className={s.report} onClick={onReport}>
             {t.report}
@@ -143,23 +134,9 @@ function DiscordMark() {
 
 /* ---- help improve Althar: usage data and crash reports ------------------------------ */
 
-export interface HelpImproveText {
-  title: string
-  /** What both send and never send. */
-  note: string
-  usage: string
-  crashes: string
-  /** Why both are off, whatever was chosen. */
-  doNotTrack: string
-}
+export type HelpImproveText = Words['kit']['setup']['helpImprove']
 
-export const helpImproveText: HelpImproveText = {
-  title: 'Help improve Althar',
-  note: 'Anonymous. Never your code or any name.',
-  usage: 'Usage data',
-  crashes: 'Crash reports',
-  doNotTrack: 'Off while DO_NOT_TRACK is set.',
-}
+export const helpImproveText: HelpImproveText = words.kit.setup.helpImprove
 
 export interface HelpImproveProps {
   usage: boolean

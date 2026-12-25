@@ -1,5 +1,7 @@
 import { useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { cx } from '../../lib/dom/cx'
@@ -10,6 +12,7 @@ import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Problem } from '../../primitives/Problem/Problem'
 import { Segmented } from '../../primitives/Segmented/Segmented'
+import { toolWordsText } from './ToolParts'
 import type { NewServerView, ServerStarter, ToolAgentView } from './tools'
 import s from './ToolTiles.module.css'
 
@@ -25,86 +28,9 @@ import s from './ToolTiles.module.css'
  * its words show under the form.
  */
 
-export interface AddServerDialogText {
-  title: string
-  name: string
-  namePlaceholder: string
-  how: string
-  address: string
-  command: string
-  addressLabel: string
-  commandLabel: string
-  addressPlaceholder: string
-  commandPlaceholder: string
-  headers: string
-  env: string
-  addHeader: string
-  addVariable: string
-  pairName: string
-  pairValue: string
-  /** The name and value fields of a row, and its removal, for a screen reader. */
-  pairNameOf: (at: number) => string
-  pairValueOf: (at: number) => string
-  removePair: (at: number) => string
-  secrets: string
-  everyAgent: (agents: string) => string
-  addTo: string
-  writesInto: string
-  add: string
-  cancel: string
-  needsName: string
-  badName: string
-  taken: (name: string) => string
-  needsAddress: string
-  badAddress: string
-  needsCommand: string
-  openQuote: string
-  needsPairName: string
-  badVariable: string
-  badHeader: string
-  twice: string
-  needsAgent: string
-}
+export type AddServerDialogText = Words['kit']['setup']['addServerDialog']
 
-export const addServerDialogText: AddServerDialogText = {
-  title: 'Add an MCP server',
-  name: 'Name',
-  namePlaceholder: 'linear',
-  how: 'How it runs',
-  address: 'An address',
-  command: 'A command',
-  addressLabel: 'Address',
-  commandLabel: 'Command',
-  addressPlaceholder: 'https://mcp.example.com/mcp',
-  commandPlaceholder: 'npx -y @scope/server',
-  headers: 'Headers',
-  env: 'Variables',
-  addHeader: 'Add a header',
-  addVariable: 'Add a variable',
-  pairName: 'Name',
-  pairValue: 'Value',
-  pairNameOf: (at) => `Name ${at + 1}`,
-  pairValueOf: (at) => `Value ${at + 1}`,
-  removePair: (at) => `Remove row ${at + 1}`,
-  secrets: 'Give a secret as ${VARIABLE}, so its value stays out of the files.',
-  everyAgent: (agents) => `Every agent gets it: ${agents}.`,
-  addTo: 'Add it to',
-  writesInto: 'Althar writes it into each one pressed, in its own file.',
-  add: 'Add',
-  cancel: 'Cancel',
-  needsName: 'Give it a name.',
-  badName: 'Use letters, numbers, - and _.',
-  taken: (name) => `There is a server named ${name} already.`,
-  needsAddress: 'Give the address it is reached at.',
-  badAddress: 'An address starts with https:// or http://.',
-  needsCommand: 'Give the command that starts it.',
-  openQuote: 'A quote isn’t closed.',
-  needsPairName: 'Give it a name.',
-  badVariable: 'Use letters, numbers and _, not starting with a number.',
-  badHeader: 'A header’s name has no spaces or colons.',
-  twice: 'This name is above already.',
-  needsAgent: 'Press at least one agent.',
-}
+export const addServerDialogText: AddServerDialogText = words.kit.setup.addServerDialog
 
 export interface AddServerDialogProps {
   /** One often added, to fill the form in. */
@@ -311,7 +237,7 @@ export function AddServerDialog({
                   className={s.mono}
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder={way === 'address' ? 'Authorization' : 'API_KEY'}
+                  placeholder={way === 'address' ? t.headerNamePlaceholder : t.variableNamePlaceholder}
                   value={pair.key}
                   onChange={(event) =>
                     setPairs((now) => now.map((one) => (one.id === pair.id ? { ...one, key: event.target.value } : one)))
@@ -322,7 +248,7 @@ export function AddServerDialog({
                   className={s.mono}
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder={way === 'address' ? 'Bearer ${TOKEN}' : '${API_KEY}'}
+                  placeholder={way === 'address' ? t.headerValuePlaceholder : t.variableValuePlaceholder}
                   value={pair.value}
                   onChange={(event) =>
                     setPairs((now) => now.map((one) => (one.id === pair.id ? { ...one, value: event.target.value } : one)))
@@ -351,7 +277,7 @@ export function AddServerDialog({
           </span>
         </fieldset>
         {sync ? (
-          <p className={s.quiet}>{t.everyAgent(and(agents.map((agent) => agent.name)))}</p>
+          <p className={s.quiet}>{t.everyAgent(toolWordsText.and(agents.map((agent) => agent.name)))}</p>
         ) : (
           <div className={s.formRow}>
             <span className={s.formLabel} id={`${id}-agents-label`}>
@@ -391,5 +317,3 @@ export function AddServerDialog({
     </Dialog>
   )
 }
-
-const and = (names: readonly string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`)

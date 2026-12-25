@@ -1,5 +1,8 @@
 import { type ReactNode, useId, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import { HalftoneMark } from '../../foundations/HalftoneMark/HalftoneMark'
 import { Logo } from '../../foundations/Logo/Logo'
 import { cx } from '../../lib/dom/cx'
@@ -24,39 +27,9 @@ import { identicon } from './identicon'
  * what holds this.
  */
 
-export interface CoAuthorText {
-  /** What it does, while it is on. */
-  line: string
-  /** The ask, set large, as it is turned off. */
-  ask: string
-  why: string
-  again: string
-  /** Leaves it off: the card goes, and what goes out stays. */
-  leave: string
-  /** The commit, for a screen reader. */
-  commit: string
-  /** Between the person's name and Althar's, under the commit. */
-  and: string
-  althar: string
-  /** Under the commit: what a pull request ends with while it is on, and what goes out while it is off. */
-  opened: string
-  openedBy: string
-  alone: string
-}
+export type CoAuthorText = Words['kit']['setup']['coAuthor']
 
-export const coAuthorText: CoAuthorText = {
-  line: 'On your commits and pull requests. You stay the author.',
-  ask: 'Althar is free, and we have no marketing budget.',
-  why: 'This line is how most developers hear about it. We’d be grateful if you left it on.',
-  again: 'Put Althar back on your commits',
-  leave: 'Leave it off',
-  commit: 'A commit as GitHub shows it',
-  and: 'and',
-  althar: 'Althar',
-  opened: 'Pull requests end with',
-  openedBy: 'Opened by',
-  alone: 'Only your name goes out.',
-}
+export const coAuthorText: CoAuthorText = words.kit.setup.coAuthor
 
 /** A commit to show it on, as the code host would. */
 export interface CoAuthorCommit {
@@ -136,34 +109,26 @@ export function CoAuthor({ on, onChange, trailer, author, commit, picture, askin
             <PersonFace name={author} />
             <CoAuthorFace picture={picture} ghost={!on} className={s.althar} />
           </span>
-          <span className={s.who}>
-            <b>{author}</b>
-            {on && (
-              <>
-                {' '}
-                {t.and} <b>{t.althar}</b>
-              </>
-            )}{' '}
-            {commit.when}
-          </span>
+          <span className={s.who}>{inOrder(t.committed(<b>{author}</b>, on ? <b>{t.althar}</b> : null, commit.when))}</span>
           <code className={s.sha}>{commit.sha}</code>
         </figcaption>
       </figure>
       <p {...(on ? {} : { ref: said, tabIndex: -1 })} className={s.after}>
-        {on ? (
-          <>
-            {t.opened}{' '}
-            <span className={s.sub}>
-              {t.openedBy}{' '}
-              <a href="https://github.com/AltharIDE/althar" target="_blank" rel="noreferrer">
-                {t.althar}
-              </a>
-              .
-            </span>
-          </>
-        ) : (
-          t.alone
-        )}
+        {on
+          ? inOrder(
+              t.opened(
+                <span className={s.sub}>
+                  {inOrder(
+                    t.openedBy(
+                      <a href="https://github.com/AltharIDE/althar" target="_blank" rel="noreferrer">
+                        {t.althar}
+                      </a>,
+                    ),
+                  )}
+                </span>,
+              ),
+            )
+          : t.alone}
       </p>
     </div>
   )

@@ -1,6 +1,8 @@
 import { Dialog, RadioGroup, Toggle } from 'radix-ui'
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { modKey, commandDown } from '../../foundations/keys'
 import { unreachable } from '../../foundations/vocabulary'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
@@ -26,63 +28,9 @@ export interface RuntimeInfo {
   brand?: Brand
 }
 
-export interface ModelBrowserText {
-  title: string
-  search: string
-  filters: string
-  all: string
-  pinned: string
-  connected: string
-  connect: string
-  columns: { model: string; runtime: string; context: string; effort: string }
-  /** The list's name, and what a screen reader hears as the search narrows it. */
-  count: (n: number) => string
-  use: (model: string, inUse: boolean) => string
-  defaultEffort: (model: string) => string
-  pin: (model: string) => string
-  pinTitle: (pinned: boolean) => string
-  block: (model: string) => string
-  blockTitle: (blocked: boolean) => string
-  /** A context window, in thousands of tokens. */
-  context: (k: number) => string
-  /** A model whose runtime doesn't say its context window. */
-  noContext: string
-  empty: (query: string) => string
-  keys: { escape: string; up: string; down: string; enter: string; pin: string }
-  move: string
-  choose: string
-  pinVerb: string
-  foot: string
-  /** Offered beside a change that didn't go through. */
-  retry: string
-}
+export type ModelBrowserText = ReturnType<Words['kit']['composer']['modelBrowser']>
 
-export const modelBrowserText: ModelBrowserText = {
-  title: 'Models',
-  search: 'Search models',
-  filters: 'Filter models',
-  all: 'All models',
-  pinned: 'Pinned',
-  connected: 'Connected',
-  connect: 'Connect a runtime',
-  columns: { model: 'Model', runtime: 'Runtime', context: 'Context', effort: 'Default effort' },
-  count: (n) => `${n} models`,
-  use: (model, inUse) => `Use ${model}${inUse ? ', in use' : ''}`,
-  defaultEffort: (model) => `Default effort for ${model}`,
-  pin: (model) => `Pin ${model}`,
-  pinTitle: (pinned) => (pinned ? 'Unpin' : 'Pin'),
-  block: (model) => `Don’t use ${model}`,
-  blockTitle: (blocked) => (blocked ? 'Use again' : 'Don’t use'),
-  context: (k) => (k >= 1000 ? `${k / 1000}M` : `${k}k`),
-  noContext: '—',
-  empty: (q) => `No model matches “${q}”.`,
-  keys: { escape: 'esc', up: '↑', down: '↓', enter: '↵', pin: modKey('P') },
-  move: 'move',
-  choose: 'use',
-  pinVerb: 'pin',
-  foot: 'Pinned models show in every picker',
-  retry: 'Try again',
-}
+export const modelBrowserText: ModelBrowserText = words.kit.composer.modelBrowser(modKey('P'))
 
 export interface ModelBrowserProps {
   models: readonly ModelInfo[]

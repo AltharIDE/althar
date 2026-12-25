@@ -5,13 +5,13 @@ import { Client, credentials } from '@grpc/grpc-js'
 import { runAgentMethod } from '../src/agentRuns/agentRuns.ts'
 import { AgentHomeFrameSchema, AgentWorkerFrameSchema, type AgentWorkerFrame, type AgentWorkerHello } from '../src/index.ts'
 
-/** A worker speaking the agent-run protocol to a home's listener, with the stream open for `open` milliseconds. */
+/** A worker speaking the agent-run protocol to a workspace's listener, with the stream open for `open` milliseconds. */
 export const testAgentWorker = (
   port: number,
   path: (file: string) => string,
   certificate = 'enrolled',
   open = 10_000,
-  /** The name the home's certificate carries, where it isn't localhost: a home that is its own authority's. */
+  /** The name the workspace's certificate carries, where it isn't localhost: a workspace that is its own authority's. */
   serverName?: string,
 ) => {
   const read = (file: string) => readFileSync(path(file))
@@ -22,7 +22,7 @@ export const testAgentWorker = (
   const messages = call[Symbol.asyncIterator]()
   const send = (payload: AgentWorkerFrame['payload']) =>
     call.write(Buffer.from(toBinary(AgentWorkerFrameSchema, create(AgentWorkerFrameSchema, { payload }))))
-  /** The home's next frame; undefined once it ends the stream. */
+  /** The workspace's next frame; undefined once it ends the stream. */
   const next = async () => {
     const message = await messages.next()
     return message.done === true ? undefined : fromBinary(AgentHomeFrameSchema, message.value).payload

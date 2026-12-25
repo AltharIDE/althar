@@ -1,5 +1,7 @@
 import { type ReactNode, useId, useMemo, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
@@ -21,61 +23,9 @@ import s from './SaveToRepo.module.css'
  * stop saving it.
  */
 
-export interface SaveToRepoText {
-  saveTo: (title: string, repository: string) => string
-  inGit: (title: string) => string
-  at: (version: number, repository: string, commit: string) => string
-  saving: string
-  stop: string
-  newTag: string
-  inGitTag: string
-  movesTag: string
-  home: string
-  pick: (why: string) => string
-  fromNow: string
-  settings: string
-  elsewhere: string
-  back: string
-  repository: string
-  find: string
-  folders: (repository: string) => string
-  loading: string
-  none: string
-  name: string
-  save: (repository: string) => string
-  move: string
-  commit: (version: number) => string
-  again: string
-  pullRequest: (n: number) => string
-}
+export type SaveToRepoText = Words['kit']['thread']['saveToRepo']
 
-export const saveToRepoText: SaveToRepoText = {
-  saveTo: (title, repository) => `Save ${title} to ${repository}`,
-  inGit: (title) => `${title} in git`,
-  at: (version, repository, commit) => `v${version} in ${repository} at ${commit}`,
-  saving: 'Saving…',
-  stop: 'Stop saving',
-  newTag: 'New',
-  inGitTag: 'In git',
-  movesTag: 'Moves here',
-  home: 'The project’s place for artifacts',
-  pick: (why) => `Althar’s pick: ${why.charAt(0).toLowerCase()}${why.slice(1)}`,
-  fromNow: 'Save artifacts here from now on',
-  settings: 'Settings',
-  elsewhere: 'Somewhere else',
-  back: 'Back',
-  repository: 'Repository',
-  find: 'Find a folder',
-  folders: (repository) => `Folders in ${repository}`,
-  loading: 'Reading its folders…',
-  none: 'No folder has those words.',
-  name: 'Its folder’s name',
-  save: (repository) => `Save to ${repository}`,
-  move: 'Move it',
-  commit: (version) => `Commit v${version}`,
-  again: 'Try again',
-  pullRequest: (n) => `#${n}`,
-}
+export const saveToRepoText: SaveToRepoText = words.kit.thread.saveToRepo
 
 /** A folder in one of the project's repositories, with a trailing slash; empty for its root. */
 export interface SaveToRepoPlace {
@@ -372,7 +322,12 @@ function Tree({
         return [
           <div key={path} className={cx(s.row, path === chosen.folder && s.here)} style={{ paddingLeft: 10 + depth * 14 }}>
             {deeper ? (
-              <button type="button" className={s.twist} aria-label={`${isOpen ? 'Close' : 'Open'} ${label}`} onClick={() => toggle(path)}>
+              <button
+                type="button"
+                className={s.twist}
+                aria-label={isOpen ? t.closeFolder(label) : t.openFolder(label)}
+                onClick={() => toggle(path)}
+              >
                 <Icon name={isOpen ? 'chevronD' : 'chevron'} size={10} />
               </button>
             ) : (

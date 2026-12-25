@@ -5,15 +5,15 @@ import { Agents } from '@althar/runtime'
 import { Effect, Layer } from 'effect'
 import { describe, expect, it } from 'vitest'
 
-import { initializeHome } from '../../src/home/home'
+import { initializeWorkspace } from '../../src/workspace/workspace'
 import { parseOptions } from '../../src/config/options'
 import { assertManagedProgram, prepareCandidate } from '../../src/updates/prepare'
 import { reserveDatabase } from '../../src/updates/reservation'
-import { loadInstallation, readState, saveState, writeJSON, type Transaction } from '../../src/updates/store'
-import { updateFixture } from './updateFixture'
+import { loadInstallation, readState, saveState, type Transaction } from '../../src/updates/store'
+import { updateFixture, writeUpdates } from './updateFixture'
 
 describe('candidate storage-only preparation', () => {
-  it('opens reserved real storage, validates the existing home and vault, and never starts the runtime or API', async () => {
+  it('opens reserved real storage, validates the existing workspace and vault, and never starts the runtime or API', async () => {
     const at = await updateFixture()
     rmSync(at.database)
     const options = parseOptions(
@@ -35,8 +35,8 @@ describe('candidate storage-only preparation', () => {
       agents: Layer.succeed(Agents, Agents.from([])),
       agentConfigs: { homeDir: at.directory, folder: join(at.directory, 'agent-sync') },
     }
-    const home = await Effect.runPromise(initializeHome(options, dependencies))
-    await writeJSON(join(at.root, 'updates.json'), { ...at.config, homeId: home.homeId })
+    const workspace = await Effect.runPromise(initializeWorkspace(options, dependencies))
+    await writeUpdates(at.root, { ...at.config, workspaceId: workspace.workspaceId })
     const transaction: Transaction = {
       id: '1'.repeat(32),
       from: at.oldId,
@@ -50,11 +50,11 @@ describe('candidate storage-only preparation', () => {
     await reserveDatabase(await loadInstallation(at.root), transaction)
     const entry = join(at.root, 'releases', at.nextId, 'dist/althar-host.js')
     const prepared = await Effect.runPromise(prepareCandidate(options, entry, at.nextInfo))
-    expect(prepared).toEqual({ homeId: home.homeId })
+    expect(prepared).toEqual({ workspaceId: workspace.workspaceId })
     expect(existsSync(join(at.profile, 'api/endpoint.json'))).toBe(false)
-    const refused = await Effect.runPromise(Effect.flip(initializeHome(options, dependencies)))
+    const refused = await Effect.runPromise(Effect.flip(initializeWorkspace(options, dependencies)))
     expect(refused).toMatchObject({ _tag: 'DatabaseInMaintenance' })
-    await writeJSON(join(at.root, 'updates.json'), at.config)
+    await writeUpdates(at.root, at.config)
     expect(await Effect.runPromise(Effect.flip(prepareCandidate(options, entry, at.nextInfo)))).toMatchObject({
       code: 'UpdateRecoveryRequired',
     })

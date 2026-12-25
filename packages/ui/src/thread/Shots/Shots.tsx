@@ -1,5 +1,7 @@
 import { useId, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Caret } from '../../primitives/Fold/Fold'
@@ -8,22 +10,9 @@ import { SavePicture } from '../Lightbox/SavePicture'
 import { useThreadShell, type ImageRef } from '../Shell/Shell'
 import s from './Shots.module.css'
 
-export interface ShotsText {
-  label: string
-  view: (name: string) => string
-  /** The button that shows the rest of a long set. */
-  showAll: (count: number) => string
-  showFewer: string
-  image: Partial<ImageViewText>
-}
+export type ShotsText = Words['kit']['thread']['shots'] & { image: Partial<ImageViewText> }
 
-export const shotsText: ShotsText = {
-  label: 'Screenshots',
-  view: (name) => `View ${name} full size`,
-  showAll: (count) => `Show all ${count}`,
-  showFewer: 'Show fewer',
-  image: {},
-}
+export const shotsText: ShotsText = { ...words.kit.thread.shots, image: {} }
 
 export type ShotsProps = RootProps<
   'div',

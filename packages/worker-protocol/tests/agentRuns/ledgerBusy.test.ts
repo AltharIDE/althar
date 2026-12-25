@@ -11,11 +11,11 @@ import { AgentHomeFrameSchema, AgentToolsRequestSchema, AgentWorkerFrameSchema, 
 import { askWhenFree, framesInOrder, LEDGER_BUSY } from '../../src/agentRuns/ledgerFrames.ts'
 
 /*
- * A worker's streams while another connection holds the home's worker ledger, as an operator's command does from its own
- * process: a tool connection's first frame waits for the ledger, and a check of the ledger as the home's output comes
+ * A worker's streams while another connection holds the workspace's worker ledger, as an operator's command does from its own
+ * process: a tool connection's first frame waits for the ledger, and a check of the ledger as the workspace's output comes
  * ends the connection as busy; a kept run lost as its stream ends is recorded once the ledger is free; a helper's upload
  * and a file's answer wait for it, the stream unread meanwhile. None throws out of a stream's listener or a timer, which
- * would stop the home, and none is said to be the worker's fault.
+ * would stop the workspace, and none is said to be the worker's fault.
  */
 
 const busyLedger = () => Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 })
@@ -23,7 +23,7 @@ const busy = (error: unknown) => (error as { errcode?: number }).errcode === 5
 const workerId = `wrk_${'1'.repeat(32)}`
 const runId = `war_${'2'.repeat(32)}`
 
-/** The worker's side of the gRPC stream, as the home's side of it sees it. */
+/** The worker's side of the gRPC stream, as the workspace's side of it sees it. */
 class Call extends EventEmitter {
   readonly errors: Array<Error & { code?: status }> = []
   readonly written: Buffer[] = []
@@ -50,7 +50,7 @@ class Call extends EventEmitter {
   }
 }
 
-/** The home's tool server: what the connection reaches, and the socket it is reached on. */
+/** The workspace's tool server: what the connection reaches, and the socket it is reached on. */
 const servers: Server[] = []
 const toolServer = async () => {
   const accepted: Socket[] = []
@@ -91,7 +91,7 @@ it('takes a tool connection’s first frame once the ledger is free, rather than
   call.emit('cancelled')
 })
 
-it('ends a tool connection as busy when the ledger is busy as the home’s output comes, rather than stop the home', async () => {
+it('ends a tool connection as busy when the ledger is busy as the workspace’s output comes, rather than stop the workspace', async () => {
   const { port, accepted } = await toolServer()
   let held = false
   const pool = {
@@ -115,7 +115,7 @@ it('ends a tool connection as busy when the ledger is busy as the home’s outpu
 })
 
 const projectId = `proj_${'3'.repeat(32)}`
-const kept = { runId, projectId, providerId: 'codex', workspaceId: `ws_${'4'.repeat(32)}` }
+const kept = { runId, projectId, providerId: 'codex', folderId: `ws_${'4'.repeat(32)}` }
 const agentFrame = (payload: MessageInitShape<typeof AgentWorkerFrameSchema>['payload']) =>
   Buffer.from(
     toBinary(AgentWorkerFrameSchema, create(AgentWorkerFrameSchema, { payload } as MessageInitShape<typeof AgentWorkerFrameSchema>)),
@@ -123,7 +123,7 @@ const agentFrame = (payload: MessageInitShape<typeof AgentWorkerFrameSchema>['pa
 const said = (call: Call): ReadonlyArray<AgentHomeFrame['payload']['case']> =>
   call.written.map((bytes) => fromBinary(AgentHomeFrameSchema, bytes).payload.case)
 
-/** A home taking up a run its worker kept going, while `held` says whether another connection holds the ledger. */
+/** A workspace taking up a run its worker kept going, while `held` says whether another connection holds the ledger. */
 const takingUp = () => {
   const ledger = { held: false }
   const check = <A>(answer: A) => {

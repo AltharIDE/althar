@@ -1,8 +1,12 @@
 import { Dialog } from 'radix-ui'
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+
+import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
+import { halfWritten, useHalfWritten } from '../../lib/dom/halfWritten'
+import { formatOf, isShownFormat, isWrittenFormat } from '../../lib/files/formats'
 import { Path } from '../../primitives/Path/Path'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Button } from '../../primitives/Button/Button'
@@ -10,7 +14,7 @@ import { Delta } from '../../primitives/FileChanges/FileChanges'
 import { Problem } from '../../primitives/Problem/Problem'
 import { Segmented } from '../../primitives/Segmented/Segmented'
 import { Spinner } from '../../primitives/Spinner/Spinner'
-import { Diff, type DiffLine, type DiffNote, type DiffPick } from '../../thread/Diff/Diff'
+import { Diff, type DiffLine, type DiffNote } from '../../thread/Diff/Diff'
 import {
   folderOfPath,
   hasMarks,
@@ -30,8 +34,10 @@ import {
   LineCommentNote,
   type LineCommentsText,
   lineCommentsText,
+  pickedAgain,
   pickedLines,
   type ViewedComment,
+  writtenNote,
 } from '../LineComments/LineComments'
 import s from './ChangeView.module.css'
 
@@ -46,6 +52,10 @@ import s from './ChangeView.module.css'
  * with nothing marked, and Source is its diff, as any file's. M goes through
  * them. A finding's line is in the source, so the file a finding is
  * jumped to opens there.
+ *
+ * A file the host shows itself (a picture, a PDF, a workbook) is shown as it was
+ * and as it is, in place of a line that says it isn't text; one kept as text too,
+ * a drawing, a table or a notebook, has its diff beside that.
  *
  * With a review's findings, each is a note under the line it is about, and
  * the files they name come first, worst finding first, each saying how many
@@ -104,92 +114,14 @@ export type FileView =
       whole?: boolean
     }
 
-export interface ChangeViewText {
-  title: string
-  close: string
-  closeKey: string
-  files: (count: number) => string
-  /** Where the change goes: `branch into main`. */
-  into: (branch: string, base: string) => string
-  status: Record<Exclude<ChangedFileStatus, 'modified'>, string>
-  movedFrom: (from: string) => string
-  uncommitted: string
-  uncommittedNote: string
-  binary: string
-  moved: (from: string) => string
-  empty: string
-  loading: string
-  failed: string
-  tryAgain: string
-  truncated: string
-  list: string
-  /** Where generated files are listed, after the rest. */
-  generatedList: string
-  generated: (add: number, del: number) => string
-  showGenerated: string
-  /** What became of a review's findings: `3 open, 2 fixed, 1 kept`. */
-  findingsSum: (open: number, fixed: number, kept: number) => string
-  findingCount: (count: number) => string
-  /** Where findings about no file of the change are. */
-  loose: string
-  untouched: string
-  /** Sends the comments waiting to go, to the lead in one message. */
-  send: (count: number) => string
-  commentCount: (count: number) => string
-  /** Comments whose lines are gone from the file. */
-  commentsGone: string
+/** The view's words, with the slots a consumer fills. */
+export type ChangeViewText = Words['kit']['outputs']['changeView'] & {
   comments: Partial<LineCommentsText>
-  /** A markdown file's ways to show: as a page; as a page with its change marked; or as its diff. */
-  show: string
-  rendered: string
-  renderedTip: string
-  changes: string
-  changesTip: string
-  source: string
-  sourceTip: string
-  /** The key between them. */
+  /** The key between a markdown file's ways to show. */
   showKey: string
 }
 
-export const changeViewText: ChangeViewText = {
-  title: 'Changes',
-  close: 'Close',
-  closeKey: 'esc',
-  files: (count) => (count === 1 ? '1 file' : `${count} files`),
-  into: (branch, base) => `${branch} into ${base}`,
-  status: { added: 'New', deleted: 'Deleted', renamed: 'Moved' },
-  movedFrom: (from) => `from ${from}`,
-  uncommitted: 'Not committed',
-  uncommittedNote: 'Not committed yet. Althar pushes commits only, so this part isn’t in what it pushes.',
-  binary: 'A binary file. Its contents aren’t shown.',
-  moved: (from) => `Moved from ${from}, with nothing else changed.`,
-  empty: 'Nothing has changed yet.',
-  loading: 'Reading the diff',
-  failed: 'Althar couldn’t read this file’s diff.',
-  tryAgain: 'Try again',
-  truncated: 'Cut short here. The rest is in the file.',
-  list: 'Changed files',
-  generatedList: 'Generated',
-  generated: (add, del) => `Made by a tool, not written: ${add} lines added, ${del} removed. Its diff is folded.`,
-  showGenerated: 'Show the diff',
-  findingsSum: (open, fixed, kept) =>
-    [open > 0 && `${open} open`, fixed > 0 && `${fixed} fixed`, kept > 0 && `${kept} kept`].filter(Boolean).join(', '),
-  findingCount: (count) => (count === 1 ? '1 finding' : `${count} findings`),
-  loose: 'Not in the code',
-  untouched: 'Unchanged',
-  send: (count) => (count === 1 ? 'Send 1 comment' : `Send ${count} comments`),
-  commentCount: (count) => (count === 1 ? '1 comment' : `${count} comments`),
-  commentsGone: 'Their lines aren’t in this file’s change any more.',
-  comments: {},
-  show: 'Show',
-  rendered: 'Rendered',
-  renderedTip: 'As a page',
-  changes: 'Changes',
-  changesTip: 'As a page, with what changed marked',
-  source: 'Source',
-  sourceTip: 'The diff',
-  showKey: 'm',
-}
+export const changeViewText: ChangeViewText = { ...words.kit.outputs.changeView, comments: {}, showKey: 'm' }
 
 /** What the host gives a markdown file's images and links: the files it names beside it, by their paths as the list names them. */
 export interface ChangeViewMarkdown {
@@ -237,11 +169,15 @@ export interface ChangeViewProps {
   actions?: ReactNode
   /** What a markdown file's images and links need of the host. */
   markdown?: ChangeViewMarkdown
+  /** Draws a file of a kind the host shows itself, as it was and as it is; null for one it doesn't. Without it, a binary file is only named. */
+  viewer?: (file: ViewedFile) => ReactNode
   /**
    * space: the system draws its lights over the window's top row, as on
    * macOS, so the view stays below that row; none: it may reach the top.
    */
   lights?: 'space' | 'none'
+  /** What is being written on its lines is kept under this name while it is closed, its own among every view's. */
+  memory?: string
   text?: Partial<ChangeViewText>
 }
 
@@ -277,7 +213,9 @@ export function ChangeView({
   sendingComments = false,
   actions,
   markdown,
+  viewer,
   lights = 'none',
+  memory,
   text,
 }: ChangeViewProps) {
   const t = { ...changeViewText, ...text }
@@ -298,6 +236,9 @@ export function ChangeView({
   const current = files.find((file) => file.path === selected) ?? files[0]
   const on = findings.find((one) => one.id === finding)
   // How each markdown file is shown, where the person chose: a page, a page with its change marked, or its diff.
+  // What is being written on each file's lines, so going to another file and back finds it, and closing it too.
+  const [writings] = useState(() => halfWritten<FileWritings>(memory) ?? fileWritings())
+  useHalfWritten(memory, writings)
   const [chosen, setChosen] = useState<ReadonlyMap<string, PageWay>>(new Map())
   // On what isn't about a file: where the finding you're on is about none, until a file is picked.
   const [apart, setApart] = useState(on !== undefined && on.path === null)
@@ -327,12 +268,19 @@ export function ChangeView({
     markdownFile && view.state === 'ready' && view.whole === true && view.truncated !== true && view.lines.length > 0
       ? markChanges(view.lines)
       : null
+  // A drawing, a table or a notebook, as the host shows it: a file that is text, so its diff is a press away.
+  const shownFile =
+    current !== undefined && isWrittenFormat(current.path) && current.binary !== true && current.untouched !== true
+      ? (viewer?.(current) ?? null)
+      : null
+  const looks = shownFile !== null
   // Its change marked, where it has one to mark: a file that is new is only a page, and one that is gone only what it took out.
-  const ways: readonly PageWay[] = !hasMarks(marked)
-    ? ['rendered', 'source']
-    : current?.status === 'deleted'
-      ? ['changes', 'source']
-      : ['rendered', 'changes', 'source']
+  const ways: readonly PageWay[] =
+    looks || !hasMarks(marked)
+      ? ['rendered', 'source']
+      : current?.status === 'deleted'
+        ? ['changes', 'source']
+        : ['rendered', 'changes', 'source']
   const commentedPath = comments.find((one) => one.id === comment)?.path
   const [openedComment, setOpenedComment] = useState(comment)
   if (openedComment !== comment) {
@@ -342,7 +290,11 @@ export function ChangeView({
   const wanted =
     current === undefined
       ? undefined
-      : (chosen.get(current.path) ?? (current.path === commentedPath || notes.some((note) => note.key === finding) ? 'source' : 'changes'))
+      : (chosen.get(current.path) ??
+        (current.path === commentedPath || notes.some((note) => note.key === finding) || (looks && formatOf(current.path) === 'table')
+          ? // What changed in a table is in its lines: its diff says which, the table doesn't.
+            'source'
+          : 'changes'))
   const way = wanted === undefined ? undefined : ways.includes(wanted) ? wanted : ways[0]
   const page = marked === null || way === 'source' ? null : way === 'changes' ? marked : unmarked(marked)
   const show = (next: PageWay) => {
@@ -393,7 +345,7 @@ export function ChangeView({
     else if (event.key === 'k' || event.key === 'ArrowUp') step(-1)
     else if (event.key === ']' && findings.length > 0) goFinding(1)
     else if (event.key === '[' && findings.length > 0) goFinding(-1)
-    else if (event.key === t.showKey && marked !== null && way !== undefined) show(nextWay(ways, way))
+    else if (event.key === t.showKey && (marked !== null || looks) && way !== undefined) show(nextWay(ways, way))
     else return
     event.preventDefault()
   }
@@ -491,7 +443,7 @@ export function ChangeView({
                           <Delta {...counts(file.add, file.del)} className={s.delta} />
                           {(status !== null || file.uncommitted) && (
                             <span className={s.meta}>
-                              {[status, file.uncommitted ? t.uncommitted : null].filter((part) => part !== null).join(' · ')}
+                              {t.meta([status, file.uncommitted ? t.uncommitted : null].filter((part) => part !== null))}
                             </span>
                           )}
                           {here.length > 0 && <FindingMark here={here} t={t} />}
@@ -524,7 +476,7 @@ export function ChangeView({
                   <div className={s.fileHead}>
                     <span className={s.filePath}>{current.path}</span>
                     {current.from && <span className={s.from}>{t.movedFrom(current.from)}</span>}
-                    {marked !== null && (
+                    {(marked !== null || looks) && (
                       <Segmented<PageWay>
                         label={t.show}
                         value={way ?? 'rendered'}
@@ -534,7 +486,8 @@ export function ChangeView({
                           value: one,
                           label: t[one],
                           tooltip: {
-                            label: one === 'rendered' ? t.renderedTip : one === 'changes' ? t.changesTip : t.sourceTip,
+                            label:
+                              one === 'rendered' ? (looks ? t.shownTip : t.renderedTip) : one === 'changes' ? t.changesTip : t.sourceTip,
                             kbd: t.showKey,
                           },
                         }))}
@@ -545,6 +498,7 @@ export function ChangeView({
                   {current.uncommitted && <p className={s.note}>{t.uncommittedNote}</p>}
                   <FileBody
                     key={current.path}
+                    writing={writings.of(current.path)}
                     file={current}
                     view={view}
                     notes={notes}
@@ -552,6 +506,13 @@ export function ChangeView({
                     comment={comment}
                     next={nextCommentNumber ?? waiting.length + 1}
                     page={page}
+                    shown={
+                      looks && way !== 'source'
+                        ? shownFile
+                        : current.binary === true || isShownFormat(current.path)
+                          ? (viewer?.(current) ?? null)
+                          : null
+                    }
                     {...(markdown === undefined ? {} : { markdown })}
                     onOpen={pick}
                     has={(path) => files.some((file) => file.path === path && file.untouched !== true)}
@@ -582,7 +543,54 @@ function FindingMark({ here, t }: { here: readonly ViewedFinding[]; t: ChangeVie
   )
 }
 
+/** The lines of a file not read yet: the same each time it is drawn. */
+const NO_LINES: readonly DiffLine[] = []
+/** The lines picked to comment on, in the lines they were picked in. */
+interface Picking {
+  readonly lines: readonly DiffLine[]
+  readonly anchor: number
+  readonly focus: number
+}
+
+/** What is being written on a file's lines, kept while another file is on show. */
+const fileWriting = () => {
+  const written = writtenNote()
+  let picking: Picking | null = null
+  let editing: string | null = null
+  return {
+    written,
+    hold: (now: { readonly picking: Picking | null; readonly editing: string | null }) => {
+      picking = now.picking
+      editing = now.editing
+    },
+    /** The box as it was left, where something is written in it. */
+    left: () => ({
+      picking: (written.read(NEW)?.note.trim() ?? '') === '' ? null : picking,
+      editing: editing === null || written.read(editing) === undefined ? null : editing,
+    }),
+  }
+}
+type FileWriting = ReturnType<typeof fileWriting>
+
+/** Each file's, by its path. */
+const fileWritings = () => {
+  const files = new Map<string, FileWriting>()
+  return {
+    of: (path: string): FileWriting => {
+      const has = files.get(path) ?? fileWriting()
+      files.set(path, has)
+      return has
+    },
+  }
+}
+
+type FileWritings = ReturnType<typeof fileWritings>
+
+/** A comment not gathered yet, among those being written. */
+const NEW = 'new'
+
 function FileBody({
+  writing,
   file,
   view,
   notes: found,
@@ -590,6 +598,7 @@ function FileBody({
   comment,
   next,
   page,
+  shown: viewed,
   markdown,
   onOpen,
   has,
@@ -599,6 +608,8 @@ function FileBody({
   onEditComment,
   onRemoveComment,
 }: {
+  /** What was being written on its lines, and is as it is left. */
+  writing: FileWriting
   file: ViewedFile
   view: FileView
   notes: readonly DiffNote[]
@@ -608,6 +619,8 @@ function FileBody({
   next: number
   /** A markdown file as a page, with what of its change is marked; null where it shows as its diff. */
   page: MarkedMarkdown | null
+  /** The file as the host shows it; null where it shows as its diff, or is only named. */
+  shown: ReactNode
   markdown?: ChangeViewMarkdown
   /** Picks a file of the change, where a markdown page links to it. */
   onOpen: (path: string) => void
@@ -620,44 +633,62 @@ function FileBody({
   onRemoveComment?: (id: string) => void
 }) {
   // The lines picked to comment on, by their place in the lines they were picked in: from the line first picked to the
-  // one last picked, Shift moving the last. Lines read again, as the change moves, leave nothing picked, so a comment is
-  // never made on lines other than those it showed. And the comment waiting to go that is open again in its box.
-  const lines = view.state === 'ready' ? view.lines : []
-  const [picking, setPicking] = useState<{ readonly lines: readonly DiffLine[]; readonly anchor: number; readonly focus: number } | null>(
-    null,
+  // one last picked, Shift moving the last. Lines read again, as the change moves, have the same ones picked where they
+  // are now, and where they aren't there any more the box stands over the file: a comment is never made on lines other
+  // than those it showed, and what is being written stays. And the comment waiting to go that is open again in its box.
+  const lines = view.state === 'ready' ? view.lines : NO_LINES
+  const { written } = writing
+  const [picking, pickAt] = useState(() => writing.left().picking)
+  const [editing, edit] = useState(() => writing.left().editing)
+  useEffect(() => writing.hold({ picking, editing }), [writing, picking, editing])
+  const setPicking = (next: null) => {
+    written.clear(NEW)
+    pickAt(next)
+  }
+  const setEditing = (next: string | null) => {
+    if (editing !== null) written.clear(editing)
+    edit(next)
+  }
+  const first = useMemo(
+    () => (picking === null ? null : { from: Math.min(picking.anchor, picking.focus), to: Math.max(picking.anchor, picking.focus) }),
+    [picking],
   )
-  const [editing, setEditing] = useState<string | null>(null)
-  const pick: DiffPick | null =
-    picking === null || picking.lines !== lines
-      ? null
-      : { from: Math.min(picking.anchor, picking.focus), to: Math.max(picking.anchor, picking.focus) }
-  const setPick = (next: null) => setPicking(next)
-  const picked = pick === null ? null : pickedLines(lines, pick)
+  const pick = useMemo(
+    () => (picking === null || first === null ? null : picking.lines === lines ? first : pickedAgain(picking.lines, first, lines)),
+    [picking, first, lines],
+  )
+  const picked = picking === null || first === null ? null : pick === null ? pickedLines(picking.lines, first) : pickedLines(lines, pick)
   const onPick =
     onComment === undefined
       ? undefined
       : (at: number, extend: boolean) => {
-          setEditing(null)
-          setPicking((now) => {
-            const current = now !== null && now.lines === lines ? now : null
-            if (extend && current !== null) return { ...current, focus: at }
-            return current?.anchor === at && current.focus === at ? null : { lines, anchor: at, focus: at }
+          if (editing !== null) setEditing(null)
+          if (!extend && pick?.from === at && pick.to === at) return setPicking(null)
+          // Taken to another line, the box goes there with what is written in it, and the focus.
+          written.press(NEW)
+          pickAt((now) => {
+            if (!extend || now === null) return { lines, anchor: at, focus: at }
+            if (now.lines === lines) return { ...now, focus: at }
+            const here = pickedAgain(now.lines, { from: Math.min(now.anchor, now.focus), to: Math.max(now.anchor, now.focus) }, lines)
+            return { lines, anchor: here === null ? at : now.anchor <= now.focus ? here.from : here.to, focus: at }
           })
         }
   const ct = { ...lineCommentsText, ...t.comments }
   const said: DiffNote[] = comments.flatMap((one) =>
-    one.line === null
+    one.line === null && editing !== one.id
       ? []
       : [
           {
             key: `comment-${one.id}`,
-            line: one.line,
+            line: one.line ?? 0,
             old: one.side === 'old',
             node:
               editing === one.id && onEditComment !== undefined ? (
                 <LineCommentBox
                   lines={ct.lines(one.side, one.start, one.end)}
                   n={one.n ?? next}
+                  of={one.id}
+                  written={written}
                   defaultValue={one.note}
                   existing
                   text={t.comments}
@@ -688,32 +719,42 @@ function FileBody({
         ],
   )
   const box: DiffNote[] =
-    pick === null || picked === null || onComment === undefined
+    picked === null || onComment === undefined
       ? []
       : [
           {
             key: 'comment-new',
             line: 0,
-            at: Math.max(pick.from, pick.to),
+            ...(pick === null ? {} : { at: pick.to }),
             node: (
               <LineCommentBox
                 lines={ct.lines(picked.side, picked.start, picked.end)}
                 n={next}
                 text={t.comments}
+                of={NEW}
+                written={written}
                 onSubmit={(note) => {
                   onComment({ path: file.path, ...picked, note })
-                  setPick(null)
+                  setPicking(null)
                 }}
-                onCancel={() => setPick(null)}
+                onCancel={() => setPicking(null)}
               />
             ),
           },
         ]
+  // What is written on lines that aren't among those shown, or are being read again, stands over the file until they are.
+  const edited = editing === null ? undefined : comments.find((one) => one.id === editing)
+  const over = [
+    ...(pick === null ? box : []),
+    ...(edited !== undefined && (edited.line === null || view.state === 'loading')
+      ? said.filter((one) => one.key === `comment-${edited.id}`)
+      : []),
+  ]
   const notes = [...found, ...said, ...box]
   // Comments whose lines are gone from the file's change: above it, saying so.
   const gone = (
     <EarlierLineNotes
-      comments={comments.filter((one) => one.line === null)}
+      comments={comments.filter((one) => one.line === null && one.id !== editing)}
       current={comment}
       text={t.comments}
       onRemove={onRemoveComment}
@@ -730,6 +771,21 @@ function FileBody({
       ))}
     </div>
   )
+  const writes = over.length > 0 && (
+    <div className={s.apart}>
+      {over.map((note) => (
+        <div key={note.key}>{note.node}</div>
+      ))}
+    </div>
+  )
+  if (viewed !== null && viewed !== undefined)
+    return (
+      <>
+        {gone}
+        {alone}
+        <div className={s.viewer}>{viewed}</div>
+      </>
+    )
   if (file.binary)
     return (
       <>
@@ -752,6 +808,7 @@ function FileBody({
       return (
         <>
           {gone}
+          {writes}
           <p className={s.quiet}>
             <Spinner size="small" />
             {t.loading}
@@ -812,13 +869,14 @@ function FileBody({
       return (
         <>
           {gone}
+          {writes}
           <Diff
             lines={view.lines}
             label={file.path}
             path={file.path}
             oldNumbers
             fold={3}
-            notes={notes}
+            notes={notes.filter((one) => !over.includes(one))}
             className={s.diff}
             {...(onPick === undefined ? {} : { onPick, picked: pick })}
           />

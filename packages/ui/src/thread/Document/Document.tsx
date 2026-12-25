@@ -1,5 +1,7 @@
 import { useId, useMemo, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
@@ -10,19 +12,9 @@ import { Markdown, markdownBlocks } from '../Markdown/Markdown'
 import { useThreadShell } from '../Shell/Shell'
 import s from './Document.module.css'
 
-export interface DocumentText {
-  sidePanel: string
-  showAll: (hidden: number) => string
-  showLess: string
-  copy: Partial<CopyButtonText>
-}
+export type DocumentText = Omit<Words['kit']['thread']['document'], 'copy'> & { copy: Partial<CopyButtonText> }
 
-export const documentText: DocumentText = {
-  sidePanel: 'Side panel',
-  showAll: (n) => `Show all · ${n} more blocks`,
-  showLess: 'Show less',
-  copy: { copy: 'Copy markdown' },
-}
+export const documentText: DocumentText = words.kit.thread.document
 
 export type DocumentProps = RootProps<
   'article',

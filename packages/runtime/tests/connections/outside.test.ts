@@ -329,6 +329,7 @@ describe('a task that ends on its branch', () => {
         severity: 'info',
         title: "The task ends on its branch: GitHub isn't connected.",
         description: 'Connect GitHub from the project, then open the pull request.',
+        copy: { key: 'endsOnBranchHost', with: { host: 'GitHub' } },
       })
       assert.lengthOf(github.changes, 0)
       assert.instanceOf(yield* Effect.flip(runs.publish(task.taskId)), NotConnected)

@@ -2,6 +2,7 @@ import type { AttentionRequest } from '@althar/contracts'
 import { GraphNodeState, unreachable } from '@althar/ui/foundations'
 import { ActionButton, LinkButton, Problem } from '@althar/ui/primitives'
 import { Markdown, StepGraph } from '@althar/ui/thread'
+import { words } from '@althar/words'
 import { type ReactNode, useState } from 'react'
 
 import type { StepFacts, TaskGraph } from './graph'
@@ -17,20 +18,7 @@ import { PublishedReport, ReviewReport } from '../thread/Reports'
  * was given, or on the face once its popover is closed.
  */
 
-export const graphFaceText = {
-  show: 'Show in the conversation',
-  question: 'Waiting for your answer.',
-  now: (took: string | undefined) => (took === undefined ? 'At work.' : `At work for ${took}.`),
-  held: 'Waiting for a free agent.',
-  limit: 'Waiting for usage to reset.',
-  next: 'Not started.',
-  added: 'Added to the plan.',
-  stopped: 'Stopped.',
-  proposed: 'Proposed, waiting for you.',
-  waiting: 'Waiting for you.',
-  done: 'Done.',
-  dismiss: 'Dismiss',
-}
+export const graphFaceText = words.app.task.graphFace
 
 export interface GraphFaceProps {
   graph: TaskGraph

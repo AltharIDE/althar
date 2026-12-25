@@ -19,7 +19,7 @@ import {
 
 /*
  * What a run's worker runs in its folder beside the agent: the project's commands, helpers of another agent, and the
- * person's terminals. What the home asks the worker to start, send and stop, what it takes back, and what ends the
+ * person's terminals. What the workspace asks the worker to start, send and stop, what it takes back, and what ends the
  * stream where the worker answers wrongly.
  */
 
@@ -132,7 +132,7 @@ describe('a project’s command on a worker', () => {
     await expect(commands({ available: false }).managed.start({ id, directory, command: 'x', output })).rejects.toThrow(
       'Update this worker to start project commands.',
     )
-    const invalid = 'This command is too large or has an invalid workspace folder.'
+    const invalid = 'This command is too large or has an invalid folder.'
     for (const given of [
       { id: 'proc_1', directory, command: 'x' },
       { id, directory: 'a'.repeat(1_025), command: 'x' },
@@ -477,7 +477,7 @@ describe('a terminal on a worker', () => {
       'The worker no longer owns this checkout.',
     )
     await expect(commands({ release: { terminals: true } }).managed.terminal({ ...request, directory: 'a'.repeat(1_025) })).rejects.toThrow(
-      'This terminal has an invalid workspace folder.',
+      'This terminal has an invalid folder.',
     )
     const { managed } = commands({ release: { terminals: true, most: 1 } })
     void managed.terminal(request).catch(() => undefined)

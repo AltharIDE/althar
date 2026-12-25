@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { Path } from '../../primitives/Path/Path'
@@ -27,15 +29,9 @@ export interface OwnSetupPartView {
   why: string
 }
 
-export interface OwnSetupText {
-  title: string
-  note: string
-}
+export type OwnSetupText = Words['kit']['setup']['ownSetup']
 
-export const ownSetupText: OwnSetupText = {
-  title: 'Didn’t load as written',
-  note: 'From your own setup. Tasks go on without these, or without what they set, until you change the files.',
-}
+export const ownSetupText: OwnSetupText = words.kit.setup.ownSetup
 
 export interface OwnSetupProps {
   parts: readonly OwnSetupPartView[]

@@ -1,5 +1,7 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { keys, modKey } from '../../foundations/keys'
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
@@ -22,43 +24,9 @@ import s from './ReportProblem.module.css'
  * consumer takes the screenshot, gathers what goes, and sends it.
  */
 
-export interface ReportProblemText {
-  title: string
-  what: string
-  whatPlaceholder: string
-  empty: string
-  screenshot: string
-  screenshotAlt: string
-  logs: string
-  logsNote: string
-  seeSent: string
-  hideSent: string
-  reading: string
-  email: string
-  send: string
-  sendKbd: string
-  cancel: string
-  close: string
-}
+export type ReportProblemText = Words['kit']['chrome']['reportProblem'] & { sendKbd: string }
 
-export const reportProblemText: ReportProblemText = {
-  title: 'Report a problem',
-  what: 'What happened?',
-  whatPlaceholder: 'What you did, what you expected, and what happened instead',
-  empty: 'Say what happened first',
-  screenshot: 'Include a screenshot of this window',
-  screenshotAlt: 'Screenshot of this window',
-  logs: 'Include logs',
-  logsNote: 'Paths and repository names hidden',
-  seeSent: 'See what’s sent',
-  hideSent: 'Hide what’s sent',
-  reading: 'Reading…',
-  email: 'Email, if you’d like a reply',
-  send: 'Send',
-  sendKbd: modKey(keys.return),
-  cancel: 'Cancel',
-  close: 'Close',
-}
+export const reportProblemText: ReportProblemText = { ...words.kit.chrome.reportProblem, sendKbd: modKey(keys.return) }
 
 /** One thing that goes with the report, for See what's sent. */
 export interface ReportItem {

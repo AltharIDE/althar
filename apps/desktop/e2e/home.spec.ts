@@ -75,7 +75,8 @@ test('comes back to what runs and what waits across projects, with the projects 
     await expect(meter).toBeVisible()
     await meter.click()
     const load = page.getByRole('dialog', { name: /’s load$/ })
-    await expect(load.getByText(/^\d+(\.\d)? GB of \d+(\.\d)? GB$/)).toBeVisible()
+    // Memory's figure comes first; where the computer has swap, its own follows.
+    await expect(load.getByText(/^\d+(\.\d)? GB of \d+(\.\d)? GB$/).first()).toBeVisible()
     await page.screenshot({ path: 'test-results/load.png', animations: 'disabled' })
     await page.keyboard.press('Escape')
     await expect(meter).toBeFocused()

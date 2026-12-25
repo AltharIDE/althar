@@ -86,7 +86,7 @@ Processes still running when looked at (10%) and `gh` killed at its deadline
 ### 3. Races nobody saw before they landed
 
 Some tests fail on a real ordering problem, in the code or in the test: the
-13 ordering flakes, and `home.test.ts`, where the runtime's reminder and the
+13 ordering flakes, and `workspace.test.ts`, where the runtime's reminder and the
 person's queued words reached the fake agent as one prompt (fixed in #407),
 and `sessionEdges`, where a lead's next turn began while Althar still read git
 for the end of the one before, and both settled the same round of work (fixed

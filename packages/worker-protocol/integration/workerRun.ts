@@ -180,7 +180,7 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
       ok(result.attemptId)
       return result.attemptId
     }
-    await rejects(enqueue(`proj_${'0'.repeat(32)}`), { stderr: /registered on this home/ })
+    await rejects(enqueue(`proj_${'0'.repeat(32)}`), { stderr: /registered on this workspace/ })
 
     const completed = await enqueue()
     match(completed, /^wpr_[a-f0-9]{32}$/)
@@ -291,7 +291,7 @@ const recoverWorker = async (t: TestContext, routed: boolean, projectPilot = fal
       }),
     )
     const hello = (await frames.next()).value?.payload
-    if (hello?.case !== 'hello') throw new Error('Expected authenticated home hello')
+    if (hello?.case !== 'hello') throw new Error('Expected authenticated workspace hello')
     equal(hello.value.supportsDiagnosticLeaseRenewal, routed)
     equal(hello.value.supportsDiagnosticLogs, routed)
     const offered = (await frames.next()).value?.payload
@@ -377,7 +377,7 @@ void test(
   (t) => recoverWorker(t, false, true),
 )
 
-void test('the home accepts bounded log chunks only on the stream holding the live grant', { timeout: 20000 }, async (t) => {
+void test('the workspace accepts bounded log chunks only on the stream holding the live grant', { timeout: 20000 }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'althar-worker-live-log-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const path = workerCertificates(root)
@@ -388,7 +388,7 @@ void test('the home accepts bounded log chunks only on the stream holding the li
   const registered = workerCertificateFingerprint(new X509Certificate(certificate).raw)
   let chunks = 0
   const listener = await bindWorkerHandshake('127.0.0.1:0', {
-    homeId: `home_${'1'.repeat(32)}`,
+    workspaceId: `home_${'1'.repeat(32)}`,
     certificateAuthorityPem: readFileSync(path('home-ca.pem')),
     certificatePem: readFileSync(path('home.pem')),
     privateKeyPem: readFileSync(path('home.key')),
@@ -468,7 +468,7 @@ void test('a restarted worker replays its journal after its result could not be 
   const root = mkdtempSync(join(tmpdir(), 'althar-worker-replay-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const path = workerCertificates(root)
-  const homeId = `home_${'1'.repeat(32)}`
+  const workspaceId = `home_${'1'.repeat(32)}`
   const workerId = `wrk_${'2'.repeat(32)}`
   const attemptId = `watt_${'3'.repeat(32)}`
   const fence = `wfn_${'4'.repeat(32)}`
@@ -479,7 +479,7 @@ void test('a restarted worker replays its journal after its result could not be 
   let output = ''
   const start = (loseResult: boolean) =>
     bindWorkerHandshake('127.0.0.1:0', {
-      homeId,
+      workspaceId,
       certificateAuthorityPem: readFileSync(path('home-ca.pem')),
       certificatePem: readFileSync(path('home.pem')),
       privateKeyPem: readFileSync(path('home.key')),
@@ -493,7 +493,7 @@ void test('a restarted worker replays its journal after its result could not be 
         complete: (_, result) => {
           equal(result.outcome, DiagnosticOutcome.SUCCEEDED)
           output = Buffer.from(result.output).toString()
-          if (loseResult) throw new Error('The home stopped before committing the result')
+          if (loseResult) throw new Error('The workspace stopped before committing the result')
           return true
         },
       },
@@ -501,7 +501,7 @@ void test('a restarted worker replays its journal after its result could not be 
   const run = (port: number) =>
     exec(
       binary,
-      [`https://localhost:${port}`, homeId, workerId, path('home-ca.pem'), path('enrolled.pem'), path('enrolled.key'), journal],
+      [`https://localhost:${port}`, workspaceId, workerId, path('home-ca.pem'), path('enrolled.pem'), path('enrolled.key'), journal],
       { timeout: 10000 },
     )
   const first = await start(true)

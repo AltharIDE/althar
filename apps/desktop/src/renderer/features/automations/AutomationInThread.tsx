@@ -1,13 +1,14 @@
+import { words } from '@althar/words'
 import { useEffect, useRef, useState } from 'react'
 
-import type { AgentStatus } from '@althar/contracts'
+import type { AgentStatus, AutomationDefinition } from '@althar/contracts'
 import { AutomationAsk, AutomationNote } from '@althar/ui/coordinator'
 import { Problem } from '@althar/ui/primitives'
 
 import { messageOf } from '../../data/client'
 import type { AutomationCardContent } from '../../shared/thread/thread'
 import { AutomationCardOf } from './AutomationCardOf'
-import { type AutomationActions, shownAs } from './useAutomations'
+import { type AutomationActions, definedAs, shownAs } from './useAutomations'
 import { nextWords, whenWords } from './words'
 import s from './Automations.module.css'
 
@@ -27,9 +28,7 @@ import s from './Automations.module.css'
  * under it, and the card goes back to what it was.
  */
 
-export const text = {
-  failed: (why: string) => `That didn’t go through. ${why}`,
-}
+export const text = words.app.projects.automationInThread
 
 export function AutomationInThread({
   card,
@@ -60,6 +59,8 @@ export function AutomationInThread({
   const [error, setError] = useState<string | null>(null)
   const latest = useRef(card)
   const presses = useRef(0)
+  // The last change on its way: what runs it waits for it, as leaving a field changes it in the press that turns it on.
+  const changing = useRef<Promise<void> | null>(null)
   // Read by an answer, not in render: the card as the last render had it.
   useEffect(() => {
     latest.current = card
@@ -84,10 +85,23 @@ export function AutomationInThread({
     )
   }
   // Each press sends the definition the card shows: one the coordinator changed since is refused, and the card read again.
-  const seen = card.revision
+  const seen = now.revision
+  const afterChange = (action: () => Promise<void>) => async () => {
+    await changing.current
+    return action()
+  }
+  const change = (changed: AutomationDefinition) => {
+    const sent = actions.change(id, changed)
+    changing.current = sent
+    const over = () => {
+      if (changing.current === sent) changing.current = null
+    }
+    void sent.then(over, over)
+    return sent
+  }
   const turnOn = () =>
     act(
-      () => actions.turnOn(id, itemId, seen),
+      afterChange(() => actions.turnOn(id, itemId, seen)),
       (was) => ({ ...was, ...shownAs.on }),
     )
   const said = error === null ? null : <Problem className={s.cardFailure}>{text.failed(error)}</Problem>
@@ -131,7 +145,7 @@ export function AutomationInThread({
           onUndo={() =>
             act(
               () => actions.undo(itemId),
-              (was) => (was.was === null ? was : { ...was, definition: was.was, was: null }),
+              (was) => (was.was === null ? was : { ...was, ...definedAs(was, was.was), was: null }),
             )
           }
           onOpen={() => onOpen(id)}
@@ -150,13 +164,14 @@ export function AutomationInThread({
           fromSchedule
           agents={agents}
           stage="proposed"
+          memory={`automation:${itemId}`}
           onChange={(changed) =>
             act(
-              () => actions.change(id, changed),
-              (was) => ({ ...was, definition: changed }),
+              () => change(changed),
+              (was) => ({ ...was, ...definedAs(was, changed) }),
             )
           }
-          onTryOnce={() => act(() => actions.runNow(id, itemId, seen))}
+          onTryOnce={() => act(afterChange(() => actions.runNow(id, itemId, seen)))}
           onTurnOn={turnOn}
           busy={pressed}
         />

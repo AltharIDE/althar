@@ -1,5 +1,7 @@
 import { useId } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { TitleBar, type TitleBarWindow } from '../../chrome/TitleBar/TitleBar'
 import type { WindowControls } from '../../chrome/WindowButtons/WindowButtons'
 import { Logo } from '../../foundations/Logo/Logo'
@@ -14,27 +16,9 @@ import s from './ApiVersionMismatch.module.css'
  * try again once they are.
  */
 
-export interface ApiVersionMismatchText {
-  title: string
-  /** Names both versions. */
-  versions: (window: number | null, runtime: number) => string
-  /** What to do, after the versions. */
-  later: string
-  /** Quits Althar, runtime and all, so the next open starts both from the same version. */
-  quit: string
-  retry: string
-}
+export type ApiVersionMismatchText = Words['kit']['screens']['apiVersionMismatch']
 
-export const apiVersionMismatchText: ApiVersionMismatchText = {
-  title: 'This window and its runtime don’t match',
-  versions: (window, runtime) =>
-    window === null
-      ? `The window didn’t say which API version it speaks; the runtime serves version ${runtime}.`
-      : `The window speaks API version ${window}; the runtime serves version ${runtime}.`,
-  later: 'Quit Althar and open it again. If this stays, reinstall it so both come from the same version.',
-  quit: 'Quit Althar',
-  retry: 'Try again',
-}
+export const apiVersionMismatchText: ApiVersionMismatchText = words.kit.screens.apiVersionMismatch
 
 export interface ApiVersionMismatchProps {
   /** The API version the window speaks; null where the runtime was told none. */

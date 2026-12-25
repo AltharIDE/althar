@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 /*
  * How a model is named where several agents' models meet: the window's
  * pickers, and what Althar says in a thread when work moves to another
@@ -6,7 +8,7 @@
  */
 
 /** An agent's own default, as it names it ("Default (recommended)"), or an agent whose models aren't known. */
-export const agentDefaultName = (agent: string) => `${agent} default`
+export const agentDefaultName = (agent: string) => words.errors.work.agentDefault(agent)
 
 /** The family a name leaves out, from the model's id: `GPT-` for gpt-6-sol, which its agent calls "6 Sol". */
 const familyOf = (id: string): string | undefined => {

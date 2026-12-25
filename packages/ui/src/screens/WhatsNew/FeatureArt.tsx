@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -14,6 +16,7 @@ import l from './WhatsNew.module.css'
 export type FeatureArtKey = 'computer-use' | 'artifacts' | 'goals' | 'agents' | 'terminals' | 'bring-in'
 
 export function FeatureArt({ of }: { of: FeatureArtKey }) {
+  const t = words.kit.screens.featureArt
   if (of === 'computer-use')
     return (
       <div className={l.artAsk} aria-hidden="true">
@@ -21,15 +24,15 @@ export function FeatureArt({ of }: { of: FeatureArtKey }) {
           <Icon name="viewport" size={15} />
         </span>
         <span className={l.askWords}>
-          <b>Use Simulator and Safari?</b>
-          <span>This turn</span>
+          <b>{t.ask}</b>
+          <span>{t.thisTurn}</span>
         </span>
         <span className={l.askWays}>
           <Button size="small" variant="quiet" tabIndex={-1}>
-            Deny
+            {t.deny}
           </Button>
           <Button size="small" variant="signal" tabIndex={-1}>
-            Allow once
+            {t.allowOnce}
           </Button>
         </span>
       </div>
@@ -45,7 +48,7 @@ export function FeatureArt({ of }: { of: FeatureArtKey }) {
         </div>
         <div className={l.said}>
           <span className={l.saidPin}>1</span>
-          <span>Bigger price, less copy</span>
+          <span>{t.comment}</span>
         </div>
         <Icon name="arrow" size={14} className={l.into} />
         <code className={l.next}>
@@ -57,7 +60,8 @@ export function FeatureArt({ of }: { of: FeatureArtKey }) {
   if (of === 'goals')
     return (
       <div className={l.artGoal} aria-hidden="true">
-        <span className={l.slash}>/goal</span> ship the pricing page
+        {/* oxlint-disable-next-line althar/worded -- the command, typed as it is */}
+        <span className={l.slash}>/goal</span> {t.goal}
       </div>
     )
   if (of === 'agents')
@@ -76,8 +80,10 @@ export function FeatureArt({ of }: { of: FeatureArtKey }) {
   if (of === 'terminals')
     return (
       <pre className={l.artTerm} aria-hidden="true">
+        {/* oxlint-disable-next-line althar/worded -- a command */}
         <span className={l.prompt}>$</span> bun run dev{'\n'}
-        <span className={l.dim}> ready on</span> localhost:5173{'\n'}
+        {/* oxlint-disable-next-line althar/worded -- an address */}
+        <span className={l.dim}> {t.readyOn}</span> localhost:5173{'\n'}
         <span className={l.prompt}>$</span> <span className={l.caret} />
       </pre>
     )
@@ -87,7 +93,7 @@ export function FeatureArt({ of }: { of: FeatureArtKey }) {
         <BrandMark key={brand} brand={brand} size={18} />
       ))}
       <Icon name="arrow" size={14} className={l.into} />
-      <span className={l.intoTask}>Tasks</span>
+      <span className={l.intoTask}>{t.tasks}</span>
     </div>
   )
 }

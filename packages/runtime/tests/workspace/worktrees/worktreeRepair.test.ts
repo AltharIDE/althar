@@ -17,7 +17,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { repository, runtime, until } from '../../support/support'
 
 /*
- * Worktrees whose link to their repository broke (decisions: workspaces-and-runs, A worktree whose link broke): a `.git` file
+ * Worktrees whose link to their repository broke (decisions: folders-and-runs, A worktree whose link broke): a `.git` file
  * naming a place that isn't there, one naming where the repository was
  * before it moved, a repository whose record of a worktree names another
  * place, and the same with relative paths. Git can't open the first ones;
@@ -240,11 +240,11 @@ const tasks = (titles: ReadonlyArray<string>) =>
     const sql = yield* SqlClient.SqlClient
     const root = repository()
     const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: root })
-    const made: Array<{ root: string; taskId: string; threadId: string; workspaceId: string; worktree: string }> = []
+    const made: Array<{ root: string; taskId: string; threadId: string; folderId: string; worktree: string }> = []
     for (const title of titles) {
       const task = yield* projects.createTask({ envelope: yield* Runtime.envelope('task.create', {}), projectId: project.projectId, title })
-      const [workspace] = yield* sql<{ id: string; path: string }>`SELECT id, path FROM workspaces WHERE task_id = ${task.taskId}`
-      made.push({ root, taskId: task.taskId, threadId: task.threadId, workspaceId: workspace?.id ?? '', worktree: workspace?.path ?? '' })
+      const [folder] = yield* sql<{ id: string; path: string }>`SELECT id, path FROM folders WHERE task_id = ${task.taskId}`
+      made.push({ root, taskId: task.taskId, threadId: task.threadId, folderId: folder?.id ?? '', worktree: folder?.path ?? '' })
     }
     return made
   })
@@ -263,11 +263,11 @@ const folderLines = (threadId: string) =>
       .filter((notice) => /link to the repository|link repaired|is linked to another/.test(notice.title))
   })
 
-const factsOf = (workspaceId: string) =>
+const factsOf = (folderId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const rows = yield* sql<{ type: string; payload: string }>`
-      SELECT type, payload FROM record_events WHERE aggregate_id = ${workspaceId} AND type LIKE 'workspace.repair%' ORDER BY rowid`
+      SELECT type, payload FROM record_events WHERE aggregate_id = ${folderId} AND type LIKE 'folder.repair%' ORDER BY rowid`
     return rows.map((row) => ({ type: row.type, payload: JSON.parse(row.payload) as Record<string, unknown> }))
   })
 
@@ -284,8 +284,8 @@ describe('a task’s worktree whose link broke, in the runtime', () => {
       assert.strictEqual(line?.title, 'Folder link repaired')
       assert.strictEqual(line?.severity, 'info')
       assert.strictEqual(line?.role, 'folder')
-      const [recorded] = yield* factsOf(task.workspaceId)
-      assert.strictEqual(recorded?.type, 'workspace.repaired')
+      const [recorded] = yield* factsOf(task.folderId)
+      assert.strictEqual(recorded?.type, 'folder.repaired')
       assert.deepInclude(recorded?.payload, { folder: task.worktree, copy: false, why: 'gitdir' })
     }).pipe(Effect.provide(withRepair())),
   )
@@ -306,7 +306,7 @@ describe('a task’s worktree whose link broke, in the runtime', () => {
           lines.map((line) => line.title),
           ['Folder link repaired'],
         )
-        assert.strictEqual((yield* factsOf(task.workspaceId))[0]?.type, 'workspace.repaired')
+        assert.strictEqual((yield* factsOf(task.folderId))[0]?.type, 'folder.repaired')
       }
     }).pipe(Effect.provide(withRepair())),
   )
@@ -381,7 +381,7 @@ describe('a task’s worktree whose link broke, in the runtime', () => {
       // A warning of Althar's in the thread, not a line across it as a repaired folder is.
       assert.strictEqual(line?.severity, 'warning')
       assert.isUndefined(line?.role)
-      assert.strictEqual((yield* factsOf(task.workspaceId))[0]?.type, 'workspace.repair_failed')
+      assert.strictEqual((yield* factsOf(task.folderId))[0]?.type, 'folder.repair_failed')
       // Not tried again on the next command that fails there.
       yield* Effect.flip(runtimeGit(task.worktree, 'status'))
       assert.lengthOf(yield* folderLines(task.threadId), 1)
@@ -405,7 +405,7 @@ describe('a task’s worktree whose link broke, in the runtime', () => {
       assert.match(line?.title ?? '', /^This task’s folder is linked to another copy, at .+, so Althar left both as they are\.$/)
       assert.strictEqual(line?.description, 'If that copy is from an old profile, remove it and restart Althar.')
       assert.strictEqual(line?.severity, 'warning')
-      assert.strictEqual((yield* factsOf(moved!.workspaceId))[0]?.type, 'workspace.repair_failed')
+      assert.strictEqual((yield* factsOf(moved!.folderId))[0]?.type, 'folder.repair_failed')
       assert.lengthOf(yield* folderLines(live!.threadId), 0)
     }).pipe(Effect.provide(withRepair())),
   )
@@ -453,8 +453,8 @@ describe('a task’s worktree whose link broke, in the runtime', () => {
         ['Could not repair a worktree’s link to its repository'],
       )
       assert.deepStrictEqual(
-        (yield* factsOf(task.workspaceId)).map((one) => one.type),
-        ['workspace.repair_failed'],
+        (yield* factsOf(task.folderId)).map((one) => one.type),
+        ['folder.repair_failed'],
       )
     }).pipe(Effect.provide(withRepair())),
   )

@@ -1,28 +1,38 @@
+import { words } from '@althar/words'
 import type { ProjectSummary, SearchDocument, ThreadSnapshot } from '@althar/contracts'
 import { modKey, Room } from '@althar/ui/foundations'
 import { SHORTCUT as DICTATE } from '../../shared/dictation/text'
 import { sectionText } from '../settings/setting/sections'
 import type { Context, Entry, Act, Go, Stand } from './model'
 
+const text = words.app.projects.finderEntries
+
+/** The states an issue's tracker names that are finished with. */
+const FINISHED = new Set(['Merged', 'Done', 'Abandoned'])
+
 const STANDS: Readonly<Record<string, Stand>> = {
-  running: { word: 'Running', tone: 'live' },
-  waiting: { word: 'Needs you', tone: 'signal' },
-  ready: { word: 'Ready', tone: 'signal' },
-  planned: { word: 'Planned', tone: 'quiet' },
-  held: { word: 'Held', tone: 'quiet' },
-  stopped: { word: 'Stopped', tone: 'quiet' },
-  kept: { word: 'Kept for later', tone: 'quiet' },
-  done: { word: 'Done', tone: 'quiet' },
-  abandoned: { word: 'Abandoned', tone: 'quiet' },
-  open: { word: 'Open', tone: 'quiet' },
-  draft: { word: 'Draft', tone: 'quiet' },
-  merged: { word: 'Merged', tone: 'quiet' },
-  closed: { word: 'Closed', tone: 'quiet' },
+  running: { word: text.stands.running, tone: 'live' },
+  waiting: { word: text.stands.waiting, tone: 'signal' },
+  ready: { word: text.stands.ready, tone: 'signal' },
+  planned: { word: text.stands.planned, tone: 'quiet' },
+  held: { word: text.stands.held, tone: 'quiet' },
+  stopped: { word: text.stands.stopped, tone: 'quiet' },
+  kept: { word: text.stands.kept, tone: 'quiet' },
+  done: { word: text.stands.done, tone: 'quiet', over: true },
+  abandoned: { word: text.stands.abandoned, tone: 'quiet', over: true },
+  open: { word: text.stands.open, tone: 'quiet' },
+  draft: { word: text.stands.draft, tone: 'quiet' },
+  merged: { word: text.stands.merged, tone: 'quiet', over: true },
+  closed: { word: text.stands.closed, tone: 'quiet' },
 }
 
 /** Where a row stands: a task's or pull request's state in the app's words, an issue's in its tracker's own. */
 const standOf = (doc: SearchDocument): Stand | undefined =>
-  doc.kind === 'issue' ? (doc.state === '' ? undefined : { word: doc.state, tone: 'quiet' }) : STANDS[doc.state]
+  doc.kind === 'issue'
+    ? doc.state === ''
+      ? undefined
+      : { word: doc.state, tone: 'quiet', ...(FINISHED.has(doc.state) ? { over: true } : {}) }
+    : STANDS[doc.state]
 
 /** Stable identities for opening, folding a linked item into its task, and usage. */
 const documentEntry = (doc: SearchDocument, projects: ReadonlyArray<ProjectSummary>): Entry => {
@@ -38,13 +48,18 @@ const documentEntry = (doc: SearchDocument, projects: ReadonlyArray<ProjectSumma
             ...(doc.itemId === null || doc.threadId === null ? {} : { at: doc.itemId, threadId: doc.threadId }),
           }
         : { to: 'task', slug: doc.threadId ?? '', ...(doc.itemId === null ? {} : { at: doc.itemId }) }
-  const acts: Array<Act> = [{ id: 'open', title: doc.kind === 'said' ? 'Open the thread here' : 'Open', icon: 'arrow', go }]
-  if (doc.url !== null) acts.push({ id: 'host', title: 'Open on its host', icon: 'external', go: { to: 'external', url: doc.url } })
-  acts.push({ id: 'copy', title: 'Copy', icon: 'copy', go: { to: 'copy', text: doc.url ?? (doc.kind === 'task' ? doc.ref : doc.title) } })
+  const acts: Array<Act> = [{ id: 'open', title: doc.kind === 'said' ? text.openHere : text.open, icon: 'arrow', go }]
+  if (doc.url !== null) acts.push({ id: 'host', title: text.openOnHost, icon: 'external', go: { to: 'external', url: doc.url } })
+  acts.push({
+    id: 'copy',
+    title: text.copy,
+    icon: 'copy',
+    go: { to: 'copy', text: doc.url ?? (doc.kind === 'task' ? doc.ref : doc.title) },
+  })
   if (doc.kind === 'task' && doc.state === 'running')
-    acts.push({ id: 'stop', title: 'Stop task', icon: 'stop', danger: true, go: { to: 'command', command: 'stop', taskId: doc.taskId! } })
+    acts.push({ id: 'stop', title: text.stop, icon: 'stop', danger: true, go: { to: 'command', command: 'stop', taskId: doc.taskId! } })
   if (doc.kind === 'task' && doc.state === 'stopped')
-    acts.push({ id: 'resume', title: 'Resume task', icon: 'play', go: { to: 'command', command: 'resume', taskId: doc.taskId! } })
+    acts.push({ id: 'resume', title: text.resume, icon: 'play', go: { to: 'command', command: 'resume', taskId: doc.taskId! } })
   return {
     id: doc.id,
     kind: doc.kind,
@@ -83,7 +98,7 @@ export const withTaskActions = (entries: ReadonlyArray<Entry>, snapshot: ThreadS
       if (call.kind === 'permission')
         acts.push({
           id: `allow:${call.id}`,
-          title: `Allow ${call.command ?? call.title}`,
+          title: text.allow(call.command ?? call.title),
           icon: 'check',
           go: { to: 'allow', attentionId: call.id },
         })
@@ -92,7 +107,7 @@ export const withTaskActions = (entries: ReadonlyArray<Entry>, snapshot: ThreadS
         if (change.state === 'open' && change.head !== null && change.queued !== true)
           acts.push({
             id: `merge:${change.url}`,
-            title: `Merge ${change.prefix}${change.number}`,
+            title: text.merge(`${change.prefix}${change.number}`),
             icon: 'after',
             go: { to: 'merge', taskId: snapshot.task.id, head: change.head, url: change.url },
           })
@@ -101,7 +116,7 @@ export const withTaskActions = (entries: ReadonlyArray<Entry>, snapshot: ThreadS
       if (snapshot.task.actions.includes(action))
         acts.push({
           id: action,
-          title: action === 'stop' ? 'Stop task' : 'Resume task',
+          title: action === 'stop' ? text.stop : text.resume,
           icon: action === 'stop' ? 'stop' : 'play',
           danger: action === 'stop',
           go: { to: 'command', command: action, taskId: snapshot.task.id },
@@ -135,7 +150,7 @@ export const entriesFor = (
   )
   const project = projects.find((one) => one.id === context.project)
   const places: Entry[] = [
-    { id: 'place:home', kind: 'place', title: 'Home', icon: 'work', scope: 'app', shortcut: modKey('1'), go: { to: 'home' } },
+    { id: 'place:home', kind: 'place', title: text.home, icon: 'work', scope: 'app', shortcut: modKey('1'), go: { to: 'home' } },
     ...projects.map((one): Entry => ({
       id: `project:${one.id}`,
       kind: 'place',
@@ -145,20 +160,20 @@ export const entriesFor = (
       projectName: one.name,
       go: { to: 'project', project: one.id },
     })),
-    ...Object.entries(sectionText).map(([section, text]): Entry => ({
+    ...Object.entries(sectionText).map(([section, about]): Entry => ({
       id: `settings:${section}`,
       kind: 'place',
-      title: text.title,
-      icon: text.icon,
-      also: 'settings preferences',
-      facts: ['Settings'],
+      title: about.title,
+      icon: about.icon,
+      also: text.settingsKeywords,
+      facts: [text.settings],
       scope: 'app',
       go: { to: 'settings', section },
     })),
     {
       id: 'command:new-project',
       kind: 'action',
-      title: 'New project',
+      title: text.newProject,
       icon: 'plus',
       shortcut: modKey('N'),
       scope: 'app',
@@ -167,7 +182,7 @@ export const entriesFor = (
     {
       id: 'command:usage',
       kind: 'action',
-      title: 'Plan usage',
+      title: text.planUsage,
       icon: 'load',
       shortcut: modKey('U'),
       scope: 'app',
@@ -176,9 +191,9 @@ export const entriesFor = (
     {
       id: 'command:dictate',
       kind: 'action',
-      title: 'Dictate',
+      title: text.dictate,
       icon: 'mic',
-      also: 'voice speak microphone talk',
+      also: text.dictateKeywords,
       shortcut: DICTATE,
       scope: 'app',
       go: { to: 'command', command: 'dictate' },
@@ -186,11 +201,11 @@ export const entriesFor = (
   ]
   if (project !== undefined) {
     for (const [room, title, icon] of [
-      [Room.Board, 'Board', 'list'],
-      [Room.Talk, 'Conversation', 'comment'],
-      [Room.Artifacts, 'Artifacts', 'canvas'],
-      [Room.Automations, 'Automations', 'automation'],
-      [Room.Settings, 'Project settings', 'gear'],
+      [Room.Board, text.board, 'list'],
+      [Room.Talk, text.conversation, 'comment'],
+      [Room.Artifacts, text.artifacts, 'canvas'],
+      [Room.Automations, text.automations, 'automation'],
+      [Room.Settings, text.projectSettings, 'gear'],
     ] as const)
       places.push({
         id: `place:${project.id}:${room}`,
@@ -205,7 +220,7 @@ export const entriesFor = (
     places.push({
       id: 'command:ask',
       kind: 'action',
-      title: 'Ask the coordinator',
+      title: text.ask,
       icon: 'comment',
       scope: 'project',
       go: { to: 'ask', project: project.id, text: '' },
@@ -239,8 +254,8 @@ export const entriesFor = (
           facts: [path],
           go: { to: 'file', threadId: fileThread, path },
           acts: [
-            { id: 'open', title: 'Open in editor', icon: 'external', go: { to: 'file', threadId: fileThread, path } },
-            { id: 'copy', title: 'Copy path', icon: 'copy', go: { to: 'copy', text: path } },
+            { id: 'open', title: text.openInEditor, icon: 'external', go: { to: 'file', threadId: fileThread, path } },
+            { id: 'copy', title: text.copyPath, icon: 'copy', go: { to: 'copy', text: path } },
           ],
         }))),
   ]

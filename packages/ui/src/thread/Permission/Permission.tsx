@@ -1,5 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -7,6 +10,7 @@ import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { AllowedBy, Decision, PermissionScope, unreachable } from '../../foundations/vocabulary'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
+import { halfWritten, useHalfWritten } from '../../lib/dom/halfWritten'
 import { Button } from '../../primitives/Button/Button'
 import { Code } from '../../primitives/Code/Code'
 import { Field } from '../../primitives/Field/Field'
@@ -16,7 +20,7 @@ import { Select } from '../../primitives/Select/Select'
 import { AskAnswered, AskCard, AskFoot, AskNote } from '../../primitives/Ask/Ask'
 import s from './Permission.module.css'
 import { Rhythm } from '../../lib/dom/rhythm'
-import { focusQuietly } from '../../lib/dom/focusQuietly'
+import { focusIsIdle, focusQuietly } from '../../lib/dom/focusQuietly'
 import { MOTION, reducedMotion } from '../../lib/motion/motion'
 
 /*
@@ -97,6 +101,12 @@ export interface PermissionRequest {
    * "always": it asks each time.
    */
   irreversible?: IrreversibleWords
+  /** What the person wrote with a no that didn't go through: the no picked again, the words there to send. */
+  unsent?: string
+  /** What the person is writing with a no is kept under this name while it isn't drawn, its own among every card's. */
+  memory?: string
+  /** How many of the person's answers to it didn't go through: one more, and it waits in its stack again. */
+  refused?: number
 }
 
 /** Where a call that can't be undone goes: one of the person's MCP servers, by name and mark, and its tool; or a command. */
@@ -157,85 +167,9 @@ export function offersFor(request: Pick<PermissionRequest, 'offers' | 'prefix' |
   })
 }
 
-export interface PermissionText {
-  kicker: string
-  /** The command asked for, as the name of its block, which scrolls where it is long. */
-  command: string
-  position: (pos: number, total: number) => string
-  legend: string
-  /** Each answer, as an option. */
-  option: Record<Decision, string>
-  /** Each answer, once given. */
-  decided: Record<Decision, string>
-  scopeLabel: string
-  /** The same, for never allow. */
-  neverScopeLabel: string
-  prefixOption: (prefix: string) => string
-  prefixSaid: (prefix: ReactNode) => ReactNode
-  exact: string
-  inProject: (project: string) => string
-  savedTo: (project: string) => string
-  instead: string
-  insteadPlaceholder: string
-  allow: string
-  deny: string
-  allowAll: (n: number) => string
-  keys: (n: number) => string
-  undo: string
-  stackDone: (allowed: number, denied: number) => string
-  allowedCount: (n: number) => string
-  allowedWho: (byRules: number, byLead: number, project: string) => string
-  /** After an answer someone else gave. */
-  answeredByRule: (rule: string) => string
-  answeredByLead: string
-  /** The kicker of a card that can't be undone. */
-  irreversible: string
-  /** Its no, on the button and once said. */
-  notNow: string
-  notNowSaid: string
-}
+export type PermissionText = Words['kit']['thread']['permission']
 
-export const permissionText: PermissionText = {
-  kicker: 'Needs your permission',
-  command: 'The command, in full',
-  position: (pos, total) => `${pos} of ${total}`,
-  legend: 'Your answer',
-  option: {
-    [Decision.AllowOnce]: 'Yes, this once',
-    [Decision.AllowAlways]: 'Yes, and always allow',
-    [Decision.Deny]: 'No, and say what to do instead',
-    [Decision.DenyAlways]: 'No, and never allow',
-  },
-  decided: {
-    [Decision.AllowOnce]: 'Allowed once',
-    [Decision.AllowAlways]: 'Allowed always',
-    [Decision.Deny]: 'Denied',
-    [Decision.DenyAlways]: 'Denied always',
-  },
-  scopeLabel: 'What to always allow',
-  neverScopeLabel: 'What to never allow',
-  prefixOption: (p) => `commands starting “${p}”`,
-  prefixSaid: (p) => <>commands starting {p}</>,
-  exact: 'this exact command',
-  inProject: (project) => `in ${project}`,
-  savedTo: (project) => `saved to ${project} rules`,
-  instead: 'What to do instead',
-  insteadPlaceholder: 'Say what to do instead',
-  allow: 'Allow',
-  deny: 'Deny',
-  allowAll: (n) => `Allow all ${n}`,
-  keys: (n) => `1–${n} to choose`,
-  undo: 'Undo',
-  stackDone: (allowed, denied) => `Allowed ${allowed}${denied > 0 ? `, denied ${denied}` : ''}`,
-  allowedCount: (n) => `Allowed ${n} requests`,
-  allowedWho: (rules, lead, project) =>
-    [rules > 0 && `${rules} by ${project}’s rules`, lead > 0 && `${lead} by the lead`].filter(Boolean).join(', '),
-  answeredByRule: (rule) => `by ${rule}`,
-  answeredByLead: 'by the lead',
-  irreversible: 'Can’t be undone',
-  notNow: 'Not now',
-  notNowSaid: 'Not now.',
-}
+export const permissionText: PermissionText = words.kit.thread.permission
 
 const OFFERS: readonly Decision[] = [Decision.AllowOnce, Decision.AllowAlways, Decision.Deny]
 
@@ -243,7 +177,7 @@ const OFFERS: readonly Decision[] = [Decision.AllowOnce, Decision.AllowAlways, D
 export function scopeSaid(scope: PermissionScope, request: Pick<PermissionRequest, 'prefix' | 'kind'>, t: PermissionText): ReactNode {
   switch (scope) {
     case PermissionScope.Prefix:
-      return request.prefix ? t.prefixSaid(<Code>{request.prefix}</Code>) : t.exact
+      return request.prefix ? inOrder(t.prefixSaid(<Code key="prefix">{request.prefix}</Code>)) : t.exact
     case PermissionScope.Exact:
       return t.exact
     case PermissionScope.Kind:
@@ -261,12 +195,6 @@ type Phase = null | 'beat' | 'out' | 'outNo'
  * only while focus is nowhere else, so typing in another field never is.
  */
 export type PermissionFocus = boolean | 'idle'
-
-/** Focus is on the page itself, with no dialog open and no text selected: nothing the person is at that a card would take focus from. */
-const focusIsIdle = () =>
-  (document.activeElement === null || document.activeElement === document.body) &&
-  document.querySelector('dialog[open], [aria-modal="true"]') === null &&
-  (window.getSelection()?.isCollapsed ?? true)
 
 interface CardProps extends PermissionRequest {
   project: string
@@ -294,6 +222,8 @@ function Card({
   offers: asked,
   scopes: allowed,
   irreversible,
+  unsent,
+  memory,
   project,
   defaultDecision,
   defaultScope = PermissionScope.Exact,
@@ -306,20 +236,24 @@ function Card({
   t,
 }: CardProps) {
   const offers = offersFor({ prefix, kind, ...(asked ? { offers: asked } : {}), ...(allowed ? { scopes: allowed } : {}) })
-  const [pick, setPick] = useState<Decision>(
-    defaultDecision !== undefined && offers.includes(defaultDecision) ? defaultDecision : (offers[0] ?? Decision.AllowOnce),
-  )
+  const [again] = useState(() => unsent ?? halfWritten<string>(memory))
+  const starts = again === undefined ? defaultDecision : Decision.Deny
+  const [pick, setPick] = useState<Decision>(starts !== undefined && offers.includes(starts) ? starts : (offers[0] ?? Decision.AllowOnce))
   const [scope, setScope] = useState(defaultScope)
-  const [note, setNote] = useState('')
+  const [note, setNote] = useState(again ?? '')
   const name = useId()
   const title = useId()
   const noteField = useRef<HTMLInputElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const denying = pick === Decision.Deny
+  useHalfWritten(memory, !denying || phase || note.trim() === '' ? undefined : note)
   const no = refuses(pick)
 
+  // Its field takes focus as the no is picked; with the words given back, only while nothing else has it.
+  const givenBack = useRef(again !== undefined)
   useEffect(() => {
-    if (denying) focusQuietly(noteField.current)
+    if (!denying) givenBack.current = false
+    else if (!givenBack.current || focusIsIdle()) focusQuietly(noteField.current)
   }, [denying])
 
   // Once, as it first shows: on the answer picked, so Enter gives it. Just after the commit, as AskAnswered focuses.
@@ -660,11 +594,7 @@ function By({ who, t }: { who: AnsweredBy; t: PermissionText }) {
     case AllowedBy.Rule:
       return <AskNote>· {t.answeredByRule(who.rule)}</AskNote>
     case AllowedBy.Lead:
-      return (
-        <AskNote>
-          · {t.answeredByLead} <Model model={who.lead} short />
-        </AskNote>
-      )
+      return <AskNote>· {inOrder(t.answeredByLead(<Model key="lead" model={who.lead} short />))}</AskNote>
     default:
       return unreachable(who)
   }
@@ -814,21 +744,41 @@ export interface PermissionsProps {
  * underneath, so you know how many are coming. A stack forms only when steps
  * run side by side; each answer still goes back to its own agent. Requests
  * are followed by id, so one that arrives or is answered elsewhere does not
- * shift the others. Allow all allows each once, never always, and the card
+ * shift the others; nor does one whose answer didn't go through (`refused`),
+ * which waits again behind the card in front, whatever is being written
+ * there. Allow all allows each once, never always, and the card
  * in front beats once for all of them. A stack of one folds as one card
  * does.
  */
 export function Permissions({ items, project, onAnswer, onUndo, focusOnMount, className, text }: PermissionsProps) {
   const t = { ...permissionText, ...text }
-  const [answers, setAnswers] = useState<ReadonlyMap<string, PermissionAnswer>>(new Map())
+  /* each with how many before it hadn't gone through: one more since, and it is no answer */
+  const [kept, setAnswers] = useState<ReadonlyMap<string, { answer: PermissionAnswer; refused: number }>>(new Map())
+  const answers = new Map(
+    items.flatMap((it) => {
+      const one = kept.get(it.id)
+      return one !== undefined && one.refused === (it.refused ?? 0) ? [[it.id, one.answer] as const] : []
+    }),
+  )
+  /* the card that came to the front as the last was answered: it stays there */
+  const [front, setFront] = useState<string | null>(null)
   const [answeredHere, setAnsweredHere] = useState(false)
   const [phase, leave] = useExit()
   /* the card on screen stays until its motion is done, even though its answer is recorded */
-  const [leavingId, setLeavingId] = useState<string | null>(null)
+  const [left, setLeavingId] = useState<string | null>(null)
+  /* unless it didn't go through meanwhile: then it is there to answer at once */
+  const leavingId = left !== null && answers.has(left) ? left : null
   const waiting = items.filter((it) => !answers.has(it.id) || it.id === leavingId)
-  const current = waiting[0]
+  const current = waiting.find((it) => it.id === leavingId) ?? waiting.find((it) => it.id === front) ?? waiting[0]
   const record = (next: ReadonlyMap<string, PermissionAnswer>, id: string, denied: boolean) => {
-    setAnswers(next)
+    setAnswers(
+      new Map(
+        items.flatMap((it) =>
+          next.has(it.id) ? [[it.id, { answer: next.get(it.id) as PermissionAnswer, refused: it.refused ?? 0 }] as const] : [],
+        ),
+      ),
+    )
+    setFront(items.find((it) => !next.has(it.id))?.id ?? null)
     setAnsweredHere(true)
     setLeavingId(id)
     leave(denied, () => setLeavingId(null))
@@ -924,16 +874,12 @@ export type AllowedItem = { id: string; /** The step it came from, where there a
   | { by: AllowedBy.Lead; /** The lead that allowed it, and why. */ lead: ModelInfo; why: string }
 )
 
-function Who({ item }: { item: AllowedItem }) {
+function Who({ item, t }: { item: AllowedItem; t: PermissionText }) {
   switch (item.by) {
     case AllowedBy.Rule:
       return <>{item.rule}</>
     case AllowedBy.Lead:
-      return (
-        <>
-          <Model model={item.lead} short />: {item.why}
-        </>
-      )
+      return inOrder(t.allowedByLead(<Model key="lead" model={item.lead} short />, item.why))
     default:
       return unreachable(item)
   }
@@ -967,7 +913,7 @@ export function Allowed({ items, project, text, ...disclosure }: AllowedProps) {
               {it.step !== undefined && <span className={s.allowedStep}>{it.step}</span>}
               <code className={s.allowedCmd}>{it.cmd}</code>
               <span className={s.allowedBy}>
-                <Who item={it} />
+                <Who item={it} t={t} />
               </span>
             </li>
           ))}

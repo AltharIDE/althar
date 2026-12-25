@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { Problem } from '@althar/ui/primitives'
 import { useEffect, useState } from 'react'
 
@@ -14,11 +15,20 @@ import { platform } from '../../shared/words/device'
 import { PartPending } from '../../shared/window/Pending'
 import { usePreferences } from '../../shared/window/usePreferences'
 import { useNow } from '../../shared/words/time'
-import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
+import { farText, WorkspaceHolds, type Unshown } from '../workspaces/WorkspaceHolds'
 import { AutomationCardOf } from './AutomationCardOf'
-import { type AutomationModel, type AutomationsModel, useAutomation, useAutomations, useNewAutomation } from './useAutomations'
+import {
+  type AutomationModel,
+  type AutomationsModel,
+  reviewOptions,
+  reviewWork,
+  useAutomation,
+  useAutomations,
+  useNewAutomation,
+} from './useAutomations'
 import {
   activeRun,
+  comesIn,
   endsInPullRequest,
   inOrder,
   knownDefinition,
@@ -27,10 +37,12 @@ import {
   markOf,
   minuteChoices,
   REVIEW_SCOPE,
+  scopedOn,
   type Starter,
   STARTERS,
   standingOf,
-  text as words,
+  text as automationText,
+  triggerOf,
   whenWords,
 } from './words'
 import s from './Automations.module.css'
@@ -45,13 +57,7 @@ import s from './Automations.module.css'
  * to have it so, where the system can.
  */
 
-export const text = {
-  reading: 'Reading the automations',
-  readingOne: 'Reading the automation',
-  where: 'Only while Althar is open.',
-  /** Paused itself, where the runtime didn't say why. */
-  why: 'Its last runs failed.',
-}
+export const text = words.app.projects.automationsView
 
 /** The system lets Althar open at login: a Mac, and Windows. */
 const opensAtLogin = platform === 'darwin' || platform === 'win32'
@@ -63,6 +69,7 @@ const tileOf = (one: HeardAutomationSummary, allPaused: boolean, now: Date): Aut
     id: one.id,
     name: one.name,
     when: whenWords(one.schedule),
+    trigger: triggerOf(one.schedule),
     standing: standing.words,
     tone: standing.tone,
     paused: standing.paused,
@@ -82,8 +89,8 @@ interface Posts {
 const postsLimit = (posts: Posts): AutomationLimit => ({
   id: 'posts',
   kind: 'switch',
-  title: words.postsReviews,
-  note: words.postsReviewsNote,
+  title: automationText.postsReviews,
+  note: automationText.postsReviewsNote,
   on: posts.on,
   onChange: posts.set,
 })
@@ -94,24 +101,32 @@ const limitsOf = (
   change: (definition: AutomationDefinition) => void,
   posts?: Posts,
 ): ReadonlyArray<AutomationLimit> => [
-  ...(definition.work.kind === 'review'
+  // Which pull requests a review takes, and again on new pushes, only at a time or as each opens.
+  ...(definition.work.kind === 'review' && scopedOn(definition.schedule)
     ? [
         {
           id: 'reviewScope',
           kind: 'select' as const,
-          title: words.reviewScope,
+          title: automationText.reviewScope,
           value: definition.work.reviewRequested ? 'requested' : 'all',
           options: REVIEW_SCOPE,
           onChange: (value: string) =>
-            change({ ...definition, work: value === 'requested' ? { kind: 'review', reviewRequested: true } : { kind: 'review' } }),
+            change({ ...definition, work: reviewWork({ ...reviewOptions(definition.work), requested: value === 'requested' }) }),
+        },
+        {
+          id: 'newPushes',
+          kind: 'switch' as const,
+          title: automationText.newPushes,
+          on: definition.work.newPushes === true,
+          onChange: (on: boolean) => change({ ...definition, work: reviewWork({ ...reviewOptions(definition.work), pushes: on }) }),
         },
       ]
     : []),
   {
     id: 'allow',
     kind: 'switch',
-    title: words.allowEverything,
-    note: words.allowEverythingNote,
+    title: automationText.allowEverything,
+    note: automationText.allowEverythingNote,
     on: definition.allowEverything,
     onChange: (on) => change({ ...definition, allowEverything: on }),
   },
@@ -119,24 +134,29 @@ const limitsOf = (
   {
     id: 'minutes',
     kind: 'select',
-    title: words.stopsAfter,
+    title: automationText.stopsAfter,
     value: String(definition.minutes),
     options: minuteChoices(definition.minutes),
     onChange: (value) => change({ ...definition, minutes: Number(value) }),
   },
-  {
-    id: 'late',
-    kind: 'select',
-    title: words.asleep,
-    note: words.asleepNote,
-    value: definition.late,
-    options: LATE,
-    onChange: (value) => change({ ...definition, late: value === 'skip' ? 'skip' : 'once' }),
-  },
-  { id: 'places', kind: 'words', title: words.places, words: words.placesWords },
-  { id: 'fails', kind: 'words', title: words.fails, words: words.failsWords },
+  // One that runs as something happens finds what happened while the computer slept once it wakes: nothing to choose.
+  ...(comesIn(definition.schedule)
+    ? []
+    : [
+        {
+          id: 'late',
+          kind: 'select' as const,
+          title: automationText.asleep,
+          note: automationText.asleepNote,
+          value: definition.late,
+          options: LATE,
+          onChange: (value: string) => change({ ...definition, late: value === 'skip' ? 'skip' : 'once' }),
+        },
+      ]),
+  { id: 'places', kind: 'words', title: automationText.places, words: automationText.placesWords },
+  { id: 'fails', kind: 'words', title: automationText.fails, words: automationText.failsWords },
   ...(endsInPullRequest(definition.work)
-    ? [{ id: 'pullRequests', kind: 'words' as const, title: words.pullRequests, words: words.pullRequestsWords }]
+    ? [{ id: 'pullRequests', kind: 'words' as const, title: automationText.pullRequests, words: automationText.pullRequestsWords }]
     : []),
 ]
 
@@ -147,7 +167,7 @@ const limitsOf = (
 const limitsSaid = (definition: HeardAutomationDefinition, posts: Posts): ReadonlyArray<AutomationLimit> =>
   limitWords(definition).flatMap(([title, said]): ReadonlyArray<AutomationLimit> => [
     { id: title, kind: 'words', title, words: said },
-    ...(title === words.allowEverything && definition.work.kind === 'review' ? [postsLimit(posts)] : []),
+    ...(title === automationText.allowEverything && definition.work.kind === 'review' ? [postsLimit(posts)] : []),
   ])
 
 /** The tab: its automations as cards, the one that paused itself first; pausing them all; where they run. */
@@ -169,7 +189,13 @@ function Tab({ model, onOpen, onNew }: { model: AutomationsModel; onOpen: (id: s
       automations={inOrder(snapshot.automations).map((one) => tileOf(one, snapshot.allPaused, now))}
       onOpen={onOpen}
       onNew={onNew}
-      starters={STARTERS.map(({ id, name, prompt, schedule }) => ({ id, name, prompt, when: whenWords(schedule) }))}
+      starters={STARTERS.map(({ id, name, prompt, schedule }) => ({
+        id,
+        name,
+        prompt,
+        when: whenWords(schedule),
+        trigger: triggerOf(schedule),
+      }))}
       allPaused={snapshot.allPaused}
       onPauseAll={model.setAllPaused}
       where={read && !preferences.openAtLogin}
@@ -201,6 +227,10 @@ function Page({
   const now = new Date(useNow(true, 60_000))
   // Deleted, here or by the coordinator, it is gone from the tab too.
   const gone = view?.state === 'deleted'
+  // When it runs is half written on its card: what would run it as it is kept asks for the rest first.
+  const [unfinished, setUnfinished] = useState(false)
+  const [asked, setAsked] = useState(false)
+  if (asked && !unfinished) setAsked(false)
   useEffect(() => {
     if (gone) onBack()
   }, [gone, onBack])
@@ -225,15 +255,20 @@ function Page({
       statusTone={standing.dot}
       tone={standing.tone}
       paused={standing.paused}
+      trigger={triggerOf(definition.schedule)}
       proposed={view.state === 'proposed'}
       on={view.state === 'on'}
       onSwitch={(on) => (on ? model.turnOn() : model.pause())}
       onRunNow={model.runNow}
       {...(currentTask == null ? {} : { onOpenCurrentRun: () => onTask(currentTask.threadId) })}
+      check={() => {
+        setAsked(unfinished)
+        return !unfinished
+      }}
       onTryOnce={model.runNow}
       onTurnOn={model.turnOn}
       {...(known === null
-        ? { text: { doesNote: words.unknownScheduleNote } }
+        ? { text: { doesNote: automationText.unknownScheduleNote } }
         : { onRename: (name: string) => model.change({ ...known, name }) })}
       onDelete={onDelete}
       onBack={onBack}
@@ -247,6 +282,8 @@ function Page({
           agents={agents}
           stage="kept"
           onChange={model.change}
+          whenAsked={asked}
+          onUnfinished={setUnfinished}
           editsPrompt
         />
       }
@@ -291,6 +328,10 @@ function New({
 }) {
   const draft = useNewAutomation(projectId, lead, starter)
   const [missing, setMissing] = useState(false)
+  // When it runs is half written on its card: a label not named, a pattern that doesn't read.
+  const [unfinished, setUnfinished] = useState(false)
+  const [asked, setAsked] = useState(false)
+  if (asked && !unfinished) setAsked(false)
   const definition = draft.definition
   const change = (next: AutomationDefinition) => {
     if (next.prompt.trim() !== '') setMissing(false)
@@ -299,7 +340,8 @@ function New({
   const check = () => {
     const said = definition.prompt.trim() !== ''
     setMissing(!said)
-    return said
+    setAsked(unfinished)
+    return said && !unfinished
   }
   const make = (how: () => Promise<string | null>) => {
     void how().then((id) => {
@@ -312,10 +354,11 @@ function New({
       making
       name={definition.name}
       onNameChange={(name) => change({ ...definition, name })}
-      status={words.proposed}
+      status={automationText.proposed}
       statusTone="off"
       tone="quiet"
       paused={false}
+      trigger={triggerOf(definition.schedule)}
       proposed
       on={false}
       // oxlint-disable-next-line althar/press-at-once -- Opening what only the answer names: its page, by the id it is made under. The form stays, busy, so a refusal lands in it.
@@ -333,6 +376,8 @@ function New({
           stage="kept"
           writing
           promptMissing={missing}
+          whenAsked={asked}
+          onUnfinished={setUnfinished}
           onChange={change}
           editsPrompt
         />
@@ -344,23 +389,23 @@ function New({
   )
 }
 
-/** A project's automations, as the window's home shows them: on another computer's home that keeps them from it, a calm line. */
+/** A project's automations, as the window's workspace shows them: on another computer's workspace that keeps them from it, a calm line. */
 export function AutomationsView(props: Parameters<typeof AutomationsRoom>[0]) {
   return (
-    <HomeHolds
+    <WorkspaceHolds
       reads={['GetAutomations', 'GetAutomation']}
       changes={['MakeAutomation', 'ChangeAutomation', 'PauseAutomation', 'DeleteAutomation']}
       unshown={unshown}
     >
       <AutomationsRoom {...props} />
-    </HomeHolds>
+    </WorkspaceHolds>
   )
 }
 
 const unshown = {
   icon: 'automation',
-  title: (home: string) => `This project’s automations stay on ${home} for now`,
-  line: `${farText('them')} They still run there on their schedules.`,
+  title: text.unshownTitle,
+  line: text.unshownLine(farText('them')),
 } satisfies Unshown
 
 function AutomationsRoom({

@@ -23,6 +23,7 @@ import {
   takingBackground,
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
+import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
 import { altharToolOf, type McpCall, mcpCallInInput, mcpCallOf } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
@@ -319,6 +320,14 @@ export interface AgentSession {
   ): Stream.Stream<SessionEvent, Failure | TurnInProgress>
   /** Updates that arrive between turns, such as the agent changing its own mode. */
   readonly events: Stream.Stream<SessionEvent>
+  /**
+   * Says this in the turn running, without stopping it, where the agent takes words steered into a turn
+   * (`AgentInfo.steering`; `steering.ts`): true once it has them, and the turn goes on to answer them before it ends; false
+   * where no turn of Althar's runs, the agent doesn't steer, or it says no turn could take them now, as when the turn
+   * ended first. False, nothing was said, and the caller says it as a prompt of its own. Images and files go after the
+   * words as in a prompt (`promptBlocks`).
+   */
+  steer(text: string, parts?: ReadonlyArray<PromptPart>): Effect.Effect<boolean, Failure>
   /** Asks the agent to stop the current turn; the turn then ends with `cancelled`. */
   readonly cancel: Effect.Effect<void, Failure>
   /** Cancels the current turn, if there is one, and waits until it has ended. The start of interrupt-and-continue. */
@@ -351,7 +360,7 @@ export interface AgentConnection {
 
 export interface ConnectOptions {
   readonly transport: Transport
-  /** Receives workspace changes before a remote turn can finish. */
+  /** Receives folder changes before a remote turn can finish. */
   readonly checkpoint?: Effect.Effect<void, AgentRequestFailed>
   /** Decides a permission request, from the project's rules (docs/architecture/03). It is interrupted if the agent withdraws the request. */
   readonly onPermission: (request: PermissionRequest) => Effect.Effect<PermissionDecision>
@@ -1102,7 +1111,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
 
         /** A refusal kept for the next prompt (`refusals: 'withNext'`). */
         let carried: string | undefined
-        /** Why the agent's work on its worker didn't come home as its last turn ended: said once, until it does. */
+        /** Why the agent's work on its worker didn't come back as its last turn ended: said once, until it does. */
         let unsynced: string | undefined
 
         /** Explain pending refusals before ending the turn. ACP's permission response has no portable reason field. */
@@ -1135,8 +1144,8 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               carried = !turn.cancelled && turn.stoppedByRefusal ? turn.resumeWith : undefined
               turn.resumeWith = undefined
             }
-            // Its work on its worker brought home before the turn ends. Where it can't come now (a worker that dropped, a
-            // stream that timed out), the turn has answered all the same: its work stays on the worker and comes home as soon
+            // Its work on its worker brought back before the turn ends. Where it can't come now (a worker that dropped, a
+            // stream that timed out), the turn has answered all the same: its work stays on the worker and comes back as soon
             // as it can, as the worker's own sync brings it, and the thread says why once, not at each turn.
             const captured = options.checkpoint === undefined ? undefined : yield* Effect.exit(options.checkpoint)
             const unsent =
@@ -1166,8 +1175,8 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
                   yield* Queue.offer(turn.queue, {
                     _tag: 'Notice',
                     severity: 'warning',
-                    title: 'What the agent did on its worker hasn’t come home yet.',
-                    description: `${unsent} It stays on the worker, and comes home as soon as it can.`,
+                    title: 'What the agent did on its worker hasn’t come back yet.',
+                    description: `${unsent} It stays on the worker, and comes back as soon as it can.`,
                   })
                 yield* Queue.offer(turn.queue, {
                   _tag: 'TurnEnded',
@@ -1275,11 +1284,32 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
           yield* Deferred.await(turn.value.done)
         })
 
+        /*
+         * Only into a turn of Althar's, and never one stopping: the agent is asked to keep the words where it has no turn
+         * to take them, rather than start one of its own, so a turn's end it hears first leaves them unsaid, for the caller.
+         */
+        const steer = (text: string, parts: ReadonlyArray<PromptPart> = []) =>
+          Effect.gen(function* () {
+            const turn = Option.getOrUndefined(yield* Ref.get(state.current))
+            if (!info.steering || unheld !== undefined || turn === undefined || turn.cancelled) return false
+            const request: SteerRequest = {
+              sessionId,
+              prompt: promptBlocks(text, parts, info),
+              _meta: { steering: { idleBehavior: 'promptRequired' } },
+            }
+            return steeredIn(
+              yield* call(steeringMethod, (signal) =>
+                connection.agent.request<SteerResponse>(steeringMethod, request, { cancellationSignal: signal }),
+              ),
+            )
+          })
+
         return {
           sessionId,
           options: Ref.get(current),
           mode: Ref.get(mode),
           prompt,
+          steer,
           events: Stream.fromPubSub(state.between),
           cancel,
           interrupt,

@@ -112,7 +112,7 @@ const taskWithRemote = Effect.gen(function* () {
     title: 'Add a skill',
   })
   const [worktree] = yield* sql<{ slug: string; path: string }>`
-    SELECT b.slug, w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId}`
+    SELECT b.slug, w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId}`
   const path = worktree?.path ?? ''
   return { project, task, remote, slug: worktree?.slug ?? '', path, branch: git(path, 'rev-parse', '--abbrev-ref', 'HEAD') }
 })

@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { ThreadItem } from '@althar/contracts'
 import { asQuote } from '@althar/ui/composer'
 
@@ -13,7 +14,7 @@ const PAGE = 500
 
 /** What the coordinator is told, making a task of a chat: its title, and what the person said in it, quoted. */
 export const taskOfChat = (title: string, said: ReadonlyArray<string>) =>
-  [`Make a task of my chat “${title}”. What I said in it:`, ...said.map(asQuote)].join('\n\n')
+  [words.app.projects.handOff.ask(title), ...said.map(asQuote)].join('\n\n')
 
 /** What the person said among a thread's items, in order. */
 export const saidAmong = (items: ReadonlyArray<ThreadItem>): ReadonlyArray<string> =>

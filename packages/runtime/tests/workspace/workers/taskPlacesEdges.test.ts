@@ -12,7 +12,7 @@ import { makeTaskPlaces, placesWaiting, placingOf } from '../../../src/workspace
 import { items, repository, runtime, until } from '../../support/support'
 
 /*
- * What a move between the home and its workers refuses (taskPlaces.ts), and
+ * What a move between the workspace and its workers refuses (taskPlaces.ts), and
  * what it keeps of a move that waits.
  */
 
@@ -51,7 +51,7 @@ describe('moving a task to another place', () => {
   it.live('refuses a task that isn’t there, and one not under way', () =>
     Effect.gen(function* () {
       const task = yield* planned(true)
-      const missing = yield* Effect.flip(task.place({ taskId: 'tsk_none', to: 'home', actorId: task.actorId }))
+      const missing = yield* Effect.flip(task.place({ taskId: 'tsk_none', to: 'workspace', actorId: task.actorId }))
       assert.deepInclude(missing, { _tag: 'NotFound', kind: 'task' })
       const unstarted = yield* Effect.flip(task.place({ taskId: task.taskId, to: 'wrk_none', actorId: task.actorId }))
       assert.include(String((unstarted as { message?: string }).message), 'Only a task under way moves')
@@ -66,11 +66,11 @@ describe('moving a task to another place', () => {
         WHERE id = ${task.planId}`
       assert.deepStrictEqual(yield* placingOf(task.taskId), { to: 'wrk_away', why: 'Moves once its lead’s turn ends.' })
       assert.deepStrictEqual(yield* placesWaiting, [{ taskId: task.taskId, movingTo: { to: 'wrk_away' } }])
-      assert.deepStrictEqual(yield* task.place({ taskId: task.taskId, to: 'home', actorId: task.actorId }), { kind: 'same' })
+      assert.deepStrictEqual(yield* task.place({ taskId: task.taskId, to: 'workspace', actorId: task.actorId }), { kind: 'same' })
       assert.isUndefined(yield* placingOf(task.taskId))
       assert.deepStrictEqual(yield* placesWaiting, [])
       // Nothing waits now: asked again, there is nothing to call off.
-      assert.deepStrictEqual(yield* task.place({ taskId: task.taskId, to: 'home', actorId: task.actorId }), { kind: 'same' })
+      assert.deepStrictEqual(yield* task.place({ taskId: task.taskId, to: 'workspace', actorId: task.actorId }), { kind: 'same' })
     }).pipe(Effect.provide(runtime())),
   )
 

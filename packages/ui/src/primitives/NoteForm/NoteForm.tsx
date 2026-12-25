@@ -1,53 +1,59 @@
 import { useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
+import { forgetHalfWritten, halfWritten, useHalfWritten } from '../../lib/dom/halfWritten'
+import { focusIsIdle } from '../../lib/dom/focusQuietly'
 import { Button } from '../Button/Button'
 import { Field, FieldError } from '../Field/Field'
 import s from './NoteForm.module.css'
 
 /*
  * A one-line note sent with an action: sending a change back, saying why.
- * It takes focus when it appears. Enter or the button sends it; sent empty,
+ * It takes focus when it appears; given back what didn't go through
+ * (`unsent`), only while nothing else has it. Enter or the button sends it; sent empty,
  * it says what is missing rather than greying the button out. Escape or
  * Cancel, from anywhere in the form, puts it away.
  */
 
-export interface NoteFormText {
-  /** What to write, as the field's placeholder and name. */
-  placeholder: string
-  /** The button that sends it: Send to the lead. */
-  submit: string
-  cancel: string
-  /** Said when it is sent empty. */
-  empty: string
-}
+export type NoteFormText = Words['kit']['primitives']['noteForm']
 
-export const noteFormText: NoteFormText = {
-  placeholder: 'Add a note',
-  submit: 'Send',
-  cancel: 'Cancel',
-  empty: 'Write a note first',
-}
+export const noteFormText: NoteFormText = words.kit.primitives.noteForm
 
 export interface NoteFormProps {
   onSubmit: (note: string) => void
   onCancel: () => void
   /** What the field starts with. */
   defaultValue?: string
+  /** What was written and didn't go through: there again to send, taking no focus from where the person went on to. */
+  unsent?: string
+  /** What is half written in it is kept under this name while it isn't drawn, its own among every card's. */
+  memory?: string
   /** Sending: the button says so and ignores presses. */
   pending?: boolean
   className?: string
   text?: Partial<NoteFormText>
 }
 
-export function NoteForm({ onSubmit, onCancel, defaultValue = '', pending = false, className, text }: NoteFormProps) {
+export function NoteForm({ onSubmit, onCancel, defaultValue = '', unsent, memory, pending = false, className, text }: NoteFormProps) {
   const t = { ...noteFormText, ...text }
-  const [draft, setDraft] = useState(defaultValue)
+  const [again] = useState(() => unsent ?? halfWritten<string>(memory))
+  const [draft, setDraft] = useState(again ?? defaultValue)
   const [missing, setMissing] = useState(false)
   const field = useRef<HTMLInputElement>(null)
   const errorId = useId()
+  /* sent or put away, it is over: the form goes, and what was in it isn't kept */
+  const [over, setOver] = useState(false)
+  useHalfWritten(memory, over || draft.trim() === '' ? undefined : draft)
+  const cancel = () => {
+    forgetHalfWritten(memory)
+    setOver(true)
+    onCancel()
+  }
+  const givenBack = useRef(again !== undefined)
   useEffect(() => {
-    field.current?.focus()
+    if (!givenBack.current || focusIsIdle()) field.current?.focus()
   }, [])
   return (
     <form
@@ -55,8 +61,11 @@ export function NoteForm({ onSubmit, onCancel, defaultValue = '', pending = fals
       onSubmit={(e) => {
         e.preventDefault()
         const said = draft.trim()
-        if (said) onSubmit(said)
-        else {
+        if (said) {
+          forgetHalfWritten(memory)
+          setOver(true)
+          onSubmit(said)
+        } else {
           setMissing(true)
           field.current?.focus()
         }
@@ -66,7 +75,7 @@ export function NoteForm({ onSubmit, onCancel, defaultValue = '', pending = fals
         /* the form's Escape, not the panel's around it */
         e.preventDefault()
         e.stopPropagation()
-        onCancel()
+        cancel()
       }}
     >
       {/* what is missing says so under the field, so the buttons beside it stay put */}
@@ -87,7 +96,7 @@ export function NoteForm({ onSubmit, onCancel, defaultValue = '', pending = fals
       </span>
       {/* the two buttons go together: where the line is short they move under the field as a pair, at its end */}
       <span className={s.actions}>
-        <Button variant="quiet" onClick={onCancel}>
+        <Button variant="quiet" onClick={cancel}>
           {t.cancel}
         </Button>
         <Button type="submit" busy={pending}>

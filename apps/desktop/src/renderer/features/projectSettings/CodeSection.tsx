@@ -14,12 +14,13 @@ import {
   TrackerBinding,
   upstreamOfferText,
 } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { useWorkToward } from '../../shared/repositories/useWorkToward'
 import { productBrand, productName } from '../../shared/words/products'
 import { type Opening, openingFor } from '../connections/ConnectDialog'
 import { serviceOfProduct } from '../connections/ways'
-import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
+import { farText, WorkspaceHolds, type Unshown } from '../workspaces/WorkspaceHolds'
 import { text as frontText, trackerIdOf, type Tracker } from '../project/front'
 import { useForkOffer } from '../repositories/ForkOffer'
 import { Repositories } from '../repositories/Repositories'
@@ -38,28 +39,14 @@ import { useProjectTracker } from './useProjectTracker'
  * Connections are Althar's, for every project: managing them is in Althar's own settings.
  */
 
+const w = words.app.settings.code
+
 export const text = {
-  trackers: 'Trackers',
-  trackersNote:
-    'Where its issues are. Connected, an issue can become a task, and a task’s issue moves along with it. Connections are Althar’s, for every project.',
-  connectTracker: 'Connect a tracker',
-  /** Beside trackers already there: connecting another is still valid, and no call to action. */
-  connectAnother: 'Connect another',
-  none: 'None yet: Linear, Jira, GitHub, Trello or ClickUp',
-  /** On the tracker its drafts go to, where its issues are on others too. */
-  draftsHere: 'Drafts go here',
+  ...w,
   /** KES issues · Linear; a tracker whose issues share no key by its name alone: Trello cards. */
   issues: (tracker: Tracker) =>
-    tracker.key === null ? frontText.issues(tracker) : `${frontText.issues(tracker)} · ${productName(tracker.product)}`,
-  standing: {
-    connected: (login: string) => `Connected as ${login}`,
-    notConnected: 'Not connected',
-    signedOut: (login: string) => `Signed out as ${login}`,
-  },
-  connect: 'Connect',
-  signIn: 'Sign in again',
-  openOn: (tracker: Tracker) => `Open on ${productName(tracker.product)}`,
-  manage: 'Connections',
+    tracker.key === null ? frontText.issues(tracker) : w.issuesOn(frontText.issues(tracker), productName(tracker.product)),
+  openOn: (tracker: Tracker) => w.openOn(productName(tracker.product)),
 }
 
 /** Where Althar stands there, in a line: who it is, or in violet what can't happen. */
@@ -146,14 +133,10 @@ function ForkOfferNote({ offer: { offering, error, answer } }: { offer: ReturnTy
   )
 }
 
-/** Where a window on another computer's home can't show a part of this section: what isn't shown, and what still holds. */
+/** Where a window on another computer's workspace can't show a part of this section: what isn't shown, and what still holds. */
 const unshownText = {
-  repositories: { icon: 'branch', title: (home: string) => `This project’s repositories stay on ${home} for now`, line: farText('them') },
-  trackers: {
-    icon: 'plug',
-    title: (home: string) => `This project’s tracker and artifacts stay on ${home} for now`,
-    line: `${farText('them')} Its tasks there still use them.`,
-  },
+  repositories: { icon: 'branch', title: w.unshownRepositories, line: farText('them') },
+  trackers: { icon: 'plug', title: w.unshownTrackers, line: w.unshownTrackersLine(farText('them')) },
 } satisfies Record<string, Unshown>
 
 /** The calls a change to its repositories makes. */
@@ -186,7 +169,7 @@ export function CodeSection({
   const repository = opened === null ? undefined : repositories.repositories?.find((one) => one.id === opened)
   if (repository !== undefined)
     return (
-      <HomeHolds changes={REPOSITORY_CHANGES} unshown={unshownText.repositories}>
+      <WorkspaceHolds changes={REPOSITORY_CHANGES} unshown={unshownText.repositories}>
         <Repositories
           model={repositories}
           connections={list}
@@ -201,12 +184,12 @@ export function CodeSection({
             },
           }}
         />
-      </HomeHolds>
+      </WorkspaceHolds>
     )
   return (
     <>
       <ForkOfferNote offer={offer} />
-      <HomeHolds changes={REPOSITORY_CHANGES} unshown={unshownText.repositories}>
+      <WorkspaceHolds changes={REPOSITORY_CHANGES} unshown={unshownText.repositories}>
         <Repositories
           model={repositories}
           connections={list}
@@ -214,8 +197,8 @@ export function CodeSection({
           onOpen={setOpened}
           {...(closed === undefined ? {} : { focused: closed })}
         />
-      </HomeHolds>
-      <HomeHolds reads={['GetProjectTracker']} unshown={unshownText.trackers}>
+      </WorkspaceHolds>
+      <WorkspaceHolds reads={['GetProjectTracker']} unshown={unshownText.trackers}>
         <SettingGroup
           title={text.trackers}
           note={text.trackersNote}
@@ -272,7 +255,7 @@ export function CodeSection({
           )}
         </SettingGroup>
         <ArtifactsGroup projectId={projectId} />
-      </HomeHolds>
+      </WorkspaceHolds>
     </>
   )
 }

@@ -162,7 +162,7 @@ describe('a conflict its pull request’s host reports', () => {
       // Its commits held for Ship from the moment its round begins, as a turn the person's word began holds them.
       const sql = yield* SqlClient.SqlClient
       yield* sql.unsafe(`CREATE TRIGGER held_for_ship AFTER INSERT ON conflict_resolutions BEGIN
-        UPDATE workspaces SET held_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE task_id = NEW.task_id; END`)
+        UPDATE folders SET held_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE task_id = NEW.task_id; END`)
       moveHostMainOn(working, bare)
       const title = 'The lead resolved the conflict with main, in change.txt. It goes up with Ship.'
       yield* titled(threadId, title)

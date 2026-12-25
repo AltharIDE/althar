@@ -1,12 +1,15 @@
 import { Dialog } from 'radix-ui'
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import type { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import { FoundState, unreachable } from '../../foundations/vocabulary'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
+import { useKeptRow } from '../../lib/dom/keptRow'
 import { Kbd } from '../../primitives/Kbd/Kbd'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import s from './Finder.module.css'
@@ -45,46 +48,9 @@ export interface FoundRow {
   matched?: readonly FoundPart[]
 }
 
-export interface FinderText {
-  /** The dialog's name, for screen readers. */
-  title: string
-  /** The field's placeholder and name: where it searches. */
-  search: string
-  /** The list's name, once something is typed. */
-  results: string
-  /** What the list is with nothing typed. */
-  recent: string
-  none: (query: string) => string
-  /** Said as an answer arrives. */
-  count: (n: number) => string
-  state: Record<FoundState, string>
-  keys: { up: string; down: string; enter: string }
-  move: string
-  open: string
-}
+export type FinderText = Words['kit']['chrome']['finder']
 
-export const finderText: FinderText = {
-  title: 'Find a task',
-  search: 'Find a task',
-  results: 'Tasks found',
-  recent: 'Recent',
-  none: (query) => `No tasks match “${query}”`,
-  count: (n) => (n === 1 ? '1 task' : `${n} tasks`),
-  state: {
-    [FoundState.Planned]: 'Planned',
-    [FoundState.Running]: 'Running',
-    [FoundState.Yours]: 'Needs you',
-    [FoundState.Ready]: 'Ready',
-    [FoundState.Kept]: 'Kept for later',
-    [FoundState.Stopped]: 'Stopped',
-    [FoundState.Merged]: 'Merged',
-    [FoundState.Done]: 'Done',
-    [FoundState.Abandoned]: 'Abandoned',
-  },
-  keys: { up: '↑', down: '↓', enter: '↵' },
-  move: 'move',
-  open: 'open',
-}
+export const finderText: FinderText = words.kit.chrome.finder
 
 export interface FinderProps {
   /** What was found for the words, or with none typed the tasks changed last; null before the first answer. */
@@ -126,7 +92,6 @@ const toneOf = (state: FoundState) => {
 export function Finder({ results, searching = false, query, defaultQuery = '', onQueryChange, onOpen, onClose, text }: FinderProps) {
   const t = { ...finderText, ...text }
   const [words, setWords] = useControlled(query, defaultQuery, onQueryChange)
-  const [active, setActive] = useState(0)
   const field = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const ids = useId()
@@ -134,7 +99,7 @@ export function Finder({ results, searching = false, query, defaultQuery = '', o
   const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement))
   const typed = words.trim() !== ''
   const rows = results ?? []
-  const at = Math.min(active, Math.max(rows.length - 1, 0))
+  const { at, moveTo, toFirst } = useKeptRow(rows.map((row) => row.id))
   const optionId = (index: number) => `${ids}-${index}`
   const answered = results !== null && !searching
   // Enter on words not searched yet opens the first of what they find, once it comes, not the first of what was there before.
@@ -147,7 +112,7 @@ export function Finder({ results, searching = false, query, defaultQuery = '', o
   }, [opening, searching, results, onOpen])
 
   const move = (to: number) => {
-    setActive(to)
+    moveTo(to)
     list.current?.querySelector(`#${CSS.escape(optionId(to))}`)?.scrollIntoView({ block: 'nearest' })
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -205,7 +170,7 @@ export function Finder({ results, searching = false, query, defaultQuery = '', o
               value={words}
               onChange={(event) => {
                 setWords(event.target.value)
-                setActive(0)
+                toFirst()
               }}
               onKeyDown={onKeyDown}
             />
@@ -235,7 +200,7 @@ export function Finder({ results, searching = false, query, defaultQuery = '', o
                       className={s.row}
                       onMouseDown={(event) => event.preventDefault()}
                       onMouseMove={() => {
-                        if (index !== at) setActive(index)
+                        if (index !== at) moveTo(index)
                       }}
                       onClick={() => onOpen(row.id)}
                     >

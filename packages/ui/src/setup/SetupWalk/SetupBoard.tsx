@@ -6,7 +6,7 @@ import { Spinner } from '../../primitives/Spinner/Spinner'
 import s from './SetupWalk.module.css'
 
 /*
- * A setup walk's drawing, as Connect a home and Add a worker open on it: what is already here and what is being set up,
+ * A setup walk's drawing, as Connect a workspace and Add a worker open on it: what is already here and what is being set up,
  * joined by a line drawn as the connection between them stands (drafted, being reached, found, connecting, connected,
  * or broken where it failed), the new one's card drawn in pencil until it's found, filling in as it's typed and found.
  * Each part is marked (`data-part`: here, there, wire), so a dialog can carry it through a page's change.

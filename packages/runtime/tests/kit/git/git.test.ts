@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -16,20 +16,23 @@ import {
   git,
   gitIn,
   gitOutcome,
+  gitWith,
   hostNameOf,
   indexStamp,
   isReadCopy,
+  noGit,
   remoteOf,
   sameWork,
   treeOf,
   workTreeOf,
 } from '../../../src/kit/git/git'
 import { AfterOpen } from '../../../src/kit/background/startup'
+import { words } from '../../../src/store/words/words'
 
 /*
  * How a git command runs in a folder: where it is the document portal's FUSE
  * mount (inside a Flatpak), name the repository explicitly and use the stable
- * app home as cwd; everywhere else the process starts in the folder itself.
+ * app workspace as cwd; everywhere else the process starts in the folder itself.
  */
 
 describe('git in a folder', () => {
@@ -254,6 +257,46 @@ describe('what a worktree holds', () => {
     }),
   )
 
+  // A checkout and an edit just after it, in the same tick of the disk's clock, to a file of the same size: git reads the
+  // file again as its index was written in that moment too. A copy of the index made later said it was unchanged.
+  effect.live('has an edit made in the moment its index was written, to a file of the same size', () =>
+    Effect.gen(function* () {
+      const { path } = repository()
+      // Its times alone tell: what a change of a file's ctime would give away is left out, as git can be told to.
+      run(path, 'config', 'core.trustctime', 'false')
+      const moment = new Date(1_700_000_000_000)
+      writeFileSync(join(path, 'a.txt'), 'one\n')
+      utimesSync(join(path, 'a.txt'), moment, moment)
+      run(path, 'add', 'a.txt')
+      utimesSync(join(path, '.git', 'index'), moment, moment)
+      writeFileSync(join(path, 'a.txt'), 'two\n')
+      utimesSync(join(path, 'a.txt'), moment, moment)
+      const tree = yield* treeOf(path)
+      assert.strictEqual(run(path, 'cat-file', '-p', `${tree}:a.txt`), 'two')
+      assert.strictEqual(run(path, 'cat-file', '-p', `${yield* workTreeOf(path)}:a.txt`), 'two')
+    }),
+  )
+
+  // Node writes a time through a float of seconds, a little later than asked (…20.002 as …20.002000093): the moment is set
+  // to the nanosecond by the system's own touch instead, which Windows lacks.
+  effect.live.skipIf(process.platform === 'win32')(
+    'has an edit made in the moment its index was written, to the nanosecond, to a file of the same size',
+    () =>
+      Effect.gen(function* () {
+        const { path } = repository()
+        run(path, 'config', 'core.trustctime', 'false')
+        const at = (file: string) => execFileSync('touch', ['-d', '2023-11-14T22:13:20.002000000Z', join(path, file)])
+        writeFileSync(join(path, 'a.txt'), 'one\n')
+        at('a.txt')
+        run(path, 'add', 'a.txt')
+        at('.git/index')
+        writeFileSync(join(path, 'a.txt'), 'two\n')
+        at('a.txt')
+        assert.strictEqual(run(path, 'cat-file', '-p', `${yield* treeOf(path)}:a.txt`), 'two')
+        assert.strictEqual(run(path, 'cat-file', '-p', `${yield* workTreeOf(path)}:a.txt`), 'two')
+      }),
+  )
+
   effect.live('as its work, is its files with Althar’s own folder as its head has it, whether or not the repository ignores it', () =>
     Effect.gen(function* () {
       const { path } = repository()
@@ -354,4 +397,29 @@ describe('a branch fetched from a remote by its URL', () => {
       assert.isNull(yield* fetchInto(path, signed, 'nope', 'refs/althar/nope'))
     }),
   )
+})
+
+describe('a computer with no git', () => {
+  effect.live('says so, and how to get it; a folder that is gone isn’t that', () =>
+    Effect.gen(function* () {
+      const folder = mkdtempSync(join(tmpdir(), 'althar-no-git-'))
+      const nowhere = { PATH: join(folder, 'nothing'), Path: join(folder, 'nothing') }
+      const missing = yield* Effect.flip(gitWith(nowhere, folder, 'init'))
+      assert.isDefined(missing.missing)
+      assert.match(words(missing, (id) => id).message, /^Althar needs git, which isn’t installed\. /)
+      const gone = yield* Effect.flip(git(join(folder, 'gone'), 'status'))
+      assert.isUndefined(gone.missing)
+      assert.strictEqual(words(gone, (id) => id).message, `${join(folder, 'gone')} isn’t there any more. Put it back, then try again.`)
+    }),
+  )
+
+  it('is one where none is found to start, or a Mac’s own stands for tools it hasn’t', () => {
+    const none = { code: 'ENOENT', stderr: '' }
+    expect([noGit(none, true, 'darwin'), noGit(none, true, 'win32'), noGit(none, true, 'linux')]).toEqual(['macos', 'windows', 'linux'])
+    expect(noGit(none, false, 'linux')).toBeUndefined()
+    const stub = { code: 1, stderr: 'xcode-select: note: No developer tools were found, requesting install.' }
+    const updated = { code: 1, stderr: 'xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)' }
+    expect([noGit(stub, true, 'darwin'), noGit(updated, true, 'darwin'), noGit(stub, true, 'linux')]).toEqual(['macos', 'macos', undefined])
+    expect(noGit({ code: 128, stderr: 'fatal: not a git repository' }, true, 'darwin')).toBeUndefined()
+  })
 })

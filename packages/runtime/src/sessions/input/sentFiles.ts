@@ -58,7 +58,7 @@ const folderOf = (threadId: string) =>
     if (thread.kind === 'coordinator') return { projectId: thread.projectId, folder: coordinatorFolderAt(config.worktreeRoot, thread.slug) }
     const worktrees = yield* sql<{ path: string }>`
       SELECT w.path FROM threads t
-      JOIN workspaces w ON w.task_id = t.task_id AND w.device_id = ${instance.deviceId} AND w.state = 'ready'
+      JOIN folders w ON w.task_id = t.task_id AND w.device_id = ${instance.deviceId} AND w.state = 'ready'
       JOIN repository_bindings b ON b.id = w.binding_id
       WHERE t.id = ${threadId} ORDER BY b.created_at, b.rowid`
     const [first] = worktrees

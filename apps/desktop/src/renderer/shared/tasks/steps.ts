@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { PlanStep, TaskStopped } from '@althar/contracts'
 import { TaskStatus, taskStatusText } from '@althar/ui/foundations'
 import { type TrackItem, trackOf } from '@althar/ui/primitives'
@@ -8,54 +9,15 @@ import { type TrackItem, trackOf } from '@althar/ui/primitives'
  */
 
 export const stepText = {
-  label: { implement: 'Implement', review: 'Review' } satisfies Record<PlanStep['key'], string>,
-  /** A round of work after its plan, in place of Implement (ADR-034), and what it does there. */
-  followUp: 'Follow-up',
-  followingUp: 'Following up',
-  /** What it does while on a step, by the step's key. */
-  now: {
-    implement: 'Implementing',
-    review: 'Reviewing',
-    settle: 'Settling the review',
-    publish: 'Opening the pull request',
-    // A conflict round's lead, once the task's steps are done: the conflict with its default branch, or the checks on the merge.
-    conflict: 'Resolving a conflict',
-    checks: 'Fixing the checks',
-    // A change while its checks run, whether or not the person has seen it (ADR-040, DEV-173).
-    checks_running: 'Checks running',
-    // Its commits going up on their own as its lead's turn ends (ADR-072), until they're on its pull request.
-    pushing: 'Pushing',
-    // Its pull request, as the person pressed Merge, until its host says it merged (data/merges).
-    merging: 'Merging',
-    // Its pull request in its branch's merge queue, until its host merges it or the queue takes it out (data/merges).
-    merge_queue: 'In the merge queue',
-  } as Readonly<Record<string, string>>,
-  /** Its Ship past its push, its step still the opening of its pull request: the stop it is at, as Ship's button says it. */
-  shipAt: { ready: 'Marking ready', merge: 'Merges once checks pass' } satisfies Record<'ready' | 'merge', string>,
+  ...words.app.shared.steps,
   /** Stopped, no agent on it, as its card and its header say it: by what stopped its lead, where something says. */
   stopped: taskStatusText[TaskStatus.Stopped],
-  /** Stopped with its pull request ready to merge as it is: the word, and that it can be accepted all the same. */
-  stoppedMergeable: 'Stopped, ready to merge',
-  stoppedBy: {
-    declined: 'Stopped when you declined a command',
-    interrupted: 'Stopped when you interrupted it',
-    althar: 'Stopped by Althar',
-  } satisfies Record<'declined' | 'interrupted' | 'althar', string>,
-  /** Who stopped it, where that is on record: a lead by its task's title. */
-  stoppedByWho: {
-    person: 'Stopped by you',
-    coordinator: 'Stopped by the coordinator',
-    lead: (task: string) => `Stopped by ${task}`,
-    aLead: 'Stopped by another task’s lead',
-  },
-  /** Its work went on in another task: where, in place of who stopped it. */
-  folded: (task: string) => `Folded into ${task}`,
 }
 
 /** A reason as it follows who stopped a task: its first letter as written, no full stop of its own. */
 const reasonOf = (why: string | undefined) => {
   const said = why?.trim().replace(/\.$/, '') ?? ''
-  return said === '' ? '' : `: ${said}`
+  return said
 }
 
 /**
@@ -79,7 +41,9 @@ export const stoppedWords = (stopped: TaskStopped | null | undefined): string | 
           : stopped.by === null
             ? undefined
             : stepText.stoppedBy[stopped.by]
-  return by === undefined ? undefined : `${by}${reasonOf(stopped.why)}`
+  if (by === undefined) return undefined
+  const why = reasonOf(stopped.why)
+  return why === '' ? by : stepText.because(by, why)
 }
 
 /** Whether a stopped task's work went on in another: settled in all but name, its card a quiet row. */

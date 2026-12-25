@@ -1,5 +1,7 @@
 import { Children, type ReactNode, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import type { CodeHost } from '../../foundations/codeHost'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -12,7 +14,7 @@ import { Delta, type ChangedFile } from '../../primitives/FileChanges/FileChange
 import { Problem } from '../../primitives/Problem/Problem'
 import { Segmented } from '../../primitives/Segmented/Segmented'
 import { Spinner } from '../../primitives/Spinner/Spinner'
-import { type ChangeReview, ChangeFiles, ChangeReviewLine, type ChangeSetText, ChecksLine, changeSetText } from './ChangeSet'
+import { type ChangeReview, ChangeFiles, ChangeReviewLine, ChecksLine } from './ChangeSet'
 import type { ChecksWent } from './MergeNeeds'
 import s from './ChangeSet.module.css'
 import t from './ChangeTrack.module.css'
@@ -65,75 +67,9 @@ export interface TrackStop {
   folder?: string
 }
 
-export interface ChangeTrackText extends Pick<
-  ChangeSetText,
-  | 'label'
-  | 'noChecks'
-  | 'checksPassed'
-  | 'checksFailed'
-  | 'checksRunning'
-  | 'checksHeld'
-  | 'went'
-  | 'reviewed'
-  | 'files'
-  | 'diff'
-  | 'openFile'
-  | 'more'
-  | 'fewer'
-> {
-  /** The track, read out. */
-  order: string
-  /** Said beside its pull request where it is a draft or in its branch's merge queue; the rest its line says. */
-  draft: string
-  queued: string
-  /** A pull request by its repository and number: engine !52. */
-  named: (name: string, number: string) => string
-  onHostLabel: (name: string, number: string, host: string) => string
-  /** Its checks, read out: whose they are. */
-  checksOf: (name: string) => string
-  merged: (target: string) => string
-  merging: (target: string) => string
-  /** Waiting on the one before it, by name. */
-  after: (name: string) => string
-  conflicts: (target: string) => string
-  /** Its host refused it, and why, where it said. */
-  refused: (why: string | undefined) => string
-  /** Its branch parted from it. */
-  parted: string
-  /** Its files, all of them or one repository's: the choice, read out, and its first option. */
-  filesOf: string
-  all: string
-}
+export type ChangeTrackText = Words['kit']['outputs']['changeTrack']
 
-export const changeTrackText: ChangeTrackText = {
-  label: changeSetText.label,
-  noChecks: changeSetText.noChecks,
-  checksPassed: changeSetText.checksPassed,
-  checksFailed: changeSetText.checksFailed,
-  checksRunning: (passed, total) => `${passed} of ${total} checks passed`,
-  checksHeld: changeSetText.checksHeld,
-  went: changeSetText.went,
-  reviewed: changeSetText.reviewed,
-  files: changeSetText.files,
-  diff: changeSetText.diff,
-  openFile: changeSetText.openFile,
-  more: changeSetText.more,
-  fewer: changeSetText.fewer,
-  order: 'In the order they merge',
-  draft: 'Draft',
-  queued: 'In the merge queue',
-  named: (name, number) => `${name} ${number}`,
-  onHostLabel: (name, number, host) => `Open ${name} ${number} on ${host}`,
-  checksOf: (name) => `${name}’s checks`,
-  merged: (target) => `Merged into ${target}`,
-  merging: (target) => `Merging into ${target}`,
-  after: (name) => `Merges after ${name}`,
-  conflicts: (target) => `Conflicts with ${target}`,
-  refused: (why) => (why === undefined || why === '' ? 'Not merged' : `Not merged: ${why}`),
-  parted: 'Its branch has parted from it',
-  filesOf: 'Files of',
-  all: 'All',
-}
+export const changeTrackText: ChangeTrackText = words.kit.outputs.changeTrack
 
 export interface ChangeTrackProps {
   /** Its repositories, in the order they merge. */
@@ -158,6 +94,9 @@ export interface ChangeTrackProps {
 /** Every repository's files, by a value no repository's name can be: names have no spaces. */
 const ALL = ' all'
 
+/** Which it is among them: two repositories of different owners may have one name. */
+const keyOf = (stop: TrackStop) => `${stop.name}${stop.number}`
+
 export function ChangeTrack({
   stops,
   review,
@@ -174,8 +113,11 @@ export function ChangeTrack({
   const [chosen, choose] = useState(ALL)
   const withFiles = stops.filter((stop) => stop.files.length > 0)
   // One repository's files, while it still has some; else every repository's.
-  const one = withFiles.find((stop) => stop.name === chosen)
+  const one = withFiles.find((stop) => keyOf(stop) === chosen)
   const shown = one === undefined ? withFiles : [one]
+  // By its name, and its pull request too where another has the same.
+  const labelled = (stop: TrackStop) =>
+    withFiles.filter((other) => other.name === stop.name).length > 1 ? w.named(stop.name, stop.number) : stop.name
   const files = shown.flatMap((stop) => stop.files)
   // Every bar on one scale, whichever is shown, so a repository's look as big beside the others' as they are.
   const most = Math.max(1, ...withFiles.flatMap((stop) => stop.files.map((file) => file.add + file.del)))
@@ -192,7 +134,7 @@ export function ChangeTrack({
         <div className={s.facts}>
           <ol className={t.track} aria-label={w.order}>
             {stops.map((stop, at) => (
-              <Stop key={`${stop.name}${stop.number}`} stop={stop} at={at} before={stops[at - 1]} w={w} />
+              <Stop key={keyOf(stop)} stop={stop} at={at} before={stops[at - 1]} w={w} />
             ))}
           </ol>
           {review !== undefined && (
@@ -213,10 +155,10 @@ export function ChangeTrack({
           {withFiles.length > 1 && (
             <Segmented<string>
               label={w.filesOf}
-              value={one === undefined ? ALL : one.name}
+              value={one === undefined ? ALL : keyOf(one)}
               onChange={choose}
               className={t.tabs}
-              options={[{ value: ALL, label: w.all }, ...withFiles.map((stop) => ({ value: stop.name, label: stop.name }))]}
+              options={[{ value: ALL, label: w.all }, ...withFiles.map((stop) => ({ value: keyOf(stop), label: labelled(stop) }))]}
             />
           )}
           <div className={s.size}>
@@ -240,8 +182,8 @@ export function ChangeTrack({
           ) : (
             <div className={t.repositories}>
               {shown.map((stop) => (
-                <section key={stop.name} className={t.repository} aria-label={stop.name}>
-                  <h3 className={t.repositoryName}>{stop.name}</h3>
+                <section key={keyOf(stop)} className={t.repository} aria-label={labelled(stop)}>
+                  <h3 className={t.repositoryName}>{labelled(stop)}</h3>
                   <ChangeFiles
                     files={stop.files}
                     root={stop.name}

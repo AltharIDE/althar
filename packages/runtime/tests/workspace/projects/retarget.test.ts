@@ -86,7 +86,7 @@ const opened = (working: string, markers = '[coordinator:plan-no-review]') =>
     const sql = yield* SqlClient.SqlClient
     const [lead] = yield* sql<{ id: string }>`
       SELECT id FROM provider_sessions WHERE thread_id = ${card.threadId} ORDER BY started_at DESC LIMIT 1`
-    const [first] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
+    const [first] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
     return {
       projectId: project.projectId,
       taskId: card.taskId,
@@ -105,7 +105,7 @@ const opened = (working: string, markers = '[coordinator:plan-no-review]') =>
 const notices = (threadId: string) =>
   Effect.map(items(threadId), (all) => all.flatMap((item) => (item.kind === 'notice' ? [String(item.content.title)] : [])))
 
-const workspacesOf = (taskId: string) =>
+const foldersOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     return yield* sql<{
@@ -116,7 +116,7 @@ const workspacesOf = (taskId: string) =>
       name: string | null
       heldAt: string | null
     }>`
-      SELECT path, branch, toward, toward_asked, name, held_at FROM workspaces WHERE task_id = ${taskId} ORDER BY created_at, rowid`
+      SELECT path, branch, toward, toward_asked, name, held_at FROM folders WHERE task_id = ${taskId} ORDER BY created_at, rowid`
   })
 
 /** A branch cut on the host from main, a commit on it, as cascade.yml cuts a release's: none of it fetched here. */
@@ -148,19 +148,19 @@ describe('changing the branch a running task works toward', () => {
     return Effect.gen(function* () {
       const task = yield* opened(working)
       yield* callTool(task.lead, 'start_change', { name: 'Docs' })
-      const docs = (yield* workspacesOf(task.taskId))[1] ?? assert.fail('no change')
+      const docs = (yield* foldersOf(task.taskId))[1] ?? assert.fail('no change')
       writeFileSync(join(docs.path, 'docs.md'), 'how it retries\n')
       git(docs.path, 'add', 'docs.md')
       git(docs.path, ...as, 'commit', '-q', '-m', 'Docs')
       const said = yield* callTool(task.lead, 'work_toward', { toward: 'release/0.8.0', change: 'Docs' })
       assert.include(said, 'works toward release/0.8.0 now: its 1 commit rebased onto it.')
-      const after = (yield* workspacesOf(task.taskId))[1]
+      const after = (yield* foldersOf(task.taskId))[1]
       assert.strictEqual(after?.toward, 'release/0.8.0')
       assert.strictEqual(after?.branch, docs.branch)
       // On the release branch now, its own commit on top.
       assert.strictEqual(git(docs.path, 'log', '--format=%s', '-2'), 'Docs\nRelease notes')
       // The task's first change, pushed, stays where it was.
-      assert.strictEqual((yield* workspacesOf(task.taskId))[0]?.toward, null)
+      assert.strictEqual((yield* foldersOf(task.taskId))[0]?.toward, null)
       assert.lengthOf(github.changes, 1)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
@@ -169,11 +169,11 @@ describe('changing the branch a running task works toward', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
       const task = yield* opened(working)
-      const before = (yield* workspacesOf(task.taskId))[0] ?? assert.fail('no workspace')
+      const before = (yield* foldersOf(task.taskId))[0] ?? assert.fail('no folder')
       const said = yield* callTool(task.lead, 'work_toward', { toward: 'release/0.8.0' })
       assert.include(said, `works toward release/0.8.0 now, on ${before.branch}-2`)
       assert.include(said, 'PR #1 still goes into main: close it once the new one is open.')
-      const after = (yield* workspacesOf(task.taskId))[0]
+      const after = (yield* foldersOf(task.taskId))[0]
       assert.strictEqual(after?.branch, `${before.branch}-2`)
       assert.strictEqual(after?.toward, 'release/0.8.0')
       // Its own commits, cherry-picked onto the release branch.
@@ -202,14 +202,14 @@ describe('changing the branch a running task works toward', () => {
         threadId: task.threadId,
         body,
       })
-      yield* until(workspacesOf(task.taskId), (rows) => rows[0]?.heldAt != null)
+      yield* until(foldersOf(task.taskId), (rows) => rows[0]?.heldAt != null)
       yield* until(
         Effect.flatMap(Sessions, (all) => all.busy(task.threadId)),
         (busy) => !busy,
       )
-      const before = (yield* workspacesOf(task.taskId))[0] ?? assert.fail('no workspace')
+      const before = (yield* foldersOf(task.taskId))[0] ?? assert.fail('no folder')
       yield* callTool(task.lead, 'work_toward', { toward: 'release/0.8.0' })
-      const after = (yield* workspacesOf(task.taskId))[0]
+      const after = (yield* foldersOf(task.taskId))[0]
       assert.strictEqual(after?.branch, `${before.branch}-2`)
       assert.isNotNull(after?.heldAt ?? null)
       // Nothing opened, nothing pushed: it waits for Ship.
@@ -238,7 +238,7 @@ describe('changing the branch a running task works toward', () => {
         threadId: task.threadId,
         body,
       })
-      yield* until(workspacesOf(task.taskId), (rows) => rows[0]?.heldAt != null)
+      yield* until(foldersOf(task.taskId), (rows) => rows[0]?.heldAt != null)
       yield* until(
         Effect.flatMap(Sessions, (all) => all.busy(task.threadId)),
         (busy) => !busy,
@@ -285,7 +285,7 @@ describe('pointing a task at any branch its host has, on the coordinator’s wor
     return Effect.gen(function* () {
       const task = yield* opened(working)
       yield* callTool(task.lead, 'start_change', { name: 'Icons' })
-      const icons = (yield* workspacesOf(task.taskId))[1] ?? assert.fail('no change')
+      const icons = (yield* foldersOf(task.taskId))[1] ?? assert.fail('no change')
       writeFileSync(join(icons.path, 'icons.md'), 'snow on the icon\n')
       git(icons.path, 'add', 'icons.md')
       git(icons.path, ...as, 'commit', '-q', '-m', 'Icons')
@@ -308,12 +308,12 @@ describe('pointing a task at any branch its host has, on the coordinator’s wor
       }).pipe(Effect.timeoutOrElse({ duration: Duration.seconds(10), orElse: () => Effect.succeed('no answer: it waited') }))
       assert.strictEqual(said, 'Moving to work toward release/0.12 once its lead’s turn ends: the task’s thread says how it went.')
       // Nothing moves under its lead: asked, and kept, until its turn ends.
-      assert.deepInclude((yield* workspacesOf(task.taskId))[1], { toward: null, towardAsked: 'refs/heads/release/0.12' })
+      assert.deepInclude((yield* foldersOf(task.taskId))[1], { toward: null, towardAsked: 'refs/heads/release/0.12' })
       assert.isTrue(yield* sessions.busy(task.threadId))
       assert.include(yield* notices(task.threadId), 'Moving to work toward release/0.12 once its lead’s turn ends.')
       held.open('[lead:slowly]')
-      yield* until(workspacesOf(task.taskId), (rows) => rows[1]?.toward === 'release/0.12')
-      assert.isNull((yield* workspacesOf(task.taskId))[1]?.towardAsked ?? null)
+      yield* until(foldersOf(task.taskId), (rows) => rows[1]?.toward === 'release/0.12')
+      assert.isNull((yield* foldersOf(task.taskId))[1]?.towardAsked ?? null)
       assert.strictEqual(git(icons.path, 'log', '--format=%s', '-2'), 'Icons\nCut release/0.12')
       yield* until(notices(task.threadId), (all) =>
         all.some((title) => title.endsWith(' works toward release/0.12 now: its 1 commit rebased onto it.')),
@@ -333,7 +333,7 @@ describe('pointing a task at any branch its host has, on the coordinator’s wor
         (all) => all.length === 1,
       )
       assert.match(why ?? '', /^Didn’t move to work toward release\/9\.9: \S+ has no branch release\/9\.9, on its remote or here\.$/)
-      assert.deepInclude((yield* workspacesOf(task.taskId))[0], { toward: null, towardAsked: null })
+      assert.deepInclude((yield* foldersOf(task.taskId))[0], { toward: null, towardAsked: null })
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
@@ -344,7 +344,7 @@ describe('pointing a task at any branch its host has, on the coordinator’s wor
       const coordinator = yield* coordinatorOf(task.projectId)
       const said = yield* callTool(coordinator, 'work_toward', { task: yield* slugOf(task.taskId), toward: 'release 0.12' })
       assert.include(said, '“release 0.12” isn’t a name git takes for a branch: nothing changed.')
-      assert.deepInclude((yield* workspacesOf(task.taskId))[0], { toward: null, towardAsked: null })
+      assert.deepInclude((yield* foldersOf(task.taskId))[0], { toward: null, towardAsked: null })
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 })
@@ -356,7 +356,7 @@ describe('asks to work toward a branch, one after another and as things stand', 
     return Effect.gen(function* () {
       const task = yield* opened(working)
       yield* callTool(task.lead, 'start_change', { name: 'Icons' })
-      const icons = (yield* workspacesOf(task.taskId))[1] ?? assert.fail('no change')
+      const icons = (yield* foldersOf(task.taskId))[1] ?? assert.fail('no change')
       git(working, 'update-ref', 'refs/remotes/origin/release/0.12', cutOnHost(working, bare, 'release/0.12'))
       const sessions = yield* Sessions
       const body = 'Refine the icons. [lead:slowly]'
@@ -371,11 +371,11 @@ describe('asks to work toward a branch, one after another and as things stand', 
       yield* callTool(coordinator, 'work_toward', { task: slug, toward: 'release/0.8.0', change: 'Icons' })
       yield* callTool(coordinator, 'work_toward', { task: slug, toward: 'release/0.12', change: 'Icons' })
       held.open('[lead:slowly]')
-      yield* until(workspacesOf(task.taskId), (rows) => rows[1]?.toward === 'release/0.12' && rows[1]?.towardAsked === null)
+      yield* until(foldersOf(task.taskId), (rows) => rows[1]?.toward === 'release/0.12' && rows[1]?.towardAsked === null)
       assert.strictEqual(git(icons.path, 'log', '--format=%s', '-1'), 'Cut release/0.12')
       // Settled, and nothing left to move it back to the first.
       yield* settle()
-      assert.strictEqual((yield* workspacesOf(task.taskId))[1]?.toward, 'release/0.12')
+      assert.strictEqual((yield* foldersOf(task.taskId))[1]?.toward, 'release/0.12')
     }).pipe(Effect.provide(runtimeWith(github, held)))
   })
 
@@ -385,7 +385,7 @@ describe('asks to work toward a branch, one after another and as things stand', 
     return Effect.gen(function* () {
       const task = yield* opened(working)
       yield* callTool(task.lead, 'start_change', { name: 'Icons' })
-      const icons = (yield* workspacesOf(task.taskId))[1] ?? assert.fail('no change')
+      const icons = (yield* foldersOf(task.taskId))[1] ?? assert.fail('no change')
       const cut = cutOnHost(working, bare, 'release/0.12')
       git(working, 'update-ref', 'refs/remotes/origin/release/0.12', cut)
       const sessions = yield* Sessions
@@ -400,9 +400,9 @@ describe('asks to work toward a branch, one after another and as things stand', 
         Effect.timeoutOrElse({ duration: Duration.seconds(10), orElse: () => Effect.succeed('no answer: it waited') }),
       )
       assert.strictEqual(said, 'Moving to work toward release/0.12 once your turn ends: the task’s thread says how it went.')
-      assert.strictEqual((yield* workspacesOf(task.taskId))[1]?.toward, null)
+      assert.strictEqual((yield* foldersOf(task.taskId))[1]?.toward, null)
       held.open('[lead:slowly]')
-      yield* until(workspacesOf(task.taskId), (rows) => rows[1]?.toward === 'release/0.12')
+      yield* until(foldersOf(task.taskId), (rows) => rows[1]?.toward === 'release/0.12')
       assert.strictEqual(git(icons.path, 'rev-parse', 'HEAD'), cut)
     }).pipe(Effect.provide(runtimeWith(github, held)))
   })
@@ -425,9 +425,9 @@ describe('asks to work toward a branch, one after another and as things stand', 
       // The plan says to stay on main, after the ask.
       yield* setToward(task.taskId, null)
       held.open('[lead:slowly]')
-      yield* until(workspacesOf(task.taskId), (rows) => rows[0]?.towardAsked === null)
+      yield* until(foldersOf(task.taskId), (rows) => rows[0]?.towardAsked === null)
       yield* settle()
-      assert.strictEqual((yield* workspacesOf(task.taskId))[0]?.toward, null)
+      assert.strictEqual((yield* foldersOf(task.taskId))[0]?.toward, null)
       assert.notInclude(git(task.path, 'log', '--format=%s'), 'Release notes')
     }).pipe(Effect.provide(runtimeWith(github, held)))
   })
@@ -437,7 +437,7 @@ describe('asks to work toward a branch, one after another and as things stand', 
     return Effect.gen(function* () {
       const task = yield* opened(working)
       yield* callTool(task.lead, 'start_change', { name: 'Docs' })
-      const docs = (yield* workspacesOf(task.taskId))[1] ?? assert.fail('no change')
+      const docs = (yield* foldersOf(task.taskId))[1] ?? assert.fail('no change')
       // Off its branch by hand, as a look at an older commit leaves it.
       git(docs.path, 'switch', '-q', '--detach', 'HEAD')
       writeFileSync(join(docs.path, 'mine.md'), 'not the task’s\n')
@@ -451,7 +451,7 @@ describe('asks to work toward a branch, one after another and as things stand', 
       // Nothing staged, committed or moved.
       assert.strictEqual(git(docs.path, 'status', '--porcelain'), '?? mine.md')
       assert.strictEqual(git(docs.path, 'branch', '--show-current'), '')
-      assert.deepInclude((yield* workspacesOf(task.taskId))[1], { toward: null, towardAsked: null })
+      assert.deepInclude((yield* foldersOf(task.taskId))[1], { toward: null, towardAsked: null })
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
@@ -464,14 +464,14 @@ describe('asks to work toward a branch, one after another and as things stand', 
     return Effect.gen(function* () {
       const task = yield* opened(working)
       yield* callTool(task.lead, 'start_change', { name: 'Docs' })
-      const docs = (yield* workspacesOf(task.taskId))[1] ?? assert.fail('no change')
+      const docs = (yield* foldersOf(task.taskId))[1] ?? assert.fail('no change')
       const said = yield* callTool(task.lead, 'work_toward', { toward: 'refs/heads/origin/topic', change: 'Docs' })
       assert.include(said, 'works toward origin/topic now')
-      assert.strictEqual((yield* workspacesOf(task.taskId))[1]?.toward, 'origin/topic')
+      assert.strictEqual((yield* foldersOf(task.taskId))[1]?.toward, 'origin/topic')
       assert.strictEqual(git(docs.path, 'rev-parse', 'HEAD'), literal)
       // Its shorthand is the branch on the remote: topic.
       yield* callTool(task.lead, 'work_toward', { toward: 'origin/topic', change: 'Docs' })
-      assert.strictEqual((yield* workspacesOf(task.taskId))[1]?.toward, 'topic')
+      assert.strictEqual((yield* foldersOf(task.taskId))[1]?.toward, 'topic')
       assert.strictEqual(git(docs.path, 'rev-parse', 'HEAD'), topic)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
@@ -480,7 +480,7 @@ describe('asks to work toward a branch, one after another and as things stand', 
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
       const task = yield* opened(working)
-      const before = (yield* workspacesOf(task.taskId))[0] ?? assert.fail('no workspace')
+      const before = (yield* foldersOf(task.taskId))[0] ?? assert.fail('no folder')
       // The move made, as Runs makes it, and Althar stopped before the pull request opened.
       const changes = yield* Changes
       const asked = yield* changes.askToward(task.taskId, 'release/0.8.0', null, (yield* Instance).personId)
@@ -489,7 +489,7 @@ describe('asks to work toward a branch, one after another and as things stand', 
       const sql = yield* SqlClient.SqlClient
       const [marked] = yield* sql<{
         towardOpening: number
-      }>`SELECT toward_opening FROM workspaces WHERE task_id = ${task.taskId} AND name IS NULL`
+      }>`SELECT toward_opening FROM folders WHERE task_id = ${task.taskId} AND name IS NULL`
       assert.strictEqual(marked?.towardOpening, 1)
       assert.lengthOf(github.changes, 1)
       // Looked at again, as a launch does: it opens.
@@ -500,7 +500,7 @@ describe('asks to work toward a branch, one after another and as things stand', 
       )
       assert.deepStrictEqual([github.changes[1]?.source, github.changes[1]?.target], [`${before.branch}-2`, 'release/0.8.0'])
       yield* until(
-        sql<{ towardOpening: number }>`SELECT toward_opening FROM workspaces WHERE task_id = ${task.taskId} AND name IS NULL`,
+        sql<{ towardOpening: number }>`SELECT toward_opening FROM folders WHERE task_id = ${task.taskId} AND name IS NULL`,
         (rows) => rows[0]?.towardOpening === 0,
       )
     }).pipe(Effect.provide(runtimeWith(github)))

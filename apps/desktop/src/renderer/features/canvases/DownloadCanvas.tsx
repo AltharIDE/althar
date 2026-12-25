@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useEffect, useState } from 'react'
 
 import { CANVAS_DOWNLOADS, type CanvasDownloadFormat, type CanvasKind } from '@althar/contracts'
@@ -14,27 +15,7 @@ import s from './DownloadCanvas.module.css'
  * Try again.
  */
 
-export const text = {
-  label: 'Download',
-  busy: 'Downloading…',
-  failed: 'Couldn’t download it',
-  again: 'Try again',
-  formats: {
-    source: {
-      markdown: ['Markdown', '.md'],
-      mermaid: ['The diagram’s words', '.mmd'],
-      svg: ['SVG', '.svg'],
-      picture: ['The picture', ''],
-      html: ['Its source', ''],
-      boards: ['Its source', ''],
-    },
-    files: ['Its files', 'a folder'],
-    png: ['PNG', '.png'],
-    pdf: ['PDF', '.pdf'],
-    svg: ['SVG', '.svg'],
-  },
-  boards: { png: ['PNG, a board each', 'a folder'], pdf: ['PDF, a page a board', '.pdf'] },
-} as const
+export const text = words.app.projects.downloadCanvas
 
 /** What a format is called in the menu, and what it saves as. */
 export const formatWords = (kind: CanvasKind, format: CanvasDownloadFormat): readonly [string, string] =>

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { useReducedMotion } from '../../lib/motion/motion'
 import { useTheme } from '../../lib/dom/theme'
@@ -21,9 +23,7 @@ import s from './ArtifactDrawing.module.css'
  * it is still: the boards, a ring half way out. Decoration, but for its words.
  */
 
-export const artifactDrawingText = {
-  kicker: 'First version',
-}
+export const artifactDrawingText = words.kit.thread.artifactDrawing
 
 export type ArtifactDrawingScale = 'room' | 'card'
 
@@ -248,7 +248,7 @@ export function ArtifactDrawing({ scale, title, still = false, className, text }
   const theme = useTheme()
   const reduced = useReducedMotion()
   const moving = !still && !reduced
-  const [words, setWords] = useState<{ readonly top: number; readonly small: boolean } | null>(null)
+  const [under, setUnder] = useState<{ readonly top: number; readonly small: boolean } | null>(null)
   useEffect(() => {
     const holder = place.current
     const element = canvas.current
@@ -277,7 +277,7 @@ export function ArtifactDrawing({ scale, title, still = false, className, text }
       plan = planOf(width, height, scale)
       base = baseOf(plan, ink, ratio)
       const laid = { top: plan.wordsTop, small: plan.small }
-      setWords((was) => (was !== null && was.top === laid.top && was.small === laid.small ? was : laid))
+      setUnder((was) => (was !== null && was.top === laid.top && was.small === laid.small ? was : laid))
       if (!moving) draw(context, plan, base, STILL_AT, ink, live)
     }
     const watching = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(lay)
@@ -309,8 +309,8 @@ export function ArtifactDrawing({ scale, title, still = false, className, text }
   return (
     <div ref={place} className={cx(s.drawing, className)} data-scale={scale} aria-busy="true">
       <canvas ref={canvas} className={s.canvas} aria-hidden="true" />
-      {scale === 'room' && words !== null && (
-        <div className={s.words} data-small={words.small || undefined} style={{ top: words.top }}>
+      {scale === 'room' && under !== null && (
+        <div className={s.words} data-small={under.small || undefined} style={{ top: under.top }}>
           <span className={s.kicker}>{t.kicker}</span>
           {title !== undefined && <span className={s.title}>{title}</span>}
         </div>

@@ -6,7 +6,7 @@ import { Effect, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { taskWorker } from '../store/plans/workerExecution'
-import { codeRootOf } from '../workspace/worktrees/code'
+import { codeRootOf, namedIn } from '../workspace/worktrees/code'
 import { NotFound } from '../kit/errors/errors'
 import { RuntimeConfig } from '../store/instance/config'
 import { Instance } from '../store/instance/instance'
@@ -81,7 +81,7 @@ export const launchesHandlers = ({ actorId, api, holdingFolder }: ApiKit) =>
         if ((yield* taskWorker(taskId)) !== null) return null
         yield* openingFolder(taskId)
         const worktrees = yield* sql<{ path: string }>`
-              SELECT path FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} ORDER BY created_at, rowid`
+              SELECT path FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} ORDER BY created_at, rowid`
         const [first] = worktrees
         if (first === undefined) return yield* new NotFound({ kind: 'task worktree', id: taskId })
         const folder = yield* Effect.sync(() => realOf(worktrees.length > 1 ? dirname(first.path) : first.path))
@@ -91,9 +91,10 @@ export const launchesHandlers = ({ actorId, api, holdingFolder }: ApiKit) =>
     /**
      * A file an agent named: a task's in its folder, as a task's folder is found, with several worktrees the one that holds
      * them; the coordinator's in the person's own checkout of its repository. Never a path that leaves the folder, by `..`
-     * or by a link; the folder alone where the file isn't there, as on another branch. Null where it names none there.
+     * or by a link; the folder alone where the file isn't there, as on another branch. Null where it names none there. A file
+     * handed back is named by its whole path.
      */
-    const placeOfCode = (threadId: string, path: string) =>
+    const placeOfCode = (threadId: string, asked: string) =>
       Effect.gen(function* () {
         const [thread] = yield* sql<{ taskId: string | null }>`SELECT task_id FROM threads WHERE id = ${threadId}`
         if (thread?.taskId != null) {
@@ -101,6 +102,7 @@ export const launchesHandlers = ({ actorId, api, holdingFolder }: ApiKit) =>
           yield* openingFolder(thread.taskId)
         }
         const place = yield* queries.codeRoots(threadId)
+        const path = namedIn(place, asked)
         const found = codeRootOf(place, path)
         if (found === null) return null
         const whole = place.kind === 'task' && place.roots.length > 1
@@ -182,7 +184,7 @@ export const launchesHandlers = ({ actorId, api, holdingFolder }: ApiKit) =>
             ...(input.launchId === undefined ? {} : { launchId: input.launchId }),
           }),
         ),
-      // A terminal is the person's own shell, on the computer whose window or paired window opens it: a home runs it where its files are.
+      // A terminal is the person's own shell, on the computer whose window or paired window opens it: a workspace runs it where its files are.
       ListTerminals: ({ projectId }) => api(terminals.ofProject(projectId)),
       ListLaunches: ({ projectId }) => api(launches.ofProject(projectId)),
       AttachTerminal: ({ id }) =>

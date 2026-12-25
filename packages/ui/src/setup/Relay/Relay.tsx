@@ -1,5 +1,7 @@
 import { type ReactNode, useState } from 'react'
 
+import { words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { device } from '../../foundations/device'
 import { Icon } from '../../foundations/Icon/Icon'
@@ -77,51 +79,27 @@ export interface RelayText extends RelayWireText {
   workerOn: string
 }
 
+const said = words.kit.setup.relay
+
 export const relayText: RelayText = {
-  title: `Reach ${device.this} from anywhere`,
-  note: 'Your phone and other computers reach it away from its Wi-Fi, through Althar’s relay, encrypted end to end.',
-  noteOn: 'Your phone and other computers reach it from anywhere, through Althar’s relay. Encrypted end to end.',
-  free: 'Comes with your Althar account, free.',
-  connecting: 'Connecting to the relay…',
-  lapsed: 'Stopped when your sign-in here ran out. Phones on its Wi-Fi still reach it.',
-  removed: `Stopped: ${device.this} was unlinked from your account. Phones on its Wi-Fi still reach it.`,
-  copied: `Another computer is using ${device.this}’s relay key, so phones away can’t reach it.`,
-  copiedSafe: `Nobody got in with it: phones still check ${device.this}’s own key.`,
-  newKey: 'Make a new key',
-  missed: (name, when) => `${name} couldn’t reach it away from its Wi-Fi, ${when}.`,
-  signIn: 'Sign in',
-  signInAgain: 'Sign in again',
-  turnOn: 'Reach it from anywhere',
-  bandTitle: `Phones reach ${device.This} only on its Wi-Fi`,
-  bandOff: 'Reach it from anywhere, free with your account.',
-  bandOut: 'Sign in, and they reach it from anywhere, through Althar’s relay. Free.',
-  bandOn: `${device.This} is reachable from anywhere`,
-  bandOnLine: 'Through Althar’s relay, encrypted end to end.',
-  bandStopped: `${device.This} is no longer reachable from anywhere`,
-  bandLapsed: 'Your sign-in here ran out. Phones on its Wi-Fi still reach it.',
-  bandRemoved: 'It was unlinked from your account. Phones on its Wi-Fi still reach it.',
-  bandCopied: `Phones can’t reach ${device.This} from away`,
-  bandCopiedLine: 'Another computer is using its relay key. Nobody got in with it.',
-  inYourAccount: 'In your account',
-  offerOut: `Sign in, and your phone reaches ${device.this} away from its Wi-Fi too. Free.`,
-  offerAgain: `Your phone reaches ${device.this} only on its Wi-Fi until you sign in again.`,
-  offerOff: `Your phone reaches ${device.this} only on its Wi-Fi.`,
-  offerCopied: `Phones can’t reach ${device.this} from away: another computer is using its relay key.`,
-  offerOn: 'Reachable from anywhere',
-  workerOut: `Sign in, and a worker away from ${device.this}’s network reaches it through Althar’s relay. Free.`,
-  workerAgain: `A worker away from ${device.this}’s network reaches it again once you sign in.`,
-  workerOff: `Only a worker on ${device.this}’s network reaches it.`,
-  workerOn: `A worker away from ${device.this}’s network reaches it now.`,
-  relay: 'Althar’s relay',
-  linking: 'linking',
-  displaced: 'displaced',
-  endToEnd: 'end to end',
-  anywhere: 'Anywhere',
-  wifiOnly: 'On its Wi-Fi only',
-  linked: 'Linked',
-  yourPhone: 'Your phone',
-  yourWorker: 'Your worker',
-  networkOnly: 'On its network only',
+  ...words.kit.setup.relayWire,
+  ...said,
+  title: said.title(device.this),
+  removed: said.removed(device.this),
+  copied: said.copied(device.this),
+  copiedSafe: said.copiedSafe(device.this),
+  bandTitle: said.bandTitle(device.This),
+  bandOn: said.bandOn(device.This),
+  bandStopped: said.bandStopped(device.This),
+  bandCopied: said.bandCopied(device.This),
+  offerOut: said.offerOut(device.this),
+  offerAgain: said.offerAgain(device.this),
+  offerOff: said.offerOff(device.this),
+  offerCopied: said.offerCopied(device.this),
+  workerOut: said.workerOut(device.this),
+  workerAgain: said.workerAgain(device.this),
+  workerOff: said.workerOff(device.this),
+  workerOn: said.workerOn(device.this),
 }
 
 const wireOf = (stage: RelayStage): WireStage =>

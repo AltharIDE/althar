@@ -6,8 +6,10 @@
  * diagram, a picture or a page) and says what was said on it.
  */
 
-/** How a canvas is drawn: a document, a diagram, an SVG, a picture, a page of its own, or boards laid side by side. */
-export type CanvasKind = 'markdown' | 'mermaid' | 'svg' | 'picture' | 'html' | 'boards'
+import { words } from '@althar/words'
+
+/** How a canvas is drawn: a document, a diagram, an SVG, a picture, a file in the viewer (a PDF, a workbook), a page of its own, or boards laid side by side. */
+export type CanvasKind = 'markdown' | 'mermaid' | 'svg' | 'picture' | 'file' | 'html' | 'boards'
 
 /** A canvas as a thread's part names it, to open it beside the conversation: a version, or the latest. */
 export interface CanvasRef {
@@ -20,11 +22,4 @@ export interface CanvasRef {
 }
 
 /** What a kind is called, as a canvas's facts say it. */
-export const canvasKindWords: Readonly<Record<CanvasKind, string>> = {
-  markdown: 'Document',
-  mermaid: 'Diagram',
-  svg: 'Drawing',
-  picture: 'Picture',
-  html: 'Page',
-  boards: 'Boards',
-}
+export const canvasKindWords: Readonly<Record<CanvasKind, string>> = words.kit.thread.canvasKinds

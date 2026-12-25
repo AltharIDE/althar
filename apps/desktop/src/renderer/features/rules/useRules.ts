@@ -79,7 +79,8 @@ export interface RulesModel {
   readonly agents: ReadonlyArray<AgentStatus>
   readonly error: string | null
   /** Saves a change; the screen shows it at once, and the rules as kept once saved. */
-  readonly change: (edit: RulesEdit) => void
+  /** `unkept` is told where the runtime doesn't keep it, or it was let go with one before it. */
+  readonly change: (edit: RulesEdit, unkept?: () => void) => void
   /** Why the pattern last given for branches or titles wasn't saved. */
   readonly patternErrors: Readonly<Record<NameKind, string | null>>
   /** Saves the person's pattern for branches or titles, or takes it back with null. */
@@ -89,7 +90,7 @@ export interface RulesModel {
 export const useRules = (projectId: string): RulesModel => {
   const { client, cache } = useServices()
   const read = reads(client)
-  // Not asked of a home that keeps them from this window: its section says so instead.
+  // Not asked of a workspace that keeps them from this window: its section says so instead.
   const rulesRead = useQuery({ ...read.rules(projectId), enabled: canCall(client, 'GetProjectRules') })
   const project = useQuery(read.projects()).data?.projects.find((each) => each.id === projectId)?.name ?? null
   const agents = useQuery(read.status()).data?.agents ?? []
@@ -99,7 +100,7 @@ export const useRules = (projectId: string): RulesModel => {
   // Each project's own, so a change in one is never worked out from another's rules.
   const savings = useRef(new Map<string, Saving>())
   const change = useCallback(
-    (edit: RulesEdit) => {
+    (edit: RulesEdit, unkept?: () => void) => {
       setError(null)
       const key = keys.rules(projectId)
       const saving = savings.current.get(projectId) ?? { queue: Promise.resolve(), pending: [], confirmed: undefined }
@@ -123,6 +124,7 @@ export const useRules = (projectId: string): RulesModel => {
         const next = base === undefined ? null : resolve(edit, base)
         if (base === undefined || next === null) {
           saving.pending.shift()
+          if (base === undefined) unkept?.()
           return show(base)
         }
         const replaces = LISTS.some((list) => next[list] !== undefined)
@@ -140,6 +142,7 @@ export const useRules = (projectId: string): RulesModel => {
           },
           (failure: unknown) => {
             saving.pending.shift()
+            unkept?.()
             setError(messageOf(failure))
             if (refusedAs(failure, 'RulesChanged')) {
               // Moved on meanwhile: what comes after was worked out from the same rules, so it goes too, and the rules are read as they are.

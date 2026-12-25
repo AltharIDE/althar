@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -6,19 +8,9 @@ import { SavePicture } from '../Lightbox/SavePicture'
 import { useThreadShell, type ImageRef } from '../Shell/Shell'
 import s from './Gallery.module.css'
 
-export interface GalleryText {
-  /** What a picture is called for opening it. */
-  view: (caption: string) => string
-  /** The line under a set that leaves out pictures shown before, by how many: alone, or after others. */
-  retook: (n: number) => string
-  alsoRetook: (n: number) => string
-}
+export type GalleryText = Words['kit']['thread']['gallery']
 
-export const galleryText: GalleryText = {
-  view: (caption) => `View ${caption} full size`,
-  retook: (n) => `Retook ${n} shown earlier`,
-  alsoRetook: (n) => `Also retook ${n} shown earlier`,
-}
+export const galleryText: GalleryText = words.kit.thread.gallery
 
 /** A picture the lead means the person to see, with what it shows. */
 export interface GalleryShot extends ImageRef {

@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { agents, BWRAP_TRY, type AgentDefinition } from '@althar/provider-adapters'
@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   apparmorRule,
   checkHere,
+  checkPrograms,
   checkSandbox,
   checkTools,
   checkWorker,
@@ -237,7 +238,7 @@ describe('its agents, started once', () => {
       { id: 'codex', name: 'Codex', signedIn: true, started: false, message: 'Not signed in.', models: [] },
       { id: 'opencode', name: 'OpenCode', signedIn: false, models: [] },
     ])
-    // An agent that couldn't start is said too: the home keeps work from it there, with why.
+    // An agent that couldn't start is said too: the workspace keeps work from it there, with why.
     expect(readFileSync(join(folder, 'readiness'), 'utf8')).toBe(
       'observed\t1000\nsandbox\tstarts\nmodel\tclaude-code\topus\tClaude Opus 5.5\nagent\tclaude-code\tstarts\nagent\tcodex\tfails\tNot signed in.\n',
     )
@@ -428,5 +429,56 @@ describe('its agents, started once', () => {
         agents: [{ id: 'codex', name: 'Codex', signedIn: true, started: true, models: [{ id: 'a\tb', name: 'A\nB' }] }],
       }),
     ).toBe('sandbox\tfails\tNoUserNamespaces\nfix\tsudo sh -c "x"\ntool\tnode\t24.11.0\nmodel\tcodex\ta b\tA B\nagent\tcodex\tstarts\n')
+  })
+})
+
+describe('the programs its workspace’s MCP servers start', () => {
+  it('finds each where it is, installs a package runner it lacks into its own folder, and says the rest missing', async () => {
+    const folder = temporary()
+    const file = join(folder, 'readiness')
+    writeFileSync(file, 'observed\t500\nsandbox\tstarts\ntool\tgit\t2.43.0\nprogram\tdocker\tat\t/usr/bin/docker\nprogram\tgit\tmissing\n')
+    const node = join(folder, 'tools', 'node', '24.11.0', 'bin')
+    const installed: string[] = []
+    const here = machine({
+      has: ['/usr/bin/git', '/opt/tool', join(node, 'npx')],
+      read: (path) => (existsSync(path) ? readFileSync(path, 'utf8') : undefined),
+    })
+    const found = await checkPrograms(
+      { folder, current: '/r', programs: ['git', '/opt/tool', '/Users/me/.local/bin/git', 'npx', 'npx', 'tool2', 'uvx', '-rf'] },
+      here,
+      async (tool) => {
+        installed.push(tool)
+        if (tool === 'uv') throw new Error('No network.')
+        return node
+      },
+    )
+    const npx = join(folder, 'programs', 'npx')
+    expect(found).toEqual([
+      { name: 'git', path: '/usr/bin/git' },
+      { name: '/opt/tool', path: '/opt/tool' },
+      // A path of the person's computer that isn't here: the program by its name, on the worker's PATH.
+      { name: '/Users/me/.local/bin/git', path: '/usr/bin/git' },
+      { name: 'npx', path: npx },
+      { name: 'tool2' },
+      { name: 'uvx' },
+    ])
+    expect(installed).toEqual(['node', 'uv'])
+    // npx runs on the Node it came with, whatever else the PATH has.
+    expect(readFileSync(npx, 'utf8')).toBe(`#!/bin/sh\nPATH='${node}':"$PATH"\nexec '${join(node, 'npx')}' "$@"\n`)
+    expect(statSync(npx).mode & 0o777).toBe(0o700)
+    // Each said after what the check found, what it found before of a program not asked for now kept after them.
+    expect(readFileSync(file, 'utf8')).toBe(
+      'observed\t500\nsandbox\tstarts\ntool\tgit\t2.43.0\n' +
+        'program\tgit\tat\t/usr/bin/git\nprogram\t/opt/tool\tat\t/opt/tool\nprogram\t/Users/me/.local/bin/git\tat\t/usr/bin/git\n' +
+        `program\tnpx\tat\t${npx}\nprogram\ttool2\tmissing\nprogram\tuvx\tmissing\nprogram\tdocker\tat\t/usr/bin/docker\n`,
+    )
+    // The whole check keeps them.
+    await checkWorker(
+      { folder, current: '/r', program: '/p', agents: [] },
+      machine({ has: [join(folder, 'bin', 'bwrap'), join(folder, 'bin', 'socat'), '/usr/bin/systemd-run'], read: here.read }),
+    )
+    expect(readFileSync(file, 'utf8')).toMatch(
+      /^observed\t1000\nsandbox\tstarts\n(?:.*\n)*program\tgit\tat\t\/usr\/bin\/git\n(?:.*\n)*program\tdocker\tat\t\/usr\/bin\/docker\n$/u,
+    )
   })
 })

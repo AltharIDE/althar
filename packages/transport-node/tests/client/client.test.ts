@@ -17,14 +17,14 @@ import { notListeningWords } from '../../src/client/endpoint'
 import { socketPort } from '../../src/stream/socketPort'
 import { openApiSocket } from '../../src/stream/socket'
 
-const homeId = `home_${'1'.repeat(32)}`
-const identity: ClientIdentity = { homeId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' }
-const info = {
+const workspaceId = `home_${'1'.repeat(32)}`
+const identity: ClientIdentity = { workspaceId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' }
+const info: ConnectionInfo = {
   identity,
   hostDeviceId: `dev_${'4'.repeat(32)}`,
   apiVersion: API_VERSION,
   appVersion: 'test',
-  position: { homeId, cursor: 0, checkpoint: null },
+  positions: { workspaceId, logs: [{ log: workspaceId, sequence: 0, checkpoint: null }] },
 }
 const Mini = RpcGroup.make(Rpc.make('GetConnectionInfo', { payload: {}, success: ConnectionInfo, error: ApiError }))
 const mini = (port: Parameters<typeof serverProtocol>[0], value = info) =>
@@ -97,7 +97,7 @@ describe('client connection boundaries', () => {
                   assert.deepStrictEqual(hello, {
                     type: 'Hello',
                     protocol: 1,
-                    homeId,
+                    workspaceId,
                     apiVersion: API_VERSION,
                     auth: { kind: 'secret', secret },
                   })
@@ -119,12 +119,16 @@ describe('client connection boundaries', () => {
           ),
         )
         yield* Effect.promise(() => new Promise<void>((done) => server.listen(address, done)))
-        writeFileSync(join(root, 'api/endpoint.json'), JSON.stringify({ protocol: 1, homeId, apiVersion: API_VERSION, address, secret }), {
-          mode: 0o600,
-        })
+        writeFileSync(
+          join(root, 'api/endpoint.json'),
+          JSON.stringify({ protocol: 1, homeId: workspaceId, apiVersion: API_VERSION, address, secret }),
+          {
+            mode: 0o600,
+          },
+        )
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const connection = yield* openLocalConnection(root, homeId)
+            const connection = yield* openLocalConnection(root, workspaceId)
             assert.deepStrictEqual(connection.identity, identity)
             assert.deepStrictEqual((yield* apiClient(connection)).info, info)
           }),
@@ -148,25 +152,28 @@ describe('client connection boundaries', () => {
           process.platform === 'win32' ? `\\\\.\\pipe\\althar-gone-${process.pid}-${root.split(/[/\\]/).at(-1)}` : join(root, 'gone.sock')
         writeFileSync(
           join(root, 'api/endpoint.json'),
-          JSON.stringify({ protocol: 1, homeId, apiVersion: API_VERSION, address, secret: 'a'.repeat(64) }),
+          JSON.stringify({ protocol: 1, homeId: workspaceId, apiVersion: API_VERSION, address, secret: 'a'.repeat(64) }),
           { mode: 0o600 },
         )
-        const refused = yield* Effect.flip(Effect.scoped(openLocalConnection(root, homeId)))
+        const refused = yield* Effect.flip(Effect.scoped(openLocalConnection(root, workspaceId)))
         assert.strictEqual(refused.reason, 'HostUnavailable')
         assert.strictEqual(refused.message, notListeningWords(process.platform))
       }),
     ),
   )
 
-  it.live('rejects an RPC endpoint that changes identity, version or history home after authentication', () =>
+  it.live('rejects an RPC endpoint that changes identity, version or history workspace after authentication', () =>
     Effect.scoped(
       Effect.gen(function* () {
         for (const [change, reason] of [
           [{ identity: { ...identity, actorId: `act_${'5'.repeat(32)}` } }, 'AuthenticationFailed'],
           [{ identity: { ...identity, deviceId: `dev_${'5'.repeat(32)}` } }, 'AuthenticationFailed'],
           [{ identity: { ...identity, role: 'paired_device' as const } }, 'AuthenticationFailed'],
-          [{ apiVersion: 2 }, 'ApiVersionMismatch'],
-          [{ position: { ...info.position, homeId: `home_${'5'.repeat(32)}` } }, 'HomeMismatch'],
+          [{ apiVersion: API_VERSION + 1 }, 'ApiVersionMismatch'],
+          [
+            { positions: { workspaceId: `home_${'5'.repeat(32)}`, logs: [{ log: workspaceId, sequence: 0, checkpoint: null }] } },
+            'HomeMismatch',
+          ],
         ] as const) {
           const at = yield* pair()
           yield* Effect.forkScoped(mini(emitterPort(at.channel.port1), { ...info, ...change }))
@@ -178,7 +185,15 @@ describe('client connection boundaries', () => {
   it.live('signs a valid challenge and rejects mismatched or elevated device readiness', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const challenge = { protocol: 1, homeId, deviceId: identity.deviceId, apiVersion: API_VERSION, nonce: 'A'.repeat(43), expiresAt: 1 }
+        // As the workspace sends it before a version is agreed: its id under its key from before, `homeId`.
+        const challenge = {
+          protocol: 1,
+          homeId: workspaceId,
+          deviceId: identity.deviceId,
+          apiVersion: API_VERSION,
+          nonce: 'A'.repeat(43),
+          expiresAt: 1,
+        }
         for (const readyIdentity of [
           { ...identity, role: 'paired_device' as const },
           { ...identity, role: 'socket' as const },
@@ -196,7 +211,7 @@ describe('client connection boundaries', () => {
             }
           })
           const outcome = yield* Effect.result(
-            authenticateApiClient(at.port, homeId, {
+            authenticateApiClient(at.port, workspaceId, {
               kind: 'device',
               deviceId: identity.deviceId,
               sign: (message) =>

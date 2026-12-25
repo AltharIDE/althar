@@ -1,5 +1,7 @@
 import { useId } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { TitleBar, type TitleBarWindow } from '../../chrome/TitleBar/TitleBar'
 import type { WindowControls } from '../../chrome/WindowButtons/WindowButtons'
 import { Logo } from '../../foundations/Logo/Logo'
@@ -13,18 +15,9 @@ import s from './ProfileInUse.module.css'
  * what it is and offers to try again. Nothing else of Althar runs behind it.
  */
 
-export interface ProfileInUseText {
-  title: string
-  /** What to do, after what was said. */
-  later: string
-  retry: string
-}
+export type ProfileInUseText = Words['kit']['screens']['profileInUse']
 
-export const profileInUseText: ProfileInUseText = {
-  title: 'Althar is open somewhere else',
-  later: 'Close it, then try again.',
-  retry: 'Try again',
-}
+export const profileInUseText: ProfileInUseText = words.kit.screens.profileInUse
 
 export interface ProfileInUseProps {
   /** What the runtime said, as the person reads it. */

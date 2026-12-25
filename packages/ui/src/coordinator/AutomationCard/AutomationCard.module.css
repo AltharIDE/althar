@@ -174,6 +174,84 @@
   text-decoration-color: var(--t-3);
 }
 
+/* When: what starts it, which of its times or events, and a label where that asks for one, wrapping as a sentence does */
+.whenRow {
+  grid-template-columns: 22px minmax(56px, auto) minmax(0, auto) minmax(0, 1fr) auto;
+}
+.whenRow .who {
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 0;
+}
+
+/* Only if: a filter a line, each part in the place it has in the others */
+.filter {
+  grid-template-columns: 22px minmax(56px, auto) minmax(0, 1fr);
+}
+.addition {
+  justify-items: start;
+  min-height: 30px;
+}
+.addition > * {
+  grid-column: 3;
+}
+.filter .who {
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.and {
+  color: var(--t-3);
+}
+
+.compared {
+  display: inline-flex;
+  flex: 1 1 230px;
+  gap: 6px;
+  min-width: 0;
+  max-width: 420px;
+}
+.whenRow .compared {
+  flex: 0 1 260px;
+}
+
+.field,
+.match {
+  height: 26px;
+  font-weight: 400;
+  background: var(--paper);
+}
+.field {
+  width: 118px;
+}
+.match {
+  flex: none;
+  width: 122px;
+}
+.whenRow .match {
+  width: 118px;
+}
+
+.value {
+  flex: 1;
+  min-width: 90px;
+  height: 26px;
+}
+
+/* a pattern is code */
+.pattern {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+/* what a line lacks, under its fields */
+.filterError {
+  grid-column: 3 / -1;
+  margin-top: -8px;
+  padding-bottom: 6px;
+}
+
 /* Another time…: a toggle for each day and the time, in place under When */
 .another {
   display: flex;
@@ -250,7 +328,7 @@
   font-size: 12px;
 }
 
-.anotherError {
+.whenError {
   flex-basis: 100%;
 }
 
@@ -269,6 +347,7 @@
   margin: 0;
   font-size: 12.5px;
   color: var(--t-2);
+  overflow-wrap: anywhere;
 }
 
 .name {
@@ -308,6 +387,20 @@
 
   .why:empty {
     display: none;
+  }
+
+  /* a filter's field over what it is compared with, its Remove beside the field */
+  .filter {
+    grid-template-columns: 16px 50px minmax(0, 1fr);
+  }
+  .filter .who {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .filter .compared {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    max-width: none;
   }
 
   .another {

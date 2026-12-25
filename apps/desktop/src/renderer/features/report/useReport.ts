@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { ReportDraft } from '@althar/ui/chrome'
@@ -79,7 +80,7 @@ export const useReport = (host: ReportHost | undefined, place: () => string = ()
           screenshot: draft.screenshot,
           logs: draft.logs,
         })
-        .catch((): Sent => ({ kind: 'failed', reason: 'Althar couldn’t send the report.' }))
+        .catch((): Sent => ({ kind: 'failed', reason: words.app.projects.report.couldNotSend }))
       setState((now) =>
         now.phase !== 'open' || now.opened.reportId !== reportId
           ? now

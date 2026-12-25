@@ -144,7 +144,7 @@ const cardOf = (projectId: string, taskId: string) =>
     return board.tasks.find((task) => task.taskId === taskId)
   })
 
-/** What the home says of the task. */
+/** What the workspace says of the task. */
 const onHome = (taskId: string) =>
   Effect.gen(function* () {
     const queries = yield* Queries

@@ -1,15 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import type { AgentStatus, Preset } from '@althar/contracts'
 import { Icon } from '@althar/ui/foundations'
 import { Button, Field, FieldArea, FormRow, Segmented, Switch, Problem } from '@althar/ui/primitives'
 import { SettingList, SettingRow } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { useGoneAtOnce } from '../../../data/goneAtOnce'
 import { canCall } from '../../../data/client'
 import { useServices } from '../../../data/Services'
 import { ModelChoice, type ModelChoiceProps } from '../../../shared/models/ModelChoice'
+import { presetAbout, presetName } from '../../../shared/words/presets'
 
 /*
  * The person's presets (a task is a conversation plus parts, "Presets"):
@@ -25,40 +27,7 @@ import { ModelChoice, type ModelChoiceProps } from '../../../shared/models/Model
 type Parts = Preset['parts']
 type Choice = ModelChoiceProps['value']
 
-export const presetsText = {
-  title: 'Presets',
-  builtIn: 'Built in',
-  tuned: 'Tuned',
-  edit: 'Edit',
-  tune: 'Tune',
-  reset: 'Reset',
-  lead: 'Lead',
-  reviewer: 'Reviewer',
-  picked: 'Picked for each task',
-  pickedNote: 'By your defaults and the coordinator’s choice, as for any task.',
-  setOne: 'Choose a model',
-  unset: 'Back to picked for each task',
-  remove: 'Remove',
-  save: 'Save',
-  cancel: 'Cancel',
-  none: 'Save one from any task’s menu, or keep the one the coordinator offers.',
-  keptTo: (project: string) => `Only in ${project}`,
-  name: 'Name',
-  workspace: 'Works in',
-  checked: 'Checked by',
-  end: 'Ends',
-  shelf: 'Sits',
-  brief: 'Brief',
-  briefNote: 'A few lines its lead reads first.',
-  team: (lead: string | null, reviewer: string | null) =>
-    `Led by ${lead ?? 'the lead the coordinator picks'}${reviewer === null ? '' : `, reviewed by ${reviewer}`}. Change them on a task, then save it again.`,
-  onlyIn: (project: string) => `Only in ${project}`,
-  onlyInNote: 'Kept to the project of the task it was saved from; off, it works in every project.',
-  workspaces: { copy: 'A copy', worktree: 'A worktree', local: 'Local' },
-  checks: { before: 'Before it ships', after: 'After it merges', none: 'Nobody' },
-  ends: { project: 'As the project says', draft: 'Draft pull request', ready: 'Ready for review', none: 'Here' },
-  shelves: { board: 'The board', scratch: 'Scratch' },
-} as const
+export const presetsText = words.app.settings.presets
 
 const PRESETS = ['presets'] as const
 
@@ -113,16 +82,55 @@ function TunedPick({
   )
 }
 
+/**
+ * Whether a row that was saved may close as the save goes through: not once more was written in it, nor where it was
+ * closed since and another, or it again, is open.
+ */
+function useCloses() {
+  const writes = useRef(0)
+  const open = useRef(true)
+  useEffect(() => {
+    open.current = true
+    return () => void (open.current = false)
+  }, [])
+  return {
+    wrote:
+      <V,>(set: (value: V) => void) =>
+      (value: V) => {
+        writes.current += 1
+        set(value)
+      },
+    /** As Save is pressed; what it gives is asked once it went through. */
+    saving: () => {
+      const then = writes.current
+      return () => open.current && writes.current === then
+    },
+  }
+}
+
 /** A built-in preset, as its row opens to tune it: its lead, reviewer, their efforts and its brief, as the person's own. */
-function PresetTuner({ preset, agents, onDone }: { preset: Preset; agents: ReadonlyArray<AgentStatus>; onDone: () => void }) {
+function PresetTuner({
+  preset,
+  agents,
+  onKept,
+  onDone,
+}: {
+  preset: Preset
+  agents: ReadonlyArray<AgentStatus>
+  onKept: () => void
+  onDone: () => void
+}) {
   const { client } = useServices()
   const cache = useQueryClient()
   const [lead, setLead] = useState(choiceOf(preset.parts.lead, preset.parts.effort))
   const [reviewer, setReviewer] = useState(choiceOf(preset.parts.reviewer, preset.parts.reviewerEffort))
   const [brief, setBrief] = useState(preset.parts.brief)
   const [failed, setFailed] = useState<string | null>(null)
+  const { wrote, saving } = useCloses()
   const ids = useId()
   const save = async () => {
+    const closes = saving()
+    setFailed(null)
     try {
       await client.tunePreset({
         id: preset.id,
@@ -135,7 +143,8 @@ function PresetTuner({ preset, agents, onDone }: { preset: Preset; agents: Reado
         },
       })
       await cache.invalidateQueries({ queryKey: PRESETS })
-      onDone()
+      onKept()
+      if (closes()) onDone()
     } catch (error) {
       setFailed(error instanceof Error ? error.message : String(error))
     }
@@ -143,15 +152,15 @@ function PresetTuner({ preset, agents, onDone }: { preset: Preset; agents: Reado
   return (
     <div>
       <FormRow label={presetsText.lead} note={lead === null ? presetsText.pickedNote : undefined}>
-        <TunedPick owner={presetsText.lead} agents={agents} value={lead} onChange={setLead} />
+        <TunedPick owner={presetsText.lead} agents={agents} value={lead} onChange={wrote(setLead)} />
       </FormRow>
       {preset.parts.checked !== 'none' && (
         <FormRow label={presetsText.reviewer} note={reviewer === null ? presetsText.pickedNote : undefined}>
-          <TunedPick owner={presetsText.reviewer} agents={agents} value={reviewer} onChange={setReviewer} />
+          <TunedPick owner={presetsText.reviewer} agents={agents} value={reviewer} onChange={wrote(setReviewer)} />
         </FormRow>
       )}
       <FormRow label={presetsText.brief} note={presetsText.briefNote} htmlFor={`${ids}-brief`}>
-        <FieldArea id={`${ids}-brief`} rows={3} value={brief} onChange={(event) => setBrief(event.target.value)} />
+        <FieldArea id={`${ids}-brief`} rows={3} value={brief} onChange={(event) => wrote(setBrief)(event.target.value)} />
       </FormRow>
       {failed !== null && <Problem>{failed}</Problem>}
       {/* oxlint-disable-next-line althar/press-at-once -- A form the runtime checks: it stays open until kept, so a refusal lands in it. */}
@@ -165,8 +174,8 @@ function PresetTuner({ preset, agents, onDone }: { preset: Preset; agents: Reado
   )
 }
 
-const options = <K extends string>(words: Readonly<Record<K, string>>) =>
-  (Object.keys(words) as Array<K>).map((value) => ({ value, label: words[value] }))
+const options = <K extends string>(labels: Readonly<Record<K, string>>) =>
+  (Object.keys(labels) as Array<K>).map((value) => ({ value, label: labels[value] }))
 
 /** One of the person's presets, as its row opens to edit it. */
 function PresetEditor({ preset, onDone }: { preset: Preset; onDone: () => void }) {
@@ -176,13 +185,16 @@ function PresetEditor({ preset, onDone }: { preset: Preset; onDone: () => void }
   const [parts, setParts] = useState<Parts>(preset.parts)
   const [only, setOnly] = useState(preset.keptTo !== undefined)
   const [failed, setFailed] = useState<string | null>(null)
+  const { wrote, saving } = useCloses()
   const ids = useId()
-  const set = (patch: Partial<Parts>) => setParts({ ...parts, ...patch })
+  const set = (patch: Partial<Parts>) => wrote(setParts)({ ...parts, ...patch })
   const save = async () => {
+    const closes = saving()
+    setFailed(null)
     try {
       await client.editPreset({ id: preset.id, name, parts, ...(preset.from === undefined ? {} : { projectOnly: only }) })
       await cache.invalidateQueries({ queryKey: PRESETS })
-      onDone()
+      if (closes()) onDone()
     } catch (error) {
       setFailed(error instanceof Error ? error.message : String(error))
     }
@@ -190,10 +202,10 @@ function PresetEditor({ preset, onDone }: { preset: Preset; onDone: () => void }
   return (
     <div>
       <FormRow label={presetsText.name} htmlFor={`${ids}-name`}>
-        <Field id={`${ids}-name`} value={name} maxLength={40} onChange={(event) => setName(event.target.value)} />
+        <Field id={`${ids}-name`} value={name} maxLength={40} onChange={(event) => wrote(setName)(event.target.value)} />
       </FormRow>
-      <FormRow label={presetsText.workspace}>
-        <Segmented value={parts.workspace} onChange={(workspace) => set({ workspace })} options={options(presetsText.workspaces)} />
+      <FormRow label={presetsText.folder}>
+        <Segmented value={parts.folder} onChange={(folder) => set({ folder })} options={options(presetsText.folders)} />
       </FormRow>
       <FormRow label={presetsText.checked}>
         <Segmented value={parts.checked} onChange={(checked) => set({ checked })} options={options(presetsText.checks)} />
@@ -204,7 +216,7 @@ function PresetEditor({ preset, onDone }: { preset: Preset; onDone: () => void }
           onChange={(end) => {
             if (end !== 'project') return set({ end })
             const { end: _own, ...rest } = parts
-            setParts(rest)
+            wrote(setParts)(rest)
           }}
           options={options(presetsText.ends)}
         />
@@ -218,7 +230,7 @@ function PresetEditor({ preset, onDone }: { preset: Preset; onDone: () => void }
       <p>{presetsText.team(parts.lead, parts.reviewer)}</p>
       {preset.from !== undefined && (
         <FormRow label={presetsText.onlyIn(preset.from)} note={presetsText.onlyInNote}>
-          <Switch checked={only} onChange={setOnly} label={presetsText.onlyIn(preset.from)} />
+          <Switch checked={only} onChange={wrote(setOnly)} label={presetsText.onlyIn(preset.from)} />
         </FormRow>
       )}
       {failed !== null && <Problem>{failed}</Problem>}
@@ -247,7 +259,8 @@ function useResetAtOnce(items: ReadonlyArray<Preset> | undefined) {
   }
   const asBuilt = (one: Preset): Preset => {
     if (!held.has(one.id) || one.asBuilt === undefined) return one
-    const { tuned: _tuned, asBuilt: built, ...rest } = one
+    // The built-in names no model: the names that came with its tuning go with it.
+    const { tuned: _tuned, asBuilt: built, leadName: _lead, reviewerName: _reviewer, ...rest } = one
     return { ...rest, parts: built.parts, about: built.about }
   }
   return {
@@ -271,7 +284,7 @@ export function PresetsSection({ agents = [] }: { agents?: ReadonlyArray<AgentSt
   const presets = reset.shown
   const [editing, setEditing] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
-  // What the window's home takes from it: a home on another computer resets a tuned preset, and leaves removing one of
+  // What the window's workspace takes from it: a workspace on another computer resets a tuned preset, and leaves removing one of
   // the person's own to them.
   const resets = canCall(client, 'ResetPreset')
   const removes = canCall(client, 'RemovePreset')
@@ -283,8 +296,8 @@ export function PresetsSection({ agents = [] }: { agents?: ReadonlyArray<AgentSt
       {presets.map((preset) => (
         <SettingRow
           key={preset.id}
-          title={preset.name}
-          note={preset.keptTo === undefined ? preset.about : `${presetsText.keptTo(preset.keptTo)}. ${preset.about}`}
+          title={presetName(preset)}
+          note={preset.keptTo === undefined ? presetAbout(preset) : presetsText.keptToAbout(preset.keptTo, presetAbout(preset))}
           glyph={<Icon name="list" size={15} />}
           {...(editing === preset.id
             ? {
@@ -292,11 +305,9 @@ export function PresetsSection({ agents = [] }: { agents?: ReadonlyArray<AgentSt
                   <PresetTuner
                     preset={preset}
                     agents={agents}
-                    onDone={() => {
-                      // Tuned again: the read is theirs to show, not a reset held from before.
-                      reset.back(preset.id)
-                      setEditing(null)
-                    }}
+                    // Tuned again: the read is theirs to show, not a reset held from before.
+                    onKept={() => reset.back(preset.id)}
+                    onDone={() => setEditing(null)}
                   />
                 ) : (
                   <PresetEditor preset={preset} onDone={() => setEditing(null)} />

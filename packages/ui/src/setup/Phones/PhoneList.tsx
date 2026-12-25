@@ -1,17 +1,21 @@
 import { useState } from 'react'
 
+import { words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { AddTile } from '../ToolTiles/ToolParts'
+import { type PhoneApproval, type PhoneApprovalActions, PhoneApprovalPart, StopApprovals } from './PhoneApproval'
 import s from './PhoneList.module.css'
 
 /*
- * The phones a home has paired, as rows: the name each gave itself pairing,
+ * The phones a workspace has paired, as rows: the name each gave itself pairing,
  * when it paired, and Remove on hover. Removing asks first, then takes the
- * phone off at once: the home no longer accepts its key, and it can't open
- * the home again until it pairs again.
+ * phone off at once: the workspace no longer accepts its key, and it can't open
+ * the workspace again until it pairs again. Where the window may let phones approve, each says under its name whether
+ * it does (`PhoneApprovalPart`), and one that does has Stop approvals beside Remove.
  */
 
 export interface PairedPhone {
@@ -21,19 +25,25 @@ export interface PairedPhone {
   readonly paired: string
   /** Paired in this window, a moment ago. */
   readonly fresh?: boolean
+  /** Whether it approves; left out where the window can't let it. */
+  readonly approval?: PhoneApproval
 }
 
 export interface PhoneListProps {
-  /** The home, as the window names it. */
-  readonly home: string
+  /** The workspace, as the window names it. */
+  readonly workspace: string
   readonly phones: ReadonlyArray<PairedPhone>
   /** Takes a phone off; left out, the rows have no Remove. */
   readonly onRemove?: (id: string) => void
+  /** What its approvals' presses do; left out, no row says whether its phone approves. */
+  readonly approvals?: PhoneApprovalActions
   readonly dense?: boolean
 }
 
+const said = words.kit.setup.phoneList
+
 /**
- * Where a home has paired no phone yet: a tile to pair one, as Computers offers a worker where it has none, saying what
+ * Where a workspace has paired no phone yet: a tile to pair one, as Computers offers a worker where it has none, saying what
  * a phone is for.
  */
 export function PairPhoneTile({ onClick, text }: { onClick: () => void; text?: { title?: string; line?: string } }) {
@@ -41,8 +51,8 @@ export function PairPhoneTile({ onClick, text }: { onClick: () => void; text?: {
     <div className={s.empty}>
       <AddTile onClick={onClick} className={s.pair}>
         <span className={s.pairWords}>
-          <span>{text?.title ?? 'Pair a phone'}</span>
-          <span className={s.pairLine}>{text?.line ?? 'Answer your tasks on the go'}</span>
+          <span>{text?.title ?? said.pair}</span>
+          <span className={s.pairLine}>{text?.line ?? said.pairLine}</span>
         </span>
       </AddTile>
     </div>
@@ -51,24 +61,24 @@ export function PairPhoneTile({ onClick, text }: { onClick: () => void; text?: {
 
 /** Asks before a phone is taken off. */
 export function RemovePhone({
-  home,
+  workspace,
   phone,
   onClose,
   onRemove,
 }: {
-  home: string
+  workspace: string
   phone: PairedPhone
   onClose: () => void
   onRemove: () => void
 }) {
   return (
     <Dialog
-      title={`Remove ${phone.name}?`}
-      description={`It can’t open ${home} again until you pair it again.`}
+      title={said.removeTitle(phone.name)}
+      description={said.removeNote(workspace)}
       onClose={onClose}
       actions={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{said.cancel}</Button>
           <Button
             variant="danger"
             onClick={() => {
@@ -76,7 +86,7 @@ export function RemovePhone({
               onRemove()
             }}
           >
-            Remove
+            {said.remove}
           </Button>
         </>
       }
@@ -84,34 +94,57 @@ export function RemovePhone({
   )
 }
 
-export function PhoneList({ home, phones, onRemove, dense = false }: PhoneListProps) {
+export function PhoneList({ workspace, phones, onRemove, approvals, dense = false }: PhoneListProps) {
   const [asking, setAsking] = useState<PairedPhone | null>(null)
+  const [stopping, setStopping] = useState<PairedPhone | null>(null)
   return (
     <>
       <ul className={s.rows} data-dense={dense || undefined}>
-        {phones.map((phone) => (
-          <li key={phone.id} className={s.row} data-fresh={phone.fresh === true || undefined}>
-            <span className={s.share}>
-              <Icon name="phone" size={dense ? 13 : 14} className={s.icon} />
-              <span className={s.words}>
-                <span className={s.name} title={phone.name}>
-                  {phone.name}
+        {phones.map((phone) => {
+          const approval = approvals === undefined ? undefined : phone.approval
+          const stops = approval?.kind === 'on'
+          return (
+            <li
+              key={phone.id}
+              className={s.row}
+              data-fresh={phone.fresh === true || undefined}
+              data-tall={approval !== undefined || undefined}
+            >
+              <span className={s.share}>
+                <Icon name="phone" size={dense ? 13 : 14} className={s.icon} />
+                <span className={s.words}>
+                  <span className={s.name} title={phone.name}>
+                    {phone.name}
+                  </span>
+                  <span className={s.meta}>{phone.fresh === true ? said.justNow : said.paired(phone.paired)}</span>
+                  {approval !== undefined && approvals !== undefined && (
+                    <PhoneApprovalPart id={phone.id} phone={phone.name} approval={approval} actions={approvals} />
+                  )}
                 </span>
-                <span className={s.meta}>{phone.fresh === true ? 'Paired just now' : `Paired ${phone.paired}`}</span>
               </span>
-            </span>
-            {onRemove !== undefined && (
-              <span className={s.remove}>
-                <LinkButton className={s.danger} onClick={() => setAsking(phone)}>
-                  Remove
-                </LinkButton>
-              </span>
-            )}
-          </li>
-        ))}
+              {(onRemove !== undefined || stops) && (
+                <span className={s.remove}>
+                  {stops && (
+                    <LinkButton className={s.danger} onClick={() => setStopping(phone)}>
+                      {words.kit.setup.phoneApproval.stop}
+                    </LinkButton>
+                  )}
+                  {onRemove !== undefined && (
+                    <LinkButton className={s.danger} onClick={() => setAsking(phone)}>
+                      {said.remove}
+                    </LinkButton>
+                  )}
+                </span>
+              )}
+            </li>
+          )
+        })}
       </ul>
       {asking !== null && onRemove !== undefined && (
-        <RemovePhone home={home} phone={asking} onClose={() => setAsking(null)} onRemove={() => onRemove(asking.id)} />
+        <RemovePhone workspace={workspace} phone={asking} onClose={() => setAsking(null)} onRemove={() => onRemove(asking.id)} />
+      )}
+      {stopping !== null && approvals !== undefined && (
+        <StopApprovals phone={stopping.name} onClose={() => setStopping(null)} onStop={() => approvals.onStop(stopping.id)} />
       )}
     </>
   )

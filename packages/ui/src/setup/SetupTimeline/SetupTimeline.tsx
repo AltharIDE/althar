@@ -1,5 +1,7 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { Button } from '../../primitives/Button/Button'
 import { Field } from '../../primitives/Field/Field'
@@ -20,7 +22,7 @@ import s from './SetupTimeline.module.css'
 export interface FolderSetup {
   readonly copy: ReadonlyArray<string>
   readonly commands: ReadonlyArray<string>
-  /** What undoes what the commands started outside the folder, run in it just before it goes; absent from an older home. */
+  /** What undoes what the commands started outside the folder, run in it just before it goes; absent from an older workspace. */
   readonly teardown?: ReadonlyArray<string> | undefined
   /** Who has it as it is: an agent that recorded it, or the person who changed it. */
   readonly by?: 'agent' | 'person'
@@ -29,33 +31,9 @@ export interface FolderSetup {
 /** A step of a folder's life that has lines. */
 export type SetupPart = 'copy' | 'commands' | 'teardown'
 
-export const setupTimelineText = {
-  steps: {
-    copy: 'Copied in from your checkout',
-    commands: 'Then it runs, in order',
-    teardown: 'As its folder goes',
-  } satisfies Record<SetupPart, string>,
-  lead: 'The lead starts, and the task works',
-  add: { copy: 'Add a file', commands: 'Add a command', teardown: 'Add a command' } satisfies Record<SetupPart, string>,
-  none: { copy: 'Nothing copied', commands: 'Nothing run', teardown: 'Nothing undone' } satisfies Record<SetupPart, string>,
-  count: (part: SetupPart, n: number) => (part === 'copy' ? (n === 1 ? '1 file' : `${n} files`) : n === 1 ? '1 command' : `${n} commands`),
-  placeholder: { copy: '.env.local', commands: 'bun install', teardown: 'docker compose down' } satisfies Record<SetupPart, string>,
-  /** A line's field, as a screen reader names it. */
-  field: { copy: 'The file', commands: 'The command', teardown: 'The command' } satisfies Record<SetupPart, string>,
-  change: 'Change it',
-  earlier: (line: string) => `Run ${line} earlier`,
-  drop: { copy: (line: string) => `Copy ${line} no more`, run: (line: string) => `Run ${line} no more` },
-  byAgent: 'Recorded by an agent as it set a task up; yours once you change it',
-  byPerson: 'Yours: an agent asks before it changes it',
-  unrecorded: 'An agent records one as it first sets a task up',
-  again: 'Let an agent record it again',
-  /** Asked before it is handed back: every line goes with it, with nothing to undo. */
-  sure: 'Clear this setup? The next task’s agent records it again.',
-  clear: 'Clear it',
-  keep: 'Keep it',
-}
+export type SetupTimelineText = Words['kit']['setup']['setupTimeline']
 
-export type SetupTimelineText = typeof setupTimelineText
+export const setupTimelineText: SetupTimelineText = words.kit.setup.setupTimeline
 
 export interface SetupTimelineProps {
   /** Null until an agent records it. */

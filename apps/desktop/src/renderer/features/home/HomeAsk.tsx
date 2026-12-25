@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { ReactNode } from 'react'
 
 import type { AgentStatus } from '@althar/contracts'
@@ -16,13 +17,7 @@ import type { AskModel, ChatPlace } from './useAsk'
  * where it goes and, for a chat on no project, who answers.
  */
 
-export const askText = {
-  placeholder: 'Ask anything',
-  placeholderIn: (project: string) => `Ask anything in ${project}`,
-  /** Whose pick the model picker is. */
-  lead: 'Chat',
-  needsAgent: 'No agent is signed in. Sign one in from Settings.',
-}
+export const askText = words.app.projects.homeAsk
 
 export function HomeAsk({
   model,

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { TaskStatus, TrackStep } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -34,16 +36,9 @@ import s from './TaskHeader.module.css'
  * for, each with how it stands, and what waits for it (TaskWaits).
  */
 
-export interface TaskHeaderText {
-  faces: string
-  /** How long it has run in all, under its steps. */
-  inAll: (took: string) => string
-}
+export type TaskHeaderText = Words['kit']['chrome']['taskHeader']
 
-export const taskHeaderText: TaskHeaderText = {
-  faces: 'Face',
-  inAll: (took) => `${took} in all`,
-}
+export const taskHeaderText: TaskHeaderText = words.kit.chrome.taskHeader
 
 /** A step of its plan: its name, where it is, and who does it. */
 export interface TaskHeaderStep extends TrackItem {

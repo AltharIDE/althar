@@ -1,5 +1,8 @@
 import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { Brand } from '../../foundations/brands/brands'
@@ -120,12 +123,12 @@ export interface LaunchBlocker {
   onStopWaiting?: () => void
 }
 
-/** A computer it can run on: the home, whichever worker is free, or one worker. */
+/** A computer it can run on: the workspace, whichever worker is free, or one worker. */
 export interface LaunchPlace {
   value: string
   /** This Mac, studio, Any free worker, Linux worker 3f9a2c. */
   label: string
-  kind: 'home' | 'any' | 'worker'
+  kind: 'workspace' | 'any' | 'worker'
   /** Where it stands, at its row's end, in a word or two: 12 GB free, At work, No Codex. */
   hint?: string
   /** It can't take this task now: its hint, or the menu's note, says why. */
@@ -133,13 +136,13 @@ export interface LaunchPlace {
 }
 
 /**
- * Where it runs (ADR-103), as it counts down or is held: the home, or one of the home's
+ * Where it runs (ADR-103), as it counts down or is held: the workspace, or one of the workspace's
  * workers. A menu beside where it works, at the head's end; what stops it
- * starting there under the head, with the way back to the home.
+ * starting there under the head, with the way back to the workspace.
  */
 export interface LaunchRunsOn {
   value: string
-  /** The home first, then any free worker, then each worker. */
+  /** The workspace first, then any free worker, then each worker. */
   places: readonly LaunchPlace[]
   onChange: (value: string) => void
   /** At the menu's foot: what runs where, or why no worker can take this task. */
@@ -163,147 +166,14 @@ export interface LaunchDrafting {
   readonly ended?: 'unplanned' | 'discarded'
 }
 
-export interface TaskLaunchText {
-  task: (task: string) => string
-  /** The list of presets the kicker's first word opens, to start from another. */
-  presets: string
-  from: string
-  owner: (stepIndex: number, step: LaunchStep, k: number) => string
-  skipped: string
-  /** Said to a screen reader after an effort no one set for the step, which shows dimmer. */
-  byDefault: string
-  skip: string
-  addBack: string
-  /** Why a step waits: whose runtime is out, until when. */
-  waits: (name: string, until: string) => string
+export type TaskLaunchText = Words['kit']['coordinator']['taskLaunch'] & {
   /** Each ending: in the menu, its note there, and its name as the last step of the running task. */
   end: Record<TaskEnd, ChoiceWords & { short: string }>
-  endLabel: string
-  /** The note of the ending your rule picks, in the menu. */
-  ruleNote: (project: string, note: string) => string
-  held: string
-  startsIn: (seconds: number) => string
-  /** Its time has come, and what keeps its clock is starting it. */
-  starting: string
-  startsAfterSeen: (seconds: number) => string
-  /** Said once to a screen reader when the plan is first seen: that it starts on its own. */
-  announce: (seconds: number) => string
-  hold: string
-  start: string
-  startNow: string
-  /** Where it works (ADR-091): the choice's name, and each place. */
-  worksIn: string
-  local: string
-  worktree: string
-  /** What each gives up, in its option's tooltip, not as a line under the choice. */
-  localTip: string
-  worktreeTip: string
-  /** Under the choice, where it says something the switch doesn't: Local, while another task works there, what it waits for. */
-  localNote: (taken: string) => string
-  /** Planned in a worktree while another task works Local: why, where the coordinator didn't say. */
-  localTaken: (taken: string) => string
-  /** Where it runs: the menu's name, and what a problem there offers, going back to the home. */
-  runsOn: string
-  useHome: (home: string) => string
-  /** The branch its work goes into (ADR-093): the picker's name, the word before it after how the work ends, and a line under its list. */
-  toward: string
-  into: (end: TaskEnd) => string
-  towardNote: string
-  /** Drafting: the kicker before the preset is known, what it is at, and each row's words while it waits. */
-  drafting: string
-  phase: Record<LaunchPhase, string>
-  choosing: string
-  open: string
-  deciding: string
-  /** Drafting, held: it won't start once planned until it is started. */
-  heldDrafting: string
-  /** Drafting stopped short of a plan: the kicker without a preset, what its foot says, and what it offers. */
-  draft: string
-  unplanned: string
-  discarded: string
-  plan: string
-  discard: string
-  /** The skip in the picker of a step that can be skipped. */
-  skipStep: (step: LaunchStep) => string
-  /** A task it waits for, as a row: its merge is the stop. */
-  merges: (name: string) => string
-  /** How that task stands, at its row's end. */
+  /** How a task it waits for stands, at its row's end. */
   stands: Record<BlockerStands, string>
-  /** Its row's menu, by the task's name: its name, and each thing it does. */
-  after: (name: string) => string
-  openBlocker: (name: string) => string
-  reopenBlocker: (name: string) => string
-  stopWaiting: (name: string) => string
-  startWithout: string
-  /** The foot, while it waits, where the clock was: how many it waits for, or that one was abandoned. */
-  startsWhen: (open: number) => string
-  abandoned: string
 }
 
-export const taskLaunchText: TaskLaunchText = {
-  task: (task) => `Task ${task}`,
-  presets: 'Start from',
-  from: 'from',
-  owner: (i, step, k) => {
-    if (i === 0) return 'Lead for this task'
-    if (step.agents.length > 1) return `Reviewer ${k + 1} · ${step.label}`
-    return step.label
-  },
-  skipped: 'skipped',
-  byDefault: 'by default',
-  skip: 'Skip',
-  addBack: 'Add back',
-  waits: (name, until) => `${name} is out; waits until ${until}`,
-  end: taskEndText,
-  endLabel: 'When the work is done',
-  ruleNote: (project, note) => `${project}’s rule. ${note}`,
-  held: 'Held',
-  startsIn: (n) => `Starts in ${shortWait(n)}`,
-  starting: 'Starting…',
-  startsAfterSeen: (n) => `Starts ${shortWait(n)} after you’ve seen it`,
-  announce: (n) => `Starts in ${n < 100 ? `${n} seconds` : `${Math.ceil(n / 60)} minutes`}`,
-  hold: 'Hold',
-  start: 'Start',
-  startNow: 'Start now',
-  worksIn: 'Works in',
-  local: 'Local',
-  worktree: 'Worktree',
-  localTip: 'One task at a time; your own edits share it.',
-  worktreeTip: 'Side by side with other tasks. Builds from cold.',
-  localNote: (taken) => `Waits for ${taken}.`,
-  localTaken: (taken) => `Local is taken by ${taken}.`,
-  runsOn: 'Runs on',
-  useHome: (home) => `Use ${home}`,
-  toward: 'Works toward',
-  into: (end) => (end === TaskEnd.PushOnly || end === TaskEnd.KeepHere ? 'toward' : 'into'),
-  towardNote: 'This task only. The project’s branch is beside Run.',
-  drafting: 'Putting a team together',
-  phase: { writing: 'Writing the brief', sizing: 'Sizing it', lead: 'Choosing a lead', review: 'Choosing a reviewer', end: 'Almost ready' },
-  choosing: 'Choosing…',
-  open: 'Open seat',
-  deciding: 'Deciding…',
-  heldDrafting: 'Held · starts when you say',
-  draft: 'Draft',
-  unplanned: 'No plan yet',
-  discarded: 'Discarded',
-  plan: 'Plan it',
-  discard: 'Discard',
-  skipStep: (step) => `Skip the ${step.label.toLowerCase()}`,
-  merges: (name) => `${name} merges`,
-  stands: blockerStandsText,
-  after: (name) => `After ${name}`,
-  openBlocker: (name) => `Open ${name}`,
-  reopenBlocker: (name) => `Reopen ${name}`,
-  stopWaiting: (name) => `Stop waiting for ${name}`,
-  startWithout: 'Start now, without it',
-  startsWhen: (open) => (open === 1 ? 'Starts when it merges' : open === 2 ? 'Starts when both merge' : `Starts when all ${open} merge`),
-  abandoned: 'Waits for your answer',
-}
-
-/** A wait in seconds while it is short, two figures at most so the clock keeps its width; in minutes past that: 30s, 10 min. */
-function shortWait(seconds: number) {
-  return seconds < 100 ? `${seconds}s` : `${Math.ceil(seconds / 60)} min`
-}
+export const taskLaunchText: TaskLaunchText = { ...words.kit.coordinator.taskLaunch, end: taskEndText, stands: blockerStandsText }
 
 const ENDS = [TaskEnd.DraftPr, TaskEnd.ReadyPr, TaskEnd.PushOnly, TaskEnd.KeepHere] as const
 
@@ -311,8 +181,8 @@ const ENDS = [TaskEnd.DraftPr, TaskEnd.ReadyPr, TaskEnd.PushOnly, TaskEnd.KeepHe
 const whereLine = (worksIn: WorksIn, why: string | undefined, taken: string | null, t: TaskLaunchText) => {
   const reason = why ?? (worksIn === WorksIn.Worktree && taken !== null ? t.localTaken(taken) : null)
   const waits = worksIn === WorksIn.Local && taken !== null ? t.localNote(taken) : null
-  const lines = [reason === null ? null : reason.replace(/\.?$/, '.'), waits].filter((line) => line !== null)
-  return lines.length === 0 ? null : lines.join(' ')
+  const lines = [reason === null ? null : t.sentence(reason), waits].filter((line) => line !== null)
+  return lines.length === 0 ? null : t.sentences(lines)
 }
 
 /** Words that roll in each time they change, once the card is on screen. */
@@ -411,10 +281,10 @@ function BlockerNode({ stands }: { stands: BlockerStands }) {
   )
 }
 
-const placeIcon = (kind: LaunchPlace['kind']) => (kind === 'home' ? 'house' : 'worker')
+const placeIcon = (kind: LaunchPlace['kind']) => (kind === 'workspace' ? 'house' : 'worker')
 
 /**
- * Where it runs, as a menu at the head's end beside where it works: the home,
+ * Where it runs, as a menu at the head's end beside where it works: the workspace,
  * then whichever worker is free and each worker, with where each stands at its
  * row's end, and what that choice means at its foot. The button says the one
  * chosen, by its mark and name.
@@ -422,8 +292,8 @@ const placeIcon = (kind: LaunchPlace['kind']) => (kind === 'home' ? 'house' : 'w
 function PlaceMenu({ runsOn, t }: { runsOn: LaunchRunsOn; t: TaskLaunchText }) {
   const { places, value, onChange, note } = runsOn
   const chosen = places.find((place) => place.value === value) ?? places[0]
-  const home = places.filter((place) => place.kind === 'home')
-  const workers = places.filter((place) => place.kind !== 'home')
+  const workspace = places.filter((place) => place.kind === 'workspace')
+  const workers = places.filter((place) => place.kind !== 'workspace')
   const item = (place: LaunchPlace) => (
     <MenuRadioItem
       key={place.value}
@@ -443,32 +313,32 @@ function PlaceMenu({ runsOn, t }: { runsOn: LaunchRunsOn; t: TaskLaunchText }) {
       align="end"
       {...(note === undefined ? {} : { note })}
       trigger={
-        <button type="button" className={s.place} aria-label={`${t.runsOn}: ${chosen?.label ?? ''}`} title={chosen?.label}>
-          <Icon name={placeIcon(chosen?.kind ?? 'home')} size={12} className={s.placeMark} />
+        <button type="button" className={s.place} aria-label={t.named(t.runsOn, chosen?.label ?? '')} title={chosen?.label}>
+          <Icon name={placeIcon(chosen?.kind ?? 'workspace')} size={12} className={s.placeMark} />
           <span className={s.placeName}>{chosen?.label}</span>
           <Icon name="chevronD" size={9} className={s.placeChevron} />
         </button>
       }
     >
       <MenuRadioGroup label={t.runsOn} value={value} onChange={onChange}>
-        {home.map(item)}
-        {home.length > 0 && workers.length > 0 && <MenuSeparator />}
+        {workspace.map(item)}
+        {workspace.length > 0 && workers.length > 0 && <MenuSeparator />}
         {workers.map(item)}
       </MenuRadioGroup>
     </Menu>
   )
 }
 
-/** What keeps it from starting where it is set to run, under the head, with the way back to the home. */
+/** What keeps it from starting where it is set to run, under the head, with the way back to the workspace. */
 function PlaceProblem({ runsOn, problem, t }: { runsOn: LaunchRunsOn; problem: string; t: TaskLaunchText }) {
-  const home = runsOn.places.find((place) => place.kind === 'home')
+  const workspace = runsOn.places.find((place) => place.kind === 'workspace')
   return (
     <Problem
       size="small"
       className={s.placeProblem}
-      {...(home === undefined || home.value === runsOn.value
+      {...(workspace === undefined || workspace.value === runsOn.value
         ? {}
-        : { action: <LinkButton onClick={() => runsOn.onChange(home.value)}>{t.useHome(home.label)}</LinkButton> })}
+        : { action: <LinkButton onClick={() => runsOn.onChange(workspace.value)}>{t.useHome(workspace.label)}</LinkButton> })}
     >
       {problem}
     </Problem>
@@ -542,6 +412,8 @@ function Row({
   under,
   who,
   pick,
+  chevron = true,
+  truncating = false,
   out = false,
 }: {
   i: number
@@ -553,6 +425,10 @@ function Row({
   who: ReactNode
   /** What changes it, given where the pointer pressed. */
   pick?: (onOpenChange: (open: boolean) => void) => ReactNode
+  /** Whether the row draws its own chevron; where its who already has a picker with one, it doesn't, so there is one. */
+  chevron?: boolean
+  /** Whether the who gives way to the label on a narrow row, its words truncating: the ending's, with its branch beside them. */
+  truncating?: boolean
   out?: boolean
 }) {
   const arrives = useArrives()
@@ -568,9 +444,9 @@ function Row({
           <span className={cx(s.label, struck && s.struck)}>{label}</span>
           {under !== undefined && under !== null && <span className={s.under}>{under}</span>}
         </span>
-        <span className={s.who}>
+        <span className={cx(s.who, truncating && s.truncating)}>
           {who}
-          {pick !== undefined && <Icon name="chevronD" size={10} className={s.chev} />}
+          {pick !== undefined && chevron && <Icon name="chevronD" size={10} className={s.chev} />}
         </span>
         {/* the same shape with or without what changes it, so nothing in the row is made again as the plan comes */}
         {pick === undefined ? null : (
@@ -587,8 +463,13 @@ export interface TaskLaunchProps {
   task: string
   /** The preset its parts are (a task is a conversation plus parts), the kicker's first word: Change, Chat. */
   preset?: string
-  /** The presets it can start from instead, each with what it holds: a press on the kicker's first word lists them. */
-  presets?: readonly { name: string; about: string }[]
+  /** What the kicker says for it, where that isn't `preset` itself: a built-in one's name in the language in use. */
+  presetLabel?: string
+  /**
+   * The presets it can start from instead, each with what it holds: a press on the kicker's first word lists them. `name`
+   * is what is picked; `label`, where given, what the list says for it.
+   */
+  presets?: readonly { name: string; about: string; label?: string }[]
   /** Picks another preset: its parts become the plan's. */
   onPresetChange?: (name: string) => void
   title: string
@@ -637,7 +518,7 @@ export interface TaskLaunchProps {
   worksInWhy?: string
   /** The task working Local now, by its title, which it would wait for there. */
   localTaken?: string
-  /** Where it runs, where the home has workers: none, and it runs on the home. */
+  /** Where it runs, where the workspace has workers: none, and it runs on the workspace. */
   runsOn?: LaunchRunsOn
   /**
    * The branch its work goes into (ADR-093): it starts from it, and its pull
@@ -681,6 +562,7 @@ export interface TaskLaunchProps {
 export function TaskLaunch({
   task,
   preset,
+  presetLabel,
   presets,
   onPresetChange,
   footNote,
@@ -842,14 +724,14 @@ export function TaskLaunch({
               {preset === undefined && drafting !== undefined && (ended === undefined ? t.drafting : t.draft)}
               {preset !== undefined &&
                 (drafting !== undefined || presets === undefined || presets.length < 2 || onPresetChange === undefined ? (
-                  <Roll key={preset}>{preset}</Roll>
+                  <Roll key={preset}>{presetLabel ?? preset}</Roll>
                 ) : (
                   <Menu
                     label={t.presets}
                     width={320}
                     trigger={
                       <button type="button" className={s.preset}>
-                        {preset}
+                        {presetLabel ?? preset}
                         <Icon name="chevronD" size={9} />
                       </button>
                     }
@@ -857,7 +739,7 @@ export function TaskLaunch({
                     <MenuRadioGroup label={t.presets} value={preset} onChange={onPresetChange}>
                       {presets.map((one) => (
                         <MenuRadioItem key={one.name} value={one.name} description={one.about}>
-                          {one.name}
+                          {one.label ?? one.name}
                         </MenuRadioItem>
                       ))}
                     </MenuRadioGroup>
@@ -866,7 +748,7 @@ export function TaskLaunch({
               {from && (
                 <>
                   {(preset !== undefined || drafting !== undefined) && ' · '}
-                  {t.from} <IssueRef {...from} />
+                  {inOrder(t.from(<IssueRef {...from} />))}
                 </>
               )}
             </span>
@@ -916,7 +798,7 @@ export function TaskLaunch({
                     placement="below"
                     align="end"
                     onOpenChange={onOpenChange}
-                    trigger={<button type="button" aria-label={`${t.after(blocker.name)}: ${t.stands[blocker.stands]}`} />}
+                    trigger={<button type="button" aria-label={t.named(t.after(blocker.name), t.stands[blocker.stands])} />}
                   >
                     {blocker.onOpen !== undefined && (
                       <MenuItem icon="arrow" onSelect={blocker.onOpen}>
@@ -957,9 +839,9 @@ export function TaskLaunch({
               ) : st.note !== undefined ? (
                 st.note
               ) : i === 0 && phase === 'writing' ? (
-                <Going key="writing">{`${t.phase.writing}…`}</Going>
+                <Going key="writing">{t.going(t.phase.writing)}</Going>
               ) : i === 0 && phase === 'sizing' ? (
-                <Going key="sizing">{`${t.phase.sizing}…`}</Going>
+                <Going key="sizing">{t.going(t.phase.sizing)}</Going>
               ) : null
             // The effort it runs at: the one set for it, or else its default.
             const chosen = st.effort != null && st.effort !== ''
@@ -995,7 +877,7 @@ export function TaskLaunch({
               drafting !== undefined || agent === undefined
                 ? undefined
                 : st.skipped === true
-                  ? () => <button type="button" aria-label={`${t.addBack}: ${st.label}`} onClick={() => set(st.id, { skipped: false })} />
+                  ? () => <button type="button" aria-label={t.named(t.addBack, st.label)} onClick={() => set(st.id, { skipped: false })} />
                   : (onOpenChange: (open: boolean) => void) =>
                       picker({
                         step: st,
@@ -1035,6 +917,8 @@ export function TaskLaunch({
               }
               link={null}
               label={hideEnd ? t.toward : t.endLabel}
+              chevron={!picks}
+              truncating
               who={
                 hideEnd ? (
                   branchPick
@@ -1043,7 +927,7 @@ export function TaskLaunch({
                     <Going key="deciding">{t.deciding}</Going>
                   ) : (
                     <Roll key="wait">
-                      <span className={s.faint}>…</span>
+                      <span className={s.faint}>{t.notYet}</span>
                     </Roll>
                   )
                 ) : (
@@ -1066,7 +950,7 @@ export function TaskLaunch({
                         label={t.endLabel}
                         width={420}
                         onOpenChange={onOpenChange}
-                        trigger={<button type="button" aria-label={`${t.endLabel}: ${t.end[end].title}`} />}
+                        trigger={<button type="button" aria-label={t.named(t.endLabel, t.end[end].title)} title={t.end[end].title} />}
                       >
                         <MenuRadioGroup label={t.endLabel} value={end} onChange={(v) => setEnd(ENDS.find((x) => x === v) ?? end)}>
                           {ENDS.map((x) => (
@@ -1120,8 +1004,8 @@ export function TaskLaunch({
             </span>
             <span className={s.when} role="status">
               {(() => {
-                const words = waitsFor.some((one) => one.stands === BlockerStands.Abandoned) ? t.abandoned : t.startsWhen(waitsFor.length)
-                return held ? `${t.held} · ${words.charAt(0).toLowerCase()}${words.slice(1)}` : words
+                const line = waitsFor.some((one) => one.stands === BlockerStands.Abandoned) ? t.abandoned : t.startsWhen(waitsFor.length)
+                return held ? t.heldBlocked(t.held, line) : line
               })()}
             </span>
             {held ? (

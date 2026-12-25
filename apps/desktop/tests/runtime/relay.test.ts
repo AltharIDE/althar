@@ -26,7 +26,7 @@ const fakeHost = () => {
   let closed = 0
   let control: Control | undefined
   const host = {
-    homeId: HOME,
+    workspaceId: HOME,
     relay: (given: Control, standing: Standing) =>
       Effect.sync(() => {
         control = given

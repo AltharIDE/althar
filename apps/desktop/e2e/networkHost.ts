@@ -7,7 +7,7 @@ import { Effect, Layer, Logger } from 'effect'
 
 import { HostError } from '../../host/src/config/errors'
 import { configureNetwork } from '../../host/src/network/network'
-import { initializeHome, serveHome } from '../../host/src/home/home'
+import { initializeWorkspace, serveWorkspace } from '../../host/src/workspace/workspace'
 import { parseOptions } from '../../host/src/config/options'
 import { issuePairing, listConnectionDevices, revokeConnectionDevice } from '../../host/src/network/pairing'
 
@@ -38,7 +38,7 @@ const command = Effect.gen(function* () {
     process.stdout.write(JSON.stringify(yield* listConnectionDevices(options)))
     return
   }
-  const initialized = yield* initializeHome(options, dependencies)
+  const initialized = yield* initializeWorkspace(options, dependencies)
   const port = Number(process.argv[4])
   yield* configureNetwork({
     ...options,
@@ -51,12 +51,12 @@ const command = Effect.gen(function* () {
       key: join(root, 'key.pem'),
     },
   })
-  yield* serveHome(
+  yield* serveWorkspace(
     options,
     (ready) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const { api } = yield* apiClient(yield* openLocalConnection(profile, ready.homeId))
+          const { api } = yield* apiClient(yield* openLocalConnection(profile, ready.workspaceId))
           const projectId = initialized.projects[0]
           if (projectId === undefined) throw new Error('No fixture project')
           // A fixed command id also proves a restart does not duplicate this recorded task.

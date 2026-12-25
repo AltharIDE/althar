@@ -284,7 +284,7 @@ test('thinks while the agent starts for what was said: the coordinator’s first
       .getByRole('menu')
       .getByRole('menuitem', { name: /Stop the task/ })
       .click()
-    await expect(page.getByText('Stopped', { exact: true }).first()).toBeVisible()
+    await expect(shown(page, 'Stopped', { exact: true }).first()).toBeVisible()
     // Asked again, the stopped lead starts afresh to read it, and thinks all the while; its step goes on, its work first.
     await handedOff(
       page,
@@ -321,7 +321,7 @@ test('keeps messages accessible when the coordinator or task lead cannot start, 
       .getByRole('menu')
       .getByRole('menuitem', { name: /Stop the task/ })
       .click()
-    await expect(page.getByText('Stopped', { exact: true }).first()).toBeVisible()
+    await expect(shown(page, 'Stopped', { exact: true }).first()).toBeVisible()
     await toConversation(page)
     const thread = page.getByRole('region', { name: 'Thread' })
     writeFileSync(failure, '')

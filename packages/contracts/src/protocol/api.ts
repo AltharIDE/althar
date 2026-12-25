@@ -1,7 +1,10 @@
+import { words } from '@althar/words'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { AccountsApi } from '../api/accounts'
+import { ApprovalsApi } from '../api/approvals'
 import { CloudApi } from '../api/cloud'
+import { CollectionsApi } from '../api/collections'
 import { AttentionApi } from '../api/attention'
 import { AutomationsApi } from '../api/automations'
 import { CanvasesApi } from '../api/canvases'
@@ -10,13 +13,13 @@ import { ConnectionsApi } from '../api/connections'
 import { CoordinatorApi } from '../api/coordinator'
 import { DevicesApi } from '../api/devices'
 import { FoldersApi } from '../api/folders'
-import { HomeApi } from '../api/home'
+import { WorkspaceApi } from '../api/workspace'
 import { LaunchesApi } from '../api/launches'
 import { AcpApi, ModelsApi } from '../api/models'
 import { PlansApi } from '../api/plans'
 import { ProjectsApi } from '../api/projects'
 import { ReviewsApi } from '../api/reviews'
-import { AdminOnly, SocketAllowed } from '../api/rpc'
+import { AdminOnly, HereOnly, SocketAllowed } from '../api/rpc'
 import { SearchApi } from '../api/search'
 import { SessionsApi } from '../api/sessions'
 import { SettingsApi } from '../api/settings'
@@ -27,7 +30,7 @@ import { PictureApi, ThreadsApi } from '../api/threads'
 import { ToolsApi } from '../api/tools'
 import { WorkerPreviewApi, WorkersApi, WorkerSnapshotApi } from '../api/workers'
 import { codedError, versionWords } from '../words/errorWords'
-import type { ConnectionInfo } from '../homes/identities'
+import type { ConnectionInfo } from '../workspaces/identities'
 
 /*
  * What a client can ask the runtime (docs/architecture/02): commands that
@@ -41,21 +44,26 @@ import type { ConnectionInfo } from '../homes/identities'
  * nothing between the two.
  */
 
-/** Set by the host on a connection, never accepted from an RPC payload. */
+/**
+ * Set by the host on a connection, never accepted from an RPC payload. A paired device is the person: their window on a
+ * workspace on another computer, which enrolled its key as the workspace's owner (docs/decisions/foundations.md); or,
+ * for one call alone, a phone whose approver signed a challenge for it (ADR-119), named with its approver and challenge.
+ */
 export type MessageSender =
   | { readonly kind: 'window' }
-  | { readonly kind: 'paired_device'; readonly deviceId: string }
+  | { readonly kind: 'paired_device'; readonly deviceId: string; readonly approverId?: string; readonly challengeId?: string }
   | { readonly kind: 'socket' }
   | { readonly kind: 'internal' }
 
 /**
- * The API's major version. A client and a home of the same one work together, whichever is the newer: an older client
- * reads what a newer home adds through the contract's open unions, and a newer client makes no call its home doesn't
- * say it has (`homeHas`). It goes up only for a change no client of another release survives, which the wire check
- * finds (`.github/scripts/wire.py`); a client and a home of another one refuse each other as they connect, saying which
- * to update (`homeVersionWords`).
+ * The API's major version. A client and a workspace of the same one work together, whichever is the newer: an older client
+ * reads what a newer workspace adds through the contract's open unions, and a newer client makes no call its workspace doesn't
+ * say it has (`workspaceHas`). It goes up only for a change no client of another release survives, which the wire check
+ * finds (`.github/scripts/wire.py`); a client and a workspace of another one refuse each other as they connect, saying which
+ * to update (`workspaceVersionWords`). 2, from 9 Dec 2026: a client's place in the feed is one in each of the workspace's logs
+ * (`FeedPositions`), and a watch resumes from them (docs/plans/shape.md, 1.1).
  */
-export const API_VERSION = 1
+export const API_VERSION = 2
 
 /** The header every client request carries, naming the API version the client speaks. Compatibility is the same major version. */
 export const API_VERSION_HEADER = 'x-althar-api-version'
@@ -74,15 +82,15 @@ export const BACKGROUND = 'background'
 export const API_VERSION_MISMATCH = 'ApiVersionMismatch'
 
 /**
- * What a client says where its home speaks another major version than it does: which of the two runs the older
+ * What a client says where its workspace speaks another major version than it does: which of the two runs the older
  * Althar, and so which to update (`versionWords`, as a client says it of an error's code). The phone says it in its
  * own words.
  */
-export const homeVersionWords = (homeVersion: number, clientVersion: number = API_VERSION): string =>
+export const workspaceVersionWords = (homeVersion: number, clientVersion: number = API_VERSION): string =>
   versionWords(homeVersion, clientVersion)
 
-/** A home of another major version, as a client refuses it or it refuses the client: its code, with both versions. */
-export const homeVersionRefusal = (homeVersion: number, clientVersion: number = API_VERSION): ApiError =>
+/** A workspace of another major version, as a client refuses it or it refuses the client: its code, with both versions. */
+export const workspaceVersionRefusal = (homeVersion: number, clientVersion: number = API_VERSION): ApiError =>
   codedError(
     { _tag: 'ApiVersionMismatch', runtimeVersion: homeVersion, clientVersion },
     { reason: API_VERSION_MISMATCH, clientVersion, runtimeVersion: homeVersion },
@@ -91,29 +99,30 @@ export const homeVersionRefusal = (homeVersion: number, clientVersion: number = 
 /**
  * What a runtime answers a request with when its client speaks another API
  * version than it serves, or didn't say; nothing when it matches. Where the
- * client said one, in the words a client says of its home
- * (`homeVersionWords`), so it is said the same wherever a client hears it.
+ * client said one, in the words a client says of its workspace
+ * (`workspaceVersionWords`), so it is said the same wherever a client hears it.
  * `headers` are the request's, as the RPC middleware has them.
  */
 export const apiVersionRefusal = (headers: Readonly<Record<string, string | undefined>>): ApiError | undefined => {
   const said = headers[API_VERSION_HEADER]
   const spoken = said !== undefined && /^\d+$/.test(said) ? Number(said) : undefined
   if (spoken === API_VERSION) return undefined
-  if (spoken !== undefined) return homeVersionRefusal(API_VERSION, spoken)
+  if (spoken !== undefined) return workspaceVersionRefusal(API_VERSION, spoken)
   return codedError(
     { _tag: 'ApiVersionMismatch', runtimeVersion: API_VERSION },
     { reason: API_VERSION_MISMATCH, runtimeVersion: API_VERSION },
   )
 }
 
-/** The reason a client refuses a call with, before it goes, where its home doesn't have it: a home of an older release. */
-export const HOME_LACKS = 'HomeLacks'
+/** The reason a client refuses a call with, before it goes, where its workspace doesn't have it: a workspace of an older release. */
+export const WORKSPACE_LACKS = 'WorkspaceLacks'
 
-/** A call the client's home doesn't have, refused before it goes: its code, with the call's name. */
-export const homeLacks = (tag: string): ApiError => codedError({ _tag: 'HomeLacks', call: tag }, { reason: HOME_LACKS, detail: tag })
+/** A call the client's workspace doesn't have, refused before it goes: its code, with the call's name. */
+export const workspaceLacks = (tag: string): ApiError =>
+  codedError({ _tag: 'WorkspaceLacks', call: tag }, { reason: WORKSPACE_LACKS, detail: tag })
 
-/** Whether a client's home has a call, as it said when the client connected; a home from before it said has every one the client knows. */
-export const homeHas = (info: Pick<ConnectionInfo, 'has'>, tag: string): boolean => info.has?.includes(tag) ?? true
+/** Whether a client's workspace has a call, as it said when the client connected; a workspace from before it said has every one the client knows. */
+export const workspaceHas = (info: Pick<ConnectionInfo, 'has'>, tag: string): boolean => info.has?.includes(tag) ?? true
 
 /** The percent of a plan left at which a warning is told. */
 export const USAGE_WARN_AT = [50, 25, 10, 5] as const
@@ -121,16 +130,33 @@ export const USAGE_WARN_AT = [50, 25, 10, 5] as const
 /** Shared by the runtime and the window's optimistic settings. */
 export const rotatesAccounts = (strategy: AccountStrategy): boolean => strategy !== 'first'
 
-/** Each kind of request in words, as an always answer keeps it: "Always allow ___", in the window and on the home's page. */
+/**
+ * Each kind of request in words, as an always answer keeps it: "Always allow ___", in the window and on the workspace's page.
+ * Each is read as it is asked for, since a process chooses its locale after this module loads.
+ */
 export const ruleKindWords = {
-  'default-branch': 'pushes to the default branch',
-  'force-push': 'force pushes',
-  'many-branches': 'pushes of every branch, tags or a pattern of branches',
-  'delete-branch': 'deleting branches that aren’t the task’s',
-  deploy: 'deploying and publishing',
-  outside: 'writing outside the task’s worktree',
-  speak: 'posting for you',
-} as const satisfies Record<RuleKind, string>
+  get 'default-branch'() {
+    return words.errors.work.ruleKinds['default-branch']
+  },
+  get 'force-push'() {
+    return words.errors.work.ruleKinds['force-push']
+  },
+  get 'many-branches'() {
+    return words.errors.work.ruleKinds['many-branches']
+  },
+  get 'delete-branch'() {
+    return words.errors.work.ruleKinds['delete-branch']
+  },
+  get deploy() {
+    return words.errors.work.ruleKinds.deploy
+  },
+  get outside() {
+    return words.errors.work.ruleKinds.outside
+  },
+  get speak() {
+    return words.errors.work.ruleKinds.speak
+  },
+} satisfies Record<RuleKind, string>
 
 /** The decision presented in a security-key ceremony for a restricted HTTPS client. */
 export const PermissionApproval = Schema.Struct({
@@ -159,7 +185,7 @@ export type WorkPlaces = typeof WorkPlaces.Type
 /** Items to a page, when a client doesn't say. */
 export const PAGE = 100
 
-export const Api = HomeApi.merge(
+export const Api = WorkspaceApi.merge(
   DevicesApi,
   AttentionApi,
   ProjectsApi,
@@ -187,10 +213,12 @@ export const Api = HomeApi.merge(
   LaunchesApi,
   SkillsApi,
   CoordinatorApi,
+  CollectionsApi,
+  ApprovalsApi,
 )
 export type Api = typeof Api
 
-/** Every call of the API, by name: what a home of this release has, as `GetConnectionInfo` tells each client (`has`). */
+/** Every call of the API, by name: what a workspace of this release has, as `GetConnectionInfo` tells each client (`has`). */
 export const API_CALLS: ReadonlyArray<string> = [...Api.requests.keys()]
 
 /** The calls a socket connection may make, as `GetConnectionInfo` tells it: what its window offers follows from them. */
@@ -198,30 +226,46 @@ export const SOCKET_CALLS: ReadonlyArray<string> = [...Api.requests.values()]
   .filter((rpc) => Context.get(rpc.annotations, SocketAllowed))
   .map((rpc) => rpc._tag)
 const socketCalls: ReadonlySet<string> = new Set(SOCKET_CALLS)
-/** Whether a socket may make a call, by each call's rules (`SocketAllowed`): for a client of a home that doesn't say. */
+/** Whether a socket may make a call, by each call's rules (`SocketAllowed`): for a client of a workspace that doesn't say. */
 export const socketCanCall = (tag: string): boolean => socketCalls.has(tag)
 const adminCalls: ReadonlySet<string> = new Set(
   [...Api.requests.values()].filter((rpc) => Context.get(rpc.annotations, AdminOnly)).map((rpc) => rpc._tag),
 )
 /**
  * Whether only the person's own clients may make a call (`AdminOnly`), as pairing a device: a socket from another
- * computer can't on any home, of any release, so a home that keeps it from one keeps it for good.
+ * computer can't on any workspace, of any release, so a workspace that keeps it from one keeps it for good.
  */
 export const ownClientsOnly = (tag: string): boolean => adminCalls.has(tag)
+const hereCalls: ReadonlySet<string> = new Set(
+  [...Api.requests.values()].filter((rpc) => Context.get(rpc.annotations, HereOnly)).map((rpc) => rpc._tag),
+)
 /**
- * Whether a client's home lacks a call this connection could make there, being of an older release: what updating it
- * would give. That is one it doesn't have, or, for a socket, one this client's contract lets a socket make that the home
- * doesn't list for it (`calls`), as a home from before a call came to a socket doesn't, whether or not it says what it
- * has. One a socket can't make by this client's contract, a socket's connection couldn't make on a newer home either, so
- * the home's age isn't why; nor is it why one only the person's own clients may make isn't listed.
+ * Whether only a window on the runtime's own computer may make a call (`HereOnly`), as opening an editor there: never a
+ * client on another computer, the person's paired window included.
  */
-export const homeTooOldFor = (info: Pick<ConnectionInfo, 'has' | 'identity' | 'calls'>, tag: string): boolean =>
+export const hereOnly = (tag: string): boolean => hereCalls.has(tag)
+/**
+ * The calls the person's window paired with a workspace on another computer may make there, as `GetConnectionInfo` tells
+ * it: every one but that computer's own (`HereOnly`).
+ */
+export const PAIRED_CALLS: ReadonlyArray<string> = API_CALLS.filter((tag) => !hereCalls.has(tag))
+/**
+ * Whether a client's workspace lacks a call this connection could make there, being of an older release: what updating it
+ * would give. That is one it doesn't have, or, for a socket, one this client's contract lets a socket make that the workspace
+ * doesn't list for it (`calls`), as a workspace from before a call came to a socket doesn't, whether or not it says what it
+ * has. One a socket can't make by this client's contract, a socket's connection couldn't make on a newer workspace either, so
+ * the workspace's age isn't why; nor is it why one only the person's own clients may make isn't listed.
+ */
+export const workspaceTooOldFor = (info: Pick<ConnectionInfo, 'has' | 'identity' | 'calls'>, tag: string): boolean =>
   info.identity.role !== 'socket'
-    ? !homeHas(info, tag)
-    : socketCanCall(tag) && (!homeHas(info, tag) || (!ownClientsOnly(tag) && info.calls !== undefined && !info.calls.includes(tag)))
+    ? !workspaceHas(info, tag)
+    : socketCanCall(tag) && (!workspaceHas(info, tag) || (!ownClientsOnly(tag) && info.calls !== undefined && !info.calls.includes(tag)))
 /** The calls one socket may make: those only the person's own clients may make (`AdminOnly`) too, where it's one of them. */
 export const socketCallsOf = (admin: boolean): ReadonlyArray<string> =>
   admin ? SOCKET_CALLS : SOCKET_CALLS.filter((tag) => !adminCalls.has(tag))
+/** The calls the person's paired window may make: those only the person's own clients may make (`AdminOnly`) too, where it's one of them. */
+export const pairedCallsOf = (admin: boolean): ReadonlyArray<string> =>
+  admin ? PAIRED_CALLS : PAIRED_CALLS.filter((tag) => !adminCalls.has(tag))
 /** Closed handlers capture their services when built; callers cannot accidentally require another client's context. */
 export type ApiHandlers = { readonly [R in RpcGroup.Rpcs<Api> as R['_tag']]: Rpc.ToHandlerFn<R, never> }
 
@@ -230,7 +274,7 @@ export const apiLayer = <E = never, R = never>(build: ApiHandlers | Effect.Effec
   Layer.unwrap(
     Effect.map(Effect.isEffect(build) ? build : Effect.succeed(build), (handlers) =>
       Layer.mergeAll(
-        HomeApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof HomeApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
+        WorkspaceApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof WorkspaceApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         DevicesApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof DevicesApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         AttentionApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof AttentionApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         ProjectsApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof ProjectsApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
@@ -262,6 +306,8 @@ export const apiLayer = <E = never, R = never>(build: ApiHandlers | Effect.Effec
         LaunchesApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof LaunchesApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         SkillsApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof SkillsApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         CoordinatorApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof CoordinatorApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
+        CollectionsApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof CollectionsApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
+        ApprovalsApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof ApprovalsApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
       ),
     ),
   )

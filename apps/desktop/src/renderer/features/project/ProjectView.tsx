@@ -1,4 +1,6 @@
+import { words } from '@althar/words'
 import { MessageMotion } from '../../shared/thread/MessageMotion'
+import { presetAbout, presetName } from '../../shared/words/presets'
 import { useSearchReveal } from '../finder/revealSearch'
 import { useCoordinatorWanted } from '../../shared/composer/openCoordinator'
 import { reveal } from '../task/thread/reveal'
@@ -54,7 +56,7 @@ import { UnsentBringIn } from '../elsewhere/UnsentBringIn'
 import { BoardWorkbench, ConversationFace, useThreadHost } from '../../shared/thread/ThreadHost'
 import { takesImages, useAttachments } from '../../shared/composer/useAttachments'
 import type { PageRun } from '../../../main/browser/page'
-import { PageOpenerProvider, useOpener } from '../browser/opener'
+import { PageOpenerProvider, runCardsOf, useOpener } from '../browser/opener'
 import { Foot } from '../foot/Foot'
 import { useFootShown } from '../foot/shown'
 import { pages, usePage } from '../browser/pages'
@@ -63,7 +65,7 @@ import { useCanvasArrivals } from '../canvases/arrivals'
 import { ArtifactsView } from '../canvases/ArtifactsView'
 import { isNew } from '../canvases/seen'
 import { composerComment, takeOff, useComments } from '../../shared/composer/comments'
-import { useComposer } from '../../shared/conversation/useComposer'
+import { takeMessage, useComposer } from '../../shared/conversation/useComposer'
 import { QuoteSelected } from '../../shared/conversation/QuoteSelected'
 import { useLead } from '../../shared/conversation/useLead'
 import { AutomationInThread } from '../automations/AutomationInThread'
@@ -134,34 +136,7 @@ import { usePreferences } from '../../shared/window/usePreferences'
  * its task.
  */
 
-export const text = {
-  /** Dictation carried once the person leaves the coordinator: whose it is, and putting another thread's here. */
-  carriedTo: (project: string) => `To the coordinator · ${project}`,
-  carriedSend: 'Send to the coordinator',
-  carriedTake: 'Move it to the coordinator',
-  project: 'Project',
-  conversation: 'Conversation',
-  coordinator: 'Coordinator',
-  placeholder: 'Tell the coordinator something',
-  /** Another agent's model, picked: nothing happens until the person says something. */
-  handingOver: (to: string, from: string) => `${to} takes over from ${from} when you send.`,
-  keep: (from: string) => `Keep ${from}`,
-  queued: 'Queued',
-  queue: (n: number) => (n === 1 ? 'Queued' : `${n} queued`),
-  placeholderBusy: 'Add to the queue, or interrupt the coordinator',
-  placeholderBusySteer: 'Steer the coordinator, or add to the queue',
-  /** Whose usage the composer's ring says, under the context. */
-  usageHeading: 'Today',
-  signedOut: (agent: string, instead: string) => `${agent} isn't signed in. Using ${instead}.`,
-  signIn: 'Sign in again',
-  needsAgent: 'No agent is signed in.',
-  signOneIn: 'Sign one in',
-  dismiss: 'Dismiss',
-  boardFailed: 'Althar couldn’t read the board.',
-  olderFailed: 'Althar couldn’t load older tasks.',
-  boardReading: 'Reading the board',
-  width: 'Width of the conversation',
-}
+export const text = words.app.projects.projectView
 
 /** The class names given, those that apply. */
 const classes = (...names: ReadonlyArray<string | false | undefined>) => names.filter(Boolean).join(' ')
@@ -370,9 +345,10 @@ export function ProjectView({
   useEffect(() => onAutomationChange?.(automation, room), [automation, room, onAutomationChange])
   // The lanes the person collapsed, kept for every project, apart beside the conversation.
   const [folds, setFolds] = useFolds(both ? 'beside' : 'alone')
-  // The board as the person's moves on asides leave it, at once: one cleared gone, one made a task on it as work (`useAsideMoves`).
-  const asideMoves = useAsideMoves(useServices().client, board.board, model.project?.id ?? model.coordinator?.project.id ?? null)
-  const seen = asideMoves.over
+  // The board as the store shows it, the person's moves on asides held over it from the press: one cleared gone, one made a
+  // task on it as work (`useAsideMoves`).
+  const asideMoves = useAsideMoves(board.board)
+  const seen = board.board
   // The same lanes while the board and what merges stay as they were: the board's cards are measured, and drawn, only then.
   // Beside the conversation, its asides are there; the board alone keeps them behind its chip.
   const talkShown = shownOf(room).talk
@@ -461,10 +437,22 @@ export function ProjectView({
   })
   // A run's page beside the coordinator's conversation says whether its run stopped, and runs it again where it ran.
   const runProject = model.runProject
-  const runAgain = useCallback((run: PageRun) => void runProject(run.taskId, run.runnableId) === undefined, [runProject])
+  const runAgain = useCallback((run: PageRun) => runProject(run.taskId, run.runnableId), [runProject])
+  // A link to one of its runs that stopped brings the run back, as a task's does (DEV-190).
+  const talkItems = model.coordinator?.items
+  const talkLaunches = model.coordinator?.launches
+  const runCards = useMemo(() => (talkItems === undefined ? undefined : runCardsOf(talkItems)), [talkItems])
   const pageRuns = useMemo(
-    () => (model.coordinator?.launches === undefined ? undefined : { launches: model.coordinator.launches, again: runAgain }),
-    [model.coordinator?.launches, runAgain],
+    () =>
+      talkLaunches === undefined
+        ? undefined
+        : {
+            launches: talkLaunches,
+            again: runAgain,
+            ...(about === null ? {} : { projectId: about }),
+            ...(runCards === undefined ? {} : { cards: runCards }),
+          },
+    [talkLaunches, runAgain, about, runCards],
   )
   const opener = useOpener(about, showTalkForPage, pageRuns)
   const { where: pageWhere } = usePage(about, useServices().host.pages)
@@ -715,13 +703,18 @@ export function ProjectView({
     ...(presets === undefined
       ? {}
       : {
-          presets: presets.map((one) => ({ name: one.name, about: one.about, reviews: one.parts.reviews === true })),
+          presets: presets.map((one) => ({
+            name: one.name,
+            label: presetName(one),
+            about: presetAbout(one),
+            reviews: one.parts.reviews === true,
+          })),
           onPreset: (planId: string, preset: string) => void model.applyPreset(planId, preset),
         }),
   }
   const draftActions: DraftActions = {
     onFile: (draftId, revision, atOnce) => void model.fileIssueDraft(draftId, revision, atOnce),
-    onChange: (draftId, edit) => model.changeIssueDraft(draftId, edit),
+    onChange: model.changeIssueDraft,
     onDiscard: (draftId) => void model.discardIssueDraft(draftId),
     onPrefer: (atOnce) => void model.preferIssueCards(atOnce),
   }
@@ -734,21 +727,29 @@ export function ProjectView({
   // The agent what the person says goes to, and whether it takes images.
   const receiver = { name: agentName(picking?.agentId ?? null), takes: takesImages(models, picking?.agentId ?? null) }
   const clearing = useClearChat(model)
-  /** The person's first words in a new aside, sent to it, which opens; the words come back where they couldn't go. */
-  const startAside = (body: string) => {
-    if (body.trim() === '') return
-    draftSent(draftOf)
+  /**
+   * The person's first words in a new aside, sent to it with the images, files and comments waiting beside them, and it opens.
+   * All of it comes back where it couldn't go, the words after any written since. False where an image or file can't go yet,
+   * when the composer says why and keeps it all.
+   */
+  const startAside = (body: string): boolean => {
     // Its picks as the aside's agent names them; what comes back is as the person wrote it.
-    void asides.say(composing.saidAs(body)).then(
-      (went) => {
-        if (!went) setDraft((current) => (current === '' ? body : current))
-      },
+    const message = takeMessage(draftOf, images, receiver, composing.saidAs(body))
+    if (message === null) return false
+    draftSent(draftOf)
+    const restore = () => {
+      setDraft((current) => withQueued(current, body))
+      message.back()
+    }
+    void asides.say(message.words, { outgoing: message.outgoing, titled: body }).then(
+      (went) => (went ? message.kept() : restore()),
       (error: unknown) => {
-        // The words come back, and the line over the composer says why.
-        setDraft((current) => (current === '' ? body : current))
+        restore()
+        // The line over the composer says why.
         asideMoves.startFailed(error)
       },
     )
+    return true
   }
   /*
    * /aside with words from the coordinator's composer: a new aside opens, and the words are its first, as + and then typing
@@ -764,7 +765,8 @@ export function ProjectView({
     const words = asideFirst.current
     if (opened !== 'new' || words === null) return
     asideFirst.current = null
-    startAside(words)
+    // What can't go yet waits with the words, in the new aside's composer.
+    if (!startAside(words)) setDraft(() => words)
   })
   const send = (body: string, now: boolean) => {
     // Asking to clear the chat is not said to the coordinator.
@@ -823,9 +825,9 @@ export function ProjectView({
           setsGoals && coordinatorGoalOf((body) => send(body, false)),
           model.agents.length > 0 &&
             picking !== null &&
-            modelCommandOf(models, text.coordinator.toLowerCase(), model.agents, picking, who.choose),
+            modelCommandOf(models, text.coordinatorInSentence, model.agents, picking, who.choose),
           compactCommandOf(session, () => void model.compact()),
-          interruptCommandOf(busy, text.coordinator.toLowerCase(), () => void model.interrupt()),
+          interruptCommandOf(busy, text.coordinatorInSentence, () => void model.interrupt()),
           clearing.ask !== null && pressOf('clear', commandText.clear.does, 'remove', clearing.ask),
         )
 

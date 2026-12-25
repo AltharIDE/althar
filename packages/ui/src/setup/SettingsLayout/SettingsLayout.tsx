@@ -1,5 +1,7 @@
 import { type ReactNode, useId } from 'react'
 
+import { words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { InSettingsPage } from '../SettingParts/inSettingsPage'
@@ -49,7 +51,7 @@ export function SettingsLayout({ side, banner, section, title, lede, action, chi
                 <Heading level={headingLevel} id={named} className={s.title}>
                   {title}
                 </Heading>
-                {lede !== undefined && <SettingInfo text={{ label: `About ${title}` }}>{lede}</SettingInfo>}
+                {lede !== undefined && <SettingInfo text={{ label: words.kit.setup.settingsLayout.about(title) }}>{lede}</SettingInfo>}
                 {action !== undefined && <div className={s.action}>{action}</div>}
               </header>
               <div className={s.body}>{children}</div>

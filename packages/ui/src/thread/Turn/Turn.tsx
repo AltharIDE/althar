@@ -1,18 +1,16 @@
 import type { ReactNode } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
-import { CopyButton, type CopyButtonText } from '../../primitives/CopyButton/CopyButton'
+import { CopyButton } from '../../primitives/CopyButton/CopyButton'
 import s from './Turn.module.css'
 
-export interface TurnText {
-  quote: string
-  copy?: Partial<CopyButtonText>
-}
+export type TurnText = Words['kit']['thread']['turn']
 
-export const turnText: TurnText = { quote: 'Quote' }
+export const turnText: TurnText = words.kit.thread.turn
 
 /** Who speaks: a model, or a voice that is not one, like the coordinator, with its mark where it has one. */
 type Speaker = { model: ModelInfo; voice?: undefined; mark?: undefined } | { voice: string; mark?: ReactNode; model?: undefined }

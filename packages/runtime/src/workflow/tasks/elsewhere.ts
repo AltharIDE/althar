@@ -33,14 +33,14 @@ import { type ItemContent, storedOf } from '../../store/threads/itemContent'
 import { newTask } from '../../store/records/taskStates'
 
 /*
- * Bringing in other tools' work (docs/decisions/workspaces-and-runs.md,
+ * Bringing in other tools' work (docs/decisions/folders-and-runs.md,
  * "Bringing in other tools' work"; DEV-211, DEV-37). `look` says what other
  * tools left for a project's repositories (`workspace/elsewhere/look.ts`), and what of
  * it came in already; `bringIn` brings in what the person picked:
  *
  * - **A worktree is a task in place.** Its folder stays where its tool made
- *   it, on its own branch, with what it holds: the task's workspace is that
- *   folder (`workspaces.made_by` names the tool), set up already, so Althar
+ *   it, on its own branch, with what it holds: the task's folder is that
+ *   folder (`folders.made_by` names the tool), set up already, so Althar
  *   never runs a setup in it, and never removes it. Its plan is the person's
  *   lead and reviewer, held until they start it, so it waits Up next; a
  *   detached one is a quick task's, whose branch is made where its lead first
@@ -203,8 +203,8 @@ export class Elsewhere extends Context.Service<
       const knownOf = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const ours = new Set(
-          (yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE device_id = ${instance.deviceId} AND made_by IS NULL`).map(
-            (row) => real(row.path),
+          (yield* sql<{ path: string }>`SELECT path FROM folders WHERE device_id = ${instance.deviceId} AND made_by IS NULL`).map((row) =>
+            real(row.path),
           ),
         )
         const sessions = new Set(
@@ -411,7 +411,7 @@ export class Elsewhere extends Context.Service<
         })
 
       /**
-       * A task, its thread and its one workspace, made in one transaction: a worktree brought in, at its folder, or an aside's
+       * A task, its thread and its one folder, made in one transaction: a worktree brought in, at its folder, or an aside's
        * copy, made only once the person writes to it. The caller records what it was brought in from in the same transaction.
        */
       const makeTask = (input: {
@@ -423,7 +423,7 @@ export class Elsewhere extends Context.Service<
         readonly request: string | null
         readonly actorId: ActorId
         readonly shelf: 'scratch' | null
-        readonly workspace: {
+        readonly folder: {
           readonly path: (slug: string) => string
           readonly branch: (slug: string) => string
           readonly branched: boolean
@@ -432,7 +432,7 @@ export class Elsewhere extends Context.Service<
           /** Set up already, by the tool that made it: Althar never sets it up. */
           readonly setUp: boolean
         }
-        readonly within: (taskId: string, threadId: string, workspaceId: string) => Effect.Effect<void, unknown, Store>
+        readonly within: (taskId: string, threadId: string, folderId: string) => Effect.Effect<void, unknown, Store>
       }) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -470,24 +470,24 @@ export class Elsewhere extends Context.Service<
                 access: 'write',
                 baseRef: input.binding.base,
               })}`
-              const workspaceId = yield* newId(Ids.workspace)
-              yield* sql`INSERT INTO workspaces ${sql.insert({
-                id: workspaceId,
+              const folderId = yield* newId(Ids.folder)
+              yield* sql`INSERT INTO folders ${sql.insert({
+                id: folderId,
                 projectId: input.projectId,
                 taskId,
                 bindingId: input.binding.id,
                 deviceId: instance.deviceId,
                 access: 'write',
-                path: input.workspace.path(slug),
+                path: input.folder.path(slug),
                 baseRef: input.binding.base ?? 'main',
-                ...(input.workspace.baseCommit === null ? {} : { baseCommit: input.workspace.baseCommit }),
-                branch: input.workspace.branch(slug),
+                ...(input.folder.baseCommit === null ? {} : { baseCommit: input.folder.baseCommit }),
+                branch: input.folder.branch(slug),
                 state: 'ready',
                 createdAt: at,
-                ...(input.workspace.branched ? { branchedAt: at } : {}),
-                ...(input.workspace.madeBy === null ? {} : { madeBy: input.workspace.madeBy }),
+                ...(input.folder.branched ? { branchedAt: at } : {}),
+                ...(input.folder.madeBy === null ? {} : { madeBy: input.folder.madeBy }),
                 // As Setups records a setup with nothing to run: done, so it never runs in a folder another tool set up.
-                ...(input.workspace.setUp ? { setup: JSON.stringify({ at, command: null, code: null, timedOut: false, last: null }) } : {}),
+                ...(input.folder.setUp ? { setup: JSON.stringify({ at, command: null, code: null, timedOut: false, last: null }) } : {}),
               })}`
               yield* fact({
                 projectId: input.projectId,
@@ -508,7 +508,7 @@ export class Elsewhere extends Context.Service<
                   payload: { shelf: input.shelf },
                   actorId: input.actorId,
                 })
-              yield* input.within(taskId, threadId, workspaceId)
+              yield* input.within(taskId, threadId, folderId)
               yield* indexTask(taskId)
             }),
           )
@@ -618,7 +618,7 @@ export class Elsewhere extends Context.Service<
               worktree.branch === null
                 ? []
                 : yield* sql<{ title: string }>`
-                    SELECT k.title FROM workspaces w JOIN tasks k ON k.id = w.task_id
+                    SELECT k.title FROM folders w JOIN tasks k ON k.id = w.task_id
                     WHERE w.binding_id = ${binding.id} AND w.branch = ${worktree.branch} AND w.branched_at IS NOT NULL
                       AND k.state IN ('draft', 'open') LIMIT 1`
             if (held !== undefined) {
@@ -648,7 +648,7 @@ export class Elsewhere extends Context.Service<
                   request: worktree.asked,
                   actorId,
                   shelf: null,
-                  workspace: {
+                  folder: {
                     path: () => worktree.path,
                     // Detached, as Codex makes them: its branch is named now and made where its lead first writes.
                     branch: (slug) => worktree.branch ?? branchFor(rule, { key: null, slug }),
@@ -657,13 +657,13 @@ export class Elsewhere extends Context.Service<
                     madeBy: worktree.tool,
                     setUp: true,
                   },
-                  within: (taskId, threadId, workspaceId) =>
+                  within: (taskId, threadId, folderId) =>
                     Effect.gen(function* () {
                       // Detached, its work is only its folder's HEAD, which its tool may remove: kept under a ref of
                       // Althar's own, as a removed folder's last commit is, so it comes back from there (workspace/worktrees/bringBack.ts),
                       // never from where it branched off.
                       if (worktree.branch === null && /^[0-9a-f]{40,64}$/.test(worktree.head))
-                        yield* git(binding.path, 'update-ref', `${KEPT}${workspaceId}`, worktree.head)
+                        yield* git(binding.path, 'update-ref', `${KEPT}${folderId}`, worktree.head)
                       yield* sql`INSERT INTO brought_in ${sql.insert({
                         projectId: project.id,
                         key,
@@ -780,7 +780,7 @@ export class Elsewhere extends Context.Service<
                     request: null,
                     actorId,
                     shelf: 'scratch',
-                    workspace: {
+                    folder: {
                       // A copy of the default branch, as an aside has, made only once the person writes to it (workspace/worktrees/bringBack.ts).
                       path: (slug) => join(config.worktreeRoot, project.slug, slug, binding.slug),
                       branch: (slug) => branchFor(null, { key: null, slug }),

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { PeekDetail, PeekSection } from '../Dock/Dock'
@@ -21,12 +23,9 @@ export interface ListEntry {
   flagged?: boolean
 }
 
-export interface ListPeekText {
-  /** How a flagged entry is read out. */
-  flagged: string
-}
+export type ListPeekText = Words['kit']['dock']['listPeek']
 
-export const listPeekText: ListPeekText = { flagged: 'needs you' }
+export const listPeekText: ListPeekText = words.kit.dock.listPeek
 
 export interface ListPeekProps {
   /** What the list is, in a line. */
@@ -49,7 +48,7 @@ export function ListPeek({ about, sections, onOpen, action, text }: ListPeekProp
           {e.flagged && (
             <>
               <span className={s.flag} aria-hidden="true" />
-              <VisuallyHidden>{t.flagged}: </VisuallyHidden>
+              <VisuallyHidden>{t.before(t.flagged)}</VisuallyHidden>
             </>
           )}
           {e.title}

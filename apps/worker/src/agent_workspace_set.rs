@@ -21,7 +21,8 @@ fn invalid() -> io::Error {
     )
 }
 
-fn valid_folder(folder: &str) -> bool {
+/// A repository's folder in a set's: a plain name, never a path.
+pub(crate) fn valid_folder(folder: &str) -> bool {
     (1..=64).contains(&folder.len())
         && folder.as_bytes()[0].is_ascii_alphanumeric()
         && folder.bytes().all(|c| {
@@ -40,6 +41,12 @@ impl AgentWorkspace {
             root,
             repositories: BTreeMap::new(),
         }
+    }
+
+    /// A set's, by each repository's workspace and its checkout in the set's folder, as a test lays one out.
+    #[cfg(test)]
+    pub(crate) fn set(root: PathBuf, repositories: BTreeMap<String, PathBuf>) -> Self {
+        Self { root, repositories }
     }
 
     pub(crate) fn checkout(&self, workspace: &str) -> Option<&Path> {

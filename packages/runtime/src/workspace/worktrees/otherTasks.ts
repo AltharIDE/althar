@@ -79,7 +79,7 @@ const placesOf = (taskId: string) =>
     return yield* sql<Place>`
       SELECT b.slug, b.display_name AS name, w.path, w.branch, w.base_ref, w.base_commit, w.toward, w.branched_at IS NOT NULL AS branched,
         w.kind, w.state, w.returned_at, l.path AS root
-      FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+      FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
       LEFT JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
       WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' ORDER BY b.created_at, b.rowid`
   })

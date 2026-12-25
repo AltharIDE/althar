@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import {
   ALTHAR,
@@ -15,6 +16,11 @@ import {
   pressureOf,
   readMachine,
   sameProcess,
+  standingSwap,
+  PAGE_FILES_STAND,
+  swapOfMeminfo,
+  swapOfPageFiles,
+  swapOfUsage,
   usedOf,
   marksOf,
   usedOfVmStat,
@@ -94,6 +100,54 @@ describe('this computer', () => {
   it('counts memory in use on Linux as all of it less what is available', () => {
     assert.deepStrictEqual(memoryOfMeminfo(MEMINFO), { used: (16_318_252 - 8_159_126) * 1024, total: 16_318_252 * 1024 })
     assert.isNull(memoryOfMeminfo('MemTotal: 1 kB\n'))
+  })
+
+  it('counts swap in use on Linux as all of it less what is free, none where there is no swap', () => {
+    const meminfo = (total: number, free: number) =>
+      `MemTotal: 16318252 kB\nSwapCached: 1024 kB\nSwapTotal:  ${total} kB\nSwapFree:   ${free} kB\n`
+    assert.deepStrictEqual(swapOfMeminfo(meminfo(8_388_604, 6_291_452)), { used: 2_097_152 * 1024, total: 8_388_604 * 1024 })
+    assert.deepStrictEqual(swapOfMeminfo(meminfo(8_388_604, 8_388_604)), { used: 0, total: 8_388_604 * 1024 })
+    assert.isNull(swapOfMeminfo(meminfo(0, 0)))
+    assert.isNull(swapOfMeminfo('SwapTotal: 1024 kB\n'))
+    assert.isNull(swapOfMeminfo(''))
+  })
+
+  it('reads a Mac’s swap from vm.swapusage, none where it has made no swap file', () => {
+    const MiB = 1024 * 1024
+    assert.deepStrictEqual(swapOfUsage('total = 2048.00M  used = 1127.25M  free = 920.75M  (encrypted)\n'), {
+      used: 1127.25 * MiB,
+      total: 2048 * MiB,
+    })
+    // Some locales write the figures with a comma, and a large swap may be said in gigabytes.
+    assert.deepStrictEqual(swapOfUsage('total = 3,00G  used = 512,00K  free = 3,00G'), { used: 512 * 1024, total: 3 * 1024 * MiB })
+    assert.isNull(swapOfUsage('total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)'))
+    assert.isNull(swapOfUsage('total = 2048.00M  free = 920.75M'))
+    assert.isNull(swapOfUsage(''))
+  })
+
+  it('adds up Windows’ page files, none where it keeps none', () => {
+    const MiB = 1024 * 1024
+    assert.deepStrictEqual(swapOfPageFiles('4864 312\r\n'), { used: 312 * MiB, total: 4864 * MiB })
+    assert.deepStrictEqual(swapOfPageFiles('4864 312\r\n8192 0\r\n'), { used: 312 * MiB, total: 13_056 * MiB })
+    assert.isNull(swapOfPageFiles(''))
+    assert.isNull(swapOfPageFiles('Get-CimInstance : Access denied\r\n'))
+  })
+
+  it.effect('lets what Windows said of its page files stand a while, as asking starts PowerShell', () => {
+    let reads = 0
+    const swap = standingSwap(
+      Effect.sync(() => {
+        reads += 1
+        return { used: reads, total: 10 }
+      }),
+    )
+    return Effect.gen(function* () {
+      assert.strictEqual((yield* swap)?.used, 1)
+      yield* TestClock.adjust(PAGE_FILES_STAND - 1)
+      assert.strictEqual((yield* swap)?.used, 1)
+      yield* TestClock.adjust(1)
+      assert.strictEqual((yield* swap)?.used, 2)
+    })
   })
 
   it('reads macOS’s memory pressure in its own levels', () => {
@@ -245,6 +299,11 @@ describe('this computer', () => {
       assert.isAtLeast(reading.cores.total, reading.cores.busy)
       assert.isAbove(reading.memory.total, 0)
       assert.isAtMost(reading.memory.used, reading.memory.total)
+      // Whether it has swap is the computer's own: where it does, what is in use is part of it.
+      if (reading.swap != null) {
+        assert.isAbove(reading.swap.total, 0)
+        assert.isAtMost(reading.swap.used, reading.swap.total)
+      }
       // Where `ps` may run, the listing holds this very process.
       if (reading.processes !== null) assert.isTrue(reading.processes.has(process.pid))
       // Read as each system would be, on whichever this is: what isn't there falls back to what Node says.

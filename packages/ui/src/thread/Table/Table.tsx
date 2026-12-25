@@ -1,15 +1,14 @@
 import { memo, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import s from './Table.module.css'
 
-export interface TableText {
-  /** The region's name when there is no caption. */
-  label: string
-}
+export type TableText = Words['kit']['thread']['table']
 
-export const tableText: TableText = { label: 'Table' }
+export const tableText: TableText = words.kit.thread.table
 
 export type TableProps = RootProps<
   'div',

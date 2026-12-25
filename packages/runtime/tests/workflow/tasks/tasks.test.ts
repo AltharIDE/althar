@@ -548,7 +548,7 @@ describe('a task’s course', () => {
         title: 'Add a retry',
       })
       const [worktree] = yield* sql<{ slug: string; path: string }>`
-        SELECT b.slug, w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId}`
+        SELECT b.slug, w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId}`
       writeFileSync(join(worktree?.path ?? '', 'retry.ts'), 'retry\n')
       git(worktree?.path ?? '', 'add', '.')
       git(worktree?.path ?? '', 'commit', '-q', '-m', 'Retry')

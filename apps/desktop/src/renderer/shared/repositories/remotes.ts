@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { ConnectionList, Product } from '@althar/contracts'
 
 import { productName } from '../words/products'
@@ -93,4 +94,5 @@ export const codeHostOf = (remote: RemoteRef, list: ConnectionList | null): Code
 }
 
 /** What a code host calls a change its tasks open: GitLab's merge requests, everyone else's pull requests. */
-export const changesOn = (product: Product | null) => (product === 'gitlab' ? 'merge requests' : 'pull requests')
+export const changesOn = (product: Product | null) =>
+  product === 'gitlab' ? words.app.shared.remotes.mergeRequests : words.app.shared.remotes.pullRequests

@@ -1,10 +1,10 @@
-import { useState } from 'react'
-
 import type { AttentionRequest } from '@althar/contracts'
 import { LinkButton } from '@althar/ui/primitives'
 import { Permission, type PermissionFocus, Permissions } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { permissionOf, type Reply, replyOf, waitedWords } from '../../../shared/calls/permissions'
+import { type Refused, useAfresh } from './useAfresh'
 
 /*
  * What the rules keep for the person: an agent's action that waits for them
@@ -15,12 +15,7 @@ import { permissionOf, type Reply, replyOf, waitedWords } from '../../../shared/
  * has one: allowing everything on the task (ADR-043), or the rules.
  */
 
-export const text = {
-  /** Under a card the project always asks about, whatever else would answer. */
-  held: (project: string) => `${project} always asks about this.`,
-  allowEverything: 'Allow everything on this task',
-  rules: 'Change it in Rules',
-}
+export const text = words.app.task.permission
 
 /** The ways out of what the project always asks about, where the screen offers them. */
 export interface WayOut {
@@ -57,9 +52,11 @@ function Held({ project, wayOut }: { project: string; wayOut: WayOut }) {
   )
 }
 
-/** A call as its card shows it, saying why it has no "always allow" where the project always asks about it. */
-const cardOf = (request: AttentionRequest, project: string, wayOut: WayOut) => ({
+/** A call as its card shows it, saying why it has no "always allow" where the project always asks about it, with what the person wrote where their no didn't go through. */
+const cardOf = (request: AttentionRequest, project: string, wayOut: WayOut, refused: Refused | undefined) => ({
   ...permissionOf(request),
+  memory: `permission:${request.id}`,
+  ...(refused === undefined ? {} : { refused: refused.times, ...(refused.note === undefined ? {} : { unsent: refused.note }) }),
   ...(waitedWords(request, Date.now()) === undefined ? {} : { waited: waitedWords(request, Date.now()) }),
   ...(request.held === true ? { held: <Held project={project} wayOut={wayOut} /> } : {}),
 })
@@ -72,19 +69,12 @@ export type AnswerCall = (
   always?: Reply['always'],
 ) => void | Promise<unknown>
 
-/**
- * Sends answers, and starts the cards afresh when one doesn't go through, so
- * every call still waiting can be answered again: the kit's card keeps an
- * answer once given, the runtime only once it took it.
- */
+/** Sends answers, and has the cards of those that don't go through start afresh. */
 const useAnswers = (onAnswer: AnswerCall) => {
-  const [round, setRound] = useState(0)
+  const { refused, follow } = useAfresh()
   const send = (attentionId: string, reply: Reply) =>
-    void Promise.resolve(onAnswer(attentionId, reply.decision, reply.reason, reply.always)).then((through) => {
-      if (through === false) setRound((now) => now + 1)
-    })
-  // oxlint-disable-next-line althar/press-at-once -- The kit's card shows the answer from the press; the answer only starts it afresh where it didn't go through.
-  return { round, send }
+    follow(attentionId, onAnswer(attentionId, reply.decision, reply.reason, reply.always), reply.reason)
+  return { refused, send }
 }
 
 /** Takes focus as the cards first show; started afresh after an answer that didn't go through, only while nothing else has it, so it never takes it back from what the person moved on to. */
@@ -104,11 +94,13 @@ export function PermissionCall({
   focusOnMount?: PermissionFocus
   wayOut?: WayOut
 }) {
-  const { round, send } = useAnswers(onAnswer)
+  const { refused, send } = useAnswers(onAnswer)
+  const again = refused.get(request.id)
+  const round = again?.times ?? 0
   return (
     <Permission
       key={round}
-      {...cardOf(request, project, wayOut)}
+      {...cardOf(request, project, wayOut, again)}
       project={project}
       focusOnMount={afresh(focusOnMount, round)}
       onAnswer={(answer) => send(request.id, replyOf(answer))}
@@ -131,14 +123,13 @@ export function PermissionCalls({
   focusOnMount?: PermissionFocus
   wayOut?: WayOut
 }) {
-  const { round, send } = useAnswers(onAnswer)
+  const { refused, send } = useAnswers(onAnswer)
   if (requests.length === 0) return null
   return (
     <Permissions
-      key={round}
-      items={requests.map((request) => cardOf(request, project, wayOut))}
+      items={requests.map((request) => cardOf(request, project, wayOut, refused.get(request.id)))}
       project={project}
-      focusOnMount={afresh(focusOnMount, round)}
+      focusOnMount={focusOnMount}
       onAnswer={(request, answer) => send(request.id, replyOf(answer))}
     />
   )

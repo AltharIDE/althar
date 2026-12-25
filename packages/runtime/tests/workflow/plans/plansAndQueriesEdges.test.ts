@@ -110,7 +110,7 @@ const planOf = (slug: string) =>
 const towardOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [row] = yield* sql<{ toward: string | null }>`SELECT toward FROM workspaces WHERE task_id = ${taskId} ORDER BY created_at LIMIT 1`
+    const [row] = yield* sql<{ toward: string | null }>`SELECT toward FROM folders WHERE task_id = ${taskId} ORDER BY created_at LIMIT 1`
     return row?.toward ?? null
   })
 
@@ -232,7 +232,7 @@ describe('a plan from a preset', () => {
       const { coordinator, person } = yield* aProject(working)
       yield* savePreset({
         name: 'Quick look',
-        parts: { workspace: 'copy', checked: 'none', end: 'none', shelf: 'board', lead: null, reviewer: null, brief: '' },
+        parts: { folder: 'copy', checked: 'none', end: 'none', shelf: 'board', lead: null, reviewer: null, brief: '' },
         projectId: null,
         fromTaskId: null,
         actorId: person,
@@ -275,7 +275,7 @@ describe('a plan from a preset', () => {
       // The test explicitly requests this timing; the built-in Small change keeps its review before Ship.
       yield* savePreset({
         name: 'Review after merge',
-        parts: { workspace: 'worktree', checked: 'after', end: 'draft', shelf: 'board', lead: null, reviewer: null, brief: '' },
+        parts: { folder: 'worktree', checked: 'after', end: 'draft', shelf: 'board', lead: null, reviewer: null, brief: '' },
         projectId: null,
         fromTaskId: null,
         actorId: person,
@@ -397,7 +397,7 @@ describe('a card of several changes', () => {
       const sql = yield* SqlClient.SqlClient
       const changeOf = (name: string) =>
         Effect.map(
-          sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces WHERE task_id = ${task.taskId} AND name = ${name}`,
+          sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${task.taskId} AND name = ${name}`,
           ([row]) => row ?? assert.fail(`no change ${name}`),
         )
       // Each change's pull request, opened by hand from its branch, which it follows.

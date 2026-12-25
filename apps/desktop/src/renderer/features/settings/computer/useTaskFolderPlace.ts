@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { words } from '@althar/words'
+
 import type { TaskFolders } from '../../../../main/preferences/appPreferences'
 import { useServices } from '../../../data/Services'
 
@@ -15,7 +17,7 @@ import { useServices } from '../../../data/Services'
  */
 
 /** What main threw, without Electron's wrapping. */
-const words = (error: unknown) =>
+const thrown = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (Error: )?/, '')
 
 export interface TaskFolderPlaceModel {
@@ -54,7 +56,7 @@ export const useTaskFolderPlace = (): TaskFolderPlaceModel | null => {
     const current = () => mine === reads.current && since === changes.current && pending.current === 0
     folders.read().then(
       (value) => current() && setState(value),
-      (failed: unknown) => current() && setError(words(failed)),
+      (failed: unknown) => current() && setError(thrown(failed)),
     )
   }, [folders])
 
@@ -78,7 +80,7 @@ export const useTaskFolderPlace = (): TaskFolderPlaceModel | null => {
           if ('refused' in answer) setError(answer.refused)
           else setState(answer)
         },
-        (failed) => setError(words(failed)),
+        (failed) => setError(thrown(failed)),
       )
     },
     useDefault: () => {
@@ -98,12 +100,12 @@ export const useTaskFolderPlace = (): TaskFolderPlaceModel | null => {
       })
       latest(folders.useDefault(), setState, (failed) => {
         setState(before)
-        setError(`Couldn’t go back to ${before.defaultFolder}: ${words(failed)}`)
+        setError(words.app.settings.taskFolderPlace.notBack(before.defaultFolder, thrown(failed)))
       })
     },
     show: () => {
       setError(null)
-      folders.show().catch((failed: unknown) => setError(words(failed)))
+      folders.show().catch((failed: unknown) => setError(thrown(failed)))
     },
   }
 }

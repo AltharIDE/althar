@@ -30,8 +30,9 @@ import { Limits } from '../agents/accounts/limits'
 import type { Models } from '../agents/models/models'
 import type { ModelFacts } from '../agents/models/modelFacts'
 import type { Installs } from '../agents/installs/installs'
-import { CurrentClient } from '../store/instance/clientContext'
+import { ApprovedBy, CurrentClient } from '../store/instance/clientContext'
 import { Queries } from '../read/queries/queries'
+import { wirePositions } from '../read/queries/feed'
 import { lagLogged, slowCall } from '../kit/background/lag'
 import { timestamp } from '../store/records/records'
 import type { DecisionSender } from '../store/records/envelope'
@@ -92,6 +93,16 @@ export const apiKit = Effect.gen(function* () {
   const queryContext = yield* Effect.context<QueryServices>()
   const sender = yield* ConnectionSender
   const answersFrom: DecisionSender = (yield* AnswersFrom) ?? sender
+  /**
+   * Who one call is from, and where its answer comes from, as its decision keeps it: the connection's, or, for a call a
+   * phone approved, that phone, its approver and its challenge (ADR-119), which the middleware gives that call alone.
+   */
+  const callSender: Effect.Effect<MessageSender> = Effect.gen(function* () {
+    return (yield* ApprovedBy) ?? sender
+  })
+  const callAnswersFrom: Effect.Effect<DecisionSender> = Effect.gen(function* () {
+    return (yield* ApprovedBy) ?? answersFrom
+  })
   const artifacts = yield* Artifacts
   const queries = yield* Queries
   const folders = yield* Folders
@@ -100,7 +111,7 @@ export const apiKit = Effect.gen(function* () {
   const elsewhere = yield* Elsewhere
   const instance = yield* Instance
   const identity = (yield* CurrentClient) ?? {
-    homeId: instance.homeId,
+    workspaceId: instance.workspaceId,
     actorId: instance.personId,
     deviceId: instance.deviceId,
     role: sender.kind,
@@ -229,6 +240,21 @@ export const apiKit = Effect.gen(function* () {
       }),
       queryContext,
     )
+  /*
+   * A read a client watches from (`WatchFrom`), with where each log stood as it was read: `positions`. They are read
+   * on the store's readers (`positionsAt`), so a write under way never holds the answer up: the cursor the read gives
+   * is committed by then, and a reader sees everything committed before its statement, so it finds the cursor's
+   * change, and each log's last place at or before it, where the writer would, and not where it wouldn't either.
+   */
+  const positioned = <A extends { readonly cursor: number }, E>(read: Effect.Effect<A, E>) =>
+    Effect.gen(function* () {
+      const value = yield* read
+      const { found, places } = yield* queries
+        .positionsAt(value.cursor)
+        .pipe(Effect.mapError(() => codedError({ _tag: 'SnapshotRequired', why: 'unconfirmed' })))
+      if (!found) return yield* codedError({ _tag: 'SnapshotRequired', why: 'moved' })
+      return { ...value, positions: wirePositions(instance.workspaceId, places) }
+    })
   /**
    * A change the person made to what is installed, recorded as their own act under the window's command id (as a
    * rule's revision is): the store's installs.json says what is installed now, the record who changed it and to
@@ -254,6 +280,23 @@ export const apiKit = Effect.gen(function* () {
         }),
       )
     })
+  /**
+   * A setting of the person's written, then said on the feed, on the workspace's own log (docs/research/what-spans-projects.md,
+   * "Written but logged nowhere"): every other window, a phone, and a client catching up from its places hears it, as the
+   * window that made it reads it again. By what of the settings it is (`settings:coAuthor`, as the settings read names
+   * them), and as the command that made it, which the API names (0124). Written and said in one transaction, so it never
+   * lands unsaid nor is said unwritten; one that starts work as it writes (a loop woken, a sweep forked, files written),
+   * which mustn't run inside a transaction, is said once it is done (`after`). Nothing counts their revisions: each is the
+   * first.
+   */
+  const settingLogged =
+    (what: string, when: 'together' | 'after' = 'together') =>
+    <A, E, R>(write: Effect.Effect<A, E, R>) => {
+      const logged = Effect.tap(write, () =>
+        ledger.notify({ aggregateType: 'setting', aggregateId: `settings:${what}`, aggregateRevision: 1 }),
+      )
+      return when === 'after' ? logged : sql.withTransaction(logged)
+    }
   /** The issue a task comes from, read before the task is made, so its key can go in the task's branch. */
   const issueFor = (projectId: string, issue: string | undefined) =>
     issue === undefined ? Effect.succeed(undefined) : issues.read(issue, projectId)
@@ -295,6 +338,8 @@ export const apiKit = Effect.gen(function* () {
   return {
     sender,
     answersFrom,
+    callSender,
+    callAnswersFrom,
     identity,
     actorId,
     api,
@@ -302,6 +347,7 @@ export const apiKit = Effect.gen(function* () {
     holdingFolder,
     personHome,
     cursorNow,
+    positioned,
     keptFor,
     imagesSaid,
     filesFor,
@@ -310,6 +356,7 @@ export const apiKit = Effect.gen(function* () {
     commentsSaid,
     closedElsewhere,
     skillAct,
+    settingLogged,
     issueFor,
     accountStatus,
   }

@@ -1,5 +1,7 @@
 import { type CSSProperties, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { useReducedMotion } from '../../lib/motion/motion'
 import { useOnScreen } from '../../lib/dom/onScreen'
@@ -25,6 +27,10 @@ import w from './YourWorkers.module.css'
  * rests on the fleet.
  */
 
+/** The made-up worker, and the task’s branch: names, the same in every language. */
+const WORKER = 'runner-1'
+const BRANCH = 'althar/partial-refunds'
+
 /** The drawing's own units: what it shows (this computer at its middle), and where this computer stands. */
 const VIEW = { x: 0, y: 34, w: 1000, h: 500 } as const
 const HOME = { x: 500, y: 284 } as const
@@ -44,15 +50,16 @@ const RINGS = [
 ] as const
 
 /** What some of the workers are doing, by ring and place: a label beside them. */
+const drawn = words.kit.screens.yourWorkersPicture
 const DOING: Readonly<Record<string, string>> = {
-  '1-2': 'Payout export',
-  '1-5': 'Webhook retries',
-  '1-9': 'Search index',
-  '1-12': 'Invoice PDFs',
-  '2-3': 'Dark mode',
-  '2-8': 'Rate limits',
-  '2-14': 'CSV import',
-  '2-19': 'Audit log',
+  '1-2': drawn.doing.payouts,
+  '1-5': drawn.doing.webhooks,
+  '1-9': drawn.doing.search,
+  '1-12': drawn.doing.invoices,
+  '2-3': drawn.doing.darkMode,
+  '2-8': drawn.doing.rateLimits,
+  '2-14': drawn.doing.csv,
+  '2-19': drawn.doing.audit,
 }
 
 interface Node {
@@ -101,12 +108,12 @@ const atWork = (t: number) => (t < 0.14 ? 0 : NODES.filter((node) => node.a <= t
 
 /** What runner-1 runs for the task: commands typed, what comes back not, and when each comes. */
 const RUN = [
-  { at: 0.16, line: 'Claude Code · Partial refunds', typed: false },
+  { at: 0.16, line: drawn.run.task, typed: false },
   { at: 0.19, line: 'bun install', typed: true },
-  { at: 0.215, line: 'Setup done in 4.2 s', typed: false },
+  { at: 0.215, line: drawn.run.setupDone, typed: false },
   { at: 0.24, line: 'bun test src/refunds', typed: true },
-  { at: 0.27, line: '✓ 23 passed', typed: false },
-  { at: 0.31, line: '2 commits back to This Mac', typed: false },
+  { at: 0.27, line: drawn.run.passed, typed: false },
+  { at: 0.31, line: drawn.run.commitsBack, typed: false },
 ] as const
 
 /** A part shown from `a` to `b` (fading in), and gone from `c` to `d` (fading out); without `c`, it stays. */
@@ -173,20 +180,9 @@ function Worker({ node }: { node: Node }) {
   )
 }
 
-export interface YourWorkersText {
-  /** What the picture shows, for whoever can't see it. */
-  label: string
-  /** The button that stops it moving, and starts it again. */
-  pause: string
-  play: string
-}
+export type YourWorkersText = Words['kit']['screens']['yourWorkers']
 
-export const yourWorkersText: YourWorkersText = {
-  label:
-    'This Mac hands a task to runner-1, a Linux worker of yours, which runs the task’s agent, its setup and its tests, and sends two commits back. Then the view pulls back: dozens of workers on rings round This Mac, each wired to it and at work on a task of its own.',
-  pause: 'Pause the animation',
-  play: 'Play the animation',
-}
+export const yourWorkersText: YourWorkersText = words.kit.screens.yourWorkers
 
 export type YourWorkersProps = RootProps<
   'figure',
@@ -289,7 +285,7 @@ export function YourWorkers({ text, at, className, ...rest }: YourWorkersProps) 
             <g className={w.fade} style={win(0.035, 0.05, 0.12, 0.14)}>
               <rect x={OUT.from} y={HOME.y - 5.5} width={OUT.width} height={11} rx={5.5} className={w.pill} />
               <text x={OUT.from + OUT.width / 2} y={HOME.y + 1.6} textAnchor="middle" className={w.pillText}>
-                PARTIAL REFUNDS
+                {drawn.taskPill}
               </text>
             </g>
           </g>
@@ -297,7 +293,7 @@ export function YourWorkers({ text, at, className, ...rest }: YourWorkersProps) 
             <g className={w.fade} style={win(0.3, 0.315, 0.36, 0.38)}>
               <rect x={BACK.from} y={HOME.y - 5.5} width={BACK.width} height={11} rx={5.5} className={w.pill} />
               <text x={BACK.from + BACK.width / 2} y={HOME.y + 1.6} textAnchor="middle" className={w.pillText}>
-                2 COMMITS
+                {drawn.commitsPill}
               </text>
             </g>
           </g>
@@ -309,19 +305,19 @@ export function YourWorkers({ text, at, className, ...rest }: YourWorkersProps) 
               {'>_'}
             </text>
             <text x={ONE.x + 34} y={HOME.y - 35} className={w.name}>
-              runner-1
+              {WORKER}
             </text>
             <text x={ONE.x + 143} y={HOME.y - 35} textAnchor="end" className={cx(w.state, w.fade)} style={win(-2, -1, 0.13, 0.15)}>
-              Free
+              {drawn.free}
             </text>
             <g className={w.fade} style={win(0.14, 0.16, 0.3, 0.315)}>
               <circle cx={ONE.x + 113} cy={HOME.y - 37} r={2} className={w.termLight} />
               <text x={ONE.x + 143} y={HOME.y - 35} textAnchor="end" className={w.state}>
-                Running
+                {drawn.running}
               </text>
             </g>
             <text x={ONE.x + 143} y={HOME.y - 35} textAnchor="end" className={cx(w.state, w.fade)} style={win(0.315, 0.33)}>
-              ✓ Sent back
+              {drawn.sentBack}
             </text>
             <line x1={ONE.x + 22} y1={HOME.y - 27} x2={ONE.x + 142} y2={HOME.y - 27} className={w.rule} />
             {RUN.map((one, i) => (
@@ -349,13 +345,13 @@ export function YourWorkers({ text, at, className, ...rest }: YourWorkersProps) 
             <text x={SCREEN.x + 4.5} y={SCREEN.y + 4.3} className={w.menuApp}>
               Althar
             </text>
-            {['File', 'Edit', 'View'].map((item, i) => (
+            {drawn.menus.map((item, i) => (
               <text key={item} x={SCREEN.x + 18 + i * 9.5} y={SCREEN.y + 4.3} className={w.menuItems}>
                 {item}
               </text>
             ))}
             <text x={SCREEN.x + SCREEN.w - 4.5} y={SCREEN.y + 4.3} textAnchor="end" className={w.menuItems}>
-              Thu 14:02
+              {drawn.clock}
             </text>
             <rect x={HOME.x - 9} y={LID.y + 1} width={18} height={7.4} rx={2.2} className={w.notch} />
             <circle cx={HOME.x} cy={LID.y + 5} r={0.85} className={w.camera} />
@@ -370,26 +366,26 @@ export function YourWorkers({ text, at, className, ...rest }: YourWorkersProps) 
 
             <g className={w.fade} style={win(-2, -1, 0.42, 0.48)}>
               <text x={SCREEN.x + 8} y={SCREEN.y + 20} className={w.task}>
-                Partial refunds
+                {drawn.task}
               </text>
               <text x={SCREEN.x + 8} y={SCREEN.y + 28} className={w.branch}>
-                althar/partial-refunds
+                {BRANCH}
               </text>
               <rect x={SCREEN.x + SCREEN.w - 84} y={SCREEN.y + 34} width={76} height={11} rx={4} className={w.said} />
               <text x={SCREEN.x + SCREEN.w - 80} y={SCREEN.y + 41.3} className={w.saidText}>
-                Refund part of a payment.
+                {drawn.asked}
               </text>
               <text x={SCREEN.x + 8} y={SCREEN.y + 66} className={cx(w.status, w.fade)} style={win(-2, -1, 0.13, 0.15)}>
-                Starting on runner-1
+                {drawn.starting}
               </text>
               <g className={w.fade} style={win(0.14, 0.16, 0.36, 0.375)}>
                 <circle cx={SCREEN.x + 10} cy={SCREEN.y + 64} r={1.9} className={w.live} />
                 <text x={SCREEN.x + 15} y={SCREEN.y + 66} className={w.status}>
-                  On runner-1
+                  {drawn.on}
                 </text>
               </g>
               <text x={SCREEN.x + 8} y={SCREEN.y + 66} className={cx(w.status, w.fade)} style={win(0.375, 0.39)}>
-                <tspan className={w.ok}>✓ Finished</tspan> <tspan className={w.ok}>+31</tspan> <tspan className={w.del}>−3</tspan>
+                <tspan className={w.ok}>{drawn.finished}</tspan> <tspan className={w.ok}>+31</tspan> <tspan className={w.del}>−3</tspan>
               </text>
             </g>
             <g className={w.fade} style={win(0.47, 0.53)}>
@@ -397,7 +393,7 @@ export function YourWorkers({ text, at, className, ...rest }: YourWorkersProps) 
                 {count}
               </text>
               <text x={HOME.x} y={SCREEN.y + 63} textAnchor="middle" className={w.countLabel}>
-                AGENTS AT WORK
+                {drawn.atWork}
               </text>
             </g>
           </g>

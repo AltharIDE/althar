@@ -267,14 +267,14 @@ const held = (sandbox: Hold = lead) =>
     yield* policies.set(project.projectId, { allowEverything: true, never: ['force-push'] }, instance.personId)
     const sessionId = yield* sessions.start({ threadId: created.threadId, agentId: 'codex' })
     yield* until(turns(created.threadId), (rows) => rows.length > 0 && rows.every((row) => row.state === 'completed'))
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
     const requestContext: RequestContext = {
       projectId: Schema.decodeUnknownSync(Ids.project.schema)(project.projectId),
       threadId: created.threadId,
       taskId: created.taskId,
       sessionId,
       meanings: codexLikeMeanings,
-      rules: { role: 'task', context: { worktree: workspace?.path ?? '', defaultBranch: 'main', taskBranch: created.branch ?? '' } },
+      rules: { role: 'task', context: { worktree: folder?.path ?? '', defaultBranch: 'main', taskBranch: created.branch ?? '' } },
       sandbox,
     }
     return { requestContext, project, sql, sessionId }

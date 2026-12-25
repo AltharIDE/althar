@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { unreachable } from '../../foundations/vocabulary'
 import type { IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
@@ -9,14 +11,9 @@ import { Tooltip } from '../HoverCard/HoverCard'
 import { VisuallyHidden } from '../VisuallyHidden/VisuallyHidden'
 import s from './CopyButton.module.css'
 
-export interface CopyButtonText {
-  /** The button's name, and its label when not ghost. */
-  copy: string
-  copied: string
-  failed: string
-}
+export type CopyButtonText = Words['kit']['primitives']['copyButton']
 
-export const copyButtonText: CopyButtonText = { copy: 'Copy', copied: 'Copied', failed: 'Couldn’t copy' }
+export const copyButtonText: CopyButtonText = words.kit.primitives.copyButton
 
 export type CopyButtonProps = RootProps<
   'button',

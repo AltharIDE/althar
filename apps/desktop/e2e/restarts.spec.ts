@@ -20,10 +20,12 @@ import { launch, openFirstProject, shown, startTask, still } from './support'
  * (test-results/restarts-*.png).
  */
 
+/** The line carrying a step on, as the store keeps it, and as the thread says it in its quiet line. */
 const CARRIED = 'Carried on after Althar restarted.'
+const CARRIED_ON = 'Carried on after a restart'
 const CRASHED = 'Althar stopped unexpectedly twice while this step ran.'
 
-/** Runs `read` on the store in `home`, once the app has quit. */
+/** Runs `read` on the store in `workspace`, once the app has quit. */
 const inStore = <A>(home: string, read: (store: DatabaseSync) => A): A => {
   const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'))
   try {
@@ -33,7 +35,7 @@ const inStore = <A>(home: string, read: (store: DatabaseSync) => A): A => {
   }
 }
 
-/** What the store in `home` says of the restarts: the launches with no end recorded, the lines carrying the step on, and the calls on the person. */
+/** What the store in `workspace` says of the restarts: the launches with no end recorded, the lines carrying the step on, and the calls on the person. */
 const restarts = (home: string) =>
   inStore(home, (store) => ({
     unended: store.prepare('SELECT count(*) AS n FROM runtime_instances WHERE ended_at IS NULL').get()?.n,
@@ -64,12 +66,23 @@ const crash = async (electronApp: ElectronApplication) => {
   await expect.poll(async () => [undefined, pid].includes(await runtimePid(electronApp))).toBe(false)
 }
 
+/**
+ * The thread says the step was carried on this many times: a line for each, or, with nothing said between two, one line that
+ * opens to a row for each.
+ */
+const expectCarriedOn = (page: Page, times: number) =>
+  expect(async () => {
+    const folds = page.getByRole('button', { name: CARRIED_ON, exact: true })
+    for (const fold of await folds.all()) if ((await fold.getAttribute('aria-expanded')) === 'false') await fold.click()
+    expect((await shown(page, CARRIED_ON).count()) - (await folds.count())).toBe(times)
+  }).toPass()
+
 /** Opens the task in a window whose app was opened again. */
 const openTask = async (page: Page) => {
   await page.getByRole('navigation', { name: 'Projects' }).getByText('kestrel').click()
   // The project's tab shows where the person was: the task, or its work with a way into it.
   const open = shown(page, /Open task/).first()
-  const carried = shown(page, CARRIED).first()
+  const carried = shown(page, CARRIED_ON).first()
   await expect(open.or(carried)).toBeVisible()
   if (await open.isVisible()) await open.click()
 }
@@ -100,7 +113,7 @@ test('Quitting and opening Althar again twice in a row carries the step on each 
       await expect(page.getByRole('textbox', { name: 'Ask anything' })).toBeVisible()
       await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0)
       await openTask(page)
-      await expect(shown(page, CARRIED)).toHaveCount(times)
+      await expectCarriedOn(page, times)
       await expect(shown(page, CRASHED)).toHaveCount(0)
     } finally {
       await quit(electronApp)
@@ -117,7 +130,7 @@ test('A runtime killed twice while the step runs pauses it, offering only what f
     await working(electronApp, page, home)
     // Killed once: the app starts the runtime again, and it carries the step on.
     await crash(electronApp)
-    await expect(shown(page, CARRIED)).toBeVisible()
+    await expect(shown(page, CARRIED_ON)).toBeVisible()
     // Killed again soon after: it waits on the person.
     await crash(electronApp)
     const card = shown(page, CRASHED).locator('xpath=ancestor::*[.//button[normalize-space()="Abandon this step"]][1]')
@@ -142,7 +155,7 @@ test('A runtime killed twice while the step runs pauses it, offering only what f
     await expect(page.getByRole('textbox', { name: 'Ask anything' })).toBeVisible()
     await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0)
     await openTask(page)
-    await expect(shown(page, CARRIED)).toHaveCount(2)
+    await expectCarriedOn(page, 2)
     await expect(shown(page, CRASHED)).toHaveCount(0)
   } finally {
     await quit(electronApp)
@@ -170,7 +183,7 @@ test('a suspended runtime keeps its task through wake and a later clean restart'
     process.kill(pid, 'SIGCONT')
     paused = undefined
     await expect.poll(() => runtimePid(first.electronApp)).toBe(pid)
-    await expect(shown(first.page, CARRIED)).toHaveCount(0)
+    await expect(shown(first.page, CARRIED_ON)).toHaveCount(0)
     await expect(shown(first.page, 'Implementing', { exact: true }).first()).toBeVisible()
   } finally {
     if (paused !== undefined) process.kill(paused, 'SIGCONT')
@@ -180,7 +193,7 @@ test('a suspended runtime keeps its task through wake and a later clean restart'
   const again = await launch(home)
   try {
     await openTask(again.page)
-    await expect(shown(again.page, CARRIED)).toHaveCount(1)
+    await expectCarriedOn(again.page, 1)
     await expect(shown(again.page, CRASHED)).toHaveCount(0)
   } finally {
     await quit(again.electronApp)

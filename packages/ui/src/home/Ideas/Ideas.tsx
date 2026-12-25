@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { reducedMotion } from '../../lib/motion/motion'
@@ -19,12 +21,9 @@ import s from './Ideas.module.css'
  * comes fades in.
  */
 
-export interface IdeasText {
-  /** What every idea finishes: the sentence's start. */
-  lead: string
-}
+export type IdeasText = Words['kit']['home']['ideas']
 
-export const ideasText: IdeasText = { lead: 'Ask Althar to' }
+export const ideasText: IdeasText = words.kit.home.ideas
 
 /** How long an idea stands before the next morphs in, in ms. */
 export const IDEAS_EVERY = 24_000
@@ -230,7 +229,7 @@ export function Ideas({ ideas, resting, every = IDEAS_EVERY, start, onTake, text
           type="button"
           className={cx(s.line, s.pressable)}
           // The sentence whole: its words are drawn apart, each to glide on its own.
-          aria-label={`${t.lead} ${idea}`}
+          aria-label={t.whole(t.lead, idea)}
           onClick={() => onTake(idea)}
         >
           {words}

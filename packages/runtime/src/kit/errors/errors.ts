@@ -8,7 +8,8 @@ import { gitSummary } from '../git/gitSaid'
  * its place. Where it wrote nothing, how it ended says why: its exit code, the
  * signal that stopped it, or that it ran past its time and Althar stopped waiting
  * (`timedOut`, after `timeout` milliseconds), with cancellation requested. `reason` is for a process or
- * output limit Althar itself stopped, never something git wrote.
+ * output limit Althar itself stopped, never something git wrote. `missing`: this computer has no git to run, and the
+ * system it runs.
  */
 export class GitFailed extends Schema.TaggedError<GitFailed>()('GitFailed', {
   args: Schema.Array(Schema.String),
@@ -19,6 +20,9 @@ export class GitFailed extends Schema.TaggedError<GitFailed>()('GitFailed', {
   signal: Schema.optional(Schema.String),
   timedOut: Schema.optional(Schema.Boolean),
   timeout: Schema.optional(Schema.Number),
+  missing: Schema.optional(Schema.Literals(['macos', 'windows', 'linux'])),
+  /** The folder it was to run in isn't there. */
+  gone: Schema.optional(Schema.Boolean),
 }) {
   /** What git said, in a line with no secret in it, so a pretty-printed cause, as a log's, says it after `GitFailed:`. */
   override get message() {
@@ -59,11 +63,12 @@ export class FolderRefused extends Schema.TaggedError<FolderRefused>()('FolderRe
 /**
  * A repository that couldn't be cloned: its host wants the person signed in
  * to its organization's single sign-on first (`url`, where they can); it
- * isn't there, or the sign-in can't see it; or git failed otherwise
+ * isn't there, or the sign-in can't see it; its host couldn't be reached,
+ * as with no connection; or git failed otherwise
  * (`detail`, its words).
  */
 export class CloneRefused extends Schema.TaggedError<CloneRefused>()('CloneRefused', {
-  reason: Schema.Literals(['sso', 'not_found', 'failed']),
+  reason: Schema.Literals(['sso', 'not_found', 'unreachable', 'failed']),
   /** The repository, as its host names it: northwind/app. */
   remote: Schema.String,
   /** Its host's name: GitHub. */
@@ -175,6 +180,8 @@ export class SessionFailed extends Schema.TaggedError<SessionFailed>()('SessionF
   modelGone: Schema.optional(Schema.String),
   /** The model it was asked for, where the agent refused it: listed lately or not, the agent doesn't offer it now. */
   modelRefused: Schema.optional(Schema.String),
+  /** Its thread's stop ended it before it started: what asked for it was stopped, nothing failed of its own. */
+  stopped: Schema.optional(Schema.Boolean),
 }) {
   /** The sentence a person reads, so a log of this, as a review's lead's that couldn't start, says why. */
   override get message() {
@@ -293,11 +300,11 @@ export class ShipRefused extends Schema.TaggedError<ShipRefused>()('ShipRefused'
 
 /**
  * A task's work on its worker didn't reach its code host: its worker pushes the task's branch there itself (its checkout is
- * the task's own copy of the work), and nothing of the home's copy behind it is shipped, merged or pushed, nor its folder
+ * the task's own copy of the work), and nothing of the workspace's copy behind it is shipped, merged or pushed, nor its folder
  * removed, until it has. The worker by its name, and why: it isn't connected (`kept`), its release can't push (`old`), it
  * isn't signed in to the host for git (`sign_in`), or the host refused (`push`), in what git said there (`said`).
  */
-export class NotHome extends Schema.TaggedError<NotHome>()('NotHome', {
+export class NotInWorkspace extends Schema.TaggedError<NotInWorkspace>()('NotInWorkspace', {
   taskId: Schema.String,
   name: Schema.String,
   why: Schema.Literals(['kept', 'old', 'sign_in', 'push']),

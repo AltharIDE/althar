@@ -3,6 +3,7 @@ import { access, lstat, mkdir, readdir, realpath, stat, statfs, writeFile } from
 import { basename, dirname, join, posix, resolve, win32 } from 'node:path'
 
 import { TASK_FOLDERS_MARK, TOOLCHAINS } from '@althar/runtime/locations'
+import { words } from '@althar/words'
 
 import type { TaskFolders, TaskFoldersRefusal } from '../preferences/appPreferences'
 
@@ -119,30 +120,28 @@ const itself = async (folder: string, platform: NodeJS.Platform) => {
  * the place of passes on nothing to wherever the link leads.
  */
 export const checkPick = async (picked: string, places: Places): Promise<{ readonly folder: string } | TaskFoldersRefusal> => {
-  if (!(await isFolder(picked))) return { refused: 'That folder isn’t there any more.' }
+  if (!(await isFolder(picked))) return { refused: words.main.app.taskFolders.gone }
   const pick = await real(resolve(picked))
   const named = await folderIn(pick)
   const link = await lstat(named).then(
     (found) => found.isSymbolicLink(),
     () => false,
   )
-  if (link) return { refused: `${named} is a link to another folder. Choose another.` }
+  if (link) return { refused: words.main.app.taskFolders.link(named) }
   const folder = await real(named)
   const [profile, home] = await Promise.all([real(places.profile), real(places.home)])
-  if (!(await writable(pick))) return { refused: 'Althar can’t write in that folder. Choose another.' }
+  if (!(await writable(pick))) return { refused: words.main.app.taskFolders.unwritable }
   if (inside(folder, profile, places.platform) || inside(profile, folder, places.platform))
-    return { refused: 'That’s where Althar keeps its own data. Choose another folder.' }
+    return { refused: words.main.app.taskFolders.ownData }
   const toolchains = await Promise.all(TOOLCHAINS.map((toolchain) => real(join(home, toolchain))))
-  if (toolchains.some((toolchain) => inside(folder, toolchain, places.platform)))
-    return { refused: 'That folder holds tools agents run. Choose another.' }
+  if (toolchains.some((toolchain) => inside(folder, toolchain, places.platform))) return { refused: words.main.app.taskFolders.toolchain }
   // From the folder itself where it is there already, else from the pick it will be made in.
-  if (await inRepository((await exists(folder)) ? folder : pick))
-    return { refused: 'That folder is in a git repository. Choose one outside it.' }
+  if (await inRepository((await exists(folder)) ? folder : pick)) return { refused: words.main.app.taskFolders.repository }
   const held = await readdir(folder).catch(() => null)
   if (held !== null && held.length > 0 && !(await marked(folder))) {
     const before = places.known.filter((one) => same(one, folder, places.platform))
     const still = await Promise.all(before.map((one) => itself(one, places.platform)))
-    if (!still.some(Boolean)) return { refused: `${folder} already holds files that aren’t Althar’s. Choose another folder.` }
+    if (!still.some(Boolean)) return { refused: words.main.app.taskFolders.holdsFiles(folder) }
   }
   return { folder }
 }
@@ -202,7 +201,7 @@ export const crumbsOf = (path: string, home: string, platform: NodeJS.Platform =
   const paths = pathsOf(platform)
   const parent = paths.dirname(path)
   const name = paths.basename(path) || path
-  if (same(parent, home, platform)) return ['Home', name]
+  if (same(parent, home, platform)) return [words.main.app.taskFolders.home, name]
   const top = paths.parse(parent)
   if (top.root === parent) return [platform === 'win32' ? top.root.replace(/[\\/]+$/, '') : top.root, name]
   return [paths.basename(parent), name]
@@ -220,9 +219,9 @@ export const stateOf = async (place: {
 }): Promise<TaskFolders> => {
   // Home as given and as the disk has it, links followed (a Mac's /var is /private/var): a folder under either is shown from ~.
   const realHome = await real(place.home)
-  const homeOf = (path: string) => (inside(path, realHome, place.platform) ? realHome : place.home)
-  const show = (path: string) => shownAt(path, homeOf(path), place.platform)
-  const crumbs = (path: string) => crumbsOf(path, homeOf(path), place.platform)
+  const workspaceOf = (path: string) => (inside(path, realHome, place.platform) ? realHome : place.home)
+  const show = (path: string) => shownAt(path, workspaceOf(path), place.platform)
+  const crumbs = (path: string) => crumbsOf(path, workspaceOf(path), place.platform)
   const problem = place.env === undefined && place.chosen !== null ? await usable(place.chosen, place.platform) : null
   const folder = place.env ?? (place.chosen !== null && problem === null ? place.chosen : place.fallback)
   const shown = place.chosen !== null && place.env === undefined ? place.chosen : folder

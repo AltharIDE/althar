@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { DiffLineKind } from '../../foundations/vocabulary'
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
@@ -97,56 +99,43 @@ export const pickedLines = (lines: readonly DiffLine[], pick: DiffPick): Comment
   return { side: 'old', start: Math.min(...olds), end: Math.max(...olds), under, code }
 }
 
-export interface LineCommentsText {
-  /** Where a comment is: `Lines 12–14`, `Removed line 3`. */
-  lines: (side: CommentSide, start: number, end: number) => string
-  /** The box's name, for assistive technology: `Comment on lines 12–14`. */
-  label: (lines: string) => string
-  placeholder: string
-  add: string
-  save: string
-  cancel: string
-  edit: string
-  remove: string
-  /** Each state, as a comment's note says it. */
-  draft: string
-  earlier: string
-  sent: string
-  addressed: string
-  /** Its lines aren't in the change any more. */
-  gone: string
-  /** The place a sent comment is on, which opens the diff there. */
-  open: (path: string, lines: string) => string
-  /** What a long quote leaves out. */
-  more: (count: number) => string
+const sameLine = (a: DiffLine, b: DiffLine) => a.kind === b.kind && (a.kind === DiffLineKind.Hunk || a.text === b.text)
+
+/**
+ * Where a stretch picked in `was` is in lines read again: the same lines, one after another, those nearest where they
+ * were; null where they aren't there any more.
+ */
+export const pickedAgain = (was: readonly DiffLine[], pick: DiffPick, now: readonly DiffLine[]): DiffPick | null => {
+  const run = was.slice(pick.from, pick.to + 1)
+  let best: number | null = null
+  for (let at = 0; run.length > 0 && at + run.length <= now.length; at++) {
+    if (best !== null && Math.abs(at - pick.from) >= Math.abs(best - pick.from)) continue
+    if (run.every((line, by) => sameLine(line, now[at + by] as DiffLine))) best = at
+  }
+  return best === null ? null : { from: best, to: best + run.length - 1 }
 }
 
-export const lineCommentsText: LineCommentsText = {
-  lines: (side, start, end) =>
-    side === 'old'
-      ? start === end
-        ? `Removed line ${start}`
-        : `Removed lines ${start}–${end}`
-      : start === end
-        ? `Line ${start}`
-        : `Lines ${start}–${end}`,
-  label: (lines) => `Comment on ${lines.charAt(0).toLowerCase()}${lines.slice(1)}`,
-  placeholder: 'What should change here?',
-  add: 'Comment',
-  save: 'Save',
-  cancel: 'Cancel',
-  edit: 'Edit',
-  remove: 'Remove',
-  draft: 'Not sent',
-  earlier: 'On an earlier version',
-  sent: 'Sent',
-  addressed: 'Addressed',
-  gone: 'Its lines aren’t in the change any more.',
-  open: (path, lines) => `Open ${path}, ${lines.charAt(0).toLowerCase()}${lines.slice(1)}, in the diff`,
-  more: (count) => (count === 1 ? '1 more line' : `${count} more lines`),
-}
+export type LineCommentsText = Words['kit']['outputs']['lineComments']
+
+export const lineCommentsText: LineCommentsText = words.kit.outputs.lineComments
 
 const textOf = (text?: Partial<LineCommentsText>): LineCommentsText => ({ ...lineCommentsText, ...text })
+
+/** What is written in each comment's box so far, for the one drawn in its place as the lines it is on are read again or picked anew. */
+export const writtenNote = () => {
+  const notes = new Map<string, { readonly note: string; readonly pressed: boolean }>()
+  return {
+    read: (of: string) => notes.get(of),
+    write: (of: string, note: string) => void notes.set(of, { note, pressed: false }),
+    /** The person's press takes the box to other lines: it takes focus there. */
+    press: (of: string) => {
+      const now = notes.get(of)
+      if (now !== undefined) notes.set(of, { ...now, pressed: true })
+    },
+    clear: (of: string) => void notes.delete(of),
+  }
+}
+export type WrittenNote = ReturnType<typeof writtenNote>
 
 export interface LineCommentBoxProps {
   /** Where it is: `Lines 12–14`. */
@@ -154,6 +143,9 @@ export interface LineCommentBoxProps {
   /** The number it will have, or has, among those waiting to go. */
   n: number
   defaultValue?: string
+  /** Where what is written is kept as it is, `of` this comment, for the box to have it again where it is drawn anew: then it takes focus only where nothing else has it. */
+  written?: WrittenNote
+  of?: string
   /** One written before, opened again: Save and Remove rather than Comment. */
   existing?: boolean
   onSubmit: (note: string) => void
@@ -166,13 +158,29 @@ export interface LineCommentBoxProps {
  * The box a comment is written in, under the lines it is on: it takes focus
  * as it opens; Enter adds it, Shift-Enter starts a new line, Escape leaves it.
  */
-export function LineCommentBox({ lines, n, defaultValue = '', existing = false, onSubmit, onCancel, onRemove, text }: LineCommentBoxProps) {
+export function LineCommentBox({
+  lines,
+  n,
+  defaultValue = '',
+  written,
+  of = '',
+  existing = false,
+  onSubmit,
+  onCancel,
+  onRemove,
+  text,
+}: LineCommentBoxProps) {
   const t = textOf(text)
-  const [note, setNote] = useState(defaultValue)
+  const [first] = useState(() => written?.read(of))
+  const [note, setNote] = useState(first?.note ?? defaultValue)
   const field = useRef<HTMLTextAreaElement>(null)
+  const returns = useRef(first !== undefined && !first.pressed)
   useEffect(() => {
     const input = field.current
     if (input === null) return
+    // The dialog itself, not a control in it, is what has the focus that went with the box before.
+    const at = document.activeElement
+    if (returns.current && at !== null && at !== document.body && at.getAttribute('role') !== 'dialog') return
     input.focus({ preventScroll: true })
     input.setSelectionRange(input.value.length, input.value.length)
     input.scrollIntoView({ block: 'nearest' })
@@ -203,7 +211,10 @@ export function LineCommentBox({ lines, n, defaultValue = '', existing = false, 
         placeholder={t.placeholder}
         aria-label={t.label(lines)}
         data-own-escape=""
-        onChange={(event) => setNote(event.target.value)}
+        onChange={(event) => {
+          setNote(event.target.value)
+          written?.write(of, event.target.value)
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
             event.preventDefault()
@@ -272,8 +283,9 @@ export function LineCommentNote({ comment, current = false, showPath = false, on
           </span>
         )}
         <span className={s.where}>
-          {showPath && <>{comment.path} · </>}
-          {t.lines(comment.side, comment.start, comment.end)}
+          {showPath
+            ? t.inFile(comment.path, t.lines(comment.side, comment.start, comment.end))
+            : t.lines(comment.side, comment.start, comment.end)}
         </span>
         {draft && (onEdit !== undefined || onRemove !== undefined) && (
           <span className={s.ways}>

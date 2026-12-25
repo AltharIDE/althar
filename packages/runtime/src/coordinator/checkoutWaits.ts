@@ -18,7 +18,7 @@ import { listed } from '../workspace/worktrees/checkouts'
 /** How many of a checkout's changed files are named, before the rest are counted. */
 const NAMED = 5
 
-/** A step of git's, as it is said: `git am` by its name, and one a newer home names that this one doesn't know, plainly. */
+/** A step of git's, as it is said: `git am` by its name, and one a newer workspace names that this one doesn't know, plainly. */
 const stepOf = (midway: CheckoutMidway) => (midway === 'unknown' ? "step of git's" : midway === 'am' ? 'git am' : midway)
 
 /** What the task waits for before it starts, in a few sentences; empty where it waits for nothing of its checkout. */

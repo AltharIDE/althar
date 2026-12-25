@@ -1,5 +1,8 @@
 import { type FormEvent, Fragment, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { useUnsent, type Went } from '../../lib/dom/unsent'
 import { Icon } from '../../foundations/Icon/Icon'
 import { unreachable } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -93,84 +96,9 @@ export interface AccountsSignIn {
   node: ReactNode
 }
 
-export interface AccountsText {
-  label: (agent: string) => string
-  title: string
-  order: string
-  plan: string
-  key: string
-  signedOut: string
-  checking: string
-  out: (back: string) => string
-  /** When its sign-in ends, at the latest: the date its agent gives. */
-  ends: (at: string) => string
-  signIn: string
-  signInAgain: string
-  /** What signing the usual folder's account in again does: the agent's own command, which reads the same folder, follows. */
-  signInAgainUsual: (agent: string) => string
-  signOut: string
-  /** What signing the usual folder's account out does: the agent's own command is signed out with it. */
-  signOutUsual: (agent: string) => string
-  /** A provider within the agent that refused its sign-in, as the button that signs it in. */
-  providerSignIn: (provider: string) => string
-  /** The same, where no sign-in can start from here. */
-  providerOut: (provider: string) => string
-  more: (name: string) => string
-  rename: string
-  up: string
-  down: string
-  remove: string
-  /** What removing does to one in a folder Althar made, to one another tool made, and to the usual folder's. */
-  removeOwn: string
-  removeAdopted: string
-  removeUsual: (agent: string) => string
-  /** In the removed one's place, for a moment: which, and the way to take it back. */
-  removed: (name: string) => string
-  undo: string
-  nameField: string
-  emptyName: string
-  add: string
-  /** With none yet: what will be here, and how one gets here. */
-  none: string
-  noneLine: (agent: string) => string
-  /** What signs the first one in, where it can start from here. */
-  firstSignIn: string
-}
+export type AccountsText = Words['kit']['setup']['accounts']
 
-export const accountsText: AccountsText = {
-  label: (agent) => `${agent} accounts`,
-  title: 'Accounts',
-  order: 'Work starts at the top',
-  plan: 'on a plan',
-  key: 'per use',
-  signedOut: 'Signed out',
-  checking: 'Checking…',
-  out: (back) => `until ${back}`,
-  ends: (at) => `sign-in ends by ${at}`,
-  signIn: 'Sign in',
-  signInAgain: 'Sign in again',
-  signInAgainUsual: (agent) => `${agent}'s own command switches too`,
-  signOut: 'Sign out',
-  signOutUsual: (agent) => `Signs out ${agent}'s own command too`,
-  providerSignIn: (provider) => `${provider}: sign in again`,
-  providerOut: (provider) => `${provider}: signed out`,
-  more: (name) => `More for ${name}`,
-  rename: 'Rename',
-  up: 'Move up',
-  down: 'Move down',
-  remove: 'Remove',
-  removeOwn: 'Signs out and deletes its folder',
-  removeAdopted: 'Its folder stays',
-  removeUsual: (agent) => `${agent}'s own sign-in stays`,
-  removed: (name) => `Removed ${name}`,
-  undo: 'Undo',
-  nameField: 'Name',
-  emptyName: 'Give it a name',
-  add: 'Add an account',
-  none: 'No accounts yet',
-  noneLine: (agent) => `Sign in to ${agent}, and its work runs on that account.`,
-  firstSignIn: 'Sign in',
-}
+export const accountsText: AccountsText = words.kit.setup.accounts
 
 export type AccountsProps = RootProps<
   'section',
@@ -180,7 +108,7 @@ export type AccountsProps = RootProps<
     accounts: readonly AccountEntry[]
     /** Signs a signed-out account in, or one again: the consumer starts the sign-in and passes it as `signIn`. */
     onSignIn?: (id: string) => void
-    onRename?: (id: string, name: string) => void
+    onRename?: (id: string, name: string) => Went
     onMove?: (id: string, to: 'up' | 'down') => void
     /** Stops using it: the usual folder's account too, whose folder and sign-in stay the agent's own. */
     onRemove?: (id: string) => void
@@ -318,6 +246,8 @@ interface RowProps extends Pick<AccountsProps, 'onSignIn' | 'onRename' | 'onMove
 /** An account as a module: its place in the order, its name and who it is, a word at its end, and its menu on hover. */
 function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename, onMove, onRemove, onSignOut }: RowProps) {
   const [renaming, setRenaming] = useState(false)
+  // A name that didn't go through is what the next rename opens on.
+  const [unsent, follow] = useUnsent()
   const { state, place } = account
   // Who it is when the agent says; a folder another tool made, by where it is.
   const who = account.who ?? (place.kind === 'adopted' ? [place.folder, place.from].filter(Boolean).join(' · ') : null)
@@ -456,10 +386,10 @@ function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename,
       name={
         renaming && onRename ? (
           <Rename
-            name={account.name}
+            name={unsent ?? account.name}
             t={t}
             onSave={(name) => {
-              onRename(account.id, name)
+              follow(name, onRename(account.id, name))
               setRenaming(false)
             }}
             onCancel={() => setRenaming(false)}

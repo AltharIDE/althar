@@ -5,7 +5,7 @@ import { type Client, messageOf } from '../../data/client'
 import type { Host } from '../../data/Services'
 
 /*
- * What a project's status line holds (decisions: workspaces-and-runs,
+ * What a project's status line holds (decisions: folders-and-runs,
  * Terminals): the project's runs, its tasks' too, and its terminals, as the
  * runtime says them, with what the person did in this window shown at once
  * before the runtime answers: a terminal opened is there and takes keys in

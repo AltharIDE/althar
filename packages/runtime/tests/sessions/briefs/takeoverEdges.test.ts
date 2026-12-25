@@ -92,7 +92,7 @@ describe('an agent taking a thread over', () => {
       const sql = yield* SqlClient.SqlClient
       const sessions = yield* Sessions
       const { task: created } = yield* task('Many files')
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
       for (let n = 0; n < 150; n += 1)
         writeFileSync(join(worktree?.path ?? '', `a-rather-long-name-for-a-scratch-file-${String(n).padStart(3, '0')}.txt`), `${n}\n`)
       yield* sessions.switchAgent({ threadId: created.threadId, agentId: 'codex' })

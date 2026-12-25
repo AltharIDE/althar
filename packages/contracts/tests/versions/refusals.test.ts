@@ -139,27 +139,19 @@ const MADE: ReadonlyArray<readonly [reason: string, message: string, code: SentC
   ['NotFound', 'This picture isn’t kept here.', { _tag: 'NotFound', what: 'picture' }],
   ['NotFound', 'This workspace snapshot is unavailable.', { _tag: 'NotFound', what: 'snapshot' }],
   ['NotFound', 'This worker preview connection is unavailable.', { _tag: 'NotFound', what: 'preview' }],
-  [
-    'WorkerUnavailable',
-    'Finish downloading an earlier workspace snapshot first.',
-    { _tag: 'WorkspaceSnapshotRefused', why: 'downloading' },
-  ],
+  ['WorkerUnavailable', 'Finish downloading an earlier workspace snapshot first.', { _tag: 'FolderSnapshotRefused', why: 'downloading' }],
   [
     'WorkerUnavailable',
     'The worker is unavailable. You can still make a snapshot of the home’s copy.',
-    { _tag: 'WorkspaceSnapshotRefused', why: 'unavailable' },
+    { _tag: 'FolderSnapshotRefused', why: 'unavailable' },
   ],
-  [
-    'WorkerUnavailable',
-    'The worker did not return staged files for every repository.',
-    { _tag: 'WorkspaceSnapshotRefused', why: 'unstaged' },
-  ],
+  ['WorkerUnavailable', 'The worker did not return staged files for every repository.', { _tag: 'FolderSnapshotRefused', why: 'unstaged' }],
   [
     'WorkerUnavailable',
     'The task checkout changed while the snapshot was being made. Try again when work settles.',
-    { _tag: 'WorkspaceSnapshotRefused', why: 'moved' },
+    { _tag: 'FolderSnapshotRefused', why: 'moved' },
   ],
-  ['WorkerUnavailable', 'Althar could not make a verified workspace snapshot.', { _tag: 'WorkspaceSnapshotRefused', why: 'unverified' }],
+  ['WorkerUnavailable', 'Althar could not make a verified workspace snapshot.', { _tag: 'FolderSnapshotRefused', why: 'unverified' }],
   [
     'AcpConnectionRefused',
     'Close this agent’s active conversations before changing its connection.',
@@ -259,7 +251,7 @@ const WORDED = new Set([
   'PlacementRefused',
   'SkillRefused',
   // New with codes: no client before them was ever sent it, and its words name the worker.
-  'NotHome',
+  'NotInWorkspace',
 ])
 
 describe('a refusal', () => {
@@ -270,8 +262,8 @@ describe('a refusal', () => {
     assert.isFalse(refusedAs(taken, 'PublishRefused', 'has_remote'))
     assert.isTrue(
       refusedAs(
-        codedError({ _tag: 'WorkspaceSnapshotRefused', why: 'unavailable' }, { reason: 'WorkerUnavailable' }),
-        'WorkspaceSnapshotRefused',
+        codedError({ _tag: 'FolderSnapshotRefused', why: 'unavailable' }, { reason: 'WorkerUnavailable' }),
+        'FolderSnapshotRefused',
       ),
     )
     assert.deepStrictEqual(refusalOf(codedError({ _tag: 'NotFound', what: 'picture' })), { name: 'NotFound', why: 'picture' })

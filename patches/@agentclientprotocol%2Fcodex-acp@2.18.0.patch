@@ -1,0 +1,114 @@
+diff --git a/dist/index.js b/dist/index.js
+index 632a29c..8798458 100755
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -33706,16 +33706,49 @@ function stripShellPrefix(command) {
+   if (!shell) return command;
+   const withoutShell = command.slice(shell[0].length);
+   if (withoutShell.startsWith("-")) return command;
+-  if (/^'[^']*'$/.test(withoutShell)) {
+-    return withoutShell.slice(1, -1);
+-  }
+-  if (/^"(?:[^"\\]|\\[\s\S])*"$/.test(withoutShell)) {
+-    return withoutShell.slice(1, -1).replace(
+-      /\\([$`"\\\n])/g,
+-      (_escape, character) => character === "\n" ? "" : character
+-    );
++  return altharOneWord(withoutShell) ?? withoutShell;
++}
++function altharOneWord(text) {
++  let out = "";
++  let at = 0;
++  while (at < text.length) {
++    const character = text[at];
++    if (character === "'") {
++      const end = text.indexOf("'", at + 1);
++      if (end < 0) return void 0;
++      out += text.slice(at + 1, end);
++      at = end + 1;
++    } else if (character === '"') {
++      at += 1;
++      let closed = false;
++      while (at < text.length) {
++        const inner = text[at];
++        if (inner === '"') {
++          closed = true;
++          at += 1;
++          break;
++        }
++        if (inner === "\\" && at + 1 < text.length && '$`"\\\n'.includes(text[at + 1])) {
++          if (text[at + 1] !== "\n") out += text[at + 1];
++          at += 2;
++          continue;
++        }
++        out += inner;
++        at += 1;
++      }
++      if (!closed) return void 0;
++    } else if (character === "\\") {
++      if (at + 1 >= text.length) return void 0;
++      if (text[at + 1] !== "\n") out += text[at + 1];
++      at += 2;
++    } else if (/\s/.test(character)) {
++      return void 0;
++    } else {
++      out += character;
++      at += 1;
++    }
+   }
+-  return withoutShell;
++  return out;
+ }
+ 
+ // src/AcpV2SessionUpdate.ts
+@@ -40817,7 +40850,7 @@ var CodexAcpClient = class _CodexAcpClient {
+       input: input2,
+       // Codex loads named profiles from cwd. Only the execution environment needs the real path.
+       ...resolvedCwd ? { environments: [{ environmentId: LOCAL_ENVIRONMENT_ID, cwd: resolvedCwd, runtimeWorkspaceRoots }] } : { runtimeWorkspaceRoots },
+-      ...sessionPermissionSettings(agentMode, cwd, resolvedCwd),
++      ...altharPermissionSettings(sessionPermissionSettings(agentMode, cwd, resolvedCwd), this.config),
+       summary: disableSummary ? "none" : "auto",
+       effort,
+       model: modelId.model,
+@@ -40843,7 +40876,7 @@ var CodexAcpClient = class _CodexAcpClient {
+     return null;
+   }
+   async setPermissionMode({ sessionId, cwd, resolvedCwd }, mode) {
+-    await this.codexClient.threadSettingsUpdate({ threadId: sessionId, ...sessionPermissionSettings(mode, cwd, resolvedCwd) });
++    await this.codexClient.threadSettingsUpdate({ threadId: sessionId, ...altharPermissionSettings(sessionPermissionSettings(mode, cwd, resolvedCwd), this.config) });
+   }
+   async setCollaborationMode(sessionId, mode, currentModelId) {
+     await this.codexClient.threadSettingsUpdate({
+@@ -41104,6 +41137,16 @@ function sessionPermissionSettings(mode, cwd, resolvedCwd) {
+   resolveWorkspaceAlias(cwd, resolvedCwd);
+   return { ...mode.permissionSettings, cwd };
+ }
++function altharPermissionSettings(settings, config2) {
++  const policy = settings?.sandboxPolicy;
++  if (!settings || process.env["ALTHAR_READ_ONLY_SANDBOXED"] === "1" && policy?.type === "readOnly") return settings;
++  const network = config2["sandbox_workspace_write.network_access"];
++  return {
++    ...settings,
++    approvalPolicy: process.env["ALTHAR_APPROVAL_POLICY"] ?? settings.approvalPolicy,
++    ...typeof network === "boolean" && (policy?.type === "workspaceWrite" || policy?.type === "readOnly") && { sandboxPolicy: { ...policy, networkAccess: network } }
++  };
++}
+ function readAdditionalDirectories({ cwd, additionalDirectories, _meta }) {
+   if (additionalDirectories == null) {
+     const roots = _meta?.["additionalRoots"];
+@@ -47390,6 +47433,7 @@ function sameNetworkAmendment(left, right) {
+ function commandDecisionOptions(params) {
+   const decisions = parseAvailableCommandDecisions(params);
+   if (!decisions) return void 0;
++  if (decisions.includes("cancel") && !decisions.includes("decline")) decisions.splice(decisions.indexOf("cancel"), 0, "decline");
+   const options = [];
+   let networkIndex = 0;
+   for (const decision of decisions) {
+@@ -47463,6 +47507,7 @@ function fileChangeDecisionOptions() {
+       "allow_always",
+       "acceptForSession"
+     ),
++    decisionOption(ApprovalOptionId.Decline, "No, continue without it", "reject_once", "decline"),
+     decisionOption(
+       ApprovalOptionId.Cancel,
+       "No, and tell Codex what to do differently",

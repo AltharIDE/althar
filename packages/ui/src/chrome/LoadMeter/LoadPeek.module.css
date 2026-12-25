@@ -55,6 +55,12 @@
   flex-direction: column;
   gap: 10px;
 }
+/* memory, and swap under it where there is any */
+.memory {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
 .row {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -264,6 +270,13 @@
 }
 .along > .machine {
   display: contents;
+}
+/* as wide as the wider of memory's figure and its column, so its bar and swap's under it are one length */
+.along .memory {
+  justify-self: start;
+  width: max-content;
+  min-width: 100%;
+  gap: 18px;
 }
 .along .row {
   min-width: 0;

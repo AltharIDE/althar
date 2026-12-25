@@ -4,7 +4,7 @@
 -- account_state: ok, warning, limited
 -- account_status_source: error, side_channel
 -- actor_kind: person, agent, system
--- aggregate_type: project, task, task_plan, run, run_attempt, workspace, workflow_execution, node, node_attempt, thread, user_input, turn_delivery, provider_session, permission_request, attention_request, decision, finding, change_set, mutation_receipt, agent_installation, account_status, thread_item, connection, external_link, policy, agent_account, issue_draft, conflict_resolution, project_note, review_draft, issue_change, automation, automation_occurrence, errand, followed_pull, skill, setting, canvas, card
+-- aggregate_type: project, task, task_plan, run, run_attempt, workflow_execution, node, node_attempt, thread, user_input, turn_delivery, provider_session, permission_request, attention_request, decision, finding, change_set, mutation_receipt, agent_installation, account_status, thread_item, connection, external_link, policy, agent_account, issue_draft, conflict_resolution, project_note, review_draft, issue_change, automation, automation_occurrence, errand, followed_pull, skill, setting, canvas, card, model_preference, preset, client_device, folder
 -- artifact_kind: brief, message, transcript, patch, log, report, findings, summary, other, image, canvas
 -- attention_kind: permission, question, stuck, plan, graph_patch, usage_limit, review_disagreement, checkout
 -- attention_state: open, answered, expired, withdrawn
@@ -27,6 +27,8 @@
 -- external_kind: issue, change, review
 -- finding_severity: blocking, major, minor, nit
 -- finding_state: open, fixed, set_aside, dismissed
+-- folder_kind: worktree, checkout, copy
+-- folder_state: preparing, ready, published, cleaned, failed, away
 -- graph_revision_cause: materialized, patch
 -- hold_reason: usage_limit, agent_unavailable, machine_busy, checkout, external
 -- input_disposition: after_current, interrupt_and_continue, supersede_pending, cancel_run
@@ -62,8 +64,6 @@
 -- user_input_state: queued, delivered, superseded, withdrawn, noted
 -- work_item_state: pending, claimed, done, failed, uncertain
 -- works_in: worktree, checkout
--- workspace_kind: worktree, checkout, copy
--- workspace_state: preparing, ready, published, cleaned, failed, away
 
 CREATE TABLE account_statuses (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 5) = 'acct_' AND length(id) = 37 AND substr(id, 6) NOT GLOB '*[^0-9a-f]*'),
@@ -125,7 +125,7 @@ CREATE TABLE agent_installations (
 CREATE TABLE api_commands (
   actor_id TEXT NOT NULL REFERENCES actors(id),
   command_id TEXT NOT NULL CHECK (substr(command_id, 1, 4) = 'cmd_' AND length(command_id) = 36 AND substr(command_id, 5) NOT GLOB '*[^0-9a-f]*'),
-  home_id TEXT NOT NULL REFERENCES runtime_homes(id),
+  workspace_id TEXT NOT NULL REFERENCES "runtime_workspaces"(id),
   device_id TEXT NOT NULL REFERENCES devices(id),
   role TEXT NOT NULL CHECK (role IN ('window', 'paired_device', 'socket', 'internal')),
   method TEXT NOT NULL,
@@ -143,6 +143,24 @@ CREATE TABLE api_commands (
 ) STRICT;
 
 CREATE INDEX api_commands_pending ON api_commands(runtime_instance_id) WHERE state = 'pending';
+
+CREATE TABLE approvers (
+  id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 4) = 'apr_' AND length(id) = 36 AND substr(id, 5) NOT GLOB '*[^0-9a-f]*'),
+  device_id TEXT NOT NULL REFERENCES client_devices (device_id),
+  public_key TEXT NOT NULL UNIQUE CHECK (length(public_key) BETWEEN 1 AND 256 AND public_key NOT GLOB '*[^A-Za-z0-9_-]*'),
+  algorithm TEXT NOT NULL CHECK (algorithm = 'ES256'),
+  platform TEXT NOT NULL CHECK (platform IN ('ios', 'android')),
+  protection TEXT NOT NULL CHECK (protection IN ('strongbox', 'tee', 'secure_enclave', 'software')),
+  unlock TEXT NOT NULL CHECK (unlock IN ('biometric', 'passcode')),
+  attestation TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(attestation)),
+  enrolled_at TEXT NOT NULL CHECK (enrolled_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  enrolled_by TEXT NOT NULL REFERENCES devices (id),
+  confirmed_at TEXT CHECK (confirmed_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  revoked_at TEXT CHECK (revoked_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1)
+) STRICT;
+
+CREATE UNIQUE INDEX approvers_one_per_device ON approvers (device_id) WHERE revoked_at IS NULL;
 
 CREATE TABLE artifact_links (
   project_id TEXT NOT NULL REFERENCES projects (id),
@@ -243,6 +261,7 @@ CREATE TABLE automation_occurrences (
   fired_at TEXT NOT NULL CHECK (fired_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   ended_at TEXT CHECK (ended_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  head TEXT,
   UNIQUE (id, project_id),
   FOREIGN KEY (automation_id, project_id) REFERENCES automations (id, project_id),
   FOREIGN KEY (task_id, project_id) REFERENCES tasks (id, project_id),
@@ -257,6 +276,18 @@ CREATE INDEX automation_occurrences_by_automation ON automation_occurrences (aut
 CREATE INDEX automation_occurrences_by_project ON automation_occurrences (project_id);
 
 CREATE INDEX automation_occurrences_by_task ON automation_occurrences (task_id) WHERE task_id IS NOT NULL;
+
+CREATE TABLE automation_seen (
+  automation_id TEXT NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  subject TEXT NOT NULL DEFAULT '',
+  since TEXT NOT NULL CHECK (since GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  listed_at TEXT NOT NULL CHECK (listed_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  PRIMARY KEY (automation_id, subject),
+  FOREIGN KEY (automation_id, project_id) REFERENCES automations (id, project_id)
+) STRICT;
+
+CREATE INDEX automation_seen_by_project ON automation_seen (project_id);
 
 CREATE TABLE automations (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 5) = 'auto_' AND length(id) = 37 AND substr(id, 6) NOT GLOB '*[^0-9a-f]*'),
@@ -283,6 +314,11 @@ CREATE INDEX automations_by_project ON automations (project_id);
 CREATE TABLE board_card_views (
   task_id TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
   view TEXT NOT NULL CHECK (json_valid(view))
+) STRICT;
+
+CREATE TABLE board_cards_as_of (
+  one INTEGER PRIMARY KEY NOT NULL CHECK (one = 1),
+  cursor INTEGER NOT NULL
 ) STRICT;
 
 CREATE TABLE brought_in (
@@ -416,6 +452,20 @@ CREATE TRIGGER change_log_checkpoint AFTER INSERT ON change_log WHEN NEW.checkpo
 
 CREATE UNIQUE INDEX change_log_checkpoints ON change_log(checkpoint);
 
+CREATE TRIGGER change_log_place AFTER INSERT ON change_log BEGIN
+    INSERT INTO change_log_places (cursor, log, sequence)
+      SELECT NEW.cursor, coalesce(NEW.project_id, ''), coalesce(max(sequence), 0) + 1 FROM change_log_places WHERE log = coalesce(NEW.project_id, '');
+  END;
+
+CREATE TABLE change_log_causes (
+  -- The change, by its cursor in change_log.
+  cursor INTEGER PRIMARY KEY,
+  -- Who made it: the person, an agent by its actor, or Althar.
+  actor_id TEXT NOT NULL CHECK (substr(actor_id, 1, 4) = 'act_' AND length(actor_id) = 36 AND substr(actor_id, 5) NOT GLOB '*[^0-9a-f]*'),
+  -- The command that caused it, where one did.
+  command_id TEXT CHECK (substr(command_id, 1, 4) = 'cmd_' AND length(command_id) = 36 AND substr(command_id, 5) NOT GLOB '*[^0-9a-f]*')
+) STRICT;
+
 CREATE TABLE change_log_history (
   -- Changes before this one have no row of what they are of yet.
   unfilled_before INTEGER NOT NULL
@@ -427,6 +477,19 @@ CREATE TABLE change_log_of (
   task_id TEXT,
   thread_id TEXT
 ) STRICT;
+
+CREATE INDEX change_log_of_thread ON change_log_of (thread_id, cursor) WHERE thread_id IS NOT NULL;
+
+CREATE TABLE change_log_places (
+  -- The change, by its cursor in change_log.
+  cursor INTEGER PRIMARY KEY,
+  -- The log: a project's id, or '' for the home's own.
+  log TEXT NOT NULL CHECK (log = '' OR (substr(log, 1, 5) = 'proj_' AND length(log) = 37 AND substr(log, 6) NOT GLOB '*[^0-9a-f]*')),
+  -- Its place there: 1 for the log's first change, and one more for each after it.
+  sequence INTEGER NOT NULL CHECK (sequence >= 1)
+) STRICT;
+
+CREATE UNIQUE INDEX change_log_places_in_log ON change_log_places (log, sequence);
 
 CREATE TABLE "change_sets" (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 4) = 'chg_' AND length(id) = 36 AND substr(id, 5) NOT GLOB '*[^0-9a-f]*'),
@@ -824,6 +887,66 @@ CREATE INDEX findings_by_review ON findings (review_attempt_id);
 
 CREATE INDEX findings_open ON findings (project_id) WHERE state = 'open';
 
+CREATE TABLE "folder_snapshots" (
+  id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 5) = 'snap_' AND length(id) = 37 AND substr(id, 6) NOT GLOB '*[^0-9a-f]*'),
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  folder_id TEXT NOT NULL,
+  node_attempt_id TEXT,
+  commit_sha TEXT CHECK (length(commit_sha) IN (40, 64) AND commit_sha NOT GLOB '*[^0-9a-f]*'),
+  tree_sha TEXT CHECK (length(tree_sha) IN (40, 64) AND tree_sha NOT GLOB '*[^0-9a-f]*'),
+  reason TEXT NOT NULL REFERENCES vocab_snapshot_reason (word),
+  taken_at TEXT NOT NULL CHECK (taken_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  CHECK (commit_sha IS NOT NULL OR tree_sha IS NOT NULL),
+  FOREIGN KEY (folder_id, project_id) REFERENCES "folders" (id, project_id),
+  FOREIGN KEY (node_attempt_id, project_id) REFERENCES node_attempts (id, project_id)
+) STRICT;
+
+CREATE INDEX folder_snapshots_by_attempt ON folder_snapshots (node_attempt_id);
+
+CREATE INDEX folder_snapshots_by_folder ON folder_snapshots (folder_id, taken_at);
+
+CREATE TABLE "folders" (
+  id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 3) = 'ws_' AND length(id) = 35 AND substr(id, 4) NOT GLOB '*[^0-9a-f]*'),
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  task_id TEXT NOT NULL,
+  binding_id TEXT NOT NULL,
+  device_id TEXT NOT NULL REFERENCES devices (id),
+  access TEXT NOT NULL REFERENCES vocab_repository_access (word),
+  path TEXT NOT NULL,
+  base_ref TEXT NOT NULL,
+  base_commit TEXT CHECK (length(base_commit) IN (40, 64) AND base_commit NOT GLOB '*[^0-9a-f]*'),
+  branch TEXT NOT NULL,
+  state TEXT NOT NULL REFERENCES "vocab_folder_state" (word),
+  created_at TEXT NOT NULL CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  cleaned_at TEXT CHECK (cleaned_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  setup TEXT CHECK (json_valid(setup)),
+  branched_at TEXT CHECK (branched_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  kind TEXT REFERENCES "vocab_folder_kind" (word),
+  returns_to TEXT,
+  returned_at TEXT CHECK (returned_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  toward TEXT,
+  held_at TEXT CHECK (held_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  name TEXT,
+  reviewing TEXT,
+  moving_to TEXT CHECK (moving_to IN ('worktree', 'checkout')),
+  trust TEXT CHECK (trust IN ('safe', 'full')),
+  waits_for TEXT,
+  made_by TEXT REFERENCES vocab_other_tool (word),
+  toward_asked TEXT,
+  toward_asked_id TEXT,
+  toward_opening INTEGER NOT NULL DEFAULT 0 CHECK (toward_opening IN (0, 1)),
+  FOREIGN KEY (task_id, project_id) REFERENCES tasks (id, project_id),
+  FOREIGN KEY (binding_id, project_id) REFERENCES repository_bindings (id, project_id),
+  UNIQUE (id, project_id)
+) STRICT;
+
+CREATE INDEX folders_by_task ON folders (task_id);
+
+CREATE UNIQUE INDEX folders_one_per_branch ON folders (task_id, binding_id, device_id, branch) WHERE reviewing IS NULL;
+
+CREATE UNIQUE INDEX folders_one_per_review ON folders (task_id, binding_id, device_id, reviewing) WHERE reviewing IS NOT NULL;
+
 CREATE TABLE followed_pulls (
   id TEXT PRIMARY KEY NOT NULL,
   project_id TEXT NOT NULL REFERENCES projects(id),
@@ -855,7 +978,7 @@ CREATE TABLE helpers (
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   thread_id TEXT NOT NULL,
-  workspace_id TEXT,
+  folder_id TEXT,
   name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
   brief TEXT NOT NULL,
   agent_id TEXT NOT NULL,
@@ -1060,6 +1183,8 @@ CREATE TABLE observations (
   source TEXT NOT NULL,
   observed_at TEXT NOT NULL CHECK (observed_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z')
 ) STRICT;
+
+CREATE INDEX observations_bots ON observations (project_id, observed_at) WHERE kind = 'bot_spoke';
 
 CREATE INDEX observations_by_subject ON observations (subject_type, subject_id, observed_at);
 
@@ -1343,6 +1468,8 @@ CREATE INDEX record_events_by_aggregate ON record_events (aggregate_type, aggreg
 
 CREATE INDEX record_events_by_project ON record_events (project_id, sequence);
 
+CREATE INDEX record_events_no_report ON record_events (occurred_at) WHERE type = 'node_attempt.no_report';
+
 CREATE TABLE repository_bindings (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 5) = 'repo_' AND length(id) = 37 AND substr(id, 6) NOT GLOB '*[^0-9a-f]*'),
   project_id TEXT NOT NULL REFERENCES projects (id),
@@ -1374,7 +1501,7 @@ CREATE TABLE repository_changes (
   project_id TEXT NOT NULL REFERENCES projects (id),
   change_set_id TEXT NOT NULL,
   binding_id TEXT NOT NULL,
-  workspace_id TEXT,
+  folder_id TEXT,
   base_commit TEXT CHECK (length(base_commit) IN (40, 64) AND base_commit NOT GLOB '*[^0-9a-f]*'),
   head_commit TEXT CHECK (length(head_commit) IN (40, 64) AND head_commit NOT GLOB '*[^0-9a-f]*'),
   branch TEXT NOT NULL,
@@ -1387,7 +1514,7 @@ CREATE TABLE repository_changes (
   UNIQUE (change_set_id, binding_id),
   FOREIGN KEY (change_set_id, project_id) REFERENCES change_sets (id, project_id),
   FOREIGN KEY (binding_id, project_id) REFERENCES repository_bindings (id, project_id),
-  FOREIGN KEY (workspace_id, project_id) REFERENCES workspaces (id, project_id),
+  FOREIGN KEY (folder_id, project_id) REFERENCES "folders" (id, project_id),
   FOREIGN KEY (patch_artifact_id, project_id) REFERENCES artifacts (id, project_id)
 ) STRICT;
 
@@ -1535,14 +1662,6 @@ CREATE UNIQUE INDEX runs_by_plan ON runs (plan_id) WHERE plan_id IS NOT NULL;
 
 CREATE INDEX runs_by_task ON runs (task_id);
 
-CREATE TABLE runtime_homes (
-  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-  id TEXT NOT NULL UNIQUE CHECK (substr(id, 1, 5) = 'home_' AND length(id) = 37 AND substr(id, 6) NOT GLOB '*[^0-9a-f]*'),
-  device_id TEXT NOT NULL REFERENCES devices(id),
-  person_id TEXT NOT NULL REFERENCES actors(id),
-  created_at TEXT NOT NULL CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z')
-) STRICT;
-
 CREATE TABLE runtime_instances (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 3) = 'rt_' AND length(id) = 35 AND substr(id, 4) NOT GLOB '*[^0-9a-f]*'),
   device_id TEXT NOT NULL REFERENCES devices (id),
@@ -1550,6 +1669,14 @@ CREATE TABLE runtime_instances (
   app_version TEXT NOT NULL,
   started_at TEXT NOT NULL CHECK (started_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   ended_at TEXT CHECK (ended_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z')
+) STRICT;
+
+CREATE TABLE "runtime_workspaces" (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  id TEXT NOT NULL UNIQUE CHECK (substr(id, 1, 5) = 'home_' AND length(id) = 37 AND substr(id, 6) NOT GLOB '*[^0-9a-f]*'),
+  device_id TEXT NOT NULL REFERENCES devices(id),
+  person_id TEXT NOT NULL REFERENCES actors(id),
+  created_at TEXT NOT NULL CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z')
 ) STRICT;
 
 CREATE TABLE "schema_migrations" (
@@ -1829,6 +1956,8 @@ CREATE INDEX thread_items_home_events ON thread_items (created_at DESC, sequence
 
 CREATE INDEX thread_items_merge_lines ON thread_items (project_id) WHERE kind = 'merge_line';
 
+CREATE INDEX thread_items_pictures ON thread_items (thread_id, sequence) WHERE kind = 'pictures';
+
 CREATE INDEX thread_items_questions ON thread_items (thread_id, provider_session_id, json_extract(content, '$.toolCallId')) WHERE kind = 'question';
 
 CREATE INDEX thread_items_runs ON thread_items (kind) WHERE kind = 'run';
@@ -1842,6 +1971,24 @@ CREATE INDEX thread_items_setups_by_thread ON thread_items (thread_id, sequence 
 CREATE INDEX thread_items_steps ON thread_items (thread_id, step) WHERE kind = 'step_result';
 
 CREATE INDEX thread_items_tool_calls ON thread_items (thread_id, sequence) WHERE kind = 'tool_call';
+
+CREATE TRIGGER tool_call_stop_gone AFTER DELETE ON thread_items WHEN old.kind = 'tool_call' BEGIN
+    DELETE FROM tool_call_stops WHERE item_id = old.id;
+  END;
+
+CREATE TRIGGER tool_call_stopped AFTER INSERT ON thread_items
+    WHEN new.kind = 'tool_call' AND json_extract(new.content, '$.stopped') IS NOT NULL BEGIN
+    INSERT INTO tool_call_stops (item_id, project_id, kind, created_at)
+    VALUES (new.id, new.project_id, json_extract(new.content, '$.stopped'), new.created_at)
+    ON CONFLICT (item_id) DO UPDATE SET kind = excluded.kind;
+  END;
+
+CREATE TRIGGER tool_call_stopped_later AFTER UPDATE OF content ON thread_items
+    WHEN new.kind = 'tool_call' AND json_extract(new.content, '$.stopped') IS NOT NULL BEGIN
+    INSERT INTO tool_call_stops (item_id, project_id, kind, created_at)
+    VALUES (new.id, new.project_id, json_extract(new.content, '$.stopped'), new.created_at)
+    ON CONFLICT (item_id) DO UPDATE SET kind = excluded.kind;
+  END;
 
 CREATE TABLE threads (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 4) = 'thr_' AND length(id) = 36 AND substr(id, 5) NOT GLOB '*[^0-9a-f]*'),
@@ -1889,6 +2036,15 @@ CREATE UNIQUE INDEX one_thread_per_task ON threads (task_id) WHERE kind = 'task'
 CREATE INDEX threads_by_project ON threads (project_id);
 
 CREATE INDEX threads_by_task ON threads (task_id);
+
+CREATE TABLE tool_call_stops (
+  item_id TEXT PRIMARY KEY NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  kind TEXT NOT NULL,
+  created_at TEXT NOT NULL CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z')
+) STRICT;
+
+CREATE INDEX tool_call_stops_by_project ON tool_call_stops (project_id, created_at);
 
 CREATE TABLE turn_deliveries (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 5) = 'turn_' AND length(id) = 37 AND substr(id, 6) NOT GLOB '*[^0-9a-f]*'),
@@ -2067,63 +2223,3 @@ CREATE TABLE workflow_versions (
   created_at TEXT NOT NULL CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   UNIQUE (definition_id, version)
 ) STRICT;
-
-CREATE TABLE workspace_snapshots (
-  id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 5) = 'snap_' AND length(id) = 37 AND substr(id, 6) NOT GLOB '*[^0-9a-f]*'),
-  project_id TEXT NOT NULL REFERENCES projects (id),
-  workspace_id TEXT NOT NULL,
-  node_attempt_id TEXT,
-  commit_sha TEXT CHECK (length(commit_sha) IN (40, 64) AND commit_sha NOT GLOB '*[^0-9a-f]*'),
-  tree_sha TEXT CHECK (length(tree_sha) IN (40, 64) AND tree_sha NOT GLOB '*[^0-9a-f]*'),
-  reason TEXT NOT NULL REFERENCES vocab_snapshot_reason (word),
-  taken_at TEXT NOT NULL CHECK (taken_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
-  CHECK (commit_sha IS NOT NULL OR tree_sha IS NOT NULL),
-  FOREIGN KEY (workspace_id, project_id) REFERENCES workspaces (id, project_id),
-  FOREIGN KEY (node_attempt_id, project_id) REFERENCES node_attempts (id, project_id)
-) STRICT;
-
-CREATE INDEX workspace_snapshots_by_attempt ON workspace_snapshots (node_attempt_id);
-
-CREATE INDEX workspace_snapshots_by_workspace ON workspace_snapshots (workspace_id, taken_at);
-
-CREATE TABLE "workspaces" (
-  id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 3) = 'ws_' AND length(id) = 35 AND substr(id, 4) NOT GLOB '*[^0-9a-f]*'),
-  project_id TEXT NOT NULL REFERENCES projects (id),
-  task_id TEXT NOT NULL,
-  binding_id TEXT NOT NULL,
-  device_id TEXT NOT NULL REFERENCES devices (id),
-  access TEXT NOT NULL REFERENCES vocab_repository_access (word),
-  path TEXT NOT NULL,
-  base_ref TEXT NOT NULL,
-  base_commit TEXT CHECK (length(base_commit) IN (40, 64) AND base_commit NOT GLOB '*[^0-9a-f]*'),
-  branch TEXT NOT NULL,
-  state TEXT NOT NULL REFERENCES vocab_workspace_state (word),
-  created_at TEXT NOT NULL CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
-  cleaned_at TEXT CHECK (cleaned_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
-  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
-  setup TEXT CHECK (json_valid(setup)),
-  branched_at TEXT CHECK (branched_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
-  kind TEXT REFERENCES vocab_workspace_kind (word),
-  returns_to TEXT,
-  returned_at TEXT CHECK (returned_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
-  toward TEXT,
-  held_at TEXT CHECK (held_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
-  name TEXT,
-  reviewing TEXT,
-  moving_to TEXT CHECK (moving_to IN ('worktree', 'checkout')),
-  trust TEXT CHECK (trust IN ('safe', 'full')),
-  waits_for TEXT,
-  made_by TEXT REFERENCES vocab_other_tool (word),
-  toward_asked TEXT,
-  toward_asked_id TEXT,
-  toward_opening INTEGER NOT NULL DEFAULT 0 CHECK (toward_opening IN (0, 1)),
-  FOREIGN KEY (task_id, project_id) REFERENCES tasks (id, project_id),
-  FOREIGN KEY (binding_id, project_id) REFERENCES repository_bindings (id, project_id),
-  UNIQUE (id, project_id)
-) STRICT;
-
-CREATE INDEX workspaces_by_task ON workspaces (task_id);
-
-CREATE UNIQUE INDEX workspaces_one_per_branch ON workspaces (task_id, binding_id, device_id, branch) WHERE reviewing IS NULL;
-
-CREATE UNIQUE INDEX workspaces_one_per_review ON workspaces (task_id, binding_id, device_id, reviewing) WHERE reviewing IS NOT NULL;

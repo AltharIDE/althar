@@ -37,16 +37,16 @@ const setup = Effect.gen(function* () {
   yield* sessions.start({ threadId: project.coordinatorThreadId, agentId: 'claude-code', model: 'large' })
   const sessionId = yield* sessions.start({ threadId: created.threadId, agentId: 'codex' })
   yield* until(turns(created.threadId), (rows) => rows.length > 0 && rows.every((row) => row.state === 'completed'))
-  const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+  const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
   const context: RequestContext = {
     projectId: Schema.decodeUnknownSync(Ids.project.schema)(project.projectId),
     threadId: created.threadId,
     taskId: created.taskId,
     sessionId,
     meanings: codexLikeMeanings,
-    rules: { role: 'task', context: { worktree: workspace?.path ?? '', defaultBranch: 'main', taskBranch: 'althar/retry' } },
+    rules: { role: 'task', context: { worktree: folder?.path ?? '', defaultBranch: 'main', taskBranch: 'althar/retry' } },
   }
-  return { context, policies, sql, worktree: workspace?.path ?? '' }
+  return { context, policies, sql, worktree: folder?.path ?? '' }
 })
 
 const request = (command: string): PermissionRequest => ({
@@ -86,7 +86,7 @@ describe('the coordinator judging a request', () => {
         ...context,
         request: request('npm test'),
         rules: ruleSetOf((yield* policies.current(context.projectId)).rules),
-        workspace: { worktree, defaultBranch: 'main' },
+        folder: { worktree, defaultBranch: 'main' },
       })
       assert.strictEqual(judged.decision, 'allow')
       assert.deepStrictEqual([judged.agentId, judged.model], ['claude-code', 'small'])
@@ -116,7 +116,7 @@ describe('a coordinator out of usage, where its project waits for resets', () =>
         Effect.map(limits.out('claude-code', project.projectId), (out) => (Option.isSome(out) ? [out] : [])),
         (outs) => outs.length === 1,
       )
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
       const projectId = Schema.decodeUnknownSync(Ids.project.schema)(project.projectId)
       const judged = yield* (yield* PermissionJudge).judge({
         projectId,
@@ -124,7 +124,7 @@ describe('a coordinator out of usage, where its project waits for resets', () =>
         taskId: created.taskId,
         request: request('npm test'),
         rules: ruleSetOf((yield* policies.current(projectId)).rules),
-        workspace: { worktree: workspace?.path ?? '', defaultBranch: 'main' },
+        folder: { worktree: folder?.path ?? '', defaultBranch: 'main' },
       })
       assert.deepStrictEqual(
         [judged.decision, judged.reason, judged.agentId],
@@ -151,7 +151,7 @@ const judging = (description: string) =>
     })
     yield* policies.set(project.projectId, { permissions: 'coordinator', allowEverything: false, alwaysAsk: [] }, instance.personId)
     yield* sessions.start({ threadId: project.coordinatorThreadId, agentId: 'claude-code' })
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
     const projectId = Schema.decodeUnknownSync(Ids.project.schema)(project.projectId)
     return {
       projectId,
@@ -159,7 +159,7 @@ const judging = (description: string) =>
       taskId: created.taskId,
       request: request('npm test'),
       rules: ruleSetOf((yield* policies.current(projectId)).rules),
-      workspace: { worktree: workspace?.path ?? '', defaultBranch: 'main' },
+      folder: { worktree: folder?.path ?? '', defaultBranch: 'main' },
     }
   })
 

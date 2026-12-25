@@ -1,9 +1,13 @@
 import { useEffect, useId, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import type { Brand } from '../../foundations/brands/brands'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { IssueDraftState, unreachable } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
+import { forgetHalfWritten, halfWritten, useHalfWritten } from '../../lib/dom/halfWritten'
 import type { RootProps } from '../../lib/dom/props'
 import { useRefocus } from '../../lib/dom/refocus'
 import { Rhythm } from '../../lib/dom/rhythm'
@@ -29,83 +33,9 @@ import s from './IssueDraft.module.css'
  * once, without asking, says so, and you can ask to be asked first.
  */
 
-export interface IssueDraftText {
-  /** What it is and where it goes: Issue draft · Linear · Kestrel. */
-  kicker: (source: string, container: string) => string
-  /** The labels, as quiet text. */
-  labelled: (labels: readonly string[]) => string
-  /** Files this one, and has every later issue filed at once, without a card. */
-  alwaysAtOnce: string
-  /** On one filed at once: have each later one wait on a card again. */
-  alwaysAsk: string
-  /** Before what its tracker left off once filed. */
-  leftOff: string
-  /** Its priority, as quiet text beside them. */
-  prioritised: (priority: string) => string
-  showAll: string
-  showLess: string
-  /** Beside the buttons, while it is being filed. */
-  filing: (source: string) => string
-  /** Beside the buttons, while it waits its turn on the tracker. */
-  waiting: (source: string) => string
-  /** Beside the buttons, while it waits for the time the tracker said, as a clock says it: 14:05. */
-  waitingUntil: (source: string, time: string) => string
-  /** Before why it wasn't filed. */
-  failed: (source: string) => string
-  /** Before why it may be on the tracker already, its answer lost. */
-  uncertain: (source: string) => string
-  discard: string
-  edit: string
-  file: string
-  fileAgain: string
-  /** The edit form's name. */
-  editing: string
-  titleLabel: string
-  bodyLabel: string
-  labelsLabel: string
-  /** Under the labels field: how to write several. */
-  labelsHint: string
-  /** Said when it is saved without a title. */
-  titleMissing: string
-  save: string
-  cancel: string
-  /** Before the issue's key, once filed. */
-  filed: (source: string) => string
-  /** Read after a link that opens a new tab. */
-  newTab: string
-  discarded: string
-}
+export type IssueDraftText = Words['kit']['coordinator']['issueDraft']
 
-export const issueDraftText: IssueDraftText = {
-  kicker: (source, container) => `Issue draft · ${source} · ${container}`,
-  labelled: (labels) => `Labels: ${labels.join(', ')}`,
-  alwaysAtOnce: 'Always file at once',
-  alwaysAsk: 'Always ask first',
-  leftOff: 'Left off:',
-  prioritised: (priority) => `Priority: ${priority}`,
-  showAll: 'Show all',
-  showLess: 'Show less',
-  filing: (source) => `Filing on ${source}…`,
-  waiting: (source) => `Waiting its turn on ${source}…`,
-  waitingUntil: (source, time) => `${source} asked Althar to wait. Filing at ${time}…`,
-  failed: (source) => `Couldn’t file it on ${source}.`,
-  uncertain: (source) => `This may be on ${source} already.`,
-  discard: 'Discard',
-  edit: 'Edit',
-  file: 'File issue',
-  fileAgain: 'File again',
-  editing: 'Edit the issue draft',
-  titleLabel: 'Title',
-  bodyLabel: 'Description',
-  labelsLabel: 'Labels',
-  labelsHint: 'Separate labels with commas.',
-  titleMissing: 'Give it a title first',
-  save: 'Save',
-  cancel: 'Cancel',
-  filed: (source) => `Filed on ${source} as`,
-  newTab: '(opens in a new tab)',
-  discarded: 'Issue draft discarded',
-}
+export const issueDraftText: IssueDraftText = words.kit.coordinator.issueDraft
 
 export interface IssueDraftEdit {
   title: string
@@ -153,7 +83,11 @@ export type IssueDraftProps = RootProps<
     onAlwaysAsk?: () => void
     /** A save is under way: the form's save button shows it. */
     saving?: boolean
+    /** The change that was being saved didn't go through: the form stays, on what the person wrote. */
+    refused?: boolean
     headingLevel?: HeadingLevel
+    /** What is half written in it is kept under this name while it isn't drawn, its own among every card's. */
+    memory?: string
     text?: Partial<IssueDraftText>
   }
 >
@@ -190,7 +124,9 @@ export function IssueDraft({
   onDiscard,
   onAlwaysAtOnce,
   onAlwaysAsk,
+  memory,
   saving = false,
+  refused = false,
   headingLevel = 3,
   text,
   ref,
@@ -219,14 +155,18 @@ export function IssueDraft({
         >
           <BrandMark brand={mark} size={12} className={s.lineMark} />
           <span className={s.said}>
-            {t.filed(source)}{' '}
-            {href ? (
-              <a className={s.key} href={href} target="_blank" rel="noreferrer">
-                {issue?.key}
-                <VisuallyHidden> {t.newTab}</VisuallyHidden>
-              </a>
-            ) : (
-              <span className={s.key}>{issue?.key}</span>
+            {inOrder(
+              t.filed(
+                source,
+                href ? (
+                  <a className={s.key} href={href} target="_blank" rel="noreferrer">
+                    {issue?.key}
+                    <VisuallyHidden> {t.newTab}</VisuallyHidden>
+                  </a>
+                ) : (
+                  <span className={s.key}>{issue?.key}</span>
+                ),
+              ),
             )}
           </span>
           <span className={s.lineTitle}>{title}</span>
@@ -265,7 +205,9 @@ export function IssueDraft({
           onChange={onChange}
           onDiscard={onDiscard}
           onAlwaysAtOnce={onAlwaysAtOnce}
+          {...(memory === undefined ? {} : { memory })}
           saving={saving}
+          refused={refused}
           headingLevel={headingLevel}
           t={t}
         />
@@ -302,20 +244,38 @@ interface CardProps {
   onChange?: (edit: IssueDraftEdit) => void
   onDiscard?: () => void
   onAlwaysAtOnce?: () => void
+  memory?: string
   saving: boolean
+  refused: boolean
   headingLevel: HeadingLevel
   t: IssueDraftText
 }
 
 /** The draft before it is filed: what it says, and the buttons that file it, change it, or throw it away. */
-function DraftCard({ root, draft, state, onFile, onChange, onDiscard, onAlwaysAtOnce, saving, headingLevel, t }: CardProps) {
+function DraftCard({
+  root,
+  draft,
+  state,
+  onFile,
+  onChange,
+  onDiscard,
+  onAlwaysAtOnce,
+  memory,
+  saving,
+  refused,
+  headingLevel,
+  t,
+}: CardProps) {
   const { mark, source, container, title, body, bodyView, labels, priority, details = [], error, waitingUntil } = draft
   const quiet = [...(priority ? [t.prioritised(priority)] : []), ...details, ...(labels.length > 0 ? [t.labelled(labels)] : [])]
   const { className, ...rest } = root
   const kickerId = useId()
   const titleId = useId()
   const bodyId = useId()
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState(() => halfWritten(memory) !== undefined)
+  useEffect(() => {
+    if (!editing) forgetHalfWritten(memory)
+  }, [editing, memory])
   const [sent, setSent] = useState(false)
   const [all, setAll] = useState(false)
   /* waiting, it can still be thrown away, which sends nothing; being filed, it can't */
@@ -325,10 +285,10 @@ function DraftCard({ root, draft, state, onFile, onChange, onDiscard, onAlwaysAt
   const failed = state === IssueDraftState.Failed
   const unsure = state === IssueDraftState.Uncertain
   const open = editing && !busy
-  /* saved: the form stays while the save is under way, and closes once it isn't */
+  /* saved: the form stays while the save is under way, and closes once it isn't, unless it didn't go through */
   if (sent && !saving) {
     setSent(false)
-    setEditing(false)
+    if (!refused) setEditing(false)
   }
   const edit = useRefocus<HTMLButtonElement>(open)
   const long = body.length > LONG_CHARS || body.split('\n').length > LONG_LINES
@@ -357,6 +317,7 @@ function DraftCard({ root, draft, state, onFile, onChange, onDiscard, onAlwaysAt
           body={body}
           labels={labels}
           saving={saving}
+          {...(memory === undefined ? {} : { memory })}
           t={t}
           onSave={(next) => {
             onChange(next)
@@ -429,21 +390,31 @@ function DraftCard({ root, draft, state, onFile, onChange, onDiscard, onAlwaysAt
   )
 }
 
+/** The form's words, half written. */
+interface HalfEdit {
+  readonly title: string
+  readonly body: string
+  readonly labels: string
+}
+
 interface EditFormProps {
   title: string
   body: string
   labels: readonly string[]
   saving: boolean
+  memory?: string
   onSave: (edit: IssueDraftEdit) => void
   onCancel: () => void
   t: IssueDraftText
 }
 
 /** The draft as a form: its title, its body, and its labels in a line. */
-function EditForm({ title: initialTitle, body: initialBody, labels: initialLabels, saving, onSave, onCancel, t }: EditFormProps) {
-  const [title, setTitle] = useState(initialTitle)
-  const [body, setBody] = useState(initialBody)
-  const [labels, setLabels] = useState(initialLabels.join(', '))
+function EditForm({ title: initialTitle, body: initialBody, labels: initialLabels, saving, memory, onSave, onCancel, t }: EditFormProps) {
+  const [was] = useState(() => halfWritten<HalfEdit>(memory))
+  const [title, setTitle] = useState(was?.title ?? initialTitle)
+  const [body, setBody] = useState(was?.body ?? initialBody)
+  const [labels, setLabels] = useState(was?.labels ?? initialLabels.join(', '))
+  useHalfWritten(memory, { title, body, labels } satisfies HalfEdit)
   const [missing, setMissing] = useState(false)
   const titleField = useRef<HTMLInputElement>(null)
   const titleId = useId()
@@ -451,8 +422,10 @@ function EditForm({ title: initialTitle, body: initialBody, labels: initialLabel
   const labelsId = useId()
   const errorId = useId()
   const hintId = useId()
+  // Come back to, it takes no focus from where the person is.
+  const focuses = useRef(was === undefined)
   useEffect(() => {
-    titleField.current?.focus()
+    if (focuses.current) titleField.current?.focus()
   }, [])
   return (
     <form

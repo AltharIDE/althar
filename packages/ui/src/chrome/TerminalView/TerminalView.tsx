@@ -2,6 +2,8 @@ import '@xterm/xterm/css/xterm.css'
 
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { chord, keys, modKey } from '../../foundations/keys'
 import { cx } from '../../lib/dom/cx'
 import { IconButton } from '../../primitives/IconButton/IconButton'
@@ -16,34 +18,9 @@ import s from './TerminalView.module.css'
  * it was.
  */
 
-export interface TerminalViewText {
-  find: string
-  findLabel: string
-  previous: string
-  next: string
-  closeFind: string
-  caseSensitive: string
-  wholeWord: string
-  regex: string
-  none: string
-  of: (index: number, count: number) => string
-  /** How many it found, where none is chosen yet. */
-  many: (count: number) => string
-}
+export type TerminalViewText = Words['kit']['chrome']['terminalView']
 
-export const terminalViewText: TerminalViewText = {
-  find: 'Find',
-  findLabel: 'Find in the terminal',
-  previous: 'Previous match',
-  next: 'Next match',
-  closeFind: 'Close find',
-  caseSensitive: 'Match case',
-  wholeWord: 'Match whole word',
-  regex: 'Use regular expression',
-  none: 'No results',
-  of: (index, count) => `${index + 1} of ${count}`,
-  many: (count) => `${count.toLocaleString('en')} found`,
-}
+export const terminalViewText: TerminalViewText = words.kit.chrome.terminalView
 
 export interface TerminalViewProps {
   session: TerminalSession
@@ -157,9 +134,11 @@ function FindBar({ session, text: t, onClose }: { session: TerminalSession; text
       />
       <span className={s.options}>
         <Toggle label={t.caseSensitive} on={options.caseSensitive} onPress={() => toggle('caseSensitive')}>
+          {/* oxlint-disable-next-line althar/worded -- the mark for matching case, not a word */}
           Aa
         </Toggle>
         <Toggle label={t.wholeWord} on={options.wholeWord} onPress={() => toggle('wholeWord')}>
+          {/* oxlint-disable-next-line althar/worded -- the mark for a whole word, not a word */}
           <span className={s.word}>ab</span>
         </Toggle>
         <Toggle label={t.regex} on={options.regex} onPress={() => toggle('regex')}>
@@ -187,7 +166,7 @@ function FindBar({ session, text: t, onClose }: { session: TerminalSession; text
         disabled={results.count === 0}
         onClick={() => session.findAgain(options, false)}
       />
-      <IconButton icon="close" size="small" label={t.closeFind} kbd="Esc" tooltip="above" tooltipAlign="end" onClick={onClose} />
+      <IconButton icon="close" size="small" label={t.closeFind} kbd={t.closeFindKey} tooltip="above" tooltipAlign="end" onClick={onClose} />
     </div>
   )
 }

@@ -57,7 +57,7 @@ const taskIn = (roots: ReadonlyArray<string>, opened: string) =>
       ...(roots.length > 1 ? { repositories: roots.map((root) => basename(root)) } : {}),
     })
     const worktrees = yield* sql<{ slug: string; path: string }>`
-      SELECT b.slug, w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+      SELECT b.slug, w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
       WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
     return { task, worktrees }
   })

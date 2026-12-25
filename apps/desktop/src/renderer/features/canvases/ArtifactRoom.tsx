@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQueryClient } from '@tanstack/react-query'
 import { createPortal } from 'react-dom'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -40,17 +41,7 @@ import s from './ArtifactRoom.module.css'
  * before it is ready wait in the composer's queue and go as it is.
  */
 
-export const artifactRoomText = {
-  placeholder: 'Ask about it, or say what to change',
-  chat: 'Its chat',
-  startFailed: (why: string) => `Couldn’t start its chat. ${why}`,
-  sendFailed: (why: string) => `Couldn’t send it. ${why}`,
-  again: 'Try again',
-  drawing: 'First version',
-  undrawn: 'Not drawn yet',
-  width: 'Width of its chat',
-  lead: 'Lead',
-}
+export const artifactRoomText = words.app.projects.artifactRoom
 
 /** How wide its chat is beside the artifact, as the person last dragged it: the artifact keeps the most of the window. */
 const CHAT_WIDTH = { key: 'althar.artifactChat', start: 380, min: 300, rest: 420 } as const
@@ -72,10 +63,10 @@ export interface OpenArtifact {
 /** Who made a canvas's latest version, as its room and its card say it; '' for its own chat, which goes without saying. */
 export const byOf = (summary: CanvasSummary) =>
   summary.latest.by.role === 'coordinator'
-    ? 'Coordinator'
+    ? artifactRoomText.byCoordinator
     : summary.latest.by.role === 'chat'
       ? ''
-      : `Lead of ${summary.latest.by.taskTitle ?? 'a task'}`
+      : artifactRoomText.byLead(summary.latest.by.taskTitle ?? artifactRoomText.aTask)
 
 export function ArtifactRoom({
   projectId,
@@ -218,7 +209,7 @@ export function ArtifactRoom({
         artifacts={artifacts}
         onPick={(id) => onOpen({ id, version: null })}
         onBack={onBack}
-        kbd="esc"
+        kbd={artifactRoomText.backKey}
         end={<span ref={setActions} className={s.actions} />}
       />
       <div className={s.body}>

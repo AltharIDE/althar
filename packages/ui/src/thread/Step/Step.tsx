@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { StepState, unreachable } from '../../foundations/vocabulary'
@@ -12,24 +14,9 @@ import { useThreadShell, type StepRef } from '../Shell/Shell'
 import s from './Step.module.css'
 import { Rhythm } from '../../lib/dom/rhythm'
 
-export interface StepText {
-  /** Where the step sits in the graph. */
-  track: (n: number, of: number) => string
-  /** Opens why the step was added. */
-  why: string
-  /** The button that opens a finished step's summary; aria-expanded says whether it is open. */
-  detail: (label: string) => string
-  thread: string
-  openThread: (label: string) => string
-}
+export type StepText = Words['kit']['thread']['step']
 
-export const stepText: StepText = {
-  track: (n, of) => `Step ${n} of ${of}`,
-  why: 'by your rule',
-  detail: (label) => `What ${label} found`,
-  thread: 'Thread',
-  openThread: (label) => `Open the thread of ${label}`,
-}
+export const stepText: StepText = words.kit.thread.step
 
 export interface StepProps extends Disclosable {
   /** Where in the task's graph: step n of `of`. */

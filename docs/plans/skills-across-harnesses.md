@@ -24,14 +24,14 @@ The task branch began at `83e6a4ab0b2f`. I fetched `upstream/main` on
 2026-10-14; it was `818df85e35ce`, 72 commits ahead. The branch was clean and
 was fast-forwarded to that fetched commit before this design was written. The
 adapter registry currently has three connected harnesses: Claude Code, Codex,
-and OpenCode. Its `home.shared` filters select existing files and folders to
-share in Althar-managed homes; they do not form a common skill catalog or
+and OpenCode. Its `workspace.shared` filters select existing files and folders to
+share in Althar-managed workspaces; they do not form a common skill catalog or
 install/update mechanism. [The registry](../../packages/provider-adapters/src/registry/registry.ts)
 does not resolve a common set or pin skill versions for a run.
 
 | Harness | Native skill discovery documented upstream | What Althar currently shares |
 | --- | --- | --- |
-| Claude Code | Personal `~/.claude/skills`; project `.claude/skills`; nested project directories and managed/plugin locations. | Its `CLAUDE_CONFIG_DIR` home shares `skills` along with settings, instructions, agents, commands, plugins, and output styles. The adapter does not populate or update that directory. |
+| Claude Code | Personal `~/.claude/skills`; project `.claude/skills`; nested project directories and managed/plugin locations. | Its `CLAUDE_CONFIG_DIR` workspace shares `skills` along with settings, instructions, agents, commands, plugins, and output styles. The adapter does not populate or update that directory. |
 | Codex | Project `.agents/skills` from the current directory up to repository root; user `$HOME/.agents/skills`; admin and bundled locations. | Its `CODEX_HOME` (normally `~/.codex`) shares a folder named `skills`, plus config, instructions, prompts, and rules. The current Codex docs identify `$HOME/.agents/skills` as the user skill root, so this path deserves an adapter version probe rather than assuming the existing `CODEX_HOME/skills` link is sufficient. |
 | OpenCode | Project `.opencode/skills`, `.claude/skills`, and `.agents/skills`; global `~/.config/opencode/skills`, `~/.claude/skills`, and `~/.agents/skills`. | The registry shares OpenCode's data home (normally under `XDG_DATA_HOME`) except its own `opencode` folder. That does not include global skills under the separate config home (`~/.config/opencode/skills`). There is no skill-specific selection or projection in the registry. |
 
@@ -97,13 +97,13 @@ and read-only for that run:
 - Claude Code: the isolated `CLAUDE_CONFIG_DIR/skills` native root.
 - Codex: the isolated user root's `$HOME/.agents/skills`; verify how the
   supported build resolves this alongside `CODEX_HOME` before implementation
-  and never write to the person's actual home.
+  and never write to the person's actual workspace.
 - OpenCode: the documented global skills root, `~/.config/opencode/skills`,
-  inside an isolated per-run home. Do not put the projection in the repository
+  inside an isolated per-run workspace. Do not put the projection in the repository
   or assume `OPENCODE_CONFIG_DIR` changes skill discovery: its config docs
   document that variable for agents, commands, modes, and plugins. Probe the
   minimum supported OpenCode version to confirm how it resolves the isolated
-  home and whether an explicit skills-directory config is stable before
+  workspace and whether an explicit skills-directory config is stable before
   relying on it.
 
 Codex project exclusions should also use its documented per-skill
@@ -118,7 +118,7 @@ be truncated, and report any omission warning from Codex rather than claim
 that the full selected list reached the model.
 
 Add a skill-delivery capability to each registry entry instead of extending
-the broad `home.shared` allowlists. A running task keeps its snapshot;
+the broad `workspace.shared` allowlists. A running task keeps its snapshot;
 install, update, or project-setting changes apply only to later runs.
 
 Native skills already found inside a user's repository remain repository
@@ -188,7 +188,7 @@ architecture.
 
 The update screen should show installed, available, and changed versions and
 support update one/update selected. Never auto-replace an active version or
-move a user's existing home installation. Keep old immutable versions while
+move a user's existing workspace installation. Keep old immutable versions while
 a run references them; garbage-collect only unreferenced versions after a
 retention period.
 
@@ -315,7 +315,7 @@ and the catalog itself in the repository's, before this change.
    supported harness versions; decide whether to consume OpenSpec's beta
    stores or keep artifacts in Althar's own store.
 2. **Build the store.** Add immutable local versions and provenance; import selected existing skills without
-   changing harness homes; add Agent Skills validation and safe GitHub fetch.
+   changing harness workspaces; add Agent Skills validation and safe GitHub fetch.
 3. **Add review and updates.** Add GitHub source entry, pinned checkout,
    changed-file diff, install approval, manual update check, rollback, and
    old-version retention.
@@ -362,11 +362,11 @@ and the catalog itself in the repository's, before this change.
   `plugins: [{ type: 'local', path }]`. The path is a plugin Althar builds
   under `<skills root>/runs/<session>/claude-code/plugin/` (a bare manifest and
   `skills/<id>/`), removed when the session's scope closes. This differs from
-  the "isolated home" wording of section 2 on purpose: Claude Code's sign-in is
-  tied to the account home's path (the registry notes a macOS Keychain item
+  the "isolated workspace" wording of section 2 on purpose: Claude Code's sign-in is
+  tied to the account workspace's path (the registry notes a macOS Keychain item
   named after it), so a per-run `CLAUDE_CONFIG_DIR` would break sign-in, and
-  writing into the shared account home would leak one run's selection into
-  the next. A session-scoped plugin touches neither the account home, the
+  writing into the shared account workspace would leak one run's selection into
+  the next. A session-scoped plugin touches neither the account workspace, the
   person's own `~/.claude`, nor any repository.
 - **Delivery to Codex and OpenCode (2026-10-18).** Each agent's registry entry
   says how it is given the run's folder (`skills.via`). Codex: the folder is laid
@@ -426,7 +426,7 @@ and the catalog itself in the repository's, before this change.
   skills page may use.
 - **Checked live (2026-10-18), without a model call:** OpenCode 1.19.0's
   `debug skill` lists the skills of a run's folder from `skills.paths` with an
-  isolated home; Codex 0.160.1's app server lists them from the extra root
+  isolated workspace; Codex 0.160.1's app server lists them from the extra root
   codex-acp sets.
 - **Checked on every run of `test:agents` (DEV-187), without a sign-in or a
   model call:** a run's folder, laid out by `@althar/skills`' `projectRun` for

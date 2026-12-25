@@ -28,8 +28,7 @@ export type NetworkConfiguration = typeof Configuration.Type
 const invalid = () =>
   new HostError({
     code: 'InvalidConfig',
-    message:
-      'Configure an HTTPS origin, IP listen address, port and matching private TLS certificate/key files outside project workspaces.',
+    message: 'Configure an HTTPS origin, IP listen address, port and matching private TLS certificate/key files outside project folders.',
   })
 
 export const readNetworkConfiguration = (profile: string) =>
@@ -55,7 +54,7 @@ export const readNetworkConfiguration = (profile: string) =>
 /**
  * What the network configuration names, read and checked, with its relay
  * file: `check` as it is configured, refusing a pass that has ended; `load`
- * as the home starts, when one that has ended waits for its renewal; `skip`
+ * as the workspace starts, when one that has ended waits for its renewal; `skip`
  * where only the listener's settings matter.
  */
 export const networkFiles = (

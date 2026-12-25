@@ -22,7 +22,7 @@ import { items, repository, runtime, until, withWork } from '../support/support'
 
 /*
  * A task on a worker is reviewed there, where its work is (ADR-103): its reviewer starts beside the task's folder on the
- * worker, in a copy of what the round reads. Where the reviewer's agent can't run there, the review runs on the home, and
+ * worker, in a copy of what the round reads. Where the reviewer's agent can't run there, the review runs on the workspace, and
  * its thread says why.
  */
 
@@ -41,7 +41,7 @@ const worker = (reviewerThere: boolean): ProjectWorker => ({
   },
 })
 
-/** A fake agent run as the worker would run it, here in `path`: what it commits is the task's, as if sent home. */
+/** A fake agent run as the worker would run it, here in `path`: what it commits is the task's, as if sent back. */
 const remoteAgent = (path: string, toolPort: number) =>
   Effect.gen(function* () {
     const child = spawn('bun', [fakeAgentMain], { cwd: path, stdio: ['pipe', 'pipe', 'ignore'] })
@@ -80,7 +80,7 @@ const onWorker = (reviewerThere: boolean) => {
       asked.reviewers.push({ providerId: input.providerId, worktree: input.worktree, copy: input.copy, directory: input.directory })
       return remoteAgent(input.copy, input.toolPort)
     },
-    // Its work is all on the home already: nothing to send.
+    // Its work is all on the workspace already: nothing to send.
     pushFrom: () => Effect.succeed('here' as const),
   }
   return { asked, workers }
@@ -123,7 +123,7 @@ const reviewedOnWorker = Effect.gen(function* () {
     WHERE t.task_id = ${task.taskId} AND t.kind = 'step'`
   const [step] = yield* until(reviewer, (rows) => rows.length > 0)
   yield* until(cards(project.projectId), (all) => all.some((card) => card.phase === 'ready'))
-  const [lead] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId} AND access = 'write'`
+  const [lead] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId} AND access = 'write'`
   return { lead: lead?.path ?? '', step: step?.thread ?? '' }
 })
 
@@ -136,11 +136,11 @@ describe('a task’s review on its worker', () => {
     return Effect.gen(function* () {
       const { lead, step } = yield* reviewedOnWorker
       assert.deepStrictEqual(asked.leads, ['claude-code'])
-      // Opened beside the lead's folder, by its home path, in a copy of the home's review copy of it.
+      // Opened beside the lead's folder, by its path on the workspace, in a copy of the workspace's review copy of it.
       assert.deepStrictEqual(asked.reviewers, [{ providerId: 'codex', worktree: lead, copy: reviewCopyOf(lead), directory: '' }])
       const said = (yield* items(step)).filter((item) => item.kind === 'notice')
-      assert.isFalse(said.some((item) => String(item.content.title ?? '').startsWith('Reviewing on the home')))
-      // Its brief sends it to the copy it starts in there, never to a path of the home's, which the worker hasn't.
+      assert.isFalse(said.some((item) => String(item.content.title ?? '').startsWith('Reviewing on the workspace')))
+      // Its brief sends it to the copy it starts in there, never to a path of the workspace's, which the worker hasn't.
       const brief = yield* briefOf(step)
       assert.include(brief, 'The change is in the repository you start in')
       assert.notInclude(brief, reviewCopyOf(lead))
@@ -148,13 +148,13 @@ describe('a task’s review on its worker', () => {
     }).pipe(Effect.provide(withWorkers(workers)))
   })
 
-  it.live('runs on the home where the reviewer’s agent can’t run on the worker, and says why', () => {
+  it.live('runs on the workspace where the reviewer’s agent can’t run on the worker, and says why', () => {
     const { asked, workers } = onWorker(false)
     return Effect.gen(function* () {
       const { step } = yield* reviewedOnWorker
       assert.deepStrictEqual(asked.reviewers, [])
       const said = (yield* items(step)).filter(
-        (item) => item.kind === 'notice' && String(item.content.title ?? '') === 'Reviewing on the home, not on build-box.',
+        (item) => item.kind === 'notice' && String(item.content.title ?? '') === 'Reviewing on the workspace, not on build-box.',
       )
       assert.lengthOf(said, 1)
     }).pipe(Effect.provide(withWorkers(workers)))

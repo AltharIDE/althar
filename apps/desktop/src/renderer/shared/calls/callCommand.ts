@@ -1,5 +1,6 @@
 import type { AttentionRequest } from '@althar/contracts'
 import { commandGlance } from '@althar/ui/lib'
+import { words } from '@althar/words'
 
 /*
  * A permission's command on the board, the home and the glance: said once,
@@ -24,7 +25,8 @@ const isScript = (call: Call): boolean => {
 /** What the agent asked, on one line: its title, or where that is the command, a plain heading above the command. */
 export const titleOf = (call: Call): string => {
   if (!isScript(call)) return call.title
-  return LONG.test(call.command ?? call.title) || (call.command ?? call.title).includes('\n') ? 'Run a script' : 'Run commands'
+  const said = words.app.conversation.callCommand
+  return LONG.test(call.command ?? call.title) || (call.command ?? call.title).includes('\n') ? said.script : said.commands
 }
 
 /** The command to show under the title, as it reads at a glance; none where the title is the command and is one short command. */

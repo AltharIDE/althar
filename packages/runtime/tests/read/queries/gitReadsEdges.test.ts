@@ -47,8 +47,8 @@ const taskIn = (root: string) =>
       projectId: project.projectId,
       title: 'Add a retry',
     })
-    const [workspace] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces WHERE task_id = ${task.taskId}`
-    return { threadId: task.threadId, worktree: workspace?.path ?? '', branch: workspace?.branch ?? '' }
+    const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${task.taskId}`
+    return { threadId: task.threadId, worktree: folder?.path ?? '', branch: folder?.branch ?? '' }
   })
 
 const shownOf = (threadId: string) =>

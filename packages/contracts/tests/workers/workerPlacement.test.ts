@@ -31,18 +31,18 @@ const ready = {
 const worker = { workerId: `wrk_${'1'.repeat(32)}`, providers: ['codex'], busy: false, readiness: ready } satisfies ProjectWorker
 const modern = { ...worker, multiRepoProviders: ['codex'] }
 const capacity = { platform: 'linux', architecture: 'arm64', freeMemoryMib: 4096, freeDiskMib: 4096, cpuCores: 4 } as const
-const requirements = { repositoryCount: 1, homeOnly: false, readOnly: false }
+const requirements = { repositoryCount: 1, workspaceOnly: false, readOnly: false }
 
 describe('worker placement', () => {
-  it('keeps home-only, review and direct-checkout tasks at home', () => {
-    assert.strictEqual(workerPlanProblem(undefined, undefined, [lead]), 'Update the home to run this task on a worker.')
-    assert.strictEqual(workerPlanProblem({ ...requirements, homeOnly: true }, undefined, [lead]), 'This task runs on the home.')
+  it('keeps workspace-only, review and direct-checkout tasks on the workspace', () => {
+    assert.strictEqual(workerPlanProblem(undefined, undefined, [lead]), 'Update the workspace to run this task on a worker.')
+    assert.strictEqual(workerPlanProblem({ ...requirements, workspaceOnly: true }, undefined, [lead]), 'This task runs on the workspace.')
     assert.strictEqual(
       workerPlanProblem({ ...requirements, readOnly: true }, undefined, [lead]),
-      'Reviews of pull requests run on the home.',
+      'Reviews of pull requests run on the workspace.',
     )
     assert.strictEqual(workerPlanProblem(requirements, 'checkout', [lead]), 'Choose Worktree to run it on a worker.')
-    // The window says the home by its name.
+    // The window says the workspace by its name.
     assert.strictEqual(planUnfitWords({ kind: 'review' }, 'This Mac'), 'Reviews of pull requests run on This Mac.')
     assert.deepStrictEqual(workerPlanUnfit(requirements, 'checkout', [lead]), { kind: 'local' })
     assert.strictEqual(workerPlanProblem(requirements, undefined, [lead]), undefined)

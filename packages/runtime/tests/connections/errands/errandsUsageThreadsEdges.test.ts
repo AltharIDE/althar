@@ -255,7 +255,7 @@ describe('what agents’ tools settings say', () => {
     assert.strictEqual(signInOf(health({ status: 'failed' }), spec, 'claude'), 'unknown')
   })
 
-  it('runs an agent’s command in the home its settings were read from', () => {
+  it('runs an agent’s command in the workspace its settings were read from', () => {
     const env = commandEnv(
       '/home/me',
       { CODEX_HOME: '/codex', PATH: '/bin' },

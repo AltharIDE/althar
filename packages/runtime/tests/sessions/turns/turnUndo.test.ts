@@ -33,8 +33,8 @@ describe('undo from a task message', () => {
       const sessions = yield* Sessions
       const sql = yield* SqlClient.SqlClient
       const { task: created } = yield* task()
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId} AND access = 'write'`
-      const path = workspace?.path ?? ''
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId} AND access = 'write'`
+      const path = folder?.path ?? ''
       const before = yield* takeSnapshot(path, 'refs/althar/test/before')
       writeFileSync(join(path, 'README.md'), 'Completed agent work')
       const after = yield* takeSnapshot(path, 'refs/althar/test/after')
@@ -61,9 +61,9 @@ describe('undo from a task message', () => {
         const sql = yield* SqlClient.SqlClient
         const queries = yield* Queries
         const { task: created } = yield* task()
-        const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId} AND access = 'write'`
-        assert.isDefined(workspace)
-        const path = workspace?.path ?? ''
+        const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId} AND access = 'write'`
+        assert.isDefined(folder)
+        const path = folder?.path ?? ''
         const original = readFileSync(join(path, 'README.md'), 'utf8')
         yield* sessions.start({ threadId: created.threadId, agentId: 'codex' })
         yield* idle(created.threadId, 1)

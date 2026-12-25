@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import type { IconName } from '../../foundations/Icon/icons'
 import { Brand } from '../../foundations/brands/brands'
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
@@ -26,51 +28,52 @@ const model = (id: string, name: string, short: string, mark: Brand, runtime: st
 export const OPUS = model('claude-opus-5', 'Claude Opus 5', 'Opus 5', Brand.Anthropic, 'claude-code')
 export const GPT = model('gpt-5.2', 'GPT-5.2', 'GPT-5.2', Brand.OpenAI, 'codex')
 
+const t = words.kit.screens.welcomeDemo
+
 /* ---- the project ---- */
 
 export const PROJECT = { name: 'Kestrel', seed: 'kestrel', ink: ProjectInk.Ochre }
 
 export const REPOSITORIES = [
-  { name: 'kestrel/api', where: '~/Projects/kestrel-api', role: 'Service' },
-  { name: 'kestrel/web', where: '~/Projects/kestrel-web', role: 'Frontend' },
-  { name: 'kestrel/infra', where: '~/Projects/kestrel-infra', role: 'Infrastructure' },
+  { name: 'kestrel/api', where: '~/Projects/kestrel-api', role: t.roles.service },
+  { name: 'kestrel/web', where: '~/Projects/kestrel-web', role: t.roles.frontend },
+  { name: 'kestrel/infra', where: '~/Projects/kestrel-infra', role: t.roles.infrastructure },
 ] as const
 
 /* What every project has of its own. */
 export const HAS: readonly { icon: IconName; name: string }[] = [
-  { icon: 'agents', name: 'Its coordinator' },
-  { icon: 'work', name: 'Its board' },
-  { icon: 'lock', name: 'Its rules' },
-  { icon: 'knowledge', name: 'Its notes' },
+  { icon: 'agents', name: t.has.coordinator },
+  { icon: 'work', name: t.has.board },
+  { icon: 'lock', name: t.has.rules },
+  { icon: 'knowledge', name: t.has.notes },
 ]
 
 export const TASKS = [
-  { task: '418', title: 'Repair token refresh', branch: 'althar/repair-token-refresh' },
-  { task: '421', title: 'Rate-limit refunds', branch: 'althar/rate-limit-refunds' },
-  { task: '427', title: 'Backfill idempotency keys', branch: 'althar/backfill-keys' },
+  { task: '418', title: t.tasks.token, branch: 'althar/repair-token-refresh' },
+  { task: '421', title: t.tasks.refunds, branch: 'althar/rate-limit-refunds' },
+  { task: '427', title: t.tasks.keys, branch: 'althar/backfill-keys' },
 ] as const
 
 /* ---- task 418, asked of the coordinator ---- */
 
 export const ASKED: StepGraphRound = {
   id: 'r1',
-  by: 'You asked',
-  said: 'Token refresh breaks when someone’s role changes. Fix it, and keep the old cache.',
+  by: t.asked,
+  said: t.said,
 }
 
-export const REPLY =
-  'One task. Opus 5 leads it and writes the change; GPT-5.2 reviews it. A security review joins because it touches auth. It starts unless you change it.'
+export const REPLY = t.reply
 
-export const STEPS = ['Implement', 'Review', 'Security review', 'Verify'] as const
+export const STEPS = [t.steps.implement, t.steps.review, t.steps.securityReview, t.steps.verify] as const
 
 export const TASK = {
   task: '418',
-  title: 'Repair token refresh on privilege change',
-  kind: 'Delivery',
+  title: t.task.title,
+  kind: t.task.kind,
 }
 
 /* What the lead is doing, step by step. */
-export const DOING = ['writing the change', 'GPT-5.2 reading it', 'a security review, added by a rule', 'running the tests'] as const
+export const DOING = [t.doing.writing, t.doing.reading, t.doing.securityReview, t.doing.testing] as const
 
 /* ---- its steps, a lane for each maker's agent ---- */
 
@@ -87,23 +90,27 @@ const step = (id: string, lane: string, label: string, state: GraphNodeState, ex
   state,
   ...extra,
 })
-const IMPLEMENTED = step('implement', 'lead', 'Implement', GraphNodeState.Done, { corner: '24m' })
-const REVIEWED = step('review', 'reviewer', 'Review', GraphNodeState.Done, { corner: '2m', outcome: '2 findings', warn: true })
+const IMPLEMENTED = step('implement', 'lead', t.steps.implement, GraphNodeState.Done, { corner: t.minutes(24) })
+const REVIEWED = step('review', 'reviewer', t.steps.review, GraphNodeState.Done, {
+  corner: t.minutes(2),
+  outcome: t.findings(2),
+  warn: true,
+})
 
 /* The steps as they stand after each beat: implemented, reviewed by another maker's agent, settled by the lead. */
 export const LOOP: readonly (readonly StepGraphStep[])[] = [
   [
-    step('implement', 'lead', 'Implement', GraphNodeState.Now, { corner: '4m' }),
-    step('review', 'reviewer', 'Review', GraphNodeState.Next, { corner: 'next' }),
+    step('implement', 'lead', t.steps.implement, GraphNodeState.Now, { corner: t.minutes(4) }),
+    step('review', 'reviewer', t.steps.review, GraphNodeState.Next, { corner: t.next }),
   ],
-  [IMPLEMENTED, step('review', 'reviewer', 'Review', GraphNodeState.Now, { corner: '1m' })],
-  [IMPLEMENTED, REVIEWED, step('settle', 'lead', 'Settle', GraphNodeState.Now, { corner: '3m' })],
-  [IMPLEMENTED, REVIEWED, step('settle', 'lead', 'Settle', GraphNodeState.Done, { corner: '6m', outcome: '1 fixed, 1 kept' })],
+  [IMPLEMENTED, step('review', 'reviewer', t.steps.review, GraphNodeState.Now, { corner: t.minutes(1) })],
+  [IMPLEMENTED, REVIEWED, step('settle', 'lead', t.steps.settle, GraphNodeState.Now, { corner: t.minutes(3) })],
+  [IMPLEMENTED, REVIEWED, step('settle', 'lead', t.steps.settle, GraphNodeState.Done, { corner: t.minutes(6), outcome: t.settled(1, 1) })],
 ]
 
 /* ---- its review: GPT-5.2 read what Opus 5 wrote; the lead fixes one finding and sets the other aside ---- */
 
-export const REVIEWING = 'reading the change'
+export const REVIEWING = t.reviewing
 export const FIX = 'r1'
 export const FINDINGS: readonly ReviewFinding[] = [
   {
@@ -112,7 +119,7 @@ export const FINDINGS: readonly ReviewFinding[] = [
     at: 'src/auth/refresh.ts:48',
     by: [GPT],
     state: FindingState.Open,
-    claim: 'The old cache is read before the role check, so a demoted session keeps its old scopes until the token expires.',
+    claim: t.claims.cache,
   },
   {
     id: 'r2',
@@ -120,9 +127,9 @@ export const FINDINGS: readonly ReviewFinding[] = [
     at: 'src/auth/principal.ts:21',
     by: [GPT],
     state: FindingState.Open,
-    claim: 'Rotate the token on every role change, not only when a role is taken away.',
+    claim: t.claims.rotate,
   },
 ]
-export const SET_ASIDE = 'Promotions already get a new token at sign-in, and the task asked for demotions only.'
-export const SEALED = 'Reviewed by GPT-5.2 in 2 passes'
+export const SET_ASIDE = t.setAside
+export const SEALED = t.sealed
 export const SEAL: SealFacts = { model: 'GPT-5.2', sha: '2f67c42', passes: 2, date: '2026-11-01' }

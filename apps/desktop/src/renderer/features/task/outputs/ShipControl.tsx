@@ -1,5 +1,6 @@
 import type { ThreadSnapshot } from '@althar/contracts'
 import { ShipButton } from '@althar/ui/outputs'
+import { words } from '@althar/words'
 
 import { useModelNames } from '../../../shared/models/modelNames'
 import { commitsToShip } from '../../../shared/tasks/shipping'
@@ -12,20 +13,7 @@ import type { TaskModel } from '../useTask'
  * under way, the same button greyed at the stop it is at, from the press on (a task is a conversation plus parts).
  */
 
-export const text = {
-  commits: (n: number) => (n === 1 ? '1 commit' : `${n} commits`),
-  newPullRequest: 'a new pull request',
-  reviewing: 'Reviewing',
-  settling: 'Fixing what the review found',
-  pushing: (commits: string) => `Pushing ${commits}`,
-  markingReady: 'Marking ready',
-  merging: 'Merges once checks pass',
-  bent: 'Main here needs an approval from someone else, so it stops at Ready for review.',
-  /** Its pull request in the merge queue, which locks its branch: Ship takes it out before it pushes. */
-  queued: (pr: string) => `${pr} is in the merge queue, which locks its branch. Ship takes it out of the queue, then pushes.`,
-  /** Its pull request waiting to merge once its checks pass: new commits call that merge off. */
-  mergeWaits: (pr: string) => `${pr} waits to merge once its checks pass. Shipping new commits calls that merge off.`,
-}
+export const text = words.app.task.shipControl
 
 /** A task's own route where the runtime doesn't say it: its plan's review, if it has one, and as far as its ending goes. */
 const ownOf = ({ task }: ThreadSnapshot) => {

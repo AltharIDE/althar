@@ -31,13 +31,13 @@ const checkLinks = async (root: string, directory: string, signal: AbortSignal) 
     if (entry.isSymbolicLink()) {
       const destination = await realpath(path).catch(() => null)
       if (destination === null || !beneath(root, destination) || beneath(join(root, '.git'), destination))
-        throw new Error('The workspace copy contains a link outside its project files.')
+        throw new Error('The folder copy contains a link outside its project files.')
     } else if (entry.isDirectory()) await checkLinks(root, path, signal)
-    else if (!entry.isFile()) throw new Error('The workspace copy contains an unsupported file.')
+    else if (!entry.isFile()) throw new Error('The folder copy contains an unsupported file.')
   }
 }
 
-/** A private local Git worktree from a verified export. Failed downloads never publish a partial workspace. */
+/** A private local Git worktree from a verified export. Failed downloads never publish a partial folder. */
 export const installWorkerSnapshot = async (
   payload: WorkerSnapshot,
   destination: string,
@@ -46,16 +46,16 @@ export const installWorkerSnapshot = async (
 ) => {
   const snapshot = Schema.decodeUnknownSync(WorkerSnapshot)(payload)
   const names = new Set(snapshot.repositories.map((entry) => entry.name))
-  const workspaces = new Set(snapshot.repositories.map((entry) => entry.workspaceId))
+  const folders = new Set(snapshot.repositories.map((entry) => entry.folderId))
   if (
     names.size !== snapshot.repositories.length ||
-    workspaces.size !== snapshot.repositories.length ||
+    folders.size !== snapshot.repositories.length ||
     snapshot.repositories.reduce((sum, entry) => sum + entry.bytes, 0) > MAX_SET_BYTES
   )
-    throw new Error('The home supplied an invalid workspace snapshot.')
+    throw new Error('The workspace supplied an invalid folder snapshot.')
   signal.throwIfAborted()
   const parent = await realpath(destination)
-  if (!(await lstat(parent)).isDirectory()) throw new Error('Choose a folder for the workspace copy.')
+  if (!(await lstat(parent)).isDirectory()) throw new Error('Choose a folder for the folder copy.')
   const transfer = await mkdtemp(join(parent, 'althar-copy-'))
   const staging = join(transfer, '.preparing')
   const installed = join(transfer, 'workspace')
@@ -75,14 +75,14 @@ export const installWorkerSnapshot = async (
     await writeFile(config, '', { mode: 0o600, flag: 'wx' })
     for (const repo of snapshot.repositories) {
       signal.throwIfAborted()
-      const archive = join(transfer, repo.workspaceId + '.bundle')
+      const archive = join(transfer, repo.folderId + '.bundle')
       const file = await open(archive, 'wx', 0o600)
       const digest = createHash('sha256')
       try {
         let offset = 0
         while (offset < repo.bytes) {
           signal.throwIfAborted()
-          const chunk = await read({ id: snapshot.id, workspaceId: repo.workspaceId, offset }, signal)
+          const chunk = await read({ id: snapshot.id, folderId: repo.folderId, offset }, signal)
           const bytes = Buffer.from(chunk.bodyBase64, 'base64')
           const next = offset + bytes.length
           if (
@@ -93,12 +93,12 @@ export const installWorkerSnapshot = async (
             chunk.nextOffset !== next ||
             chunk.done !== (next === repo.bytes)
           )
-            throw new Error('The home returned an incomplete workspace chunk.')
+            throw new Error('The workspace returned an incomplete folder chunk.')
           await file.writeFile(bytes)
           digest.update(bytes)
           offset = next
         }
-        if (digest.digest('hex') !== repo.sha256) throw new Error('The workspace download did not match its checksum.')
+        if (digest.digest('hex') !== repo.sha256) throw new Error('The folder download did not match its checksum.')
         await file.sync()
       } finally {
         await file.close()
@@ -125,14 +125,14 @@ export const installWorkerSnapshot = async (
         git(folder, 'rev-parse', 'refs/althar/import-index^'),
       ])
       if (tree !== repo.tree || base !== repo.head || index !== repo.index || stagedBase !== repo.head)
-        throw new Error('The Git bundle did not contain the verified workspace state.')
+        throw new Error('The Git bundle did not contain the verified folder state.')
       await git(folder, 'checkout', '--quiet', '--detach', 'refs/althar/import-files')
       await checkLinks(folder, folder, signal)
       await git(folder, 'update-ref', '--no-deref', 'HEAD', repo.head)
       await git(folder, 'read-tree', repo.index)
       await rm(archive)
     }
-    // Name exactly which workspace versions are available even when the original worker goes away.
+    // Name exactly which folder versions are available even when the original worker goes away.
     await writeFile(join(staging, 'althar-snapshot.json'), JSON.stringify(snapshot, null, 2) + '\n', { mode: 0o600 })
     await rm(config)
     signal.throwIfAborted()

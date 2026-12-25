@@ -41,7 +41,7 @@ const host = (reaches: RelayReaches['Service']) => {
   return { told, control }
 }
 
-describe('reaching a home from anywhere', () => {
+describe('reaching a workspace from anywhere', () => {
   it.effect('can’t be switched from a window where no host runs the relay', () =>
     Effect.gen(function* () {
       const reaches = yield* RelayReaches
@@ -111,7 +111,7 @@ describe('reaching a home from anywhere', () => {
     }).pipe(Effect.provide(env)),
   )
 
-  it.effect('says the last device that couldn’t reach the home from away, until the relay is on', () =>
+  it.effect('says the last device that couldn’t reach the workspace from away, until the relay is on', () =>
     Effect.gen(function* () {
       const reaches = yield* RelayReaches
       const identities = yield* ClientIdentities
@@ -128,7 +128,7 @@ describe('reaching a home from anywhere', () => {
       yield* reaches.missed(gone.deviceId, 2_000)
       yield* reaches.missed('device_unknown', 3_000)
       assert.strictEqual((yield* reaches.read()).missed?.name, 'Mara’s iPhone')
-      // On, it reaches the home now: nothing to say, and a try told while on is past.
+      // On, it reaches the workspace now: nothing to say, and a try told while on is past.
       yield* reaches.stands({ on: true, state: 'on' })
       assert.isUndefined((yield* reaches.read()).missed)
       yield* reaches.missed(phone.deviceId, 4_000)

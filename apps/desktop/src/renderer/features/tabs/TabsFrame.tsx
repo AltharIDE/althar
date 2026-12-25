@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 
@@ -5,7 +6,7 @@ import { LoadMeter, Offline, ProjectTabs, TitleBar } from '@althar/ui/chrome'
 import { commandDown, modKey, primaryDown, Room } from '@althar/ui/foundations'
 
 import { useServices } from '../../data/Services'
-import { HomeButton } from '../homes/HomeConnections'
+import { HomeButton } from '../workspaces/WorkspaceConnections'
 import { shownAddress } from '../../../main/browser/addresses'
 import { pages, usePageTabs } from '../browser/pages'
 import { SearchNotice } from '../finder/SearchNotice'
@@ -30,10 +31,7 @@ import { BarUpdates } from '../updates/BarUpdates'
 import { SLOTS, useLoad } from './useLoad'
 import { useTabs } from './useTabs'
 
-const text = {
-  /** A page's tab, before it has a title or an address. */
-  page: 'Page',
-} as const
+const text = words.app.projects.tabsFrame
 
 /*
  * Every screen under the window's tabs: the home's, Althar's settings' while
@@ -55,7 +53,7 @@ const text = {
  * or ⌘⇧,, opens the settings' tab. Before there is any project there are no
  * tabs: the first screen has the whole window. Where the window has another
  * home to go to, the home it's on leads the bar, before the tabs, and its menu
- * takes the window to another home in place (features/homes/HomeConnections.tsx).
+ * takes the window to another home in place (features/workspaces/WorkspaceConnections.tsx).
  */
 
 /** The settings' tab among the projects' ids, stepping from tab to tab: no project's id is empty. */
@@ -181,7 +179,7 @@ function TabsBar({
       onReorder={tabs.reorder}
       onOpen={tabs.open}
       onNewProject={tabs.newProject}
-      // The home the window is on, before its tabs, where it has another to go to (features/homes/HomeConnections.tsx).
+      // The home the window is on, before its tabs, where it has another to go to (features/workspaces/WorkspaceConnections.tsx).
       start={<HomeButton place="start" />}
       end={
         <>
@@ -244,12 +242,13 @@ function BareTitleBar({ className }: { className?: string }) {
 
 export function TabsFrame({ children }: { children: ReactNode }) {
   const tabs = useTabs()
-  // A project Manage homes asked for, in this window or another's: its tab, and the window on it.
+  // A project Manage workspaces asked for, in this window or another's: its tab, and the window on it.
   const showProject = useEffectEvent((projectId: string) => tabs.open(projectId))
-  const showNew = useEffectEvent(() => tabs.newProject())
+  // New project, asked by main: from Manage workspaces, or with a folder chosen on this PC that's in this window's distro.
+  const showNew = useEffectEvent((folder?: string) => tabs.newProject(undefined, folder))
   const { host: frameHost, client } = useServices()
-  useEffect(() => frameHost.homes?.onProject(showProject), [frameHost.homes])
-  useEffect(() => frameHost.homes?.onNewProject(showNew), [frameHost.homes])
+  useEffect(() => frameHost.workspaces?.onProject(showProject), [frameHost.workspaces])
+  useEffect(() => frameHost.workspaces?.onNewProject(showNew), [frameHost.workspaces])
   // Finding a task, in the project with the window or on the home in every one; from a composer too.
   const [finding, setFinding] = useState(false)
   // Where dictation said from anywhere goes, chosen from its pill.

@@ -9,7 +9,7 @@ import { launch, openFirstProject } from './support'
 
 /*
  * What is written in the coordinator's composer is there again after the
- * home and back, in the built app; what was dictated is written down while
+ * workspace and back, in the built app; what was dictated is written down while
  * the person is on the home, and waits in the composer with a quiet line
  * saying so; and dictation that is still listening as they leave goes on, in
  * a pill on the home, from which it is sent. The speech process's stand-in takes a few seconds to
@@ -19,7 +19,7 @@ import { launch, openFirstProject } from './support'
 
 const SLOW = 3_000
 
-test('keeps the draft through the home and back, and dictation finishes while the person is away', async () => {
+test('keeps the draft through the workspace and back, and dictation finishes while the person is away', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const kestrel = repository(home, 'kestrel')
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_SPEECH: '1', ALTHAR_FAKE_SPEECH_SLOW: String(SLOW) })
@@ -31,7 +31,7 @@ test('keeps the draft through the home and back, and dictation finishes while th
     const toHome = () => tabs.getByRole('button', { name: /^Home/ }).click()
     const toProject = () => tabs.getByRole('button', { name: /^kestrel/ }).click()
 
-    // Written, then the home, then back: it is there, the cursor at its end.
+    // Written, then the workspace, then back: it is there, the cursor at its end.
     await box.click()
     await box.fill('Before the PR, look at why checkout is slow.')
     await page.screenshot({ path: 'test-results/drafts-1-written.png', animations: 'disabled' })
@@ -88,7 +88,7 @@ test('keeps the draft through the home and back, and dictation finishes while th
     await expect(said).toHaveValue('Also check the webhook retry path.')
     await card.screenshot({ path: 'test-results/drafts-8-written-on-home.png', scale: 'css', animations: 'disabled' })
 
-    // Sent from the home, to the coordinator: there in its conversation, and the composer empty.
+    // Sent from the workspace, to the coordinator: there in its conversation, and the composer empty.
     await card.getByRole('button', { name: 'Send to the coordinator' }).click()
     await expect(card).toBeHidden()
     await toProject()

@@ -1,5 +1,7 @@
 import { type ReactElement, useRef } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSegments, MenuSeparator, MenuSwitchItem } from '../../primitives/Menu/Menu'
 import { Icon } from '../../foundations/Icon/Icon'
 import { ChromeButton } from '../ChromeButton/ChromeButton'
@@ -25,7 +27,7 @@ import s from './TaskMenu.module.css'
  * composer's square stops one turn and the task keeps going; this stops every
  * agent on it until you resume it.
  *
- * Where the home has workers, where it runs is one choice among them: picking
+ * Where the workspace has workers, where it runs is one choice among them: picking
  * another place moves it there, its work coming along, once its lead's turn
  * ends; a place that can't take it now is there, greyed, with why.
  *
@@ -38,86 +40,11 @@ import s from './TaskMenu.module.css'
 /** Whether a task's lead resolves conflicts on its own: as its project says, or, otherwise than it, unasked or when asked. */
 export type TaskConflicts = 'project' | 'on' | 'off'
 
-export interface TaskMenuText {
-  trigger: string
-  label: string
-  /** Opening the folder, in the editor named. */
-  open: (editor: string) => string
-  rename: string
-  startNow: string
-  /** Takes its plan out of the line, or stops its countdown, until it is started. */
-  hold: string
-  changeTeam: string
-  /** Makes it a change in one move: a reviewer on, and a pull request to end in; and what that does, at the menu's foot. */
-  makeChange: string
-  makeChangeAbout: string
-  markReady: string
-  attach: string
-  /** Its parts kept as a preset of the person's own (a task is a conversation plus parts). */
-  savePreset: string
-  /** A chat moved off Scratch to the board, or a task to Scratch. */
-  toBoard: string
-  toScratch: string
-  stop: string
-  resume: string
-  abandon: string
-  /** For a merged task, which abandons only what came after its pull request. */
-  abandonMergedAbout: string
-  reopen: string
-  conflicts: string
-  /** Going by the project, with what the project says now. */
-  conflictsProject: (on: boolean) => string
-  conflictsOn: string
-  conflictsOff: string
-  /** On the button, where the task says otherwise than its project. */
-  conflictsHint: (on: boolean) => string
-  /** Allowing everything its agents ask on the task: the switch, what it leaves out, and, while its project allows everything, where that is changed. */
-  allowAll: string
-  allowAllAbout: string
-  allowAllHeld: string
-  /** The branch its work goes into (ADR-093): the word before it, and what choosing it does, at the menu's foot. */
-  into: string
-  intoAbout: string
-  /** Where it runs (ADR-103): the group's heading, and what picking another place does, at the menu's foot. */
-  runsOn: string
-  runsOnAbout: string
-}
+export type TaskMenuText = Words['kit']['chrome']['taskMenu']
 
-export const taskMenuText: TaskMenuText = {
-  trigger: 'More for this task',
-  label: 'This task',
-  open: (editor) => `Open in ${editor}`,
-  rename: 'Rename',
-  startNow: 'Start now',
-  hold: 'Hold',
-  changeTeam: 'Change the team…',
-  makeChange: 'Make it a change',
-  makeChangeAbout: 'Adds a reviewer and a pull request. Ship reviews it, then opens the pull request.',
-  markReady: 'Mark ready for review',
-  attach: 'Attach a pull request…',
-  savePreset: 'Save as preset',
-  toBoard: 'Move to the board',
-  toScratch: 'Move to Scratch',
-  stop: 'Stop the task',
-  resume: 'Resume',
-  abandon: 'Abandon',
-  abandonMergedAbout: 'Its pull request stays merged.',
-  reopen: 'Reopen',
-  conflicts: 'Resolve conflicts automatically',
-  conflictsProject: (on) => `Project (${on ? 'on' : 'off'})`,
-  conflictsOn: 'On',
-  conflictsOff: 'Off',
-  conflictsHint: (on) => `Resolve conflicts automatically: ${on ? 'on' : 'off'}`,
-  allowAll: 'Allow everything on this task',
-  allowAllAbout: 'Except what can’t be undone.',
-  allowAllHeld: 'On for the project, in its Rules',
-  into: 'Into',
-  intoAbout: 'Its pull request goes into this branch. Copies its name.',
-  runsOn: 'Runs on',
-  runsOnAbout: 'Moves it there once its lead’s turn ends, with its work.',
-}
+export const taskMenuText: TaskMenuText = words.kit.chrome.taskMenu
 
-/** A place a task can run: the home, or one of its workers, with how it stands, and greyed where it can't take the task now. */
+/** A place a task can run: the workspace, or one of its workers, with how it stands, and greyed where it can't take the task now. */
 export interface TaskPlaceOption {
   readonly value: string
   readonly label: string
@@ -170,7 +97,7 @@ export interface TaskMenuProps {
   allowEverything?: { readonly on: boolean; readonly project: boolean; readonly onChange: (on: boolean) => void }
   /** Opens its project's rules: where its project allows everything, the task's held switch opens them. */
   onRules?: () => void
-  /** Where it runs, among the home and its workers: picking another moves it there. Given where it has somewhere to go. */
+  /** Where it runs, among the workspace and its workers: picking another moves it there. Given where it has somewhere to go. */
   runsOn?: { readonly value: string; readonly places: ReadonlyArray<TaskPlaceOption>; readonly onMove: (place: string) => void }
   open?: boolean
   defaultOpen?: boolean
@@ -307,8 +234,8 @@ export function TaskMenu({
             <MenuRadioItem
               key={option.value}
               value={option.value}
-              // The home and its workers, marked as Runs on marks them on a plan.
-              lead={<Icon name={option.value === 'home' ? 'house' : 'worker'} size={13} />}
+              // The workspace and its workers, marked as Runs on marks them on a plan.
+              lead={<Icon name={option.value === 'workspace' ? 'house' : 'worker'} size={13} />}
               {...(option.hint === undefined ? {} : { hint: option.hint })}
               {...(option.value === runsOn.value || option.disabled === true ? {} : { description: t.runsOnAbout })}
               {...(option.disabled === true ? { disabled: true } : {})}

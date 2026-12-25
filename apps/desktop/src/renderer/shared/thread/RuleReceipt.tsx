@@ -1,5 +1,6 @@
 import { AllowedBy } from '@althar/ui/foundations'
 import { Allowed } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { ruleWordsOf } from '../calls/permissions'
 import type { Part } from './thread'
@@ -10,10 +11,7 @@ import type { Part } from './thread'
  * command and the rule that let it through.
  */
 
-export const text = {
-  count: (n: number) => (n === 1 ? 'Allowed 1 request' : `Allowed ${n} requests`),
-  who: (project: string) => (project === '' ? 'by the project’s rules' : `by ${project}’s rules`),
-}
+export const text = words.app.conversation.ruleReceipt
 
 export function RuleReceipt({ parts, project = '' }: { parts: ReadonlyArray<Part>; project?: string }) {
   const items = parts.flatMap((part) =>

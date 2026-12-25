@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { PARAKEET, presence, remove, sizeOf } from '../../speech/model'
 import { answer, tell } from '../ipc/ipc'
 
+import { words } from '@althar/words'
 import {
   BrowserWindow,
   type IpcMainInvokeEvent,
@@ -139,7 +140,7 @@ export function startDictation(options: DictationOptions) {
       for (const [id, settle] of waiting) {
         if (settle.child !== started) continue
         waiting.delete(id)
-        settle.reject(new Error('The speech process stopped.'))
+        settle.reject(new Error(words.main.processes.dictation.processStopped))
       }
     })
     child = started
@@ -230,7 +231,7 @@ export function startDictation(options: DictationOptions) {
     if (removing !== undefined) return removing
     // Another window is writing down speech or getting ready to: its words would be lost.
     for (const { type } of waiting.values())
-      if (type === 'transcribe' || type === 'prepare') throw new Error('Althar is writing down speech. Try again in a moment.')
+      if (type === 'transcribe' || type === 'prepare') throw new Error(words.main.processes.dictation.busy)
     const done = (async () => {
       downloading = false
       got = 0
@@ -268,7 +269,7 @@ export function startDictation(options: DictationOptions) {
   answer('althar:dictation-transcribe', async (event, samples: unknown, sampleRate: unknown) => {
     from(event)
     if (!(samples instanceof Float32Array) || typeof sampleRate !== 'number' || !Number.isFinite(sampleRate))
-      throw new Error('Nothing to write down.')
+      throw new Error(words.main.processes.dictation.nothing)
     // What the speech process wrote down: its text.
     return ask('transcribe', { samples, sampleRate }) as Promise<string>
   })

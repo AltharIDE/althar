@@ -1083,8 +1083,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
       Effect.gen(function* () {
         // Only a commit, as the card tells one moved: a head that is none can't be fetched to merge.
         if (head === null || !/^[0-9a-f]{40,64}$/.test(head) || head === (yield* sentTo(link.projectId, url))) return
-        const workspace = yield* worktreeOf(link.taskId, url)
-        if (workspace === undefined || (yield* onHead(workspace.path, head)) || (yield* roundUnderWay(link.taskId))) return
+        const folder = yield* worktreeOf(link.taskId, url)
+        if (folder === undefined || (yield* onHead(folder.path, head)) || (yield* roundUnderWay(link.taskId))) return
         const sql = yield* SqlClient.SqlClient
         const [told] = yield* sql<{ one: number }>`
             SELECT 1 AS one FROM observations WHERE subject_type = 'external_link' AND subject_id = ${link.id}
@@ -1109,14 +1109,14 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         if (said === null || read.state !== 'open') return said
         const sent = yield* sentTo(link.projectId, read.url)
         if (sent === null || sent === said) return said
-        const workspace = yield* worktreeOf(link.taskId, read.url)
-        if (workspace === undefined || !(yield* behindAny(workspace.path, [said], [sent]))) return said
-        const target = yield* pushTargetOf(link.taskId, host, repository, workspace.path, {
+        const folder = yield* worktreeOf(link.taskId, read.url)
+        if (folder === undefined || !(yield* behindAny(folder.path, [said], [sent]))) return said
+        const target = yield* pushTargetOf(link.taskId, host, repository, folder.path, {
           number: read.number,
           source: onto,
           head: read.headRepository,
         })
-        return (yield* remoteTip(workspace.path, target, onto)) === sent ? sent : said
+        return (yield* remoteTip(folder.path, target, onto)) === sent ? sent : said
       }).pipe(Effect.orElseSucceed(() => read.headSha))
 
     /**
@@ -1367,9 +1367,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
               else if (fixing?.open === true) {
                 alone = true
                 // Where its branch was then: commits on it not pushed yet are the person's to push, a fix or not.
-                const workspace = yield* worktreeOf(link.taskId, now.url).pipe(Effect.orElseSucceed(() => undefined))
-                const branch =
-                  workspace === undefined ? null : yield* commitOf(workspace.path, 'HEAD').pipe(Effect.orElseSucceed(() => null))
+                const folder = yield* worktreeOf(link.taskId, now.url).pipe(Effect.orElseSucceed(() => undefined))
+                const branch = folder === undefined ? null : yield* commitOf(folder.path, 'HEAD').pipe(Effect.orElseSucceed(() => null))
                 yield* heard(link, 'checks_told', `told:${sum.sha}${reran?.again ?? ''}`, { sha: sum.sha, branch })
                 forLead.push(checksForLeadAlone(own, name, logs, FIX_ROUNDS - fixing.failed + 1, now.target || repository.defaultBranch))
                 failedNow = { failing: own.failing, logs }

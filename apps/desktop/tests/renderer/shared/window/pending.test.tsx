@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { HomePending, PagePending, PartPending, pendingText, ThreadPending } from '../../../../src/renderer/shared/window/Pending'
+import { WorkspacePending, PagePending, PartPending, pendingText, ThreadPending } from '../../../../src/renderer/shared/window/Pending'
 
 /* What a place shows while a slow read comes: the shape of what is coming, said for those who can't see it, and no spinner. */
 
@@ -11,7 +11,7 @@ describe('a place still being read', () => {
     expect(screen.getByRole('status', { name: pendingText.thread })).toBeTruthy()
     expect(container.querySelector('[class*="spin"]')).toBeNull()
     unmount()
-    render(<HomePending />)
+    render(<WorkspacePending />)
     expect(screen.getByRole('status', { name: pendingText.home })).toBeTruthy()
   })
 

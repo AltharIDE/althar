@@ -33,7 +33,7 @@ describe('a fleet’s update, said once', () => {
       line: 'Once the poll is done, before its next task.',
       cancel: 'ada',
     })
-    // No task of its home's to name: asked and not yet told, or told and something of its own still runs there.
+    // No task of its workspace's to name: asked and not yet told, or told and something of its own still runs there.
     expect(fleetUpdate([worker('ada', { state: 'afterTask', to: '2' })])).toMatchObject({
       title: 'Asking ada to update',
       line: 'It updates once nothing runs on it.',

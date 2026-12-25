@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
@@ -14,15 +16,9 @@ import s from './FoldedRow.module.css'
  * there if the person wants it back, never the loudest thing on it.
  */
 
-export interface FoldedRowText {
-  folded: string
-  resume: string
-}
+export type FoldedRowText = Words['kit']['board']['foldedRow']
 
-export const foldedRowText: FoldedRowText = {
-  folded: 'Folded into',
-  resume: 'Resume',
-}
+export const foldedRowText: FoldedRowText = words.kit.board.foldedRow
 
 export type FoldedRowProps = RootProps<
   'article',
@@ -65,7 +61,7 @@ export function FoldedRow({
         {title}
       </CardTitle>
       {at !== undefined && at !== '' && <span className={s.at}>{at}</span>}
-      <p className={s.into} title={`${t.folded} ${into}`}>
+      <p className={s.into} title={t.foldedInto(into)}>
         <span className={s.lead}>{t.folded} </span>
         {onOpenInto === undefined ? (
           <span className={s.task}>{into}</span>

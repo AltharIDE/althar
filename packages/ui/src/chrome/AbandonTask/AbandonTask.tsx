@@ -1,5 +1,7 @@
 import { useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Button } from '../../primitives/Button/Button'
 import { CheckList } from '../../primitives/CheckList/CheckList'
 import { Dialog } from '../../primitives/Dialog/Dialog'
@@ -20,55 +22,9 @@ import s from './AbandonTask.module.css'
  * offers no step that can only fail again.
  */
 
-export interface AbandonTaskText {
-  title: string
-  /** What stays: its branch and worktree, or its worktree alone. */
-  kept: string
-  keptWorktree: string
-  /** What its open pull requests are, for a screen reader. */
-  changes: string
-  /** Closing a pull request, by name, on its host. */
-  close: (name: string, host: string) => string
-  /** Deleting that pull request's branch on its host. */
-  deleteBranch: (host: string) => string
-  /** For a merged task: its pull request, which stays merged, and the commits after it, left out. */
-  mergedDescription: (change: string) => string
-  mergedCommits: (count: number) => string
-  /** Commits that wait for Ship (a task is a conversation plus parts): settling leaves them on its branch, unless they ship first. */
-  unshipped: (count: number) => string
-  ship: (count: number) => string
-  abandon: string
-  cancel: string
-  /** In place of Cancel, after a refusal that is final: the one way left (Leave it open, where it was abandoned). */
-  dismiss: string
-  /** Abandoned, with a pull request it was to close still open. */
-  abandonedTitle: string
-  abandonedDescription: string
-  closeAgain: string
-  leaveOpen: string
-}
+export type AbandonTaskText = Words['kit']['chrome']['abandonTask']
 
-export const abandonTaskText: AbandonTaskText = {
-  title: 'Abandon this task?',
-  kept: 'Its branch and worktree stay.',
-  keptWorktree: 'Its worktree stays.',
-  changes: 'Its pull requests',
-  close: (name, host) => `Close ${name} on ${host}`,
-  deleteBranch: (host) => `Delete its branch on ${host}`,
-  mergedDescription: (change) => `${change} stays merged.`,
-  mergedCommits: (count) =>
-    count === 1 ? 'The commit after it goes in no pull request.' : `The ${count} commits after it go in no pull request.`,
-  unshipped: (count) =>
-    count === 1 ? 'Its commit not shipped stays on its branch.' : `Its ${count} commits not shipped stay on its branch.`,
-  ship: (count) => (count === 1 ? 'Ship 1 commit' : `Ship ${count} commits`),
-  abandon: 'Abandon task',
-  cancel: 'Cancel',
-  dismiss: 'Close',
-  abandonedTitle: 'Task abandoned',
-  abandonedDescription: 'Its pull request is still open.',
-  closeAgain: 'Try again',
-  leaveOpen: 'Leave it open',
-}
+export const abandonTaskText: AbandonTaskText = words.kit.chrome.abandonTask
 
 /** An open pull request of the task: an id of the caller's, its name in the host's words, and its host. */
 export interface AbandonChange {

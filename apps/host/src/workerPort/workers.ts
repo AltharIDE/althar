@@ -4,39 +4,39 @@ import {
   listenWorkers as listen,
   openWorkers as open,
   workerCertificate as certificate,
-  WorkerHomeError,
+  WorkerWorkspaceError,
   withWorkerStore,
   type WorkerConfiguration,
-  type WorkerHomePaths,
-} from '@althar/runtime/workerHome'
+  type WorkerWorkspacePaths,
+} from '@althar/runtime/workerWorkspace'
 import { PrivateFileError } from '@althar/runtime/privateFiles'
 import { Effect } from 'effect'
 
 import { HostError, storageFailure } from '../config/errors'
 import { HOST_VERSION } from '../config/version'
 import { hostStatus } from '../service/status'
-import { readHomeId } from '../updates/store'
+import { readWorkspaceId } from '../updates/store'
 import { openWorkerStore } from './workerStore'
 
-export type { WorkerConfiguration } from '@althar/runtime/workerHome'
+export type { WorkerConfiguration } from '@althar/runtime/workerWorkspace'
 
 export const workerFailure = (error: unknown) =>
-  error instanceof WorkerHomeError || error instanceof PrivateFileError
+  error instanceof WorkerWorkspaceError || error instanceof PrivateFileError
     ? new HostError({ code: error.code, message: error.message })
     : storageFailure(error)
 
-export const configureWorkers = (options: WorkerHomePaths, config: WorkerConfiguration | undefined) =>
+export const configureWorkers = (options: WorkerWorkspacePaths, config: WorkerConfiguration | undefined) =>
   configure(options, config).pipe(Effect.mapError(workerFailure))
 
-/** Its workers, brought to its own release as they connect: one version for the home and its workers. */
-const ownRelease = (options: WorkerHomePaths): WorkerHomePaths => ({ ...options, release: HOST_VERSION })
+/** Its workers, brought to its own release as they connect: one version for the workspace and its workers. */
+const ownRelease = (options: WorkerWorkspacePaths): WorkerWorkspacePaths => ({ ...options, release: HOST_VERSION })
 
-export const listenWorkers = (options: WorkerHomePaths, homeId: string) =>
-  listen(ownRelease(options), homeId).pipe(Effect.mapError(workerFailure))
+export const listenWorkers = (options: WorkerWorkspacePaths, workspaceId: string) =>
+  listen(ownRelease(options), workspaceId).pipe(Effect.mapError(workerFailure))
 
-/** Opens the home's worker port now, as its own authority: the person added a worker from a window. */
-export const openWorkers = (options: WorkerHomePaths, homeId: string) =>
-  open(ownRelease(options), homeId).pipe(Effect.mapError(workerFailure))
+/** Opens the workspace's worker port now, as its own authority: the person added a worker from a window. */
+export const openWorkers = (options: WorkerWorkspacePaths, workspaceId: string) =>
+  open(ownRelease(options), workspaceId).pipe(Effect.mapError(workerFailure))
 
 export const workerCertificate = async (path: string) => {
   try {
@@ -54,12 +54,12 @@ export const workerOperation = <A>(
   Effect.gen(function* () {
     // The live runtime holds its database exclusively. Use its authenticated
     // local endpoint, and read the offline identity only while it is stopped.
-    const homeId = yield* hostStatus(profile, false, projectId).pipe(
-      Effect.map((ready) => ready.homeId),
+    const workspaceId = yield* hostStatus(profile, false, projectId).pipe(
+      Effect.map((ready) => ready.workspaceId),
       Effect.catchIf(
         (error) => projectId === undefined && error.code === 'HostUnavailable',
-        () => Effect.try({ try: () => readHomeId(join(profile, 'althar.sqlite')), catch: storageFailure }),
+        () => Effect.try({ try: () => readWorkspaceId(join(profile, 'althar.sqlite')), catch: storageFailure }),
       ),
     )
-    return yield* withWorkerStore(profile, homeId, operation).pipe(Effect.mapError(workerFailure))
+    return yield* withWorkerStore(profile, workspaceId, operation).pipe(Effect.mapError(workerFailure))
   })

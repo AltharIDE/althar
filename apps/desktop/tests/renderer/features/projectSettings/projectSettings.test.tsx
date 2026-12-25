@@ -80,7 +80,7 @@ const windowAt = (path: string, overrides: Parameters<typeof fakeClient>[0] = {}
   const router = createRouter({
     routeTree: rootRoute.addChildren([homeRoute, projectRoute, taskRoute, appSettingsRoute]),
     history: createMemoryHistory({ initialEntries: [path] }),
-    context: { client: fake.client, cache: services.cache },
+    context: { client: fake.client, cache: services.cache, synced: services.synced },
   })
   render(
     <ServicesProvider value={services}>
@@ -416,11 +416,12 @@ describe('a project’s settings', () => {
     const general = sheet('General')
     expect(general.getByRole('radio', { name: 'Teal' })).toHaveProperty('ariaChecked', 'true')
     expect(general.getByRole('radio', { name: 'Clay, Halyard’s' })).toBeTruthy()
+    const read = vi.mocked(client.listProjects).mock.calls.length
     await userEvent.click(general.getByRole('radio', { name: 'Rose' }))
     expect(inkOf('kestrel')).toBe('rose')
     await waitFor(() => expect(client.setProjectInk).toHaveBeenCalledWith({ projectId: 'p1', ink: 'rose' }))
     // The projects are read again, so the tabs and the home draw it in its new ink too.
-    await waitFor(() => expect(client.listProjects).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(vi.mocked(client.listProjects).mock.calls.length).toBeGreaterThan(read))
     expect(inkOf('kestrel')).toBe('rose')
   })
 
@@ -490,7 +491,7 @@ describe('a project’s settings', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/settings/computers'))
   })
 
-  it('puts the name back and says why when a rename doesn’t hold', async () => {
+  it('says why when a rename doesn’t hold, what was typed there to keep again or put back', async () => {
     const { client } = windowAt('/projects/p1', {
       renameProject: vi.fn(async () => {
         throw new ApiError({ reason: 'ProjectRefused', message: 'Give the project a name.' })
@@ -502,7 +503,10 @@ describe('a project’s settings', () => {
     expect(await general.findByRole('alert')).toHaveProperty('textContent', 'Give the project a name.')
     expect(client.renameProject).toHaveBeenCalledOnce()
     expect(screen.getByRole('heading', { level: 1, name: 'kestrel' })).toBeTruthy()
+    expect(general.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'kestrel 2')
+    await userEvent.type(general.getByRole('textbox', { name: 'Name' }), '{Escape}')
     expect(general.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'kestrel')
+    expect(client.renameProject).toHaveBeenCalledOnce()
   })
 
   it('says when each switch acts, and has its leads resolve conflicts unasked once turned on', async () => {
@@ -833,7 +837,7 @@ describe('a project’s settings', () => {
     expect(sheet('Notes').getByRole('button', { name: /^Remove “Issue drafts/ })).toBe(document.activeElement)
   })
 
-  it('says a note in the person’s words where it is, on one line, and puts it back, saying why, where that doesn’t hold', async () => {
+  it('says a note in the person’s words where it is, on one line, and has them there again, saying why, where that doesn’t hold', async () => {
     let kept = [
       { id: 'note_1', body: 'Issue drafts need an approval card.', createdAt: '2026-10-01T09:00:00.000Z', keptBy: 'coordinator' as const },
     ]
@@ -859,11 +863,16 @@ describe('a project’s settings', () => {
     )
     expect(await sheet('Notes').findByText('Issue drafts need an approval card, on Linear only.')).toBeTruthy()
     expect(sheet('Notes').getByRole('button', { name: /^Edit “Issue drafts/ })).toBe(document.activeElement)
-    // One that doesn’t hold goes back as it was, saying why.
+    // Words that don’t hold are there to say again, saying why; put back, the note is as it was.
     await userEvent.keyboard('{Enter}')
     await userEvent.type(sheet('Notes').getByRole('textbox', { name: 'Note' }), ' And Jira.{Enter}')
     expect(await sheet('Notes').findByRole('alert')).toHaveProperty('textContent', 'A note is a sentence or two: at most 300 characters.')
+    const again = await sheet('Notes').findByRole('textbox', { name: 'Note' })
+    expect(again).toHaveProperty('value', 'Issue drafts need an approval card, on Linear only. And Jira.')
+    expect(again).toBe(document.activeElement)
+    await userEvent.type(again, '{Escape}')
     expect(await sheet('Notes').findByText('Issue drafts need an approval card, on Linear only.')).toBeTruthy()
+    expect(sheet('Notes').queryByRole('textbox')).toBeNull()
   })
 
   it('keeps the person’s instructions for the project, with those for every project under them to read, and the way to Settings', async () => {
@@ -911,6 +920,24 @@ describe('a project’s settings', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/settings/instructions'))
   })
 
+  it('leaves in the field what the person writes of their instructions while a save is refused', async () => {
+    let refuse: (why: Error) => void = () => undefined
+    const { client } = windowAt('/projects/p1', {
+      getInstructions: vi.fn(async () => [{ scope: 'project' as const, body: 'Run the tests with bun.', changedAt: null }]),
+      setInstructions: vi.fn(() => new Promise<never>((_, reject) => (refuse = reject))),
+    })
+    await openSettings('Instructions')
+    const field = await sheet('Instructions').findByRole('textbox', { name: 'Instructions' })
+    await waitFor(() => expect(field).toHaveProperty('value', 'Run the tests with bun.'))
+    await userEvent.type(field, ' Never npm.')
+    await userEvent.click(sheet('Instructions').getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(client.setInstructions).toHaveBeenCalled())
+    await userEvent.type(field, ' Never force-push.')
+    await act(async () => refuse(new ApiError({ reason: 'InstructionsRefused', message: 'The disk is full.' })))
+    expect(await sheet('Instructions').findByRole('alert')).toHaveProperty('textContent', 'The disk is full.')
+    expect(field).toHaveProperty('value', 'Run the tests with bun. Never npm. Never force-push.')
+  })
+
   it('puts a note back and says why when dropping it doesn’t hold', async () => {
     const note = {
       id: 'note_1',
@@ -930,7 +957,7 @@ describe('a project’s settings', () => {
     await waitFor(() => expect(sheet('Notes').getAllByRole('listitem')).toHaveLength(1))
   })
 
-  it('offers Remove on another computer’s home as on this one, and none on a home too old to take it from here', async () => {
+  it('offers Remove on another computer’s workspace as on this one, and none on a workspace too old to take it from here', async () => {
     windowAt('/projects/p1', { connection: remoteConnection() })
     await waitFor(() => expect(tabNamed('kestrel')).toBeTruthy())
     expect((await openSettings()).getByRole('button', { name: 'Remove from Althar…' })).toBeTruthy()

@@ -43,7 +43,7 @@ const opened = () => {
     const sql = yield* SqlClient.SqlClient
     const [task] = yield* sql<{ id: string; slug: string; title: string; threadId: string; path: string; branch: string }>`
       SELECT k.id, k.slug, k.title, t.id AS thread_id, w.path, w.branch
-      FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task' JOIN workspaces w ON w.task_id = k.id
+      FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task' JOIN folders w ON w.task_id = k.id
       WHERE k.id = ${card?.taskId ?? ''}`
     if (task === undefined) return assert.fail('no task')
     const coordinatorThread = yield* (yield* Coordinator).thread(projectId)

@@ -60,10 +60,10 @@ describe('room for a task’s folder', () => {
       const noRoom = error as NoRoom
       assert.strictEqual(noRoom.free, 200 * MB)
       assert.isAbove(noRoom.needed, KEPT_FREE)
-      // Nothing is left half made: its workspace failed, and no folder is there.
-      const [workspace] = yield* sql<{ state: string; path: string }>`SELECT state, path FROM workspaces ORDER BY created_at DESC LIMIT 1`
-      assert.strictEqual(workspace?.state, 'failed')
-      assert.isFalse(existsSync(workspace?.path ?? ''))
+      // Nothing is left half made: its folder failed, and no folder is there.
+      const [folder] = yield* sql<{ state: string; path: string }>`SELECT state, path FROM folders ORDER BY created_at DESC LIMIT 1`
+      assert.strictEqual(folder?.state, 'failed')
+      assert.isFalse(existsSync(folder?.path ?? ''))
       // Said plainly, by its code, to the window, a client already released, an agent and a step's line alike.
       const said =
         'The disk where task folders go has 200 MB free, and this task’s folder needs about 1.0 GB. Free some space there, then try again.'

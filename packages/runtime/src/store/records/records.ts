@@ -81,7 +81,7 @@ const heard = (refused: ForbiddenMove) => {
   try {
     appendFileSync(file, `${refused.message.replaceAll('\n', ' ')}\n`)
   } catch {
-    // A home already taken away as its app closes: the refusal still dies where the move was made, which fails the spec.
+    // A workspace already taken away as its app closes: the refusal still dies where the move was made, which fails the spec.
   }
 }
 
@@ -105,7 +105,7 @@ export const refusedOr = <A, E, R>(cause: Cause.Cause<unknown>, otherwise: Effec
  * where it stood and its move, so of two moves from one state only one is
  * made: every state with a lifecycle in the store moves through this, each
  * by its own module; the worker ledger's move their own way, in statements
- * it prepares (api/workerHome/ledgerStates.ts).
+ * it prepares (api/workerWorkspace/ledgerStates.ts).
  * Each edge is checked against the row's lifecycle, from `@althar/domain`;
  * staying where it stands is none. One the lifecycle forbids fails as a
  * defect under the tests, and nothing moves (`RefuseForbidden`); in a

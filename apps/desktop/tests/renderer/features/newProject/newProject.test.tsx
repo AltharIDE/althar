@@ -27,14 +27,14 @@ import {
   fakeClient,
   fakeHost,
   githubConnection,
-  homeFolders,
-  onLinuxHome,
+  workspaceFolders,
+  onLinuxWorkspace,
   project,
   remoteConnection,
 } from '../../../fixtures'
 import { withServices } from '../../../render'
-import { foldersOnHome } from '../../../../src/renderer/data/homeConnection'
-import { USUAL_LAUNCHER } from '../../../../src/renderer/features/homes/useHomes'
+import { foldersOnWorkspace } from '../../../../src/renderer/data/workspaceConnection'
+import { USUAL_LAUNCHER } from '../../../../src/renderer/features/workspaces/useWorkspaces'
 
 /*
  * A new project, in a tab of its own: named on its left, set up on its right.
@@ -932,14 +932,14 @@ describe('where code is hosted', () => {
   })
 })
 
-describe('a new project on a home on another computer', () => {
+describe('a new project on a workspace on another computer', () => {
   const SITE = repo('/home/althar/code/site', 'git@github.com:acme/site.git')
-  /** What the home refuses this window, as it does a socket: putting a repository on a host, and a project's tracker. */
+  /** What the workspace refuses this window, as it does a socket: putting a repository on a host, and a project's tracker. */
   const refused = () =>
     vi.fn(async () => {
-      throw new ApiError({ reason: 'PersonRequired', message: 'This home doesn’t take that from this connection yet.' })
+      throw new ApiError({ reason: 'PersonRequired', message: 'This workspace doesn’t take that from this connection yet.' })
     })
-  /** The page, in a window on a home on another computer: its folders the home's own, as the window makes them. */
+  /** The page, in a window on a workspace on another computer: its folders the workspace's own, as the window makes them. */
   const onHome = (
     overrides: Parameters<typeof fakeClient>[0] = {},
     calls: ReadonlyArray<string> | null = SOCKET_CALLS,
@@ -958,12 +958,16 @@ describe('a new project on a home on another computer', () => {
     })
     const onCreated = vi.fn()
     draftsOf(fake.client).start()
-    withServices(<NewProject onCreated={onCreated} onOpen={vi.fn()} onClose={vi.fn()} />, fake.client, foldersOnHome(host, fake.client))
+    withServices(
+      <NewProject onCreated={onCreated} onOpen={vi.fn()} onClose={vi.fn()} />,
+      fake.client,
+      foldersOnWorkspace(host, fake.client),
+    )
     return { ...fake, host, onCreated }
   }
 
   it('clones one of this Mac’s projects there by its address, with the code hosts it has none of offered to connect there', async () => {
-    const { homes } = onLinuxHome('runner-1')
+    const { workspaces } = onLinuxWorkspace('runner-1')
     const local = {
       live: true,
       list: [
@@ -977,7 +981,10 @@ describe('a new project on a home on another computer', () => {
         },
       ],
     }
-    const host = { ...fakeHost(), homes: { ...homes, overview: vi.fn(async () => ({ ...(await homes.overview()), projects: { local } })) } }
+    const host = {
+      ...fakeHost(),
+      workspaces: { ...workspaces, overview: vi.fn(async () => ({ ...(await workspaces.overview()), projects: { local } })) },
+    }
     const at = onHome(
       { listConnections: vi.fn(async () => ({ ...connectionList, connections: [] })) },
       SOCKET_CALLS,
@@ -998,7 +1005,7 @@ describe('a new project on a home on another computer', () => {
     )
   })
 
-  it('lists every repository the home’s connection reaches, several cloned there at once, and says where its token reaches only some', async () => {
+  it('lists every repository the workspace’s connection reaches, several cloned there at once, and says where its token reaches only some', async () => {
     const readHostReach = vi.fn(async () => ({
       limited: { by: 'token' as const, url: 'https://github.com/settings/personal-access-tokens', owner: 'ada' },
     }))
@@ -1014,7 +1021,7 @@ describe('a new project on a home on another computer', () => {
     })
   })
 
-  it('asks an older home, which can’t say what its connection leaves out, only for its repositories', async () => {
+  it('asks an older workspace, which can’t say what its connection leaves out, only for its repositories', async () => {
     const readHostReach = vi.fn(async () => ({ limited: null }))
     onHome(
       { listConnections: vi.fn(async () => connected), listHostRepositories: vi.fn(async () => HOSTED), readHostReach },
@@ -1024,8 +1031,8 @@ describe('a new project on a home on another computer', () => {
     expect(readHostReach).not.toHaveBeenCalled()
   })
 
-  it('clones a Bitbucket Data Center project of this Mac’s through the home’s own connection to that server, and offers none it can’t reach', async () => {
-    const { homes } = onLinuxHome('runner-1')
+  it('clones a Bitbucket Data Center project of this Mac’s through the workspace’s own connection to that server, and offers none it can’t reach', async () => {
+    const { workspaces } = onLinuxWorkspace('runner-1')
     const remotes = [
       {
         url: 'https://git.acme.com/bitbucket/projects/PLAT/repos/site/browse',
@@ -1036,7 +1043,10 @@ describe('a new project on a home on another computer', () => {
       { url: 'https://code.other.com/projects/OPS/repos/infra/browse', product: 'bitbucket_dc', host: 'code.other.com', path: 'OPS/infra' },
     ]
     const local = { live: true, list: [{ id: 'p_here', name: 'Site', ink: 'teal', working: 0, yours: 0, remotes }] }
-    const host = { ...fakeHost(), homes: { ...homes, overview: vi.fn(async () => ({ ...(await homes.overview()), projects: { local } })) } }
+    const host = {
+      ...fakeHost(),
+      workspaces: { ...workspaces, overview: vi.fn(async () => ({ ...(await workspaces.overview()), projects: { local } })) },
+    }
     const server = {
       ...githubConnection,
       id: 'conn_dc',
@@ -1055,7 +1065,7 @@ describe('a new project on a home on another computer', () => {
       host as unknown as Host,
     )
     const row = await screen.findByRole('button', { name: 'Clone PLAT/site' })
-    // Its page isn't its git address, and the home isn't connected to the other server: that one isn't offered.
+    // Its page isn't its git address, and the workspace isn't connected to the other server: that one isn't offered.
     expect(screen.queryByRole('button', { name: 'Clone OPS/infra' })).toBeNull()
     await userEvent.click(row)
     await create('Site')
@@ -1067,8 +1077,8 @@ describe('a new project on a home on another computer', () => {
     )
   })
 
-  it('offers no Bitbucket Data Center project of this Mac’s where the home has only a Jira on that server', async () => {
-    const { homes } = onLinuxHome('runner-1')
+  it('offers no Bitbucket Data Center project of this Mac’s where the workspace has only a Jira on that server', async () => {
+    const { workspaces } = onLinuxWorkspace('runner-1')
     const remotes = [
       {
         url: 'https://git.acme.com/bitbucket/projects/PLAT/repos/site/browse',
@@ -1079,15 +1089,18 @@ describe('a new project on a home on another computer', () => {
       { url: 'https://github.com/acme/web', product: 'github', host: 'github.com', path: 'acme/web' },
     ]
     const local = { live: true, list: [{ id: 'p_here', name: 'Site', ink: 'teal', working: 0, yours: 0, remotes }] }
-    const host = { ...fakeHost(), homes: { ...homes, overview: vi.fn(async () => ({ ...(await homes.overview()), projects: { local } })) } }
+    const host = {
+      ...fakeHost(),
+      workspaces: { ...workspaces, overview: vi.fn(async () => ({ ...(await workspaces.overview()), projects: { local } })) },
+    }
     const jira = { ...githubConnection, id: 'conn_jira', product: 'jira_dc' as const, name: 'Jira', webUrl: 'https://git.acme.com/jira' }
     onHome({ listConnections: vi.fn(async () => ({ ...connectionList, connections: [jira] })) }, SOCKET_CALLS, host as unknown as Host)
     expect(await screen.findByRole('button', { name: 'Clone acme/web' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Clone PLAT/site' })).toBeNull()
   })
 
-  it('says which of the home’s own repositories are this Mac’s too, once each, and clones one through the home’s connection', async () => {
-    const { homes } = onLinuxHome('runner-1')
+  it('says which of the workspace’s own repositories are this Mac’s too, once each, and clones one through the workspace’s connection', async () => {
+    const { workspaces } = onLinuxWorkspace('runner-1')
     const site = { url: 'https://github.com/acme/harbor', product: 'github', host: 'github.com', path: 'acme/harbor' }
     const local = {
       live: true,
@@ -1105,7 +1118,10 @@ describe('a new project on a home on another computer', () => {
         { id: 'p_copy', name: 'Harbor copy', ink: 'sky', working: 0, yours: 0, remotes: [{ ...site, path: 'ACME/Harbor' }] },
       ],
     }
-    const host = { ...fakeHost(), homes: { ...homes, overview: vi.fn(async () => ({ ...(await homes.overview()), projects: { local } })) } }
+    const host = {
+      ...fakeHost(),
+      workspaces: { ...workspaces, overview: vi.fn(async () => ({ ...(await workspaces.overview()), projects: { local } })) },
+    }
     const at = onHome(
       {
         listConnections: vi.fn(async () => ({ ...connectionList, connections: [githubConnection] })),
@@ -1114,7 +1130,7 @@ describe('a new project on a home on another computer', () => {
       SOCKET_CALLS,
       host as unknown as Host,
     )
-    // The home's own listing of it, once that's read, says it's this Mac's too, and is the one row of it.
+    // The workspace's own listing of it, once that's read, says it's this Mac's too, and is the one row of it.
     const docs = await screen.findByRole('button', { name: 'Clone acme/docs' })
     const row = screen.getByRole('button', { name: 'Clone acme/harbor' })
     expect(within(row).getByText('On this Mac')).toBeTruthy()
@@ -1140,7 +1156,7 @@ describe('a new project on a home on another computer', () => {
     { layout: 'one at the root, the other under it', other: { id: 'conn_root', name: 'Root', base: '' } },
   ]
   const twoServers = (other: (typeof LAYOUTS)[number]['other'], onMac: ReadonlyArray<string>, listing: ReadonlyArray<HostRepository>) => {
-    const { homes } = onLinuxHome('runner-1')
+    const { workspaces } = onLinuxWorkspace('runner-1')
     const remotes = onMac.map((base) => ({
       url: `https://git.acme.com${base}/projects/PLAT/repos/tide/browse`,
       product: 'bitbucket_dc',
@@ -1148,7 +1164,10 @@ describe('a new project on a home on another computer', () => {
       path: 'PLAT/tide',
     }))
     const local = { live: true, list: [{ id: 'p_here', name: 'Tide', ink: 'teal', working: 0, yours: 0, remotes }] }
-    const host = { ...fakeHost(), homes: { ...homes, overview: vi.fn(async () => ({ ...(await homes.overview()), projects: { local } })) } }
+    const host = {
+      ...fakeHost(),
+      workspaces: { ...workspaces, overview: vi.fn(async () => ({ ...(await workspaces.overview()), projects: { local } })) },
+    }
     const server = ({ id, name, base }: { id: string; name: string; base: string }) => ({
       ...githubConnection,
       id,
@@ -1198,7 +1217,7 @@ describe('a new project on a home on another computer', () => {
     )
   })
 
-  it('offers a home that can’t connect a host from this window none to connect, and a clone by its address alone', async () => {
+  it('offers a workspace that can’t connect a host from this window none to connect, and a clone by its address alone', async () => {
     onHome(
       { listConnections: vi.fn(async () => ({ ...connectionList, connections: [] })) },
       SOCKET_CALLS.filter((one) => one !== 'ConnectToken'),
@@ -1208,10 +1227,10 @@ describe('a new project on a home on another computer', () => {
     expect(screen.queryByRole('button', { name: /^Connect/ })).toBeNull()
   })
 
-  it('offers the repositories the home found, each read by the grant the home made, and no folder picker', async () => {
+  it('offers the repositories the workspace found, each read by the grant the workspace made, and no folder picker', async () => {
     const at = onHome()
     await userEvent.click(way(/^A folder/))
-    const list = await screen.findByRole('list', { name: 'Repositories on this home' })
+    const list = await screen.findByRole('list', { name: 'Repositories on this workspace' })
     await userEvent.click(within(list).getByRole('checkbox', { name: /^site/ }))
     await waitFor(() => expect(at.client.readFolder).toHaveBeenCalledWith({ grant: 'grant_site' }))
     expect(screen.queryByRole('button', { name: /Choose a folder/ })).toBeNull()
@@ -1219,11 +1238,11 @@ describe('a new project on a home on another computer', () => {
     expect(at.host.findRepositories).not.toHaveBeenCalled()
   })
 
-  it('starts a new repository where the home keeps code, with nowhere else to choose', async () => {
+  it('starts a new repository where the workspace keeps code, with nowhere else to choose', async () => {
     const at = onHome()
     await userEvent.click(way(/^Start empty/))
     await named('Tide Tables')
-    await userEvent.click(screen.getByRole('button', { name: 'Start it on this home' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Start it on this workspace' }))
     await waitFor(() => expect(at.client.placeRepository).toHaveBeenCalledWith({ grant: 'grant_code', name: 'Tide Tables' }))
     expect(screen.queryByRole('button', { name: /^Change/ })).toBeNull()
     expect(at.host.pickPlace).not.toHaveBeenCalled()
@@ -1237,7 +1256,7 @@ describe('a new project on a home on another computer', () => {
     })
     await userEvent.click(way(/^Start empty/))
     await named('Tide Tables')
-    await userEvent.click(screen.getByRole('button', { name: 'Start it on this home' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Start it on this workspace' }))
     const code = await screen.findByRole('radiogroup', { name: 'Where its code lives' })
     expect(within(code).getByRole('radio', { name: /A new repository on GitHub/ })).toBeTruthy()
     await create('Tide Tables')
@@ -1247,14 +1266,14 @@ describe('a new project on a home on another computer', () => {
     )
   })
 
-  it('makes it with a code host and a tracker connected there, offering neither where the home won’t let this window use them', async () => {
-    // A home of a release before a window on another computer could set a project's tracker, nor publish its code there.
+  it('makes it with a code host and a tracker connected there, offering neither where the workspace won’t let this window use them', async () => {
+    // A workspace of a release before a window on another computer could set a project's tracker, nor publish its code there.
     const later = ['SetProjectTracker', 'ListContainers', 'PublishRepository', 'ListRepositoryOwners']
     const before = SOCKET_CALLS.filter((tag) => !later.includes(tag))
     const at = onHome({ listConnections: vi.fn(async () => connected) }, before)
     await userEvent.click(way(/^Start empty/))
     await named('Tide Tables')
-    await userEvent.click(screen.getByRole('button', { name: 'Start it on this home' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Start it on this workspace' }))
     await waitFor(() => expect(at.client.placeRepository).toHaveBeenCalled())
     expect(screen.queryByRole('radiogroup', { name: 'Where its code lives' })).toBeNull()
     expect(screen.queryByRole('radio', { name: /Linear/ })).toBeNull()
@@ -1266,57 +1285,57 @@ describe('a new project on a home on another computer', () => {
       expect(call).not.toHaveBeenCalled()
   })
 
-  it('says where it couldn’t ask the home where a new repository goes, and lets Create go on once it can', async () => {
+  it('says where it couldn’t ask the workspace where a new repository goes, and lets Create go on once it can', async () => {
     let failing = true
     const at = onHome({
-      findHomeFolders: vi.fn(async () => {
-        if (failing) throw new ApiError({ reason: 'Disconnected', message: 'The home disconnected.' })
-        return homeFolders
+      findWorkspaceFolders: vi.fn(async () => {
+        if (failing) throw new ApiError({ reason: 'Disconnected', message: 'The workspace disconnected.' })
+        return workspaceFolders
       }),
     })
     await userEvent.click(way(/^Start empty/))
     await named('Tide Tables')
-    await userEvent.click(screen.getByRole('button', { name: 'Start it on this home' }))
-    expect(await screen.findByText('The home disconnected.')).not.toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Start it on this workspace' }))
+    expect(await screen.findByText('The workspace disconnected.')).not.toBeNull()
     expect(draftsOf(at.client).get()?.reading).toEqual([])
     failing = false
-    await userEvent.click(screen.getByRole('button', { name: 'Start it on this home' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Start it on this workspace' }))
     await waitFor(() => expect(at.client.placeRepository).toHaveBeenCalled())
     await create('Tide Tables')
     await waitFor(() => expect(at.onCreated).toHaveBeenCalled())
   })
 
-  it('says it couldn’t look on the home, rather than that it found nothing there, and looks again', async () => {
+  it('says it couldn’t look on the workspace, rather than that it found nothing there, and looks again', async () => {
     let failing = true
     const at = onHome({
-      findHomeFolders: vi.fn(async () => {
-        if (failing) throw new ApiError({ reason: 'Disconnected', message: 'The home disconnected.' })
-        return homeFolders
+      findWorkspaceFolders: vi.fn(async () => {
+        if (failing) throw new ApiError({ reason: 'Disconnected', message: 'The workspace disconnected.' })
+        return workspaceFolders
       }),
     })
     await userEvent.click(way(/^A folder/))
-    expect(await screen.findByText('Couldn’t look on this home just now.')).not.toBeNull()
+    expect(await screen.findByText('Couldn’t look on this workspace just now.')).not.toBeNull()
     failing = false
     await userEvent.click(screen.getByRole('button', { name: 'Look again' }))
-    const list = await screen.findByRole('list', { name: 'Repositories on this home' })
+    const list = await screen.findByRole('list', { name: 'Repositories on this workspace' })
     expect(within(list).getByRole('checkbox', { name: /^site/ })).not.toBeNull()
-    expect(at.client.findHomeFolders).toHaveBeenCalled()
+    expect(at.client.findWorkspaceFolders).toHaveBeenCalled()
   })
 
-  it('asks before an update that stops tasks running on the home, and updates only once the person says so', async () => {
-    const { homes } = onLinuxHome('runner-1')
+  it('asks before an update that stops tasks running on the workspace, and updates only once the person says so', async () => {
+    const { workspaces } = onLinuxWorkspace('runner-1')
     const update = vi.fn(async () => ({ state: 'applied' as const }))
-    const busy: Host['homes'] = {
-      ...homes,
+    const busy: Host['workspaces'] = {
+      ...workspaces,
       update,
       overview: vi.fn(async () => ({
-        homes: [],
+        workspaces: [],
         windows: {},
         projects: { [`home_${'6'.repeat(32)}`]: { live: true, list: [{ id: 'p1', name: 'Site', ink: 'teal', working: 2, yours: 0 }] } },
         opened: {},
       })),
     }
-    onHome({}, null, fakeHost({ homes: busy }))
+    onHome({}, null, fakeHost({ workspaces: busy }))
     expect(await screen.findByText('2 tasks are running on runner-1. They stop while it restarts.')).not.toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Update runner-1' }))
     expect(screen.getByText('Stop 2 running tasks?')).not.toBeNull()
@@ -1325,17 +1344,17 @@ describe('a new project on a home on another computer', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Update runner-1' }))
     await userEvent.click(screen.getByRole('button', { name: 'Update anyway' }))
     expect(update).toHaveBeenCalledOnce()
-    await waitFor(() => expect(homes.reconnect).toHaveBeenCalledOnce())
+    await waitFor(() => expect(workspaces.reconnect).toHaveBeenCalledOnce())
   })
 
-  it('asks a home from before windows made projects there to update, with its command, and asks it nothing else', async () => {
+  it('asks a workspace from before windows made projects there to update, with its command, and asks it nothing else', async () => {
     const at = onHome({}, null)
-    expect(await screen.findByText(/this home runs an older Althar. Once it’s updated/)).not.toBeNull()
-    // Not read how the home was installed: where Althar installs one, folded away, and said so.
+    expect(await screen.findByText(/this workspace runs an older Althar. Once it’s updated/)).not.toBeNull()
+    // Not read how the workspace was installed: where Althar installs one, folded away, and said so.
     await userEvent.click(screen.getByRole('button', { name: 'How to update it' }))
     await waitFor(() => expect(document.querySelector('code')?.textContent).toBe(`sh ${USUAL_LAUNCHER} update --apply --wait`))
-    expect(screen.getByText(/That’s for a home Althar installed/)).not.toBeNull()
+    expect(screen.getByText(/That’s for a workspace Althar installed/)).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Copy the update command' })).not.toBeNull()
-    expect(at.client.findHomeFolders).not.toHaveBeenCalled()
+    expect(at.client.findWorkspaceFolders).not.toHaveBeenCalled()
   })
 })

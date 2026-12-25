@@ -68,9 +68,9 @@ const started = (place: { readonly projectId: string; readonly threadId: string 
 const worktreeOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [workspace] = yield* sql<{ path: string; branch: string; branchedAt: string | null; baseCommit: string; state: string }>`
-      SELECT path, branch, branched_at, base_commit, state FROM workspaces WHERE task_id = ${taskId}`
-    return workspace ?? assert.fail('no worktree')
+    const [folder] = yield* sql<{ path: string; branch: string; branchedAt: string | null; baseCommit: string; state: string }>`
+      SELECT path, branch, branched_at, base_commit, state FROM folders WHERE task_id = ${taskId}`
+    return folder ?? assert.fail('no worktree')
   })
 
 /** Git in a folder, as the person would run it; null where it fails. */
@@ -103,7 +103,7 @@ const branchedOnce = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* until(
-      sql<{ branchedAt: string | null }>`SELECT branched_at FROM workspaces WHERE task_id = ${taskId}`,
+      sql<{ branchedAt: string | null }>`SELECT branched_at FROM folders WHERE task_id = ${taskId}`,
       (rows) => rows[0]?.branchedAt != null,
     )
     return yield* worktreeOf(taskId)
@@ -153,7 +153,7 @@ describe('a plain task', () => {
         assert.strictEqual(gitIn(worktree.path, 'rev-parse', 'HEAD'), worktree.baseCommit)
         // A chat that only talks never pays for an install: its setup waits for something to run from it (scratchAndPresets has
         // the replay). Its scratch folder is there, and git sees nothing.
-        const [setUp] = yield* sql<{ setup: string | null }>`SELECT setup FROM workspaces WHERE task_id = ${task.id}`
+        const [setUp] = yield* sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${task.id}`
         assert.isNull(setUp?.setup ?? null)
         assert.isTrue(existsSync(join(scratchOf(worktree.path), '.gitignore')))
         assert.strictEqual(gitIn(worktree.path, 'status', '--porcelain', '--untracked-files=all'), '')
@@ -336,7 +336,7 @@ describe('a plain task', () => {
         (yield* notices(task.threadId)).map((notice) => [notice.title, notice.role]),
         [`This task’s work is on its branch ${worktree.branch}.`, 'aside'],
       )
-      const [fact] = yield* sql<{ payload: string }>`SELECT payload FROM record_events WHERE type = 'workspace.branched'`
+      const [fact] = yield* sql<{ payload: string }>`SELECT payload FROM record_events WHERE type = 'folder.branched'`
       assert.deepStrictEqual(JSON.parse(fact?.payload ?? '{}'), { from: null, to: worktree.branch })
       // The same lead, in the same folder: no other session took it over.
       const leads = yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${task.threadId}`
@@ -543,7 +543,7 @@ describe('a plain task', () => {
           title: 'Read the logs',
           plain: true,
         })
-        yield* sql`UPDATE workspaces SET state = 'preparing' WHERE task_id = ${created.taskId}`
+        yield* sql`UPDATE folders SET state = 'preparing' WHERE task_id = ${created.taskId}`
         return created.taskId
       }).pipe(Effect.provide(withQueries(file)))
       const state = yield* Effect.map(worktreeOf(made), (worktree) => worktree.state).pipe(Effect.provide(withQueries(file)))
@@ -633,7 +633,7 @@ describe('a plain task of several repositories', () => {
         plain: true,
       })
       const worktrees = yield* sql<{ path: string; branch: string }>`
-        SELECT w.path, w.branch FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+        SELECT w.path, w.branch FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
         WHERE w.task_id = ${created.taskId} ORDER BY b.created_at, b.rowid`
       const [api, web] = worktrees
       if (api === undefined || web === undefined) return assert.fail('no worktrees')
@@ -691,12 +691,12 @@ describe('a plain task of several repositories', () => {
         plain: true,
       })
       const [api, web] = yield* sql<{ id: string; path: string; branch: string }>`
-        SELECT w.id, w.path, w.branch FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+        SELECT w.id, w.path, w.branch FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
         WHERE w.task_id = ${created.taskId} ORDER BY b.created_at, b.rowid`
       if (api === undefined || web === undefined) return assert.fail('no worktrees')
       const said = Effect.map(notices(created.threadId), (all) => all.map((notice) => notice.title))
       // Git won't take web's name; its lead writes in api only. The task is a change, and its thread says web has no branch yet.
-      yield* sql`UPDATE workspaces SET branch = 'althar/no..dots' WHERE id = ${web.id}`
+      yield* sql`UPDATE folders SET branch = 'althar/no..dots' WHERE id = ${web.id}`
       writeFileSync(join(api.path, 'header.md'), 'A header.\n')
       assert.deepStrictEqual(yield* branchOnFirstWrite(created.taskId), [api.branch])
       assert.include(yield* said, `This task’s work is on its branch ${api.branch}. Couldn’t branch in web yet.`)
@@ -706,12 +706,12 @@ describe('a plain task of several repositories', () => {
       assert.lengthOf(yield* said, before)
       assert.isNull(gitIn(web.path, 'symbolic-ref', '-q', 'HEAD'))
       // Once git takes a name, web gets its branch, and the thread says so.
-      yield* sql`UPDATE workspaces SET branch = ${`${web.branch}-web`} WHERE id = ${web.id}`
+      yield* sql`UPDATE folders SET branch = ${`${web.branch}-web`} WHERE id = ${web.id}`
       assert.deepStrictEqual(yield* branchOnFirstWrite(created.taskId), [])
       assert.strictEqual(gitIn(web.path, 'symbolic-ref', '--short', 'HEAD'), `${web.branch}-web`)
       assert.include(yield* said, `This task’s work is on its branch ${web.branch}-web in web too now.`)
       const [left] = yield* sql<{ n: number }>`
-        SELECT count(*) AS n FROM workspaces WHERE task_id = ${created.taskId} AND branched_at IS NULL`
+        SELECT count(*) AS n FROM folders WHERE task_id = ${created.taskId} AND branched_at IS NULL`
       assert.strictEqual(left?.n, 0)
       // The coordinator hears nothing of it: the task is as it was.
       assert.notInclude(yield* news, created.slug)
@@ -739,13 +739,13 @@ describe('a plain task of several repositories', () => {
         'api: no branch yet: its lead has changed nothing in the repository',
       )
       // A name git won't take: nothing is made, and it is tried again at the next turn's end.
-      yield* sql`UPDATE workspaces SET branch = 'althar/no..dots' WHERE task_id = ${created.taskId}`
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId} LIMIT 1`
+      yield* sql`UPDATE folders SET branch = 'althar/no..dots' WHERE task_id = ${created.taskId}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId} LIMIT 1`
       writeFileSync(join(worktree?.path ?? '', 'notes.md'), 'Notes.\n')
       assert.deepStrictEqual(yield* branchOnFirstWrite(created.taskId), [])
       const [still] = yield* sql<{
         n: number
-      }>`SELECT count(*) AS n FROM workspaces WHERE task_id = ${created.taskId} AND branched_at IS NULL`
+      }>`SELECT count(*) AS n FROM folders WHERE task_id = ${created.taskId} AND branched_at IS NULL`
       assert.strictEqual(still?.n, 2)
     }).pipe(Effect.provide(withQueries())),
   )
@@ -919,7 +919,7 @@ describe('making a quick task a change', () => {
       })
       // Its thread says nothing of a branch that stays here.
       assert.notInclude(said.map((notice) => notice.title).join('\n'), `stays on ${thisDevice()}`)
-      const [branched] = yield* sql<{ payload: string }>`SELECT payload FROM record_events WHERE type = 'workspace.branched'`
+      const [branched] = yield* sql<{ payload: string }>`SELECT payload FROM record_events WHERE type = 'folder.branched'`
       assert.deepStrictEqual(JSON.parse(branched?.payload ?? '{}'), { from: null, to: worktree.branch, made: true })
       // A change now, but it built nothing: there is nothing to accept, so Done settles it as it is, with no pull request opened or merged.
       assert.isTrue(yield* tasks.markDone({ envelope: yield* Runtime.envelope('task.mark_done', { taskId: task.id }), taskId: task.id }))
@@ -1294,7 +1294,7 @@ describe('a prototype pointed at another branch while its lead works', () => {
       assert.notStrictEqual(gitIn((yield* worktreeOf(task.id)).path, 'rev-parse', 'HEAD'), cut)
       held.open('[lead:slowly]')
       yield* until(
-        sql<{ toward: string | null }>`SELECT toward FROM workspaces WHERE task_id = ${task.id}`,
+        sql<{ toward: string | null }>`SELECT toward FROM folders WHERE task_id = ${task.id}`,
         (rows) => rows[0]?.toward === 'release/0.12',
       )
       const worktree = yield* worktreeOf(task.id)
@@ -1335,7 +1335,7 @@ describe('a prototype pointed at another branch while its lead works', () => {
       )
       assert.strictEqual(readFileSync(join(worktree.path, 'local.env'), 'utf8'), 'mine\n')
       assert.strictEqual(gitIn(worktree.path, 'rev-parse', 'HEAD'), worktree.baseCommit)
-      const [now] = yield* sql<{ toward: string | null }>`SELECT toward FROM workspaces WHERE task_id = ${task.id}`
+      const [now] = yield* sql<{ toward: string | null }>`SELECT toward FROM folders WHERE task_id = ${task.id}`
       assert.isNull(now?.toward ?? null)
     }).pipe(Effect.provide(withQueries())),
   )

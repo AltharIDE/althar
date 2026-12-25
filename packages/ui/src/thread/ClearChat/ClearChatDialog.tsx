@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { Button } from '../../primitives/Button/Button'
 import { Choices } from '../../primitives/Choices/Choices'
@@ -7,39 +8,9 @@ import { Dialog } from '../../primitives/Dialog/Dialog'
 /** What clearing the chat takes: only the view, or the conversation the coordinator holds with it. */
 export type ClearKind = 'view' | 'forget'
 
-export interface ClearChatText {
-  title: string
-  /** What choosing to clear the view does, under the title. */
-  aboutView: string
-  /** What choosing to forget does. */
-  aboutForget: string
-  /** What is chosen. */
-  choice: string
-  view: string
-  viewNote: string
-  /** The view has nothing in it to clear. */
-  viewClear: string
-  forget: string
-  forgetNote: string
-  cancel: string
-  clearView: string
-  clearForget: string
-}
+export type ClearChatText = Words['kit']['thread']['clearChat']
 
-export const clearChatText: ClearChatText = {
-  title: 'Clear chat',
-  aboutView: 'Only the view is cleared. The coordinator keeps the conversation.',
-  aboutForget: 'The coordinator forgets this conversation. Its notes, tasks and errands stay.',
-  choice: 'What goes',
-  view: 'Clear only the view',
-  viewNote: 'The conversation stays here, a press away.',
-  viewClear: 'The view is already clear.',
-  forget: 'Forget the conversation too',
-  forgetNote: 'Can’t be undone.',
-  cancel: 'Cancel',
-  clearView: 'Clear the view',
-  clearForget: 'Clear and forget',
-}
+export const clearChatText: ClearChatText = words.kit.thread.clearChat
 
 export interface ClearChatDialogProps {
   /** The kind it opens on: the view, or, from the session's own controls, the conversation, so it reads as the warning it is. */

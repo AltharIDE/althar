@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus, tmpdir } from 'node:os'
@@ -8,6 +9,7 @@ import type { FakeService } from '@althar/connectors/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Fiber, Layer, Option, Tracer } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { vi } from 'vitest'
 
 import * as ApiModule from '../../src/api/api'
 import { Connections } from '../../src/connections/connections'
@@ -22,15 +24,36 @@ import { Sessions } from '../../src/sessions/sessions'
 import { recorder } from '../../src/store/threads/threads'
 import { UsageData } from '../../src/read/usage/usageData'
 import { fakeConnectors, HOST, runtime, until } from '../support/support'
+import type * as AtOnce from '../../src/kit/machine/atOnce'
 import { BUDGETS, counted, loop, type Row, table, timed } from './budgets'
+import { cardReads } from './cardReads'
 import { follows } from './follow'
 import { lag, type Priority, profiled, spans, spawns, stalledOn, stalls, stress, summary } from './load'
+import { objects, noted } from './objects'
 import { ended, git, history, idle, lengthen, lengthenCoordinator, type Made, onGitHub, ready, settled } from './seed'
 import { stormingAgents } from './storm'
 import type { Answer, WindowSetup, WindowStats } from './window'
 import { openWindows } from './windows'
 
 const { Queries } = QueriesModule
+
+/*
+ * Places among the agents at work, from `ALTHAR_PLACES` (the environment only: this is read before anything else is):
+ * unless it says, the test support's roomy machine's, which Althar's most at once caps at 16 (kit/machine/atOnce.ts).
+ * More stands for agents at work on the workspace's workers, whose streams come through this runtime all the same, as a
+ * team's do in the cloud. Places are taken as an agent starts: a run whose agents started as it seeded may give their
+ * sessions turns past them (a run of 12 agents with 4 places had 10.7 in a turn at once).
+ */
+vi.mock('../../src/kit/machine/atOnce', async (original) => {
+  const actual = await original<typeof AtOnce>()
+  const places = Number(process.env.ALTHAR_PLACES ?? '0')
+  if (!(places > 0)) return actual
+  return {
+    ...actual,
+    atOnceFor: (machine: AtOnce.Machine) => ({ ...actual.atOnceFor(machine), count: places }),
+    clamp: (count: number) => Math.max(1, Math.floor(count)),
+  }
+})
 /** The lane reads behind a screen queue in (api/api.ts `Behind`), as the app gives it: a commit from before had none, so none. */
 const behind = ((ApiModule as Partial<typeof ApiModule>).Behind?.layer ?? Layer.empty) as typeof ApiModule.Behind.layer
 
@@ -78,7 +101,10 @@ const file = join(import.meta.dirname, '../../test-results/responsiveness-run.js
 const kept: Readonly<Record<string, string>> = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>) : {}
 const setting = (name: string, otherwise: string) => process.env[name] ?? kept[name] ?? otherwise
 
-const PHASES = setting('ALTHAR_PHASES', 'idle,load').split(',') as ReadonlyArray<'idle' | 'load' | 'load-bg'>
+// None (`ALTHAR_PHASES=`) for a run of the ramp alone.
+const PHASES = setting('ALTHAR_PHASES', 'idle,load')
+  .split(',')
+  .filter((one) => one !== '') as ReadonlyArray<'idle' | 'load' | 'load-bg'>
 const REPEATS = Number(setting('ALTHAR_REPEATS', '6'))
 const PRESSES = Number(setting('ALTHAR_PRESSES', String(REPEATS)))
 const SHIPS = Number(setting('ALTHAR_SHIPS', '3'))
@@ -98,6 +124,50 @@ const WINDOWS = Math.max(1, Number(setting('ALTHAR_WINDOWS', '2')))
 const EDGE = setting('ALTHAR_EDGE', '1')
 /** Agents at work at once, each in a task of its own. */
 const AGENTS = Number(setting('ALTHAR_AGENTS', '8'))
+/**
+ * Projects in the runtime, each a repository of its own on the fake GitHub with its own coordinator; the agents' tasks
+ * are shared among them as evenly as they go, and the first holds the rest: the long task, the presses', Ship's, Done's
+ * and the settled ones.
+ */
+const PROJECTS = Math.max(1, Number(setting('ALTHAR_PROJECTS', '1')))
+/**
+ * Steps of agents at work before the phases, idle: so many of them at once (`8,40,160`), each step for `RAMP_SECONDS`
+ * with nothing else pressed but a rename, a board and a task opened again once a second, the windows following the
+ * feed. Where the loop and the calls leave their budgets says how many agents a runtime holds. None unless said.
+ */
+const RAMP = setting('ALTHAR_RAMP', '')
+  .split(',')
+  .filter((one) => one !== '')
+  .map(Number)
+const RAMP_SECONDS = Number(setting('ALTHAR_RAMP_SECONDS', '30'))
+/**
+ * What each step times once a second (`ALTHAR_RAMP_PROBES`): a rename, a board read and a task opened again. Each waits for the
+ * one before, so where a board read takes minutes, leave it out and the step keeps its length; the windows read the board still.
+ */
+const RAMP_PROBES = new Set(setting('ALTHAR_RAMP_PROBES', 'rename,board,task').split(','))
+/**
+ * Each step again with the windows still (`ALTHAR_RAMP_STILL=1`), as `ramp-<n>-still`: they hear the feed and the probes
+ * are made, but no window reads a screen again. The agents run on the runtime's thread (in process), so what the step
+ * costs without the windows' reads is what the agents and the feed cost; the difference is what the windows add.
+ */
+const RAMP_STILL = setting('ALTHAR_RAMP_STILL', '0') === '1'
+/**
+ * A command that keeps the steps' times to the run alone, on a machine others share (`ALTHAR_RAMP_QUIET`): run with
+ * `wait` before each step, it returns once nothing else is at work; with `since <ms>` after, it fails where something
+ * else was, and the step is taken again, at most three times in all. None unless said.
+ */
+const RAMP_QUIET = setting('ALTHAR_RAMP_QUIET', '')
+/** Whether `ALTHAR_RAMP_QUIET` answered with success, given these words. */
+const quietly = (words: string) =>
+  Effect.promise(
+    () => new Promise<boolean>((resolve) => execFile('bash', ['-c', `${RAMP_QUIET} ${words}`], (error) => resolve(error === null))),
+  )
+/** Count what Queries reads besides the store (cardReads.ts): a run that counts, not one that times. */
+const COUNT_READS = setting('ALTHAR_COUNT_READS', '0') === '1'
+/** The project as the objects a client would hold, read and weighed once the store is made (objects.ts). */
+const OBJECTS = setting('ALTHAR_OBJECTS', '0') === '1'
+/** The project's notes, written where it has none, for the objects to weigh. */
+const NOTES = Number(setting('ALTHAR_NOTES', '40'))
 /** Tasks open: the long one, Ship's, the presses', the agents' and Done's for each phase. The rest of the 400 settled. */
 const OPEN = 3 + AGENTS + DONES * PHASES.length
 const SETTLED = Number(setting('ALTHAR_SETTLED', String(Math.max(0, Number(setting('ALTHAR_TASKS', '400')) - OPEN))))
@@ -133,7 +203,7 @@ const say = (...what: ReadonlyArray<unknown>) =>
 /**
  * Statements the runtime runs for what the run counts, where no span names it: the card watcher's look at what changed,
  * once a round at 9cde0f5 (Queries `cardsMoved`); and the first a card worked out runs, wherever it is worked out (a
- * board, the home, an item, the watcher), at 9cde0f5 and since (Queries `cardFor`), so cards count alike on both.
+ * board, the workspace, an item, the watcher), at 9cde0f5 and since (Queries `cardFor`), so cards count alike on both.
  */
 const SIGNATURES = {
   cardRound: /^sql:\s+SELECT c\.cursor, c\.project_id, CASE c\.aggregate_type WHEN 'task'/,
@@ -178,13 +248,15 @@ const STATEMENTS = /^sql:(?!.*AS probe FROM change_log)(?!.*count\(\*\) AS n FRO
 const store = join(mkdtempSync(join(tmpdir(), 'althar-responsive-')), 'althar.sqlite')
 const traced = spans()
 const started = spawns()
+/** What Queries reads besides the store, where the run counts it. */
+const counting = COUNT_READS ? cardReads() : undefined
 /** No wait on the host while the store is made: making it would take minutes more. */
 let hostMs = 0
 
 /** The runtime's services as the app makes them for its windows (api/api.ts `services`), the agents playing `[storm]` turns. */
 const runtimeWith = (github: FakeService) =>
   Layer.mergeAll(Nudges.layer, UsageData.layer, Folders.layer, behind).pipe(
-    Layer.provideMerge(Queries.layer),
+    Layer.provideMerge(counting === undefined ? Queries.layer : Queries.layer.pipe(Layer.provide(counting.layer))),
     Layer.provideMerge(
       runtime(
         store,
@@ -247,11 +319,138 @@ const followed = (seen: ReadonlyArray<WindowStats>) => {
 /** The windows' whole reads, as against those of an item or a thread's head. */
 const WHOLE = ['projects', 'home', 'board', 'edge.home', 'coordinator.whole', 'connections', 'rules', 'automations']
 
+/** The runtime's spans for the reads the windows call, by the call's name. */
+const READ_CALLS = /^(Get|List|Search)[A-Za-z]+$/
+
+/**
+ * What each window was sent and read for the changes it heard, and how soon: how many of its own reads each change cost,
+ * what it was sent a minute (its watch's events and its reads' answers, as JSON), and the time from each change, as the
+ * change feed dates it in the transaction that makes it, to the window hearing it, and to each of its screens having
+ * read it (its read answered).
+ */
+const synced = (seen: ReadonlyArray<WindowStats>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    let low = Number.POSITIVE_INFINITY
+    let high = 0
+    for (const window of seen)
+      for (const [cursor] of [...window.heard, ...Object.values(window.shown).flat()]) {
+        low = Math.min(low, cursor)
+        high = Math.max(high, cursor)
+      }
+    const dated =
+      high === 0
+        ? []
+        : yield* sql<{
+            cursor: number
+            changedAt: string
+          }>`SELECT cursor, changed_at FROM change_log WHERE cursor BETWEEN ${low} AND ${high}`
+    const at = new Map(dated.map((row) => [row.cursor, Date.parse(row.changedAt)]))
+    const after = (list: ReadonlyArray<readonly [number, number]>) =>
+      summary(
+        list.flatMap(([cursor, when]) => {
+          const then = at.get(cursor)
+          return then === undefined ? [] : [when - then]
+        }),
+      )
+    return seen.map((window) => {
+      const minutes = window.ms / 60_000
+      const changes = sum(Object.values(window.changed))
+      const reads = sum(Object.values(window.reads).map((list) => list.length))
+      const watched = sum(Object.values(window.watched).map((one) => one.bytes))
+      const answered = sum(Object.values(window.readBytes))
+      return {
+        name: window.name,
+        changes,
+        reads,
+        readsPerChange: reads / Math.max(1, changes),
+        itemsPerChange: sum(Object.values(window.items)) / Math.max(1, changes),
+        sentKbPerMinute: watched / 1000 / minutes,
+        readKbPerMinute: answered / 1000 / minutes,
+        kbPerMinute: (watched + answered) / 1000 / minutes,
+        heard: after(window.heard),
+        shown: Object.fromEntries(Object.entries(window.shown).map(([what, list]) => [what, after(list)])),
+      }
+    })
+  })
+
+type Synced = Effect.Success<ReturnType<typeof synced>>
+
+/** The rows of what the windows were sent and how soon, with no budget: a change is on every screen within 100 ms, as the plan holds it, once objects are sent. */
+const syncRows = (phase: string, sync: Synced): ReadonlyArray<Row> =>
+  sync.flatMap((window) => [
+    counted(
+      phase,
+      'sync',
+      `${window.name} reads per change`,
+      window.readsPerChange,
+      'n',
+      `${window.reads} reads, ${window.changes} changes`,
+    ),
+    counted(phase, 'sync', `${window.name} items per change`, window.itemsPerChange, 'n'),
+    counted(
+      phase,
+      'sync',
+      `${window.name} KB a minute`,
+      window.kbPerMinute,
+      'KB/min',
+      `${Math.round(window.sentKbPerMinute)} sent, ${Math.round(window.readKbPerMinute)} read`,
+    ),
+    timed(
+      phase,
+      'sync',
+      `${window.name} change heard`,
+      window.heard,
+      null,
+      'from when the change was noted (its changed_at, stamped as the ledger notes it, before its commit) to the window',
+    ),
+    ...Object.entries(window.shown).map(([what, lag]) =>
+      timed(
+        phase,
+        'sync',
+        `${window.name} change shown, ${what}`,
+        lag,
+        null,
+        'from when the first change it shows was noted to its read answered; the plan holds 100 ms',
+      ),
+    ),
+  ])
+
+/** How busy the store was, and what it read for the windows, a second, from the spans since they were cleared. */
+const runtimeRows = (phase: string, seconds: number, agents: number): ReadonlyArray<Row> => {
+  const commits = traced.commits()
+  const calls = traced.count(READ_CALLS)
+  const statements = traced.count(STATEMENTS)
+  return [
+    counted(
+      phase,
+      'store',
+      'commits',
+      commits.all / seconds,
+      '/s',
+      `${commits.transactions} transactions, ${commits.alone} writes alone; ${commits.readOnly} that only read left out`,
+    ),
+    counted(phase, 'store', 'commits per agent-minute', (commits.all / Math.max(1, agents)) * (60 / seconds), 'n'),
+    counted(phase, 'store', 'statements', statements.n / seconds, '/s'),
+    counted(phase, 'store', 'statement ms', statements.ms / seconds, 'ms/s'),
+    counted(phase, 'store', 'read calls', calls.n / seconds, '/s'),
+    counted(phase, 'store', 'read call ms', calls.ms / seconds, 'ms/s', 'the runtime’s time on the windows’ reads, waits included'),
+  ]
+}
+
+/** The change feed's rows per agent-minute, by what changed. */
+const perAgentRows = (phase: string, feed: Readonly<Record<string, number>>, seconds: number, agents: number): ReadonlyArray<Row> => [
+  counted(phase, 'per agent', 'change log rows a minute', (sum(Object.values(feed)) / Math.max(1, agents)) * (60 / seconds), 'n'),
+  ...Object.entries(feed).map(([type, n]) =>
+    counted(phase, 'per agent', `${type} rows a minute`, (n / Math.max(1, agents)) * (60 / seconds), 'n'),
+  ),
+]
+
 describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('the runtime under load', () => {
   it.live(
     'answers the window as quickly busy as idle',
     () => {
-      const { working: checkout, bare, github } = onGitHub(() => hostMs)
+      const { working: checkout, bare, github, checkouts } = onGitHub(() => hostMs, PROJECTS)
       return Effect.gen(function* () {
         const connections = yield* Connections
         const instance = yield* Instance
@@ -267,15 +466,22 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
         yield* connections.connectToken({ product: 'github', token: 't', actorId: instance.personId, webUrl: HOST })
         const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: checkout })
         const projectId = project.projectId
+        const others: Array<string> = []
+        for (const path of checkouts.slice(1))
+          others.push((yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path })).projectId)
+        /** How many of the agents work in each project: as evenly as they go, the first project's first. */
+        const share = (at: number) => Math.floor(AGENTS / PROJECTS) + (at < AGENTS % PROJECTS ? 1 : 0)
         const seeding = performance.now()
-        const made = yield* ready(projectId, 3 + AGENTS)
-        const [long, shipped, pressed, ...agents] = made
+        const made = yield* ready(projectId, 3 + share(0))
+        const [long, shipped, pressed, ...first] = made
         if (long === undefined || shipped === undefined || pressed === undefined) return assert.fail('no tasks')
+        const agents = [...first]
+        for (const [at, other] of others.entries()) agents.push(...(yield* ready(other, share(at + 1))))
         const doneable = DONES > 0 ? yield* ready(projectId, DONES * PHASES.length, true) : []
         yield* lengthen(long.threadId, ITEMS, TURNS)
         const old = yield* settled(long, SETTLED)
         if (SESSIONS > 0 && SETTLED > 0) yield* ended(long, SESSIONS)
-        const { cardEvery } = yield* lengthenCoordinator(projectId, COORDINATOR_ITEMS, [
+        const { cardEvery, threadId: coordinatorThread } = yield* lengthenCoordinator(projectId, COORDINATOR_ITEMS, [
           ...made.map((one) => one.taskId),
           ...doneable.map((one) => one.taskId),
           ...old,
@@ -284,7 +490,9 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
         hostMs = HOST_MS
         const page = yield* queries.coordinator(projectId)
         const seeded = {
-          tasks: made.length + doneable.length + old.length,
+          projects: PROJECTS,
+          agents: agents.length,
+          tasks: made.length + doneable.length + old.length + agents.length - first.length,
           open: made.length + doneable.length,
           items: ITEMS,
           turns: TURNS,
@@ -297,6 +505,35 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
           seconds: Math.round((performance.now() - seeding) / 1000),
         }
         say('seeded', seeded)
+
+        // The project as the objects a client would hold: read through today's queries, and as encoded JSON, and weighed.
+        if (OBJECTS) {
+          yield* noted(projectId, instance.personId, NOTES)
+          const held = yield* objects(projectId, coordinatorThread)
+          results.objects = held
+          say('objects', held)
+          rows.push(
+            counted('objects', 'objects', 'objects', held.objects, 'n', `${held.threads} threads, ${held.pages} pages of them`),
+            counted('objects', 'objects', 'JSON', held.jsonBytes / 1e6, 'MB'),
+            counted('objects', 'objects', 'held decoded', held.heapBytes / 1e6, 'MB', 'the heap they take, read back from their store'),
+            counted('objects', 'objects', 'their store', held.storeBytes / 1e6, 'MB'),
+            counted('objects', 'objects', 'read through queries', held.throughQueriesMs, 'ms'),
+            counted(
+              'objects',
+              'objects',
+              'read as objects',
+              held.fromObjectsMs.p50,
+              'ms',
+              `the middle of 5; ${held.fromObjectsMs.min} to ${held.fromObjectsMs.max}`,
+            ),
+            ...Object.entries(held.byKind).flatMap(([kind, one]) => [
+              counted('objects', kind, 'n', one.n, 'n'),
+              counted('objects', kind, 'JSON', one.jsonBytes / 1000, 'KB', `${one.meanBytes} B each, at most ${one.maxBytes}`),
+              counted('objects', kind, 'held decoded', one.heapBytes / 1000, 'KB'),
+              counted('objects', kind, 'read through queries', one.readThroughQueriesMs, 'ms'),
+            ]),
+          )
+        }
 
         // What each read starts, with nothing else at work: the git commands and the statements a read runs.
         yield* Effect.sleep(Duration.seconds(3))
@@ -317,7 +554,7 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
         say('quiet', quiet)
 
         // The windows: the first on the project's screen, its board and its coordinator's thread, the second on the long
-        // task's, and so on, each with the projects in its sidebar and the home held off screen; and the edge.
+        // task's, and so on, each with the projects in its sidebar and the workspace held off screen; and the edge.
         const setups: Array<WindowSetup> = Array.from({ length: WINDOWS }, (_, index) => ({
           name: `window-${index + 1}`,
           kind: 'window' as const,
@@ -347,6 +584,93 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
           windows.call(0, method, { commandId: commandId(), ...payload }, want)
         const read = (method: string, payload?: unknown, want = false) => windows.call(0, method, payload, want)
 
+        // Agents at work in steps, idle, with only a rename, a board and a task opened again once a second besides.
+        const plan = RAMP.flatMap((step) => (RAMP_STILL ? [[step, false] as const, [step, true] as const] : [[step, false] as const]))
+        const tries = new Map<string, number>()
+        for (let next = 0; next < plan.length; next += 1) {
+          const [step, still] = plan[next]!
+          const phase = still ? `ramp-${step}-still` : `ramp-${step}`
+          const at = agents.slice(0, step)
+          if (RAMP_QUIET !== '') yield* quietly('wait')
+          const wall = Date.now()
+          yield* windows.still(still)
+          yield* windows.stats(true)
+          counting?.read(true)
+          traced.clear()
+          started.clear()
+          const from = yield* queries.cursor
+          const delay = lag()
+          const busy = yield* Effect.forkChild(working(at.map((one) => one.threadId)))
+          const began = performance.now()
+          const times = new Map<string, Array<number>>()
+          const atWork: Array<number> = []
+          const probe = (what: string, answer: Answer) => {
+            if (answer.ms !== undefined) times.set(what, [...(times.get(what) ?? []), answer.ms])
+          }
+          for (let index = 0; performance.now() - began < RAMP_SECONDS * 1000; index += 1) {
+            const tick = performance.now()
+            if (RAMP_PROBES.has('rename'))
+              probe('rename', yield* press('RenameTask', { taskId: pressed.taskId, title: `Pressed, ${phase} ${index}` }))
+            if (RAMP_PROBES.has('board')) probe('board', yield* read('GetBoard', { projectId }))
+            if (RAMP_PROBES.has('task')) probe('task open again', yield* read('GetThread', { threadId: long.threadId }))
+            atWork.push(sum(yield* Effect.forEach(at, (one) => Effect.map(sessions.busy(one.threadId), (working) => (working ? 1 : 0)))))
+            const left = 1000 - (performance.now() - tick)
+            if (left > 0) yield* Effect.sleep(Duration.millis(left))
+          }
+          const loopDelay = delay.read()
+          yield* Fiber.interrupt(busy)
+          const seconds = (performance.now() - began) / 1000
+          const to = yield* queries.cursor
+          const feed = yield* feedSince(from)
+          const seen = yield* windows.stats(true)
+          const sync = yield* synced(seen)
+          const cards = cardsWorkedOut()
+          const inTurn = sum(atWork) / Math.max(1, atWork.length)
+          const measured = {
+            agents: step,
+            atWork: Math.round(inTurn * 10) / 10,
+            seconds: Math.round(seconds),
+            feed,
+            rows: to - from,
+            commits: traced.commits(),
+            cards: cards.n,
+            reads: Object.fromEntries([...times].map(([what, list]) => [what, summary(list)])),
+            eventLoopDelay: loopDelay,
+            sync,
+            spans: traced.top(20),
+            spawned: started.top(10),
+            ...(counting === undefined ? {} : { cardReads: counting.read(true) }),
+          }
+          const tried = (tries.get(phase) ?? 0) + 1
+          tries.set(phase, tried)
+          if (RAMP_QUIET !== '' && tried < 3 && !(yield* quietly(`since ${wall}`))) {
+            say(`${phase}: something else was at work, so it is taken again`)
+            for (const one of at) yield* idle(one.threadId)
+            yield* Effect.sleep(Duration.seconds(2))
+            next -= 1
+            continue
+          }
+          results[phase] = { ...measured, tries: tried }
+          say(JSON.stringify({ phase, tries: tried, ...measured }, null, 1))
+          rows.push(
+            ...loop(phase, 'loop', loopDelay),
+            timed(phase, 'command', 'rename', summary(times.get('rename') ?? [])),
+            timed(phase, 'read', 'board', summary(times.get('board') ?? [])),
+            timed(phase, 'read', 'task open again', summary(times.get('task open again') ?? [])),
+            counted(phase, 'activity', 'agents given work', step, 'n'),
+            counted(phase, 'activity', 'agents in a turn', inTurn, 'n', 'the mean of a look each second'),
+            counted(phase, 'activity', 'change log rows', (to - from) / seconds, '/s'),
+            counted(phase, 'activity', 'cards worked out', cards.n / seconds, '/s'),
+            ...runtimeRows(phase, seconds, inTurn),
+            ...perAgentRows(phase, feed, seconds, inTurn),
+            ...syncRows(phase, sync),
+          )
+          // Their turns over, before the next step is timed.
+          for (const one of at) yield* idle(one.threadId)
+          yield* Effect.sleep(Duration.seconds(2))
+        }
+        yield* windows.still(false)
+
         for (const [at, phase] of PHASES.entries()) {
           const load =
             phase === 'idle' ? undefined : stress(phase === 'load-bg' ? ('background' satisfies Priority) : 'normal', CORES, DISKS)
@@ -358,6 +682,7 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
           yield* windows.stats(true)
           traced.clear()
           started.clear()
+          counting?.read(true)
           const from = yield* queries.cursor
           const began = performance.now()
           const delay = lag()
@@ -482,7 +807,7 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
             })
             if (!live) yield* Effect.ignore(sessions.startLast(shipped.threadId))
             yield* until(
-              sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE task_id = ${shipped.taskId}`,
+              sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE task_id = ${shipped.taskId}`,
               (rows) => rows[0]?.heldAt != null,
               'the commit held',
             )
@@ -517,6 +842,9 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
           const to = yield* queries.cursor
           const feed = yield* feedSince(from)
           const seen = yield* windows.stats(true)
+          const sync = yield* synced(seen)
+          const commits = traced.commits()
+          const cardRead = counting?.read(true)
           const reads = followed(seen)
           const named = traced.named()
           const phaseSpans = traced.top(30)
@@ -561,6 +889,9 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
               named: Object.fromEntries(Object.entries(named).map(([name, list]) => [name, summary(list)])),
             },
             amplification,
+            sync,
+            commits,
+            ...(cardRead === undefined ? {} : { cardReads: cardRead }),
             eventLoopDelay: loopDelay,
             spans: phaseSpans,
             spawned: phaseSpawns,
@@ -633,6 +964,13 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
           rows.push(timed(phase, 'command', 'ship up', summary(up), null, 'to its commit on the host'))
           for (const what of [...reads.keys()].sort()) rows.push(timed(phase, 'window', what, summary(reads.get(what) ?? [])))
           rows.push(...loop(phase, 'loop', loopDelay))
+          rows.push(
+            ...runtimeRows(phase, seconds, agents.length),
+            ...perAgentRows(phase, feed, seconds, agents.length),
+            ...syncRows(phase, sync),
+          )
+          if (cardRead !== undefined)
+            for (const [what, n] of Object.entries(cardRead)) rows.push(counted(phase, 'reads besides the store', what, n / seconds, '/s'))
           rows.push(counted(phase, 'activity', 'agents at work', agents.length, 'n'))
           rows.push(counted(phase, 'activity', 'change log rows', per(to - from), '/s'))
           rows.push(counted(phase, 'activity', 'card notifies', per(feed.card ?? 0), '/s'))
@@ -681,9 +1019,9 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
             const streamed = window.watched.Streaming ?? { n: 0, bytes: 0 }
             const all = Object.values(window.watched)
             rows.push(counted(phase, 'fan-out', `${window.name} events`, sum(all.map((one) => one.n)) / (window.ms / 1000), '/s'))
-            rows.push(counted(phase, 'fan-out', `${window.name} KB`, sum(all.map((one) => one.bytes)) / 1024 / (window.ms / 1000), 'KB/s'))
+            rows.push(counted(phase, 'fan-out', `${window.name} KB`, sum(all.map((one) => one.bytes)) / 1000 / (window.ms / 1000), 'KB/s'))
             rows.push(counted(phase, 'fan-out', `${window.name} streaming events`, streamed.n / (window.ms / 1000), '/s'))
-            rows.push(counted(phase, 'fan-out', `${window.name} streaming KB`, streamed.bytes / 1024 / (window.ms / 1000), 'KB/s'))
+            rows.push(counted(phase, 'fan-out', `${window.name} streaming KB`, streamed.bytes / 1000 / (window.ms / 1000), 'KB/s'))
             if (window.broke !== null) rows.push(counted(phase, 'fan-out', `${window.name} broke`, 1, 'n', window.broke.slice(0, 80)))
           }
           if (amplification === undefined)
@@ -728,6 +1066,14 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
           windows: WINDOWS,
           edge: EDGE,
           agents: AGENTS,
+          projects: PROJECTS,
+          places: Number(process.env.ALTHAR_PLACES ?? '0') || null,
+          ramp: RAMP,
+          rampSeconds: RAMP_SECONDS,
+          rampProbes: [...RAMP_PROBES],
+          rampStill: RAMP_STILL,
+          rampQuiet: RAMP_QUIET !== '',
+          countReads: COUNT_READS,
           storm: { calls: CALLS, chunks: CHUNKS, size: SIZE, every: EVERY },
           burst: BURST,
           stress: { cores: CORES, disks: DISKS },
@@ -754,6 +1100,8 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
       }).pipe(
         Effect.scoped,
         Effect.provide(runtimeWith(github)),
+        // The time, where the run counts its reads: every fiber's clock, made from this one's.
+        (effect) => (counting === undefined ? effect : counting.clock(effect)),
         // Its store goes once the runtime has closed it: hundreds of MB at the person's size.
         Effect.ensuring(Effect.sync(() => rmSync(dirname(store), { recursive: true, force: true }))),
       )

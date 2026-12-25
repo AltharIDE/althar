@@ -17,7 +17,7 @@ export const testWorkerCopy = <E>(
   api: SnapshotClient<E>,
   input: WorkerSnapshotRequest,
   into: string,
-  workspaceId: string | undefined,
+  folderId: string | undefined,
   program: { readonly command: string; readonly args: ReadonlyArray<string> },
 ) =>
   Effect.gen(function* () {
@@ -28,9 +28,9 @@ export const testWorkerCopy = <E>(
           api.ReleaseWorkerSnapshot({ id: snapshot.id }).pipe(Effect.interruptible, Effect.timeoutOption('3 seconds'), Effect.ignore),
         )
         if (snapshot.projectId !== input.projectId || snapshot.taskId !== input.taskId || snapshot.source !== input.source)
-          return yield* Effect.fail(new Error('The home returned a snapshot for a different task.'))
+          return yield* Effect.fail(new Error('The workspace returned a snapshot for a different task.'))
         const repository =
-          workspaceId === undefined ? snapshot.repositories[0] : snapshot.repositories.find((repo) => repo.workspaceId === workspaceId)
+          folderId === undefined ? snapshot.repositories[0] : snapshot.repositories.find((repo) => repo.folderId === folderId)
         if (repository === undefined) return yield* Effect.fail(new Error('That repository is not part of the worker copy.'))
         const path = yield* Effect.tryPromise({
           try: (signal) =>

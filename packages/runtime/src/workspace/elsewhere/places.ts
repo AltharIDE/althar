@@ -4,7 +4,7 @@ import type { OtherTool } from '@althar/domain'
 
 /*
  * Where each other tool keeps its work on this computer, as its own code
- * says (docs/decisions/workspaces-and-runs.md, "Bringing in other tools'
+ * says (docs/decisions/folders-and-runs.md, "Bringing in other tools'
  * work"), read with the variables each honours. Nothing here reads a file:
  * it only says where to look, so a test points it at a home of its own.
  *

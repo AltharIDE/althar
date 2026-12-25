@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { createRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { useEffect } from 'react'
 
@@ -22,9 +23,7 @@ import s from './PageTab.module.css'
  * there before it shows it, or goes back.
  */
 
-export const text = {
-  comments: 'Comments for the conversation',
-} as const
+export const text = words.app.projects.pageTab
 
 /** Back beside the conversation the page came from: its task, or its project's conversation. */
 const toOrigin = (navigate: ReturnType<typeof useNavigate>, origin: Origin) =>

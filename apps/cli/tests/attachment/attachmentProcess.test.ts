@@ -13,7 +13,7 @@ import { Effect, Layer } from 'effect'
 import { runAttachment } from '../../src/attachment/attachment'
 import { Readable } from 'node:stream'
 
-it.live('attaches the built CLI to an already locked profile and disconnects on quit or SIGINT without stopping the home', () =>
+it.live('attaches the built CLI to an already locked profile and disconnects on quit or SIGINT without stopping the workspace', () =>
   Effect.scoped(
     Effect.gen(function* () {
       const root = mkdtempSync(join(tmpdir(), 'althar-cli-process-'))
@@ -40,10 +40,10 @@ it.live('attaches the built CLI to an already locked profile and disconnects on 
       })
       const project = yield* host.openProject(repo)
       const endpoint = yield* host.listenLocal(profile)
-      const { api } = yield* apiClient(yield* openLocalConnection(profile, endpoint.homeId))
+      const { api } = yield* apiClient(yield* openLocalConnection(profile, endpoint.workspaceId))
       let inspected = ''
       yield* runAttachment(
-        { command: 'inspect', target: { kind: 'local', profile, homeId: endpoint.homeId }, json: false },
+        { command: 'inspect', target: { kind: 'local', profile, workspaceId: endpoint.workspaceId }, json: false },
         {
           input: Readable.from([]),
           write: (text) =>
@@ -53,7 +53,7 @@ it.live('attaches the built CLI to an already locked profile and disconnects on 
         },
       )
       assert.include(inspected, project.projectId)
-      assert.include(inspected, endpoint.homeId)
+      assert.include(inspected, endpoint.workspaceId)
       const task = yield* api.CreateTask({ commandId: `cmd_${'1'.repeat(32)}`, projectId: project.projectId, title: 'Keep working' })
       const run = (args: ReadonlyArray<string>) =>
         Effect.gen(function* () {
@@ -85,8 +85,12 @@ it.live('attaches the built CLI to an already locked profile and disconnects on 
         })
       const inspect = yield* run(['inspect', '--profile', profile, '--json'])
       assert.strictEqual(yield* Effect.promise(() => inspect.closed), 0, inspect.error())
-      assert.strictEqual(JSON.parse(inspect.output()).info.identity.homeId, endpoint.homeId)
-      const interactive = yield* run(['attach', '--profile', profile, '--home', endpoint.homeId, '--thread', task.threadId])
+      // Printed by the key every release printed it by, as althar-host status --json does.
+      const printed = JSON.parse(inspect.output()) as { info: { identity: Record<string, unknown>; positions: Record<string, unknown> } }
+      assert.strictEqual(printed.info.identity.homeId, endpoint.workspaceId)
+      assert.notProperty(printed.info.identity, 'workspaceId')
+      assert.strictEqual(printed.info.positions.homeId, endpoint.workspaceId)
+      const interactive = yield* run(['attach', '--profile', profile, '--workspace', endpoint.workspaceId, '--thread', task.threadId])
       interactive.child.stdin.end('/allow\n/quit\n')
       assert.strictEqual(yield* Effect.promise(() => interactive.closed), 0, interactive.error())
       assert.include(interactive.output(), 'can’t answer permissions')

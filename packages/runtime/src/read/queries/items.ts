@@ -197,6 +197,10 @@ const decodeModelMove = Schema.decodeUnknownOption(ModelMoveItem.fields.content)
 const decodeMergeLine = Schema.decodeUnknownOption(MergeLineItem.fields.content)
 /** What a notice offers: parts kept as a preset, or a review a lead or the coordinator offered a task, which its buttons answer. */
 const decodeNoticeOffer = Schema.decodeUnknownOption(NoticeItem.fields.content.fields.offer)
+/** The step of the work a notice marks, which draws it as a row of its own; one kept short of what the row says is a plain line. */
+const decodeNoticeStep = Schema.decodeUnknownOption(NoticeItem.fields.content.fields.step)
+/** The words of a notice that are links: none where what was kept doesn't read as them. */
+const decodeNoticeLinks = Schema.decodeUnknownOption(NoticeItem.fields.content.fields.links)
 
 /**
  * A stored item as the contract has it: each kind with its own content. A
@@ -317,6 +321,8 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
       if (content.situation !== undefined) return undefined
       // Likewise the coordinator's receipt of a denial, kept by older threads.
       if (title.startsWith('Denied ') && description.startsWith('By the coordinator:') && content.about === 'permission') return undefined
+      const links = Option.getOrUndefined(decodeNoticeLinks(content.links)) ?? []
+      const logs = logsShown(content.logs)
       return {
         ...base,
         kind: 'notice',
@@ -325,6 +331,9 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
           severity: severity === 'error' || severity === 'warning' ? severity : 'info',
           title,
           description: description === '' ? null : description,
+          ...(content.copy?.key === undefined
+            ? {}
+            : { copy: { key: content.copy.key, ...(content.copy.with === undefined ? {} : { with: content.copy.with }) } }),
           ...(isRole(role) ? { role } : {}),
           ...(role === 'compacted' ? compactionOf(content.compaction) : {}),
           ...(failure === undefined || failure === '' ? {} : { failure }),
@@ -333,6 +342,16 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
             : {
                 task: { taskId: content.task.taskId, slug: content.task.slug, title: content.task.title, threadId: content.task.threadId },
               }),
+          // What it is built on, folded under it: the host's answer, what a command printed, the ends of failed checks' logs. What
+          // an errand has left to merge (`errand`) stays here: one on hold doesn't hear of a merge the person made by hand, so the
+          // merging line would say a merged pull request still waits.
+          ...(content.details === undefined || content.details === '' ? {} : { details: content.details }),
+          ...(logs.length === 0 ? {} : { logs }),
+          ...(links.length === 0 ? {} : { links }),
+          ...Option.match(decodeNoticeStep(content.step), {
+            onNone: () => ({}),
+            onSome: (step) => (step === undefined ? {} : { step }),
+          }),
           ...Option.match(decodeNoticeOffer(content.offer), {
             onNone: () => ({}),
             onSome: (offer) => (offer === undefined ? {} : { offer }),
@@ -405,6 +424,7 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
             canvasKind === 'boards'
               ? canvasKind
               : 'html',
+          ...(content.entry == null ? {} : { entry: content.entry }),
           version: content.version ?? 1,
           note: note === '' ? null : note,
           action: content.action === 'opened' ? 'opened' : 'published',
@@ -447,10 +467,12 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
     }
     case 'arrival': {
       const content = contentOf('arrival', row.content) ?? {}
-      const { verdict } = content
+      const { verdict, bot } = content
       const product = PRODUCTS.find((candidate) => candidate === content.source)
       const kinds = ['comment', 'review', 'checks', 'merged', 'closed', 'ready'] as const
       const what = kinds.find((candidate) => candidate === content.kind)
+      const named = (names: ReadonlyArray<unknown> | undefined) => (names ?? []).filter((name): name is string => typeof name === 'string')
+      const optional = named(content.optional)
       if (product === undefined || what === undefined) return undefined
       return {
         ...base,
@@ -466,10 +488,13 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
           line: content.line ?? null,
           passed: content.passed ?? null,
           failed: content.failed ?? null,
-          failing: (content.failing ?? []).filter((name): name is string => typeof name === 'string'),
+          failing: named(content.failing),
+          ...(optional.length === 0 ? {} : { optional }),
           logs: logsShown(content.logs),
           url: content.url || null,
           outsider: content.outsider === true,
+          // Only one known by its login can be trusted.
+          ...(bot?.login ? { bot: { login: bot.login, name: bot.name || bot.login, trusted: bot.trusted === true } } : {}),
         },
       }
     }
@@ -617,7 +642,7 @@ export const itemReads = ({ run, onReaders, itemRows, worktreesOf }: QueriesKit,
         ? worktrees.find((worktree) => path === worktree.path || path.startsWith(`${worktree.path}${sep}`))
         : worktrees[0]
       if (owner !== undefined && owner.state === 'cleaned' && owner.root !== null && !existsSync(owner.path)) {
-        const [kept = null, branch = null] = yield* commitsOf(owner.root, [`${KEPT}${owner.workspaceId}`, `refs/heads/${owner.branch}`])
+        const [kept = null, branch = null] = yield* commitsOf(owner.root, [`${KEPT}${owner.folderId}`, `refs/heads/${owner.branch}`])
         const head = kept ?? branch
         if (head === null) return yield* new NotFound({ kind, id: path })
         return { kept: { root: owner.root, head, worktree: owner.path } }

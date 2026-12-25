@@ -1,6 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
+import { focusIsIdle } from '../../lib/dom/focusQuietly'
 import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
 import { FieldArea, FieldError } from '../../primitives/Field/Field'
@@ -18,39 +21,15 @@ import s from './ProjectNotes.module.css'
  * the order they are given, as many across as the width holds. Every
  * session of the coordinator starts with them, so one is said in other
  * words where it is, with its pencil (Enter keeps it, Escape puts it back),
- * and one that no longer holds is taken out with its ×; focus goes on to
+ * its field open again on them where that didn't hold (`unsent`), and one that no longer holds is taken out with its ×; focus goes on to
  * the next one's ×, or to what says there are none: what will be here, and
  * that the coordinator keeps one as the person decides. Nothing here adds
  * one.
  */
 
-export interface ProjectNotesText {
-  /** With none kept yet: what will be here. */
-  none: string
-  /** Under it: how one gets here. */
-  noneLine: string
-  /** The pencil that changes one, by what it says. */
-  edit: (note: string) => string
-  /** The × that takes one out, by what it says. */
-  remove: (note: string) => string
-  /** The field a note is changed in. */
-  field: string
-  save: string
-  cancel: string
-  /** Close to how long a note may be: how many characters are left. */
-  left: (n: number) => string
-}
+export type ProjectNotesText = Words['kit']['setup']['projectNotes']
 
-export const projectNotesText: ProjectNotesText = {
-  none: 'No notes yet',
-  noneLine: 'When you decide something with the coordinator that the code doesn’t show, it keeps a note of it here.',
-  edit: (note) => `Edit “${note}”`,
-  remove: (note) => `Remove “${note}”`,
-  field: 'Note',
-  save: 'Save',
-  cancel: 'Cancel',
-  left: (n) => (n === 1 ? '1 character left' : `${n} characters left`),
-}
+export const projectNotesText: ProjectNotesText = words.kit.setup.projectNotes
 
 /** A note as it is shown: its id, what it says, and who kept it and when. */
 export interface KeptNote {
@@ -66,6 +45,10 @@ export type ProjectNotesProps = RootProps<
     notes: ReadonlyArray<KeptNote>
     /** Says a note in other words, the person's, on one line. Without it, notes aren't changed here. */
     onEdit?: (id: string, body: string) => void
+    /** What the person said of notes that didn't hold, by id: each is open to change, on those words, until it is said again or put back. */
+    unsent?: ReadonlyMap<string, string>
+    /** One open to change is put back as it was. */
+    onPutBack?: (id: string) => void
     /** Takes a note out: it no longer holds. */
     onRemove: (id: string) => void
     /** How long a note may be, in characters. */
@@ -85,7 +68,19 @@ const NEAR = 40
 const said = (draft: string) => draft.trim().replace(/\s+/g, ' ')
 
 /** A project's notes, a card each, each changed with its pencil and taken out with its ×. */
-export function ProjectNotes({ notes, onEdit, onRemove, limit, error, headingLevel = 3, text, className, ...rest }: ProjectNotesProps) {
+export function ProjectNotes({
+  notes,
+  onEdit,
+  unsent,
+  onPutBack,
+  onRemove,
+  limit,
+  error,
+  headingLevel = 3,
+  text,
+  className,
+  ...rest
+}: ProjectNotesProps) {
   const t = { ...projectNotesText, ...text }
   const errorId = useId()
   const root = useRef<HTMLDivElement>(null)
@@ -108,7 +103,7 @@ export function ProjectNotes({ notes, onEdit, onRemove, limit, error, headingLev
   })
   const done = (id: string) => {
     refocus.current = { edited: id }
-    setEditing(null)
+    setEditing((now) => (now === id ? null : now))
   }
   return (
     <div ref={root} className={cx(s.notes, className)} {...rest}>
@@ -118,16 +113,20 @@ export function ProjectNotes({ notes, onEdit, onRemove, limit, error, headingLev
         <ul className={s.list}>
           {notes.map((note, index) => (
             <li key={note.id} className={s.note}>
-              {editing === note.id && onEdit !== undefined ? (
+              {(editing === note.id || unsent?.has(note.id) === true) && onEdit !== undefined ? (
                 <Editor
-                  body={note.body}
+                  body={unsent?.get(note.id) ?? note.body}
+                  givenBack={unsent?.has(note.id) === true}
                   limit={limit}
                   t={t}
                   onSave={(body) => {
-                    if (body !== note.body) onEdit(note.id, body)
+                    if (body !== note.body || unsent?.has(note.id) === true) onEdit(note.id, body)
                     done(note.id)
                   }}
-                  onCancel={() => done(note.id)}
+                  onCancel={() => {
+                    onPutBack?.(note.id)
+                    done(note.id)
+                  }}
                 />
               ) : (
                 <>
@@ -167,15 +166,20 @@ export function ProjectNotes({ notes, onEdit, onRemove, limit, error, headingLev
   )
 }
 
-/** A note's words to change, in a field as tall as they are: Enter keeps them, Escape puts them back. */
+/**
+ * A note's words to change, in a field as tall as they are: Enter keeps them, Escape puts them back. Given back what didn't
+ * hold, it takes focus only while nothing else has it.
+ */
 function Editor({
   body,
+  givenBack,
   limit,
   t,
   onSave,
   onCancel,
 }: {
   body: string
+  givenBack: boolean
   limit: number | undefined
   t: ProjectNotesText
   onSave: (body: string) => void
@@ -183,11 +187,12 @@ function Editor({
 }) {
   const [draft, setDraft] = useState(body)
   const field = useRef<HTMLTextAreaElement>(null)
-  const words = said(draft)
-  const left = limit === undefined ? null : limit - words.length
+  const quiet = useRef(givenBack)
+  const kept = said(draft)
+  const left = limit === undefined ? null : limit - kept.length
   useLayoutEffect(() => {
     const at = field.current
-    if (at === null) return
+    if (at === null || (quiet.current && !focusIsIdle())) return
     at.focus()
     at.setSelectionRange(at.value.length, at.value.length)
   }, [])
@@ -199,7 +204,7 @@ function Editor({
     at.style.height = `${at.scrollHeight + 2}px`
   }, [draft])
   const save = () => {
-    if (words !== '') onSave(words)
+    if (kept !== '') onSave(kept)
   }
   return (
     <div className={s.editor}>
@@ -230,7 +235,7 @@ function Editor({
           <Button size="small" variant="quiet" onClick={onCancel}>
             {t.cancel}
           </Button>
-          <Button size="small" variant="ink" disabled={words === ''} onClick={save}>
+          <Button size="small" variant="ink" disabled={kept === ''} onClick={save}>
             {t.save}
           </Button>
         </span>

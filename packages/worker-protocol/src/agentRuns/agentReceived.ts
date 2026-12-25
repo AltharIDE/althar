@@ -19,7 +19,7 @@ export const readBytes = (bytes: WorkerBytes): Buffer => (bytes instanceof Uint8
 
 export const sizeOfBytes = (bytes: WorkerBytes): number => (bytes instanceof Uint8Array ? bytes.byteLength : bytes.size)
 
-/** What stays free on the home's disk however large a checkpoint is: the home keeps working while one arrives. */
+/** What stays free on the home's disk however large a checkpoint is: the workspace keeps working while one arrives. */
 const KEPT_FREE = 256 * 1024 * 1024
 
 interface Part {
@@ -33,7 +33,7 @@ interface Part {
 
 /**
  * Receives the parts of a worker's checkpoint, each into a private file as its bytes arrive and hashed as they do, so
- * none is ever held whole in memory. Refused at once, in words to show, where the home's disk hasn't room for them.
+ * none is ever held whole in memory. Refused at once, in words to show, where the workspace's disk hasn't room for them.
  */
 export const receiveParts = (parts: ReadonlyArray<{ readonly size: number; readonly sha256: Uint8Array }>) => {
   const total = parts.reduce((sum, part) => sum + part.size, 0)
@@ -97,9 +97,9 @@ export const receiveParts = (parts: ReadonlyArray<{ readonly size: number; reado
               }),
         ),
       )
-      if (failure !== undefined) throw new Error('The home couldn’t write the worker’s changes to its disk.', { cause: failure })
+      if (failure !== undefined) throw new Error('The workspace couldn’t write the worker’s changes to its disk.', { cause: failure })
       if (received.some((part) => !part.hash.digest().equals(part.sha256)))
-        throw new Error('The worker returned the wrong workspace transfer digest.')
+        throw new Error('The worker returned the wrong folder transfer digest.')
       return received.map((part) => (part.file === undefined ? new Uint8Array() : { file: part.file, size: part.size }))
     },
     /** Lets every file go: once what was received has been taken in, or it never will be. */

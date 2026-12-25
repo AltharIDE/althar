@@ -7,15 +7,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { HostError } from '../../src/config/errors'
 import { parseOptions } from '../../src/config/options'
-import { setupHome, setupStatus, type SetupSystem } from '../../src/setup/sshSetup'
+import { setupWorkspace, setupStatus, type SetupSystem } from '../../src/setup/sshSetup'
 import { releaseInfo } from '../../src/updates/info'
 import { releaseIdentity, type ReleaseManifest } from '../../src/updates/release'
 import { temporary } from '../support'
 
 const fixture = () => {
-  const home = temporary()
+  const workspace = temporary()
   const commands = { node: '/verified/node/bin/node', entry: '/verified/dist/althar-host.js', path: '/usr/bin:/bin' }
-  const plan = { node: commands.node, entry: commands.entry, manifest: join(home, 'manifest'), key: join(home, 'release-key') }
+  const plan = { node: commands.node, entry: commands.entry, manifest: join(workspace, 'manifest'), key: join(workspace, 'release-key') }
   const pair = generateKeyPairSync('ed25519')
   const key = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString()
   const info = releaseInfo()
@@ -44,7 +44,7 @@ const fixture = () => {
   }
   signManifest({})
   writeFileSync(plan.key, key, { mode: 0o600 })
-  const parse = (args: string[]) => parseOptions(args, {}, home)
+  const parse = (args: string[]) => parseOptions(args, {}, workspace)
   const start = parse(['setup', '--manifest', plan.manifest, '--release-key', plan.key, '--json'])
   const inUnit = parse(['setup', '--run-setup', '--manifest', plan.manifest, '--release-key', plan.key])
   const status = parse(['setup', 'status', '--json'])
@@ -52,7 +52,7 @@ const fixture = () => {
   const output: string[] = []
   const identity = {
     state: 'ready' as const,
-    homeId: 'home_test',
+    workspaceId: 'home_test',
     hostDeviceId: 'device_test',
     apiVersion: info.apiVersion,
     version: info.version,
@@ -67,7 +67,7 @@ const fixture = () => {
   const services: SetupSystem = { command, install, ready }
   const root = `${start.updateRoot}.setup-v1`
   const stateFile = join(root, 'setup.json')
-  const run = (options = start) => setupHome(options, commands, (line) => output.push(line), {}, services)
+  const run = (options = start) => setupWorkspace(options, commands, (line) => output.push(line), {}, services)
   const read = () => setupStatus(status, services)
   const record = (events: object[]) => {
     mkdirSync(root, { recursive: true, mode: 0o700 })
@@ -99,7 +99,7 @@ const fixture = () => {
 
 afterEach(() => vi.unstubAllEnvs())
 
-describe.runIf(process.platform === 'linux' && process.getuid?.() !== 0)('SSH home setup checkpoints', () => {
+describe.runIf(process.platform === 'linux' && process.getuid?.() !== 0)('SSH workspace setup checkpoints', () => {
   it('verifies the release then queues a locked transient unit independent of the current SSH stream', async () => {
     const at = fixture()
     vi.stubEnv('XDG_CONFIG_HOME', '/explicit/config')
@@ -182,7 +182,7 @@ describe.runIf(process.platform === 'linux' && process.getuid?.() !== 0)('SSH ho
     expect(failed.events.at(-1)).toMatchObject({ step: 'start', code: 'ServiceFailedToStart' })
     const originalId = failed.events.find((entry) => entry.step === 'setup' && entry.state === 'done')?.homeId
     expect(originalId).toMatch(/^home_[a-f0-9]{32}$/)
-    at.identity.homeId = originalId ?? ''
+    at.identity.workspaceId = originalId ?? ''
     await at.run(at.inUnit)
     expect(at.install).toHaveBeenCalledTimes(1)
     expect(await at.read()).toMatchObject({ state: 'done' })
@@ -198,7 +198,7 @@ describe.runIf(process.platform === 'linux' && process.getuid?.() !== 0)('SSH ho
     vi.stubEnv('ALTHAR_HOST_SETUP_UNIT', '1')
     vi.stubEnv('INVOCATION_ID', 'test')
     at.record([
-      { step: 'setup', state: 'done', homeId: at.identity.homeId },
+      { step: 'setup', state: 'done', homeId: at.identity.workspaceId },
       { step: 'start', state: 'done' },
       { step: 'identity', state: 'started' },
     ])
@@ -208,11 +208,11 @@ describe.runIf(process.platform === 'linux' && process.getuid?.() !== 0)('SSH ho
     at.active(false)
     await at.run(at.resume)
     expect(at.command.mock.calls.find(([file]) => file === 'systemd-run')?.[1]).toContain(at.plan.entry)
-    at.ready.mockReturnValueOnce(Effect.succeed({ ...at.identity, homeId: 'different' }))
+    at.ready.mockReturnValueOnce(Effect.succeed({ ...at.identity, workspaceId: 'different' }))
     await expect(at.run(at.inUnit)).rejects.toThrow('stopped')
     expect((await at.read()).events.at(-1)).toMatchObject({ step: 'identity', code: 'IdentityMismatch' })
     await at.run(at.inUnit)
-    expect((await at.read()).events.at(-1)).toMatchObject({ step: 'identity', state: 'done', homeId: at.identity.homeId })
+    expect((await at.read()).events.at(-1)).toMatchObject({ step: 'identity', state: 'done', homeId: at.identity.workspaceId })
     expect(at.install).not.toHaveBeenCalled()
     expect(at.command.mock.calls.every((call) => !call[1].includes('--now'))).toBe(true)
   })
@@ -235,7 +235,7 @@ describe.runIf(process.platform === 'linux' && process.getuid?.() !== 0)('SSH ho
     vi.stubEnv('ALTHAR_HOST_SETUP_UNIT', '1')
     vi.stubEnv('INVOCATION_ID', 'test')
     at.record([
-      { step: 'setup', state: 'done', homeId: at.identity.homeId },
+      { step: 'setup', state: 'done', homeId: at.identity.workspaceId },
       { step: 'start', state: 'started' },
     ])
     at.ready.mockReturnValueOnce(Effect.fail(new HostError({ code: 'HostUnavailable', message: 'unready' })))

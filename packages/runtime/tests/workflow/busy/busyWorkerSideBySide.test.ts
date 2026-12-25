@@ -22,7 +22,7 @@ import { workerDefault } from '../../../src/kit/machine/workerAtOnce'
 import { onTestClock, repository, runtime, until } from '../../support/support'
 
 /*
- * A worker that runs tasks side by side (DEV-289) takes as many of the home's tasks at once as its own number: a task
+ * A worker that runs tasks side by side (DEV-289) takes as many of the workspace's tasks at once as its own number: a task
  * placed on it waits only while that many other tasks are at work there, never for a folder a finished task still has
  * open there.
  */
@@ -119,7 +119,7 @@ describe('a worker that runs tasks side by side', () => {
           sideBySide: true,
           // It holds every folder it opened, finished tasks' too: none of them is what a start waits for.
           busy: opened.length > 0,
-          ...(opened[0] === undefined ? {} : { workspaceId: opened[0] }),
+          ...(opened[0] === undefined ? {} : { folderId: opened[0] }),
           capacity,
           providers: ['codex'],
           projectIds: [],
@@ -127,7 +127,7 @@ describe('a worker that runs tasks side by side', () => {
       ],
       open: (request) =>
         Effect.gen(function* () {
-          opened.push(request.workspaceId)
+          opened.push(request.folderId)
           const path = repository()
           const transport = yield* fakeWorker(path)
           return { path, toolPort: request.toolPort, transport, checkpoint: Effect.void }
@@ -171,7 +171,7 @@ describe('a worker that runs tasks side by side', () => {
         yield* until(attempt(first.taskId), (rows) => rows.at(-1)?.state === 'succeeded')
         yield* running(third.taskId)
         assert.lengthOf(opened, 3)
-        assert.strictEqual(opened[0], workers.enrolled?.()?.[0]?.workspaceId, 'the finished task’s folder is still open there')
+        assert.strictEqual(opened[0], workers.enrolled?.()?.[0]?.folderId, 'the finished task’s folder is still open there')
         yield* until(busy.waitsForWorker, (now) => !now.has(third.taskId))
         yield* until(busy.workers, (now) => now.get(workerId)?.running.length === 2)
 
@@ -295,7 +295,7 @@ describe('a worker that runs tasks side by side', () => {
       enrolled: () => [{ workerId, connected: true, sideBySide: true, busy: false, capacity, providers: ['codex'], projectIds: [] }],
       open: (request) =>
         Effect.gen(function* () {
-          opened.push(request.workspaceId)
+          opened.push(request.folderId)
           const path = repository()
           const transport = yield* fakeWorker(path)
           return { path, toolPort: request.toolPort, transport, checkpoint: Effect.void }

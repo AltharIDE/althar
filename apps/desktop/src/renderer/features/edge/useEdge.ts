@@ -3,11 +3,11 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { QueryClient } from '@tanstack/react-query'
 
-import { type HomeCall, type HomeSnapshot, issuesWordOf, readyWordOf } from '@althar/contracts'
+import { type HomeCall, type HomeSnapshot, issuesWordOf, readyWordOf, touchesAny } from '@althar/contracts'
 import type { IslandSaying } from '@althar/ui/home'
 
 import { type Client, messageOf } from '../../data/client'
-import { type Feed, HOME, HOME_SHOWN } from '../../data/feed'
+import type { Feed } from '../../data/feed'
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { callKindOf } from '../../shared/calls/calls'
@@ -42,8 +42,9 @@ const seen = () => typeof document === 'undefined' || document.visibilityState !
 
 /**
  * Reads the edge again when what it shows changes, a burst of changes once:
- * not a permission the rules answered, which comes with every edit an agent
- * makes and changes nothing here. Listened from the moment the feed starts,
+ * what moves a board, a card or a project (`touches`), not a permission the
+ * rules answered, which comes with every edit an agent makes and changes
+ * nothing here. Listened from the moment the feed starts,
  * before anything is drawn, so a change heard on the way isn't missed. While
  * it is hidden it is only marked, and read as it shows (`edge.tsx`); it is
  * read behind (`behind`, the client's), as nobody waits on it.
@@ -51,7 +52,9 @@ const seen = () => typeof document === 'undefined' || document.visibilityState !
 export const followEdge = (feed: Feed, cache: QueryClient, behind: <A>(start: () => A) => A = (start) => start()) => {
   let gathering: ReturnType<typeof setTimeout> | undefined
   return feed.listen((event) => {
-    if (event._tag !== 'Changed' || !HOME.has(event.aggregateType) || HOME_SHOWN.has(event.aggregateType)) return
+    // A log read again may have moved any of it.
+    const moves = event._tag === 'SnapshotRequired' || (event._tag === 'Changed' && touchesAny(event, 'board'))
+    if (!moves) return
     gathering ??= setTimeout(() => {
       gathering = undefined
       behind(() => void cache.invalidateQueries(seen() ? { queryKey: edgeKey } : { queryKey: edgeKey, refetchType: 'none' }))

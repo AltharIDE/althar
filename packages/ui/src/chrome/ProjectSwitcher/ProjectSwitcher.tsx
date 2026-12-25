@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
@@ -33,34 +35,9 @@ export interface ProjectSummary {
   touched?: string
 }
 
-export interface ProjectSwitcherText {
-  label: string
-  rename: string
-  renameLabel: string
-  /** Said when Save is pressed with no name. */
-  emptyName: string
-  save: string
-  yoursHead: string
-  yours: (n: number) => string
-  running: string
-  find: string
-  none: string
-  add: string
-}
+export type ProjectSwitcherText = Words['kit']['chrome']['projectSwitcher']
 
-export const projectSwitcherText: ProjectSwitcherText = {
-  label: 'Projects',
-  rename: 'Rename',
-  renameLabel: 'The project’s name',
-  emptyName: 'Give it a name',
-  save: 'Save',
-  yoursHead: 'Needs you',
-  yours: (n) => (n === 1 ? '1 call waits on you' : `${n} calls wait on you`),
-  running: 'running',
-  find: 'Find a project',
-  none: 'No project by that name',
-  add: 'New project',
-}
+export const projectSwitcherText: ProjectSwitcherText = words.kit.chrome.projectSwitcher
 
 export interface ProjectSwitcherProps {
   current: ProjectSummary
@@ -149,13 +126,13 @@ export function ProjectSwitcher({
               <span className={s.yours} aria-hidden="true">
                 {p.yours}
               </span>
-              <VisuallyHidden>, {t.yours(p.yours)}</VisuallyHidden>
+              <VisuallyHidden>{t.after(t.yours(p.yours))}</VisuallyHidden>
             </>
           )}
           {p.running > 0 && (
             <>
               <LiveDot />
-              <VisuallyHidden>, {t.running}</VisuallyHidden>
+              <VisuallyHidden>{t.after(t.running)}</VisuallyHidden>
             </>
           )}
           {p.touched && <span className={s.touched}>{p.touched}</span>}

@@ -49,13 +49,13 @@ test('says in Up next and on a held task what memory holds back, and starts one 
     await expect(load.getByText('1 at a time until memory frees up')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(load).toHaveCount(0)
-    await startTask(page, 'Add a worker as easily as connecting a home', '[lead:wait]')
+    await startTask(page, 'Add a worker as easily as connecting a workspace', '[lead:wait]')
     await startTask(page, 'Show receipts in the customer portal', '[lead:wait]')
     await showPanes(page, { conversation: false, board: true })
     const next = page.getByRole('region', { name: 'The project’s work' }).getByRole('region', { name: 'Up next' })
     await expect(next.getByText('Held back until memory frees up')).toBeVisible()
     await expect(next.locator('[data-row]')).toContainText([
-      'Add a worker as easily as connecting a home',
+      'Add a worker as easily as connecting a workspace',
       'Show receipts in the customer portal',
     ])
     await expect(next.getByText(/agents? busy/)).toHaveCount(0)
@@ -83,13 +83,13 @@ test('says in Up next and on a held task what memory holds back, and starts one 
 
     // The first held starts anyway from its row: in Running at once, and at work.
     // Reached by its title, from the keyboard: its line turns into Start anyway as it does under the pointer.
-    const first = next.locator('[data-row]').filter({ hasText: 'Add a worker as easily as connecting a home' })
-    await first.getByRole('button', { name: 'Add a worker as easily as connecting a home', exact: true }).focus()
+    const first = next.locator('[data-row]').filter({ hasText: 'Add a worker as easily as connecting a workspace' })
+    await first.getByRole('button', { name: 'Add a worker as easily as connecting a workspace', exact: true }).focus()
     await still(page)
     await next.screenshot({ path: 'test-results/held-back-start-anyway.png', scale: 'css', animations: 'disabled' })
     await first.getByRole('button', { name: 'Start anyway' }).click()
     const running = page.getByRole('region', { name: 'The project’s work' }).getByRole('region', { name: 'Running' })
-    await expect(running.getByRole('button', { name: 'Add a worker as easily as connecting a home', exact: true })).toBeVisible()
+    await expect(running.getByRole('button', { name: 'Add a worker as easily as connecting a workspace', exact: true })).toBeVisible()
     await expect(next.locator('[data-row]')).toHaveCount(1)
     // Two at work now: still one may for now, so the other is held back yet.
     await expect(next.getByText('Held back until memory frees up')).toBeVisible()

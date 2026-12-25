@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MessageChannel } from 'node:worker_threads'
 
-import { Api, BACKGROUND, clientProtocol, emitterPort, LANE_HEADER, type WatchEvent } from '@althar/contracts'
+import { Api, BACKGROUND, clientProtocol, emitterPort, LANE_HEADER, type LiveLaneEvent, type WatchEvent } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Deferred, Duration, Effect, Fiber, Layer, Queue, Stream } from 'effect'
@@ -63,6 +63,16 @@ const connected = Effect.gen(function* () {
 
 const behind = { headers: { [LANE_HEADER]: BACKGROUND } }
 
+/** Threads of tasks in a project of their own: what streams on the live lane is in a thread a watch sees. */
+const threadsOf = (client: Effect.Success<typeof connected>['client'], grant: (path: string) => Effect.Effect<string>, count: number) =>
+  Effect.gen(function* () {
+    const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+    const threads: Array<string> = []
+    for (let n = 1; n <= count; n++)
+      threads.push((yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: `Task ${n}` })).threadId)
+    return threads
+  })
+
 describe('a read nobody waits on, through the API', () => {
   it.live('goes behind, a few at a time, and a press and a read a screen waits on are answered meanwhile', () =>
     Effect.scoped(
@@ -113,10 +123,10 @@ describe('a read nobody waits on, through the API', () => {
 })
 
 describe('what streams to a watch, through the API', () => {
-  const streaming = (itemId: string, text: string) =>
+  const streaming = (threadId: string, itemId: string, text: string) =>
     ({
       _tag: 'Streaming',
-      threadId: 'thread_1',
+      threadId,
       itemId,
       sequence: 4,
       kind: 'agent_message',
@@ -127,8 +137,9 @@ describe('what streams to a watch, through the API', () => {
   it.live('comes whole to a watch that didn’t ask for deltas, and as what was added to one that did', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { client, context } = yield* connected
+        const { client, grant, context } = yield* connected
         const live = Context.get(context, Live)
+        const [threadId = ''] = yield* threadsOf(client, grant, 1)
         // What each watch hears, as it hears it.
         const heard = (deltas: boolean) =>
           Effect.gen(function* () {
@@ -147,7 +158,7 @@ describe('what streams to a watch, through the API', () => {
         const sent: Array<ReadonlyArray<readonly [string, number | undefined]>> = []
         // Each heard before the next streams, so no watch is behind and has it in place of the one before.
         for (const text of ['Look', 'Looking at', 'Looking at it.']) {
-          yield* live.publish(streaming('item_1', text))
+          yield* live.publish(streaming(threadId, 'item_1', text))
           sent.push([yield* Queue.take(whole), yield* Queue.take(added)])
         }
         assert.deepStrictEqual(sent, [
@@ -173,8 +184,9 @@ describe('a watch opened while the coordinator drafts', () => {
   it.live('is told what is being drafted at once, not only at its next change, and nothing once drafting is over', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { client, context } = yield* connected
+        const { client, grant, context } = yield* connected
         const live = Context.get(context, Live)
+        const [th1 = '', th2 = ''] = yield* threadsOf(client, grant, 2)
         const sizing = {
           key: 'draft_1',
           title: 'Explore the roles',
@@ -192,13 +204,13 @@ describe('a watch opened while the coordinator drafts', () => {
           discarded: false,
         }
         // Drafted before the window watched: a draft elsewhere, then one that is over.
-        yield* live.publish({ _tag: 'Drafting', threadId: 'th1', drafts: [sizing] })
-        yield* live.publish({ _tag: 'Drafting', threadId: 'th2', drafts: [{ ...sizing, key: 'draft_2', taskId: 't2' }] })
-        yield* live.publish({ _tag: 'Drafting', threadId: 'th2', drafts: [] })
+        yield* live.publish({ _tag: 'Drafting', threadId: th1, drafts: [sizing] })
+        yield* live.publish({ _tag: 'Drafting', threadId: th2, drafts: [{ ...sizing, key: 'draft_2', taskId: 't2' }] })
+        yield* live.publish({ _tag: 'Drafting', threadId: th2, drafts: [] })
         const heard = yield* Stream.runHead(
           Stream.filter(client.Watch({}), (event): event is Extract<WatchEvent, { _tag: 'Drafting' }> => event._tag === 'Drafting'),
         ).pipe(Effect.timeout('5 seconds'))
-        assert.deepStrictEqual(heard._tag === 'Some' ? [heard.value.threadId, heard.value.drafts] : null, ['th1', [sizing]])
+        assert.deepStrictEqual(heard._tag === 'Some' ? [heard.value.threadId, heard.value.drafts] : null, [th1, [sizing]])
       }),
     ),
   )
@@ -265,7 +277,7 @@ describe('what a watch that fell behind is sent', () => {
 
   it('sends a message whole the first time, then what was added, and whole again once it is forgotten', () => {
     const sent = deltasFor()
-    const streamed = (itemId: string, text: string): WatchEvent => ({
+    const streamed = (itemId: string, text: string): LiveLaneEvent => ({
       _tag: 'Streaming',
       threadId: 'thread_1',
       itemId,
@@ -274,13 +286,13 @@ describe('what a watch that fell behind is sent', () => {
       agentId: 'codex',
       text,
     })
-    const said = (event: WatchEvent | undefined) => (event?._tag === 'Streaming' ? [event.text, event.offset] : event)
+    const said = (event: LiveLaneEvent | undefined) => (event?._tag === 'Streaming' ? [event.text, event.offset] : event)
     assert.deepStrictEqual(said(sent(streamed('item_1', 'Thinking'))), ['Thinking', 0])
     assert.deepStrictEqual(said(sent(streamed('item_1', 'Thinking it over'))), [' it over', 8])
     // Nothing came since: nothing is sent.
     assert.isUndefined(sent(streamed('item_1', 'Thinking it over')))
     // What isn't a message goes as it is.
-    const output: WatchEvent = { _tag: 'Output', threadId: 'thread_1', itemId: 'item_9', text: 'ok', dropped: 0 }
+    const output: LiveLaneEvent = { _tag: 'Output', threadId: 'thread_1', itemId: 'item_9', text: 'ok', dropped: 0 }
     assert.strictEqual(sent(output), output)
     // Past what it remembers, the first message is sent whole again.
     for (let n = 0; n < SENT_KEPT; n++) sent(streamed(`other_${n}`, 'x'))

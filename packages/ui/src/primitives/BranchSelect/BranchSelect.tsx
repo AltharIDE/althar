@@ -1,8 +1,11 @@
 import { type KeyboardEvent, type MouseEvent, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
+import { useKeptRow } from '../../lib/dom/keptRow'
 import { Field } from '../Field/Field'
 import { Popover } from '../Popover/Popover'
 import s from './BranchSelect.module.css'
@@ -20,26 +23,9 @@ import s from './BranchSelect.module.css'
 export const branchNameable = (name: string) =>
   /^[A-Za-z0-9._/-]+$/.test(name) && !/(^[-/.]|[/.]$|\.\.|\/\/|@\{|\.lock$)/.test(name) && name !== 'HEAD'
 
-export interface BranchSelectText {
-  find: string
-  /** Beside the default branch in the list. */
-  defaultBranch: string
-  /** The last row, for a name the list doesn't have: Create release/0.9.0 from main. */
-  create: string
-  from: (branch: string) => string
-  /** In that row's place, for a name git wouldn't take. */
-  unnameable: string
-  none: (typed: string) => string
-}
+export type BranchSelectText = Words['kit']['primitives']['branchSelect']
 
-export const branchSelectText: BranchSelectText = {
-  find: 'Find or name a branch',
-  defaultBranch: 'default',
-  create: 'Create',
-  from: (branch) => `from ${branch}`,
-  unnameable: 'A branch’s name can’t have spaces, or end in / or .',
-  none: (typed) => `No branch called “${typed}”`,
-}
+export const branchSelectText: BranchSelectText = words.kit.primitives.branchSelect
 
 export interface BranchSelectProps {
   /** What the branch is for; the button's and the list's accessible name: Work toward. */
@@ -92,7 +78,6 @@ export function BranchSelect({
   const t = { ...branchSelectText, ...text }
   const [open, setOpen] = useControlled(given, defaultOpen, onOpenChange)
   const [query, setQuery] = useState('')
-  const [active, setActive] = useState(0)
   const listId = useId()
   const list = useRef<HTMLDivElement>(null)
   const typed = query.trim()
@@ -101,7 +86,7 @@ export function BranchSelect({
     ...known.filter((one) => one.toLowerCase().includes(typed.toLowerCase())).map((name) => ({ kind: 'branch' as const, name })),
     ...(onCreate !== undefined && typed !== '' && !known.includes(typed) ? [{ kind: 'create' as const, name: typed }] : []),
   ]
-  const at = Math.min(active, Math.max(rows.length - 1, 0))
+  const { at, moveTo, toFirst } = useKeptRow(rows.map((row) => `${row.kind}:${row.name}`))
   const rowId = (index: number) => `${listId}-${index}`
   const start = from ?? defaultBranch ?? branches[0]
 
@@ -114,7 +99,7 @@ export function BranchSelect({
     setOpen(false)
   }
   const move = (to: number) => {
-    setActive(to)
+    moveTo(to)
     list.current?.querySelector(`#${CSS.escape(rowId(to))}`)?.scrollIntoView({ block: 'nearest' })
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -135,7 +120,7 @@ export function BranchSelect({
         if (!next) return
         // Opens on the branch chosen, with nothing typed.
         setQuery('')
-        setActive(Math.max(0, known.indexOf(value)))
+        moveTo(known.indexOf(value), `branch:${value}`)
       }}
       padded={false}
       className={s.list}
@@ -143,7 +128,7 @@ export function BranchSelect({
         <button
           type="button"
           // Named with its value, as a list's button is read: Work toward: release/0.8.0.
-          aria-label={`${label}: ${value}`}
+          aria-label={t.named(label, value)}
           disabled={disabled}
           data-state={open ? 'open' : 'closed'}
           className={cx(variant !== 'bare' && s.trigger, variant !== 'bare' && s[variant], s.button, className)}
@@ -171,7 +156,7 @@ export function BranchSelect({
           value={query}
           onChange={(event) => {
             setQuery(event.target.value)
-            setActive(0)
+            toFirst()
           }}
           onKeyDown={onKeyDown}
         />
@@ -185,7 +170,7 @@ export function BranchSelect({
             // A press picks it; focus stays in the field, which owns the keys.
             onMouseDown: (event: MouseEvent) => event.preventDefault(),
             onMouseMove: () => {
-              if (index !== at) setActive(index)
+              if (index !== at) moveTo(index)
             },
             onClick: () => choose(row),
           }

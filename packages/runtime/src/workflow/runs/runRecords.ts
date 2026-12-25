@@ -116,7 +116,7 @@ export interface ShipOptions {
   readonly route?: ShipRoute | undefined
   /** One of the task's changes, by name: it ships alone, with what waits beneath it in its stack. */
   readonly onlyChange?: string | undefined
-  /** The changes still to ship after the Ship before it, each its workspaces' ids joined by commas: the next is shipped now. */
+  /** The changes still to ship after the Ship before it, each its folders' ids joined by commas: the next is shipped now. */
   readonly queued?: ReadonlyArray<string> | undefined
   /** A review added after the work went up: it reviews what is on the branch now, and sends nothing. */
   readonly reviewOnly?: boolean | undefined

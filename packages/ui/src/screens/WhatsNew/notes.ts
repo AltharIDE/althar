@@ -4,6 +4,8 @@
  * it starts with one ("Goals: give a task's lead…"), and its first sentence.
  */
 
+import { datesIn } from '@althar/words'
+
 export type ChangeKind = 'new' | 'improved' | 'fixed'
 
 export interface ReleaseChange {
@@ -41,7 +43,7 @@ export const firstSentence = (text: string): string => {
 }
 
 /** 20 November, in the window's language; the ISO date itself where it isn't one. */
-export const dated = (iso: string, locale?: string): string => {
+export const dated = (iso: string, locale: string | undefined = datesIn): string => {
   const day = new Date(`${iso}T12:00:00Z`)
   if (Number.isNaN(day.getTime())) return iso
   return day.toLocaleDateString(locale, { day: 'numeric', month: 'long', timeZone: 'UTC' })

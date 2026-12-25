@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useRef, useState } from 'react'
 
 import type { ChangeTarget, ProjectRepository } from '@althar/contracts'
+import { words } from '@althar/words'
 
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
@@ -157,7 +158,7 @@ export const useRepositories = (projectId: string): RepositoriesModel => {
     (grant: string | null, name: string | null = null): Promise<void> => {
       if (grant === null) {
         // Only a folder on this Mac has one; something else dropped doesn't.
-        if (name !== null) setError(`${name} isn’t a folder on ${device.this}.`)
+        if (name !== null) setError(words.app.connections.useRepositories.notFolder(name, device.this))
         return Promise.resolve()
       }
       return queued(async () => {

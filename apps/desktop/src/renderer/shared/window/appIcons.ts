@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { type AppIcon, isOffered } from '../../../main/system/appIcons'
 import cobalt from '../../../../resources/icons/cobalt.png'
 import cobaltDark from '../../../../resources/icons/cobalt-dark.png'
@@ -32,18 +33,18 @@ export interface AppIconChoice {
 }
 
 const all: ReadonlyArray<AppIconChoice> = [
-  { value: 'cobalt', title: 'Cobalt', picture: cobalt },
-  { value: 'cobalt-dark', title: 'Lapis', picture: cobaltDark },
-  { value: 'paper', title: 'Paper', picture: paper },
-  { value: 'ink', title: 'Ink', picture: ink },
-  { value: 'solid', title: 'Keystone', picture: solid },
-  { value: 'solid-dark', title: 'Monolith', picture: solidDark },
-  { value: 'first-snow', title: 'First snow', picture: firstSnow },
-  { value: 'silent-night', title: 'Silent night', picture: silentNight },
-  { value: 'jumper', title: 'Jumper', picture: jumper },
-  { value: 'fireside', title: 'Fireside', picture: fireside },
-  { value: 'cranberry', title: 'Cranberry', picture: cranberry },
-  { value: 'spruce', title: 'Spruce', picture: spruce },
+  { value: 'cobalt', title: words.app.shared.appIcons.cobalt, picture: cobalt },
+  { value: 'cobalt-dark', title: words.app.shared.appIcons['cobalt-dark'], picture: cobaltDark },
+  { value: 'paper', title: words.app.shared.appIcons.paper, picture: paper },
+  { value: 'ink', title: words.app.shared.appIcons.ink, picture: ink },
+  { value: 'solid', title: words.app.shared.appIcons.solid, picture: solid },
+  { value: 'solid-dark', title: words.app.shared.appIcons['solid-dark'], picture: solidDark },
+  { value: 'first-snow', title: words.app.shared.appIcons['first-snow'], picture: firstSnow },
+  { value: 'silent-night', title: words.app.shared.appIcons['silent-night'], picture: silentNight },
+  { value: 'jumper', title: words.app.shared.appIcons.jumper, picture: jumper },
+  { value: 'fireside', title: words.app.shared.appIcons.fireside, picture: fireside },
+  { value: 'cranberry', title: words.app.shared.appIcons.cranberry, picture: cranberry },
+  { value: 'spruce', title: words.app.shared.appIcons.spruce, picture: spruce },
 ]
 
 /** The icons Settings offers at `now`: a season's only until it ends. */

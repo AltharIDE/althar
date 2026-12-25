@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
+import { halfWritten } from '../../lib/dom/halfWritten'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { Menu, MenuItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import { StuckAnswer, unreachable } from '../../foundations/vocabulary'
@@ -49,56 +52,9 @@ export interface StuckOutput {
   exit?: number
 }
 
-export interface StuckText {
-  kicker: string
-  after: (step: string, tries: number) => string
-  tried: string
-  read: string
-  tell: string
-  tellPlaceholder: string
-  send: string
-  cancel: string
-  empty: string
-  retry: string
-  /** The menu of models' name. */
-  retryLabel: string
-  /** The menu's last row, which opens every model. */
-  all: string
-  again: string
-  abandon: string
-  told: string
-  retried: (agent: string) => string
-  /** Beside what was answered, where there is something to add; none by default. */
-  retriedNote?: string
-  tryingAgain: string
-  abandoned: string
-  abandonedNote?: string
-  undo: string
-  report: string
-}
+export type StuckText = Words['kit']['thread']['stuck']
 
-export const stuckText: StuckText = {
-  kicker: 'Stuck',
-  after: (step, tries) => (tries === 0 ? step : `${step}, after ${tries} ${tries === 1 ? 'try' : 'tries'}`),
-  tried: 'What it tried',
-  read: 'Why',
-  tell: 'Tell the lead',
-  tellPlaceholder: 'What should it do instead?',
-  send: 'Send to the lead',
-  cancel: 'Cancel',
-  empty: 'Say what it should do first',
-  retry: 'Continue with another model',
-  retryLabel: 'Continue with',
-  all: 'All models',
-  again: 'Try again',
-  abandon: 'Abandon this step',
-  told: 'Told the lead',
-  retried: (agent) => `Continuing with ${agent}`,
-  tryingAgain: 'Trying again',
-  abandoned: 'Abandoned',
-  undo: 'Undo',
-  report: 'Report this',
-}
+export const stuckText: StuckText = words.kit.thread.stuck
 
 /** The ways on a card answers with: tell the lead, hand the step on, try it again, or abandon it. */
 export type StuckWay = 'tell' | 'retry' | 'again' | 'abandon'
@@ -129,6 +85,10 @@ export interface StuckProps {
   handOn?: StuckHandOn
   /** Tell the lead what to do instead. Without it, no Tell the lead. */
   onTell?: (note: string) => void
+  /** What the person told the lead, where it didn't go through: there again to send. */
+  unsent?: string
+  /** What is half written in it is kept under this name while it isn't drawn, its own among every card's. */
+  memory?: string
   /** Run the step again as it was, on the agent it was on, or Althar's own, such as opening the pull request. Without it, no Try again. */
   onAgain?: () => void
   /**
@@ -171,6 +131,8 @@ export function Stuck({
   output,
   handOn,
   onTell,
+  unsent: given,
+  memory,
   onAgain,
   primary,
   fix,
@@ -185,7 +147,9 @@ export function Stuck({
 }: StuckProps) {
   const t = { ...stuckText, ...text }
   const [result, setResult] = useControlled<StuckResult | null>(resultProp, defaultResult)
-  const [telling, setTelling] = useState(false)
+  // What didn't go through is in the note again, until it is put away.
+  const [unsent, setUnsent] = useState(given)
+  const [telling, setTelling] = useState(() => unsent !== undefined || halfWritten(memory) !== undefined)
   const tellRef = useRefocus<HTMLButtonElement>(telling)
   const [answeredHere, setAnsweredHere] = useState(false)
   const give = (r: StuckResult) => {
@@ -351,13 +315,18 @@ export function Stuck({
       {telling && onTell ? (
         <div className={s.tell}>
           <NoteForm
+            {...(unsent === undefined ? {} : { unsent })}
+            {...(memory === undefined ? {} : { memory })}
             text={{ placeholder: t.tellPlaceholder, submit: t.send, cancel: t.cancel, empty: t.empty }}
             onSubmit={(note) => {
               setTelling(false)
               onTell(note)
               give({ kind: StuckAnswer.Told, note })
             }}
-            onCancel={() => setTelling(false)}
+            onCancel={() => {
+              setUnsent(undefined)
+              setTelling(false)
+            }}
           />
         </div>
       ) : (

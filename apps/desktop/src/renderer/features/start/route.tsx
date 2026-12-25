@@ -1,13 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { createRoute, useNavigate } from '@tanstack/react-router'
 
-import type { BoardSnapshot, Machine } from '@althar/contracts'
+import type { Machine } from '@althar/contracts'
 
+import { boardSnapshotOf } from '../../data/boards'
 import { held, keys, readFirst, reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { rootRoute } from '../../root'
 import { chatsIn, useChatsKept } from '../../shared/computers/chatPlace'
-import { HomePending } from '../../shared/window/Pending'
+import { WorkspacePending } from '../../shared/window/Pending'
 import { useAccountSignIn } from '../accounts/useAccountSignIn'
 import { useShown } from '../tabs/kept'
 import { StartView } from './StartView'
@@ -65,21 +66,23 @@ export const startRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   component: Start,
-  pendingComponent: HomePending,
+  pendingComponent: WorkspacePending,
   validateSearch: homeSearchOf,
   // The projects, on the person's own computer their chats with no project, and, once there is either, the home, with the chats
   // at its side. Agents fill in afterwards. Only what the window has never read waits: a home the person has been on shows at
   // once, and what changed since is read behind it.
-  loader: ({ context: { client, cache } }) => {
+  loader: ({ context: { client, cache, synced } }) => {
     const read = reads(client)
     const chats = read.allows('GetMachine')
       ? held(cache, read.machine())
           .then(() => {
             const place = cache.getQueryData<Machine>(keys.machine)?.chats?.projectId
             if (place === undefined) return false
-            return Promise.all([held(cache, read.board(place)), ...(read.allows('GetPins') ? [held(cache, read.pins(place))] : [])]).then(
-              () => chatsIn(cache.getQueryData<BoardSnapshot>(keys.board(place))?.tasks ?? []),
-            )
+            return Promise.all([
+              synced.opening({ of: 'open', projectId: place }),
+              synced.opening({ of: 'settled', projectId: place }),
+              ...(read.allows('GetPins') ? [held(cache, read.pins(place))] : []),
+            ]).then(() => chatsIn(boardSnapshotOf(synced.screens.board(place).getSnapshot())?.tasks ?? []))
           })
           .catch(() => false)
       : Promise.resolve(false)

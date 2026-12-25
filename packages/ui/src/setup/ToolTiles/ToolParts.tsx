@@ -1,5 +1,7 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BrandChip, BrandMark } from '../../foundations/Marks/Marks'
@@ -29,60 +31,9 @@ import s from './ToolTiles.module.css'
 
 /* ---- the words ------------------------------------------------------------------- */
 
-export interface ToolWordsText {
-  /** Each role, as a switch names it. */
-  roles: Record<ToolRoleId, string>
-  /** Who gets it, in a few words: Leads and reviewers only; nothing where every role does. */
-  whoGets: (roles: readonly ToolRoleId[]) => string
-  /** Where it isn't given, from the projects pressed out and those left in: not in fnt, only in ledger; nothing where every project gets it. */
-  where: (off: readonly string[], on: readonly string[]) => string
-  /** Given to no role. */
-  off: string
-  /** Who gets it and where, on one line. */
-  reach: (who: string, where: string) => string
-  /** A role's switch, for a screen reader: Leads get linear. */
-  roleGets: (role: ToolRoleId, name: string) => string
-  /** The projects' marks, as a group. */
-  projectsFor: (name: string) => string
-  whoGetsLabel: string
-  projectsLabel: string
-  /** Names in a sentence: Codex and OpenCode. */
-  and: (names: readonly string[]) => string
-  loading: string
-  retry: string
-  /** The group of a repository's own. */
-  inRepository: (project: string) => string
-  back: string
-}
+export type ToolWordsText = Words['kit']['setup']['toolWords']
 
-const and = (names: readonly string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`)
-const ROLES_IN_A_LINE: Record<ToolRoleId, string> = { lead: 'leads', reviewer: 'reviewers', coordinator: 'the coordinator' }
-const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(1)
-/** Two names said, more counted: a tile's line stays whole however many projects there are. */
-const some = (names: readonly string[]) => (names.length <= 2 ? and(names) : `${names.length} projects`)
-
-export const toolWordsText: ToolWordsText = {
-  roles: { lead: 'Leads', reviewer: 'Reviewers', coordinator: 'The coordinator' },
-  // Every role is the usual, and the usual isn't said: a tile's line is only for what differs.
-  whoGets: (roles) =>
-    roles.length === TOOL_ROLES.length
-      ? ''
-      : `${and(TOOL_ROLES.filter((role) => roles.includes(role)).map((role) => ROLES_IN_A_LINE[role]))} only`,
-  where: (off, on) =>
-    off.length === 0 ? '' : on.length === 0 ? 'in no project' : on.length < off.length ? `only in ${some(on)}` : `not in ${some(off)}`,
-  off: 'Off',
-  reach: (who, where) => sentence([who, where].filter((part) => part !== '').join(' · ')),
-  roleGets: (role, name) =>
-    role === 'coordinator' ? `The coordinator gets ${name}` : `${role === 'lead' ? 'Leads' : 'Reviewers'} get ${name}`,
-  projectsFor: (name) => `Projects that get ${name}`,
-  whoGetsLabel: 'Who gets it',
-  projectsLabel: 'Projects',
-  and,
-  loading: 'Reading what your agents have…',
-  retry: 'Try again',
-  inRepository: (project) => `In ${project}’s repository`,
-  back: 'Back',
-}
+export const toolWordsText: ToolWordsText = words.kit.setup.toolWords
 
 /** Who gets it and where, in a line, only where it differs: Leads only · not in fnt; Off; nothing for every role in every project. */
 export const reachOf = (

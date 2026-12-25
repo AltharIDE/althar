@@ -60,7 +60,7 @@ export const answeredIn = (task: string) =>
  */
 export const undraftedIn = (task: string) =>
   `(EXISTS (SELECT 1 FROM external_links ul WHERE ul.task_id = ${task}.id AND ul.kind = 'review')
-    AND NOT EXISTS (SELECT 1 FROM workspaces uw WHERE uw.task_id = ${task}.id AND uw.access = 'write' AND uw.state <> 'cleaned')
+    AND NOT EXISTS (SELECT 1 FROM folders uw WHERE uw.task_id = ${task}.id AND uw.access = 'write' AND uw.state <> 'cleaned')
     AND NOT EXISTS (SELECT 1 FROM review_drafts ud WHERE ud.task_id = ${task}.id))`
 
 /**

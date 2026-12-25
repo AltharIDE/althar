@@ -208,12 +208,21 @@ function Pressing({ initial }: { initial: ChangeSummary }) {
       <button type="button" onClick={() => green.press('t1', read.url, read.head ?? '')}>
         press
       </button>
-      <button type="button" onClick={() => green.leave('t1', read.url)}>
+      <button type="button" onClick={() => green.leave('t1', read.url, [read])}>
         leave
       </button>
       <button type="button" onClick={() => setRead((was) => ({ ...was, whenGreen: { state: 'waiting', head: 'head-12' } }))}>
         read waiting
       </button>
+      {['its own', 'the whole task’s'].map((errand) => (
+        <button
+          key={errand}
+          type="button"
+          onClick={() => setRead((was) => ({ ...was, whenGreen: { state: 'waiting', head: 'head-12', errand } }))}
+        >
+          read waiting in {errand}
+        </button>
+      ))}
       <button
         type="button"
         onClick={() => setRead((was) => ({ ...was, whenGreen: { state: 'sent_back', reason: 'Not merged: its checks failed.' } }))}
@@ -313,6 +322,23 @@ describe('the window’s record of Merge when checks pass', () => {
     // Refused: said, whatever the words the runtime gives.
     await waitFor(() => expect(back()).not.toBe('none'))
     expect(stands()).toBe('not waiting')
+  })
+
+  it('Don’t merge names the merge it calls off, and one waiting in another too is said to wait as soon as a read says so', async () => {
+    const { client } = fakeClient({ leaveMergeLine: vi.fn(async () => {}) })
+    const { stands, press } = pressing(client)
+    await press('read waiting in its own')
+    await press('leave')
+    await waitFor(() => expect(client.leaveMergeLine).toHaveBeenCalledWith(expect.objectContaining({ errand: 'its own' })))
+    // A read of before the press: not taken back by it.
+    await press('read waiting in its own')
+    expect(stands()).toBe('not waiting')
+    // The other goes on, with a Don't merge of its own.
+    await press('read waiting in the whole task’s')
+    expect(stands()).toBe('waiting')
+    await press('leave')
+    expect(stands()).toBe('not waiting')
+    await waitFor(() => expect(client.leaveMergeLine).toHaveBeenLastCalledWith(expect.objectContaining({ errand: 'the whole task’s' })))
   })
 
   it('shows nothing for a pull request that isn’t open', () => {

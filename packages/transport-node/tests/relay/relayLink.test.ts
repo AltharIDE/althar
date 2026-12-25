@@ -28,11 +28,11 @@ import {
 const certificate = readFileSync(new URL('../fixtures/tls/certificate.pem', import.meta.url))
 const key = readFileSync(new URL('../fixtures/tls/key.pem', import.meta.url))
 const DOMAIN = 'relay.test'
-/** A phone's trust in the home: its certificate, pinned, whatever name it was given. */
+/** A phone's trust in the workspace: its certificate, pinned, whatever name it was given. */
 const pinned = {
   ca: certificate,
   checkServerIdentity: (_name: string, peer: PeerCertificate) =>
-    peer.raw.equals(new X509Certificate(certificate).raw) ? undefined : new Error('Not the home’s certificate'),
+    peer.raw.equals(new X509Certificate(certificate).raw) ? undefined : new Error('Not the workspace’s certificate'),
 }
 const { NGHTTP2_CANCEL } = constants
 const authority = testAuthority()
@@ -49,14 +49,14 @@ const aNode = (options: Partial<RelayNodeOptions> = {}) =>
   )
 const at = (node: RelayNode): RelayNodeAddress => ({ address: node.host, port: node.port })
 
-/** A home: its id, its relay key, and passes for it. */
+/** A workspace: its id, its relay key, and passes for it. */
 const aHome = (regions: ReadonlyArray<string> = ['eu']) => {
-  const homeId = `home_${randomBytes(16).toString('hex')}`
+  const workspaceId = `home_${randomBytes(16).toString('hex')}`
   const relay = relayKey(randomBytes(32))
   return {
-    homeId,
+    workspaceId,
     relay,
-    pass: (fields: Partial<PassFields> = {}) => signedPass(signer, { home: homeId, key: relay.publicKey, regions, ...fields }),
+    pass: (fields: Partial<PassFields> = {}) => signedPass(signer, { home: workspaceId, key: relay.publicKey, regions, ...fields }),
   }
 }
 
@@ -123,7 +123,7 @@ const heldPhone = (node: RelayNode, name: string) =>
     ),
   )
 
-/** A stream the relay opens itself: the status the home answers, or how the home closed it. */
+/** A stream the relay opens itself: the status the workspace answers, or how the workspace closed it. */
 const opened = (link: NodeLink, headers: OutgoingHttpHeaders) =>
   Effect.promise(
     () =>
@@ -145,7 +145,7 @@ const linked = (
     const events: Array<RelayLinkEvent> = []
     const looked: Array<string> = []
     const link = yield* relayLink({
-      homeId: home.homeId,
+      workspaceId: home.workspaceId,
       domain: DOMAIN,
       key: home.relay,
       pass: home.pass(),
@@ -166,18 +166,18 @@ const linked = (
     return { link, events, looked, told }
   })
 
-describe('a home’s link to the relay', () => {
+describe('a workspace’s link to the relay', () => {
   it.live('links with its pass as given and a proof bound to its TLS session, and brings each phone to the door', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const node = yield* aNode()
         const home = aHome()
-        const pass = home.pass({ more: { note: 'a field this home doesn’t know, which the signature covers' } })
+        const pass = home.pass({ more: { note: 'a field this workspace doesn’t know, which the signature covers' } })
         const { door, clients, statuses } = echoDoor()
         const events: Array<RelayLinkEvent> = []
         const scope = yield* Scope.make()
         yield* relayLink({
-          homeId: home.homeId,
+          workspaceId: home.workspaceId,
           domain: DOMAIN,
           key: home.relay,
           pass,
@@ -197,15 +197,15 @@ describe('a home’s link to the relay', () => {
           ['welcome'],
         )
         assert.deepStrictEqual(node.hellos[0]?.pass, pass)
-        const name = relayHomeName(home.homeId, 'eu', DOMAIN)
+        const name = relayHomeName(home.workspaceId, 'eu', DOMAIN)
         assert.strictEqual(yield* phone(node, name), 'hello')
         assert.deepStrictEqual(clients, [{ address: '127.0.0.1', node: 'eu-1', door: 'api' }])
         node.assert = '2001:DB8::7'
         assert.strictEqual(yield* phone(node, name, 'again'), 'again')
         assert.deepStrictEqual(clients[1], { address: '2001:db8::7', node: 'eu-1', door: 'api' })
-        // A worker asks for the home's door for its workers by its w- name: the door hears which.
+        // A worker asks for the workspace's door for its workers by its w- name: the door hears which.
         node.assert = undefined
-        yield* phone(node, relayWorkerName(home.homeId, 'eu', DOMAIN), 'worker')
+        yield* phone(node, relayWorkerName(home.workspaceId, 'eu', DOMAIN), 'worker')
         assert.deepStrictEqual(clients[2], { address: '127.0.0.1', node: 'eu-1', door: 'workers' })
         statuses.push(429, 503)
         assert.isNull(yield* phone(node, name))
@@ -230,7 +230,7 @@ describe('a home’s link to the relay', () => {
           (one) => one !== undefined,
         )
         if (link === undefined) return
-        const name = relayHomeName(home.homeId, 'eu', DOMAIN)
+        const name = relayHomeName(home.workspaceId, 'eu', DOMAIN)
         const phoneAt = { 'althar-client': '198.51.100.4', 'althar-relay-node': 'eu-1' } as const
         assert.strictEqual(
           yield* opened(link, {
@@ -241,7 +241,7 @@ describe('a home’s link to the relay', () => {
           404,
         )
         assert.strictEqual(
-          yield* opened(link, { ':method': 'CONNECT', ':authority': `${relayHomeName(home.homeId, 'na', DOMAIN)}:443`, ...phoneAt }),
+          yield* opened(link, { ':method': 'CONNECT', ':authority': `${relayHomeName(home.workspaceId, 'na', DOMAIN)}:443`, ...phoneAt }),
           404,
         )
         assert.strictEqual(yield* opened(link, { ':method': 'CONNECT', ':authority': `${name}:8443`, ...phoneAt }), 404)
@@ -263,7 +263,7 @@ describe('a home’s link to the relay', () => {
     ),
   )
 
-  it.live('sends a renewed pass on the control stream, and takes only one for this home and key that ends later', () =>
+  it.live('sends a renewed pass on the control stream, and takes only one for this workspace and key that ends later', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const node = yield* aNode()
@@ -285,14 +285,14 @@ describe('a home’s link to the relay', () => {
         yield* link.renew(renewed)
         const other = aHome()
         for (const [given, words] of [
-          [other.pass(), 'This relay pass is for another home.'],
+          [other.pass(), 'This relay pass is for another workspace.'],
           [
-            signedPass(signer, { home: home.homeId, key: other.relay.publicKey, regions: ['eu'] }),
+            signedPass(signer, { home: home.workspaceId, key: other.relay.publicKey, regions: ['eu'] }),
             'This relay pass is for another relay key.',
           ],
-          [home.pass({ serial: '78', until: 70 * 60 * 60_000 }), 'This relay pass ends before the one the home holds.'],
+          [home.pass({ serial: '78', until: 70 * 60 * 60_000 }), 'This relay pass ends before the one the workspace holds.'],
           [home.pass({ serial: '79', from: -2 * 60_000, until: -60_000 }), 'This relay pass has ended.'],
-          [{ pass: 'no' }, 'This relay pass can’t be read. Get a new one for this home.'],
+          [{ pass: 'no' }, 'This relay pass can’t be read. Get a new one for this workspace.'],
         ] as const)
           assert.strictEqual((yield* Effect.flip(link.renew(given))).message, words)
         // The relink after a loss is made with the renewed pass.
@@ -315,10 +315,10 @@ describe('a home’s link to the relay', () => {
         const home = aHome()
         const events: Array<RelayLinkEvent> = []
         yield* relayLink({
-          homeId: home.homeId,
+          workspaceId: home.workspaceId,
           domain: DOMAIN,
           key: home.relay,
-          pass: signedPass(selfHosted, { home: home.homeId, key: home.relay.publicKey, regions: ['eu'] }),
+          pass: signedPass(selfHosted, { home: home.workspaceId, key: home.relay.publicKey, regions: ['eu'] }),
           software: 'althar test',
           door: echoDoor().door,
           ca: authority.certificate,
@@ -337,15 +337,15 @@ describe('a home’s link to the relay', () => {
     ),
   )
 
-  it.live('won’t start with a pass for another home or key, or a domain that isn’t one', () =>
+  it.live('won’t start with a pass for another workspace or key, or a domain that isn’t one', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const home = aHome()
         const other = aHome()
-        const options = { homeId: home.homeId, domain: DOMAIN, key: home.relay, software: 'althar test', door: echoDoor().door }
+        const options = { workspaceId: home.workspaceId, domain: DOMAIN, key: home.relay, software: 'althar test', door: echoDoor().door }
         assert.strictEqual(
           (yield* Effect.flip(relayLink({ ...options, pass: other.pass() }))).message,
-          'This relay pass is for another home.',
+          'This relay pass is for another workspace.',
         )
         assert.strictEqual(
           (yield* Effect.flip(relayLink({ ...options, key: other.relay, pass: home.pass() }))).message,
@@ -363,13 +363,13 @@ describe('a home’s link to the relay', () => {
     Effect.scoped(
       Effect.gen(function* () {
         const home = aHome()
-        const name = relayHomeName(home.homeId, 'eu', DOMAIN)
+        const name = relayHomeName(home.workspaceId, 'eu', DOMAIN)
         const node = yield* aNode({
           openFirst: { ':method': 'CONNECT', ':authority': `${name}:443`, 'althar-client': '198.51.100.4', 'althar-relay-node': 'eu-1' },
         })
         const { door, clients } = echoDoor()
         const { told } = yield* linked(home, door, () => [at(node)])
-        // At least once: the home links again after its backoff, and this relay does the same thing again.
+        // At least once: the workspace links again after its backoff, and this relay does the same thing again.
         yield* until(
           () => told('lost'),
           (count) => count >= 1,
@@ -401,12 +401,12 @@ describe('a home’s link to the relay', () => {
             (seen) => seen.some((event) => event.type === 'needs-pass' && event.why === 'expiring'),
           )
           assert.strictEqual(told('expiring'), 1)
-          // Said again, it is nothing new: the home acts on it once a pass.
+          // Said again, it is nothing new: the workspace acts on it once a pass.
           for (let again = 0; again < 5; again++) node.links[0]?.send({ type: 'expiring', notAfter: isoAfter(60 * 60_000) })
           // An instant in any form but the protocol's is a message written wrong.
           node.links[0]?.send({ type: 'expiring', notAfter: 'tomorrow' })
           yield* Effect.promise(() => node.links[0]?.closed ?? Promise.resolve())
-          // The home tells of the loss as its end of the link closes, which the node may see first.
+          // The workspace tells of the loss as its end of the link closes, which the node may see first.
           yield* until(
             () => told('lost'),
             (count) => count >= 1,
@@ -437,7 +437,7 @@ describe('a link’s streams and passes', () => {
           () => told('linked'),
           (count) => count === 1,
         )
-        const name = relayHomeName(home.homeId, 'eu', DOMAIN)
+        const name = relayHomeName(home.workspaceId, 'eu', DOMAIN)
         assert.isNull(yield* phone(node, name))
         decide = 'throw'
         assert.isNull(yield* phone(node, name))
@@ -584,7 +584,7 @@ describe('a link keeps itself up', () => {
         )
         assert.deepStrictEqual(looked, ['eu.relay.test', 'na.relay.test'])
         yield* TestClock.adjust(500)
-        // The silent node has its hello, and the home waits ten seconds for an answer before it moves on.
+        // The silent node has its hello, and the workspace waits ten seconds for an answer before it moves on.
         yield* until(
           () => silent.hellos.length,
           (count) => count === 1,
@@ -677,7 +677,7 @@ describe('a link keeps itself up', () => {
           (count) => count === 1,
         )
         assert.strictEqual(first.links.length, 1)
-        const say = yield* heldPhone(first, relayHomeName(home.homeId, 'eu', DOMAIN))
+        const say = yield* heldPhone(first, relayHomeName(home.workspaceId, 'eu', DOMAIN))
         assert.strictEqual(yield* say('before'), 'before')
         // Drained after ten seconds up, as a node going away drains a link it has held.
         yield* TestClock.adjust('10 seconds')
@@ -700,8 +700,8 @@ describe('a link keeps itself up', () => {
           (count) => count === 2,
         )
         assert.strictEqual(second.links.length, 1)
-        // The drained node saying the home was displaced is the home's own new link: nothing to tell. What it says next,
-        // on the same stream, comes after, so by then the home has heard it.
+        // The drained node saying the workspace was displaced is the workspace's own new link: nothing to tell. What it says next,
+        // on the same stream, comes after, so by then the workspace has heard it.
         first.links[0]?.send({ type: 'displaced', at: '2026-11-30T14:20:00.000Z' })
         first.links[0]?.send({ type: 'expiring', notAfter: isoAfter(60 * 60_000) })
         yield* until(
@@ -762,7 +762,7 @@ describe('a link keeps itself up', () => {
           () => told('unreachable'),
           (count) => count === 1,
         )
-        // It is the region's only node, so after the next backoff the home tries it anyway.
+        // It is the region's only node, so after the next backoff the workspace tries it anyway.
         yield* TestClock.adjust(999)
         assert.strictEqual(looked.length, 2)
         yield* TestClock.adjust(1)
@@ -873,7 +873,7 @@ describe('a link keeps itself up', () => {
         )
         const pings = node.links[0]?.pings ?? 0
         node.links[0]?.session.goaway()
-        // A ping the relay answers after its GOAWAY shows the home has had the GOAWAY too.
+        // A ping the relay answers after its GOAWAY shows the workspace has had the GOAWAY too.
         yield* Effect.promise(() => new Promise<void>((resolve) => void node.links[0]?.session.ping(() => resolve())))
         yield* TestClock.adjust(1_999)
         assert.strictEqual(told('lost'), 0)
@@ -904,8 +904,8 @@ describe('a link keeps itself up', () => {
           () => told('linked'),
           (count) => count === 1,
         )
-        // Each ping answered: a stream the node opens after it saw the ping comes after its answer, so then the home has it.
-        const name = relayHomeName(home.homeId, 'eu', DOMAIN)
+        // Each ping answered: a stream the node opens after it saw the ping comes after its answer, so then the workspace has it.
+        const name = relayHomeName(home.workspaceId, 'eu', DOMAIN)
         for (const pinged of [1, 2, 3]) {
           yield* TestClock.adjust('15 seconds')
           yield* until(
@@ -955,7 +955,7 @@ describe('a link keeps itself up', () => {
         const events: Array<RelayLinkEvent> = []
         const looked: Array<string> = []
         const link = yield* relayLink({
-          homeId: home.homeId,
+          workspaceId: home.workspaceId,
           domain: DOMAIN,
           key: home.relay,
           pass: ending,
@@ -972,7 +972,7 @@ describe('a link keeps itself up', () => {
           (count) => count === 1,
         )
         assert.deepStrictEqual(asked(), [])
-        // At its end the relay closes the link, saying why: the home asks for a new pass, and links with this one no more.
+        // At its end the relay closes the link, saying why: the workspace asks for a new pass, and links with this one no more.
         yield* TestClock.adjust('2 minutes')
         node.links[0]?.send({ type: 'refused', reason: 'expired' })
         yield* until(asked, (why) => why.length === 1)
@@ -1006,7 +1006,7 @@ describe('a link keeps itself up', () => {
         // Still none an hour on: asked again.
         yield* TestClock.adjust('1 hour')
         assert.deepStrictEqual(asked(), ['refused', 'revoked', 'revoked'])
-        // A new one, and the home links again.
+        // A new one, and the workspace links again.
         yield* link.renew(home.pass({ serial: '7' }))
         yield* until(
           () => told('linked'),
@@ -1025,7 +1025,7 @@ describe('a link keeps itself up', () => {
         const events: Array<RelayLinkEvent> = []
         // No node answers here: asking for a pass is the link's whether or not it is up.
         const link = yield* relayLink({
-          homeId: home.homeId,
+          workspaceId: home.workspaceId,
           domain: DOMAIN,
           key: home.relay,
           pass: home.pass({ serial: '1', from: -11 * 60 * 60_000, until: 61 * 60 * 60_000 }),

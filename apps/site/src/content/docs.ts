@@ -48,7 +48,16 @@ export interface Section {
 }
 
 export interface DocPage {
-  path: '/docs' | '/docs/agents' | '/docs/projects' | '/docs/coordinator' | '/docs/tasks' | '/docs/homes' | '/docs/workers'
+  path:
+    | '/docs'
+    | '/docs/agents'
+    | '/docs/projects'
+    | '/docs/coordinator'
+    | '/docs/asides'
+    | '/docs/tasks'
+    | '/docs/ship'
+    | '/docs/homes'
+    | '/docs/workers'
   title: string
   lede: string
   sections: readonly Section[]
@@ -293,7 +302,7 @@ export const PROJECTS: DocPage = {
             'You, a project’s coordinator, and the tasks it hands out, each to a lead: one being implemented, one in review, one ready for you to accept.',
         },
         {
-          p: 'The [coordinator](/docs/coordinator) and [tasks and their lead](/docs/tasks) have pages of their own. This one is about the project around them.',
+          p: 'The [coordinator](/docs/coordinator), [asides](/docs/asides), [tasks and their lead](/docs/tasks) and [Ship](/docs/ship) have pages of their own. This one is about the project around them.',
         },
       ],
     },
@@ -441,7 +450,7 @@ export const PROJECTS: DocPage = {
             { term: 'Push the branch only', says: 'The branch goes to your code host, with no pull request.' },
             {
               term: 'Keep it on this Mac',
-              says: 'Or this PC, or this computer, as Althar names the one it’s on. Nothing is pushed: the work stays committed on its branch until you ship it.',
+              says: 'Or this PC, or this computer, as Althar names the one it’s on. Nothing is pushed: the work stays committed on its branch until you [ship](/docs/ship) it.',
             },
           ],
         },
@@ -484,7 +493,7 @@ export const COORDINATOR: DocPage = {
       title: 'Talking to it',
       blocks: [
         {
-          p: 'The coordinator is in a project’s **Tasks** view, in the conversation beside the board: write to it where it says **Tell the coordinator something**. With the conversation hidden, its box stays under the board. It answers questions itself. A change, or anything to try out, becomes a task.',
+          p: 'The coordinator is in a project’s **Tasks** view, in the conversation beside the board: write to it where it says **Tell the coordinator something**. With the conversation hidden, its box stays under the board. It answers questions itself, and for a quick question on the side that leaves this conversation as it was, open an [aside](/docs/asides). A change, or anything to try out, becomes a task.',
         },
         { p: 'It’s always on, though tasks don’t all come from it: a lead can start tasks too, and so can an automation.' },
       ],
@@ -615,6 +624,151 @@ export const COORDINATOR: DocPage = {
   ],
 }
 
+export const ASIDES: DocPage = {
+  path: '/docs/asides',
+  title: 'Asides',
+  lede: 'An aside is a quick conversation on the side of a project’s coordinator: its own thread and its own copy of the code, with the coordinator’s tools, kept off the board so the main conversation stays as it was.',
+  sections: [
+    {
+      id: 'what-an-aside-is',
+      title: 'What an aside is',
+      blocks: [
+        {
+          p: 'Each aside is a light chat kept on **Scratch**, off the board’s lanes. It opens in the coordinator’s place in the **Tasks** view, its replies signed **Coordinator** with Althar’s mark, and its agent has both the coordinator’s tools and a lead’s.',
+        },
+        {
+          p: 'Nothing you ask in an aside goes into the coordinator’s conversation or its news. The coordinator’s starting brief and its list of open tasks leave asides out; it still finds one when you ask it to search past work, marked as an aside on **Scratch**.',
+        },
+        {
+          p: 'Conversations brought in from Claude Code or Codex without an imported worktree arrive as asides too, with their history so far and a copy of the code made when you next write to them.',
+        },
+      ],
+    },
+    {
+      id: 'starting',
+      title: 'Starting one',
+      blocks: [
+        { p: 'Start an aside in any of four ways:' },
+        {
+          terms: [
+            {
+              term: 'Over the conversation',
+              says: 'Press [[+]] (**New aside**) at the top right of the conversation, or choose **New aside** at the foot of **Search conversations** (⌘J, or Ctrl+J on Windows and Linux), then write where it says **Ask on the side**.',
+            },
+            {
+              term: 'From the composer',
+              says: 'Type `/aside` followed by what to ask in the coordinator’s box, and press Enter.',
+            },
+            {
+              term: 'From the coordinator’s words',
+              says: 'Select words in a reply from the coordinator and press [[Ask in an aside]] beside [[Quote]] (`Q` quotes into the conversation you’re in). What you selected sits over the box, up to 600 characters, with **Drop the quote** ([[×]]), and goes above your first message.',
+            },
+            {
+              term: 'By the coordinator, or from a task',
+              says: 'The coordinator can start a quick job on **Scratch** itself, shown in its conversation as an **Aside on Scratch** card with [[Open aside]] (or [[Answer]] when it waits on you). An open quick task with no pull request can also move there with **Move to Scratch** in its **⋯** menu, or `/scratch`.',
+            },
+          ],
+        },
+        {
+          p: 'Pressing [[+]] gets the aside’s copy and agent ready while you write, and your first line names it. Closing an unsaid aside with [[×]] returns to **Coordinator** and keeps it ready for the next [[+]].',
+        },
+        {
+          p: 'A new aside starts on the agent, model and effort picked in the coordinator’s box. Change **Lead** under the box before or after you send to pick another for this aside alone, without changing the coordinator’s.',
+        },
+      ],
+    },
+    {
+      id: 'finding-and-switching',
+      title: 'Finding and switching',
+      blocks: [
+        {
+          p: 'One pill floats over the top of the conversation, naming what’s open, **Coordinator** or the aside, with the count of asides and a pulsing dot while another is running. Opening an aside swaps the conversation in place and puts [[< Coordinator]] and [[×]] beside the pill; nothing reorders into a row of tabs.',
+        },
+        {
+          p: 'Press the pill, or ⌘J (Ctrl+J on Windows and Linux), to open **Search conversations**. With nothing typed, it lists **Coordinator**, recent asides from the last seven days, and any untouched for longer under **older**. Type to search across the coordinator and every aside by title or by anything said in them, with title matches first.',
+        },
+        {
+          p: 'With the conversation pane hidden in the board-only view, asides sit behind **Asides ·** and their count at the head of **Up next**, opening a list in place; choosing one there opens it on its own task screen.',
+        },
+      ],
+    },
+    {
+      id: 'how-it-runs',
+      title: 'How it runs',
+      blocks: [
+        {
+          p: 'An aside runs on the [home](/docs/homes), never on a [worker](/docs/workers). It gets a detached git worktree for each of the project’s repositories at the branch new tasks work toward, as last fetched, with no wait on the network.',
+        },
+        {
+          terms: [
+            {
+              term: 'No queue',
+              says: 'Asides take none of **Agents at once** and never wait behind tasks in **Up next**.',
+            },
+            {
+              term: 'No setup or Run',
+              says: 'Althar skips dependency installs and repository setup on **Scratch**, so an aside answers in seconds. **Run** isn’t available until you make it a task. If an aside you started needs dependencies installed or the project running, its agent asks you to press [[Make it a task]]; one the coordinator started moves to the board on its own and carries on.',
+            },
+            {
+              term: 'One turn at a time',
+              says: 'The first reply ends the step, with no review or pull request. Follow up as in any conversation, with file drops, dictation, context and commands (`/model`, `/compact`, `/goal`, `/rename`, `/done`, `/keep`, `/board`, `/change`).',
+            },
+          ],
+        },
+        {
+          note: 'Asides stay out of **Needs you**, the board’s lanes, tab dots, the menu bar or notch, Dock badges and notifications — unless an aside raises a call (such as a permission or a question), which shows in **Needs you** and counts until you answer or clear it.',
+          yours: true,
+        },
+      ],
+    },
+    {
+      id: 'making-it-a-task',
+      title: 'Making it a task',
+      blocks: [
+        {
+          p: 'An aside leaves **Scratch** and joins the board as a [task](/docs/tasks) when you move it, or when its work outgrows a chat:',
+        },
+        {
+          terms: [
+            {
+              term: 'By hand',
+              says: 'Press [[Make it a task]] over its box, type `/board`, or choose **Move to the board** from its **⋯** menu on its task screen. The pane returns to **Coordinator** and opens the task.',
+            },
+            {
+              term: 'By what its agent does',
+              says: 'Writing or committing to the repository (outside `.althar/scratch/` and screenshots), opening or attaching a pull request, or drafting a review creates a branch of its own and moves the aside to the board on its own, its pill flying to its new card.',
+            },
+          ],
+        },
+        {
+          p: 'Either way, the coordinator’s conversation notes **An aside became a task**, Althar runs the repository’s setup in its folder, its next turn gets a full task lead’s brief, and it counts toward **Agents at once** like any other task. If its agent was waiting only for you to make it a task, it carries on by itself.',
+        },
+        {
+          p: 'On the board it starts as a quick task, kept on your computer with no review. Choose **Make it a change** or type `/change` to give it a reviewer and a pull request. Nothing moves a task back to **Scratch** on its own, though you can while it’s an open quick task with no pull request.',
+        },
+      ],
+    },
+    {
+      id: 'clearing',
+      title: 'Clearing',
+      blocks: [
+        {
+          p: 'Press [[×]] beside the open aside’s pill (or Delete or Backspace while the pill is focused), [[×]] on its row in **Asides** on the board, or [[Clear it]] / [[Clear these]] next to **older** in **Search conversations** for asides untouched for a week.',
+        },
+        {
+          p: 'Clearing settles the aside as **Done** at once, stopping a running turn and withdrawing any open call. One the coordinator started in your own **Local** checkout, cleared before it began while waiting on that checkout, isn’t thrown away: its checkout prompt closes and it waits **Held** in **Up next** on the board.',
+        },
+        {
+          p: 'Cleared asides leave the pill and **Scratch**, and stay findable in **Find a task** (⌘K, or Ctrl+K on Windows and Linux).',
+        },
+        {
+          note: 'Chats started on **Home** with **No project** picked are separate: they run only on your own computer in a folder of their own, sign turns with their model rather than **Coordinator**, can be pinned, archive themselves after a quiet week, and never move to a board — **Make it a task** sends what you asked to a project’s coordinator instead.',
+        },
+      ],
+    },
+  ],
+}
+
 export const TASKS: DocPage = {
   path: '/docs/tasks',
   title: 'Tasks and their lead',
@@ -639,7 +793,7 @@ export const TASKS: DocPage = {
           ],
         },
         {
-          p: 'A chat, the lightest of them, is kept on **Scratch**, off the board, until you choose **Move to the board**.',
+          p: 'A chat, the lightest of them, is kept on **Scratch** as an [aside](/docs/asides), off the board, until you press [[Make it a task]], choose **Move to the board**, or its lead writes to the repository.',
         },
         {
           p: 'To make a quick task a change, choose **Make it a change** in its menu, type `/change`, or ask its lead. It gains a reviewer and a pull request, and its conversation says so: **This task is a change now**.',
@@ -675,7 +829,7 @@ export const TASKS: DocPage = {
           ],
         },
         {
-          p: 'What you ask of a lead after that is a turn of the conversation, not another round. What it commits waits, **Not shipped**, until you press [[Ship]] or type `/ship`: the plan’s review reads the new commits, then they go up to the pull request.',
+          p: 'What you ask of a lead after that is a turn of the conversation, not another round. What it commits waits, **Not shipped**, until you press [[Ship]] or type `/ship`: the plan’s review reads the new commits, then they go up to the pull request. See [Ship](/docs/ship).',
         },
         {
           shot: 'review',
@@ -776,7 +930,7 @@ export const TASKS: DocPage = {
       title: 'When it’s done',
       blocks: [
         {
-          p: 'A finished change waits in **Needs you**, **Ready to accept**, with its diff, its checks and pictures of it working. Press [[Accept and merge]], or tell the lead what should change and it takes the work up again. Where only checks still running keep an open pull request from merging, the button is [[Merge when checks pass]]: it then says **Merges after checks**, with **Don’t merge** to call it off. A draft, a conflict, commits still to ship, a pull request stacked on another, and Bitbucket Cloud don’t offer it. Nothing merges without you, unless the project’s rules say so.',
+          p: 'A finished change waits in **Needs you**, **Ready to accept**, with its diff, its checks and pictures of it working. Press [[Accept and merge]], or tell the lead what should change and it takes the work up again. Where only checks still running keep an open pull request from merging, the button is [[Merge when checks pass]]: it then says **Merges after checks**, with **Don’t merge** to call it off. A draft, a conflict, [commits still to ship](/docs/ship), a pull request stacked on another, and Bitbucket Cloud don’t offer it. Nothing merges without you, unless the project’s rules say so.',
         },
         {
           p: 'A quick task whose lead is done is **Finished**. Settle it with **Done**, which stops what it left running, or **Keep for later**, which keeps its page up. Write to its lead again, and it opens once more.',
@@ -789,6 +943,124 @@ export const TASKS: DocPage = {
             { term: 'Needs you', says: 'Calls, and work ready for you to accept or settle.' },
             { term: 'Settled', says: 'Calls answered, changes accepted, tasks abandoned, and finished tasks marked done.' },
           ],
+        },
+      ],
+    },
+  ],
+}
+
+export const SHIP: DocPage = {
+  path: '/docs/ship',
+  title: 'Ship',
+  lede: 'Ship is how commits waiting on a task’s branch go out: reviewed from where the last review left off, pushed to an open or new pull request, and optionally marked ready for review or merged once required checks pass.',
+  sections: [
+    {
+      id: 'when-commits-wait',
+      title: 'When commits wait for Ship',
+      blocks: [
+        { p: 'A task stands in **Needs you** as **Not shipped** whenever commits on its branch are held back from going up:' },
+        {
+          terms: [
+            {
+              term: 'Follow-up commits',
+              says: 'After a plan finishes, what you ask of a lead is a turn of the conversation, not a full round. Any commit the turn makes — or that you commit in the task’s worktree yourself — is held for **Ship**, even when **Push the lead’s commits as it works** is on.',
+            },
+            {
+              term: 'Kept on your computer, or newly a change',
+              says: 'Work that ended with **Keep it on this Mac** (this PC, or this computer), a quick task or prototype turned into a change with **Make it a change** or `/change`, or a stopped task with committed work waits for **Ship** to open its pull request.',
+            },
+            {
+              term: 'Commits after a pull request merged or closed',
+              says: 'New commits after the last pull request keep the task open and wait for **Ship** to open the next one.',
+            },
+          ],
+        },
+        {
+          p: 'While commits are held for **Ship**, plain **Push**, the lead’s own push and **Accept and merge** are held back so unreviewed commits aren’t sent up or merged over. Failing checks on the older pushed head aren’t sent to the lead, since **Ship** replaces it; comments on the pull request still reach the lead at once.',
+        },
+        {
+          p: 'A clean merge of the base branch that settled no conflict isn’t the task’s own work: it isn’t held for **Ship**, and goes straight to an open pull request without starting a review. A merge that settled a conflict is held and reviewed.',
+        },
+      ],
+    },
+    {
+      id: 'where-to-ship',
+      title: 'Where to start it',
+      blocks: [
+        {
+          p: 'Start **Ship** from the split [[Ship]] button on the **Change** card in **Outputs** — which shows its stops on the button and says in a sentence on hover what it will do — or press [[Ship]] in the task’s header chip (**N commits not shipped**), on its card on the board or **Home**, in the board’s peek, in the **Abandon task** dialog, or type `/ship` in the task’s box.',
+        },
+        {
+          p: 'Where the repository’s code host isn’t connected yet, the **Change** card offers [[Connect]] for that host first; with no known code host on its remotes, the work stays local to merge or push from your own git instead.',
+        },
+      ],
+    },
+    {
+      id: 'stops-and-routes',
+      title: 'How far it goes',
+      blocks: [
+        {
+          p: 'Open the menu beside [[Ship]] (**How far it goes**) to choose what runs before you press it, or **How Ship works** to toggle stops one by one for this **Ship** alone:',
+        },
+        {
+          terms: [
+            {
+              term: 'Review first',
+              says: 'On when the task has a reviewer: the reviewer reads the waiting commits before anything is pushed. Turn it off to send the commits up as they are.',
+            },
+            {
+              term: 'Push',
+              says: 'Always runs. Pushes the commits to the open pull request, or opens a draft pull request when there isn’t one yet (for a task whose ending is **Push the branch only**, it pushes the branch with no pull request). Omitted as a final stop once an open pull request is already ready for review.',
+            },
+            {
+              term: 'Ready',
+              says: 'Opens the pull request ready for review, or marks an open draft ready.',
+            },
+            {
+              term: 'Merged',
+              says: 'Marks the pull request ready if needed, then merges it (or puts it in the host’s merge queue) as soon as the checks the base branch requires pass. When the base branch needs someone else’s approval first, the default route stops at **Ready** and says why.',
+            },
+          ],
+        },
+        {
+          p: 'Choose **Make this my default** in the menu to keep the selected route (**Review and push**, **Review and mark ready**, **Review and merge**, **Push now**, **Push and mark ready** or **Push and merge**) for future Ships across tasks. Without a saved default, **Ship** reviews when the task has a reviewer and goes as far as the task’s ending (**Push** for a draft or work kept on your computer, **Ready** for a pull request opened for review).',
+        },
+        {
+          p: 'While **Ship** is under way, the button shows the stop it’s on (**Reviewing**, **Fixing what the review found**, **Pushing**, **Marking ready** or **Merges once checks pass**). Open its menu at any point to change **Goes as far as**, choose **Skip the review** while the review runs, or press [[Don’t merge]] while waiting on checks so it stops at **Ready** instead.',
+        },
+      ],
+    },
+    {
+      id: 'what-happens',
+      title: 'What happens at each stop',
+      blocks: [
+        {
+          p: '**Ship** pins the exact commit on each worktree as it starts (and updates that mark only to what its review read or its lead fixed for that review). Any commits made after that stay local on the branch, held for the next **Ship**, and uncommitted files are left untouched.',
+        },
+        {
+          p: 'In the task’s **Graph**, **Ship** appears as its own round marked **You shipped**, with no **Implement** step. Its review reads only what changed since the commit the last review read — even across rebases — and the lead settles findings as in [Steps](/docs/tasks#steps): a fix of ten lines or fewer isn’t read again, and a larger fix gets one short check.',
+        },
+        {
+          note: 'If the lead sets any finding of **Ship**’s review aside rather than fixing it, **Ship** stops at **Ready** instead of merging automatically, and says so in the conversation so you can read the reason and merge it yourself.',
+          yours: true,
+        },
+        {
+          p: 'When the pull request is in the host’s merge queue, **Ship** takes it out of the queue before pushing; when it was waiting on **Merge when checks pass**, shipping new commits calls that merge off. After an earlier pull request merged, **Ship** starts a fresh branch (`-2`, `-3`, and so on) from the target branch, cherry-picks the accepted commits onto it, and opens a pull request titled **After #N**; after a pull request closed unmerged, it pushes the branch under a new name.',
+        },
+      ],
+    },
+    {
+      id: 'several-changes',
+      title: 'Several changes, workers, and who may ship',
+      blocks: [
+        {
+          p: 'When a task holds several changes or a stack of branches, [[Ship]] ships every waiting change in turn from the bottom of the stack up, each in its own **Ship** with its own scoped review, stamping **Shipped** in the conversation as each finishes. Each change’s row in the task’s header also has its own [[Ship]], which ships that change and any waiting changes beneath it in its stack.',
+        },
+        {
+          p: 'On a [worker](/docs/workers#what-moves), **Ship** brings the worker’s new commits back to the [home](/docs/homes) as a git bundle before the review and again after any fixes, then lends the home’s sign-in for the worker to push (or pushes from the home if the worker is offline), and opens or updates the pull request from the home.',
+        },
+        {
+          p: 'Pressing [[Ship]] or running `/ship` takes [your word](/docs/homes#your-word): it works from Althar’s window on the home itself, and is refused over SSH, a paired device or the command line. You can also ask the coordinator or a task’s lead to ship: a lead asked mid-turn waits for its turn to end so its latest commits go with it, and an agent-started **Ship** goes at most as far as **Ready** — merging stays yours.',
         },
       ],
     },
@@ -867,7 +1139,7 @@ export const HOMES: DocPage = {
             },
             {
               term: 'Only your word can',
-              says: 'Answer a permission or a question; push, merge, ship or post; run outside code; make, change, turn on or run an automation; let a task do anything without asking; undo a turn; and change your own instructions.',
+              says: 'Answer a permission or a question; push, merge, [ship](/docs/ship) or post; run outside code; make, change, turn on or run an automation; let a task do anything without asking; undo a turn; and change your own instructions.',
             },
           ],
         },
@@ -1245,11 +1517,11 @@ export const WORKERS: DocPage = {
             },
             {
               term: 'Back to the home',
-              says: 'Commits, when they’re needed: before Ship, a merge or a push, a conflict to settle or a move, and as a turn ends in a project that pushes by itself. The worker sends the commits the home doesn’t have as a git bundle. What isn’t committed stays on the worker.',
+              says: 'Commits, when they’re needed: before [Ship](/docs/ship), a merge or a push, a conflict to settle or a move, and as a turn ends in a project that pushes by itself. The worker sends the commits the home doesn’t have as a git bundle. What isn’t committed stays on the worker.',
             },
             {
               term: 'Pushes',
-              says: 'From the worker, when the home says: Ship, a push to the task’s pull request, and the branch’s first push. The home pushes the same commits itself where the worker is offline or can’t reach the code host, and opens the pull request either way.',
+              says: 'From the worker, when the home says: [Ship](/docs/ship), a push to the task’s pull request, and the branch’s first push. The home pushes the same commits itself where the worker is offline or can’t reach the code host, and opens the pull request either way.',
             },
           ],
         },
@@ -1377,7 +1649,7 @@ journalctl --user -u althar-worker-update.service # what its updates did`,
 
 export const DOC_GROUPS: readonly DocGroup[] = [
   { name: 'Get started', icon: 'goal', pages: [INSTALLING, AGENTS_PAGE], out: [] },
-  { name: 'Working in Althar', icon: 'work', pages: [PROJECTS, COORDINATOR, TASKS], out: [] },
+  { name: 'Working in Althar', icon: 'work', pages: [PROJECTS, COORDINATOR, ASIDES, TASKS, SHIP], out: [] },
   { name: 'Where work runs', icon: 'computer', pages: [HOMES, WORKERS], out: [] },
   {
     name: 'Building Althar',

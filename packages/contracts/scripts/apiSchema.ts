@@ -6,7 +6,8 @@ import * as contracts from '../src/index'
 /*
  * The wire as this contract has it, for api.schema.json: every call, command
  * and stream, its rules (whether a socket may make it, whether only the
- * person's own clients may, the lane it runs in), and its payload, success
+ * person's own clients may, whether only a window on its own computer may, the
+ * lane it runs in), and its payload, success
  * and error as JSON Schema of what crosses (Effect's, of each
  * schema's JSON form). A schema the package exports is a definition under its
  * name, the first by name where it has several, so a change to it shows once.
@@ -67,6 +68,7 @@ export const apiSchema = (): unknown => {
           kind: kindOf(rpc),
           socket: Context.get(rpc.annotations, contracts.SocketAllowed),
           admin: Context.get(rpc.annotations, contracts.AdminOnly),
+          here: Context.get(rpc.annotations, contracts.HereOnly),
           lane: Context.get(rpc.annotations, contracts.Lane),
           payload: document.schemas[3 * at],
           success: document.schemas[3 * at + 1],

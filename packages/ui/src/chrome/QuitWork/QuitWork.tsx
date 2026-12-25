@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
 import s from './QuitWork.module.css'
@@ -25,41 +27,9 @@ export interface QuitWorkCounts {
   terminals?: number
 }
 
-export interface QuitWorkText {
-  title: string
-  /** What quitting stops: the parts, in a sentence. */
-  stops: (parts: ReadonlyArray<string>) => string
-  /** What quitting says where nothing could be counted: the runtime didn't answer. */
-  mayStop: string
-  leads: (count: number) => string
-  reviews: (count: number) => string
-  runs: (count: number) => string
-  left: (count: number) => string
-  terminals: (count: number) => string
-  /** An update waits; the version, as words: 0.7.0. */
-  update: (version: string) => string
-  cancel: string
-  background: string
-  quit: string
-}
+export type QuitWorkText = Words['kit']['chrome']['quitWork']
 
-const many = (count: number, one: string, others: string) => `${count} ${count === 1 ? one : others}`
-
-export const quitWorkText: QuitWorkText = {
-  title: 'Quit Althar?',
-  stops: (parts) =>
-    `Quitting stops ${parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`}.`,
-  mayStop: 'Quitting may stop work that is under way.',
-  leads: (count) => many(count, 'lead at work', 'leads at work'),
-  reviews: (count) => many(count, 'review', 'reviews'),
-  runs: (count) => many(count, 'run', 'runs'),
-  left: (count) => many(count, 'thing left running', 'things left running'),
-  terminals: (count) => `what’s running in ${count === 1 ? 'a terminal' : `${count} terminals`}`,
-  update: (version) => `Althar ${version} waits for the work to finish. Quitting installs it now.`,
-  cancel: 'Cancel',
-  background: 'Keep working in the background',
-  quit: 'Quit anyway',
-}
+export const quitWorkText: QuitWorkText = words.kit.chrome.quitWork
 
 export interface QuitWorkProps {
   work: QuitWorkCounts

@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { Caret, Disclosure, DisclosureTrigger, Fold } from '../../primitives/Fold/Fold'
@@ -34,40 +36,9 @@ export interface UsageLine {
   readonly why?: string
 }
 
-export interface UsageText {
-  /** The card's name. */
-  title: string
-  /** On a plan: the share of its week. */
-  ofWeek: (points: number) => string
-  /** Paid per use: the dollars. */
-  dollars: (amount: number) => string
-  /** Where nothing was read to say it. */
-  unknown: string
-  /** An estimated figure, said as one: ~8% of week. */
-  estimate: (figure: string) => string
-  /** On an estimated figure, as the pointer rests on it. */
-  estimateNote: string
-  /** Under the name: the models, and their tokens. */
-  what: (models: ReadonlyArray<string>, tokens: number) => string
-  /** Several models on one account: each with its tokens. */
-  byModel: (models: ReadonlyArray<{ readonly name: string; readonly tokens: number }>) => string
-}
+export type UsageText = Words['kit']['outputs']['usage']
 
-const tokensWord = (n: number) =>
-  n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(Math.round(n))
-
-const shareWord = (points: number) => (points >= 1 ? `${Math.round(points)}%` : points >= 0.1 ? `${points.toFixed(1)}%` : '< 0.1%')
-
-export const usageText: UsageText = {
-  title: 'Usage',
-  ofWeek: (points) => `${shareWord(points)} of week`,
-  dollars: (amount) => (amount > 0 && amount < 0.01 ? '< $0.01' : `$${amount.toFixed(2)}`),
-  unknown: '—',
-  estimate: (figure) => `~${figure}`,
-  estimateNote: 'An estimate',
-  what: (models, tokens) => [...models, `${tokensWord(tokens)} tokens`].join(' · '),
-  byModel: (models) => models.map((model) => `${model.name} ${tokensWord(model.tokens)}`).join(' · ') + ' tokens',
-}
+export const usageText: UsageText = words.kit.outputs.usage
 
 /** Under a tenth of a point, the figure is a bound already ("< 0.1%"), so it takes no "~" as well. */
 const bounded = (line: UsageLine) => line.took !== undefined && line.took !== null && line.took < 0.1
@@ -108,7 +79,7 @@ const briefOf = (line: UsageLine, t: UsageText) =>
   line.took !== undefined
     ? line.took === null
       ? t.unknown
-      : shareWord(line.took)
+      : t.share(line.took)
     : line.spent === undefined || line.spent === null
       ? t.unknown
       : t.dollars(line.spent)

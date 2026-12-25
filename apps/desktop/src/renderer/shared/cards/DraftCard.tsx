@@ -4,6 +4,7 @@ import type { IssueChangeLine, IssuePriority, IssueDraftState as State } from '@
 import { IssueDraft } from '@althar/ui/coordinator'
 import { IssueDraftState } from '@althar/ui/foundations'
 import { Markdown } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { productBrand } from '../words/products'
 import type { IssueDraftContent } from '../thread/thread'
@@ -30,6 +31,8 @@ export interface DraftActions {
   readonly onChange: (
     draftId: string,
     edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },
+    /** Called where it didn't go through, for the form to stay on what the person wrote. */
+    refused?: () => void,
   ) => Promise<void>
   readonly onDiscard: (draftId: string) => void
   /** Issues filed and changed at once from now on, or each on a card first: said to the coordinator. */
@@ -38,30 +41,14 @@ export interface DraftActions {
 
 /** What else an issue is filed with, as its card says it: Project: Q4 launch, Assignees: Sam, Ana. */
 export const detailOf = (line: IssueChangeLine): string => {
-  if ('add' in line) return `${line.field === 'labels' ? 'Labels' : 'Assignees'}: ${line.add.join(', ')}`
-  const named: Partial<Record<IssueChangeLine['field'], string>> = {
-    status: 'Status',
-    assignee: 'Assignee',
-    project: 'Project',
-    milestone: 'Milestone',
-    cycle: 'Cycle',
-    parent: 'Part of',
-    estimate: 'Estimate',
-    type: 'Type',
-    components: 'Components',
-    due: 'Due',
-  }
-  return `${named[line.field] ?? line.field}: ${line.to ?? 'none'}`
+  const said = words.app.conversation.draftCard
+  if ('add' in line) return said.detail(line.field === 'labels' ? said.names.labels : said.names.assignees, said.values(line.add))
+  const named: Partial<Record<IssueChangeLine['field'], string>> = said.names
+  return said.detail(named[line.field] ?? line.field, line.to ?? said.none)
 }
 
 /** A priority as trackers show it; none shows nothing. */
-const PRIORITIES: Readonly<Record<IssuePriority, string | null>> = {
-  urgent: 'Urgent',
-  high: 'High',
-  medium: 'Medium',
-  low: 'Low',
-  none: null,
-}
+const PRIORITIES: Readonly<Record<IssuePriority, string | null>> = { ...words.app.conversation.draftCard.priorities, none: null }
 
 /** The kit's state, from the runtime's. */
 const STATES: Readonly<Record<State, IssueDraftState>> = {
@@ -77,6 +64,8 @@ const STATES: Readonly<Record<State, IssueDraftState>> = {
 export function DraftCard({ draft, actions }: { draft: IssueDraftContent; actions: DraftActions }) {
   // A change saved shows as saving until the runtime has it; its card then reads it back.
   const [saving, setSaving] = useState(false)
+  // Where it didn't take it, the form stays on what the person wrote.
+  const [refused, setRefused] = useState(false)
   return (
     <IssueDraft
       mark={productBrand(draft.product)}
@@ -97,13 +86,16 @@ export function DraftCard({ draft, actions }: { draft: IssueDraftContent; action
       onFile={() => actions.onFile(draft.draftId, draft.revision)}
       onChange={(edit) => {
         setSaving(true)
-        void actions.onChange(draft.draftId, edit).finally(() => setSaving(false))
+        setRefused(false)
+        void actions.onChange(draft.draftId, edit, () => setRefused(true)).finally(() => setSaving(false))
       }}
       onDiscard={() => actions.onDiscard(draft.draftId)}
       // Filed at once from now on: this one too, and the rest only once it went.
       onAlwaysAtOnce={() => actions.onFile(draft.draftId, draft.revision, true)}
       onAlwaysAsk={() => actions.onPrefer(false)}
+      memory={`issue:${draft.draftId}`}
       saving={saving}
+      refused={refused}
     />
   )
 }

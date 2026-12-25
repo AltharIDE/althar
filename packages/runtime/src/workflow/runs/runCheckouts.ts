@@ -87,12 +87,12 @@ interface RunCheckoutsDependencies {
 export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
   Effect.gen(function* () {
     const { busy, changes, currentRun, instance, notYetStopped, sessions, stepsOf, stuck, waitForPlace } = dependencies
-    // Moving a task between the home and its workers (workspace/workers/taskPlaces.ts): one that waits is tried again with the moves below.
+    // Moving a task between the workspace and its workers (workspace/workers/taskPlaces.ts): one that waits is tried again with the moves below.
     const places = makeTaskPlaces({ sessions })
 
     /* ---- Local tasks (ADR-091): a plan's first step takes its checkouts, or waits for them ---- */
 
-    /** Settled tasks' checkouts Althar said stay on their branch, by workspace: said once a launch. */
+    /** Settled tasks' checkouts Althar said stay on their branch, by folder: said once a launch. */
     const toldStays = new Set<string>()
 
     const toldOnce = (spot: Spot) => {
@@ -281,7 +281,7 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
         yield* moving(one.taskId, one.movingTo, one.change, instance.systemId).pipe(
           Effect.catchCause((cause) => Effect.logWarning('Could not move a task between a worktree and its checkout', cause)),
         )
-      // And moves between the home and its workers that wait for the lead's turn to end.
+      // And moves between the workspace and its workers that wait for the lead's turn to end.
       const placing = yield* placesWaiting
       for (const one of placing)
         yield* places
@@ -293,7 +293,7 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
             retry: true,
             actorId: instance.systemId,
           })
-          .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not move a task between the home and a worker', cause)))
+          .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not move a task between the workspace and a worker', cause)))
       return held.length > 0 || moves.length > 0 || placing.length > 0 || (yield* checkoutsHeld)
     })
 
@@ -325,7 +325,7 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
       }>`
           SELECT DISTINCT w.task_id, w.name AS change, w.toward_asked, w.toward_asked_id AS ask,
             t.id AS thread_id, k.project_id, k.slug
-          FROM workspaces w JOIN tasks k ON k.id = w.task_id JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
+          FROM folders w JOIN tasks k ON k.id = w.task_id JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
           WHERE w.device_id = ${instance.deviceId} AND w.toward_asked_id IS NOT NULL`
     })
 
@@ -333,7 +333,7 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
     const openingsWaiting = Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       return yield* sql<{ id: string; taskId: string; threadId: string; projectId: ProjectId }>`
-          SELECT w.id, w.task_id, t.id AS thread_id, w.project_id FROM workspaces w
+          SELECT w.id, w.task_id, t.id AS thread_id, w.project_id FROM folders w
           JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
           WHERE w.device_id = ${instance.deviceId} AND w.toward_opening = 1 AND w.toward_asked_id IS NULL`
     })
@@ -347,7 +347,7 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
     /**
      * An ask to work toward another branch, looked at: the branch fetched first, holding nothing, so one its host hasn't got
      * is said while its lead still works; then the change moved there, its lead's turns held from starting until it has, a
-     * turn being delivered counting as under way (`holdForMove`, as a move between the home and a worker), and another move
+     * turn being delivered counting as under way (`holdForMove`, as a move between the workspace and a worker), and another move
      * of the task kept out (`alone`). Whoever asked, its lead too, it never moves under a turn. However that goes, the call
      * that waits on it, or else the task's thread, hears it, and the ask is let go, unless a later one took its place. True
      * while it waits.
@@ -442,7 +442,7 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
               title: `The pull request into the new branch didn’t open: ${summarize(opened.cause) || 'something went wrong in Althar.'}`,
             })
         }
-        for (const id of ids) yield* sql`UPDATE workspaces SET toward_opening = 0 WHERE id = ${id}`
+        for (const id of ids) yield* sql`UPDATE folders SET toward_opening = 0 WHERE id = ${id}`
       })
 
     /** What follows a change moved toward another branch: a conflict to its lead, where no call heard it, and a new pull request opened. */
@@ -545,7 +545,7 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
         const onWorker = to === 'checkout' ? yield* localRefusal(taskId) : undefined
         if (onWorker !== undefined) {
           const waited = yield* sql<{ one: number }>`
-              SELECT 1 AS one FROM workspaces WHERE task_id = ${taskId} AND moving_to = 'checkout' LIMIT 1`
+              SELECT 1 AS one FROM folders WHERE task_id = ${taskId} AND moving_to = 'checkout' LIMIT 1`
           if (waited.length > 0) {
             yield* dropMove(taskId)
             yield* addItem({ projectId: thread.projectId, threadId: thread.id }, 'notice', {

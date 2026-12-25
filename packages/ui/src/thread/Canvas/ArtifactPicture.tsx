@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import type { IconName } from '../../foundations/Icon/icons'
 import { cx } from '../../lib/dom/cx'
@@ -17,18 +19,7 @@ import s from './ArtifactPicture.module.css'
  * its own, saying so; the earlier fold to a line that points on.
  */
 
-export const artifactPictureText = {
-  open: 'Open',
-  beside: 'Beside',
-  openNamed: (title: string) => `Open ${title}`,
-  drawing: 'Drawing',
-  asks: 'Asks you',
-  notDrawn: 'Not drawn yet',
-  drawingNext: (version: number) => `Drawing v${version}`,
-  version: (version: number, when: string | undefined) => (when === undefined ? `v${version}` : `v${version} · ${when}`),
-  arrived: (version: number) => `Its chat drew v${version}`,
-  below: (version: number) => `v${version} below`,
-}
+export const artifactPictureText = words.kit.thread.artifactPicture
 
 /** Each kind's glyph, where there is no picture of it to show. */
 const GLYPHS: Readonly<Record<CanvasKind, IconName>> = {
@@ -36,6 +27,7 @@ const GLYPHS: Readonly<Record<CanvasKind, IconName>> = {
   mermaid: 'canvas',
   svg: 'canvas',
   picture: 'image',
+  file: 'file',
   html: 'globe',
   boards: 'boards',
 }
@@ -91,7 +83,10 @@ export function ArtifactPicture({
           <Icon name="boards" size={12} />
         </span>
         <button type="button" className={s.foldedName} onClick={onBeside ?? onOpen}>
-          <span className={s.foldedTitle}>{title}</span> v{version}
+          <span dir="auto" className={s.foldedTitle}>
+            {title}
+          </span>{' '}
+          {t.version(version, undefined)}
         </button>
         <span className={s.foldedOn}>{t.below(folded.latest)}</span>
       </div>
@@ -126,7 +121,7 @@ export function ArtifactPicture({
       </button>
       <figcaption className={s.caption}>
         <Icon name="boards" size={13} />
-        <span className={s.title} title={title}>
+        <span dir="auto" className={s.title} title={title}>
           {title}
         </span>
         {drawing ? (

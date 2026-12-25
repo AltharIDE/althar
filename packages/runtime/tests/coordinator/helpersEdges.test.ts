@@ -79,7 +79,7 @@ const opened = (working: string) =>
     const sql = yield* SqlClient.SqlClient
     const [lead] = yield* sql<{ id: string }>`
       SELECT id FROM provider_sessions WHERE thread_id = ${card.threadId} ORDER BY started_at DESC LIMIT 1`
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
     const access: ToolAccess = {
       role: 'lead',
       projectId: project.projectId,
@@ -87,7 +87,7 @@ const opened = (working: string) =>
       sessionId: lead?.id ?? '',
       taskId: card.taskId,
     }
-    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: workspace?.path ?? '', access }
+    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: folder?.path ?? '', access }
   })
 
 const helperOf = (taskId: string, name: string) =>
@@ -176,7 +176,7 @@ describe('starting a lead’s helper', () => {
       // A change whose folder went has nothing to copy.
       yield* callTool(task.access, 'start_change', { name: 'Gone' })
       const sql = yield* SqlClient.SqlClient
-      const [gone] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId} AND name = 'Gone'`
+      const [gone] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId} AND name = 'Gone'`
       git(working, 'worktree', 'remove', '--force', gone?.path ?? '')
       assert.strictEqual(
         yield* callTool(task.access, 'start_helper', { name: 'Copy', brief: 'Look.', change: 'Gone', in_copy: true }),
@@ -185,7 +185,7 @@ describe('starting a lead’s helper', () => {
       assert.lengthOf(yield* helperOf(task.taskId, 'Copy'), 0)
       // The task's first change dropped, there is no worktree to hand one without a change named.
       yield* callTool(task.access, 'stop_helper', { helper: 'Helper' })
-      yield* callTool(task.access, 'remove_part', { part: 'workspace', name: 'althar/add-a-retry', why: 'Done with it.' })
+      yield* callTool(task.access, 'remove_part', { part: 'folder', name: 'althar/add-a-retry', why: 'Done with it.' })
       assert.strictEqual(
         yield* callTool(task.access, 'start_helper', { name: 'First', brief: 'Look.' }),
         'This task has no worktree to hand a helper: take one with add_part first.',

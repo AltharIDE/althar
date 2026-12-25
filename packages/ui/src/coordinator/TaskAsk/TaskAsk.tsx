@@ -1,5 +1,8 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import { device } from '../../foundations/device'
 import type { IconName } from '../../foundations/Icon/Icon'
 import { Rhythm } from '../../lib/dom/rhythm'
@@ -35,83 +38,9 @@ export type TaskMove =
   | 'again'
   | 'hand_on'
 
-export interface TaskAskText {
-  kicker: string
-  /** The question, with the task's title; `to` names where it goes, for a merge here (its branch) or a step handed on (the model). */
-  ask: Readonly<Record<TaskMove, (task: ReactNode, to?: string) => ReactNode>>
-  button: Readonly<Record<TaskMove, string>>
-  did: Readonly<Record<TaskMove, string>>
-  notNow: string
-  declined: string
-  /** Pressed, but the task already stood so, or the move no longer applied. */
-  moot: string
-  openLabel: (title: string) => string
-}
+export type TaskAskText = Words['kit']['coordinator']['taskAsk']
 
-export const taskAskText: TaskAskText = {
-  kicker: 'Task',
-  ask: {
-    stop: (task) => <>Stop {task}?</>,
-    stop_turn: (task) => <>Stop the lead’s turn on {task}?</>,
-    hold: (task) => <>Hold {task}?</>,
-    restart: (task) => <>Restart {task}?</>,
-    done: (task) => <>Mark {task} done?</>,
-    keep: (task) => <>Keep {task} for later?</>,
-    discard: (task) => <>Discard {task}?</>,
-    merge_here: (task, to) => (
-      <>
-        Accept {task}, merging it into {to ?? 'its default branch'} on {device.this}?
-      </>
-    ),
-    push_here: (task) => (
-      <>
-        Push what {task} merged on {device.this}?
-      </>
-    ),
-    as_is: (task) => <>Accept {task} as it is, without another review?</>,
-    skip_review: (task) => <>Skip the review of {task}?</>,
-    again: (task) => <>Try the stuck step of {task} again?</>,
-    hand_on: (task, to) => (
-      <>
-        Hand the stuck step of {task} to {to ?? 'another model'}?
-      </>
-    ),
-  },
-  button: {
-    stop: 'Stop',
-    stop_turn: 'Stop the turn',
-    hold: 'Hold',
-    restart: 'Restart',
-    done: 'Mark done',
-    keep: 'Keep for later',
-    discard: 'Discard',
-    merge_here: 'Accept and merge',
-    push_here: 'Push',
-    as_is: 'Accept it as it is',
-    skip_review: 'Skip the review',
-    again: 'Try again',
-    hand_on: 'Hand it on',
-  },
-  did: {
-    stop: 'Stopped.',
-    stop_turn: 'Stopped the turn.',
-    hold: 'Held.',
-    restart: 'Restarted.',
-    done: 'Marked done.',
-    keep: 'Kept for later.',
-    discard: 'Discarded.',
-    merge_here: 'Accepted and merged.',
-    push_here: 'Pushed.',
-    as_is: 'Accepted as it is.',
-    skip_review: 'Skipped the review.',
-    again: 'Trying again.',
-    hand_on: 'Handed on.',
-  },
-  notNow: 'Not now',
-  declined: 'Not now.',
-  moot: 'Nothing to do.',
-  openLabel: (title) => `Open ${title}`,
-}
+export const taskAskText: TaskAskText = words.kit.coordinator.taskAsk
 
 const ICONS: Readonly<Record<TaskMove, IconName>> = {
   stop: 'stop',
@@ -196,7 +125,14 @@ export function TaskAsk({
     onAnswer?.(yes)
   }
   return (
-    <AskCard icon={ICONS[move]} kicker={t.kicker} what={t.ask[move](named, to)} className={className} data-rhythm={Rhythm.Card} {...rest}>
+    <AskCard
+      icon={ICONS[move]}
+      kicker={t.kicker}
+      what={inOrder(t.ask[move](named, to, device.this))}
+      className={className}
+      data-rhythm={Rhythm.Card}
+      {...rest}
+    >
       {why !== undefined && <p className={s.why}>{why}</p>}
       {onAnswer !== undefined && (
         <AskFoot>

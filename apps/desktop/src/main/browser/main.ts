@@ -42,7 +42,7 @@ export const startBrowser = ({ here, runtime, windows, preferences, quitting }: 
   let pages: Pages | undefined
   /* How the runtime's tools reach them (bridge.ts): the runtime's own process alone. */
   let bridge: Bridge | undefined
-  /* The tunnels pages reach runs on workers through (workerTunnels.ts): pages are this computer's home's, so its runtime's. */
+  /* The tunnels pages reach runs on workers through (workerTunnels.ts): pages are this computer's workspace's, so its runtime's. */
   const tunnels = workerTunnels(async () => runtime.port())
 
   /** Takes a screenshot an agent asked for, offscreen, and answers with it or why not (screenshots.ts). */
@@ -86,7 +86,7 @@ export const startBrowser = ({ here, runtime, windows, preferences, quitting }: 
       listenAs: (port: number) => void runtime.listening.add(port),
     })
 
-  /** Tells every window on this computer's home. */
+  /** Tells every window on this computer's workspace. */
   const tellLocal = (told: (contents: WebContents) => void) => {
     for (const window of windows.local()) if (!window.isDestroyed()) told(window.webContents)
   }

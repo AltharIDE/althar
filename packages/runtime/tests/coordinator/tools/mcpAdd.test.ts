@@ -16,7 +16,7 @@ import { fakeAgents, homeWith } from '../../support/agentHome'
 import { repository, runtime } from '../../support/support'
 
 /*
- * A server opened out, added and taken out, in a home of the test's own with
+ * A server opened out, added and taken out, in a workspace of the test's own with
  * fakes of the agents' commands (ADR-097): each agent's file as it keeps the
  * server, its values masked; a server added as the person's own, never over
  * one of its name, the others written where one agent can't be; and one taken
@@ -333,7 +333,7 @@ describe('a server opened out', () => {
     }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder: io.folder, run: io.run, env: {} } })))
   })
 
-  it.live('gives this computer’s own servers once each, as a window on another home adds them there', () => {
+  it.live('gives this computer’s own servers once each, as a window on another workspace adds them there', () => {
     const home = homeWith({
       claude: {
         mcpServers: {

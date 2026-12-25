@@ -2,6 +2,7 @@ import { useState } from 'react'
 
 import { SettingChange } from '@althar/ui/coordinator'
 import { Problem } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/Services'
@@ -15,9 +16,7 @@ import type { SettingChangeContent } from './thread'
  * said under it.
  */
 
-export const text = {
-  failed: (why: string) => `That didn’t go through. ${why}`,
-}
+export const text = words.app.conversation.settingChangeOf
 
 export function SettingChangeOf({ change, itemId }: { change: SettingChangeContent; itemId: string }) {
   const { client } = useServices()

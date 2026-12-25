@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 
 import type { AgentStatus, AttentionRequest, HeldForLimit, LimitCall as Limit, StuckStep } from '@althar/contracts'
 import { RateLimit, type RateLimitOption } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import type { StuckAnswer } from '../../../data/client'
 import { keys } from '../../../data/reads'
@@ -26,30 +27,13 @@ import { text as stuckText } from './StuckCall'
 
 type Step = StuckStep['step']
 
-export const limitText = {
-  /**
-   * The call: whose limit, and until when, the same wherever the call shows;
-   * its options are the ways on. `left`, asked before the step started, its
-   * agent nearly out: what it has left.
-   */
-  what: (agent: string, resets: string | null, left?: number) =>
-    left !== undefined
-      ? `Waiting for ${agent}.`
-      : resets === null
-        ? `${agent} is out of usage.`
-        : `${agent} is out of usage until ${resets}.`,
-  /** Held for the reset on its own: whose limit, and until when. */
-  held: (agent: string, at: string, left?: number) =>
-    left === undefined ? `${agent} is out of usage until ${at}.` : `Waiting for ${agent} until ${at}.`,
-  out: (at: string) => `out until ${at}`,
-  perUse: 'paid per use',
-}
+export const limitText = words.app.task.limit
 
 /** Whose limit it is: the agent, with the account where it has several, as the thread says it. */
 export const limitedOf = (agents: ReadonlyArray<AgentStatus>, agentName: string, accountId: string | null) => {
   const accounts = agents.find((agent) => agent.accounts.some((account) => account.id === accountId))?.accounts ?? []
   const account = accounts.find((each) => each.id === accountId)
-  return account === undefined || accounts.length < 2 ? agentName : `${agentName} (${account.name})`
+  return account === undefined || accounts.length < 2 ? agentName : limitText.account(agentName, account.name)
 }
 
 /**
@@ -140,7 +124,7 @@ export function LimitCall({
   const resets = limit.resetsAt === null ? null : clock(limit.resetsAt)
   return (
     <RateLimit
-      runtime={limitedOf(agents, agentName(agentId) || 'The agent', limit.accountId)}
+      runtime={limitedOf(agents, agentName(agentId) || limitText.theAgent, limit.accountId)}
       resets={resets}
       step={stuckText.step[step]}
       text={{ what: (runtime, at) => limitText.what(runtime, at, limit.left) }}
@@ -204,7 +188,7 @@ export function HeldLimit({
   return (
     <RateLimit
       held
-      runtime={limitedOf(agents, agentName(waits.agentId) || 'The agent', limit.accountId)}
+      runtime={limitedOf(agents, agentName(waits.agentId) || limitText.theAgent, limit.accountId)}
       resets={at}
       step={stuckText.step[step]}
       text={{

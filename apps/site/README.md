@@ -49,6 +49,16 @@ On Cloudflare (Workers Builds), connected to this repository:
 
 From a machine logged in with `bunx wrangler login`, `bun run deploy` builds and deploys the same way.
 
+Althar Cloud's sign-in pages (`/sign-in`, `/auth/…`, `/device`, `/server`, `/passkeys` and the rest) are at althar.ai too, drawn by the cloud's control plane. The Worker passes their paths on to it, where the `CONTROL_PLANE` var says it is (`worker/controlPlane.ts`); until it's set, they are this site's, which has nothing there.
+
+## Counting visits
+
+PostHog counts visits to althar.ai, in the project the desktop app's usage data goes to (`src/lib/analytics.ts`): `$pageview` and `$pageleave`, `download_clicked` (`file`, `os`, `version`) and `github_clicked` (`to`). It runs in PostHog's cookieless mode, so **Enable cookieless tracking** has to be on in the project's web analytics settings, or PostHog drops every event. Nothing is sent from another host (development, previews, forks), from `/pair`, or by a browser that sends Do Not Track or Global Privacy Control. Crawlers that run no scripts aren't seen; Cloudflare's dashboard counts those.
+
+To see which post or channel brings people, tag the links you share: `https://althar.ai/?utm_source=reddit&utm_medium=social&utm_campaign=launch`. Of an address's query only the `utm_` tags are kept.
+
+What is sent is what `/privacy` says is sent: change both together.
+
 ## Where things live
 
 `src/` holds the two entries, `main.tsx` and `entryServer.tsx`, and the rest in folders by page and by what pages share; [structure.js](structure.js) names each. Beside those below, `changelog/` (the changelog and its takes), `notfound/`, `officeHours/`, `pair/` and `privacy/` each hold a page, and `styles/` the CSS every page starts from.

@@ -1,8 +1,9 @@
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { CommandMatch, LimitPolicy, PermissionPolicy, RuleKind, RulePlace, TaskEnd } from '../../foundations/vocabulary'
-import type { ChoiceWords } from '../../foundations/vocabularyText'
 import { cx } from '../../lib/dom/cx'
 import { accountStrategies, type AccountStrategy } from '../../setup/Accounts/strategy'
 import type { RootProps } from '../../lib/dom/props'
@@ -76,18 +77,7 @@ export interface AgentAccounts {
 }
 
 /** A kind of request, in the words each sentence needs. */
-export interface KindWords {
-  /** Its name, as its menu is headed. */
-  name: string
-  /** After "never": force push. */
-  does: string
-  /** After "before", "with" or "like": force pushing. */
-  doing: string
-  /** Commands it catches, as examples. */
-  catches: readonly string[]
-  /** What it never catches, after the examples. */
-  except?: string
-}
+export type KindWords = ProjectRulesText['kinds'][RuleKind]
 
 /**
  * What an ask or a refusal is counted as (ADR-071): one of the kinds, what
@@ -124,384 +114,19 @@ export interface WhatAsksModel {
 }
 
 /** What What asks says. */
-export interface WhatAsksText {
-  title: string
-  lede: string
-  kinds: Record<AskKind | 'secrets', { name: string; catches: readonly string[] }>
-  /** Where each kind can sit, as its word and its menu say. */
-  place: Record<AskPlace, ChoiceWords>
-  /** What secrets are: refused, whatever the project says. */
-  secrets: string
-  yours: string
-  askMore: string
-}
+export type WhatAsksText = Words['kit']['screens']['whatAsks']
 
-export const whatAsksText: WhatAsksText = {
-  title: 'What asks',
-  lede: 'Agents go ahead with everything else, in every task.',
-  kinds: {
-    history: {
-      name: 'Lost work and history',
-      catches: [
-        'git push --force',
-        'a push to main',
-        'deleting another branch',
-        'discarding changes in another checkout',
-        'deleting outside the task',
-      ],
-    },
-    publish: { name: 'Publishing and merging', catches: ['a merge', 'npm publish', 'a release or its tag', 'terraform destroy'] },
-    speak: { name: 'Speaking for you', catches: ['a post on someone else’s pull request or issue', 'a message through an MCP server'] },
-    secrets: { name: 'Secrets', catches: ['~/.ssh', 'token files', 'the keychain'] },
-  },
-  place: {
-    asks: { title: 'Asks you', note: 'Every time' },
-    never: { title: 'Never', note: 'Refused outright' },
-  },
-  secrets: 'Never',
-  yours: 'Your own',
-  askMore: 'Ask about more',
-}
+export const whatAsksText: WhatAsksText = words.kit.screens.whatAsks
 
-/** A value of a setting, as its menu offers it and as the sentence says it. */
-interface Worded extends ChoiceWords {
-  word: string
-}
-
-export interface ProjectRulesText {
-  title: string
-  lede: (project: string) => string
+export interface ProjectRulesText extends ReturnType<Words['kit']['screens']['projectRules']> {
   key: Partial<CharterKeyText>
-  /** Each sentence's word in the margin. */
-  label: {
-    always: string
-    never: string
-    ask: string
-    allow: string
-    rest: string
-    sandbox: string
-    tally: string
-    finished: string
-    limits: string
-  }
-  /** What no project can change. */
-  fixed: string
-  /** Who the sentences are about: first named, then again. */
-  agents: string
-  they: string
-  /** How lists end: a, b and c; a, b or c. */
-  and: string
-  or: string
-  kinds: Record<RuleKind, KindWords>
-  catches: string
-  /** The menu a kind's word opens: where it can sit. */
-  place: Record<RulePlace, ChoiceWords>
-  /** What sitting with the rest means, by what the rest gets. */
-  withTheRest: (mode: string) => string
-  never: { does: (subject: string) => string; andRuns: string; runs: (subject: string) => string; none: string }
-  ask: { before: (subject: string) => string; andRunning: string; running: (subject: string) => string; none: string }
-  allow: { with: (subject: string) => string; none: string }
-  /** Under what always asks, what goes ahead and the rest while everything is allowed. */
-  off: string
-  /** The switch over the sentences: its name, and what it does. */
-  allowAll: { title: string; note: (project: string) => string }
-  /** The + at a sentence's end. */
-  add: Record<CommandPlace, string>
-  /** The field a command is typed in. */
-  field: string
-  /** Enter on an empty field. */
-  typeFirst: string
-  rest: { like: string; alone: string; colon: string; label: string; mode: Record<RestMode, Worded & { after: string }> }
-  /** What leads' sandboxes let through from the start, in two sentences, and what still holds. */
-  sandbox: {
-    runs: string
-    outside: string
-    anyWay: string
-    noCommands: string
-    reach: string
-    withoutAsking: string
-    /** After the hosts, while the rest isn't allowed: they ask until it is. */
-    once: string
-    noHosts: string
-    holds: string
-    add: Record<SandboxList, string>
-    field: Record<SandboxList, string>
-    /** Under the field, before anything is typed, and once something is. */
-    empty: Record<SandboxList, string>
-    typed: Record<SandboxList, string>
-  }
-  /** How each kind went lately, a line each: its name, then how often it asked and was allowed, was refused and worked around. */
-  tally: {
-    names: Record<Exclude<TallyKind, RuleKind>, string>
-    asked: (times: number, allowed: number) => string
-    refused: (times: number, around: number) => string
-    none: string
-  }
-  finished: {
-    opens: string
-    pushes: string
-    /** The clause's start where its work stays on this computer. */
-    keeps: string
-    onBranch: string
-    named: string
-    titled: string
-    prTitled: string
-    described: string
-    label: string
-    note: string
-    end: Record<TaskEnd, Worded>
-  }
-  branches: { label: string; note: string; each: string }
-  titles: { label: string; note: string; each: string }
-  templates: { label: string; note: string; every: string; some: string; none: string }
-  /** What a limit does; `after` goes on from the word, where the sentence needs it. */
-  limits: { when: string; rotating: string; label: string; limit: Record<LimitPolicy, Worded & { after?: string }> }
-  accounts: {
-    works: (agent: string) => string
-    /** Between an agent's accounts, in the order work goes through them. */
-    andThen: string
-    label: (agent: string) => string
-    uses: string
-    rotation: string
-    rotate: { first: ChoiceWords; next: ChoiceWords }
-    note: string
-  }
   token: Partial<CommandTokenText>
   hint: Partial<NewCommandHintText>
 }
 
 export const projectRulesText: ProjectRulesText = {
-  title: 'Rules',
-  lede: (project) => `For every task in ${project}, from its next request on`,
+  ...words.kit.screens.projectRules(device.this),
   key: {},
-  label: {
-    always: 'Always',
-    never: 'Never',
-    ask: 'Ask me',
-    allow: 'Go ahead',
-    rest: 'The rest',
-    sandbox: 'Sandbox',
-    tally: 'Last 14 days',
-    finished: 'Finished',
-    limits: 'Limits',
-  },
-  fixed: 'No agent, in any project, reads your credentials or keys, or reaches the code host except through Althar.',
-  agents: 'Agents',
-  they: 'They',
-  and: 'and',
-  or: 'or',
-  kinds: {
-    [RuleKind.DefaultBranch]: {
-      name: 'Pushing to the default branch',
-      does: 'push to the default branch',
-      doing: 'pushing to the default branch',
-      catches: ['git push origin main', 'git push origin HEAD:main'],
-      except: 'each repository’s own default',
-    },
-    [RuleKind.ForcePush]: {
-      name: 'Force pushes',
-      does: 'force push',
-      doing: 'force pushing',
-      catches: ['git push -f', 'git push --force-with-lease'],
-    },
-    [RuleKind.ManyBranches]: {
-      name: 'Pushing every branch, tags, or a pattern of branches',
-      does: 'push several branches or tags',
-      doing: 'pushing several branches or tags',
-      catches: ['git push --all', 'git push --tags', 'git push origin "feat/*"'],
-    },
-    [RuleKind.DeleteBranch]: {
-      name: 'Deleting branches that aren’t the task’s',
-      does: 'delete other branches',
-      doing: 'deleting other branches',
-      catches: ['git push origin --delete old-spike', 'git push --prune'],
-      except: 'never the task’s own branch',
-    },
-    [RuleKind.Deploy]: {
-      name: 'Deploying and publishing',
-      does: 'deploy or publish',
-      doing: 'deploying or publishing',
-      catches: ['fly deploy', 'terraform apply', 'npm publish', 'make deploy'],
-    },
-    [RuleKind.Outside]: {
-      name: 'Writing outside the task’s worktree',
-      does: 'write outside the task',
-      doing: 'writing outside the task',
-      catches: ['cp .env ~/backup', 'git status > ~/.zshrc'],
-    },
-    [RuleKind.Speak]: {
-      name: 'Posting for you',
-      does: 'post for you',
-      doing: 'posting for you',
-      catches: ['a comment on someone else’s pull request', 'a message through an MCP server'],
-    },
-  },
-  catches: 'Catches',
-  place: {
-    [RulePlace.Never]: { title: 'Never', note: 'Refused outright' },
-    [RulePlace.Ask]: { title: 'Always ask me', note: 'Waits for you, whoever would answer' },
-    [RulePlace.Allow]: { title: 'Always allowed', note: 'Goes ahead without asking' },
-    [RulePlace.Rest]: { title: 'The rest', note: '' },
-  },
-  withTheRest: (mode) => `With the rest: ${mode}`,
-  never: {
-    does: (subject) => `${subject} never `,
-    andRuns: ', and never run ',
-    runs: (subject) => `${subject} never run `,
-    none: 'Nothing is refused outright.',
-  },
-  ask: {
-    before: (subject) => `${subject} ask you before `,
-    andRunning: ', and before running ',
-    running: (subject) => `${subject} ask you before running `,
-    none: 'Nothing always waits for you.',
-  },
-  allow: {
-    with: (subject) => `${subject} go ahead with `,
-    none: 'Nothing goes ahead by a rule yet.',
-  },
-  off: 'Off while everything is allowed.',
-  allowAll: {
-    title: 'Allow everything',
-    note: (project) => `Nothing in ${project} waits for you but what can’t be undone. Never still holds.`,
-  },
-  add: {
-    [RulePlace.Never]: 'Add a command to Never',
-    [RulePlace.Ask]: 'Add a command to Ask me',
-    [RulePlace.Allow]: 'Add a command to Go ahead',
-  },
-  field: 'A command, as it starts',
-  typeFirst: 'Type the command first.',
-  rest: {
-    like: 'Everything else, like ',
-    alone: 'Everything else',
-    colon: ': ',
-    label: 'Everything else',
-    mode: {
-      [PermissionPolicy.Rules]: {
-        word: 'allowed',
-        title: 'Allowed',
-        note: 'Goes ahead, unless Althar can’t read it',
-        after: 'What Althar can’t read comes to you.',
-      },
-      [PermissionPolicy.Coordinator]: {
-        word: 'the coordinator decides',
-        title: 'The coordinator decides',
-        note: 'What it can’t settle comes to you',
-        after: 'What it can’t settle, and what Althar can’t read, comes to you.',
-      },
-      [PermissionPolicy.Ask]: {
-        word: 'ask me',
-        title: 'Ask me',
-        note: 'Reads and the task’s own files still go ahead',
-        after: 'Reads and the task’s own files still go ahead.',
-      },
-    },
-  },
-  sandbox: {
-    runs: 'Leads run ',
-    outside: ' outside their sandbox from the start',
-    /** After the commands, where some are run more than one way: npx vite as vite. */
-    anyWay: ', however they’re run',
-    noCommands: 'Leads run every command in their sandbox first.',
-    reach: ' They reach ',
-    withoutAsking: ' without asking',
-    once: ', once everything else is allowed',
-    noHosts: ' Every host they reach asks first.',
-    holds: ' What stays in their sandbox runs without asking; what leaves it meets these rules.',
-    add: { commands: 'Add a command leads run outside their sandbox', hosts: 'Add a host leads reach without asking' },
-    field: { commands: 'A command, as it starts', hosts: 'A host' },
-    empty: {
-      commands: 'How the command starts',
-      hosts: 'A host such as registry.npmjs.org',
-    },
-    typed: { commands: 'Runs outside the sandbox', hosts: 'Reached without asking' },
-  },
-  tally: {
-    names: {
-      unclear: 'Commands Althar couldn’t read',
-      command: 'Commands this project names',
-      credentials: 'Reading credentials or keys',
-      'code-host': 'Changing things on the code host',
-      reader: 'What a reader may not do',
-      other: 'Everything else',
-    },
-    asked: (times, allowed) =>
-      `asked you ${times === 1 ? 'once' : `${times} times`}, ${allowed === times ? (times === 1 ? 'and you allowed it' : `and you allowed all ${times}`) : `and you allowed ${allowed}`}`,
-    refused: (times, around) =>
-      `refused ${times === 1 ? 'once' : `${times} times`}${around === 0 ? '' : `, and agents found another way ${around === times ? (times === 1 ? 'that time' : 'each time') : `${around} times`}`}`,
-    none: 'Nothing asked you or was refused.',
-  },
-  finished: {
-    opens: 'A finished task opens ',
-    pushes: 'A finished task pushes ',
-    keeps: 'A finished task keeps ',
-    onBranch: ', on a branch named ',
-    named: ', named ',
-    titled: ' and titled ',
-    prTitled: '. A pull request opened from it is titled ',
-    described: ', described in ',
-    label: 'When a task is done',
-    note: 'Merging stays yours',
-    end: {
-      [TaskEnd.DraftPr]: { word: 'a draft pull request', title: 'Open a draft pull request', note: 'Checks run on it; you mark it ready' },
-      [TaskEnd.ReadyPr]: {
-        word: 'a pull request for review',
-        title: 'Open a pull request for review',
-        note: 'Ready for review as soon as its last step passes',
-      },
-      [TaskEnd.PushOnly]: { word: 'its branch alone', title: 'Push the branch only', note: 'You open the pull request when you want one' },
-      [TaskEnd.KeepHere]: {
-        word: `its work on ${device.this}`,
-        title: `Keep it on ${device.this}`,
-        note: 'Nothing is pushed; you push it when you want',
-      },
-    },
-  },
-  branches: { label: 'Branch names', note: '{key} is the issue’s key, {slug} the task’s name', each: 'as each repository says' },
-  titles: { label: 'Pull request titles', note: '{key} is the issue’s key, {title} the task’s title', each: 'as each repository says' },
-  templates: {
-    label: 'Descriptions',
-    note: 'The repository’s pull request template, where it has one',
-    every: 'each repository’s template',
-    some: 'each repository’s template, where it has one',
-    none: 'Althar’s own words',
-  },
-  limits: {
-    when: 'When an account runs out, the work ',
-    rotating: 'When an account runs out, the work goes on with the agent’s next account, then ',
-    label: 'When an account runs out',
-    limit: {
-      [LimitPolicy.Move]: {
-        word: 'moves to the strongest model with usage left',
-        title: 'Move to the strongest model with usage left',
-        note: 'On any of your plans; with none left, it waits for the reset',
-      },
-      [LimitPolicy.Wait]: {
-        word: 'waits for the reset',
-        title: 'Wait for the reset',
-        note: 'Runs again at the reset',
-      },
-      [LimitPolicy.Ask]: {
-        word: 'waits for you',
-        after: ' to move it to a model with usage left, or to wait for the reset',
-        title: 'Ask me',
-        note: 'Move it to a model with usage left, or wait for the reset',
-      },
-    },
-  },
-  accounts: {
-    works: (agent) => ` ${agent} works on `,
-    andThen: ' or ',
-    label: (agent) => `${agent} accounts this project may use`,
-    uses: 'Works on',
-    rotation: 'Account strategy',
-    rotate: {
-      first: { title: 'Stay on the first', note: 'Then the work does as the limit says' },
-      next: { title: 'Go on with the next', note: 'The agent’s next account here, then as the limit says' },
-    },
-    note: 'Choose the accounts this project may use and how new conversations pick one',
-  },
   token: {},
   hint: {},
 }
@@ -665,10 +290,10 @@ export const sandboxGroups = (commands: readonly string[]): readonly SandboxGrou
   return [...groups].map(([key, members]) => ({ label: members.length === 1 ? (members[0] ?? key) : key, members }))
 }
 
-const join = (items: readonly ReactNode[], last: string, end?: ReactNode) =>
+const join = (items: readonly ReactNode[], t: ProjectRulesText, last: string, end?: ReactNode) =>
   items.map((item, index) => (
     <Fragment key={index}>
-      {index > 0 && (index === items.length - 1 ? ` ${last} ` : ', ')}
+      {index > 0 && (index === items.length - 1 ? t.spaced(last) : t.comma)}
       {end !== undefined && index === items.length - 1 ? (
         <span className={s.keep}>
           {item}
@@ -709,7 +334,7 @@ function WhatAsks({
   const catches = (each: readonly string[]) =>
     each.map((one, index) => (
       <Fragment key={one}>
-        {index > 0 && ', '}
+        {index > 0 && t.comma}
         {/^(git |npm |terraform |~)/.test(one) ? <code>{one}</code> : one}
       </Fragment>
     ))
@@ -876,9 +501,10 @@ export function ProjectRules({
             {t.catches}{' '}
             {join(
               words.catches.map((each) => <code key={each}>{each}</code>),
+              t,
               t.and,
             )}
-            {words.except === undefined ? '' : `; ${words.except}`}
+            {words.except === undefined ? '' : t.excepted(words.except)}
           </>
         }
       />
@@ -950,7 +576,12 @@ export function ProjectRules({
       <AddCommand label={isSandboxList(place) ? t.sandbox.add[place] : t.add[place]} onClick={() => open(place)} />
     )
   /** How a sentence of commands ends: its full stop, and its +. */
-  const ending = (place: CommandPlace) => <>.{adding(place)}</>
+  const ending = (place: CommandPlace) => (
+    <>
+      {t.stop}
+      {adding(place)}
+    </>
+  )
   const hint = (place: DraftPlace) => {
     if (draft?.place !== place) return null
     // The sandbox's lists have no choice of match: a command by how it starts, a host by its name.
@@ -964,7 +595,7 @@ export function ProjectRules({
           noteId={noteId}
           text={{
             ...t.hint,
-            holds: t.sandbox.typed[place],
+            holds: (command) => t.sandbox.typedBefore(t.sandbox.typed[place], command),
             holdsLine: t.sandbox.typed[place],
             empty: { [CommandMatch.Prefix]: t.sandbox.empty[place], [CommandMatch.Exact]: t.sandbox.empty[place] },
           }}
@@ -1014,7 +645,7 @@ export function ProjectRules({
               {neverCommands.length > 0 ? (
                 <>
                   {t.never.runs(t.agents)}
-                  {join(neverCommands, t.or, ending(RulePlace.Never))}
+                  {join(neverCommands, t, t.or, ending(RulePlace.Never))}
                 </>
               ) : (
                 <>
@@ -1027,7 +658,7 @@ export function ProjectRules({
               {askCommands.length > 0 ? (
                 <>
                   {t.ask.running(neverCommands.length > 0 ? t.they : t.agents)}
-                  {join(askCommands, t.or, ending(RulePlace.Ask))}
+                  {join(askCommands, t, t.or, ending(RulePlace.Ask))}
                 </>
               ) : (
                 <>
@@ -1067,19 +698,19 @@ export function ProjectRules({
               {neverKinds.length > 0 && neverCommands.length > 0 ? (
                 <>
                   {t.never.does(t.agents)}
-                  {join(neverKinds, t.or)}
+                  {join(neverKinds, t, t.or)}
                   {t.never.andRuns}
-                  {join(neverCommands, t.or, ending(RulePlace.Never))}
+                  {join(neverCommands, t, t.or, ending(RulePlace.Never))}
                 </>
               ) : neverKinds.length > 0 ? (
                 <>
                   {t.never.does(t.agents)}
-                  {join(neverKinds, t.or, ending(RulePlace.Never))}
+                  {join(neverKinds, t, t.or, ending(RulePlace.Never))}
                 </>
               ) : neverCommands.length > 0 ? (
                 <>
                   {t.never.runs(t.agents)}
-                  {join(neverCommands, t.or, ending(RulePlace.Never))}
+                  {join(neverCommands, t, t.or, ending(RulePlace.Never))}
                 </>
               ) : (
                 <>
@@ -1099,19 +730,19 @@ export function ProjectRules({
               {askKinds.length > 0 && askCommands.length > 0 ? (
                 <>
                   {t.ask.before(neverNames ? t.they : t.agents)}
-                  {join(askKinds, t.or)}
+                  {join(askKinds, t, t.or)}
                   {t.ask.andRunning}
-                  {join(askCommands, t.or, ending(RulePlace.Ask))}
+                  {join(askCommands, t, t.or, ending(RulePlace.Ask))}
                 </>
               ) : askKinds.length > 0 ? (
                 <>
                   {t.ask.before(neverNames ? t.they : t.agents)}
-                  {join(askKinds, t.or, ending(RulePlace.Ask))}
+                  {join(askKinds, t, t.or, ending(RulePlace.Ask))}
                 </>
               ) : askCommands.length > 0 ? (
                 <>
                   {t.ask.running(neverNames ? t.they : t.agents)}
-                  {join(askCommands, t.or, ending(RulePlace.Ask))}
+                  {join(askCommands, t, t.or, ending(RulePlace.Ask))}
                 </>
               ) : (
                 <>
@@ -1131,7 +762,7 @@ export function ProjectRules({
               {goAhead.length > 0 ? (
                 <>
                   {t.allow.with(neverNames || askNames ? t.they : t.agents)}
-                  {join(goAhead, t.and, ending(RulePlace.Allow))}
+                  {join(goAhead, t, t.and, ending(RulePlace.Allow))}
                 </>
               ) : (
                 <>
@@ -1145,7 +776,7 @@ export function ProjectRules({
               {restKinds.length > 0 ? (
                 <>
                   {t.rest.like}
-                  {join(restKinds, t.and)}
+                  {join(restKinds, t, t.and)}
                 </>
               ) : (
                 t.rest.alone
@@ -1158,7 +789,7 @@ export function ProjectRules({
                 onChange={onModeChange}
                 options={MODES.map((value) => ({ value, title: t.rest.mode[value].title, note: t.rest.mode[value].note }))}
               />
-              . {modeWords.after}
+              {t.stop} {modeWords.after}
             </Clause>
           </Charter>
         </>
@@ -1182,10 +813,12 @@ export function ProjectRules({
                   {t.sandbox.runs}
                   {join(
                     outsideCommands,
+                    t,
                     t.and,
                     <>
                       {t.sandbox.outside}
-                      {sandboxGroups(sandbox.commands).some((group) => group.members.length > 1) ? t.sandbox.anyWay : ''}.
+                      {sandboxGroups(sandbox.commands).some((group) => group.members.length > 1) ? t.sandbox.anyWay : ''}
+                      {t.stop}
                       {adding('commands')}
                     </>,
                   )}
@@ -1203,10 +836,13 @@ export function ProjectRules({
                   {t.sandbox.reach}
                   {join(
                     reachedHosts,
+                    t,
                     t.and,
                     <>
                       {t.sandbox.withoutAsking}
-                      {hostsHeld ? t.sandbox.once : ''}.{adding('hosts')}
+                      {hostsHeld ? t.sandbox.once : ''}
+                      {t.stop}
+                      {adding('hosts')}
                     </>,
                   )}
                 </>
@@ -1227,10 +863,10 @@ export function ProjectRules({
               ? t.tally.none
               : tally.map((each) => (
                   <span key={each.kind} className={s.tallyLine}>
-                    {`${isRuleKind(each.kind) ? t.kinds[each.kind].name : t.tally.names[each.kind]}: ${[
+                    {t.tally.line(isRuleKind(each.kind) ? t.kinds[each.kind].name : t.tally.names[each.kind], [
                       ...(each.asked > 0 ? [t.tally.asked(each.asked, each.allowed)] : []),
                       ...(each.refused > 0 ? [t.tally.refused(each.refused, each.workedAround)] : []),
-                    ].join('; ')}.`}
+                    ])}
                   </span>
                 ))}
           </Clause>
@@ -1331,7 +967,7 @@ export function ProjectTaskRules({
               <span className={s.popNote}>{t.templates.note}</span>
               <TemplateSources repositories={templates} />
             </Popover>
-            .
+            {t.stop}
           </Clause>
         )}
 
@@ -1345,7 +981,8 @@ export function ProjectTaskRules({
               onChange={onLimitChange}
               options={LIMITS.map((value) => ({ value, title: t.limits.limit[value].title, note: t.limits.limit[value].note }))}
             />
-            {t.limits.limit[limit].after}.
+            {t.limits.limit[limit].after}
+            {t.stop}
             {agentAccounts.map((agent) => {
               const every = agent.accounts.map((account) => account.id)
               // Those named that are still there; with none, as when the one named was removed, every one, as work runs.
@@ -1401,7 +1038,7 @@ export function ProjectTaskRules({
                       ))}
                     </MenuRadioGroup>
                   </Menu>
-                  .
+                  {t.stop}
                 </Fragment>
               )
             })}

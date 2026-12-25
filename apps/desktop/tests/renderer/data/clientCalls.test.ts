@@ -1,16 +1,18 @@
 // @vitest-environment node
 import {
+  API_VERSION,
   apiLayer,
   ClientAuthority,
   Api,
   ApiError,
+  type ConnectionInfo,
   type DomMessagePort,
   emitterPort,
   type PlanStep,
   serverProtocol,
-  type WatchEvent,
+  type HeardEvent,
 } from '@althar/contracts'
-import { Effect, Exit, Layer, Scope, Stream } from 'effect'
+import { Effect, Exit, Fiber, Layer, Scope, Stream } from 'effect'
 import { RpcServer } from 'effect/rpc'
 import { afterEach, describe, expect, it } from 'vitest'
 import { waitFor } from '@althar/testing'
@@ -37,7 +39,21 @@ interface Heard {
   readonly payload: Record<string, unknown>
 }
 
-/** A runtime that hears every call, refuses it, and, asked to watch, says one change and ends. */
+const workspace = `home_${'1'.repeat(32)}`
+/** Where the workspace's own log stands, as the stand-in says it. */
+const place = { log: workspace, sequence: 4, checkpoint: '4'.repeat(32) }
+const connection: ConnectionInfo = {
+  identity: { workspaceId: workspace, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'window' },
+  hostDeviceId: `dev_${'3'.repeat(32)}`,
+  apiVersion: API_VERSION,
+  appVersion: 'fixture',
+  positions: { workspaceId: workspace, logs: [place] },
+}
+
+/**
+ * A runtime that hears every call and refuses it, but saying where its logs stand; asked to watch, it says one change and
+ * ends.
+ */
 const standIn = async (): Promise<{ client: Client; heard: Array<Heard> }> => {
   const channel = new MessageChannel()
   const heard: Array<Heard> = []
@@ -46,10 +62,14 @@ const standIn = async (): Promise<{ client: Client; heard: Array<Heard> }> => {
     {
       get: (_, tag: string) => (payload: Record<string, unknown>) => {
         heard.push({ tag, payload })
-        if (tag === 'Watch')
+        if (tag === 'GetConnectionInfo') return Effect.succeed(connection)
+        if (tag === 'WatchFrom')
           return Stream.make({
             _tag: 'Changed' as const,
             cursor: 7,
+            log: workspace,
+            sequence: 5,
+            checkpoint: '5'.repeat(32),
             aggregateType: 'task',
             aggregateId: 't1',
             projectId: 'p1',
@@ -96,12 +116,16 @@ describe('what the client sends', () => {
     expect((await sent(heard, client.openProject({ grant: 'grant_1' }))).payload).toEqual({ grant: 'grant_1' })
   })
 
-  it('reads saved cards for the board and home, with a date for home where given', async () => {
+  it('reads the collections its store asks together, and saved cards for workspace, with a date where given', async () => {
     const { client, heard } = await standIn()
     const read = reads(client)
-    expect(await sent(heard, makeQueryClient().fetchQuery(read.board('p1')))).toEqual({
-      tag: 'GetBoard',
-      payload: { projectId: 'p1', cached: true },
+    const asks = [
+      { key: { of: 'open', projectId: 'p1' } },
+      { key: { of: 'settled', projectId: 'p1' }, before: ['2026-10-01T00:00:00.000Z', 't1'] },
+    ] as const
+    expect(await sent(heard, Effect.runPromise(client.workspace.getCollections(asks)))).toEqual({
+      tag: 'GetCollections',
+      payload: { collections: asks },
     })
     expect((await sent(heard, makeQueryClient().fetchQuery(read.home()))).payload).toEqual({ cached: true })
     homeSince(client).since = '2026-10-06T18:00:00.000Z'
@@ -298,13 +322,20 @@ describe('what the client sends', () => {
     expect(heard[2]?.payload.commandId).toMatch(/^cmd_/)
   })
 
-  it('watches from the start when it has heard nothing yet, its streamed words as they grow', async () => {
+  it('watches the logs from where its store stands, with the objects it wants, and what happens now apart, its words as they grow', async () => {
     const { client, heard } = await standIn()
-    const events: Array<WatchEvent> = []
-    const unwatch = client.watch((event) => events.push(event))
+    const events: Array<HeardEvent> = []
+    const positions = { workspaceId: workspace, logs: [place] }
+    const watch = Effect.runFork(
+      Stream.runForEach(client.workspace.watchFrom(positions, { kinds: ['card'] }), (event) => Effect.sync(() => events.push(event))),
+    )
     await waitFor(() => events.length)
+    Effect.runFork(Fiber.interrupt(watch))
+    expect(heard.find((one) => one.tag === 'WatchFrom')?.payload).toEqual({ positions, objects: { kinds: ['card'] }, live: false })
+    expect(events[0]).toMatchObject({ _tag: 'Changed', cursor: 7, sequence: 5 })
+    const unwatch = client.watchLive(() => undefined)
+    await waitFor(() => heard.find((one) => one.tag === 'WatchLive'))
     unwatch()
-    expect(heard.find((one) => one.tag === 'Watch')?.payload).toEqual({ deltas: true })
-    expect(events[0]).toMatchObject({ _tag: 'Changed', cursor: 7 })
+    expect(heard.find((one) => one.tag === 'WatchLive')?.payload).toEqual({ deltas: true })
   })
 })

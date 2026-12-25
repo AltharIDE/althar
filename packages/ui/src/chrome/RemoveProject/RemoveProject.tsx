@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
 import { Problem } from '../../primitives/Problem/Problem'
@@ -10,25 +12,9 @@ import s from './RemoveProject.module.css'
  * project stays to try again.
  */
 
-export interface RemoveProjectText {
-  title: (project: string) => string
-  /** Its tasks under way, by how many, which stop. */
-  working: (tasks: number) => string
-  /** What goes until its folder is added again, which brings it back, and what stays: with its tasks' worktrees, or with none. */
-  kept: string
-  keptFolders: string
-  remove: string
-  cancel: string
-}
+export type RemoveProjectText = Words['kit']['chrome']['removeProject']
 
-export const removeProjectText: RemoveProjectText = {
-  title: (project) => `Remove ${project} from Althar?`,
-  working: (tasks) => (tasks === 1 ? 'Its task under way stops.' : `Its ${tasks} tasks under way stop.`),
-  kept: 'Its conversation and tasks go until you add its folder again. Its folders, worktrees and branches stay.',
-  keptFolders: 'Its conversation and tasks go until you add its folder again. Its folders stay.',
-  remove: 'Remove project',
-  cancel: 'Cancel',
-}
+export const removeProjectText: RemoveProjectText = words.kit.chrome.removeProject
 
 export interface RemoveProjectProps {
   project: string

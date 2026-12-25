@@ -1,31 +1,16 @@
 import { useContext, useState, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { Skeleton } from '../../primitives/Skeleton/Skeleton'
 import { ExitShown } from './exitShown'
 import s from './Terminal.module.css'
 
-export interface TerminalText {
-  /** The sign before the command. */
-  prompt: string
-  showEarlier: (n: number) => string
-  hideEarlier: string
-  exit: (code: number) => string
-  /** A command that ended having printed nothing. */
-  empty: string
-  /** Lines from its start that weren't kept, past what it shows. */
-  omitted: (n: number) => string
-}
+export type TerminalText = Words['kit']['thread']['terminal']
 
-export const terminalText: TerminalText = {
-  prompt: '$',
-  showEarlier: (n) => `Show ${n} earlier lines`,
-  hideEarlier: 'Hide earlier lines',
-  exit: (code) => `exit ${code}`,
-  empty: 'No output',
-  omitted: (n) => `${n.toLocaleString('en')} earlier lines weren’t kept`,
-}
+export const terminalText: TerminalText = words.kit.thread.terminal
 
 /**
  * The default for which lines read as errors: one whose text starts with a

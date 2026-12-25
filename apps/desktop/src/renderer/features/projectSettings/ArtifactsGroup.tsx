@@ -3,6 +3,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ArtifactsHome, ArtifactsHow, ArtifactsPlace } from '@althar/contracts'
 import { Select } from '@althar/ui/primitives'
 import { SettingGroup, SettingList, SettingRow, SettingSwitch } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
@@ -15,19 +16,7 @@ import { HEADING } from './sections'
  * sets it; here it changes, as any setting does, at once.
  */
 
-export const text = {
-  title: 'Artifacts',
-  note: 'Where Save to repo puts an artifact unless someone picks somewhere else. The first one saved sets it.',
-  savedIn: 'Saved in',
-  unset: 'Set by the first save',
-  how: 'How they go in',
-  pr: 'A pull request of its own',
-  main: 'Straight to its default branch',
-  prNote: 'Each on a branch of its own, with a pull request',
-  mainNote: 'Committed to the repository’s default branch',
-  follow: 'Commit each new version',
-  followNote: 'Otherwise only the version someone saves',
-} as const
+export const text = words.app.settings.artifacts
 
 /** A folder in a repository as the list of places names it, and back. */
 const valueOf = (repositoryId: string, folder: string) => `${repositoryId}:${folder}`

@@ -70,7 +70,7 @@ export const Open: Story = {
 /** A project picked: its mark and name. */
 export const AProject: Story = { args: { value: 'halyard' }, render: (args) => <InTheComposer {...args} /> }
 
-/** A home that isn't the person's own computer: no chat on no project, only the projects. */
+/** A workspace that isn't the person's own computer: no chat on no project, only the projects. */
 export const NotThisComputer: Story = {
   args: { value: 'kestrel', computer: undefined },
   render: (args) => <InTheComposer {...args} />,

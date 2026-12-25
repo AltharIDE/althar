@@ -199,7 +199,7 @@ does. The test: if no agent runs, it is a rule.
 | **2. And open at login, in the background** | Also after a restart, with nobody opening Althar | `app.setLoginItemSettings` (`SMAppService`), a switch in Settings, the "requires approval" state, starting with no window | macOS's "background item added" notice; must start quiet and light |
 | **3. A daemon that outlives Quit** | After Quit too | The runtime as a LaunchAgent, the app a client of it over a local socket (the CLI wants one too, `apps/cli/ARCHITECTURE.md`); the daemon stays the one writer | Install, upgrades in step, two lifecycles, support. Rejected for the MVP ([02](../architecture/02-desktop-runtime.md)); the runtime still leans on Electron's `net` and on main for secrets |
 | **4. Wake the Mac to run** | Asleep too, lid open or on power | A privileged LaunchDaemon, since scheduling a wake needs root (`IOPMSchedulePowerEvent`, `pmset`) | An administrator's approval and a root helper, for a laptop that still won't wake with its lid shut. Not worth it |
-| **5. A clock in the cloud, for a project there** | On time even with the computer off | The project in Althar Cloud, whose home there keeps the clock and takes the webhooks ([the shape](shape.md)) | A cloud product; its runs are in the cloud too (6) |
+| **5. A clock in the cloud, for a project there** | On time even with the computer off | The project in Althar Cloud, whose workspace there keeps the clock and takes the webhooks ([the shape](shape.md)) | A cloud product; its runs are in the cloud too (6) |
 | **6. Hands in the cloud too** | Always | Cloud machines, clones, secrets, pay-per-use agents | A different product (see The cloud) |
 
 **1 now, with 2 offered** the first time a scheduled automation is turned
@@ -253,8 +253,8 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   flight skips is missed, as any (call 14).
 - **Daylight saving:** a 2:30 that doesn't exist runs at 3:30 (Temporal's
   `compatible`); a 1:30 that happens twice runs once, the first time.
-- **A kind of schedule a newer Althar has:** a home sends and takes only the
-  kinds it knows, and a window of an older release reads a newer home's as
+- **A kind of schedule a newer Althar has:** a workspace sends and takes only the
+  kinds it knows, and a window of an older release reads a newer workspace's as
   one it doesn't know (`HeardSchedule`), so a kind can be added. It says "A
   newer kind of schedule", and to update it to change it, and changes
   nothing of that automation, since each change sends the whole definition,
@@ -347,10 +347,25 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   built. The poller's cursor is shared, and each automation's start is its
   own: what a poll found becomes every automation's occurrences in the
   transaction that moves the poller on, so neither runs ahead of the other.
-- **What the connectors lack:** a branch's head commit; a tracker query by
-  label and by updated-since; "opened since" on `listChanges`, and paging;
-  an issue's timeline, for when a label went on and who put it there
-  (`Issue` has its labels and `updatedAt`, nothing more).
+- **What the connectors lack:** an issue's timeline, for when a label went
+  on and who put it there. An issue says when it was made (`createdAt`)
+  where its tracker does. A listing of pull requests says how checks stand,
+  where reviews leave it and whether it conflicts where its host says so in
+  the same answer; where it doesn't, checks are read at the head, a few a
+  look, and a conflict the listing doesn't say isn't seen.
+- **Built:** every event in the table but Althar's own record, read on each
+  look as it stands (`workflow/tasks/automationEvents.ts`), with what each
+  automation has seen kept by it (`automation_seen`). Comments are read only
+  on the pull requests updated since the last look.
+- **Built: filters.** An event can be narrowed by what it has, each filter a
+  field, how it is compared (contains, doesn't contain, is, isn't, matches a
+  regular expression, in any case) and with what; all of them must hold. A
+  pull request has its title, author, branch and target branch, and with
+  failing checks a check's name, with a comment its words and who wrote it;
+  an issue its title and labels. An issue's label can be compared by a part
+  of it or a pattern too, read of each open issue then, as trackers search
+  labels only by name. Not narrowed yet: a pull request by its labels, which
+  no listing says; the default branch's new commits; a review at a time.
 - **Not its own echo.** Runs act with the person's own token, so "ignore our
   bot" can't work. Althar keeps what it did outward, in three places today:
   receipts for opening, marking ready, merging, closing and replying, and
@@ -362,9 +377,9 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   its own replies; another issue there asks for a guard against "denial of
   wallet").
 - **Webhooks need a relay we run.** A GitHub App has one webhook address,
-  so it takes a server. A project in Althar Cloud has one already: the home
-  there that holds it, which takes its webhooks. A home on the person's computer would
-  have them passed on by Althar Cloud, over a connection the home opens.
+  so it takes a server. A project in Althar Cloud has one already: the workspace
+  there that holds it, which takes its webhooks. A workspace on the person's computer would
+  have them passed on by Althar Cloud, over a connection the workspace opens.
   GitHub says `gh webhook forward` and smee.io are not for production.
   GitHub doesn't redeliver a failed delivery (three days, by hand), so the
   desktop still catches up by polling after a gap. Minutes become seconds; not needed for
@@ -405,7 +420,7 @@ and signs what it does. So:
   mostly has it. One tool ordinary leads have is taken away:
   `set_run_command`, since what it keeps runs in every next task's setup as
   Althar's own process, outside the sandbox
-  ([ADR-023](../decisions/workspaces-and-runs.md#running-the-project)).
+  ([ADR-023](../decisions/folders-and-runs.md#running-the-project)).
 - **Signed, with the automation's name.** Althar already signs the reviews
   and replies it posts ("From Althar, by Claude Code", `signed` in
   `pullRequestWords.ts`). An automation's say whose: "From Althar's morning
@@ -487,9 +502,9 @@ and signs what it does. So:
   is one question in Needs you, not one a night; "Run it now" on it runs the
   automation, and the question goes once a run starts.
 - **Each run's worktree is its task's,** as for any task
-  ([ADR-006](../decisions/workspaces-and-runs.md#worktree), call 13): a new task
+  ([ADR-006](../decisions/folders-and-runs.md#worktree), call 13): a new task
   makes a worktree and runs its setup, installing what the lockfile names
-  ([ADR-023](../decisions/workspaces-and-runs.md#running-the-project)), which takes
+  ([ADR-023](../decisions/folders-and-runs.md#running-the-project)), which takes
   minutes and gigabytes for a JavaScript project. Thirty nightly runs make
   thirty worktrees. No rule of automations' own removes them: the clean-up
   of finished task folders that is coming (DEV-143) does, for every task
@@ -611,7 +626,7 @@ Then three steps, each a decision of its own:
    and a service to run: operations, security, and payloads passing through
    Althar's server.
 2. **A clock in the cloud, for projects there.** A project in Althar Cloud
-   lives in a home there that stays up, which keeps the clock and takes the
+   lives in a workspace there that stays up, which keeps the clock and takes the
    webhooks, so
    it fires on time with every computer off, and runs its tasks in the
    cloud (3). The cloud never leases a run to the person's computers
@@ -693,6 +708,18 @@ version waits on either.
    a label added, a pull request opened or merged; shared pollers with
    their cursors, ETags and answers kept on disk; who may trigger, for
    labels, from the issue's timeline.
+
+   **Built of it** ([ADR-061](../decisions/scheduling.md#automations)): a
+   review automation that runs when a pull request opens, a review of each
+   one opened, or asking the person's review, after it was turned on; what
+   was open before kept, and reviewed only by Run now; a listing the network
+   stopped waited out, one the host refused said once an hour; and, where
+   it is asked, a pull request it reviewed reviewed again at a new head once
+   its last review is over, told what that one saw. Each such
+   automation lists on its own, every five minutes, with the listing a
+   review at a time reads: not yet one poller a repository shared by every
+   automation, and its ETags are still in memory. **Still to build of it:**
+   the other events, and the shared pollers.
 3. **Carrying on the open one:** the follow-up round Althar opens, for a
    change automation set to carry on its pull request (call 4).
 4. **More trackers:** Linear and GitLab triggers.

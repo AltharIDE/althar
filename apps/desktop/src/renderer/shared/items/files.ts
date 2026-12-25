@@ -1,7 +1,9 @@
 import { type AttachedFile, MESSAGE_FILES } from '@althar/contracts'
 import { AttachmentKind } from '@althar/ui/foundations'
-import { type MessageAttachment } from '@althar/ui/thread'
+import type { ShownFile, MessageAttachment } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
+import { showsFile } from '../files/shown'
 import { bytesText } from './handed'
 
 /*
@@ -24,22 +26,17 @@ export type Attached =
       /** A PNG, JPEG, GIF or WebP copied in the file manager and pasted: its bytes, read as an image would be dropped. */
       readonly picture?: { readonly type: string; readonly data: Uint8Array }
     }
-  /** `elsewhere`: the window is on another computer's home, which files and folders don't reach yet; pictures do. */
+  /** `elsewhere`: the window is on another computer's workspace, which files and folders don't reach yet; pictures do. */
   | { readonly ok: false; readonly name: string; readonly why: 'too_large' | 'too_many_files' | 'unreadable' | 'elsewhere' }
 
 const MB = 1024 * 1024
 
 export const text = {
-  tooLarge: (name: string) => `${name} is larger than ${MESSAGE_FILES.bytes / MB} MB, so it can’t be sent.`,
-  tooManyFiles: (name: string) => `${name} holds more than ${MESSAGE_FILES.entries.toLocaleString('en')} files, so it can’t be sent.`,
-  unreadable: (name: string) => `Althar couldn’t read ${name}.`,
-  elsewhere: (name: string) => `${name} wasn’t added: a message to a home on another computer carries pictures, not files, for now.`,
-  tooMany: `A message can carry at most ${MESSAGE_FILES.count} files and folders.`,
-  /** A queued message taken back to edit whose files wouldn't fit beside those waiting: it stays in the queue. */
-  noRoom: `Its files don’t fit beside these: a message can carry at most ${MESSAGE_FILES.count} files and folders. Remove some first.`,
-  stillReading: 'The files are still being read. Send again in a moment.',
-  /** What a folder holds, beside its size. */
-  entries: (n: number) => (n === 1 ? '1 file' : `${n.toLocaleString('en')} files`),
+  ...words.app.conversation.files,
+  tooLarge: (name: string) => words.app.conversation.files.tooLarge(name, MESSAGE_FILES.bytes / MB),
+  tooManyFiles: (name: string) => words.app.conversation.files.tooManyFiles(name, MESSAGE_FILES.entries),
+  tooMany: words.app.conversation.files.tooMany(MESSAGE_FILES.count),
+  noRoom: words.app.conversation.files.noRoom(MESSAGE_FILES.count),
 }
 
 /** Why main refused one, in a line over the field. */
@@ -56,11 +53,19 @@ export const refusedText = (attached: Extract<Attached, { ok: false }>) =>
 export const metaOf = (file: { readonly kind: 'file' | 'folder'; readonly bytes: number; readonly entries: number | null }) =>
   file.kind === 'folder' && file.entries !== null ? `${text.entries(file.entries)} · ${bytesText(file.bytes)}` : bytesText(file.bytes)
 
-/** The files and folders a message was sent with, as the kit's You draws them: still, a chip each. */
+/** The files and folders a message was sent with, as the kit's You draws them: a chip each, which opens one Althar shows. */
 export const fileAttachments = (files: ReadonlyArray<AttachedFile>): ReadonlyArray<MessageAttachment> =>
   files.map((file, index) => ({
     id: `${file.id}:${index}`,
     kind: file.kind === 'folder' ? AttachmentKind.Folder : AttachmentKind.File,
     name: file.name,
     meta: metaOf(file),
+    opens: file.kind === 'file' && showsFile(file.name),
   }))
+
+/** A file sent with a message, as the thread's host opens it: by its copy, which its chip's id names. */
+export const sentFile = (chip: string, name: string): ShownFile => ({
+  path: name,
+  source: chip.slice(0, chip.lastIndexOf(':')),
+  sent: true,
+})

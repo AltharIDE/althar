@@ -3,37 +3,43 @@ import { type ReactNode, useId, useState } from 'react'
 import { commandStartOf, hostOf, runsOutside } from '@althar/contracts'
 import { Icon } from '@althar/ui/foundations'
 import { Field, Kbd } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
-import { commandGroups, domainOf, groupOfTyped, programOf, siteGroups } from './sandboxGroups'
+import { commandGroups, domainOf, groupName, groupOfTyped, programOf, siteGroups } from './sandboxGroups'
 import s from './SandboxList.module.css'
 
 /*
  * A sandbox list, opened: a field to add to it at the top, which says where what's typed will go before it goes (or
  * that it's there already, lighting it up), and why it can't go once Enter is pressed; then its entries by what
  * they're for (sandboxGroups.ts), each a token whose program or domain stands out, so what sorts them is what the eye
- * finds. What's added lights up where it landed.
+ * finds. What's added lights up where it landed. What wasn't kept is in the field again, or next there once what has been
+ * typed since is done with.
  */
 
 export type SandboxKind = 'commands' | 'hosts'
 
-export const sandboxListText = {
-  commands: { add: 'Add a command, as it starts', unit: ['command', 'commands'] },
-  hosts: { add: 'Add a site, such as registry.npmjs.org', unit: ['site', 'sites'] },
-  goes: 'Goes in',
-  already: 'Already in',
-  remove: (value: string) => `Take out ${value}`,
-  /** Why what's typed can't go in, in a line. */
-  refused: {
-    notASite: 'Not a site: a name such as registry.npmjs.org',
-    wildSite: 'One site at a time, such as pkgs.example.com',
-    bun: 'A line that starts with bun always runs in the sandbox; bunx ones can go',
-    noCommand: 'How the command starts, such as vite or bunx vp test',
-  },
-} as const
+/** What the field to add holds, and what was added that wasn't kept, waiting for it while it holds something else. */
+export interface Adding {
+  readonly typed: string
+  readonly unkept: ReadonlyArray<string>
+}
+
+export const NOTHING_ADDING: Adding = { typed: '', unkept: [] }
+
+/** The field done with what it held: empty, or the first of what wasn't kept. */
+const next = ({ unkept: [first = '', ...unkept] }: Adding): Adding => ({ typed: first, unkept })
+
+/** `value` wasn't kept: to add again, once the field is free. */
+export const notKept = (adding: Adding, value: string): Adding => {
+  if (adding.typed === value || adding.unkept.includes(value)) return adding
+  const waiting = { ...adding, unkept: [...adding.unkept, value] }
+  return adding.typed === '' ? next(waiting) : waiting
+}
+
+export const sandboxListText = words.app.settings.sandboxList
 
 /** How many a list has, in words. */
-export const countOf = (list: SandboxKind, values: ReadonlyArray<string>) =>
-  `${values.length} ${values.length === 1 ? sandboxListText[list].unit[0] : sandboxListText[list].unit[1]}`
+export const countOf = (list: SandboxKind, values: ReadonlyArray<string>) => sandboxListText[list].count(values.length)
 
 /** What was typed, as the list keeps it; null where it can't be one of its entries. */
 const entryOf = (list: SandboxKind, typed: string) =>
@@ -65,17 +71,21 @@ function Entry({ list, value }: { list: SandboxKind; value: string }): ReactNode
 export function SandboxList({
   list,
   values,
+  adding,
+  onAdding,
   onAdd,
   onRemove,
 }: {
   list: SandboxKind
   values: ReadonlyArray<string>
+  adding: Adding
+  onAdding: (change: (now: Adding) => Adding) => void
   onAdd: (value: string) => void
   onRemove: (value: string) => void
 }) {
   const t = sandboxListText
   const says = useId()
-  const [typed, setTyped] = useState('')
+  const { typed } = adding
   const [tried, setTried] = useState(false)
   // What was just added, or found there already: lit a moment where it is.
   const [lit, setLit] = useState<{ value: string; turn: number } | null>(null)
@@ -90,7 +100,7 @@ export function SandboxList({
     if (value === null) return
     if (!there) onAdd(value)
     setLit({ value, turn: (lit?.turn ?? 0) + 1 })
-    setTyped('')
+    onAdding((now) => next({ ...now, unkept: now.unkept.filter((each) => each !== value) }))
     setTried(false)
   }
   return (
@@ -106,13 +116,14 @@ export function SandboxList({
         <Field
           value={typed}
           onChange={(event) => {
-            setTyped(event.target.value)
+            const typed = event.target.value
+            onAdding((now) => ({ ...now, typed }))
             setTried(false)
           }}
           onKeyDown={(event) => {
             if (event.key === 'Escape' && typed !== '') {
               event.stopPropagation()
-              setTyped('')
+              onAdding(next)
               setTried(false)
             }
           }}
@@ -129,11 +140,11 @@ export function SandboxList({
             refusalOf(list, typed)
           ) : goes === null ? null : there ? (
             <>
-              {t.already} <b>{goes}</b>
+              {t.already} <b>{groupName(goes)}</b>
             </>
           ) : (
             <>
-              {t.goes} <b>{goes}</b> <Kbd className={s.adderKey}>↵</Kbd>
+              {t.goes} <b>{groupName(goes)}</b> <Kbd className={s.adderKey}>↵</Kbd>
             </>
           )}
         </span>
@@ -141,9 +152,9 @@ export function SandboxList({
       {groups.length > 0 && (
         <div className={s.groups}>
           {groups.map((group) => (
-            <section key={group.name} className={s.group} aria-label={group.name} data-goes={goes === group.name || undefined}>
+            <section key={group.name} className={s.group} aria-label={groupName(group.name)} data-goes={goes === group.name || undefined}>
               <span className={s.groupName} aria-hidden="true">
-                {group.name} <span className={s.count}>{group.items.length}</span>
+                {groupName(group.name)} <span className={s.count}>{group.items.length}</span>
               </span>
               <ul className={s.list}>
                 {group.items.map((one) => (

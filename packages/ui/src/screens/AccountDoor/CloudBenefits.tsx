@@ -1,5 +1,7 @@
 import type { CSSProperties } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -11,12 +13,12 @@ import s from './AccountDoor.module.css'
 
 /*
  * Why sign in: what an Althar account brings, each drawn as it will work, in the app's own marks: this computer
- * reached from a phone, a home Althar runs, tasks in sandboxes of their own, and a team on one project. The phone and
- * the team are Coming next's own pictures; the home and the sandboxes are drawn here the same way, on its dotted table.
+ * reached from a phone, a workspace Althar runs, tasks in sandboxes of their own, and a team on one project. The phone and
+ * the team are Coming next's own pictures; the workspace and the sandboxes are drawn here the same way, on its dotted table.
  * Decoration to assistive technology: each tile's words say it.
  */
 
-export type CloudBenefitKey = 'anywhere' | 'homes' | 'sandboxes' | 'teams'
+export type CloudBenefitKey = 'anywhere' | 'workspaces' | 'sandboxes' | 'teams'
 
 export interface CloudBenefit {
   readonly key: CloudBenefitKey
@@ -26,24 +28,19 @@ export interface CloudBenefit {
   readonly now?: string
 }
 
-export interface CloudBenefitsText {
-  label: string
-  soon: string
-}
+export type CloudBenefitsText = Words['kit']['screens']['cloudBenefits']
 
-export const cloudBenefitsText: CloudBenefitsText = { label: 'What an Althar account brings', soon: 'Soon' }
+export const cloudBenefitsText: CloudBenefitsText = words.kit.screens.cloudBenefits
+
+const offered = words.kit.screens.cloudBenefitsOffered
+const drawn = words.kit.screens.cloudBenefitsPictures
 
 /** What an account brings, as the cloud stands: all of it coming, the relay free. */
 export const CLOUD_BENEFITS: readonly CloudBenefit[] = [
-  {
-    key: 'anywhere',
-    title: 'This computer, from anywhere',
-    line: 'Your phone and other computers reach it through Althar’s relay, encrypted end to end. Free.',
-    now: 'Now, free',
-  },
-  { key: 'homes', title: 'Cloud homes', line: 'Your projects in a home Althar runs for you, always on, with your laptop shut.' },
-  { key: 'sandboxes', title: 'Cloud sandboxes', line: 'Tasks run in sandboxes of their own in Althar Cloud, while this computer sleeps.' },
-  { key: 'teams', title: 'Teams and multiplayer', line: 'One project for your whole team: one board, everyone’s agents. On team plans.' },
+  { key: 'anywhere', ...offered.anywhere },
+  { key: 'workspaces', ...offered.workspaces },
+  { key: 'sandboxes', ...offered.sandboxes },
+  { key: 'teams', ...offered.teams },
 ]
 
 export interface CloudBenefitsProps {
@@ -84,7 +81,7 @@ function Picture({ of }: { of: CloudBenefitKey }) {
       return <RoadmapPicture picture="phone" className={s.benefitFrame} />
     case 'teams':
       return <RoadmapPicture picture="team" className={s.benefitFrame} />
-    case 'homes':
+    case 'workspaces':
       return <HomeDrawing />
     case 'sandboxes':
       return <SandboxDrawing />
@@ -93,7 +90,7 @@ function Picture({ of }: { of: CloudBenefitKey }) {
 
 const ink = (name: string) => ({ background: `var(--project-${name})` }) as CSSProperties
 
-/** A home Althar runs: online, its projects at work while every laptop is shut. */
+/** A workspace Althar runs: online, its projects at work while every laptop is shut. */
 function HomeDrawing() {
   return (
     <div className={cx(p.frame, s.benefitFrame)} aria-hidden="true">
@@ -102,25 +99,27 @@ function HomeDrawing() {
           <span className={s.drawMark}>
             <Icon name="home" size={12} />
           </span>
-          <b>Your home</b>
+          <b>{drawn.home}</b>
           <span className={s.drawEnd}>
-            <LiveDot /> Online
+            <LiveDot /> {drawn.online}
           </span>
         </div>
         <ul className={s.drawRows}>
           <li>
             <i className={s.drawProject} style={ink('teal')} />
+            {/* oxlint-disable-next-line althar/worded -- a made-up repository’s name */}
             <span className={s.drawName}>api</span>
-            <code>3 running</code>
+            <code>{drawn.running(3)}</code>
           </li>
           <li>
             <i className={s.drawProject} style={ink('clay')} />
+            {/* oxlint-disable-next-line althar/worded -- a made-up repository’s name */}
             <span className={s.drawName}>web</span>
-            <code>1 running</code>
+            <code>{drawn.running(1)}</code>
           </li>
           <li>
             <Icon name="cloud" size={11} />
-            <span className={s.drawName}>Althar Cloud · Frankfurt</span>
+            <span className={s.drawName}>{drawn.region}</span>
           </li>
         </ul>
       </div>
@@ -137,25 +136,25 @@ function SandboxDrawing() {
           <span className={s.drawMark}>
             <Icon name="cloud" size={12} />
           </span>
-          <b>Althar Cloud</b>
+          <b>{drawn.cloud}</b>
           <span className={s.drawEnd}>
-            <Icon name="computer" size={11} /> Asleep
+            <Icon name="computer" size={11} /> {drawn.asleep}
           </span>
         </div>
         <ul className={s.drawRows}>
           <li>
             <BrandMark brand={Brand.ClaudeCode} size={11} />
-            <span className={s.drawName}>Partial refunds</span>
+            <span className={s.drawName}>{drawn.refunds}</span>
             <LiveDot />
           </li>
           <li>
             <BrandMark brand={Brand.Codex} size={11} />
-            <span className={s.drawName}>Webhook retries</span>
+            <span className={s.drawName}>{drawn.webhooks}</span>
             <LiveDot />
           </li>
           <li>
             <BrandMark brand={Brand.ClaudeCode} size={11} />
-            <span className={s.drawName}>Flaky checkout test</span>
+            <span className={s.drawName}>{drawn.checkout}</span>
             <LiveDot />
           </li>
         </ul>

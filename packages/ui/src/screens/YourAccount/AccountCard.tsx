@@ -43,7 +43,7 @@ export function AccountCard({ person, line, faded = false, attention, current, o
       ) : (
         <>
           <span className={s.cardDot} aria-hidden="true" />
-          <VisuallyHidden>, {attention}</VisuallyHidden>
+          <VisuallyHidden>{t.alsoAttention(attention)}</VisuallyHidden>
         </>
       )}
     </button>

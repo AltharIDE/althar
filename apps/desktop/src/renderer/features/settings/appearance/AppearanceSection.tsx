@@ -1,6 +1,9 @@
+import { useState } from 'react'
+
 import { EdgeSpot } from '@althar/ui/foundations'
 import { Choices, Problem, Segmented } from '@althar/ui/primitives'
 import { DockPreview, EdgeHere, EdgeMini, EdgePlaces, SettingGroup, SettingList, SettingRow } from '@althar/ui/setup'
+import { locales, words } from '@althar/words'
 
 import type { AccentSource, Appearance } from '../../../../main/preferences/appPreferences'
 import { useServices } from '../../../data/Services'
@@ -32,13 +35,17 @@ export interface AppearanceSectionProps {
   readonly edge: EdgePlaceModel
 }
 
+const own = words.app.settings.appearance
+
 export function AppearanceSection({ appIcon, edge }: AppearanceSectionProps) {
   const { preferences, set, failed } = usePreferences()
   const { host } = useServices()
   const accent = systemAccentState(useDesktopChrome(host)?.accent)
+  // What main offers doesn't change while the window is open: read once, not on each frame.
+  const [offered] = useState(() => host.languages?.() ?? locales)
   return (
     <>
-      <SettingGroup title={words.theme}>
+      <SettingGroup title={own.theme}>
         <SettingList>
           <SettingRow title={text.theme}>
             {() => (
@@ -72,12 +79,43 @@ export function AppearanceSection({ appIcon, edge }: AppearanceSectionProps) {
               />
             )}
           </SettingRow>
+          {offered.length > 1 && (
+            <Language value={preferences.language} offered={offered} onChange={(language) => set('language', language)} />
+          )}
         </SettingList>
         <Failed when={failed} />
       </SettingGroup>
       <InOtherApps edge={edge} />
       <AppIcon model={appIcon} />
     </>
+  )
+}
+
+/** A locale by the name its own speakers call it: English, 中文（中国）. */
+const nameOf = (tag: string) => new Intl.DisplayNames([tag], { type: 'language' }).of(tag) ?? tag
+
+/** The language Althar's words are in: the system's, or one of the locales there are. Choosing one loads the window again in it. */
+export function Language({
+  value,
+  offered = locales,
+  onChange,
+}: {
+  value: string
+  /** The languages to choose between, by tag: the locales there are, unless main offers others. */
+  offered?: ReadonlyArray<string>
+  onChange: (language: string) => void
+}) {
+  return (
+    <SettingRow title={own.language}>
+      {() => (
+        <Segmented<string>
+          label={own.language}
+          value={value}
+          onChange={onChange}
+          options={[{ value: 'system', label: own.languageSystem }, ...offered.map((tag) => ({ value: tag, label: nameOf(tag) }))]}
+        />
+      )}
+    </SettingRow>
   )
 }
 
@@ -127,7 +165,7 @@ function AppIcon({ model }: { model: AppIconModel }) {
   const icon = model.offered.find((one) => one.value === model.icon)
   if (icon === undefined) return null
   return (
-    <SettingGroup title={text.icon} note={words.iconMore}>
+    <SettingGroup title={text.icon} note={own.iconMore}>
       <div className={s.icons}>
         <DockPreview className={s.dock} name={icon.title} picture={<img src={icon.picture} alt="" />} />
         <Choices
@@ -148,9 +186,4 @@ function AppIcon({ model }: { model: AppIconModel }) {
 function Failed({ when, children = text.failed }: { when: boolean; children?: string }) {
   if (!when) return null
   return <Problem className={s.failed}>{children}</Problem>
-}
-
-const words = {
-  theme: 'Theme',
-  iconMore: 'How Althar shows in the Dock. Some are offered only for a season.',
 }

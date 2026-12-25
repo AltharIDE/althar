@@ -1,5 +1,7 @@
 import type { CSSProperties } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { Menu, MenuGroup, MenuItem, MenuSegments, MenuSeparator } from '../../primitives/Menu/Menu'
@@ -28,33 +30,9 @@ export interface BoardDownloadSize {
   readonly disabled?: boolean
 }
 
-export interface BoardDownloadText {
-  label: (board: string) => string
-  busy: string
-  failed: string
-  again: string
-  format: string
-  size: string
-  own: string
-  scale: (scale: number) => string
-  pixels: (width: number, height: number) => string
-  formats: Record<BoardDownloadFormat, string>
-  whole: Record<'pdf' | 'svg', string>
-}
+export type BoardDownloadText = Words['kit']['thread']['boardDownload']
 
-export const boardDownloadText: BoardDownloadText = {
-  label: (board) => `Download ${board}`,
-  busy: 'Downloading…',
-  failed: 'Couldn’t download it',
-  again: 'Try again',
-  format: 'Format',
-  size: 'Size',
-  own: 'Its own size',
-  scale: (scale) => `${scale}×`,
-  pixels: (width, height) => `${width} × ${height}`,
-  formats: { png: 'PNG', jpg: 'JPG', pdf: 'PDF', svg: 'SVG' },
-  whole: { pdf: 'PDF, at its own size', svg: 'Its SVG, as drawn' },
-}
+export const boardDownloadText: BoardDownloadText = words.kit.thread.boardDownload
 
 export interface BoardDownloadProps {
   /** The board's name, which the button is named by. */

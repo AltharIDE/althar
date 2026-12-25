@@ -32,24 +32,25 @@ use crate::{
     MAX_HELLO_BYTES, PROTOCOL_VERSION,
     agent_capacity::worker_capacity,
     agent_checkpoint::{CheckpointLimits, Written},
-    agent_files::{FilePut, finish_put, send_file, send_listing},
+    agent_files::{FilePut, finish_put, send_canvases, send_file, send_listing},
     agent_history,
     agent_managed::ManagedCommands,
-    agent_readiness::readiness_from,
+    agent_readiness::{PROGRAMS, readiness_from, server_program},
     agent_refs::RefsTransfer,
     agent_reservation::{Reservation, agent_service, hold_folder, reserve},
     agent_setup::{
         DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup, check_again,
-        check_again_after, check_agents, install_given_tools, not_set_up, passed, set_up_by,
-        set_up_with, tools_of, worker_environment,
+        check_again_after, check_agents, check_programs, install_given_tools, not_set_up, passed,
+        set_up_by, set_up_with, tools_of, worker_environment,
     },
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
     agent_slots::{AgentSlots, Connection, gone},
+    agent_teardown::{COMPOSE, forget_teardown, keep_teardown, stack_of, tear_down},
     agent_tools::forward_tools,
-    agent_workspace::{WorkspaceTransfer, workspace_patch},
-    agent_workspace_set::{AgentWorkspace, WorkspaceSet},
+    agent_workspace::{HomeHolds, WorkspaceTransfer, workspace_patch},
+    agent_workspace_set::{AgentWorkspace, WorkspaceSet, valid_folder},
     althar_relay::{PreviewPace, RelayNames, relayed_channel},
-    cleanup::{forget_run, keep_task_folders, task_folder},
+    cleanup::{forget_run, holds_folder, let_go_task_folders, remove_task_folder, task_folder},
     diagnostic::{DiagnosticJournal, read_credentials},
     grpc::{WorkerEnrollment, control_client, endpoint},
     home_addresses::HomeAddresses,
@@ -59,14 +60,14 @@ use crate::{
     wire::{
         AgentBranchPush, AgentBranchPushed, AgentHelperResume, AgentHelperResumed, AgentHomeFrame,
         AgentRefsResult, AgentRepositoryCheck, AgentRepositoryChecked, AgentRunAccepted,
-        AgentRunBytes, AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunResume, AgentRunStart,
-        AgentSetAside, AgentSkillFiles, AgentSnapshotIndex, AgentSnapshotRequest,
-        AgentSnapshotResult, AgentTaskFolder, AgentTaskFoldersKeep, AgentTaskFoldersKept,
-        AgentWorkerCapability, AgentWorkerFrame, AgentWorkerHeartbeat, AgentWorkerHello,
-        AgentWorkerMcpCommand, AgentWorkerReadiness, AgentWorkerUpdate, AgentWorkerUpdateOutcome,
-        AgentWorkerUpdateState, AgentWorkspaceSetup, AgentWorkspaceSetupResult,
-        AgentWorkspaceSetupSource, agent_home_frame::Payload as HomeMessage,
-        agent_worker_frame::Payload as WorkerMessage,
+        AgentRunBytes, AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunReconcile,
+        AgentRunResume, AgentRunStart, AgentSetAside, AgentSkillFiles, AgentSnapshotIndex,
+        AgentSnapshotRequest, AgentSnapshotResult, AgentTaskFolder, AgentTaskFolderTorn,
+        AgentTaskFoldersKeep, AgentTaskFoldersKept, AgentWorkerCapability, AgentWorkerFrame,
+        AgentWorkerHeartbeat, AgentWorkerHello, AgentWorkerMcpCommand, AgentWorkerReadiness,
+        AgentWorkerUpdate, AgentWorkerUpdateOutcome, AgentWorkerUpdateState, AgentWorkspaceSetup,
+        AgentWorkspaceSetupResult, AgentWorkspaceSetupSource,
+        agent_home_frame::Payload as HomeMessage, agent_worker_frame::Payload as WorkerMessage,
     },
 };
 
@@ -77,6 +78,10 @@ const MAX_MCP_COMMANDS: usize = 16;
 /// a file put, refs brought; packages/worker-protocol's agentFiles.ts), each in its own way, side by side.
 const MAX_FILE_WORK: usize = 4;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the home has to land what a reconcile sent it before it records the run's end: its heartbeats go on meanwhile.
+const LANDING_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// As many checkouts as a run has repositories, at most.
+const MAX_RECONCILED_CHECKOUTS: usize = 8;
 /// Through Althar's relay a stream's connection is a TCP and a TLS handshake to the home by way of its region's nodes,
 /// and its hello the home's answer from there: twice the time.
 const RELAYED_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -243,6 +248,7 @@ impl AgentConfig {
                     folder_runs: true,
                     ref_puts: true,
                     kept_helpers: true,
+                    file_parts: true,
                 },
                 executable,
                 args: fields.map(str::to_owned).collect(),
@@ -574,6 +580,10 @@ struct ProvisioningState {
     last: Option<(Vec<String>, Instant, u32)>,
     /// When a run's failed start last asked for the worker's own check.
     rechecked: Option<Instant>,
+    /// Whether the programs its home's MCP servers start are being looked for.
+    finding: bool,
+    /// The programs last looked for, when, and how many looks at them have missed one in a row since.
+    found: Option<(Vec<String>, Instant, u32)>,
 }
 
 impl Provisioning {
@@ -614,6 +624,49 @@ impl Provisioning {
                 _ => 1,
             };
             state.last = Some((agents, Instant::now(), failures));
+        });
+    }
+
+    /// The programs its home's MCP servers start, as its heartbeats' replies ask for them: looked for, a package runner
+    /// installed where it lacks one (`check_programs`), when they change, and again as `check_again_after` says, so one
+    /// its lead installed since is seen within minutes.
+    fn find_programs(&self, mut programs: Vec<String>) {
+        if programs.is_empty()
+            || programs.len() > PROGRAMS
+            || !programs.iter().all(|program| server_program(program))
+        {
+            return;
+        }
+        programs.sort_unstable();
+        programs.dedup();
+        {
+            let mut state = self.0.lock().expect("provisioning state");
+            if state.finding
+                || state.found.as_ref().is_some_and(|(previous, at, misses)| {
+                    previous == &programs && at.elapsed() < check_again_after(*misses)
+                })
+            {
+                return;
+            }
+            state.finding = true;
+        }
+        let state = Arc::clone(&self.0);
+        tokio::spawn(async move {
+            let all = match check_programs(&programs).await {
+                Ok(all) => all,
+                Err(error) => {
+                    eprintln!("Could not look for the programs of the home's MCP servers: {error}");
+                    false
+                }
+            };
+            let mut state = state.lock().expect("provisioning state");
+            state.finding = false;
+            let misses = match &state.found {
+                _ if all => 0,
+                Some((previous, _, misses)) if previous == &programs => misses.saturating_add(1),
+                _ => 1,
+            };
+            state.found = Some((programs, Instant::now(), misses));
         });
     }
 
@@ -723,6 +776,7 @@ impl Slot {
                 _ => Vec::new(),
             },
             wanted_agents: Vec::new(),
+            wanted_server_programs: Vec::new(),
             relay_names: Vec::new(),
             home_addresses: Vec::new(),
             readiness: match &self.sign_ins {
@@ -751,6 +805,7 @@ impl Slot {
         }
         if let Some(provisioning) = &self.provisioning {
             provisioning.request(heartbeat.wanted_agents);
+            provisioning.find_programs(heartbeat.wanted_server_programs);
         }
         Ok(())
     }
@@ -842,19 +897,45 @@ impl Slot {
                 .map(|folder| (folder.project_id, folder.workspace_id))
                 .collect();
             let projects = keep.project_ids;
-            let dropped =
-                tokio::task::spawn_blocking(move || keep_task_folders(&root, &projects, &kept))
+            let found = root.clone();
+            let letting =
+                tokio::task::spawn_blocking(move || let_go_task_folders(&found, &projects, &kept))
                     .await
                     .unwrap_or_default();
+            // Each torn down first, side by side, held as it is: its teardown has two minutes, well within the time
+            // its home waits for this answer.
+            let torn = futures_util::future::join_all(letting.iter().map(|going| {
+                let project = root.join(&going.project_id);
+                let workspace = going.workspace_id.clone();
+                async move { tear_down(&project, &workspace).await }
+            }))
+            .await;
+            let mut dropped = Vec::new();
+            let mut said = Vec::new();
+            for (going, torn) in letting.into_iter().zip(torn) {
+                let folder = AgentTaskFolder {
+                    project_id: going.project_id.clone(),
+                    workspace_id: going.workspace_id.clone(),
+                };
+                let removed = tokio::task::spawn_blocking(move || remove_task_folder(going))
+                    .await
+                    .unwrap_or(false);
+                if let Some(result) = torn {
+                    said.push(AgentTaskFolderTorn {
+                        folder: Some(folder.clone()),
+                        result: Some(result),
+                    });
+                }
+                // Run once: the folder goes with it, or one left as it couldn't go isn't torn down again.
+                forget_teardown(&root.join(&folder.project_id), &folder.workspace_id);
+                if removed {
+                    dropped.push(folder);
+                }
+            }
             let answer = WorkerMessage::FoldersKept(AgentTaskFoldersKept {
                 keep_id: keep.keep_id,
-                dropped: dropped
-                    .into_iter()
-                    .map(|(project_id, workspace_id)| AgentTaskFolder {
-                        project_id,
-                        workspace_id,
-                    })
-                    .collect(),
+                dropped,
+                torn: said,
             });
             // Gone meanwhile, the stream takes no answer: what went went, and the home says what to keep again.
             let _ = send(&outgoing, answer).await;
@@ -967,6 +1048,10 @@ impl AgentUnit {
         ]);
         if !tools.is_empty() {
             command.arg(format!("--setenv={TOOLS_VARIABLE}={}", tools.join(" ")));
+        }
+        // In a task's folder, its setup, agent, commands and terminals share its own Compose stack, as its teardown does.
+        if let Some(stack) = stack_of(cwd) {
+            command.arg(format!("--setenv={COMPOSE}={stack}"));
         }
         if let Some(parent) = parent {
             command.arg(format!("--property=Requisite={parent}"));
@@ -1352,6 +1437,10 @@ async fn send_snapshot(
                     &request.base_head,
                     request.capture_index,
                     limits,
+                    HomeHolds {
+                        commits: &request.holds,
+                        patch_from_head: request.patch_from_head,
+                    },
                 )
                 .await?
             }
@@ -1427,6 +1516,7 @@ async fn send_snapshot(
             index,
             unavailable: false,
             problem: String::new(),
+            patch_from_head: checkpoint.from_head,
         }),
     )
     .await?;
@@ -1644,6 +1734,12 @@ async fn watch_slot(
             side_by_side: true,
             detached_runs: slots.detached_runs(),
             more_detached: slots.more_detached(),
+            // What a reconcile asks of a run's folder comes home before the folder goes (send_home).
+            brings_home: true,
+            tears_down: true,
+            // Its agents start the person's MCP servers as they start on the home (agents' own input carries them); one set
+            // up by its home looks for their programs as it asks (`Provisioning::find_programs`).
+            runs_mcp_servers: true,
         };
         // What it holds, as much as its hello has room for once framed.
         agent_history::tell(
@@ -1708,6 +1804,8 @@ async fn watch_slot(
         return Ok(SlotEnd::Removed);
     };
 
+    // What a reconcile sent home of its run's folder, which lands there before its end is recorded.
+    let mut brought = false;
     let reply = loop {
         let message = tokio::select! {
             biased;
@@ -1774,6 +1872,14 @@ async fn watch_slot(
                     }
                 }
                 let stopped = stopped_by_journal(journal, &run.run_id).await?;
+                // Stopped, what its lead did there since the home's last checkpoint goes home before its folder goes, as
+                // after this worker restarted without it.
+                // Its canvases alone too, as where its checkouts already came home on an earlier try: the home has said
+                // nothing of them yet, and a bare answer would leave it nothing to take.
+                if stopped && (!run.checkouts.is_empty() || run.canvases.is_some()) {
+                    send_home(&mut slot, config, &run).await?;
+                    brought = true;
+                }
                 AgentRunExit {
                     run_id: run.run_id,
                     outcome: if stopped {
@@ -1812,6 +1918,27 @@ async fn watch_slot(
             send(&slot.outgoing, WorkerMessage::Exit(reply)),
         )
         .await??;
+        if brought {
+            // What it sent lands at home first, while its connection holds; then the home records the end, and closes.
+            timeout(LANDING_TIMEOUT, async {
+                loop {
+                    let quiet = slot.quiet_at();
+                    tokio::select! {
+                        biased;
+                        () = gone(&mut slot.lost) => return Err(connection_lost()),
+                        () = until(quiet) => return Err(quiet_connection(&slot.connection)),
+                        _ = slot.send_heartbeat.tick(), if slot.beating => slot.heartbeat().await?,
+                        frame = slot.incoming.message() => match frame?.map(|frame| frame.payload) {
+                            None => return Ok::<(), Failure>(()),
+                            Some(Some(HomeMessage::Heartbeat(heartbeat))) => slot.acknowledge(heartbeat)?,
+                            Some(Some(HomeMessage::Stop(stop))) if stop.run_id == run_id => {}
+                            _ => return Err(invalid("The home sent an unexpected frame after the agent outcome").into()),
+                        },
+                    }
+                }
+            })
+            .await??;
+        }
         // A successful end follows the home recording the outcome.
         timeout(REPLY_TIMEOUT, async {
             while let Some(frame) = slot.incoming.message().await? {
@@ -1843,8 +1970,9 @@ async fn watch_slot(
     // Seen to end here, it ended, whether or not its home heard that before the stream broke: what it made goes
     // (cleanup.rs). Nothing reads it once it ended, and a home that didn't hear reconciles it, which reads the journal
     // alone and, with no group there, says it stopped, as it would of the group. Kept, an error just after its end would
-    // leave it here for good, its group keeping the sweep at start from it.
-    if confirmed {
+    // leave it here for good, its group keeping the sweep at start from it. Reconciled with its changes sent home, it
+    // stays until its home says all of them landed: else they would go with it, and the home asks for them again.
+    if confirmed && (!brought || said.is_ok()) {
         journal.forget_agent_group(&run_id)?;
         if let Err(error) = forget_run(&config.root, &run_id) {
             eprintln!("Couldn't clean up after agent run {run_id}: {error}");
@@ -1852,6 +1980,62 @@ async fn watch_slot(
     }
     said?;
     Ok(SlotEnd::Served)
+}
+
+/// Sends home, as it reconciles a run, what its home asks of the run's folder: each checkout's changes since what the home
+/// last took of it, in order, as a snapshot answers, its heartbeats going meanwhile. One it can't find there goes as
+/// unavailable, and the home keeps its own copy as it was.
+async fn send_home(
+    slot: &mut Slot,
+    config: &AgentConfig,
+    run: &AgentRunReconcile,
+) -> Result<(), Failure> {
+    if run.checkouts.len() > MAX_RECONCILED_CHECKOUTS {
+        return Err(invalid("The home asked for more checkouts than a run has").into());
+    }
+    // Where it opened the run's folder (AgentConfig::resolve): a checkout sent to it, or a repository set's.
+    let folder = valid_id(&run.project_id, "proj_").then(|| {
+        config
+            .root
+            .join(&run.project_id)
+            .join(format!("{}-{}", run.workspace_id, run.run_id))
+    });
+    for asked in &run.checkouts {
+        let path = folder
+            .as_ref()
+            .and_then(|folder| {
+                if asked.directory.is_empty() && asked.workspace_id.is_empty() {
+                    Some(folder.clone())
+                } else if valid_folder(&asked.directory) && valid_id(&asked.workspace_id, "ws_") {
+                    Some(folder.join(&asked.directory))
+                } else {
+                    None
+                }
+            })
+            .filter(|path| fs::symlink_metadata(path).is_ok_and(|found| found.is_dir()));
+        let request = AgentSnapshotRequest {
+            run_id: run.run_id.clone(),
+            base_tree: asked.base_tree.clone(),
+            base_head: asked.base_head.clone(),
+            workspace_id: asked.workspace_id.clone(),
+            capture_index: false,
+            holds: asked.holds.clone(),
+            patch_from_head: asked.patch_from_head,
+        };
+        let sent = send_snapshot(slot.outgoing.clone(), path, request, slot.checkpoint_limits);
+        slot.alongside(sent).await??;
+    }
+    // A repository set's canvases, above its repositories, which no checkout carries.
+    if let Some(file) = &run.canvases {
+        if file.run_id != run.run_id || !valid_id(&file.file_id, "wfl_") {
+            return Err(invalid("The home asked for the canvases of another run").into());
+        }
+        let root =
+            folder.filter(|path| fs::symlink_metadata(path).is_ok_and(|found| found.is_dir()));
+        let sent = send_canvases(slot.outgoing.clone(), root, file.clone());
+        slot.alongside(sent).await??;
+    }
+    Ok(())
 }
 
 /// Whether a run the journal recorded has stopped, stopping it where it hasn't.
@@ -2016,6 +2200,24 @@ async fn execute(
                 return Ok((AgentRunOutcome::StartFailed, None));
             }
         }
+    }
+    // Its teardown, as this start sends it: kept beside the folder for when it goes, in place of an earlier start's.
+    if run.task_folder
+        && let Err(error) = workspace
+            .root
+            .parent()
+            .ok_or_else(|| io::Error::other("A task's folder is in its project's"))
+            .and_then(|project| {
+                keep_teardown(
+                    project,
+                    &run.workspace_id,
+                    &workspace,
+                    run.teardown.as_ref(),
+                )
+            })
+    {
+        slot.problem = Some(failure("Could not keep the task's teardown", &error));
+        return Ok((AgentRunOutcome::StartFailed, None));
     }
     // Kept, its setup isn't run again where this same setup ran there to its end and passed: what it made is there still.
     // Else it runs, its record of having passed gone first, so a setup stopped halfway is run again by the next.
@@ -2264,6 +2466,23 @@ async fn resume_pages(
 
 /// Takes up on this stream a run kept going since its home's last stream for it ended. One that ended meanwhile, or that
 /// isn't kept here, says how it ended, as a reconciliation does.
+/// What a run this worker no longer holds, as after it restarted, says as its home asks to take it up: stopped, unless
+/// its checkout is still here. Then its end isn't confirmed, so the checkout stays, and its home reconciles the run on
+/// the next stream, what it holds coming home before it goes (`AgentRunReconcile.checkouts`).
+async fn not_held(
+    config: &AgentConfig,
+    journal: &DiagnosticJournal,
+    run_id: &str,
+) -> Result<AgentRunOutcome, Failure> {
+    Ok(
+        if stopped_by_journal(journal, run_id).await? && !holds_folder(&config.root, run_id) {
+            AgentRunOutcome::Stopped
+        } else {
+            AgentRunOutcome::Unconfirmed
+        },
+    )
+}
+
 async fn resume_run(
     slot: &mut Slot,
     config: &AgentConfig,
@@ -2276,27 +2495,11 @@ async fn resume_run(
         let Some(_serving) = slots.serve(run_id) else {
             return Err(invalid("Another stream serves this run").into());
         };
-        let stopped = stopped_by_journal(journal, run_id).await?;
-        return Ok((
-            if stopped {
-                AgentRunOutcome::Stopped
-            } else {
-                AgentRunOutcome::Unconfirmed
-            },
-            None,
-        ));
+        return Ok((not_held(config, journal, run_id).await?, None));
     };
     let (unit, kept) = kept.reclaim().await;
     let Some(unit) = unit else {
-        let stopped = stopped_by_journal(journal, run_id).await?;
-        return Ok((
-            if stopped {
-                AgentRunOutcome::Stopped
-            } else {
-                AgentRunOutcome::Unconfirmed
-            },
-            None,
-        ));
+        return Ok((not_held(config, journal, run_id).await?, None));
     };
     serve_run(
         slot,

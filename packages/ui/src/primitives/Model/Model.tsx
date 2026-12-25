@@ -1,5 +1,7 @@
 import { useMemo, type ReactNode } from 'react'
 
+import { words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { cx } from '../../lib/dom/cx'
@@ -53,8 +55,8 @@ export function Model({ model, short, strong, className }: ModelProps) {
 
 const escape = (id: string) => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-// en-GB says "A, B and C", with no comma before the and, as Althar's copy reads.
-const listOf = new Intl.ListFormat('en-GB', { type: 'conjunction' })
+// In the words' own locale: en-GB says "A, B and C", with no comma before the and, as Althar's copy reads.
+const listOf = new Intl.ListFormat(words.tag, { type: 'conjunction' })
 
 export interface ModelListProps {
   models: readonly ModelInfo[]

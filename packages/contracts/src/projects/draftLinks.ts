@@ -6,7 +6,7 @@
  * on its project, and its words, or a project named by its repository, wait
  * for the phone to read the link here and ask `FindProjects` too. `project`
  * is the project's id, or one of its repositories as its code host names it
- * (owner/name, its address there); the home finds which (`FindProjects`). A
+ * (owner/name, its address there); the workspace finds which (`FindProjects`). A
  * link comes from anywhere, so it only ever drafts: nothing in it is sent,
  * started or changed, and what it says is read here as text from outside,
  * with its length capped, the characters that would hide what it says taken
@@ -42,7 +42,7 @@ const HIDING = /(?![\t\n\u200C\u200D])[\p{Cc}\p{Cf}]/gu
 /** A link's words as the composer takes them: its lines' ends as a line's end, nothing that hides what it says, no space round it. */
 const cleaned = (text: string) => text.replace(/\r\n?/g, '\n').replace(HIDING, '').trim()
 
-/** Its project as the window shows it and the home looks for it: one line, with nothing in it unseen. */
+/** Its project as the window shows it and the workspace looks for it: one line, with nothing in it unseen. */
 const named = (project: string) => project.replace(/[\p{Cc}\p{Cf}]/gu, '').trim()
 
 /** How many characters words are, as Unicode counts them: an emoji once, not as the two halves JavaScript's length counts. */
@@ -74,7 +74,7 @@ export const draftLinkIn = (given: string): DraftLink | null => {
   const project = named(url.searchParams.get('project') ?? '')
   const text = cleaned(url.searchParams.get('text') ?? '')
   if (project === '') return { kind: 'refused', why: 'no-project' }
-  // Its project as the home's call caps it.
+  // Its project as the workspace's call caps it.
   if (project.length > DRAFT_LINK_PROJECT || characters(text) > DRAFT_LINK_TEXT) return { kind: 'refused', why: 'too-long' }
   if (COMMAND.test(text)) return { kind: 'refused', why: 'command' }
   return { kind: 'draft', project, text }

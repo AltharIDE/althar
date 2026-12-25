@@ -1,8 +1,10 @@
 import type { ReviewInstructions } from '@althar/contracts'
+import { inOrder } from '@althar/ui/lib'
 import { Issue } from '@althar/ui/coordinator'
 import { Verdict } from '@althar/ui/foundations'
 import { AltharLine, Markdown, Reviewer } from '@althar/ui/thread'
-import { createContext, Fragment, useContext } from 'react'
+import { words } from '@althar/words'
+import { createContext, type ReactNode, useContext } from 'react'
 
 import { productBrand, productName } from '../../../shared/words/products'
 import type { StepResult } from '../../../shared/thread/thread'
@@ -14,24 +16,7 @@ import { text as threadText } from '../../../shared/thread/ThreadBlocks'
  * findings, then its summary; Althar's words and the pull request under them.
  */
 
-export const reportText = {
-  /** A pull request the task opened, or a branch it pushed, where Althar's report doesn't say. */
-  opened: (name: string) => `Opened ${name}.`,
-  pushed: 'Pushed the branch.',
-  /** A review after a merge, in the same task: which pull request it read. */
-  afterMerge: (words: string) => `Reviewed what ${words} merged.`,
-  /** Its findings, none blocking or major, stay in the thread: nothing comes back to the person. */
-  kept: 'None major',
-  /** The repository's own instructions for its reviewers, given with the review's brief: before the files, and between. */
-  reviewedWith: 'Reviewed with',
-  and: ' and ',
-  from: ' from ',
-  /** Before a repository's files, where the review read several repositories. */
-  whose: (repository: string) => `${repository}’s `,
-  /** Where a file was too long to give whole: before it, and after it. */
-  onlyStart: ' Only the start of ',
-  tooLong: ' was given: it’s too long.',
-}
+export const reportText = words.app.task.reports
 
 /**
  * The repository's own instructions a review was given in its brief, from its default branch (docs/decisions/reviews.md,
@@ -41,34 +26,21 @@ export const reportText = {
 export function ReviewedWith({ instructions }: { instructions: ReadonlyArray<ReviewInstructions> }) {
   const repositories = [...new Set(instructions.map((file) => file.repository))]
   const cut = instructions.find((file) => file.cut)
+  const several = repositories.length > 1
   return (
     <AltharLine>
-      {reportText.reviewedWith}{' '}
-      {repositories.map((repository, index) => {
-        const files = instructions.filter((file) => file.repository === repository)
-        return (
-          <Fragment key={repository}>
-            {index === 0 ? null : index === repositories.length - 1 ? `,${reportText.and}` : ', '}
-            {repositories.length > 1 && reportText.whose(repository)}
-            {files.map((file, at) => (
-              <Fragment key={file.path}>
-                {at > 0 && reportText.and}
-                <code>{file.path}</code>
-              </Fragment>
-            ))}
-            {reportText.from}
-            <code>{files[0]?.branch}</code>
-          </Fragment>
-        )
-      })}
-      .
-      {cut !== undefined && (
-        <>
-          {reportText.onlyStart}
-          {repositories.length > 1 && reportText.whose(cut.repository)}
-          <code>{cut.path}</code>
-          {reportText.tooLong}
-        </>
+      {inOrder(
+        reportText.reviewedWith<ReactNode>(
+          repositories.map((repository) => {
+            const files = instructions.filter((file) => file.repository === repository)
+            return {
+              whose: several ? repository : null,
+              files: files.map((file) => <code key={`${repository}/${file.path}`}>{file.path}</code>),
+              branch: <code key={`branch:${repository}`}>{files[0]?.branch}</code>,
+            }
+          }),
+          cut === undefined ? null : { whose: several ? cut.repository : null, path: <code key="cut">{cut.path}</code> },
+        ),
       )}
     </AltharLine>
   )

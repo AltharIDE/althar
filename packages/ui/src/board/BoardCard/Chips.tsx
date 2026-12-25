@@ -1,5 +1,7 @@
 import { Children, isValidElement, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { CodeHost } from '../../foundations/codeHost'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -19,11 +21,9 @@ import s from './Chips.module.css'
  * pressed. The accept card draws its pull requests with the same chips.
  */
 
-export interface PullChipText {
-  number: (n: number) => string
-}
+export type PullChipText = Words['kit']['board']['pullChip']
 
-export const pullChipText: PullChipText = { number: (n) => `#${n}` }
+export const pullChipText: PullChipText = words.kit.board.pullChip
 
 export type PullChipProps = RootProps<
   'div',
@@ -118,14 +118,9 @@ export function FileChips({ files, className, ...rest }: FileChipsProps) {
   )
 }
 
-export interface ThumbsText {
-  /** The pictures, as a list, for assistive technology. */
-  label: string
-  /** One still being made, in its place. */
-  making: string
-}
+export type ThumbsText = Words['kit']['board']['thumbs']
 
-export const thumbsText: ThumbsText = { label: 'Pictures', making: 'Being made' }
+export const thumbsText: ThumbsText = words.kit.board.thumbs
 
 /** A picture a task handed back: where it is drawn from, small, and what it is called. */
 export interface Thumb {
@@ -262,11 +257,9 @@ export function FactLine({ children, className, stacked: forced, ...rest }: Fact
   )
 }
 
-export interface FindingsText {
-  count: (n: number) => string
-}
+export type FindingsText = Words['kit']['board']['findings']
 
-export const findingsText: FindingsText = { count: (n) => (n === 1 ? '1 finding' : `${n} findings`) }
+export const findingsText: FindingsText = words.kit.board.findings
 
 export type FindingsProps = RootProps<
   'span',

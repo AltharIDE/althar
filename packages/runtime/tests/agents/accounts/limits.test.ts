@@ -261,9 +261,17 @@ describe('an agent out of usage', () => {
         (yield* said(task.threadId))[0] ?? '',
         /^Small on Fake claude-code ran out of usage while working on the task\. The work waits until .+\.$/,
       )
+      // Held for the reset, with no agent at a turn, its project still works: the step goes on by itself.
+      const working = Effect.map(
+        Effect.orDie((yield* Queries).projects),
+        (list) => list.projects.find((one) => one.id === projectId)?.working,
+      )
+      assert.strictEqual(yield* working, 1)
       yield* atReset(back)
       const [ready] = yield* until(cardOf(projectId), (cards) => cards[0]?.phase === 'ready')
       assert.deepStrictEqual([ready?.lead, ready?.waits], ['claude-code', null])
+      // Finished, the person's to look at: nothing works.
+      assert.strictEqual(yield* working, 0)
       assert.include(yield* said(task.threadId), 'implement: Did the task.')
     }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back } } })), onTestClock)
   })

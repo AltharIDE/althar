@@ -1,5 +1,7 @@
-import { Lexer, type MarkedToken, type Token } from 'marked'
+import type { MarkedToken, Token } from 'marked'
 import { cloneElement, createContext, Fragment, isValidElement, memo, useContext, useMemo, useState, type ReactNode } from 'react'
+
+import { type Words as AllWords, words } from '@althar/words'
 
 import { cx } from '../../lib/dom/cx'
 import { useTheme } from '../../lib/dom/theme'
@@ -21,6 +23,7 @@ import { CodeBlock, Diagram, type DiagramText } from './Diagram'
 import { drawHtml, type HtmlParts, tagOf } from './html'
 import { blocksOf, type Lexed, lexAll, lexOn, lexWith } from './lexed'
 import s from './Markdown.module.css'
+import { DEEPEST, depthIn } from './reader'
 import { streamable } from './streaming'
 
 /*
@@ -75,45 +78,25 @@ const LEVELS: readonly HeadingLevel[] = [1, 2, 3, 4, 5, 6]
 
 /** The blocks of a source, without the blank space between them. */
 export function markdownBlocks(source: string): number {
-  return Lexer.lex(source).filter((t) => t.type !== 'space' && t.type !== 'def').length
+  return blocksOf(lexAll(source).tokens).length
 }
 
-export interface MarkdownText {
-  /** Read after a link, since it opens outside. */
-  newTab: string
-  /** A task list item's box, for a screen reader. */
-  done: string
-  notDone: string
+export type MarkdownText = AllWords['kit']['thread']['markdown'] & {
   /** A table's own copy, such as its name for a screen reader. */
   table?: Partial<TableText>
   /** A code block's copy button. */
   copy?: Partial<CopyButtonText>
   /** A ```mermaid block's, drawn. */
   diagram?: Partial<DiagramText>
-  /** What a change marks, for a screen reader: blocks it added, and text it took out. */
-  added: string
-  removed: string
   /** A GitHub alert's name (`> [!NOTE]`), as its callout says it. */
   alerts?: Partial<Record<AlertKind, string>>
 }
 
 export type AlertKind = 'note' | 'tip' | 'important' | 'warning' | 'caution'
 
-const ALERTS: Record<AlertKind, string> = {
-  note: 'Note',
-  tip: 'Tip',
-  important: 'Important',
-  warning: 'Warning',
-  caution: 'Caution',
-}
+const ALERTS: Record<AlertKind, string> = words.kit.thread.markdownAlerts
 
-export const markdownText: MarkdownText = {
-  newTab: '(opens in a new tab)',
-  done: 'done',
-  notDone: 'not done',
-  added: 'Added',
-  removed: 'Removed',
-}
+export const markdownText: MarkdownText = words.kit.thread.markdown
 
 /** Where a file's markdown is, so what it names beside it can be found: the host draws its images and opens its links. */
 export interface MarkdownFile {
@@ -121,6 +104,8 @@ export interface MarkdownFile {
   readonly folder: string
   /** Draws an image the file names, by its path from the top of its repository; without it, an image's words stand in. */
   readonly image?: (image: { readonly path: string; readonly alt: string; readonly title?: string; readonly width?: string }) => ReactNode
+  /** Draws an image its words carry whole, as a `data:` address; without it, the image's words stand in. */
+  readonly carried?: (image: { readonly url: string; readonly alt: string }) => ReactNode
   /** Opens a file the file links to, by its path from the top of its repository; without it, such a link is only its words. */
   readonly open?: (path: string) => void
 }
@@ -376,7 +361,7 @@ function BlockOf({ token, defs, base, t }: BlockProps): ReactNode {
         return (
           <div className={s.alert} data-alert={alert.kind} role="note" aria-label={t.alerts?.[alert.kind] ?? ALERTS[alert.kind]}>
             <p className={s.alertName}>{t.alerts?.[alert.kind] ?? ALERTS[alert.kind]}</p>
-            {lexWith(alert.rest, defs).map((c, j) => (
+            {lexWith(alert.rest, defs, depthIn(token)).map((c, j) => (
               <Block key={j} token={c} defs={defs} base={base} t={t} />
             ))}
           </div>
@@ -497,12 +482,12 @@ function Holding({ shell, children }: { shell: ReactNode; children: ReactNode })
   return put(shell)
 }
 
-function inline(tokens: readonly Token[], t: MarkdownText): ReactNode {
+function inline(tokens: readonly Token[], t: MarkdownText, deep = 0): ReactNode {
   const out: ReactNode[] = []
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!
     const tag = token.type === 'html' ? tagOf(token.raw) : null
-    if (tag !== null && tag.kind === 'open') {
+    if (tag !== null && tag.kind === 'open' && deep < DEEPEST) {
       // What it holds, to the tag that closes it.
       let depth = 0
       let end = -1
@@ -518,7 +503,7 @@ function inline(tokens: readonly Token[], t: MarkdownText): ReactNode {
       if (end > i) {
         out.push(
           <HtmlInline key={i} open={token.raw} close={tokens[end]!.raw}>
-            {inline(tokens.slice(i + 1, end), t)}
+            {inline(tokens.slice(i + 1, end), t, deep + 1)}
           </HtmlInline>,
         )
         i = end
@@ -655,6 +640,7 @@ function FileLink({ href, title, children }: { href: string; title: string | und
 /** An image the file names beside it, as the host draws it; otherwise its words. */
 function Picture({ href, alt, title, width }: { href: string; alt: string; title: string | undefined; width?: string | undefined }) {
   const file = useContext(FileContext)
+  if (file?.carried !== undefined && /^data:image\//i.test(href)) return <>{file.carried({ url: href, alt })}</>
   const path = file?.image === undefined || !isRelative(href) ? null : resolvePath(file.folder, href)
   if (path === null || file?.image === undefined) return alt
   return <>{file.image({ path, alt, ...(title === undefined ? {} : { title }), ...(width === undefined ? {} : { width }) })}</>

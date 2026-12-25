@@ -134,7 +134,7 @@ const cardOf = (projectId: string, taskId: string) =>
 const setUps = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    return yield* sql<{ setup: string | null }>`SELECT setup FROM workspaces WHERE task_id = ${taskId}`
+    return yield* sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${taskId}`
   })
 
 /** How many turns its lead has had. */

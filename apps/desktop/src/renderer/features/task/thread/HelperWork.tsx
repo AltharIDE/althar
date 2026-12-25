@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 
 import type { ThreadItem } from '@althar/contracts'
+import { words } from '@althar/words'
 
 import { useServices } from '../../../data/Services'
+import { noticeWords } from '../../../shared/thread/thread'
 import s from './HelperWork.module.css'
 
 /*
@@ -11,12 +13,7 @@ import s from './HelperWork.module.css'
  * thread, the latest last, read again every few seconds while it is open.
  */
 
-export const helperWorkText = {
-  loading: 'Reading its work…',
-  nothing: 'Nothing yet: it is starting.',
-  failed: 'Its work couldn’t be read.',
-  ran: (title: string) => `Ran ${title}`,
-}
+export const helperWorkText = words.app.task.helperWork
 
 /** How many of its latest items it shows. */
 const SHOWN = 40
@@ -31,7 +28,7 @@ const lineOf = (item: ThreadItem): string | null => {
     case 'tool_call':
       return helperWorkText.ran(item.content.title)
     case 'notice':
-      return item.content.title
+      return noticeWords(item.content).title
     default:
       return null
   }
@@ -52,7 +49,7 @@ export function HelperWork({ threadId }: { threadId: string }) {
   })
   if (lines.length === 0) return <p className={s.work}>{helperWorkText.nothing}</p>
   return (
-    <ol className={s.work} aria-label="Its work">
+    <ol className={s.work} aria-label={helperWorkText.label}>
       {lines.map((one) => (
         <li key={one.id} className={one.kind === 'tool_call' ? s.ran : one.kind === 'notice' ? s.said : s.spoke}>
           {one.line}

@@ -392,6 +392,14 @@ button.pinMark:hover {
   background: var(--float);
   box-shadow: var(--lift-pop);
 }
+/* over a file with a bar of its own: a row above it, so it covers none of it */
+.chipApart {
+  position: static;
+  flex: none;
+  align-self: flex-end;
+  margin: 8px 12px;
+  box-shadow: none;
+}
 /* inside a floating cluster already: no surface of its own, a rule before it */
 .chipBare {
   display: inline-flex;

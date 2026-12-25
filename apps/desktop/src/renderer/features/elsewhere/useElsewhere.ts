@@ -36,10 +36,8 @@ const NONE: Elsewhere = { worktrees: [], setups: [], conversations: [] }
 /** What was picked, by name, as the tiles showed it. */
 const namesOf = (found: Elsewhere, chosen: ReturnType<typeof picksOf>): ReadonlyArray<string> => [
   ...found.worktrees.filter((one) => chosen.worktrees.includes(one.key)).map((one) => one.name),
-  ...found.setups
-    .filter((one) => chosen.setups.includes(one.key))
-    .map((one) => `${words.setupOf(words.names[one.tool])} for ${one.repository}`),
-  ...found.conversations.filter((one) => chosen.conversations.includes(one.key)).map((one) => `“${one.title}”`),
+  ...found.setups.filter((one) => chosen.setups.includes(one.key)).map((one) => words.setupFor(words.names[one.tool], one.repository)),
+  ...found.conversations.filter((one) => chosen.conversations.includes(one.key)).map((one) => words.conversation(one.title)),
 ]
 
 /** Several reads (a new project's folders), as one: what two of them found is found once. */

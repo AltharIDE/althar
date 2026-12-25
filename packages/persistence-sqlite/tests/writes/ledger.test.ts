@@ -5,7 +5,7 @@ import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import { TASK_OF, THREAD_OF, taskOfChange, threadOfChange } from '../../src/writes/changeOf'
-import { Ledger } from '../../src/writes/ledger'
+import { ChangeCause, Ledger } from '../../src/writes/ledger'
 import { seed, seedRun } from '../fixtures'
 import { InMemory, WebCrypto } from '../support'
 
@@ -25,6 +25,83 @@ describe('Ledger', () => {
       )
       const [events] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM record_events`
       assert.strictEqual(events?.count, 0)
+    }).pipe(Effect.provide(Env)),
+  )
+
+  it.effect('keeps who made each change and the command that caused it beside it, and nothing for Althar’s own', () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger
+      const sql = yield* SqlClient.SqlClient
+      const { actorId, projectId } = yield* seed
+      const commandId = `cmd_${'1'.repeat(32)}`
+      // Althar's own work, as an agent's message streams: nobody, and no row.
+      const streamed = yield* ledger.notify({ projectId, aggregateType: 'thread_item', aggregateId: 'item_1', aggregateRevision: 1 })
+      // A change made while a command is answered names it, and who sent it.
+      const answered = yield* ledger
+        .notify({ projectId, aggregateType: 'thread_item', aggregateId: 'item_1', aggregateRevision: 2 })
+        .pipe(Effect.provideService(ChangeCause, { actorId, commandId }))
+      // A fact names its own actor and command; one with none takes the command answered, by the same actor.
+      yield* ledger
+        .record({
+          projectId,
+          aggregateType: 'project',
+          aggregateId: projectId,
+          aggregateRevision: 1,
+          type: 'project.renamed',
+          payload: {},
+          actorId,
+        })
+        .pipe(Effect.provideService(ChangeCause, { actorId, commandId }))
+      // And a fact with no command, out of any, its actor alone.
+      yield* ledger.record({
+        projectId,
+        aggregateType: 'project',
+        aggregateId: projectId,
+        aggregateRevision: 2,
+        type: 'project.renamed',
+        payload: {},
+        actorId,
+      })
+      // Once the command has answered, what a fiber it started writes is that work's own: nobody, and a fact its actor.
+      const closed = { actorId, commandId, open: false }
+      const after = yield* ledger
+        .notify({ projectId, aggregateType: 'thread_item', aggregateId: 'item_2', aggregateRevision: 1 })
+        .pipe(Effect.provideService(ChangeCause, closed))
+      yield* ledger
+        .record({
+          projectId,
+          aggregateType: 'project',
+          aggregateId: projectId,
+          aggregateRevision: 3,
+          type: 'project.renamed',
+          payload: {},
+          actorId,
+        })
+        .pipe(Effect.provideService(ChangeCause, closed))
+      const causes = yield* sql<{ cursor: number; actorId: string; commandId: string | null }>`
+        SELECT cursor, actor_id, command_id FROM change_log_causes ORDER BY cursor`
+      assert.isTrue(streamed > 0 && answered === streamed + 1 && after === answered + 3)
+      assert.deepStrictEqual(causes, [
+        { cursor: answered, actorId, commandId },
+        { cursor: answered + 1, actorId, commandId },
+        { cursor: answered + 2, actorId, commandId: null },
+        { cursor: after + 1, actorId, commandId: null },
+      ])
+    }).pipe(Effect.provide(Env)),
+  )
+
+  it.effect('writes a change with its cause or not at all, so a watch never reads it without who made it', () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger
+      const { projectId } = yield* seed
+      // A cause the table refuses: the change it came with goes with it.
+      const refused = yield* Effect.exit(
+        ledger
+          .notify({ projectId, aggregateType: 'thread_item', aggregateId: 'item_1', aggregateRevision: 1 })
+          .pipe(Effect.provideService(ChangeCause, { actorId: 'act_not_one', commandId: `cmd_${'1'.repeat(32)}` })),
+      )
+      assert.isTrue(Exit.isFailure(refused))
+      assert.deepStrictEqual(yield* ledger.changesSince(0, 10), [])
     }).pipe(Effect.provide(Env)),
   )
 
@@ -187,6 +264,62 @@ describe('Ledger', () => {
       assert.isTrue(rest.every((change, index) => index === 0 || change.cursor > (rest[index - 1]?.cursor ?? 0)))
       assert.lengthOf(yield* ledger.changesSince(rest.at(-1)?.cursor ?? 0, 10), 0)
       assert.lengthOf(yield* ledger.changesSince(0, 0), 1)
+    }).pipe(Effect.provide(Env)),
+  )
+
+  it.effect('puts each change in its log, the one after its last, written at once or rolled back with what it came with', () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger
+      const sql = yield* SqlClient.SqlClient
+      const { actorId, projectId } = yield* seed
+      const other = yield* newId(Ids.project)
+      yield* sql`INSERT INTO projects ${sql.insert({ id: other, name: 'Harbor', slug: 'harbor', createdByActorId: actorId, createdAt: '2026-12-09T01:00:00.000Z' })}`
+      // Changes of two projects and of none, at once from many fibers; every fifth in a transaction that fails.
+      const logs = [projectId, other, undefined] as const
+      yield* Effect.forEach(
+        Array.from({ length: 60 }, (_, n) => n),
+        (n) => {
+          const write: Effect.Effect<unknown, unknown> =
+            n % 2 === 0
+              ? ledger.notify({ projectId: logs[n % 3], aggregateType: 'thread_item', aggregateId: `item_${n}`, aggregateRevision: 1 })
+              : ledger.record({
+                  projectId: logs[n % 3],
+                  aggregateType: logs[n % 3] === undefined ? 'connection' : 'task',
+                  aggregateId: `of_${n}`,
+                  aggregateRevision: 1,
+                  type: 'task.made',
+                  payload: {},
+                  actorId,
+                })
+          return n % 5 === 4 ? Effect.ignore(sql.withTransaction(Effect.andThen(write, Effect.fail('failed')))) : write
+        },
+        { concurrency: 'unbounded', discard: true },
+      )
+      // A project's own change is on its log alone: the workspace's is read by whoever sees the workspace, a project's by whoever sees it.
+      yield* ledger.notify({ projectId: other, aggregateType: 'project', aggregateId: other, aggregateRevision: 2 })
+      const places = yield* sql<{ log: string; sequence: number; cursor: number; projectId: string | null }>`
+        SELECT p.log, p.sequence, p.cursor, c.project_id FROM change_log_places p JOIN change_log c ON c.cursor = p.cursor ORDER BY p.log, p.sequence`
+      const kept = yield* sql<{ cursor: number }>`SELECT cursor FROM change_log ORDER BY cursor`
+      // 48 kept, 16 of each, and the project's own change: each in one place.
+      assert.lengthOf(kept, 49)
+      assert.lengthOf(places, 49)
+      for (const log of [projectId, other, '']) {
+        const of = places.filter((place) => place.log === log)
+        // Gapless from 1, in the order of the cursor.
+        assert.deepStrictEqual(
+          of.map((place) => place.sequence),
+          of.map((_, n) => n + 1),
+        )
+        assert.deepStrictEqual(
+          of.map((place) => place.cursor),
+          of.map((place) => place.cursor).toSorted((a, b) => a - b),
+        )
+        assert.isTrue(of.every((place) => (place.projectId ?? '') === log))
+      }
+      assert.deepStrictEqual(
+        places.filter((place) => place.cursor === kept.at(-1)?.cursor).map((place) => [place.log, place.sequence]),
+        [[other, 17]],
+      )
     }).pipe(Effect.provide(Env)),
   )
 

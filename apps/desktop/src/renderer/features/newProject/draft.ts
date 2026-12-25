@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { QueryClient } from '@tanstack/react-query'
 
 import {
@@ -11,7 +12,8 @@ import {
   refusedAs,
 } from '@althar/contracts'
 
-import { type Client, messageOf, newProjectId } from '../../data/client'
+import type { WslFolder } from '../../../workspaces/workspaces'
+import { type Client, canCall, messageOf, newProjectId } from '../../data/client'
 import { keys, reads as readsOf } from '../../data/reads'
 import type { Host } from '../../data/Services'
 import { shortFolder } from '../../shared/words/folders'
@@ -136,6 +138,16 @@ export interface DraftError {
 
 export type DraftWay = 'clone' | 'folder' | 'new'
 
+/**
+ * A folder chosen on this PC that is in a WSL distro: offered as a project in that distro, where its tasks, git and
+ * terminals run beside it, rather than read here through Windows' share. By what main says of it, and its grant here,
+ * which keeping it on this PC reads it by.
+ */
+export interface DraftWsl {
+  readonly folder: WslFolder
+  readonly grant: string
+}
+
 export interface Draft {
   /** The project's id, made now. */
   readonly id: string
@@ -145,6 +157,8 @@ export interface Draft {
   /** Which way its code comes in; null for the one the page starts on. */
   readonly way: DraftWay | null
   readonly folders: ReadonlyArray<DraftFolder>
+  /** A folder chosen in a WSL distro, offered as a project there: one at a time, the last chosen. */
+  readonly wsl: DraftWsl | null
   /** A new repository it starts with, made as it is; one at most, as it is named after the project. */
   readonly fresh: FreshRepository | null
   readonly reading: ReadonlyArray<Reading>
@@ -181,7 +195,7 @@ export interface DraftStore {
 
 /** What making it will do, worked out from the draft and what is connected: the repository put on a host, and where its issues go. */
 export interface DraftPlan {
-  /** The one repository only on this computer, put on a host where `home` says; null where it stays here. */
+  /** The one repository only on this computer, put on a host where `workspace` says; null where it stays here. */
   readonly publish: {
     readonly connectionId: string
     /** Null while where it can go is read: Create reads it, and waits. */
@@ -206,6 +220,15 @@ export interface DraftActions {
   readonly chooseCloneInto: () => Promise<void>
   /** Asks for another folder in place of one; it stays where the person cancels. */
   readonly replace: (path: string) => Promise<void>
+  /** The folder in WSL offered, kept on this PC after all: read here, through Windows' share, as any folder is. */
+  readonly keepHere: () => Promise<void>
+  /** The folder in WSL offered, let go, and another asked for in its place; it stays where the person cancels. */
+  readonly chooseAgain: () => Promise<void>
+  /**
+   * Adds a folder on the workspace by its path there, as main hands a distro's window a folder chosen on this PC: granted
+   * by the workspace and read; where an older workspace can't grant one, found among the repositories it finds.
+   */
+  readonly addPath: (path: string) => Promise<void>
   /** Makes the project, in the ink shown, doing what the plan says; the project, or null when it couldn't. */
   readonly create: (ink: ProjectInk, plan: DraftPlan) => Promise<ProjectSummary | null>
 }
@@ -272,6 +295,7 @@ export const freshDraft = (): Draft => ({
   ink: null,
   way: null,
   folders: [],
+  wsl: null,
   fresh: null,
   reading: [],
   clones: [],
@@ -340,7 +364,7 @@ export const foldersOf = (
 ): { readonly folders: ReadonlyArray<DraftFolder> } | { readonly error: string } => {
   // A folder inside a repository isn't one of a project's folders: the repository itself is what's added.
   const [inside] = reading.kind === 'inside' ? reading.repositories : []
-  if (inside !== undefined) return { error: `That’s a folder inside ${inside.name}. Add ${inside.name} itself.` }
+  if (inside !== undefined) return { error: words.app.projects.draft.insideRepository(inside.name) }
   const project = reading.project === null ? null : { id: reading.project.id, name: reading.project.name }
   // A project removed from Althar there comes back whole, however many repositories it is read as.
   const removed = reading.removed === undefined ? {} : { removed: { id: reading.removed.id, name: reading.removed.name } }
@@ -418,14 +442,24 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
     }
   }
 
-  /** Grants a folder, then reads it, shown as being read from the start. */
+  /**
+   * Takes a folder granted on this PC: one in a WSL distro is offered as a project there, in place of the last offered;
+   * any other is read. Main says which, on Windows alone; a window on another workspace has none of this PC's folders.
+   */
+  const take = async (id: string, key: string, grant: string, shown: Omit<Reading, 'key'>) => {
+    const inDistro = host.wslFolder === undefined ? null : await host.wslFolder(grant).catch(() => null)
+    if (inDistro === null) return read(id, key, grant, shown)
+    finish(id, key, (now) => ({ ...now, way: 'folder', wsl: { folder: inDistro, grant } }))
+  }
+
+  /** Grants a folder, then takes it, shown as being read from the start. */
   const add = async (grant: () => Promise<string | null>, shown: Omit<Reading, 'key'>, refused: string) => {
     const at = store.get()
     if (at === null) return
     const key = begin(at.id, shown)
     const granted = await grant()
     if (granted === null) return finish(at.id, key, (now) => ({ ...now, error: { said: refused } }))
-    await read(at.id, key, granted, shown)
+    await take(at.id, key, granted, shown)
   }
 
   /** Where a clone goes: the place chosen, else the usual one, else the person is asked; null where they cancel. */
@@ -463,14 +497,14 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
       const at = store.get()
       if (at === null) return
       const grants = await host.pickFolders()
-      await Promise.all(grants.map((grant) => read(at.id, begin(at.id, {}), grant, {})))
+      await Promise.all(grants.map((grant) => take(at.id, begin(at.id, {}), grant, {})))
     },
     startFresh: async () => {
       const at = store.get()
       const name = at?.name.trim() ?? ''
       if (at === null || name === '' || at.fresh !== null) return
       const key = begin(at.id, {})
-      // Asking where it goes can fail too, on another computer's home: it's said, and Create isn't held by it.
+      // Asking where it goes can fail too, on another computer's workspace: it's said, and Create isn't held by it.
       try {
         const grant = await host.pickPlace(name)
         // Cancelled: nothing to say.
@@ -486,18 +520,59 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
     },
     drop: async (files) => {
       await Promise.all(
-        files.map((file) => add(() => host.grantDropped(file), { name: file.name }, `${file.name} isn’t a folder on this computer.`)),
+        files.map((file) => add(() => host.grantDropped(file), { name: file.name }, words.app.projects.draft.notAFolder(file.name))),
       )
     },
-    addFound: (id, shown) =>
-      add(() => host.grantFound(id), { ...shown, found: id }, `Althar couldn’t open ${shown.name}. Choose it with Choose a folder.`),
+    addFound: (id, shown) => add(() => host.grantFound(id), { ...shown, found: id }, words.app.projects.draft.couldntOpen(shown.name)),
     replace: async (path) => {
       const at = store.get()
       if (at === null) return
       const grants = await host.pickFolders()
       if (grants.length === 0) return
       store.change(at.id, (now) => ({ ...now, folders: now.folders.filter((folder) => folder.path !== path) }))
-      await Promise.all(grants.map((grant) => read(at.id, begin(at.id, {}), grant, {})))
+      await Promise.all(grants.map((grant) => take(at.id, begin(at.id, {}), grant, {})))
+    },
+    keepHere: async () => {
+      const at = store.get()
+      const offered = at?.wsl ?? null
+      if (at === null || offered === null) return
+      // Shown as being read at once, in the offer's place.
+      const shown = { name: offered.folder.name }
+      const key = begin(at.id, shown)
+      store.change(at.id, (now) => ({ ...now, wsl: null }))
+      await read(at.id, key, offered.grant, shown)
+    },
+    chooseAgain: async () => {
+      const at = store.get()
+      if (at === null) return
+      const grants = await host.pickFolders()
+      if (grants.length === 0) return
+      store.change(at.id, (now) => ({ ...now, wsl: null }))
+      await Promise.all(grants.map((grant) => take(at.id, begin(at.id, {}), grant, {})))
+    },
+    addPath: async (path) => {
+      const at = store.get()
+      if (at === null) return
+      const name = path.split('/').filter(Boolean).at(-1) ?? path
+      const shown = { name }
+      const key = begin(at.id, shown)
+      store.change(at.id, (now) => ({ ...now, way: 'folder' }))
+      try {
+        if (canCall(client, 'GrantWorkspaceFolder')) {
+          const granted = await client.grantWorkspaceFolder({ path })
+          return await read(at.id, key, granted.grant, { name, where: granted.where })
+        }
+        // An older workspace: the folder is added where it's one of the repositories it finds; else it's said, to choose there.
+        // It says where each is as the person knows the place (~/code/api), not its path.
+        const found = (await client.findWorkspaceFolders()).repositories.find(
+          (one) => one.name === name && (one.where === path || (one.where.startsWith('~/') && path.endsWith(one.where.slice(1)))),
+        )
+        if (found === undefined)
+          return finish(at.id, key, (now) => ({ ...now, error: { said: words.app.projects.draft.couldntOpen(name) } }))
+        await read(at.id, key, found.grant, { name: found.name, where: found.where })
+      } catch (failure) {
+        finish(at.id, key, (now) => ({ ...now, error: errorOf(failure) }))
+      }
     },
     chooseCloneInto: async () => {
       const at = store.get()
@@ -520,7 +595,10 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
         const project = taken.project
         store.change(at.id, (now) => ({
           ...now,
-          error: { said: `${taken.name} is ${project.name} already.`, fix: { kind: 'open', projectId: project.id, name: project.name } },
+          error: {
+            said: words.app.projects.draft.alreadyProject(taken.name, project.name),
+            fix: { kind: 'open', projectId: project.id, name: project.name },
+          },
         }))
         return null
       }
@@ -530,7 +608,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
       // A repository to put on a host needs its name there, and where it goes: read now where it wasn't yet, before anything is done.
       let publish = back === null ? plan.publish : null
       if (publish !== null && publish.name === '') {
-        store.change(at.id, (now) => ({ ...now, homeError: 'Give it a name.' }))
+        store.change(at.id, (now) => ({ ...now, homeError: words.app.projects.draft.nameIt }))
         return null
       }
       if (publish !== null && publish.owner === null) {
@@ -542,8 +620,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
           store.change(at.id, (now) => ({
             ...now,
             creating: false,
-            homeError:
-              owners === null ? 'Where it can go couldn’t be read. Try again.' : 'There’s nowhere it can be made with this account.',
+            homeError: owners === null ? words.app.projects.draft.ownersUnread : words.app.projects.draft.nowhere,
           }))
           return null
         }

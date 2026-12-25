@@ -53,13 +53,13 @@ export const socketClient = clientAs({ kind: 'socket' })
 export const windowClient = clientAs({ kind: 'window' })
 
 /**
- * A socket's client over the home's own private socket, until the scope closes: as a window over SSH, or an agent running
+ * A socket's client over the workspace's own private socket, until the scope closes: as a window over SSH, or an agent running
  * on the home as the person's OS user, reaches it, with the launch's secret.
  */
 export const privateSocketClient = Effect.gen(function* () {
   const endpoint = yield* listenLocalApi(mkdtempSync(join(tmpdir(), 'althar-api-profile-')))
   const port = yield* openApiSocket(endpoint.address)
-  yield* authenticateApiClient(port, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })
+  yield* authenticateApiClient(port, endpoint.workspaceId, { kind: 'secret', secret: endpoint.secret })
   const protocol = yield* Layer.build(clientProtocol(port))
   return yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
 })

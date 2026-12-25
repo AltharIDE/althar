@@ -24,7 +24,7 @@ was decided. These are what they leave open.
   week fold into one "N older" pill, which clears them together.
 - [x] **Moving a running task.** Built: it moves between a worktree and Local,
   and changes the branch it works toward, at any time
-  ([workspaces and runs](decisions/workspaces-and-runs.md#moving-a-running-task)).
+  ([folders and runs](decisions/folders-and-runs.md#moving-a-running-task)).
 - [ ] **Keeping what agents hand back.** Nothing in the artifact store is
   swept yet. How long each kind is kept, and a mark-and-sweep, are open
   ([tasks](decisions/tasks.md#what-agents-hand-back)).
@@ -70,7 +70,7 @@ was decided. These are what they leave open.
 - [ ] **The coordinator on the web.** Should it read the web under the
   project's switch, as leads do?
 
-**Workspaces, runs and reviews**
+**Folders, runs and reviews**
 
 - [ ] **The setup line kept by hand.** A setup line kept with
   `set_run_command` is still read after a recorded setup. Drop it, so the
@@ -601,11 +601,11 @@ never under running work.
   [ADR-004](decisions/coordinator.md#always-on),
   [architecture 04](architecture/04-coordinator.md).
 - [x] **Switching agent mid-task.** Settled for the MVP: the new agent takes
-  over everything, from a brief, in the same workspace. Changing model within
+  over everything, from a brief, in the same folder. Changing model within
   an agent keeps the session.
   [ADR-005](decisions/agents.md#briefs-and-switching-agent-or-model).
-- [x] **Workspaces.** Settled: a git worktree per task, shared by its steps.
-  [ADR-006](decisions/workspaces-and-runs.md#worktree).
+- [x] **Folders.** Settled: a git worktree per task, shared by its steps.
+  [ADR-006](decisions/folders-and-runs.md#worktree).
 - [x] **How much rigour the proof of concept gets.** Settled: shortcuts in
   behaviour, never in recorded facts or data shapes.
   [ADR-008](decisions/foundations.md#recorded-facts-are-complete-behaviour-may-start-simple).
@@ -715,7 +715,7 @@ never under running work.
   [architecture 04](architecture/04-coordinator.md).
 - [x] **Where worktrees live.** Settled: `~/Althar/<project>/<task>/<repository>`,
   with a root that can be changed per project.
-  [ADR-006](decisions/workspaces-and-runs.md#worktree).
+  [ADR-006](decisions/folders-and-runs.md#worktree).
 - [x] **How the lead, Verify and Review work together.** Settled: the lead's
   session spans its nodes, Verify runs the project's checks, review and
   settling loop for at most 3 rounds, reviewers are read-only, and the default
@@ -728,7 +728,7 @@ never under running work.
   `set_run_command`, else the install its lockfile names; Althar runs it in
   each new worktree before the lead starts, outside the lead's sandbox.
   Files to copy in, such as `.env`, are still undeclared.
-  [ADR-023](decisions/workspaces-and-runs.md#running-the-project). On 30 September 2026
+  [ADR-023](decisions/folders-and-runs.md#running-the-project). On 30 September 2026
   the user took Verify out of the plan, since it would rebuild CI; checking
   the work becomes a manual QA step later.
 - [ ] **An acceptance-criteria checker.** A step type that checks the change
@@ -814,7 +814,7 @@ never under running work.
   ([ADR-002](decisions/agents.md#acp-for-every-agent)). Open: where adding one
   lives in Settings, which apps and APIs are listed at launch, and how a
   connected key shows in the agent list.
-- [ ] **Choosing subpaths in a workspace.** The map offers "only these
+- [ ] **Choosing subpaths in a folder.** The map offers "only these
   folders" as one suggested choice. Choosing folders freely needs a tree
   picker, which doesn't exist yet.
 - [ ] **The Sources view.** Every repository's state on this device (ready,
@@ -843,7 +843,7 @@ never under running work.
   person changes, on the rules screen. Can a task tighten the rules but never loosen them? Where
   are they stored? (See Memory below.)
 - [ ] **Kinds of permission.** Commands, web fetches, MCP tools, writes
-  outside the workspace, spending, messages to people. Should each kind have
+  outside the folder, spending, messages to people. Should each kind have
   its own rule, or should there be one list?
   Compared with Claude Code (allow, ask and deny rules per tool, with patterns
   like `Bash(git push:*)`, `Read(./.env)`, `WebFetch(domain:…)`), Codex (a

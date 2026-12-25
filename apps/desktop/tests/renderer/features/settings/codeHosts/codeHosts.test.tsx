@@ -69,7 +69,7 @@ describe('code hosts and trackers', () => {
     expect(await hosts.findByText('Connected as you')).toBeTruthy()
     await userEvent.click(hosts.getByRole('button', { name: 'Disconnect GitHub' }))
     expect(client.disconnect).toHaveBeenCalledWith({ connectionId: 'conn1' })
-    // Gone from the list at the press, before the home answers.
+    // Gone from the list at the press, before the workspace answers.
     expect(hosts.queryByText('Connected as you')).toBeNull()
     refuse(new ApiError({ reason: 'X', message: 'GitHub didn’t answer.' }))
     expect(await screen.findByText('GitHub didn’t answer.')).toBeTruthy()
@@ -115,7 +115,7 @@ describe('code hosts and trackers', () => {
     expect(await screen.findByRole('heading', { name: 'GitLab', level: 2 })).toBeTruthy()
   })
 
-  it('offers every service the home can connect that isn’t connected, after those that are, and connects one in place', async () => {
+  it('offers every service the workspace can connect that isn’t connected, after those that are, and connects one in place', async () => {
     const [github, linearProduct] = connectionList.products
     if (github === undefined || linearProduct === undefined) throw new Error('no products')
     const products = [

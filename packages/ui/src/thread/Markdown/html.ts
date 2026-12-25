@@ -93,6 +93,16 @@ const DROPPED: ReadonlySet<string> = new Set([
 const VOID: ReadonlySet<string> = new Set(['br', 'hr', 'img', 'source', 'wbr', 'input', 'meta', 'link', 'col', 'area'])
 /* where whitespace between tags is no text: React refuses it there, and HTML draws none */
 const NO_TEXT: ReadonlySet<string> = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr', 'ul', 'ol', 'dl', 'picture', 'colgroup'])
+/** How deep a page's shape nests; deeper, only its words are drawn. */
+const DEEPEST = 32
+/** How many cells' room those that go over several take together: the page lays out each of them, for every such cell. */
+const MOST_SPANNED = 5_000
+
+/** Where in the page's shape a part stands: how deep, and the room its cells may still go over, one count for all of it. */
+interface At {
+  readonly deep: number
+  readonly room: { left: number }
+}
 const ALIGNS: ReadonlySet<string> = new Set(['left', 'right', 'center', 'justify'])
 
 const size = (value: string | null): string | undefined => {
@@ -142,10 +152,10 @@ const imageOf = (img: Element, src: string, parts: HtmlParts): ReactNode =>
     ? null
     : parts.image(src, img.getAttribute('alt') ?? '', img.getAttribute('title') ?? undefined, size(img.getAttribute('width')))
 
-function nodes(list: NodeListOf<ChildNode> | readonly ChildNode[], parent: string, parts: HtmlParts, pre: boolean): ReactNode[] {
+function nodes(list: NodeListOf<ChildNode> | readonly ChildNode[], parent: string, parts: HtmlParts, pre: boolean, at: At): ReactNode[] {
   const out: ReactNode[] = []
   for (const node of list) {
-    const drawn = draw(node, parent, parts, pre)
+    const drawn = draw(node, parent, parts, pre, at)
     if (drawn !== null && drawn !== '') out.push(drawn)
   }
   return out
@@ -154,7 +164,7 @@ function nodes(list: NodeListOf<ChildNode> | readonly ChildNode[], parent: strin
 /* children handed on as one, so none needs a key */
 const one = (children: readonly ReactNode[]): ReactNode => createElement(Fragment, null, ...children)
 
-function draw(node: ChildNode, parent: string, parts: HtmlParts, pre: boolean): ReactNode {
+function draw(node: ChildNode, parent: string, parts: HtmlParts, pre: boolean, at: At): ReactNode {
   if (node.nodeType === 3) {
     const text = node.textContent ?? ''
     if (pre) return text
@@ -165,7 +175,8 @@ function draw(node: ChildNode, parent: string, parts: HtmlParts, pre: boolean): 
   const el = node as Element
   const tag = el.tagName.toLowerCase()
   if (DROPPED.has(tag)) return null
-  const inner = () => nodes(el.childNodes, tag, parts, pre || tag === 'pre')
+  if (at.deep > DEEPEST) return el.textContent
+  const inner = () => nodes(el.childNodes, tag, parts, pre || tag === 'pre', { ...at, deep: at.deep + 1 })
   if (tag === 'picture') return pictureOf(el, parts)
   if (tag === 'img') return imageOf(el, el.getAttribute('src') ?? '', parts)
   if (tag === 'a') {
@@ -183,8 +194,12 @@ function draw(node: ChildNode, parent: string, parts: HtmlParts, pre: boolean): 
   if (tag === 'td' || tag === 'th') {
     const colSpan = span(el.getAttribute('colspan'))
     const rowSpan = span(el.getAttribute('rowspan'))
-    if (colSpan !== undefined) props.colSpan = colSpan
-    if (rowSpan !== undefined) props.rowSpan = rowSpan
+    const over = colSpan === undefined && rowSpan === undefined ? 0 : (colSpan ?? 1) * (rowSpan ?? 1)
+    if (over <= at.room.left) {
+      at.room.left -= over
+      if (colSpan !== undefined) props.colSpan = colSpan
+      if (rowSpan !== undefined) props.rowSpan = rowSpan
+    }
   }
   if (tag === 'details' && el.hasAttribute('open')) props.open = true
   if (tag === 'ol') {
@@ -202,7 +217,7 @@ export function drawHtml(html: string, parts: HtmlParts): ReactNode {
   if (typeof document === 'undefined') return null
   const template = document.createElement('template')
   template.innerHTML = html
-  const drawn = nodes(template.content.childNodes, '', parts, false)
+  const drawn = nodes(template.content.childNodes, '', parts, false, { deep: 0, room: { left: MOST_SPANNED } })
   return drawn.length === 0 ? null : one(drawn)
 }
 

@@ -195,6 +195,19 @@ describe('a board read after one task moved', () => {
     }).pipe(Effect.provide(keeping)),
   )
 
+  it.live('looks at a card a screen shows of a task at work first, then one that is either, then the rest as they were asked for', () =>
+    Effect.gen(function* () {
+      const projections = yield* boardProjections
+      const row = (id: string) => ({ id, state: 'open', createdAt: '', settledAt: null })
+      yield* projections.movedSince(['quiet', 'working'])
+      for (const id of ['shown', 'shown and working', 'quiet too'])
+        yield* projections.read(row(id), Effect.succeed([]), id.startsWith('shown'))
+      const pressing = (id: string) => id.endsWith('working')
+      const order = Array.from({ length: 6 }, () => projections.next(pressing))
+      assert.deepEqual(order, ['shown and working', 'working', 'shown', 'quiet', 'quiet too', undefined])
+    }),
+  )
+
   it.live('serves completed projections and publishes a replacement when one task changes', () => {
     const traced = cardsWorkedOut()
     return Effect.gen(function* () {
@@ -404,8 +417,8 @@ describe('a kept card', () => {
       const { taskId, cardOf } = yield* atWork(traced)
       assert.deepStrictEqual((yield* cardOf)?.changed, { files: 0, add: 0, del: 0 })
       // Committed by hand in its worktree, which no change says: the next read works its card out again, and says so.
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`
-      const worktree = workspace?.path ?? ''
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
+      const worktree = folder?.path ?? ''
       writeFileSync(join(worktree, 'retry.ts'), 'retry\n')
       const git = (...args: Array<string>) =>
         execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', ...args], { cwd: worktree })

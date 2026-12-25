@@ -8,7 +8,7 @@ import { until } from '@althar/testing/effect'
 
 import { clearServiceEnvironment, failureMessage, packaged, runCommand } from '../../src/commands/commands'
 import { HostError } from '../../src/config/errors'
-import { HOST_VERSION } from '../../src/home/home'
+import { HOST_VERSION } from '../../src/workspace/workspace'
 import { parseOptions } from '../../src/config/options'
 import { temporary } from '../support'
 
@@ -92,7 +92,7 @@ describe('host command execution', () => {
           agentConfigs: { homeDir: root, folder: join(root, 'agent-sync') },
         }
         yield* runCommand(parseOptions(['init', ...args], env, root), io, dependencies)
-        assert.include(output.join(''), 'Home initialized:')
+        assert.include(output.join(''), 'Workspace initialized:')
         output.length = 0
         const host = yield* Effect.forkScoped(runCommand(parseOptions(['serve', ...args, '--json'], env, root), io, dependencies))
         yield* until(
@@ -105,7 +105,7 @@ describe('host command execution', () => {
           notify: '/run/private-notify',
         })
         yield* runCommand(parseOptions(['status', ...args], env, root), io, dependencies)
-        assert.include(output.join(''), 'Home ready:')
+        assert.include(output.join(''), 'Workspace ready:')
         yield* Fiber.interrupt(host)
         yield* runCommand(parseOptions(['install-service', ...args], env, root), io, dependencies)
         assert.include(output.join(''), 'Start with systemctl --user')

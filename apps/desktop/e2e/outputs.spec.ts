@@ -36,7 +36,7 @@ const write = (root: string, path: string, text: string) => {
 const manifest = (n: number, version: (i: number) => string) =>
   `{\n${Array.from({ length: n }, (_, i) => `  "dependency-${i}": "^${version(i)}",`).join('\n')}\n}\n`
 
-/** What a nightly dependency check touches: the lockfile, and every workspace's manifest. */
+/** What a nightly dependency check touches: the lockfile, and every folder's manifest. */
 const MANIFESTS = [
   'package.json',
   'apps/cli/package.json',
@@ -110,7 +110,7 @@ test('a stopped branch with no pull request opens its draft one; a pull request 
   )
   write(repo, '.github/workflows/ci.yml', `on: push\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bun install\n`)
   git(repo, 'add', '.')
-  git(repo, 'commit', '-q', '-m', 'Workspaces')
+  git(repo, 'commit', '-q', '-m', 'Folders')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
   git(repo, 'remote', 'add', 'origin', 'https://github.test/kestrel/api.git')
   // The person's own push to origin lands where the fake GitHub's does.

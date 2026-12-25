@@ -1,5 +1,7 @@
 import { type RefObject, useCallback, useEffect, useState } from 'react'
 
+import { words } from '@althar/words'
+
 import { draftOf as draftNow, setDraftText, subscribeDraft } from './drafts'
 import type { RunContent } from '../thread/thread'
 
@@ -26,16 +28,14 @@ export const tailOf = (text: string): string => {
 }
 
 /** The prompt, naming the run and how it ended, with the end of its output where there is one. */
-export const helpPrompt = (run: Fix, tail?: string) => {
-  const called = run.name == null || run.name === run.command ? `\`${run.command}\`` : `“${run.name}”`
-  const code = run.ended?.code
-  const how = code == null ? 'failed' : `failed with exit code ${code}`
-  const out =
-    tail === undefined || tail.trim() === ''
-      ? `Its output is no longer kept${run.ended?.last == null ? '' : `; the last line it printed was: ${run.ended.last}`}. Run it again to see it.`
-      : `The end of its output:\n\`\`\`\n${tail}\n\`\`\``
-  return `Help me fix it: ${called} ${how}. ${out}\nFind out why and fix it.`
-}
+export const helpPrompt = (run: Fix, tail?: string) =>
+  words.app.conversation.helpMeFix.prompt({
+    name: run.name == null || run.name === run.command ? null : run.name,
+    command: run.command,
+    code: run.ended?.code ?? null,
+    tail: tail === undefined || tail.trim() === '' ? null : tail,
+    last: run.ended?.last ?? null,
+  })
 
 export function useHelpMeFix(key: string, busy: boolean, input: RefObject<HTMLTextAreaElement | null>) {
   const [suggestion, setSuggestion] = useState<string | undefined>(undefined)

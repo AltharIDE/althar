@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
@@ -57,47 +59,9 @@ export interface ReadingFolder {
   where: string
 }
 
-export interface RepositoryMapText {
-  /** The folders' list, for a screen reader. */
-  here: string
-  /** Where one is, when it isn't on this device. */
-  elsewhere: string
-  reading: string
-  reach: {
-    connected: (account: string | undefined) => string
-    notConnected: string
-    signInAgain: string
-    unknown: string
-  }
-  /** On a host's card, and named for the host for a screen reader. */
-  connect: string
-  connectLabel: (host: string) => string
-  signInAgain: string
-  signInAgainLabel: (host: string) => string
-  /** Where a repository's work goes, said on its card for a screen reader, as the wires draw it. */
-  goes: (path: string, host: string) => string
-  forkGoes: (fork: string, pullRequests: string, host: string) => string
-  staysHere: string
-}
+export type RepositoryMapText = ReturnType<Words['kit']['setup']['repositoryMap']>
 
-export const repositoryMapText: RepositoryMapText = {
-  here: `On ${device.this}`,
-  elsewhere: `Not on ${device.this}`,
-  reading: 'Reading…',
-  reach: {
-    connected: (account) => (account === undefined ? 'Connected' : `Connected as ${account}`),
-    notConnected: 'Not connected',
-    signInAgain: 'Its sign-in stopped working',
-    unknown: 'Not a host Althar connects to',
-  },
-  connect: 'Connect',
-  connectLabel: (host) => `Connect ${host}`,
-  signInAgain: 'Sign in again',
-  signInAgainLabel: (host) => `Sign in to ${host} again`,
-  goes: (path, host) => `Its work goes to ${path} on ${host}.`,
-  forkGoes: (fork, pullRequests, host) => `It pushes to ${fork} on ${host}, and its pull requests open on ${pullRequests}.`,
-  staysHere: `Its work stays on ${device.this}.`,
-}
+export const repositoryMapText: RepositoryMapText = words.kit.setup.repositoryMap(device.this)
 
 export type RepositoryMapProps = RootProps<
   'div',

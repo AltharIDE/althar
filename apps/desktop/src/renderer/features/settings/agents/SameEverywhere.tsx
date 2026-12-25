@@ -54,7 +54,7 @@ export interface SameEverywhereProps {
 /** Same servers (or skills) everywhere, What it changed while it changed something, and the questions on the way on and off. */
 export function SameEverywhere({ kind, sync, agents, onSync, onChanges }: SameEverywhereProps) {
   const [asking, setAsking] = useState<'on' | 'off' | null>(null)
-  const words = kind === 'server' ? serverTilesText : skillTilesText
+  const tiles = kind === 'server' ? serverTilesText : skillTilesText
   const kept = (sync.changes ?? []).filter((one) => !one.undone)
   const latest = kept[0]
   const added = sync.targets.reduce((sum, target) => sum + target.adds.length, 0)
@@ -68,7 +68,7 @@ export function SameEverywhere({ kind, sync, agents, onSync, onChanges }: SameEv
     <>
       <SettingList>
         <SettingSwitch
-          title={words.same}
+          title={tiles.same}
           more={kind === 'server' ? toolText.servers.sameNote : toolText.skills.sameNote}
           checked={sync.on}
           // The servers' says first what it writes where; the skills' only links, so it goes on at once.
@@ -81,7 +81,7 @@ export function SameEverywhere({ kind, sync, agents, onSync, onChanges }: SameEv
                 variant="quiet"
                 size="small"
                 data-back={CHANGES}
-                aria-label={`${toolText.show} ${t.changed.toLowerCase()}`}
+                aria-label={toolText.showNamed(t.changed)}
                 {...(ids.describedBy === undefined ? {} : { 'aria-describedby': ids.describedBy })}
                 onClick={onChanges}
               >
@@ -147,18 +147,18 @@ export function SameEverywhere({ kind, sync, agents, onSync, onChanges }: SameEv
       )}
       {asking === 'off' && (
         <Dialog
-          title={words.offTitle}
-          description={words.offWhat(added)}
+          title={tiles.offTitle}
+          description={tiles.offWhat(added)}
           onClose={shut}
           actions={
             <>
               <Button variant="quiet" onClick={shut}>
-                {words.cancel}
+                {tiles.cancel}
               </Button>
               <Button variant="quiet" onClick={() => off(true)}>
-                {words.takeBack}
+                {tiles.takeBack}
               </Button>
-              <Button onClick={() => off(false)}>{words.keepThem}</Button>
+              <Button onClick={() => off(false)}>{tiles.keepThem}</Button>
             </>
           }
         />

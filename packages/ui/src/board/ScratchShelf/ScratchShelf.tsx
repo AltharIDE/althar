@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { IconButton } from '../../primitives/IconButton/IconButton'
@@ -26,21 +28,9 @@ export interface ScratchChat {
   running?: boolean
 }
 
-export interface ScratchShelfText {
-  chip: (count: number) => string
-  label: string
-  you: string
-  clear: (title: string) => string
-  empty: string
-}
+export type ScratchShelfText = Words['kit']['board']['scratchShelf']
 
-export const scratchShelfText: ScratchShelfText = {
-  chip: (count) => `Scratch · ${count}`,
-  label: 'Chats on Scratch',
-  you: 'You',
-  clear: (title) => `Clear “${title}”`,
-  empty: 'Nothing on Scratch.',
-}
+export const scratchShelfText: ScratchShelfText = words.kit.board.scratchShelf
 
 export type ScratchShelfProps = RootProps<
   'div',
@@ -82,7 +72,7 @@ export function ScratchShelf({ chats, onOpen, onClear, defaultOpen, text, classN
                 </span>
                 {chat.said !== undefined && chat.said.text !== '' && (
                   <span className={s.said}>
-                    {chat.said.by === 'person' && <span className={s.you}>{t.you}: </span>}
+                    {chat.said.by === 'person' && <span className={s.you}>{t.by(t.you)}</span>}
                     {chat.said.text}
                   </span>
                 )}

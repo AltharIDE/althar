@@ -110,6 +110,7 @@ describe('issueOf', () => {
       labels: ['payments'],
       container: 'Sprint backlog',
       updatedAt: '2025-11-16T13:33:20.000Z',
+      createdAt: '2025-11-01T12:26:40.000Z',
       due: '2025-12-01',
       // Read without its parent: none, as ClickUp says.
       parent: null,
@@ -144,6 +145,8 @@ describe('issueOf', () => {
     assert.strictEqual(issueOf(task({ assignees: [{ id: 7, email: 'x@y.z' }] })).assignees[0]?.login, 'x@y.z')
     assert.strictEqual(issueOf(task({ assignees: [{ id: 7 }] })).assignees[0]?.login, '7')
     assert.strictEqual(issueOf(task({ date_updated: null, date_created: null })).updatedAt, '1970-01-01T00:00:00.000Z')
+    // When it was made is left out where ClickUp doesn't say.
+    assert.notProperty(issueOf(task({ date_created: null })), 'createdAt')
   })
 })
 

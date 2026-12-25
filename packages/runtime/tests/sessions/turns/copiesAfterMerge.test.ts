@@ -88,7 +88,7 @@ const opened = () => {
     const sql = yield* SqlClient.SqlClient
     const [where] = yield* sql<{ project: string; repository: string; repositoryId: string; worktree: string; threadId: string }>`
       SELECT p.slug AS project, b.slug AS repository, b.id AS repository_id, w.path AS worktree, t.id AS thread_id FROM projects p
-      JOIN repository_bindings b ON b.project_id = p.id JOIN workspaces w ON w.binding_id = b.id
+      JOIN repository_bindings b ON b.project_id = p.id JOIN folders w ON w.binding_id = b.id
       JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
       WHERE p.id = ${projectId}`
     const projectFolder = join((yield* RuntimeConfig).worktreeRoot, where?.project ?? '')

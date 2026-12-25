@@ -22,7 +22,7 @@ export const validateHomeRelay = (options: HomeRelayOptions): void => {
     !RELAY_TOKEN.test(options.token) ||
     options.ca.length === 0
   )
-    throw new Error('Invalid home relay endpoint or credential')
+    throw new Error('Invalid workspace relay endpoint or credential')
 }
 
 /** Maintain a home-side route independently of the lifetime of an individual worker. */
