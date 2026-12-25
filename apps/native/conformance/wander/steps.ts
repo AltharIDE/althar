@@ -64,6 +64,8 @@ const KEPT_OUT = [
   /\bdelete (the |this )?(workspace|everything|project)\b/i,
   /\b(open|show|reveal|view|see) (it |this |them )?(in|on) (your |the )?(browser|github|finder|files|file manager|editor|terminal)\b/i,
   /\b(report a problem|send report|record)\b/i,
+  // A shell of this computer's, which would do what is written.
+  /^terminal input$/i,
   // The speech model, some 670 MB of it.
   /^download( .*)?$/i,
 ]
