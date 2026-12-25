@@ -29,7 +29,8 @@ use super::asides::{
 use crate::features::board::lanes::Task;
 use crate::features::board::work_actions::settled_card;
 use crate::model::{Scope, State};
-use crate::shared::conversation::model::command;
+use crate::shared::composer::attachments::{Outgoing, SentWith, sent_with};
+use crate::shared::conversation::model::{command, with_outgoing};
 use crate::shared::items::model::{Message, Sendings};
 use crate::shared::tasks::aside_title;
 
@@ -227,6 +228,34 @@ impl Start {
         })
         .await
     }
+}
+
+/// The first words of a new one on their way: as they go, what they are called by, how they show meanwhile, and what goes with
+/// them.
+struct First {
+    said: String,
+    title: String,
+    items: Vec<ThreadItem>,
+    sending: String,
+    outgoing: Outgoing,
+}
+
+/// Whether nothing goes with the words.
+fn plain(outgoing: &Outgoing) -> bool {
+    sent_with(Some(outgoing)) == SentWith::default()
+}
+
+/// What an aside is called: by the person's own words, else by what goes in their place.
+fn titled_by(own: &str, words: &str, outgoing: &Outgoing) -> String {
+    let named = || {
+        let picture = outgoing.pictures.first().and_then(|one| one.name.clone());
+        picture.or_else(|| Some(outgoing.attached.first()?.name.clone()))
+    };
+    [aside_title(own), aside_title(words)]
+        .into_iter()
+        .find(|title| !title.is_empty())
+        .or_else(named)
+        .unwrap_or_default()
 }
 
 /// The words just said in a new one, shown until its thread has them.
@@ -637,7 +666,27 @@ impl AsidesModel {
         (self.0.ways.on_task)(&thread_id);
     }
 
-    /// Words to a thread whose lead was `was`, on `lead`, picked now: another agent takes the thread, another model or effort
+    /// The new aside open as `was` is another's now, started again: the one its words go to.
+    fn is_now(&self, was: &str, (id, thread): &(String, String), lead: &PlanStep) {
+        let start = Rc::new(Start::default());
+        start.land(Some(thread.clone()));
+        self.0.starts.borrow_mut().insert(id.clone(), start);
+        self.0.leads.borrow_mut().insert(id.clone(), lead.clone());
+        self.0.pane.update(|pane| {
+            if let Some(said) = pane.said.as_mut().filter(|said| said.task_id == was) {
+                said.task_id = id.clone();
+            }
+            if let AsideOpen::New {
+                task_id, thread_id, ..
+            } = &mut pane.opened
+                && task_id == was
+            {
+                (*task_id, *thread_id) = (id.clone(), Some(thread.clone()));
+            }
+        });
+    }
+
+    /// Words, with what goes with them, to a thread whose lead was `was`, on `lead`, picked now: another agent takes the thread, another model or effort
     /// it.
     fn send_on(
         &self,
@@ -645,7 +694,9 @@ impl AsidesModel {
         body: &str,
         was: Option<PlanStep>,
         lead: &PlanStep,
+        outgoing: &Outgoing,
     ) -> BoxedLocal<Result<(), Failed>> {
+        let outgoing = outgoing.clone();
         let workspace = self.0.workspace.clone();
         let (thread_id, body, lead) = (thread_id.to_owned(), body.to_owned(), lead.clone());
         async move {
@@ -664,6 +715,7 @@ impl AsidesModel {
                     if let Some(effort) = effort {
                         payload["effort"] = json!(effort);
                     }
+                    let payload = with_outgoing(payload, &outgoing);
                     return send::<calls::SwitchAgent>(&workspace, go(payload)).await;
                 }
                 if let Some(model) = (lead.model.as_ref()).filter(|_| lead.model != was.model) {
@@ -674,6 +726,7 @@ impl AsidesModel {
                 }
             }
             let payload = json!({ "body": body, "disposition": "after_current" });
+            let payload = with_outgoing(payload, &outgoing);
             send::<calls::Send>(&workspace, go(payload)).await
         }
         .boxed_local()
@@ -694,14 +747,21 @@ impl AsidesModel {
         });
     }
 
-    /// The person's first words in the new aside: to its thread, under what it quotes, naming it; it opens. The words show
-    /// from the press.
-    pub fn say(&self, body: &str) -> BoxedLocal<Result<(), Unsaid>> {
+    /// The person's first words in the new aside, with what goes with them: to its thread, under what it quotes, naming it
+    /// by what they wrote themselves (`titled`); it opens. The words show from the press.
+    pub fn say(
+        &self,
+        body: &str,
+        titled: &str,
+        outgoing: &Outgoing,
+    ) -> BoxedLocal<Result<(), Unsaid>> {
         let words = body.trim().to_owned();
         let (AsideOpen::New { task_id, quote, .. }, Some(lead)) = (self.open(), self.lead()) else {
             return async { Err(Unsaid::Nowhere) }.boxed_local();
         };
-        if words.is_empty() || !self.0.saying.borrow_mut().insert(task_id.clone()) {
+        if words.is_empty() && plain(outgoing)
+            || !self.0.saying.borrow_mut().insert(task_id.clone())
+        {
             return async { Err(Unsaid::Nowhere) }.boxed_local();
         }
         let said = aside_words(&words, quote.as_deref());
@@ -709,11 +769,15 @@ impl AsidesModel {
             &[],
             &Message {
                 text: said.clone(),
+                dictated: outgoing.dictated,
+                pictures: outgoing.pictures.clone(),
+                files: outgoing.attached.clone(),
+                comments: outgoing.comments.clone(),
                 ..Message::default()
             },
             &althar_words::clock::now().to_string(),
         );
-        let title = aside_title(&words);
+        let title = titled_by(titled, &words, outgoing);
         self.0.pane.update(|pane| {
             pane.said = Some(SaidHere {
                 task_id: task_id.clone(),
@@ -721,17 +785,20 @@ impl AsidesModel {
                 items: items.clone(),
             });
         });
-        let model = self.clone();
+        let (model, outgoing) = (self.clone(), outgoing.clone());
         async move {
-            let went = model
-                .deliver(&task_id, &said, &title, &items, &sending, lead)
-                .await;
+            let first = First {
+                said,
+                title,
+                items,
+                sending,
+                outgoing,
+            };
+            let went = model.deliver(&task_id, &first, lead).await;
             model.0.saying.borrow_mut().remove(&task_id);
             if went.is_err() {
                 model.0.pane.update(|pane| {
-                    if pane.said.as_ref().is_some_and(|one| one.task_id == task_id) {
-                        pane.said = None;
-                    }
+                    pane.said.take_if(|one| one.items == first.items);
                 });
             }
             Ok(went?)
@@ -739,15 +806,14 @@ impl AsidesModel {
         .boxed_local()
     }
 
-    async fn deliver(
-        &self,
-        task_id: &str,
-        said: &str,
-        title: &str,
-        items: &[ThreadItem],
-        sending: &str,
-        lead: PlanStep,
-    ) -> Result<(), Failed> {
+    async fn deliver(&self, task_id: &str, first: &First, lead: PlanStep) -> Result<(), Failed> {
+        let First {
+            said,
+            title,
+            items,
+            sending,
+            outgoing,
+        } = first;
         let start = self.0.starts.borrow().get(task_id).cloned();
         let thread = match (self.open(), start) {
             (
@@ -762,8 +828,21 @@ impl AsidesModel {
             _ => None,
         };
         let reads = self.0.workspace.reads().clone();
+        // It couldn't start as + was pressed: once more, now, and what a start can't carry goes to it after, as it would have.
+        let again = match &thread {
+            None if !plain(outgoing) => {
+                let made = self.start_task(json!({ "title": title }), &lead).await?;
+                self.is_now(task_id, &made, &lead);
+                Some(made)
+            }
+            _ => None,
+        };
+        let (task_id, thread) = match &again {
+            Some((id, thread)) => (id.as_str(), Some(thread.clone())),
+            None => (task_id, thread),
+        };
         let Some(thread_id) = thread else {
-            // It couldn't start as + was pressed: once more, now, started with the words themselves.
+            // The same, started with the words themselves.
             let extra = json!({ "title": title, "description": said });
             let (id, thread_id) = self.start_task(extra, &lead).await?;
             let _ = reads
@@ -799,12 +878,15 @@ impl AsidesModel {
             &self.0.workspace,
             json!({ "commandId": command_id(), "taskId": task_id, "title": title }),
         );
-        let (_, went) = zip(rename, self.send_on(&thread_id, said, was, &lead)).await;
+        let (_, went) = zip(rename, self.send_on(&thread_id, said, was, &lead, outgoing)).await;
         if let Err(failed) = went {
             self.change_items(&thread_id, |sendings, now| {
                 sendings.unsent(now, sending, said)
             });
             return Err(failed);
+        }
+        if let Some(accepted) = &outgoing.on_accepted {
+            accepted();
         }
         // Its own copy stays until the stored one arrives. A failed read never sends it twice.
         let _ = reads

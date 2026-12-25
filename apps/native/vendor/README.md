@@ -886,6 +886,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 208. **A key takes as long as its letter takes to show, on a Mac too** (`gpui`). AppKit gives a field its letter once the key's
     own event is over, so `Window::on_took` said each letter had shown at once, and the log of slow presses never had one. A
     key that leaves nothing to draw is said a turn of the main thread later, by when its letter has asked for its frame.
+212. **Each element of one id is told of the pointer by itself** (`gpui`). What an element was last told of the pointer is
+   kept by its id, and two of one id in a frame shared it: with the pointer over one, each frame found that wrong for one
+   of them and told it (`on_hover`), which drew the next, a core at work for as long as the pointer stayed. Each has its
+   own now, by the order they are painted in, as a browser's `:hover` is the element's and not its name's. Its test
+   (`elements::div`) puts the pointer on one, the other and neither, and draws on: each hears of it once. What else is kept
+   by an id, such as the focus and a press, two still share.
 
 207. **An emoji is as faint as its text** (`gpui`). Its colours are its own, but Chromium draws it by its text's alpha; GPUI drew
     it whole. In the composer, whose field goes clear under the words being heard, an emoji after the caret stayed under them.
