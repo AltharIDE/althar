@@ -734,39 +734,43 @@ impl CodeBeside {
     }
 }
 
-/// How many of a thread's last messages are looked at as it is read ahead: more than show as it opens.
+/// How many of the last things said in a thread are looked at as it is read ahead: more than show as it opens.
 const LAST_SAID: usize = 8;
 
-/// Finds what the last messages of a thread the person reaches for name, its items read: the web's screen drawn ahead asks
-/// it, while one here is drawn as it first shows.
+/// Finds what the last words of a task the person reaches for name, its items read: the web's screen drawn ahead asks it,
+/// while one here is drawn as it first shows. Asked as they are once drawn: a message by the item it is ([`SaidIn`]), or by
+/// none where it is a word on the way in a line of its work, as a step's report is.
 pub fn find_ahead(workspace: &Workspace, thread_id: &str) {
     let snapshot = workspace.synced().snapshot();
     let Some(items) = snapshot.items.get(thread_id) else {
         return;
     };
-    let mut said: Vec<(f64, &str, &str)> = (items.values())
+    let mut said: Vec<(f64, Option<&str>, &str)> = (items.values())
         .filter_map(|shown| {
             let item = shown.item()?;
-            let text = item["content"]["text"].as_str()?;
-            (item["kind"] == "agent_message").then_some((
-                item["sequence"].as_f64()?,
-                item["id"].as_str()?,
-                text,
-            ))
+            let (content, at) = (&item["content"], item["sequence"].as_f64()?);
+            match item["kind"].as_str()? {
+                "agent_message" => Some((at, item["id"].as_str(), content["text"].as_str()?)),
+                "step_result" => {
+                    let built = content["built"].as_str();
+                    Some((at, None, built.or(content["summary"].as_str())?))
+                }
+                _ => None,
+            }
         })
         .collect();
     said.sort_by(|one, other| other.0.total_cmp(&one.0));
     said.truncate(LAST_SAID);
-    let named: Vec<(String, Vec<String>)> = (said.into_iter())
-        .map(|(_, id, text)| {
-            let names = code_names_in(&blocks_of(text));
-            (
-                id.to_owned(),
-                names.iter().map(ToString::to_string).collect(),
-            )
-        })
-        .filter(|(_, names): &(String, Vec<String>)| !names.is_empty())
-        .collect();
+    let mut named: Vec<(Option<String>, Vec<String>)> = Vec::new();
+    for (_, id, text) in said {
+        let names: Vec<String> = (code_names_in(&blocks_of(text)).iter())
+            .map(ToString::to_string)
+            .collect();
+        if !names.is_empty() {
+            named.extend(id.map(|id| (Some(id.to_owned()), names.clone())));
+            named.push((None, names));
+        }
+    }
     CodeAsks::new(workspace.calls(), workspace.reads(), workspace.runtime())
         .ahead(thread_id, &named);
 }

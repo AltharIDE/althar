@@ -255,11 +255,11 @@ impl CodeAsks {
         }
     }
 
-    /// Asks what a thread's last messages name before it shows, each message by the item it is with its names, in one
+    /// Asks what the last words of a thread name before it shows, each text's names with the item it is asked by, in one
     /// question: found by then, their files are links as it is first drawn, and it isn't drawn again for them.
-    pub fn ahead(&self, thread_id: &str, said: &[(String, Vec<String>)]) {
+    pub fn ahead(&self, thread_id: &str, said: &[(Option<String>, Vec<String>)]) {
         for (item_id, names) in said {
-            (self.reads).read_ahead(&self.found_read(thread_id, Some(item_id), names));
+            (self.reads).read_ahead(&self.found_read(thread_id, item_id.as_deref(), names));
         }
     }
 
