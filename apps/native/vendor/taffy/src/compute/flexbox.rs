@@ -1547,27 +1547,24 @@ fn determine_container_main_size(
                     return f32_max(size, f32_min(max_content_size, main_axis_available_space));
                 }
 
-                // One of several lines takes what there is.
-                let size = if lines.len() > 1 { f32_max(size, main_axis_available_space) } else { size };
+                if lines.len() > 1 {
+                    return f32_max(size, main_axis_available_space);
+                }
                 // Fit-content (https://www.w3.org/TR/css-sizing-3/#fit-content-size): a row whose items are wider than
                 // what there is takes what there is, and no less than they need at their narrowest, so the text in it
-                // wraps. A height isn't fitted. One that wraps needs no more than its widest item does, on a line of its own.
+                // wraps. A height isn't fitted.
                 if !constants.is_row || size <= main_axis_available_space {
                     return size;
                 }
                 let cross_axis_available_space = available_space.cross(dir);
-                let is_wrap = constants.is_wrap;
-                let mut needed: f32 = 0.0;
-                let mut need = |length: f32| needed = if is_wrap { f32_max(needed, length) } else { needed + length };
+                let mut min_content_size = main_content_box_inset;
                 for line in lines.iter() {
-                    if !is_wrap {
-                        need(sum_axis_gaps(main_axis_gap, line.items.len()));
-                    }
+                    min_content_size += sum_axis_gaps(main_axis_gap, line.items.len());
                     for item in line.items.iter() {
                         let length = item_main_length(item);
                         // One that can't shrink, or whose width is said, gives its base size.
                         if item.flex_shrink == 0.0 || item.size.main(dir).is_some() {
-                            need(length);
+                            min_content_size += length;
                             continue;
                         }
                         let narrowest = tree.measure_child_size(
@@ -1583,10 +1580,10 @@ fn determine_container_main_size(
                             .maybe_clamp(item.min_size.main(dir), item.max_size.main(dir))
                             .max((item.padding + item.border).main_axis_sum(dir))
                             + item.margin.main_axis_sum(dir);
-                        need(contribution.min(length));
+                        min_content_size += contribution.min(length);
                     }
                 }
-                f32_min(size, f32_max(main_axis_available_space, needed + main_content_box_inset))
+                f32_min(size, f32_max(main_axis_available_space, min_content_size))
             }
             AvailableSpace::MinContent if constants.is_wrap => {
                 let longest_line_length: f32 = lines
