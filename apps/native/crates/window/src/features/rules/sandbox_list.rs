@@ -14,8 +14,8 @@ use althar_kit::primitives::{Field, Form, Kbd, Pressable, Provide};
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, KeyDownEvent, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    App, InteractiveElement as _, IntoElement, KeyDownEvent, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Window, div,
 };
 
 use super::sandbox_groups::{
@@ -105,11 +105,46 @@ fn entry(list: SandboxKind, value: &str) -> El {
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 type On = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+type OnAdding = Rc<dyn Fn(&dyn Fn(&mut Adding))>;
+
+/// What the field to add holds, and what was added that wasn't kept, waiting for it while it holds something else.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Adding {
+    pub typed: String,
+    pub unkept: Vec<String>,
+    /// How often it was given what it holds, rather than typed in: the field is given it again.
+    given: usize,
+}
+
+impl Adding {
+    /// The field done with what it held: empty, or the first of what wasn't kept.
+    fn next(&mut self) {
+        self.typed = if self.unkept.is_empty() {
+            String::new()
+        } else {
+            self.unkept.remove(0)
+        };
+        self.given += 1;
+    }
+
+    /// `value` wasn't kept: to add again, once the field is free.
+    pub fn not_kept(&mut self, value: &str) {
+        if self.typed == value || self.unkept.iter().any(|one| one == value) {
+            return;
+        }
+        self.unkept.push(value.to_owned());
+        if self.typed.is_empty() {
+            self.next();
+        }
+    }
+}
 
 #[derive(IntoElement)]
 pub struct SandboxList {
     list: SandboxKind,
     values: Vec<String>,
+    adding: Adding,
+    on_adding: OnAdding,
     on_add: On,
     on_remove: On,
 }
@@ -118,49 +153,27 @@ impl SandboxList {
     pub fn new(
         list: SandboxKind,
         values: Vec<String>,
+        adding: Adding,
+        on_adding: impl Fn(&dyn Fn(&mut Adding)) + 'static,
         on_add: impl Fn(&str, &mut Window, &mut App) + 'static,
         on_remove: impl Fn(&str, &mut Window, &mut App) + 'static,
     ) -> SandboxList {
         SandboxList {
             list,
             values,
+            adding,
+            on_adding: Rc::new(on_adding),
             on_add: Rc::new(on_add),
             on_remove: Rc::new(on_remove),
         }
     }
 }
 
-/// What is typed to add, whether adding it was tried, and what was just added, or found there already: lit where it is.
+/// Whether adding what is typed was tried, and what was just added, or found there already: lit where it is.
 #[derive(Default)]
-struct Adding {
-    typed: String,
+struct Tried {
     tried: bool,
     lit: Option<String>,
-    /// The field is to be emptied.
-    clear: bool,
-}
-
-/// The field, emptied where it is drawn once what it held was added.
-#[derive(IntoElement)]
-struct Adder {
-    id: ElementId,
-    clear: bool,
-    field: Field,
-}
-
-impl Styled for Adder {
-    fn style(&mut self) -> &mut StyleRefinement {
-        self.field.style()
-    }
-}
-
-impl RenderOnce for Adder {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if self.clear {
-            Field::state(self.id, window, cx).update(cx, |line, cx| line.set_value("", window, cx));
-        }
-        self.field
-    }
 }
 
 impl RenderOnce for SandboxList {
@@ -171,15 +184,12 @@ impl RenderOnce for SandboxList {
             SandboxKind::Commands => t.commands.add,
             SandboxKind::Hosts => t.hosts.add,
         };
-        let adding = window.use_keyed_state("sandbox-adding", cx, |_, _| Adding::default());
-        let (typed, tried, lit, clear) = adding.update(cx, |adding, _| {
-            (
-                adding.typed.clone(),
-                adding.tried,
-                adding.lit.clone(),
-                std::mem::take(&mut adding.clear),
-            )
-        });
+        let state = window.use_keyed_state("sandbox-adding", cx, |_, _| Tried::default());
+        let (tried, lit) = {
+            let state = state.read(cx);
+            (state.tried, state.lit.clone())
+        };
+        let Adding { typed, given, .. } = self.adding;
         let value = entry_of(list, &typed);
         let there = value.as_ref().is_some_and(|one| self.values.contains(one));
         let goes = value
@@ -187,7 +197,8 @@ impl RenderOnce for SandboxList {
             .map(|one| group_of_typed(list, one, &self.values));
         let refused = tried && !typed.trim().is_empty() && value.is_none();
         let add: Then = {
-            let (adding, on_add) = (adding.clone(), self.on_add.clone());
+            let (state, on_adding, on_add) =
+                (state.clone(), self.on_adding.clone(), self.on_add.clone());
             let (typed, value) = (typed.clone(), value.clone());
             Rc::new(move |window, cx| {
                 if typed.trim().is_empty() {
@@ -196,22 +207,21 @@ impl RenderOnce for SandboxList {
                 if let Some(value) = value.as_ref().filter(|_| !there) {
                     on_add(value, window, cx);
                 }
-                adding.update(cx, |adding, cx| {
-                    match &value {
-                        None => adding.tried = true,
-                        Some(value) => {
-                            *adding = Adding {
-                                lit: Some(value.clone()),
-                                clear: true,
-                                ..Adding::default()
-                            };
-                        }
+                if let Some(value) = &value {
+                    on_adding(&|adding| {
+                        adding.unkept.retain(|one| one != value);
+                        adding.next();
+                    });
+                }
+                state.update(cx, |state, cx| {
+                    state.tried = value.is_none();
+                    if value.is_some() {
+                        state.lit = value.clone();
                     }
                     cx.notify();
                 });
             })
         };
-        let field_id = ElementId::from("sandbox-typed");
         let says_words = if refused {
             refusal_of(list, &typed).to_owned()
         } else {
@@ -222,17 +232,19 @@ impl RenderOnce for SandboxList {
             }
         };
         let field = {
-            let adding = adding.clone();
-            Field::new(field_id.clone())
+            let (state, on_adding) = (state.clone(), self.on_adding.clone());
+            Field::new("sandbox-typed")
+                .default_value(typed.clone())
+                .given_again_on(given.to_string())
                 .spell_check(false)
                 .placeholder(label)
                 .aria_label(label)
                 .description(says_words)
                 .invalid(refused)
                 .on_change(move |value, _, cx| {
-                    adding.update(cx, |adding, cx| {
-                        adding.typed = value.to_string();
-                        adding.tried = false;
+                    on_adding(&|adding| adding.typed = value.to_string());
+                    state.update(cx, |state, cx| {
+                        state.tried = false;
                         cx.notify();
                     });
                 })
@@ -260,17 +272,16 @@ impl RenderOnce for SandboxList {
                 says = says.text(" ").inline(Kbd::new("↵"));
             }
         }
-        // Escape empties the field, where it holds something; empty, it goes on to what is around it.
+        // Escape is done with what the field holds, where it holds something; empty, it goes on to what is around it.
         let escape = {
-            let (adding, holds) = (adding.clone(), !typed.is_empty());
+            let (state, on_adding) = (state.clone(), self.on_adding.clone());
+            let holds = !typed.is_empty();
             move |event: &KeyDownEvent, _: &mut Window, cx: &mut App| {
                 if holds && event.keystroke.key == "escape" {
                     cx.stop_propagation();
-                    adding.update(cx, |adding, cx| {
-                        *adding = Adding {
-                            clear: true,
-                            ..Adding::default()
-                        };
+                    on_adding(&Adding::next);
+                    state.update(cx, |state, cx| {
+                        state.tried = false;
                         cx.notify();
                     });
                 }
@@ -286,11 +297,7 @@ impl RenderOnce for SandboxList {
             )
             .element(Provide::new(
                 Rc::new(Form::new(add)),
-                el(&STYLES, "adderField").styling(Adder {
-                    id: field_id,
-                    clear,
-                    field,
-                }),
+                el(&STYLES, "adderField").styling(field),
             ))
             .child(says);
         let groups = groups_of(list, &self.values);
@@ -375,6 +382,24 @@ impl RenderOnce for SandboxList {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_wasnt_kept_is_there_to_add_again_after_what_was_typed_since() {
+        let mut adding = Adding::default();
+        adding.not_kept("pypi.org");
+        assert_eq!(adding.typed, "pypi.org");
+        // Refused twice, or with something else typed since: once, and after it.
+        adding.typed = "crates.io".to_owned();
+        for one in ["pypi.org", "github.com", "pypi.org"] {
+            adding.not_kept(one);
+        }
+        let mut held = vec![adding.typed.clone()];
+        for _ in 0..3 {
+            adding.next();
+            held.push(adding.typed.clone());
+        }
+        assert_eq!(held, ["crates.io", "pypi.org", "github.com", ""]);
+    }
 
     #[test]
     fn what_sorts_an_entry_stands_out() {

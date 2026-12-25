@@ -22,7 +22,7 @@ use crate::primitives::handlers::{Make, On};
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _},
-    control::{Pointer, eased_number_over, focus_handle},
+    control::{Pointer, eased_number_over, focus_handle, own_ids},
     css::{El, Module, el},
     forced::{self, Forced, Kind},
     foundations::{Icon, IconName},
@@ -261,15 +261,9 @@ impl RenderOnce for Segmented {
             options.iter_mut().for_each(|option| option.disabled = true);
         }
         let value = self.props.value;
-        let focuses: Vec<FocusHandle> = options
-            .iter()
-            .map(|option| {
-                focus_handle(
-                    &(id.clone(), format!("option-{}", option.value)).into(),
-                    window,
-                    cx,
-                )
-            })
+        let ids = own_ids(&id, "option", options.iter().map(|option| &option.value));
+        let focuses: Vec<FocusHandle> = (ids.iter())
+            .map(|id| focus_handle(id, window, cx))
             .collect();
         let enabled: Vec<usize> = (0..options.len())
             .filter(|index| !options[*index].disabled)
@@ -356,7 +350,7 @@ impl RenderOnce for Segmented {
         for (index, option) in options.into_iter().enumerate() {
             let tip = option.tooltip.clone();
             let part = Part {
-                id: (id.clone(), format!("option-{}", option.value)).into(),
+                id: ids[index].clone(),
                 index,
                 option,
                 focus: focuses[index].clone(),
@@ -766,5 +760,36 @@ mod tests {
             ((30., 50.), false)
         );
         assert!(!kept.sliding);
+    }
+
+    /// Two options of one value are each their own: with the pointer on one it settles, and pressed, each hears its own keys.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn two_options_of_one_value_settle_with_the_pointer_on_one() {
+        use std::{cell::Cell, rc::Rc};
+
+        use gpui_kit::{IntoElement as _, Modifiers};
+
+        use crate::harness::{after, app, nodes, open};
+
+        let mut app = app();
+        let draws = Rc::new(Cell::new(0));
+        let counted = draws.clone();
+        let cx = open(&mut app, move |_, _| {
+            counted.set(counted.get() + 1);
+            assert!(counted.get() < 100, "drawn for ever");
+            let options = [("all", "All"), ("api", "api"), ("api", "the other api")]
+                .map(|(value, words)| SegmentedOption::new(value, words));
+            super::Segmented::new("ways", options.into(), Some("all".into())).into_any_element()
+        });
+        let other = (nodes(cx).into_iter())
+            .find(|one| one.node.label() == Some("the other api"))
+            .expect("the last option");
+        cx.simulate_mouse_move(other.bounds.center(), None, Modifiers::none());
+        after(Duration::from_secs(1), cx);
+        let still = draws.get();
+        after(Duration::from_secs(1), cx);
+        // The frame asked for here, and none of its own.
+        assert!(draws.get() <= still + 1, "{still} and {}", draws.get());
     }
 }

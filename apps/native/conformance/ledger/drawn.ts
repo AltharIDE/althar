@@ -8,7 +8,7 @@ const STORIES = 'its stories, compared'
 
 export const DRAWN: Readonly<Record<string, { readonly classes: string; readonly how: string }>> = {
   'board/BoardCard/Chips.module.css': {
-    classes: 'folder file',
+    classes: 'folder',
     how: STORIES,
   },
   'chrome/LoadMeter/LoadPeek.module.css': {
