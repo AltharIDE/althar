@@ -21,7 +21,7 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::IconName,
     primitives::{
-        Align, Button, ButtonSize, ButtonVariant, Dialog, Heading, HeadingLevel, Menu,
+        Align, Button, ButtonSize, ButtonVariant, Dialog, Heading, HeadingLevel, KeptRow, Menu,
         MenuCheckboxItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, OptionTip, Pressable,
         Segmented, SegmentedOption, Skeleton, SkeletonShape, after_frame,
     },
@@ -84,7 +84,7 @@ struct State {
     typed: SharedString,
     /// The matches under the field are put away, and which is lit.
     away: bool,
-    lit: usize,
+    lit: KeptRow<SharedString>,
     sort: Sort,
     /// While something is typed, the cards put the best match first, until another order is picked in View.
     best_first: bool,
@@ -258,7 +258,7 @@ impl RenderOnce for Artifacts {
             kind: None,
             typed: SharedString::default(),
             away: false,
-            lit: 0,
+            lit: KeptRow::default(),
             sort: Sort {
                 key: SortKey::Updated,
                 descending: true,
@@ -673,34 +673,76 @@ fn warning(id: &ElementId, row: ArtifactRow, on_delete: Opens, kept: &Entity<Sta
 
 #[cfg(test)]
 mod tests {
-    use althar_kit::harness::{app, frame, keys, nodes, open, typed};
+    use std::cell::RefCell;
 
-    use gpui_kit::Styled as _;
+    use althar_kit::harness;
+    use gpui_kit::{Styled as _, px};
 
     use super::*;
+
+    fn row(id: &'static str, title: &'static str, at: &'static str) -> ArtifactRow {
+        ArtifactRow {
+            id: id.into(),
+            name: "".into(),
+            title: title.into(),
+            kind: CanvasKind::Html,
+            version: 1.,
+            by: "".into(),
+            when: "now".into(),
+            at: at.into(),
+            open_comments: 0.,
+            picture: None,
+            saved: None,
+            drawing: false,
+            stalled: false,
+            fresh: false,
+        }
+    }
+
+    /// Moved to with the arrows, a match stays the one Return opens where another takes its place.
+    #[test]
+    fn the_match_moved_to_stays_lit_where_the_matches_change() {
+        let rows = Rc::new(RefCell::new(vec![
+            row("a", "Plan", "2026-03-03T10:00:00Z"),
+            row("b", "Plan", "2026-03-02T10:00:00Z"),
+        ]));
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let (now, opens) = (rows.clone(), opened.clone());
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, move |_, _| {
+            let opens = opens.clone();
+            let props = ArtifactsProps {
+                canvases: now.borrow().clone(),
+                layout: None,
+                filter: None,
+                loading: false,
+                unanswered: false,
+                error: None,
+            };
+            let artifacts = Artifacts::new("artifacts", props)
+                .on_open(move |row, _, _| opens.borrow_mut().push(row.id.to_string()));
+            div().w(px(1000.)).child(artifacts).into_any_element()
+        });
+        harness::frame(cx);
+        let field = (harness::nodes(cx).into_iter())
+            .find(|node| node.node.role() == gpui_kit::Role::ComboBox)
+            .expect("the field");
+        harness::click(field.bounds.center(), cx);
+        harness::typed("Plan", cx);
+        harness::keys("down", cx);
+        rows.borrow_mut()
+            .insert(0, row("c", "Plan", "2026-03-04T10:00:00Z"));
+        harness::frame(cx);
+        harness::keys("enter", cx);
+        assert_eq!(*opened.borrow(), ["b"]);
+    }
 
     /// Come back to by its key, the search has the words looked for before chosen: the next typed take their place.
     #[test]
     fn come_back_to_by_its_key_the_search_is_typed_over() {
-        let mut app = app();
-        let cx = open(&mut app, |_, _| {
-            let none = SharedString::default();
-            let canvases = vec![ArtifactRow {
-                id: "a".into(),
-                name: none.clone(),
-                title: "Sign-in".into(),
-                kind: CanvasKind::Markdown,
-                version: 1.,
-                by: none.clone(),
-                when: none,
-                at: "2026-11-10T14:32".into(),
-                open_comments: 0.,
-                picture: None,
-                saved: None,
-                drawing: false,
-                stalled: false,
-                fresh: false,
-            }];
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, |_, _| {
+            let canvases = vec![row("a", "Sign-in", "2026-11-10T14:32:00Z")];
             let view = Artifacts::new(
                 "artifacts",
                 ArtifactsProps {
@@ -712,24 +754,24 @@ mod tests {
                     error: None,
                 },
             );
-            div().w(gpui_kit::px(900.)).child(view).into_any_element()
+            div().w(px(900.)).child(view).into_any_element()
         });
-        frame(cx);
+        harness::frame(cx);
         let shown = |cx: &mut gpui_kit::VisualTestContext| {
-            nodes(cx)
+            harness::nodes(cx)
                 .into_iter()
                 .find_map(|node| node.node.value().map(str::to_owned))
         };
-        let search = nodes(cx)
+        let search = harness::nodes(cx)
             .into_iter()
             .find(|node| node.node.role() == Role::ComboBox)
             .expect("the search");
-        althar_kit::harness::click(search.bounds.center(), cx);
-        typed("sign", cx);
+        harness::click(search.bounds.center(), cx);
+        harness::typed("sign", cx);
         assert_eq!(shown(cx).as_deref(), Some("sign"));
-        keys("cmd-f ctrl-f", cx);
-        frame(cx);
-        typed("in", cx);
+        harness::keys("cmd-f ctrl-f", cx);
+        harness::frame(cx);
+        harness::typed("in", cx);
         assert_eq!(shown(cx).as_deref(), Some("in"));
     }
 }

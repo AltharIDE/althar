@@ -690,9 +690,28 @@ pub struct FakeHost {
     pub distros: Option<Rc<dyn ConnectHost>>,
     /// This computer's projects, for a window on another workspace.
     pub projects_here: Vec<WorkspaceProject>,
+    /// The app's icon, and whether another is kept.
+    pub app_icon: Option<String>,
+    pub icon_kept: bool,
+    /// Why the system's file manager can't show where the data is; none where it shows it.
+    pub storage_unshown: Option<String>,
 }
 
 impl Host for FakeHost {
+    fn app_icon(&self) -> Option<String> {
+        self.app_icon.clone()
+    }
+
+    fn set_app_icon(&self, _icon: &str) -> BoxedLocal<bool> {
+        let kept = self.icon_kept;
+        async move { kept }.boxed_local()
+    }
+
+    fn show_storage(&self, _place: StoragePlace) -> BoxedLocal<Result<(), String>> {
+        let shown = self.storage_unshown.clone().map_or(Ok(()), Err);
+        async move { shown }.boxed_local()
+    }
+
     fn projects_here(&self) -> Vec<WorkspaceProject> {
         self.projects_here.clone()
     }

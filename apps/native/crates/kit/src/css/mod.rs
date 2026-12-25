@@ -17,6 +17,8 @@ mod gradient;
 pub mod kept;
 mod lately;
 mod marker;
+#[cfg(feature = "test-support")]
+mod reached;
 pub mod resolve;
 pub mod select;
 pub mod sheet;

@@ -22,5 +22,6 @@ pub mod repositories;
 pub mod tasks;
 pub mod thread;
 pub mod ticks;
+pub mod unsent;
 pub mod window;
 pub mod words;

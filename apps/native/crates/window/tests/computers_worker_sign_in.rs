@@ -163,6 +163,27 @@ fn says_why_one_fails_at_its_start_or_later_and_cancel_ends_it_here_and_on_the_w
 }
 
 #[test]
+fn a_sign_in_refused_late_says_nothing_once_it_was_taken_back_or_another_is_under_way() {
+    let on = opened();
+    let app = FakeWorkers::new();
+    let signing = WorkerSignIns::new(Some(app.clone()), &on.scope);
+    signing.start(&worker(json!({})), "codex");
+    signing.cancel();
+    app.sign_in.give(Err("ssh: Connection refused".into()));
+    on.runtime.run();
+    assert_eq!(signing.signing_in(), None);
+    signing.start(&worker(json!({})), "codex");
+    signing.start(&worker(json!({})), "claude-code");
+    app.sign_in.give(Err("ssh: Connection refused".into()));
+    on.runtime.run();
+    let under_way = signing.signing_in().unwrap();
+    assert_eq!(
+        (under_way.agent.as_str(), under_way.step),
+        ("claude-code", Step::Starting)
+    );
+}
+
+#[test]
 fn keeps_a_sign_in_run_in_a_terminal_until_the_workers_check_finds_it_signed_in() {
     let on = opened();
     let app = FakeWorkers::new();

@@ -2004,6 +2004,8 @@ mod plays {
         );
         after(Duration::from_secs(1), cx);
         assert!(!has(accesskit::Role::Menu, cx));
+        // Given back, the focus shows its tooltip: the press that opened the menu gave it none.
+        named(accesskit::Role::Tooltip, "Sort Running", cx);
         keys("enter", cx);
         after(Duration::from_secs(1), cx);
         named(accesskit::Role::Menu, "Order", cx);

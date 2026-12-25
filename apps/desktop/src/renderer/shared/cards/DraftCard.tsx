@@ -31,6 +31,8 @@ export interface DraftActions {
   readonly onChange: (
     draftId: string,
     edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },
+    /** Called where it didn't go through, for the form to stay on what the person wrote. */
+    refused?: () => void,
   ) => Promise<void>
   readonly onDiscard: (draftId: string) => void
   /** Issues filed and changed at once from now on, or each on a card first: said to the coordinator. */
@@ -62,6 +64,8 @@ const STATES: Readonly<Record<State, IssueDraftState>> = {
 export function DraftCard({ draft, actions }: { draft: IssueDraftContent; actions: DraftActions }) {
   // A change saved shows as saving until the runtime has it; its card then reads it back.
   const [saving, setSaving] = useState(false)
+  // Where it didn't take it, the form stays on what the person wrote.
+  const [refused, setRefused] = useState(false)
   return (
     <IssueDraft
       mark={productBrand(draft.product)}
@@ -82,13 +86,15 @@ export function DraftCard({ draft, actions }: { draft: IssueDraftContent; action
       onFile={() => actions.onFile(draft.draftId, draft.revision)}
       onChange={(edit) => {
         setSaving(true)
-        void actions.onChange(draft.draftId, edit).finally(() => setSaving(false))
+        setRefused(false)
+        void actions.onChange(draft.draftId, edit, () => setRefused(true)).finally(() => setSaving(false))
       }}
       onDiscard={() => actions.onDiscard(draft.draftId)}
       // Filed at once from now on: this one too, and the rest only once it went.
       onAlwaysAtOnce={() => actions.onFile(draft.draftId, draft.revision, true)}
       onAlwaysAsk={() => actions.onPrefer(false)}
       saving={saving}
+      refused={refused}
     />
   )
 }

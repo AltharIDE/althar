@@ -215,6 +215,8 @@ export interface Conversation<S extends Talk> {
   readonly changeIssueDraft: (
     draftId: string,
     edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },
+    /** Called where it didn't go through, for the form to stay on what the person wrote. */
+    refused?: () => void,
   ) => Promise<void>
   readonly discardIssueDraft: (draftId: string) => Promise<void>
   /** Applies changes to an issue the agent or Althar proposed, or throws them away. */
@@ -807,7 +809,13 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
         if (atOnce === true && threadId !== null) await client.preferIssueCards({ threadId, atOnce: true })
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    changeIssueDraft: (draftId, edit) => act(() => client.changeIssueDraft({ draftId, ...edit })),
+    changeIssueDraft: (draftId, edit, refused) =>
+      act(() =>
+        client.changeIssueDraft({ draftId, ...edit }).catch((failure: unknown) => {
+          refused?.()
+          throw failure
+        }),
+      ),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     discardIssueDraft: (draftId) => act(() => client.discardIssueDraft({ draftId })),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
