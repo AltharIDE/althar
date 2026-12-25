@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
 import { cx } from '../../lib/dom/cx'
+import { TakesFocus } from '../../lib/dom/focusQuietly'
 import { reducedMotion } from '../../lib/motion/motion'
 import type { RootProps } from '../../lib/dom/props'
 import { useTheme } from '../../lib/dom/theme'
@@ -238,7 +239,7 @@ export function Launch({ ready, quick = false, onDone, children, className, ...r
   return (
     <div ref={root} className={cx(s.launch, className)} {...rest}>
       <div ref={behind} className={s.behind} inert={!opened}>
-        {children}
+        <TakesFocus value={opened}>{children}</TakesFocus>
       </div>
       {!done && (
         // Decoration: what it opens onto is what reads, once it is there.

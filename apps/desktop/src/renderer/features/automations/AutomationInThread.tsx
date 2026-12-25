@@ -170,6 +170,7 @@ export function AutomationInThread({
           fromSchedule
           agents={agents}
           stage="proposed"
+          memory={`automation:${itemId}`}
           onChange={(changed) =>
             act(
               () => change(changed),

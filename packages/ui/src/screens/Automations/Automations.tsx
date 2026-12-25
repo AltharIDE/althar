@@ -122,7 +122,7 @@ function Tile({ one, onOpen, t }: { one: AutomationTile; onOpen: (id: string) =>
           {...(one.trigger === undefined ? {} : { trigger: one.trigger })}
         />
         <span className={s.cardTitle}>
-          <button type="button" className={s.cardName} onClick={() => onOpen(one.id)}>
+          <button type="button" dir="auto" className={s.cardName} onClick={() => onOpen(one.id)}>
             {one.name}
           </button>
           <span className={s.cardWhen} title={one.when}>

@@ -197,6 +197,10 @@ const decodeModelMove = Schema.decodeUnknownOption(ModelMoveItem.fields.content)
 const decodeMergeLine = Schema.decodeUnknownOption(MergeLineItem.fields.content)
 /** What a notice offers: parts kept as a preset, or a review a lead or the coordinator offered a task, which its buttons answer. */
 const decodeNoticeOffer = Schema.decodeUnknownOption(NoticeItem.fields.content.fields.offer)
+/** The step of the work a notice marks, which draws it as a row of its own; one kept short of what the row says is a plain line. */
+const decodeNoticeStep = Schema.decodeUnknownOption(NoticeItem.fields.content.fields.step)
+/** The words of a notice that are links: none where what was kept doesn't read as them. */
+const decodeNoticeLinks = Schema.decodeUnknownOption(NoticeItem.fields.content.fields.links)
 
 /**
  * A stored item as the contract has it: each kind with its own content. A
@@ -317,6 +321,8 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
       if (content.situation !== undefined) return undefined
       // Likewise the coordinator's receipt of a denial, kept by older threads.
       if (title.startsWith('Denied ') && description.startsWith('By the coordinator:') && content.about === 'permission') return undefined
+      const links = Option.getOrUndefined(decodeNoticeLinks(content.links)) ?? []
+      const logs = logsShown(content.logs)
       return {
         ...base,
         kind: 'notice',
@@ -336,6 +342,16 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
             : {
                 task: { taskId: content.task.taskId, slug: content.task.slug, title: content.task.title, threadId: content.task.threadId },
               }),
+          // What it is built on, folded under it: the host's answer, what a command printed, the ends of failed checks' logs. What
+          // an errand has left to merge (`errand`) stays here: one on hold doesn't hear of a merge the person made by hand, so the
+          // merging line would say a merged pull request still waits.
+          ...(content.details === undefined || content.details === '' ? {} : { details: content.details }),
+          ...(logs.length === 0 ? {} : { logs }),
+          ...(links.length === 0 ? {} : { links }),
+          ...Option.match(decodeNoticeStep(content.step), {
+            onNone: () => ({}),
+            onSome: (step) => (step === undefined ? {} : { step }),
+          }),
           ...Option.match(decodeNoticeOffer(content.offer), {
             onNone: () => ({}),
             onSome: (offer) => (offer === undefined ? {} : { offer }),
@@ -451,10 +467,12 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
     }
     case 'arrival': {
       const content = contentOf('arrival', row.content) ?? {}
-      const { verdict } = content
+      const { verdict, bot } = content
       const product = PRODUCTS.find((candidate) => candidate === content.source)
       const kinds = ['comment', 'review', 'checks', 'merged', 'closed', 'ready'] as const
       const what = kinds.find((candidate) => candidate === content.kind)
+      const named = (names: ReadonlyArray<unknown> | undefined) => (names ?? []).filter((name): name is string => typeof name === 'string')
+      const optional = named(content.optional)
       if (product === undefined || what === undefined) return undefined
       return {
         ...base,
@@ -470,10 +488,13 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
           line: content.line ?? null,
           passed: content.passed ?? null,
           failed: content.failed ?? null,
-          failing: (content.failing ?? []).filter((name): name is string => typeof name === 'string'),
+          failing: named(content.failing),
+          ...(optional.length === 0 ? {} : { optional }),
           logs: logsShown(content.logs),
           url: content.url || null,
           outsider: content.outsider === true,
+          // Only one known by its login can be trusted.
+          ...(bot?.login ? { bot: { login: bot.login, name: bot.name || bot.login, trusted: bot.trusted === true } } : {}),
         },
       }
     }

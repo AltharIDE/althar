@@ -60,6 +60,7 @@
   font-weight: 600;
   line-height: 1.35;
   color: var(--t-1);
+  overflow-wrap: anywhere;
 }
 .description {
   margin: 8px 0 0;

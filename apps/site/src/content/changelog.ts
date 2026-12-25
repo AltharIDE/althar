@@ -35,6 +35,129 @@ export const releaseUrl = (version: string) => `${REPO}/releases/tag/v${version}
 /** The releases' notes as written, newest first; RELEASES dates each that is out by its publish time. */
 const WRITTEN: readonly Release[] = [
   {
+    version: '0.13.1',
+    date: '2026-12-25',
+    title: 'Fixes, and projects that open at once',
+    changes: [
+      {
+        kind: 'improved',
+        text: 'Opening a project: a project’s board and conversation show at once as they last stood, instead of waiting on git for every task, and catch up as you look.',
+      },
+      {
+        kind: 'improved',
+        text: 'Your words are kept: a comment, answer, prompt, goal, name, rule or command that didn’t go through is there again to send, and one half written is there when you come back to it.',
+      },
+      {
+        kind: 'improved',
+        text: 'No git, no connection: Althar says when git isn’t installed and how to get it, and when a clone couldn’t reach its host.',
+      },
+      { kind: 'improved', text: 'Licences: Settings › About opens the licences of what Althar is made with.' },
+      { kind: 'improved', text: 'Claude Code’s adapter is 0.119.2 and Codex’s is 2.18.0.' },
+      { kind: 'fixed', text: 'A message with very deep lists or quotes, or a huge table, no longer crashes the window.' },
+      { kind: 'fixed', text: 'Stray output in a terminal or an enormous diagram no longer freezes the window.' },
+      {
+        kind: 'fixed',
+        text: 'A full disk no longer leaves a conversation thinking forever: Althar says the disk is full, and still quits.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A task settles once its last pull request merges, even when some of its changes were kept together or dropped.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A task’s conversation shows its changes and helpers as they come, with See its work, Keep them together and Drop it.',
+      },
+      { kind: 'fixed', text: 'Pull requests in Althar’s own lines are links again, and failed checks’ logs can be opened from them.' },
+      { kind: 'fixed', text: 'Althar offers to trust a review bot from the conversation it commented in.' },
+      { kind: 'fixed', text: 'Althar quits when you log out or shut down, and opens again if you start it while it is still quitting.' },
+      {
+        kind: 'fixed',
+        text: 'Settings that can’t be read are no longer overwritten, and neither is your `known_hosts` when you add a worker.',
+      },
+      { kind: 'fixed', text: 'A preview on a worker that crashed says so and loads again.' },
+      { kind: 'fixed', text: 'Enter picks the row you’re on, even when the list changes under you.' },
+      { kind: 'fixed', text: 'A dialog you’ve just opened is no longer closed by the answer to the one before it.' },
+      { kind: 'fixed', text: 'A task with changes in two repositories of the same name shows each one’s files.' },
+      {
+        kind: 'fixed',
+        text: 'Reading back through a long conversation no longer jumps as earlier turns load, and a new answer no longer lands out of view.',
+      },
+      { kind: 'fixed', text: 'A task whose agent has stopped no longer says Thinking.' },
+      { kind: 'fixed', text: 'A preference changed in one window shows in the others.' },
+      { kind: 'fixed', text: 'Long names, links and file paths break or shorten instead of running out of their cards.' },
+      { kind: 'fixed', text: 'Arabic and Hebrew names read from the right everywhere they appear.' },
+    ],
+  },
+  {
+    version: '0.13.0',
+    date: '2026-12-23',
+    title: 'Automations that start on their own',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Start an automation on any of 16 events: a pull request opens, gets new commits or fails its checks, main goes red, an issue is labelled, and more. Narrow it by title, label, branch and more, with text or a regex.',
+      },
+      { kind: 'new', text: 'A review automation reviews a pull request again when new commits land, looking at what changed.' },
+      { kind: 'new', text: 'Preview PDFs, Office documents, notebooks and media beside the conversation or in Changes.' },
+      { kind: 'new', text: 'Use a WSL 2 distro as an Althar workspace on Windows.' },
+      { kind: 'new', text: 'Type `/` in the composer to pick an agent skill or command.' },
+      { kind: 'new', text: 'Restart a stopped preview from its link or with Run again.' },
+      {
+        kind: 'improved',
+        text: 'Automations are one list, each card marked with what starts it, and an automation’s page uses the full width.',
+      },
+      {
+        kind: 'improved',
+        text: 'API v2 needs desktop 0.13 and host 0.6.0 together. Accept the host update in the workspace window’s Settings.',
+      },
+      {
+        kind: 'improved',
+        text: 'Update to an API v2-compatible phone build. Manage approval access in Settings › Computers for phones that support it.',
+      },
+      { kind: 'improved', text: 'New tasks start faster: their folder clones your installed packages where the disk can.' },
+      {
+        kind: 'improved',
+        text: 'Workers keep runs through a dropped connection or restart, run your MCP servers, and send a task’s work home once they reconnect.',
+      },
+      { kind: 'improved', text: 'A task moves back from a worker at once where its lead never started there, or says why it can’t.' },
+      { kind: 'improved', text: 'Althar uses less memory, and the load meter shows swap and each worker’s load.' },
+      { kind: 'improved', text: 'A desktop that sets up or updates a workspace over SSH can answer requests, ship, push and merge there.' },
+      { kind: 'improved', text: 'Send now steers a running Claude Code turn.' },
+      {
+        kind: 'improved',
+        text: 'Home opens faster, with a centered composer and ideas to ask, and every Settings page shares one layout.',
+      },
+      {
+        kind: 'improved',
+        text: 'This Mac is a quiet tab, asides float as a pill over the thread, and presses and hovers answer more smoothly.',
+      },
+      { kind: 'improved', text: 'Artifacts’ search finds by fuzzy match, best matches first.' },
+      { kind: 'improved', text: 'System messages collapse, and a task can point at any branch, even one not fetched yet.' },
+      {
+        kind: 'improved',
+        text: 'Merge all of a task’s pull requests at once; a merge waiting for checks ticks them off and can be called off.',
+      },
+      { kind: 'improved', text: 'Reviewers review the task as it stands, with what you’ve asked for since it started.' },
+      { kind: 'improved', text: 'Settings shows access to notifications and the microphone.' },
+      { kind: 'improved', text: 'Settings › Storage lists task folders cleanup left behind, and Clean up frees them.' },
+      { kind: 'improved', text: 'Claude Code’s adapter is 0.119.2 and Codex’s is 2.17.0.' },
+      { kind: 'fixed', text: 'A task whose pull request was squash-merged is no longer called rewritten.' },
+      { kind: 'fixed', text: 'A task that merged main on a worker brings its work home instead of being refused as too large.' },
+      { kind: 'fixed', text: 'A worker update no longer waits forever on a run whose agent exited, or holds up a task’s next turn.' },
+      { kind: 'fixed', text: 'Stop answers at once while a task is still starting.' },
+      { kind: 'fixed', text: 'Previews of a dev server on a worker no longer open blank.' },
+      { kind: 'fixed', text: 'A project’s ring turns only while an agent works.' },
+      { kind: 'fixed', text: 'Tasks with no commits finish without getting stuck at publishing.' },
+      { kind: 'fixed', text: 'Local tasks in Up next show which task they’re waiting for.' },
+      { kind: 'fixed', text: 'Workers added to This Mac run reviewers and push branches as from a remote workspace.' },
+      { kind: 'fixed', text: 'Copilot’s usage no longer stalls before it loads.' },
+      { kind: 'fixed', text: 'Artifacts waits for loading before showing an empty state.' },
+      { kind: 'fixed', text: 'The picture viewer centers the picture, and its caption wraps.' },
+      { kind: 'fixed', text: 'The plan card’s ending no longer overlaps its label.' },
+      { kind: 'fixed', text: 'Keep awake works in the Flatpak.' },
+    ],
+  },
+  {
     version: '0.12.0',
     date: '2026-12-14',
     title: 'Polish and fixes',
@@ -1099,9 +1222,8 @@ export const ROADMAP: readonly Planned[] = [
   },
   {
     stage: 'next',
-    title: 'Event-based automations',
-    detail:
-      'Automations that start when something happens, not only at a time of day: main going red, a check that keeps failing, a new security alert.',
+    title: 'More automation triggers',
+    detail: 'Start an automation when a check keeps failing or a new security alert comes in.',
   },
   {
     stage: 'next',

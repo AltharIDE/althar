@@ -27,7 +27,8 @@ export function AgentCatalogSection({
   const newest = useRef<AcpCatalog | undefined>(undefined)
   const [pending, setPending] = useState<Readonly<Record<string, Pending>>>({})
   const [error, setError] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
+  // The command being saved, by the change that saves it: another's answer leaves it under way.
+  const [saving, setSaving] = useState<symbol | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const take = (next: AcpCatalog) => {
     if (newest.current !== undefined && newest.current.revision > next.revision) return newest.current
@@ -71,8 +72,12 @@ export function AgentCatalogSection({
     if (change.value === null) connections.delete(id)
     else connections.set(id, change.value)
   }
-  const change = (id: string, value: AcpSavedConnection | null, action: () => Promise<number>, done?: () => void) => {
-    const token = Symbol()
+  const change = (
+    id: string,
+    value: AcpSavedConnection | null,
+    action: () => Promise<number>,
+    { token = Symbol(), done }: { token?: symbol; done?: (() => void) | undefined } = {},
+  ) => {
     setError(null)
     setPending((now) => ({ ...now, [id]: { value, revision: null, token } }))
     void action()
@@ -87,23 +92,22 @@ export function AgentCatalogSection({
           setPending((now) => Object.fromEntries(Object.entries(now).filter(([one, entry]) => one !== id || entry.token !== token)))
         },
       )
-      .finally(() => setSaving(false))
+      .finally(() => setSaving((now) => (now === token ? null : now)))
   }
   const save = (connection: AcpConnectionDraft, done?: () => void) => {
-    setSaving(true)
-    change(
-      connection.id,
-      { connection, state: 'unchecked', version: null, reason: null },
-      () => client.saveAcpConnection({ connection }),
+    const token = Symbol()
+    setSaving(token)
+    change(connection.id, { connection, state: 'unchecked', version: null, reason: null }, () => client.saveAcpConnection({ connection }), {
+      token,
       done,
-    )
+    })
   }
   return (
     <AgentCatalog
       active={active}
       items={data?.items ?? []}
       connections={[...connections.values()]}
-      saving={saving}
+      saving={saving !== null}
       refreshing={refreshing || data?.refreshing === true}
       problem={data?.problem ?? null}
       error={error ?? (read.error === null ? null : messageOf(read.error))}

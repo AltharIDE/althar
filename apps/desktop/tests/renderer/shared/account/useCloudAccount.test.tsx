@@ -89,11 +89,32 @@ describe('the profile', () => {
   it('shows a new name at once, then as the cloud kept it', async () => {
     const answer = Promise.withResolvers<CloudPerson>()
     const { client, model, kept } = mount({ changeCloudProfile: vi.fn(() => answer.promise) })
-    act(() => model().setName('Mara O.'))
+    act(() => void model().setName('Mara O.'))
     expect(kept()?.name).toBe('Mara O.')
     expect(client.changeCloudProfile).toHaveBeenCalledWith({ name: 'Mara O.' })
     await act(async () => answer.resolve({ ...MARA, name: 'Mara O' }))
     expect(kept()?.name).toBe('Mara O')
+  })
+
+  it('puts nothing back over a later change as an earlier one is answered', async () => {
+    const answers: Array<PromiseWithResolvers<CloudPerson>> = []
+    const changeCloudProfile = vi.fn(() => {
+      answers.push(Promise.withResolvers<CloudPerson>())
+      return answers.at(-1)!.promise
+    })
+    const { model, kept } = mount({ changeCloudProfile })
+    act(() => void model().setName('Mara O.'))
+    act(() => void model().setHandle('mara-o'))
+    await act(async () => answers[0]!.resolve({ ...MARA, name: 'Mara O.' }))
+    expect(kept()?.handle).toBe('mara-o')
+    // Refused, the first name says nothing of the second; the second, refused, says why.
+    act(() => void model().setName('Mara'))
+    act(() => void model().setName('Mara Jr'))
+    await act(async () => answers[2]!.reject(new Error('Refused.')))
+    expect(kept()?.name).toBe('Mara Jr')
+    expect(model().problems.name).toBeUndefined()
+    await act(async () => answers[3]!.reject(new Error('Refused.')))
+    expect(model().problems.name).toBeTruthy()
   })
 
   it('refuses a picture it can’t send, and sends nothing', () => {

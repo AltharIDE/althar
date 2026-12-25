@@ -176,6 +176,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
     // What git said, which only the workspace has.
     case 'GitFailed':
       return undefined
+    case 'GitMissing':
+      return project.gitMissing[code.on]
     // One about to be removed names the workspace's computer, where its sign-in may stay.
     case 'SignOutFailed':
       return code.staying && code.line !== undefined ? said.signOutFailed(code.line) : undefined
@@ -205,6 +207,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return said.coordinatorUnavailable(code.name)
     case 'DatabaseInUse':
       return said.databaseInUse
+    case 'DiskFull':
+      return said.diskFull
     case 'SnapshotRequired':
       return workspace.snapshotRequired[code.why]
     case 'RequestFailed':

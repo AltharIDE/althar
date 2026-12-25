@@ -597,6 +597,7 @@ function QuestionView({
       {...title}
       {...(question.state === 'answered' && elsewhere !== undefined ? { answeredFrom: elsewhere } : {})}
       focusOnMount={focus}
+      memory={`question:${question.attentionId}`}
       answer={question.state === 'answered' ? answer : sent}
       answering={answering}
       {...(error === null ? {} : { error })}

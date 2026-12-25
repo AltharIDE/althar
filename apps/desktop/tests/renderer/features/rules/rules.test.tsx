@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -274,6 +274,42 @@ describe('a project’s rules', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show sites without asking' })))
   })
 
+  it('has a site that wasn’t kept to add again, after what has been typed since, though the list was closed', async () => {
+    const refuse: Array<() => void> = []
+    const setProjectRules = vi.fn(
+      () =>
+        new Promise<never>((_, reject) => {
+          refuse.push(() => reject(new ApiError({ reason: 'SqlError', message: 'The disk is full.' })))
+        }),
+    )
+    const { client } = fakeClient({ setProjectRules })
+    withServices(<Rules />, client)
+    const field = () => screen.getByRole('textbox', { name: 'Add a site, such as registry.npmjs.org' })
+    const refused = async (nth: number) => {
+      await waitFor(() => expect(refuse).toHaveLength(nth))
+      await act(async () => refuse[nth - 1]?.())
+      expect(await screen.findByText('The disk is full.')).toBeTruthy()
+    }
+    await userEvent.click(await screen.findByRole('button', { name: 'Show sites without asking' }))
+    await userEvent.type(field(), 'pypi.org{Enter}')
+    expect(field()).toHaveProperty('value', '')
+    // Refused with the list closed: opened again, it is there.
+    await userEvent.click(screen.getByRole('button', { name: 'Rules' }))
+    await refused(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Show sites without asking' }))
+    expect(field()).toHaveProperty('value', 'pypi.org')
+    expect(screen.queryByRole('button', { name: 'Take out pypi.org' })).toBeNull()
+    // Refused with something else typed since: it waits for that to go.
+    await userEvent.type(field(), '{Enter}')
+    await userEvent.type(field(), 'crates.io')
+    await refused(2)
+    expect(field()).toHaveProperty('value', 'crates.io')
+    await userEvent.keyboard('{Enter}')
+    expect(field()).toHaveProperty('value', 'pypi.org')
+    await userEvent.type(field(), '{Escape}')
+    expect(field()).toHaveProperty('value', '')
+  })
+
   it('takes a command out of full access, and refuses a line that starts with bun, which stays in the sandbox', async () => {
     let kept: ProjectRulesView = { ...projectRules, revision: 4 }
     const { client } = fakeClient({ getProjectRules: vi.fn(async () => kept) })
@@ -440,6 +476,18 @@ describe('a project’s rules', () => {
         }),
       ),
     )
+  })
+
+  it('starts again from a command that wasn’t kept', async () => {
+    const setProjectRules = vi.fn(async () => Promise.reject(new ApiError({ reason: 'SqlError', message: 'The disk is full.' })))
+    const { client } = fakeClient({ setProjectRules })
+    withServices(<Rules />, client)
+    await compose('terraform apply', 'Never')
+    await userEvent.keyboard('{Enter}')
+    expect(await screen.findByText('The disk is full.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Add a command' }))
+    expect(screen.getByRole('textbox', { name: 'The command' })).toHaveProperty('value', 'terraform apply')
+    expect(screen.getByRole('radio', { name: /^Never/ })).toHaveProperty('checked', true)
   })
 
   it('leaves a command being added on Escape or Cancel, keeping nothing, with the focus back on Add a command', async () => {

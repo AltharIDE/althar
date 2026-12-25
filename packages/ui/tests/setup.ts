@@ -5,6 +5,7 @@ import { setProjectAnnotations } from '@storybook/react-vite'
 import { afterEach, beforeAll, beforeEach, vi } from 'vitest'
 
 import preview from '../.storybook/preview'
+import { forgetAllHalfWritten } from '../src/lib/dom/halfWritten'
 
 /*
  * A findBy or waitFor gives up where every other wait does, near the test's own time (@althar/testing), not after
@@ -79,4 +80,8 @@ HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as unknown as HTMLCan
 
 const annotations = setProjectAnnotations([preview])
 beforeAll(() => annotations.beforeAll())
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  // What a card has half written is kept by its name, which another test's card may have.
+  forgetAllHalfWritten()
+})

@@ -191,6 +191,7 @@
   text-underline-offset: 2px;
   cursor: pointer;
   transition: text-decoration-color var(--fast) var(--ease);
+  max-width: 100%;
 }
 .fileLink:hover {
   text-decoration-color: currentColor;
