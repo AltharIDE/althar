@@ -1160,16 +1160,20 @@ describe('the API', () => {
           assert.isUndefined(after.session?.handover)
           // Set on the new session before its first turn was asked of it: the last setting comes before its first delivery.
           const sessionId = after.session?.id ?? ''
-          const [order] = yield* store(
-            Effect.flatMap(
-              SqlClient.SqlClient,
-              (sql) => sql<{ settled: number | null; firstTurn: number | null }>`
+          // Its first turn is asked of it a moment after it leads, once its folder is read for what changed (sessions/turns/whileAway.ts).
+          const [order] = yield* until(
+            store(
+              Effect.flatMap(
+                SqlClient.SqlClient,
+                (sql) => sql<{ settled: number | null; firstTurn: number | null }>`
               SELECT
                 (SELECT max(sequence) FROM record_events WHERE aggregate_type = 'provider_session' AND aggregate_id = ${sessionId}
                   AND type = 'provider_session.lead_choice_changed') AS settled,
                 (SELECT min(e.sequence) FROM record_events e JOIN turn_deliveries t ON t.id = e.aggregate_id
                   WHERE e.aggregate_type = 'turn_delivery' AND t.provider_session_id = ${sessionId}) AS first_turn`,
+              ),
             ),
+            ([row]) => row !== undefined && row.firstTurn !== null,
           )
           assert.isNotNull(order?.settled)
           assert.isNotNull(order?.firstTurn)
