@@ -56,6 +56,20 @@ describe('a naming pattern', () => {
     expect(field).toHaveValue('')
     expect(onChange).not.toHaveBeenCalled()
   })
+
+  it('keeps what is being written where a pattern is set elsewhere, and gives it as the field is left', () => {
+    const onChange = vi.fn()
+    const shown = (value: string) => (
+      <NamingRule value={value} onChange={onChange} exampleOf={(p) => p} fallback="althar/{key}" repositories={[]} />
+    )
+    const { rerender } = render(shown('mer/{key}'))
+    const field = screen.getByRole('textbox', { name: 'Pattern' })
+    fireEvent.change(field, { target: { value: 'mer/{key}-x' } })
+    rerender(shown('main/{key}'))
+    expect(field).toHaveValue('mer/{key}-x')
+    fireEvent.blur(field)
+    expect(onChange).toHaveBeenCalledWith('mer/{key}-x')
+  })
 })
 
 describe('a project’s name', () => {

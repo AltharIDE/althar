@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 03:25:15 +0000
+Subject: [PATCH] A key takes as long as its letter takes to show on a Mac too
+
+AppKit gives a field its letter once the key's own event is over, so a press that left nothing to draw was said to have taken no
+time. A key's is said a turn later, by when what it is given has asked for its frame.
+---
+ gpui/src/window.rs | 84 ++++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 81 insertions(+), 3 deletions(-)
+
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 95080bd..e1cc511 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -4171,6 +4171,20 @@ impl Window {
+         }
+     }
+ 
++    /// The key `press`, handled by `handled` with nothing to draw, has been given what comes after: nothing where it waits
++    /// still with nothing to draw.
++    fn key_took(&mut self, press: u32, handled: Instant) {
++        let waits = self.presses.iter().any(|(_, _, one)| *one == press);
++        if !waits || self.invalidator.is_dirty() || self.needs_present.get() {
++            return;
++        }
++        let over = handled.elapsed();
++        for (at, ..) in &mut self.presses {
++            *at += over;
++        }
++        self.presses_took();
++    }
++
+     /// A press came, where who hears of it is there.
+     fn press_came(&mut self, event: &PlatformInput, cx: &mut App) {
+         if self.took.is_none() {
+@@ -4188,10 +4202,21 @@ impl Window {
+         }
+         self.presses.push((Instant::now(), event, self.pressed));
+         // Once it is handled and what it changed has said so: a press that leaves nothing to draw took that long.
+-        self.defer(cx, |window, _| {
+-            if !window.invalidator.is_dirty() && !window.needs_present.get() {
+-                window.presses_took();
++        self.defer(cx, move |window, cx| {
++            if window.invalidator.is_dirty() || window.needs_present.get() {
++                return;
++            }
++            if event != "keydown" {
++                return window.presses_took();
+             }
++            // A Mac gives the field its letter once the key's own event is over: what comes of it is known a turn later.
++            let handled = Instant::now();
++            let key = window.pressed;
++            window
++                .spawn(cx, async move |cx| {
++                    let _ = cx.update(|window, _| window.key_took(key, handled));
++                })
++                .detach();
+         });
+     }
+ 
+@@ -13651,6 +13676,59 @@ mod tests {
+         );
+     }
+ 
++    #[gpui::test]
++    fn a_key_takes_as_long_as_the_letter_it_is_given_after_it_takes_to_show(
++        cx: &mut TestAppContext,
++    ) {
++        let window = cx.add_window(|_, _| Slow {
++            changes: Rc::default(),
++        });
++        let test_window = cx.test_window(window.into());
++        let heard: Rc<RefCell<Vec<Took>>> = Rc::default();
++        cx.update_window(window.into(), |_, window, cx| {
++            window.active.set(true);
++            window.draw(cx).clear(cx);
++            window.present();
++            let heard = heard.clone();
++            window.on_took(move |took| heard.borrow_mut().push(took));
++        })
++        .unwrap();
++        let key = PlatformInput::KeyDown(KeyDownEvent {
++            keystroke: Keystroke::parse("a").unwrap(),
++            is_held: false,
++            prefer_character_input: false,
++        });
++        cx.update_window(window.into(), |_, window, cx| {
++            window.dispatch_event(key.clone(), cx);
++        })
++        .unwrap();
++        assert!(heard.borrow().is_empty(), "what comes of it isn't known");
++        // As a Mac's input method gives the letter, the key's event over.
++        std::thread::sleep(Duration::from_millis(20));
++        cx.update_window(window.into(), |_, window, _| window.refresh())
++            .unwrap();
++        cx.run_until_parked();
++        assert!(heard.borrow().is_empty(), "its frame hasn't shown");
++        assert!(test_window.simulate_scheduled_frame());
++        let said = std::mem::take(&mut *heard.borrow_mut());
++        assert!(
++            matches!(said[0], Took::Press { event: "keydown", press: 1, lasted, .. } if lasted >= Duration::from_millis(20)),
++            "{said:?}"
++        );
++        // One that nothing comes of took as long as it was handled.
++        cx.update_window(window.into(), |_, window, cx| {
++            window.dispatch_event(key, cx);
++        })
++        .unwrap();
++        std::thread::sleep(Duration::from_millis(20));
++        cx.run_until_parked();
++        let said = std::mem::take(&mut *heard.borrow_mut());
++        assert!(
++            matches!(said[..], [Took::Press { press: 2, lasted, .. }] if lasted < Duration::from_millis(20)),
++            "{said:?}"
++        );
++    }
++
+     /// Words, a button named by its own, one that opens by its keys alone, and a dialog over them where there is one.
+     struct Read {
+         dialog: bool,

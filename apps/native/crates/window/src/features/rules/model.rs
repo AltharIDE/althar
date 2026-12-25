@@ -33,6 +33,9 @@ pub type Change = Value;
 /// A change worked out from the rules as they are when it is saved; none where nothing is left to change.
 type Edit = Rc<dyn Fn(&ProjectRulesView) -> Option<Change>>;
 
+/// What a change that wasn't kept does.
+type Unkept = Box<dyn FnOnce()>;
+
 /// One thing the rules say, changed.
 pub fn one(rule: &str, value: impl Serialize) -> Change {
     json!({ rule: value })
@@ -206,6 +209,16 @@ impl RulesModel {
     /// Saves a change, worked out from the rules as they are when it is saved; the screen shows it at once, and the rules
     /// as kept once saved.
     pub fn change(&self, edit: impl Fn(&ProjectRulesView) -> Option<Change> + 'static) {
+        self.change_or(edit, || {});
+    }
+
+    /// [`RulesModel::change`], doing `unkept` where the runtime doesn't keep it, or it was let go with one before it.
+    pub fn change_or(
+        &self,
+        edit: impl Fn(&ProjectRulesView) -> Option<Change> + 'static,
+        unkept: impl FnOnce() + 'static,
+    ) {
+        let unkept: Unkept = Box::new(unkept);
         let edit: Edit = Rc::new(edit);
         let read = self.rules.data();
         self.inner.update(|inner| {
@@ -231,11 +244,11 @@ impl RulesModel {
                 .set(&keys::rules(&self.project_id).key, move |_| Some(shown));
         }
         let me = self.clone();
-        self.queue.then(move || me.save(edit));
+        self.queue.then(move || me.save(edit, unkept));
     }
 
     /// Saves the first of the changes on their way.
-    async fn save(self, edit: Edit) {
+    async fn save(self, edit: Edit, unkept: Unkept) {
         let base = self.inner.read(|inner| inner.saving.confirmed.clone());
         let next = base.as_ref().and_then(|base| edit(base));
         let answered = |inner: &mut Inner| {
@@ -243,6 +256,9 @@ impl RulesModel {
         };
         let (Some(base), Some(mut next)) = (base.clone(), next) else {
             self.inner.update(answered);
+            if base.is_none() {
+                unkept();
+            }
             return self.show(base.as_ref());
         };
         if LISTS.iter().any(|list| next.get(list).is_some()) {
@@ -253,6 +269,7 @@ impl RulesModel {
         let key = keys::rules(&self.project_id).key;
         let Ok(payload) = serde_json::from_value::<SetProjectRulesPayload>(next) else {
             self.inner.update(answered);
+            unkept();
             return self.show(Some(&base));
         };
         let reads = self.workspace.reads();
@@ -281,6 +298,7 @@ impl RulesModel {
                 }
             }
             Err(failure) => {
+                unkept();
                 let moved = refusal_of(failure.error())
                     .is_some_and(|refusal| refusal.is("RulesChanged", &[]));
                 self.inner.update(|inner| {

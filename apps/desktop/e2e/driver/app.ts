@@ -183,6 +183,11 @@ export interface Win extends Scope {
   appearance(): Promise<Scheme>
   /** Once nothing moves: the launch has played over it, and every animation that ends has ended. */
   still(): Promise<void>
+  /**
+   * Does what someone else does, and says what the window has kept as it was though it is another now, or null. Nothing is
+   * pressed or read meanwhile, as either would have the native app draw it all again; Electron's page keeps no frame itself.
+   */
+  staleAfter(does: () => Promise<unknown>): Promise<string | null>
   screenshot(options: WindowShotOptions): Promise<void>
   /** What the window keeps under a key between launches (Electron's `localStorage`): what a spec puts there, a reload reads. */
   kept(key: string): Promise<string | null>
