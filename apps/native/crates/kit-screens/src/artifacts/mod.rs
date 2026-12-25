@@ -459,7 +459,7 @@ impl RenderOnce for Artifacts {
         };
 
         // ⌘F, Ctrl+F elsewhere, comes to the field from anywhere on the view.
-        let to_field = focus.clone();
+        let (line, to_field) = (line.clone(), focus.clone());
         let mut view = el(&STYLES, "view").on(div()
             .id(id.clone())
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
@@ -467,8 +467,12 @@ impl RenderOnce for Artifacts {
                 let plain = !key.modifiers.alt && !key.modifiers.shift;
                 if key.key == "f" && plain && key.modifiers.secondary(cx) {
                     cx.stop_propagation();
-                    let to_field = to_field.clone();
-                    after_frame(window, cx, move |window, cx| window.focus(&to_field, cx));
+                    let (line, to_field) = (line.clone(), to_field.clone());
+                    after_frame(window, cx, move |window, cx| {
+                        window.focus(&to_field, cx);
+                        // The words looked for before are chosen, so the next typed take their place.
+                        line.update(cx, |line, cx| line.select_all(window, cx));
+                    });
                 }
             })
             .overflow_y_scroll());
@@ -676,13 +680,11 @@ mod tests {
 
     use super::*;
 
-    /// Moved to with the arrows, a match stays the one Return opens where another takes its place.
-    #[test]
-    fn the_match_moved_to_stays_lit_where_the_matches_change() {
-        let row = |id: &'static str, at: &'static str| ArtifactRow {
+    fn row(id: &'static str, title: &'static str, at: &'static str) -> ArtifactRow {
+        ArtifactRow {
             id: id.into(),
             name: "".into(),
-            title: "Plan".into(),
+            title: title.into(),
             kind: CanvasKind::Html,
             version: 1.,
             by: "".into(),
@@ -694,10 +696,15 @@ mod tests {
             drawing: false,
             stalled: false,
             fresh: false,
-        };
+        }
+    }
+
+    /// Moved to with the arrows, a match stays the one Return opens where another takes its place.
+    #[test]
+    fn the_match_moved_to_stays_lit_where_the_matches_change() {
         let rows = Rc::new(RefCell::new(vec![
-            row("a", "2026-03-03T10:00:00Z"),
-            row("b", "2026-03-02T10:00:00Z"),
+            row("a", "Plan", "2026-03-03T10:00:00Z"),
+            row("b", "Plan", "2026-03-02T10:00:00Z"),
         ]));
         let opened = Rc::new(RefCell::new(Vec::new()));
         let (now, opens) = (rows.clone(), opened.clone());
@@ -724,9 +731,47 @@ mod tests {
         harness::typed("Plan", cx);
         harness::keys("down", cx);
         rows.borrow_mut()
-            .insert(0, row("c", "2026-03-04T10:00:00Z"));
+            .insert(0, row("c", "Plan", "2026-03-04T10:00:00Z"));
         harness::frame(cx);
         harness::keys("enter", cx);
         assert_eq!(*opened.borrow(), ["b"]);
+    }
+
+    /// Come back to by its key, the search has the words looked for before chosen: the next typed take their place.
+    #[test]
+    fn come_back_to_by_its_key_the_search_is_typed_over() {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, |_, _| {
+            let canvases = vec![row("a", "Sign-in", "2026-11-10T14:32:00Z")];
+            let view = Artifacts::new(
+                "artifacts",
+                ArtifactsProps {
+                    canvases,
+                    layout: None,
+                    filter: None,
+                    loading: false,
+                    unanswered: false,
+                    error: None,
+                },
+            );
+            div().w(px(900.)).child(view).into_any_element()
+        });
+        harness::frame(cx);
+        let shown = |cx: &mut gpui_kit::VisualTestContext| {
+            harness::nodes(cx)
+                .into_iter()
+                .find_map(|node| node.node.value().map(str::to_owned))
+        };
+        let search = harness::nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == Role::ComboBox)
+            .expect("the search");
+        harness::click(search.bounds.center(), cx);
+        harness::typed("sign", cx);
+        assert_eq!(shown(cx).as_deref(), Some("sign"));
+        harness::keys("cmd-f ctrl-f", cx);
+        harness::frame(cx);
+        harness::typed("in", cx);
+        assert_eq!(shown(cx).as_deref(), Some("in"));
     }
 }

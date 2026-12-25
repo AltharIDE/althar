@@ -391,7 +391,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.move || '[]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -403,6 +403,9 @@ jobs:
       ALTHAR_ELECTRON_PACKAGES: ${{ github.workspace }}/moving/electron
       ALTHAR_NATIVE_PACKAGES: ${{ github.workspace }}/moving/good
       ALTHAR_FAILING_PACKAGES: ${{ github.workspace }}/moving/failing
+      # What most people have: 0.13.0, as it was published, and as its tag builds with the specs' hooks.
+      ALTHAR_PUBLISHED_PACKAGES: ${{ github.workspace }}/moving/published
+      ALTHAR_PUBLISHED_APP: ${{ github.workspace }}/published/apps/desktop
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -442,13 +445,39 @@ jobs:
             security add-generic-password -a "$application Key" -s "$application Safe Storage" -w "$(openssl rand -base64 24)" -A "$keychain"
             security set-generic-password-partition-list -S 'apple-tool:,apple:,unsigned:' -s "$application Safe Storage" -k "$password" "$keychain" > /dev/null || true
           done
+      - name: 0.13.0, as published and as its tag builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p moving/published
+          case "$RUNNER_OS-$(uname -m)" in
+            Windows-*) files=(latest.yml '*-setup.exe') ;;
+            macOS-arm64) files=(latest-mac.yml '*-arm64-mac.zip') ;;
+            macOS-*) files=(latest-mac.yml '*-x64-mac.zip') ;;
+            *) files=(latest-linux.yml '*.AppImage') ;;
+          esac
+          for file in "${files[@]}"; do gh release download v0.13.0 --pattern "$file" --dir moving/published; done
+          ls -la moving/published
+          git fetch --depth 1 origin tag v0.13.0
+          git worktree add --detach published v0.13.0
+          cd published && bun install --frozen-lockfile && cd apps/desktop && bun run build
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libfontconfig1 libfreetype6 \
+            libwayland-client0 libx11-xcb1 mesa-vulkan-drivers xvfb xauth xclip xdotool x11-utils imagemagick dbus gnome-keyring \
+            libsecret-1-0 libgtk-3-0t64 libnotify4 libnss3 libgbm1 libasound2t64
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: The move
         working-directory: apps/desktop
         run: |
           export ALTHAR_NATIVE_WEB="${GITHUB_WORKSPACE//\\//}/native-web"
           on=()
           if [ "$RUNNER_OS" = Windows ]; then on=(env PATH="/c/Program Files/Git/cmd:$PATH"); fi
-          ${on[@]+"${on[@]}"} bunx playwright test e2e/updatesToNative.spec.ts --trace off --reporter=list,github
+          if [ "$RUNNER_OS" = Linux ]; then
+            on=(xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session -- bash -c
+              'printf pw | gnome-keyring-daemon --unlock --components=secrets > /dev/null && exec "$@"' move)
+          fi
+          ${on[@]+"${on[@]}"} bunx playwright test e2e/{updatesToNative,theSwitch}.spec.ts --trace off --reporter=list,github
       # The system opens the app an update put in place on the runner's own profile: its logs, and what macOS' updater wrote of it.
       - if: ${{ !cancelled() }}
         run: |

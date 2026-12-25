@@ -50,6 +50,8 @@ mod flow_test;
 pub mod furniture;
 pub mod gallery;
 pub mod graph;
+#[cfg(test)]
+mod half_written_test;
 pub mod merge_line;
 pub mod note_details;
 pub mod permission;

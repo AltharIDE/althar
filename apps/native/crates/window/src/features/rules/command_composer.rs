@@ -159,6 +159,7 @@ fn says(rules: &ProjectRulesView, one: &CommandAdded, added: &Added) -> Vec<El> 
 #[derive(IntoElement)]
 pub struct CommandComposer {
     rules: Rc<ProjectRulesView>,
+    starts: Option<CommandAdded>,
     on_add: OnAdd,
     on_cancel: Then,
 }
@@ -171,9 +172,16 @@ impl CommandComposer {
     ) -> CommandComposer {
         CommandComposer {
             rules,
+            starts: None,
             on_add: Rc::new(on_add),
             on_cancel: Rc::new(on_cancel),
         }
+    }
+
+    /// Opens on one written before, which wasn't kept.
+    pub fn starts(mut self, starts: Option<CommandAdded>) -> CommandComposer {
+        self.starts = starts;
+        self
     }
 }
 
@@ -187,11 +195,11 @@ impl RenderOnce for CommandComposer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &words().app.settings.command_composer;
         let draft = window.use_keyed_state("command-composer", cx, |_, _| Draft {
-            one: CommandAdded {
+            one: self.starts.clone().unwrap_or(CommandAdded {
                 decision: CommandRuleDecision::Ask,
                 typed: String::new(),
                 exact: false,
-            },
+            }),
             focus: Rc::new(Cell::new(true)),
         });
         let (one, focus) = {
@@ -222,6 +230,7 @@ impl RenderOnce for CommandComposer {
         let field = Field::new("command-typed")
             .spell_check(false)
             .placeholder(t.placeholder)
+            .default_value(one.typed.clone())
             .aria_label(t.field)
             .invalid(matches!(added, Added::Problem(_)))
             .focus_when(focus)

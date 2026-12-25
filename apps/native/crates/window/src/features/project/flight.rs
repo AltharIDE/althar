@@ -25,6 +25,8 @@ struct Flight {
     landing: Landing,
     began: Option<Instant>,
     waited: u32,
+    /// How many frames the conversation has drawn since the project last drew it.
+    unseen: u32,
 }
 
 #[derive(Default)]
@@ -61,6 +63,7 @@ impl Flights {
                 from,
                 began: None,
                 waited: 0,
+                unseen: 0,
             }));
         }
     }
@@ -70,10 +73,22 @@ impl Flights {
         (self.0.flight.borrow().as_ref()).map(|flight| flight.landing.clone())
     }
 
+    /// Whether one is under way, asked as the conversation draws each frame of it: not one the project doesn't draw, as
+    /// with the board put away, which would have the conversation drawn for good.
+    pub fn under_way(&self) -> bool {
+        let mut held = self.0.flight.borrow_mut();
+        if let Some(flight) = held.as_mut() {
+            flight.unseen += 1;
+        }
+        held.take_if(|flight| flight.unseen > WAITS);
+        held.is_some()
+    }
+
     /// What flies, over the window, where it is now.
     pub fn draw(&self, window: &mut Window, cx: &App) -> Option<AnyElement> {
         let mut held = self.0.flight.borrow_mut();
         let flight = held.as_mut()?;
+        flight.unseen = 0;
         // It doesn't travel with less motion.
         if cx.reduce_motion() || flight.landing.over() {
             *held = None;
@@ -178,5 +193,16 @@ mod tests {
         assert!(flights.landing().is_none());
         flights.open(None, |id| id == "a");
         assert!(flights.landing().is_some_and(|landing| landing.is("a")));
+    }
+
+    #[test]
+    fn one_nobody_draws_is_over_and_asks_for_no_more_frames() {
+        let flights = Flights::default();
+        flights.pill().set(Some(at(12., 100., 200., 30.)));
+        flights.open(Some(aside("a")), |_| true);
+        flights.open(None, |_| true);
+        let frames = (0..200).take_while(|_| flights.under_way()).count();
+        assert_eq!(frames, WAITS as usize);
+        assert!(flights.landing().is_none());
     }
 }

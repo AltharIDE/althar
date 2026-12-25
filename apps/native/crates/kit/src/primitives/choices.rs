@@ -20,7 +20,7 @@ use crate::primitives::handlers::On;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _},
-    control::{Pointer, focus_handle},
+    control::{Pointer, focus_handle, own_ids},
     css::{Module, el},
     forced::{self, Kind},
     observe::Observe,
@@ -180,16 +180,13 @@ impl RenderOnce for Choices {
             .chain(self.described_by.clone())
             .collect();
         let tiles = self.layout == ChoicesLayout::Tiles;
-        let focuses: Vec<FocusHandle> = self
-            .options
-            .iter()
-            .map(|option| {
-                focus_handle(
-                    &(id.clone(), format!("choice-{}", option.value)).into(),
-                    window,
-                    cx,
-                )
-            })
+        let ids = own_ids(
+            &id,
+            "choice",
+            self.options.iter().map(|option| &option.value),
+        );
+        let focuses: Vec<FocusHandle> = (ids.iter())
+            .map(|id| focus_handle(id, window, cx))
             .collect();
         let enabled: Vec<usize> = (0..self.options.len())
             .filter(|index| !self.options[*index].disabled)
@@ -236,7 +233,7 @@ impl RenderOnce for Choices {
             .enumerate()
             .map(|(index, option)| {
                 Choice {
-                    id: (id.clone(), format!("choice-{}", option.value)).into(),
+                    id: ids[index].clone(),
                     index,
                     checked: checked == Some(index),
                     stop: stop == Some(index),

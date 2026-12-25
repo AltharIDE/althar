@@ -230,7 +230,7 @@ fn page_el(
     if let Some(background) = &size.background {
         page = page.style("background", background.clone());
     }
-    page.child(el(&STYLES, "paper").element(Picture::new(paint(pages, index, size, scale))))
+    page.child(el(&STYLES, "paper").element(Picture::new(paint(pages, index, size, scale)).image()))
         .child(layer)
 }
 

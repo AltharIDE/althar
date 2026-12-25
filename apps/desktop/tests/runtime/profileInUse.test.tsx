@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { Effect, Fiber } from 'effect'
 import { describe, expect, it, vi } from 'vitest'
 
-import { afterExit, RESTARTS_PER_MINUTE } from '../../src/main/runtimeProcess/restarts'
+import { afterExit, RESTARTS_PER_MINUTE, tryingAgain } from '../../src/main/runtimeProcess/restarts'
 import { failureForWindow, storeFailureOf } from '../../src/main/runtimeProcess/storeFailure'
 import type { StoreFailure } from '../../src/renderer/data/Services'
 import { ProfileInUseView } from '../../src/renderer/features/update/ProfileInUseView'
@@ -44,6 +44,13 @@ describe('main, hearing it', () => {
   it('starts it again when the person tries again, without counting that as a crash', () => {
     const restarts = [1, 2]
     expect(afterExit({ quitting: false, stopped: true, retrying: true, restarts, now: 10 })).toEqual({ next: 'start', restarts })
+  })
+
+  it('tries again whether the runtime that found it held waits still or has gone, and once', () => {
+    expect(tryingAgain({ held: true, retrying: false, running: true })).toBe('stop')
+    expect(tryingAgain({ held: true, retrying: false, running: false })).toBe('start')
+    expect(tryingAgain({ held: true, retrying: true, running: true })).toBe('nothing')
+    expect(tryingAgain({ held: false, retrying: false, running: false })).toBe('nothing')
   })
 
   it('still restarts a crash, up to three in a minute, then gives up', () => {

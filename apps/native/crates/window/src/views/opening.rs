@@ -1,6 +1,8 @@
 //! When a window opens under Althar's light and mark ([`Launch`](althar_kit_screens::Launch)), as the web's page does
 //! (apps/desktop/src/renderer/main.tsx): once, onto the first it has to show.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// How long what comes first is waited for, once connected: past it, what there is is shown, as a read may never come.
@@ -34,6 +36,8 @@ pub struct Opening {
     unknown: Option<Instant>,
     /// This computer's couldn't open before: tried again, as the web's page is loaded again, the mark is there a moment.
     again: bool,
+    /// Whether the light and the mark are over the window, until they say they went.
+    under: Rc<Cell<bool>>,
 }
 
 impl Opening {
@@ -47,6 +51,7 @@ impl Opening {
             reached: false,
             unknown: None,
             again: false,
+            under: Rc::new(Cell::new(plays)),
         }
     }
 
@@ -68,6 +73,25 @@ impl Opening {
         }
     }
 
+    /// How much longer what comes first is waited for, where it is: nothing else may draw the window by then.
+    pub fn waits(&self, now: Instant) -> Option<Duration> {
+        let since = self.unknown.filter(|_| !self.settled())?;
+        LONGEST
+            .checked_sub(now.saturating_duration_since(since))
+            .filter(|left| !left.is_zero())
+    }
+
+    /// Whether the light and the mark are over the window still: a press meets them, not what is behind.
+    pub fn under(&self) -> bool {
+        self.under.get()
+    }
+
+    /// Said by the light and the mark once they have gone.
+    pub fn over(&self) -> impl Fn() + 'static {
+        let under = self.under.clone();
+        move || under.set(false)
+    }
+
     /// Whether it plays now, and what: `ready` to open, and at once (`quick`) where there is something to come back to.
     /// A page that says why nothing opens, or how a workspace elsewhere does, has nothing over it: what opens after is
     /// opened onto then.
@@ -76,7 +100,12 @@ impl Opening {
             // What was opened onto and went is no opening when it is back.
             self.plays &= !self.reached;
             self.again |= here;
+            self.under.set(false);
             return None;
+        }
+        // Back over a page that said why nothing opened; once it has opened, only its light says when it is over.
+        if !self.reached {
+            self.under.set(self.plays);
         }
         self.reached |= opens == Opens::Ready;
         (self.plays).then_some((opens == Opens::Ready, comes_back || self.again))
@@ -95,6 +124,22 @@ mod tests {
         let mut back = Opening::new(true);
         assert_eq!(back.now(Opens::Ready, true, true), Some((true, true)));
         assert_eq!(Opening::new(false).now(Opens::Ready, true, true), None);
+    }
+
+    #[test]
+    fn a_window_is_under_the_light_until_it_says_it_went() {
+        let mut window = Opening::new(true);
+        assert!(window.under());
+        window.now(Opens::Waits, true, false);
+        window.now(Opens::Says, true, false);
+        assert!(!window.under());
+        window.now(Opens::Waits, true, false);
+        window.now(Opens::Ready, true, false);
+        assert!(window.under());
+        window.over()();
+        window.now(Opens::Ready, true, false);
+        assert!(!window.under());
+        assert!(!Opening::new(false).under());
     }
 
     #[test]
@@ -130,5 +175,19 @@ mod tests {
         assert!(window.onto(Opens::Ready, false, after(4_900)) == Opens::Waits);
         assert!(window.onto(Opens::Ready, false, after(5_100)) == Opens::Ready);
         assert!(window.onto(Opens::Says, false, start) == Opens::Says);
+    }
+
+    #[test]
+    fn it_says_how_long_it_still_waits_to_know_what_comes_first() {
+        let mut window = Opening::new(true);
+        let began = Instant::now();
+        let at = |ms| began + Duration::from_millis(ms);
+        assert_eq!(window.waits(at(0)), None);
+        assert!(window.onto(Opens::Ready, false, at(0)) == Opens::Waits);
+        assert_eq!(window.waits(at(2_000)), Some(Duration::from_secs(3)));
+        assert_eq!(window.waits(at(5_000)), None);
+        // Known by then, it waits no more.
+        window.now(Opens::Ready, true, false);
+        assert_eq!(window.waits(at(2_000)), None);
     }
 }

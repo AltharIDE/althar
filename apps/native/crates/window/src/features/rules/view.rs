@@ -39,7 +39,7 @@ use super::lists::{
 };
 use super::model::{Change, RulesModel, one};
 use super::sandbox_groups::SandboxKind;
-use super::sandbox_list::{SandboxList, count_of};
+use super::sandbox_list::{Adding, SandboxList, count_of};
 use crate::model::State;
 use crate::shared::window::pending_view::part_pending;
 
@@ -61,11 +61,24 @@ pub struct RulesLook {
     open: Option<Opened>,
     /// The command just added, lit a moment where it landed.
     fresh: Option<String>,
+    /// A command added that wasn't kept: adding one again starts from it.
+    unkept: Option<CommandAdded>,
+    /// What is being added to the sandbox's commands, and to its hosts, with what wasn't kept: there however long the
+    /// runtime took to say so.
+    adding_command: Adding,
+    adding_host: Adding,
     /// What was opened last, and its button, which has the focus again once it closes.
     opener: Option<(Opened, FocusHandle)>,
 }
 
 impl RulesLook {
+    fn adding(&mut self, list: SandboxKind) -> &mut Adding {
+        match list {
+            SandboxKind::Commands => &mut self.adding_command,
+            SandboxKind::Hosts => &mut self.adding_host,
+        }
+    }
+
     /// Back on the page, the focus goes to what opened what was open.
     fn closed(&mut self, window: &mut Window, cx: &mut App) {
         self.open = None;
@@ -243,10 +256,9 @@ impl Rules<'_> {
     ) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
         let look = self.look.clone();
         move |_, _, cx| {
-            look.set(RulesLook {
-                open: Some(what),
-                fresh: None,
-                opener: Some((what, cx.focus_handle())),
+            let opener = Some((what, cx.focus_handle()));
+            look.update(|look| {
+                (look.open, look.fresh, look.opener) = (Some(what), None, opener);
             });
         }
     }
@@ -259,6 +271,8 @@ impl Rules<'_> {
         let composer = CommandComposer::new(
             rules.clone(),
             move |command: CommandAdded, window, cx| {
+                look.update(|look| look.unkept = None);
+                let (unkept, again) = (look.clone(), command.clone());
                 let CommandAdded {
                     decision,
                     typed,
@@ -270,11 +284,12 @@ impl Rules<'_> {
                     look.update(|look| look.closed(window, cx));
                     return;
                 };
-                model.change(
+                model.change_or(
                     move |now| match with_command(now, decision, &typed, exact) {
                         Added::Commands(commands) => Some(one("commands", commands)),
                         _ => None,
                     },
+                    move || unkept.update(|look| look.unkept = Some(again)),
                 );
                 look.update(|look| {
                     look.fresh = commands.last().map(command_id);
@@ -282,7 +297,8 @@ impl Rules<'_> {
                 });
             },
             self.close(),
-        );
+        )
+        .starts(self.look.read(|look| look.unkept.clone()));
         SettingDrill::new("rules-add", t.commands.composer, t.back, composer)
             .heading_level(HeadingLevel::H3)
             .on_back(self.close())
@@ -296,18 +312,30 @@ impl Rules<'_> {
             SandboxKind::Hosts => (t.sandbox.hosts.name, &rules.sandbox.hosts, "hosts"),
         };
         let edits = |add: bool| {
-            let model = self.model.clone();
+            let (model, look) = (self.model.clone(), self.look.clone());
             move |value: &str, _: &mut Window, _: &mut App| {
                 let value = value.to_owned();
-                model.change(move |now| {
+                let (look, again) = (look.clone(), value.clone());
+                let unkept = move || {
+                    if add {
+                        look.update(|look| look.adding(list).not_kept(&again));
+                    }
+                };
+                let edit = move |now: &ProjectRulesView| {
                     let edits = match list {
                         SandboxKind::Commands => &now.sandbox.edits.commands,
                         SandboxKind::Hosts => &now.sandbox.edits.hosts,
                     };
                     Some(json!({ "sandbox": { key: sandbox_edited(edits, &value, add) } }))
-                });
+                };
+                model.change_or(edit, unkept);
             }
         };
+        let look = self.look.clone();
+        let adding = look.read(|look| match list {
+            SandboxKind::Commands => look.adding_command.clone(),
+            SandboxKind::Hosts => look.adding_host.clone(),
+        });
         SettingDrill::new(
             SharedString::from(format!("rules-{key}")),
             title,
@@ -315,6 +343,8 @@ impl Rules<'_> {
             el(&STYLES, "drilled").element(SandboxList::new(
                 list,
                 values.clone(),
+                adding,
+                move |change| look.update(|look| change(look.adding(list))),
                 edits(true),
                 edits(false),
             )),
