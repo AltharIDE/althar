@@ -29,7 +29,7 @@ use crate::slot::SlotHandler;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _},
-    control::{Pointer, focus_handle, shadows},
+    control::{Pointer, focus_handle, own_ids, shadows},
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
@@ -318,16 +318,13 @@ impl RenderOnce for Select {
         let shown = changer.shown(cx) && !props.disabled;
         let trigger_focus = focus_handle(&(id.clone(), "trigger").into(), window, cx);
         let content_focus = focus_handle(&(id.clone(), "content").into(), window, cx);
-        let focuses: Vec<FocusHandle> = props
-            .options
-            .iter()
-            .map(|option| {
-                focus_handle(
-                    &(id.clone(), format!("option-{}", option.value)).into(),
-                    window,
-                    cx,
-                )
-            })
+        let ids = own_ids(
+            &id,
+            "option",
+            props.options.iter().map(|option| &option.value),
+        );
+        let focuses: Vec<FocusHandle> = (ids.iter())
+            .map(|id| focus_handle(id, window, cx))
             .collect();
         let choosing = Choosing {
             options: Rc::new(props.options.clone()),
@@ -492,7 +489,7 @@ impl RenderOnce for Select {
                 .enumerate()
                 .map(|(index, option)| {
                     Item {
-                        id: (id.clone(), format!("option-{}", option.value)).into(),
+                        id: ids[index].clone(),
                         index,
                         checked: props.value.as_ref() == Some(&option.value),
                         option: option.clone(),
@@ -764,6 +761,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                     }),
             )
     };
+    let ids = own_ids(&id, "found", options.iter().map(|option| &option.value));
     let items: Vec<AnyElement> = found
         .iter()
         .enumerate()
@@ -773,7 +771,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
             let (hover, press) = (search.clone(), choose.clone());
             let (index, pointed) = (*index, option.value.clone());
             let item = div()
-                .id((id.clone(), format!("found-{}", option.value)))
+                .id(ids[index].clone())
                 .role(Role::ListBoxOption)
                 .aria_label(option.label.clone())
                 .aria_selected(checked)
