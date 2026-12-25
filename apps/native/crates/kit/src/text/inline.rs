@@ -2201,8 +2201,8 @@ impl Core {
             if let Some(wrap) = wrap {
                 let room = wrap - indent;
                 let clamped = index + 1 == shown && shown < ends.len();
-                // One more, as a flex item's share is cut to a LayoutUnit here, and rounded to one in Chromium.
-                if clamped || self.ellipsis && line.width > room + slack * 2.1 {
+                // By the same LayoutUnit, and the hair a sum of floats is over.
+                if clamped || self.ellipsis && line.width > room + slack * 1.04 {
                     self.truncate(&mut line, room, window);
                 }
             }
@@ -3007,16 +3007,20 @@ impl Core {
         (size, baseline)
     }
 
-    /// Has each picture wider than `wrap` as narrow as it and as much shorter, as it is drawn there; what each was.
+    /// Has each picture wider than `wrap` as narrow as it and as much shorter, and each box told to be no wider than its
+    /// block as narrow, as they are drawn there; what each was.
     fn fit(&mut self, wrap: Option<Pixels>) -> Vec<(usize, Size<Pixels>, Pixels)> {
         let Some(wrap) = wrap.filter(|wrap| *wrap > px(0.)) else {
             return Vec::new();
         };
         (self.atoms.iter_mut().enumerate())
-            .filter(|(_, atom)| atom.shaped && atom.size.width > wrap)
+            .filter(|(_, atom)| (atom.shaped || atom.capped) && atom.size.width > wrap)
             .map(|(index, atom)| {
                 let was = (index, atom.size, atom.baseline);
-                let share = wrap / atom.size.width;
+                let share = match atom.shaped {
+                    true => wrap / atom.size.width,
+                    false => 1.,
+                };
                 atom.size = size(wrap, atom.size.height * share);
                 atom.baseline *= share;
                 was
@@ -3965,9 +3969,11 @@ mod tests {
                 |_, cx| {
                     let theme = *cx.theme();
                     let mut block = div().root_type(&theme);
-                    if anywhere {
-                        block = block.overflow_wrap(gpui_kit::OverflowWrap::Anywhere);
-                    }
+                    // The page the fixtures were read on breaks no word unless it says so.
+                    block = block.overflow_wrap(match anywhere {
+                        true => gpui_kit::OverflowWrap::Anywhere,
+                        false => gpui_kit::OverflowWrap::Normal,
+                    });
                     let block = block.child(inline.take().unwrap());
                     // A flex item in a row that wide: as wide as its words, shrunk no further than they let it.
                     match shrinks {
@@ -4102,8 +4108,7 @@ mod tests {
         assert!(failed.is_empty(), "\n{}", failed.join("\n"));
     }
 
-    /// A line isn't cut for the hair a flex item's share left it short: a 64th of a pixel and a half, which Chromium has as
-    /// one.
+    /// A line isn't cut for being up to a 64th of a pixel over its room.
     #[test]
     fn a_line_a_hair_over_its_room_is_whole() {
         let mut app = app();
@@ -4131,8 +4136,9 @@ mod tests {
             (f32::from(line.width), line.ellipsis.is_some())
         };
         let (whole, _) = draw(None);
-        assert!(!draw(Some(whole - 1.4 / 64.)).1);
-        assert!(draw(Some(whole - 3.1 / 64.)).1);
+        let under = (whole * 64.).floor() / 64.;
+        assert!(!draw(Some(under)).1);
+        assert!(draw(Some(under - 2. / 64.)).1);
     }
 
     /// A line that starts at its right and is cut short ends in its "…" at the left of what is kept, against the
@@ -4900,6 +4906,7 @@ mod tests {
                 let theme = *cx.theme();
                 div()
                     .root_type(&theme)
+                    .overflow_wrap(OverflowWrap::Normal)
                     .w(px(90.))
                     .child("open src/refunds/router.ts now")
             },
