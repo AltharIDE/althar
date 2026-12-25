@@ -2173,6 +2173,17 @@
                 {
                   "additionalProperties": true,
                   "properties": {
+                    "delivery": {
+                      "anyOf": [
+                        {
+                          "enum": ["held", "repeat"],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "login": {
                       "type": "string"
                     },
@@ -3711,6 +3722,32 @@
           "anyOf": [
             {
               "$ref": "#/$defs/FromAutomation"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "botHold": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "botsHeld": {
+          "anyOf": [
+            {
+              "type": "string"
             },
             {
               "type": "null"
@@ -16938,6 +16975,32 @@
             }
           ]
         },
+        "botHold": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "botsHeld": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "branch": {
           "anyOf": [
             {
@@ -28073,6 +28136,32 @@
             }
           ]
         },
+        "botHold": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "botsHeld": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "branch": {
           "anyOf": [
             {
@@ -30317,6 +30406,32 @@
               "anyOf": [
                 {
                   "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "botHold": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "botsHeld": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
                 },
                 {
                   "type": "null"
@@ -33538,6 +33653,38 @@
           }
         },
         "required": ["commandId", "attentionId", "decision"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
+    "AnswerBotHold": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "answer": {
+            "enum": ["again", "leave"],
+            "type": "string"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "hold": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "taskId", "hold", "answer"],
         "type": "object"
       },
       "socket": false,

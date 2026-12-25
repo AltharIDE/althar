@@ -150,6 +150,18 @@ describe('what waits on the person', () => {
     })
   })
 
+  it('keeps a stopped task whose pull request holds a bot’s findings in Needs you, to answer them, rather than only offering Resume', () => {
+    const held = card('t1', 'stopped', { botsHeld: 'CodeRabbit has found more after 3 rounds. Let the lead take another, or leave them.' })
+    const on = waitingOn([held, card('t2', 'stopped', { botsHeld: null })], [])
+    expect({ stopped: on.stopped.map((one) => one.taskId), ready: on.ready.map((one) => one.taskId), count: waitingCount(on) }).toEqual({
+      stopped: ['t2'],
+      ready: ['t1'],
+      count: 1,
+    })
+    // Being merged, it is at work, not waiting.
+    expect(waitingOn([held], [], new Set(['t1'])).ready).toEqual([])
+  })
+
   it('keeps a stopped task with an open question in Needs you once, rather than offering Resume', () => {
     const task = card('stopped', 'stopped')
     const on = waitingOn([task], [call('first', 'stopped'), call('second', 'stopped', '2026-11-12T09:05:00.000Z')])
