@@ -297,6 +297,7 @@ const inElectron = async (steps: ReadonlyArray<Step>) => {
   try {
     await window.setSize(1280, 840)
     await window.go('#/')
+    await window.still()
     let size: readonly [number, number] = [1280, 840]
     for (const [at, step] of steps.entries()) {
       const place = ([x, y]: readonly [number, number]) => [x * size[0], y * size[1]] as const
