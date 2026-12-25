@@ -245,8 +245,10 @@ impl FileArtifact {
 /// The pill a preview shows in its corner: the button's words.
 /// A part of its own: it eases in as the preview is pointed at.
 fn pill(id: ElementId, t: &FileArtifactText) -> El {
+    // The button's name says it.
     el(&STYLES, "pill")
         .tag("span")
+        .attr("aria-hidden", "true")
         .on(div().id(id))
         .finish(|pill| pill.part("pill").into_any_element())
         .text(t.read_more)

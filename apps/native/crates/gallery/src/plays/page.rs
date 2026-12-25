@@ -119,6 +119,8 @@ pub struct Page {
     /// input was the keyboard's (`:focus-visible`).
     pub focus_dom: Option<usize>,
     pub focus_shows: bool,
+    /// How many of the display's pixels a pixel is.
+    pub scale: f32,
     /// The layer of the lowest modal dialog, where one is open.
     pub modal: Option<usize>,
     /// The story's root (`#storybook-root`) and the viewport.
@@ -201,6 +203,7 @@ impl Page {
             active: tree["active_descendant_focus"].as_str().and_then(id_of),
             focus_dom: None,
             focus_shows: published.keyboard,
+            scale: published.scale,
             root,
             viewport,
             dom: with_spans(&published.dom),

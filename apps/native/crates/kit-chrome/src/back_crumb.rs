@@ -49,6 +49,8 @@ pub struct BackCrumbProps {
     pub title: Option<SharedString>,
     /// What the title shows in place of itself while it is being typed in.
     pub shown: Option<SharedString>,
+    /// What it was renamed to that didn't go through: the field opens on it, to send again.
+    pub unsent: Option<SharedString>,
     /// The title as the page's heading, at this rank.
     pub title_level: Option<u8>,
     /// How long a title may be.
@@ -247,6 +249,7 @@ impl RenderOnce for BackCrumb {
                     self::edit(
                         &id,
                         &title,
+                        props.unsent.clone(),
                         props.max_length,
                         &kept,
                         self.on_rename.clone(),
@@ -308,6 +311,7 @@ impl RenderOnce for BackCrumb {
 fn edit(
     id: &ElementId,
     title: &SharedString,
+    unsent: Option<SharedString>,
     max_length: Option<usize>,
     kept: &gpui_kit::Entity<Kept>,
     on_rename: Option<OnRename>,
@@ -336,6 +340,7 @@ fn edit(
         .element(TitleField {
             id: (id.clone(), "field").into(),
             title: title.clone(),
+            unsent,
             max_length,
             problem,
             kept: kept.clone(),
@@ -359,6 +364,7 @@ fn edit(
 struct TitleField {
     id: ElementId,
     title: SharedString,
+    unsent: Option<SharedString>,
     max_length: Option<usize>,
     problem: bool,
     kept: gpui_kit::Entity<Kept>,
@@ -369,7 +375,7 @@ struct TitleField {
 
 impl RenderOnce for TitleField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let first = self.title.clone();
+        let first = self.unsent.clone().unwrap_or(self.title.clone());
         let input = window.use_keyed_state((self.id.clone(), "line"), cx, move |window, cx| {
             InputState::new(window, cx).default_value(first)
         });
@@ -652,5 +658,30 @@ mod tests {
         assert!(renamed.borrow().is_empty());
         assert_eq!(*editing.borrow(), [true, false]);
         harness::node(cx, Role::Button, "Rename: Add a retry");
+    }
+
+    /// Renamed to what didn't go through, it opens on that, there to send again; the title itself keeps nothing.
+    #[test]
+    fn opens_on_the_title_that_didnt_go_through() {
+        let renamed = Rc::new(RefCell::new(Vec::new()));
+        let mut app = harness::app();
+        let said = renamed.clone();
+        let cx = harness::open(&mut app, move |_, _| {
+            let said = said.clone();
+            BackCrumb::new("crumb", "Kestrel", |_, _| {})
+                .props(BackCrumbProps {
+                    to: "Kestrel".into(),
+                    title: Some(TITLE.into()),
+                    unsent: Some("Retry twice".into()),
+                    ..BackCrumbProps::default()
+                })
+                .on_rename(move |title, _, _| said.borrow_mut().push(title.to_string()))
+                .into_any_element()
+        });
+        let button = harness::node(cx, Role::Button, "Rename: Add a retry");
+        harness::click(harness::middle(&button), cx);
+        assert_eq!(field(cx).node.value(), Some("Retry twice"));
+        harness::keys("enter", cx);
+        assert_eq!(*renamed.borrow(), ["Retry twice"]);
     }
 }

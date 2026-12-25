@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
+import { LONG_WORD, keepsIn } from '../../storybook/longWord'
 import { RemoveProject } from './RemoveProject'
 
 const meta = {
@@ -23,6 +24,14 @@ export const Quiet: Story = { args: { working: 0, worktrees: null } }
 export const Busy: Story = { args: { busy: true } }
 /** It didn't go: why, and Remove project stays to try again. */
 export const Failed: Story = { args: { error: 'Althar couldn’t remove the project.' } }
+
+/** A name with nowhere to break breaks where its line ends, and the dialog scrolls no way but down. */
+export const LongName: Story = {
+  args: { project: LONG_WORD },
+  play: async () => {
+    await keepsIn(await within(document.body).findByRole('dialog'))
+  },
+}
 
 /** Cancel has focus: Enter alone removes nothing. */
 export const SafeByDefault: Story = {

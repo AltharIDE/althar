@@ -2525,6 +2525,7 @@ impl Window {
         let scale_factor = platform_window.scale_factor();
         let appearance = platform_window.appearance();
         let text_system = Rc::new(WindowTextSystem::new(cx.text_system().clone()));
+        text_system.set_scale_factor(scale_factor);
         let invalidator = WindowInvalidator::new(handle.window_id());
         let active = Rc::new(Cell::new(platform_window.is_active()));
         let visibility = platform_window.visibility();
@@ -4310,6 +4311,7 @@ impl Window {
         let scale_factor = self.platform_window.scale_factor() * zoom;
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
+            self.text_system.set_scale_factor(scale_factor);
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
@@ -4741,6 +4743,7 @@ impl Window {
     pub fn set_scale_factor(&mut self, scale_factor: f32) {
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
+            self.text_system.set_scale_factor(scale_factor);
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
@@ -8177,7 +8180,7 @@ impl Window {
         cx: &mut App,
     ) -> LayoutId {
         self.invalidator.debug_assert_prepaint();
-        crate::elements::reserve_scrollbars(&mut style, self.page_zoom, cx);
+        crate::elements::reserve_scrollbars(&mut style, self.screen(), cx);
 
         cx.layout_id_buffer.clear();
         cx.layout_id_buffer.extend(children);
@@ -8200,6 +8203,14 @@ impl Window {
         (self.layout_engine.as_ref()).map_or(Size::default(), |engine| {
             engine.scroll_range(id, scale_factor)
         })
+    }
+
+    /// What it is drawn on, as its scrollbars are measured.
+    pub(crate) fn screen(&self) -> crate::elements::Screen {
+        crate::elements::Screen {
+            scale: self.scale_factor(),
+            zoom: self.page_zoom,
+        }
     }
 
     /// The room a box's scrollbars took beside its content, once it is laid out.

@@ -622,7 +622,16 @@ export const workerSetups = (
         case 'trust': {
           if (setup.phase !== 'trust' || pendingKey === undefined) return
           const kept = (await system.readFile(pendingKey.file).catch(() => null)) ?? ''
-          await system.writeFile(pendingKey.file, `${kept}${kept === '' || kept.endsWith('\n') ? '' : '\n'}${pendingKey.line}\n`)
+          // Added to its end, never written anew: one that can't be read keeps every host trusted before.
+          const { file, line } = pendingKey
+          const added = await system.appendFile(file, `${kept === '' || kept.endsWith('\n') ? '' : '\n'}${line}\n`).then(
+            () => null,
+            (error: unknown) => (error instanceof Error ? error.message : String(error)),
+          )
+          if (added !== null)
+            return go(async () => {
+              throw new Stopped('KnownHostsUnwritable', STEP.reach, words.main.app.setup.keyNotKept(file, added))
+            })
           say(words.main.app.workerSetup.trusted(setup.hostKey?.fingerprint ?? null, pendingKey.file))
           pendingKey = undefined
           return begin()
