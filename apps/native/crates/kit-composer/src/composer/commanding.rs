@@ -301,10 +301,9 @@ impl Machine {
 pub(super) fn command_words(typed: &str, picked: &Picked) -> El {
     let value = typed;
     let head = value.len() - picked.words.len();
-    let said = picked.exact.as_ref().map_or(0, |exact| {
-        picked.words.len() - picked.words.trim_start().len() + exact.name.len()
-    });
-    let (command, rest) = value.split_at((head + said).min(value.len()));
+    // As it is written, which can be longer than its name: K, the Kelvin sign, is k in small letters.
+    let said = (picked.exact.as_ref()).map_or(0, |_| picked.words.trim_end().len());
+    let (command, rest) = value.split_at(head + said);
     let ahead = picked
         .words
         .trim()

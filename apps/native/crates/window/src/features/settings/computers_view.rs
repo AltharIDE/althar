@@ -380,7 +380,7 @@ impl ComputersSection {
     fn settings(&self, around: &Around, here: &WindowWorkspace) -> Vec<AnyElement> {
         let at_once = self.at_once(around.choices, here);
         let folders = (self.folders.as_ref())
-            .and_then(|model| task_folders(model, false, around.goes, &self.workspace.id))
+            .and_then(|model| task_folders(model, false, around.goes, &self.workspace))
             .map(|folders| SettingList::new().child(folders).into_any_element());
         let parts: Vec<_> = at_once.into_iter().chain(folders).collect();
         if parts.is_empty() {
