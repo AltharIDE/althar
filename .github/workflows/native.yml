@@ -518,7 +518,7 @@ jobs:
         usage waiting waitingForPerson webReach welcome workspaceSetup workspaceTerminal workspaceTools workspaceWork
         workspaces
         thisComputer systemChanges graphicsReset
-        readAhead threadPlace zoom readAloud copiedWords conversationDay documentBeside threadStreams workSteps issueDrafts
+        readAhead threadPlace zoom readAloud copiedWords conversationDay documentBeside threadStreams workSteps issueDrafts refusedWords
         ' }}
       # Windows takes longest, and a spec that fails there waits four minutes, twice.
       words: ${{ inputs.words || '' }}
