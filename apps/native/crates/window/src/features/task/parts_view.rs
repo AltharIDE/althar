@@ -4,7 +4,6 @@
 //! comes from Add: a pull request, opened or attached, and what only its lead can take on (a worktree, a review, an issue, a
 //! page), asked of it in the person's words.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use althar_contract::{
@@ -902,40 +901,64 @@ fn note(words: impl Into<SharedString>) -> althar_kit::css::El {
 }
 
 /// A short form: one field and its button, which asks or does at once and goes back to the list.
-fn one_field(
+fn one_field(label: &'static str, button: &'static str, on: Told, done: Act) -> OneField {
+    OneField {
+        label,
+        button,
+        on,
+        done,
+    }
+}
+
+#[derive(IntoElement)]
+struct OneField {
     label: &'static str,
     button: &'static str,
     on: Told,
     done: Act,
-) -> althar_kit::css::El {
-    let typed: Rc<RefCell<String>> = Rc::default();
-    let hears = typed.clone();
-    let submit: Act = Rc::new(move |window: &mut Window, cx: &mut App| {
-        let said = typed.borrow().trim().to_owned();
-        if !said.is_empty() {
-            on(&said, window, cx);
-            done(window, cx);
-        }
-    });
-    let enters = submit.clone();
-    el(&STYLES, "form")
-        .element(
-            div()
-                .id(label)
-                .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "enter" {
-                        cx.stop_propagation();
-                        enters(window, cx);
-                    }
-                })
-                .child(
-                    Field::new((label, 0usize))
-                        .placeholder(label)
-                        .aria_label(label)
-                        .on_change(move |value, _, _| *hears.borrow_mut() = value.to_string()),
-                ),
-        )
-        .element(go("part-form-go", button, submit))
+}
+
+impl RenderOnce for OneField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let OneField {
+            label,
+            button,
+            on,
+            done,
+        } = self;
+        // Kept as the form is drawn again: its task moves while it is written in.
+        let typed = window.use_keyed_state((label, 1usize), cx, |_, _| SharedString::default());
+        let hears = typed.clone();
+        let submit: Act = Rc::new(move |window: &mut Window, cx: &mut App| {
+            let said = typed.read(cx).trim().to_owned();
+            if !said.is_empty() {
+                on(&said, window, cx);
+                done(window, cx);
+            }
+        });
+        let enters = submit.clone();
+        el(&STYLES, "form")
+            .element(
+                div()
+                    .id(label)
+                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "enter" {
+                            cx.stop_propagation();
+                            enters(window, cx);
+                        }
+                    })
+                    .child(
+                        Field::new((label, 0usize))
+                            .placeholder(label)
+                            .aria_label(label)
+                            .on_change(move |value, _, cx| {
+                                let value = value.clone();
+                                hears.update(cx, |typed, _| *typed = value);
+                            }),
+                    ),
+            )
+            .element(go("part-form-go", button, submit))
+    }
 }
 
 /// A pull request taken on: a draft of its own opened, or one attached.
@@ -991,7 +1014,7 @@ impl RenderOnce for PullRequestForm {
                         done(window, cx);
                     }),
                 )),
-            (None, Some(attach)) => form.child(one_field(t.pr_field, t.add_it, attach, done)),
+            (None, Some(attach)) => form.element(one_field(t.pr_field, t.add_it, attach, done)),
             (None, None) => form,
         }
     }
@@ -1157,5 +1180,30 @@ mod tests {
         // Its folder is here already; or the app copies none.
         assert_eq!(said(None, &copy(false)), None);
         assert_eq!(said(Some("wrk_1"), &None), None);
+    }
+
+    /// Its task moves as the lead works, and the form is drawn again with it.
+    #[test]
+    fn a_short_form_asks_with_what_was_typed_though_it_was_drawn_again_since() {
+        use althar_kit::harness;
+        use gpui_kit::Role;
+
+        let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut app = harness::app();
+        let told = asked.clone();
+        let cx = harness::open(&mut app, move |_, _| {
+            let told = told.clone();
+            let on: Told = Rc::new(move |said: &str, _: &mut Window, _: &mut App| {
+                told.borrow_mut().push(said.to_owned());
+            });
+            one_field("Which?", "Ask", on, Rc::new(|_, _| {})).into_any_element()
+        });
+        let field = harness::node(cx, Role::TextInput, "Which?");
+        harness::click(harness::middle(&field), cx);
+        cx.simulate_input("#12");
+        harness::frame(cx);
+        harness::frame(cx);
+        harness::keys("enter", cx);
+        assert_eq!(*asked.borrow(), ["#12"]);
     }
 }

@@ -696,9 +696,20 @@ impl TaskScreen {
     }
 
     /// Asks the lead, in the person's words.
-    pub fn asks_lead(&self, words: &str, cx: &mut App) {
-        self.composer
-            .update(cx, |composer, cx| composer.submit(words, false, cx));
+    pub fn asks_lead(&self, words: &str, cx: &mut Context<TaskScreen>) {
+        let Some(head) = self.model.head() else {
+            return;
+        };
+        // Said apart from the composer, where the person may be writing. With no lead working, it starts the one picked.
+        let held = head.session.as_ref().is_some_and(|session| session.held);
+        let start = (!held)
+            .then(|| self.model.chosen(&head, &self.model.items()))
+            .flatten();
+        let sending = self.model.send(words, false, start, Default::default());
+        self.model.scope().detach(async move {
+            sending.await;
+        });
+        cx.notify();
     }
 
     /// Shows `view` beside the conversation, or nothing.
