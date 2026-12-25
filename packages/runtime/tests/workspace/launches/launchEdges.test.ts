@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
@@ -64,6 +65,30 @@ describe('running the project', () => {
       mkdirSync(folder)
       yield* until(sql<{ state: string }>`SELECT state FROM processes WHERE id = ${started.id}`, ([one]) => one?.state === 'killed')
       assert.throws(() => process.kill(row.pid, 0), /ESRCH/)
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('opens a terminal in the repository of several it is asked for, by its name or slug, else the first', () =>
+    Effect.gen(function* () {
+      const folder = realpathSync(mkdtempSync(join(tmpdir(), 'althar-folder-')))
+      for (const name of ['engine', 'frontend']) {
+        const root = join(folder, name)
+        mkdirSync(root)
+        git(root, 'init', '-q', '-b', 'main')
+        writeFileSync(join(root, 'README.md'), `# ${name}\n`)
+        git(root, 'add', '.')
+        git(root, 'commit', '-q', '-m', 'Start')
+      }
+      const launches = yield* Launches
+      const { projectId } = yield* open(folder)
+      const at = (repository?: string) =>
+        Effect.map(
+          launches.terminalFolder({ projectId, taskId: null, ...(repository === undefined ? {} : { repository }) }),
+          (one) => one.path,
+        )
+      assert.strictEqual(yield* at(), join(folder, 'engine'))
+      assert.strictEqual(yield* at('frontend'), join(folder, 'frontend'))
+      assert.strictEqual(yield* at('Frontend'), join(folder, 'frontend'))
     }).pipe(Effect.provide(runtime())),
   )
 })

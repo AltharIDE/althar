@@ -17,11 +17,13 @@ export interface ConnectPanelProps {
   service: Service
   /** A connection to sign in again. */
   again?: string
+  /** The instance it is for, as a task's remote names it: a company's own server opens on its address, filled in. */
+  instanceUrl?: string
   onClose: () => void
 }
 
-export function ConnectPanel({ service, again, onClose }: ConnectPanelProps) {
-  const flow = useConnect({ service, again: again ?? null, onClose })
+export function ConnectPanel({ service, again, instanceUrl, onClose }: ConnectPanelProps) {
+  const flow = useConnect({ service, again: again ?? null, ...(instanceUrl === undefined ? {} : { instanceUrl }), onClose })
   const title = again === undefined ? text.connect(serviceName(service)) : text.again(serviceName(service))
   return (
     <SidePanel

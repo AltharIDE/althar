@@ -76,6 +76,27 @@ export const hostOf = (url: string): string => {
   }
 }
 
+/** An address with no trailing slash, its scheme and host lower case: `https://git.halyard.dev:8443/gitlab`. */
+const serverOf = (url: string): string => {
+  try {
+    const parsed = new URL(url)
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, '')}`
+  } catch {
+    return url
+  }
+}
+
+/**
+ * The way to the server an instance is, of a service's ways: the one at its very address, the path it lives under
+ * (`/gitlab`) included; else one on its host and port, where only one is.
+ */
+export const serverWayAt = (ways: ReadonlyArray<Way>, instanceUrl: string): Way | undefined => {
+  const servers = ways.filter((one) => one.kind === 'server' && one.webUrl !== null)
+  const exact = servers.find((one) => one.webUrl !== null && serverOf(one.webUrl) === serverOf(instanceUrl))
+  const onHost = servers.filter((one) => one.webUrl !== null && hostOf(one.webUrl) === hostOf(instanceUrl))
+  return exact ?? (onHost.length === 1 ? onHost[0] : undefined)
+}
+
 /** The ways in to a service, in the order they are offered, and the way to a company's own server where one can be added. */
 export const waysOf = (
   service: Service,
