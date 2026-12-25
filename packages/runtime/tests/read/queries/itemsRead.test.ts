@@ -50,6 +50,27 @@ describe('a step of the work, as its thread shows it', () => {
   })
 })
 
+describe('what a line of Althar’s is built on, as its thread shows it', () => {
+  const said = { source: 'runtime', severity: 'warning', title: 'PR #12 left the merge queue: test failed.' }
+
+  it('is told with it: its links, the ends of the logs, and the details folded under it', () => {
+    const more = {
+      links: [
+        { label: 'PR #12', url: 'https://github.com/meridian/api/pull/12' },
+        { label: 'test', url: 'https://github.com/meridian/api/runs/1', at: 32 },
+      ],
+      logs: [{ name: 'test', url: 'https://github.com/meridian/api/runs/1', log: '1 failed', missing: null }],
+      details: '$ bun install\nerror: no lockfile',
+    }
+    assert.deepInclude(contentOf('notice', { ...said, ...more }), more)
+  })
+
+  it('names none of them where the line has none, or what was kept can’t be read as one', () => {
+    for (const kept of [{}, { links: [], logs: [], details: '' }, { links: [{ label: 'PR #12' }], logs: [{}] }])
+      assert.doesNotHaveAnyKeys(contentOf('notice', { ...said, ...kept }), ['links', 'logs', 'details'])
+  })
+})
+
 describe('a repository’s setup, as its thread shows it', () => {
   it('says how it ended: when, its code, whether it ran out of time or was stopped, and its last line', () => {
     assert.deepStrictEqual(
