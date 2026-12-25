@@ -1,6 +1,9 @@
 //! A conversation and its composer as one scope of motion (the renderer's `MessageMotion`): a message sent travels from
 //! the composer's queue into the thread, and back where it is taken again.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
+
 use althar_kit::motion::message_motion::MessageMotion;
 use gpui_kit::{IntoElement, SharedString};
 
@@ -15,6 +18,14 @@ pub fn messages_of<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Vec<Share
             _ => None,
         })
         .collect()
+}
+
+/// What the messages' places stand on beside which there are: the thread's items, the presses shown on them and what is
+/// pending, as the renderer's `version` has them. Not a word streamed, nor a second ticking.
+pub fn stands_on<I>(items: &Rc<I>, heard: u64, pending: bool) -> u64 {
+    let mut hashed = DefaultHasher::new();
+    (Rc::as_ptr(items).addr(), heard, pending).hash(&mut hashed);
+    hashed.finish()
 }
 
 /// `face`, holding the messages of `thread`, which move by `said`, and its composer's queue. Another thread in its place

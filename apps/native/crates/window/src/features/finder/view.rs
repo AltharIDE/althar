@@ -27,9 +27,10 @@ use althar_kit::theme::{ActiveTheme as _, colour};
 use althar_kit_chrome::finder::Layered;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, FontWeight, HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled,
-    StyledText, Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, Window, anchored, deferred, div, point,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::finder::{Chip, ChipFrom, End, Fact, FactStyle, Piece, Row, Section, Shown, Status};
@@ -52,8 +53,8 @@ pub enum FinderIntent {
     /// End.
     Last,
     Enter,
-    /// A row pressed.
-    Pick(usize),
+    /// A row pressed, by its key.
+    Pick(String),
     /// The pointer moved onto a row.
     Hover(usize),
     /// A press outside the box.
@@ -90,6 +91,8 @@ pub type On = Rc<dyn Fn(FinderIntent, &mut Window, &mut App)>;
 /// What the model gives a view.
 pub struct FinderShown<'a> {
     pub shown: &'a Shown,
+    /// Whether its box takes the keys as it opens.
+    pub takes_keys: bool,
 }
 
 /// The box's width and the room over it, as the renderer's `Box` sets them (`width={660}`).
@@ -101,6 +104,7 @@ const HEIGHT: f32 = 540.0;
 pub fn finder(shown: &FinderShown<'_>, on: On) -> AnyElement {
     Finder {
         shown: shown.shown.clone(),
+        takes_keys: shown.takes_keys,
         on,
     }
     .into_any_element()
@@ -109,6 +113,7 @@ pub fn finder(shown: &FinderShown<'_>, on: On) -> AnyElement {
 #[derive(IntoElement)]
 struct Finder {
     shown: Shown,
+    takes_keys: bool,
     on: On,
 }
 
@@ -213,6 +218,7 @@ fn stand(stand: &super::model::Stand) -> El {
 /// One row: its icon, its name with what matched darker, quieter facts, where it stands and its key.
 fn row_of(index: usize, row: &Row, on: &On, morph: &Morph, cx: &App) -> El {
     let (pressed, hovered, selected) = (on.clone(), on.clone(), row.selected);
+    let key = row.key.clone();
     let reveal = morph.reveal.clone();
     let end = row.end.iter().map(|end| match end {
         End::Key(key) => El::new().element(Kbd::new(SharedString::from(key.clone()))),
@@ -246,7 +252,8 @@ fn row_of(index: usize, row: &Row, on: &On, morph: &Morph, cx: &App) -> El {
         .style("background", "transparent")
         .attr("role", "option")
         .on(div()
-            .id((SharedString::from("finder-row"), index))
+            // Known by what it is, not by its place: one that takes another's place under a press isn't opened by it.
+            .id((ElementId::from("finder-row"), row.key.clone()))
             .role(Role::ListBoxOption)
             .aria_label(SharedString::from(row.label.clone()))
             .aria_selected(selected)
@@ -257,7 +264,9 @@ fn row_of(index: usize, row: &Row, on: &On, morph: &Morph, cx: &App) -> El {
                     hovered(FinderIntent::Hover(index), window, cx);
                 }
             })
-            .on_click(move |_, window, cx| pressed(FinderIntent::Pick(index), window, cx)))
+            .on_click(move |_, window, cx| {
+                pressed(FinderIntent::Pick(key.clone()), window, cx);
+            }))
         .finish(move |row| {
             let row = row
                 .aria(Aria {
@@ -311,7 +320,7 @@ fn row_of(index: usize, row: &Row, on: &On, morph: &Morph, cx: &App) -> El {
 fn section_of(section: &Section, first: usize, on: &On, morph: &Morph, cx: &App) -> El {
     El::new()
         .on(div()
-            .id((SharedString::from("finder-section"), first))
+            .id((ElementId::from("finder-section"), section.key.clone()))
             .role(Role::Group))
         .observed()
         .children(section.label.as_ref().map(|label| {
@@ -433,7 +442,13 @@ fn chip_of(chip: &Chip, places: Option<&Morph>, pill: Option<f32>) -> El {
 }
 
 /// The box: the field, and what it lists.
-fn box_of(shown: &Shown, on: &On, morph: &Morph, window: &mut Window, cx: &mut App) -> AnyElement {
+fn box_of(
+    (shown, takes_keys): (&Shown, bool),
+    on: &On,
+    morph: &Morph,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let viewport = window.viewport_size();
     let mut first = 0;
     let sections: Vec<El> = (shown.sections.iter())
@@ -495,6 +510,7 @@ fn box_of(shown: &Shown, on: &On, morph: &Morph, window: &mut Window, cx: &mut A
         moved(div().min_w_0().child(chip), arriving).origin(point(0., 0.5))
     });
     let field = morph.beside(Typing {
+        takes_keys,
         words: shown.field.clone(),
         placeholder: shown.placeholder.clone(),
         on: on.clone(),
@@ -590,6 +606,7 @@ impl Ended {
 /// The field, a component of its own: it gives its words to the field it draws, whose state GPUI keeps by where it is.
 #[derive(IntoElement)]
 struct Typing {
+    takes_keys: bool,
     words: String,
     placeholder: String,
     on: On,
@@ -623,6 +640,8 @@ impl RenderOnce for Typing {
             .use_keyed_state("finder-focus", cx, |_, _| Rc::new(Cell::new(true)))
             .read(cx)
             .clone();
+        // Not taken where it isn't to: as if it had been already.
+        focus.set(focus.get() && self.takes_keys);
         let typing = self.on;
         Field::new(id)
             .spell_check(false)
@@ -692,7 +711,7 @@ fn keys_of(
 impl RenderOnce for Finder {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let shown = self.shown;
-        let on = self.on;
+        let (on, takes_keys) = (self.on, self.takes_keys);
         let viewport = window.viewport_size();
         let morph = window
             .use_keyed_state("finder-morph", cx, |_, _| {
@@ -715,7 +734,7 @@ impl RenderOnce for Finder {
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(box_of(&shown, &on, &morph, window, cx))
+                .child(box_of((&shown, takes_keys), &on, &morph, window, cx))
         });
         let flying = morph.flying(
             |chip, pill| chip_of(chip, None, Some(pill)).into_any_element(),
@@ -778,7 +797,129 @@ impl RenderOnce for Finder {
 
 #[cfg(test)]
 mod tests {
-    use super::in_a_line;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui_kit::{
+        AppContext as _, Context, IntoElement, Modifiers, MouseButton, Render, TestAppContext,
+        VisualTestContext, Window, point, px, size,
+    };
+
+    use super::super::finder::{Piece, Row, Section, Shown};
+    use super::super::model::IconName;
+    use super::{FinderIntent, FinderShown, On, finder, in_a_line};
+
+    /// The finder over a list of these rows.
+    struct Listing {
+        rows: Vec<&'static str>,
+        on: On,
+    }
+
+    impl Render for Listing {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Listing>) -> impl IntoElement {
+            let rows = (self.rows.iter())
+                .map(|title| Row {
+                    key: format!("task:{title}"),
+                    label: (*title).to_owned(),
+                    icon: IconName::Work,
+                    title: vec![Piece::Plain((*title).to_owned())],
+                    facts: Vec::new(),
+                    stand: None,
+                    end: Vec::new(),
+                    passage: None,
+                    danger: false,
+                    top: false,
+                    selected: false,
+                })
+                .collect();
+            let shown = Shown {
+                label: "Finder",
+                results_label: "Results",
+                field: String::new(),
+                placeholder: String::new(),
+                chip: None,
+                hint: None,
+                status: None,
+                ranking_failed: false,
+                quiet: None,
+                sections: vec![Section {
+                    key: "tasks".to_owned(),
+                    label: None,
+                    rows,
+                }],
+                selected: None,
+                acting: false,
+                closed: false,
+                went: None,
+                notice: None,
+            };
+            let shown = FinderShown {
+                shown: &shown,
+                takes_keys: true,
+            };
+            finder(&shown, self.on.clone())
+        }
+    }
+
+    /// Results come as they are found, a second apart while the index fills in: a press that began on a row opens that row
+    /// or nothing, never the one that took its place meanwhile, as the web's, whose rows are known by what they are.
+    #[gpui_kit::test]
+    fn a_press_opens_the_row_it_began_on_or_none(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::styles::register();
+            gpui_kit::base::init(cx);
+            althar_kit::Theme::set(althar_kit::Appearance::Light, cx);
+        });
+        let picked: Rc<RefCell<Vec<FinderIntent>>> = Rc::default();
+        let hears = picked.clone();
+        let on: On = Rc::new(move |intent, _, _| {
+            if matches!(intent, FinderIntent::Pick(_)) {
+                hears.borrow_mut().push(intent);
+            }
+        });
+        let mut listing = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| Listing {
+                rows: vec!["Stop the task", "Open the task"],
+                on,
+            });
+            listing = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let listing = listing.expect("the finder");
+        cx.simulate_resize(size(px(900.), px(700.)));
+        let draw = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        };
+        draw(cx);
+        // Where a press opens the second row.
+        let mut seen = Vec::new();
+        for y in (90..400).step_by(4) {
+            let at = point(px(450.), px(y as f32));
+            cx.simulate_click(at, Modifiers::none());
+            seen.extend(picked.take().pop().map(|intent| (at, intent)));
+        }
+        let (_, first) = seen.first().expect("a row that opens").clone();
+        let (at, _) = seen
+            .iter()
+            .find(|(_, intent)| *intent != first)
+            .expect("the second row")
+            .clone();
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        listing.update(cx, |listing, cx| {
+            listing.rows.insert(0, "Another");
+            cx.notify();
+        });
+        draw(cx);
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        assert!(picked.borrow().is_empty(), "{:?}", picked.borrow());
+        // Where the list stood still, it opens.
+        cx.simulate_click(at, Modifiers::none());
+        assert_eq!(picked.borrow().len(), 1);
+    }
 
     /// A message of several paragraphs is a line in the results, its matched words where they are.
     #[test]

@@ -924,6 +924,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    drawn over the window (a popover's content) has the part that put it there drawn, not all, and a focus that moved as a
    frame was drawn has drawn what asked where it is (`Window::draw_what_changed`). A handler that tells of one change and
    then asks for another nothing sees, as a `Cell`, has to update an entity or ask for all (`refresh_whole`).
+   What a handler puts off, and each that waits for the next frame, begins as a handler of its own, and has told nothing yet.
 218. **A sign drawn before its letters is where they start, on a Mac too** (`gpui`, `gpui_platform_apple`). CoreText names the
     vowel sign of क्षि by its own place and draws it first, so words selected from their line's left edge were copied
     without its letters. Each glyph of what reads from the left is now at no later a place than those drawn after it, as
@@ -936,6 +937,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 220. **What is under a group that fades is seen through what it holds** (`gpui`). A renderer that keeps its last frame (184)
     draws again the squares whose drawing changed, and what is under an opaque box is left out, as hidden. In a group that
     fades as one it shows through all of it, so a change there was never drawn. An opaque box hides nothing in one.
+221. **A window that can't be drawn from its first frame is given up too** (`gpui`). A window is drawn once as it opens,
+    outside the update that hears of a panic. One there ended the opening: what opened it waited for ever, and an app that
+    goes on after panics was never told. It is caught as any other is: the app is told, the window closes, and what opened
+    it goes on.
 222. **A long line of figures costs its length to shape** (`cosmic-text`). The letter-spacing after a figure goes by the script
     of the letter before it (patch 195), looked for back to the start of the line, for each figure in it: the first field of
     several lines an app draws finds its font's widths by a line of thousands of one, and took 300 ms, between the press that

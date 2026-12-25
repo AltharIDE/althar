@@ -161,6 +161,8 @@ pub fn when_of(card: &SmallChangeItemContent, reviewed: bool) -> When {
 pub struct Pressed {
     /// When its review reads, chosen: until the card says otherwise than it did (`was`).
     chosen: Option<(When, When)>,
+    /// Which choice it is, of those made: an earlier one's refusal leaves it.
+    choice: u64,
     /// The steps of its team they saved, each with what was read of it then: until a read of its own says it, or says
     /// something else, so a later change of lead doesn't hide behind it.
     lead: Option<Saved>,
@@ -382,10 +384,13 @@ impl SmallChanges {
         }
         let task = card.task_id.clone();
         let was = when_of(card, shown.reviewer.is_some());
+        let mut choice = 0;
         self.0.pressed.update(|pressed| {
             let one = pressed.entry(task.clone()).or_default();
             one.error = None;
             one.chosen = Some((next, was));
+            one.choice += 1;
+            choice = one.choice;
         });
         let ruled_out = card
             .after_merge
@@ -420,7 +425,9 @@ impl SmallChanges {
             if let Err(failed) = sent {
                 pressed.update(|pressed| {
                     let one = pressed.entry(id).or_default();
-                    one.chosen = None;
+                    if one.choice == choice {
+                        one.chosen = None;
+                    }
                     one.error = Some(failed.words());
                 });
             }
