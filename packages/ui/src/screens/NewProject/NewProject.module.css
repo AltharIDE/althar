@@ -33,6 +33,7 @@
   width: 100%;
   max-width: 380px;
   margin-top: -60px;
+  min-width: 0;
 }
 .mark,
 .blank {
