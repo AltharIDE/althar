@@ -1831,6 +1831,9 @@ pub struct Window {
         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
+    /// Whether the frame drawn last was for a key let go of, not to be shown yet, and asked for another as it was drawn: it
+    /// is shown before that one is drawn ([`Window::dispatch_key_event`]).
+    unshown: Rc<Cell<bool>>,
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
@@ -2540,6 +2543,7 @@ impl Window {
         profiler::journal::record_window_visibility(handle.window_id(), visibility);
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
+        let unshown = Rc::new(Cell::new(false));
         let scene_animation_interval = Rc::new(Cell::new(None::<Duration>));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
         let input_rate_tracker = Rc::new(RefCell::new(InputRateTracker::default()));
@@ -2706,6 +2710,7 @@ impl Window {
             let invalidator = invalidator.clone();
             let active = active.clone();
             let needs_present = needs_present.clone();
+            let unshown = unshown.clone();
             let scene_animation_interval = scene_animation_interval.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
@@ -2847,7 +2852,12 @@ impl Window {
                 }
 
                 let frame_began = Instant::now();
-                let pending_next_frame_callbacks = next_frame_callbacks.take();
+                // What it asked for as it was drawn is for the frame after it.
+                let shows_it = unshown.take() && needs_present.get() && !force_render;
+                let pending_next_frame_callbacks = match shows_it {
+                    true => Vec::new(),
+                    false => next_frame_callbacks.take(),
+                };
                 if !pending_next_frame_callbacks.is_empty() {
                     handle
                         .update(&mut cx, |_, window, cx| {
@@ -2862,7 +2872,7 @@ impl Window {
                         .log_err();
                 }
 
-                let should_draw = invalidator.is_dirty() || force_render;
+                let should_draw = (invalidator.is_dirty() || force_render) && !shows_it;
                 let needs_present = request_frame_options.require_presentation
                     || needs_present.get()
                     || scene_animation_interval.get().is_some()
@@ -3322,6 +3332,7 @@ impl Window {
             visibility_observers: SingleSubscriberSet::new(),
             hovered,
             needs_present,
+            unshown,
             scene_animation_interval,
             scene_clock: (cx.background_executor().clone(), cx.synced_animation_epoch),
             held: Default::default(),
@@ -9407,8 +9418,15 @@ impl Window {
     }
 
     fn dispatch_key_event(&mut self, event: &dyn Any, cx: &mut App) {
-        if self.invalidator.is_dirty() {
+        // A key let go of brings nothing new to draw, and comes right after the press where a person is quick or a tool
+        // presses it: the frame drawn to hear it is the press', and is shown as it is, with no wait for what it asked to be
+        // drawn after it; nor is another drawn for the next key let go of.
+        let let_go = event.is::<crate::KeyUpEvent>() || event.is::<ModifiersChangedEvent>();
+        if self.invalidator.is_dirty() && !(let_go && self.unshown.get()) {
             self.draw(cx).clear(cx);
+            let more =
+                self.invalidator.is_dirty() || !self.next_frame_callbacks.borrow().is_empty();
+            self.unshown.set(let_go && more && self.needs_present.get());
         }
 
         let node_id = self.focus_node_id_in_rendered_frame(self.focus);
@@ -13357,6 +13375,62 @@ mod tests {
             test_window.frame_scheduled(),
             "a rendered scene awaiting presentation must wake the render loop"
         );
+    }
+
+    /// A view that asks for a second frame as its first is drawn, as one laid out by a size it has just been told does.
+    struct Asks {
+        again: Rc<Cell<bool>>,
+        drawn: Rc<Cell<usize>>,
+    }
+
+    impl Render for Asks {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.drawn.set(self.drawn.get() + 1);
+            if self.again.take() {
+                window.refresh();
+            }
+            Empty
+        }
+    }
+
+    /// A key pressed and let go of before a frame: what the press changed is drawn to hear the key let go of, and is shown
+    /// then, before what it asked for is drawn after it, however many keys are let go of.
+    #[gpui::test]
+    fn what_a_key_pressed_shows_before_what_it_asked_for_is_drawn(cx: &mut TestAppContext) {
+        let (again, drawn) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
+        let window = cx.add_window({
+            let (again, drawn) = (again.clone(), drawn.clone());
+            |_, _| Asks { again, drawn }
+        });
+        // One that isn't in front is shown fewer frames.
+        cx.update_window(window.into(), |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        let test_window = cx.test_window(window.into());
+        while test_window.simulate_scheduled_frame() {}
+        let shown = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, _| window.frames_presented())
+                .unwrap()
+        };
+        // As an app runs: a test's own draws each window at the end of an update.
+        let mode = cx.update(|cx| std::mem::replace(&mut cx.mode, crate::GpuiMode::Production));
+        let was = shown(cx);
+        drawn.set(0);
+        cx.update_window(window.into(), |_, window, cx| {
+            again.set(true);
+            window.refresh_whole();
+            for key in ["plus", "a"] {
+                let keystroke = Keystroke::parse(key).unwrap();
+                window.dispatch_event(PlatformInput::KeyUp(crate::KeyUpEvent { keystroke }), cx);
+            }
+        })
+        .unwrap();
+        assert_eq!((drawn.get(), shown(cx)), (1, was));
+        assert!(test_window.simulate_scheduled_frame());
+        assert_eq!((drawn.get(), shown(cx)), (1, was + 1), "shown as it is");
+        assert!(test_window.simulate_scheduled_frame());
+        assert_eq!((drawn.get(), shown(cx)), (2, was + 2), "then what it asked");
+        cx.update(|cx| cx.mode = mode);
     }
 
     /// Rows to tab through, in a box that shows a few of them.

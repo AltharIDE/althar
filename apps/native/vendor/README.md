@@ -949,6 +949,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     blur in it was drawn whole where a software renderer keeps its last (184), so a card on frosted ground had the window
     drawn again for each frame it came in by. A blur shows what is under its own box alone: that is drawn again, whole, where
     anything in it changed, and what is opaque over it hides no change under it.
+224. **What a key pressed shows before what it asked for is drawn** (`gpui`). A key let go of before the frame its press asked
+    for has the window drawn, to be heard by what is there now. That frame wasn't shown, and where it asked for another as
+    it was drawn, the other was drawn in its place: text made larger showed after two drawings of the window, now and then.
+    It is shown first, and no other is drawn for the next key let go of.
+225. **What draws a blur is kept for a minute** (`gpui_renderer_wgpu`), rather than ten seconds: some 2 MB, where making it
+    again costs the frame that needs it some 70 ms.
 
 ### What the patches don't do yet
 
