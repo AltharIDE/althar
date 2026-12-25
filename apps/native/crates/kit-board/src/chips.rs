@@ -22,6 +22,7 @@ use std::{cell::Cell, rc::Rc};
 use althar_kit::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, Live},
+    control::own_ids,
     css::{El, Module, el},
     foundations::{BrandMark, CodeHost, Icon, IconName},
     observe::Observe as _,
@@ -233,11 +234,9 @@ impl Styled for FileChips {
 impl RenderOnce for FileChips {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let tokens = cx.theme().tokens;
-        let rows: Vec<El> = self
-            .files
-            .into_iter()
-            .map(|file| {
-                let id = ElementId::from((self.id.clone(), file.path.clone()));
+        let ids = own_ids(&self.id, "file", self.files.iter().map(|file| &file.path));
+        let rows: Vec<El> = (self.files.into_iter().zip(ids))
+            .map(|(file, id)| {
                 el(&STYLES, "chip")
                     .tag("li")
                     .on(div().id(id.clone()).role(Role::ListItem))
