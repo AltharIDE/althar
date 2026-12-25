@@ -21,6 +21,9 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 - Ctrl+Backspace, Ctrl and an arrow and a double press take one character of Chinese or Japanese, where Chromium takes a word
   (だけ): ICU's list of them is 2 MB, 1.3 MB in the download. No line breaks by it. [the person's to decide]
+- A word longer than its line may break a letter sooner or later than in Chromium, which measures the letter at the break by
+  itself, and native with its kerning to the next. No other word is touched. [to do: shape the line's end again, in GPUI's
+  wrapping and the kit's inline text]
 - H.264 and AAC, so most .mp4 and .m4a files don't play ([shell.md](shell.md)): a licence. [the person's to decide]
 - On Linux, an Arabic name set semibold is drawn in the system font's bold, where Electron's is lighter. [engine]
 
