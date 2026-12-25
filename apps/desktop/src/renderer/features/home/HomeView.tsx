@@ -163,6 +163,8 @@ export function HomeView({
   const now = useNow(true, MINUTE)
   // Calls answered here: each stays its line, quiet, where it was, until the person leaves.
   const [answered, setAnswered] = useState<ReadonlyArray<AnsweredCall>>([])
+  // What the person wrote with a no that didn't go through, by its call: there again to send.
+  const [unsent, setUnsent] = useState<ReadonlyMap<string, string>>(new Map())
   // Ready changes merged from their lines here: each stays its line while its merge is under way, its Merge answering the press.
   const [mergedHere, setMergedHere] = useState<ReadonlySet<string>>(new Set())
   // The home's screen is kept while the person is elsewhere: leaving is when those lines go.
@@ -234,9 +236,12 @@ export function HomeView({
 
   const answer = (call: HomeCall, reply: Reply) => {
     setAnswered((now) => [...now, { call, reply }])
-    // One whose answer didn't go through comes back, with what went wrong.
+    // One whose answer didn't go through comes back, with what went wrong and what the person wrote with it.
     void model.answer(call.id, reply.decision, reply.reason, reply.always).then((through) => {
-      if (!through) setAnswered((now) => now.filter((one) => one.call.id !== call.id))
+      if (through) return
+      const { reason } = reply
+      setUnsent((now) => new Map([...now].filter(([id]) => id !== call.id).concat(reason ? [[call.id, reason]] : [])))
+      setAnswered((now) => now.filter((one) => one.call.id !== call.id))
     })
   }
 
@@ -267,7 +272,15 @@ export function HomeView({
       onAnswer: (call, _project, decision) => answer(call, { decision }),
       // Every answer the call offers (ADR-018): Deny and Allow once, the rest in a menu beside them.
       answers: (call, project) => (
-        <PermissionAnswers request={permissionOf(call)} project={project.name} onAnswer={(given) => answer(call, replyOf(given))} />
+        <PermissionAnswers
+          request={{
+            ...permissionOf(call),
+            memory: `permission:${call.id}`,
+            ...(unsent.has(call.id) ? { unsent: unsent.get(call.id) ?? '' } : {}),
+          }}
+          project={project.name}
+          onAnswer={(given) => answer(call, replyOf(given))}
+        />
       ),
       onNext: doNext,
       doing,

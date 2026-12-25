@@ -733,3 +733,44 @@ fn asked_it_folds_to_a_line_once_said() {
         assert!(shows("Morning review · Every weekday at 9:00", cx));
     }
 }
+
+/// Edited and not done, it is there again as the card is: scrolled far from, the card isn't drawn.
+#[test]
+fn a_prompt_half_edited_is_there_again_as_the_card_is_drawn_again() {
+    let shown = Rc::new(std::cell::Cell::new(true));
+    let shows = shown.clone();
+    let mut app = app();
+    let cx = open(&mut app, move |_, _| {
+        if !shows.get() {
+            return div().into_any_element();
+        }
+        let props = AutomationCardProps {
+            prompt: "Look.".into(),
+            memory: Some("automation:1".into()),
+            ..AutomationCardProps::default()
+        };
+        AutomationCard::new("card", props, |_, _, _| div().into_any_element())
+            .on_prompt_change(|_, _, _| {})
+            .into_any_element()
+    });
+    let t = &althar_words::words().kit.coordinator.automation_card;
+    press(Role::Button, t.edit, cx);
+    let field = |cx: &mut VisualTestContext| {
+        let all = cx.update(|window, _| althar_kit::observe::nodes(window));
+        let found = all
+            .into_iter()
+            .find(|one| one.node.label() == Some(t.prompt_label));
+        found.expect("its field")
+    };
+    let at = field(cx).bounds.center();
+    cx.simulate_click(at, Modifiers::none());
+    cx.simulate_input("Also ");
+    settle(cx);
+    let was = field(cx).node.value().map(str::to_owned);
+    assert_ne!(was.as_deref(), Some("Look."));
+    for show in [false, true] {
+        shown.set(show);
+        settle(cx);
+    }
+    assert_eq!(field(cx).node.value(), was.as_deref());
+}

@@ -447,6 +447,22 @@ component is done in `totals` when every story is ported and every case of it
 passes or is accepted. Run the comparison over everything first: the ledger
 counts only the cases the last comparison compared.
 
+## Parity
+What Electron's app is made of, each with where the native app has it, read
+from the code of both and never from a plan: `ledger/parity.ts` lists the
+channels between Electron's window and its main process (`ledger/channels.ts`
+says each one's counterpart and what reaches it), every class and `@keyframes`
+of the style modules both apps draw from (one no Rust names is a part or a
+state native may never draw; `ledger/drawn.ts` says how those few are), the
+screens, the settings and the keys each part answers. `parity.test.ts` fails
+where one has no place in native, so what Electron gains, native owes.
+
+What a test or a picture reaches is measured. With `ALTHAR_REACHED` naming a
+file, a build with the driver, or the gallery, writes there each class it
+draws. `bun conformance/ledger/parity.ts --specs <a file for each spec>
+--stories <the gallery's>` writes `parity.json`: the specs that draw each
+module, and the classes nothing has drawn.
+
 ## Whole windows
 
 The stories hold the parts; `windows/` holds the apps put together. It seeds one home with the specs' fake agents and

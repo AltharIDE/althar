@@ -36,6 +36,7 @@ use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::composer::open_coordinator::{Coordinators, Said};
 use crate::shared::items::model::{Message, Sendings, with_queued};
 use crate::shared::tasks::aside_title;
+use crate::shared::unsent::Unsent;
 use crate::shared::words::ago;
 
 /// How long an archive the runtime took waits for the board to say so, before the board is believed again, in ms.
@@ -145,6 +146,8 @@ struct Inner {
     _holds: RefCell<Holds>,
     sendings: RefCell<Sendings>,
     core: State<Core>,
+    /// Titles that didn't hold, by task.
+    unsent: Unsent,
 }
 
 /// The chats of a place, and the chat open.
@@ -234,6 +237,7 @@ impl ChatsModel {
                 _holds: RefCell::new(holds),
                 sendings: RefCell::new(Sendings::default()),
                 core: State::new(Core::default(), scope),
+                unsent: Unsent::new(scope),
             }),
         }
     }
@@ -592,6 +596,7 @@ impl ChatsModel {
         }
         self.inner.core.update(|core| core.failed = None);
         let was = self.title_of(task_id);
+        let sending = self.inner.unsent.say(task_id, title);
         let send = self
             .inner
             .workspace
@@ -625,9 +630,15 @@ impl ChatsModel {
                             .retain(|(one, title)| !(one == &back_id && title == &back_name));
                         core.failed = Some(chats_text().rename_failed(&was, &failed.words()));
                     });
+                    sending.went(false);
                 },
             ),
         );
+    }
+
+    /// The title the person gave a chat that didn't go through, to rename it from.
+    pub fn title_unsent(&self, task_id: &str) -> Option<String> {
+        self.inner.unsent.of(task_id)
     }
 
     /// Archives a chat: at once, taken back where the runtime refuses; the one open goes back to the home, or `then`
@@ -846,8 +857,17 @@ impl ChatsModel {
                         core.start_failed = Some(chats_text().start_failed(&failed.words()));
                         core.open.clone()
                     });
+                    // What the person wrote in it meanwhile comes back with the words it began with, after them: its own
+                    // composer goes with it.
+                    let meanwhile = draft_key::chat(&back_id);
+                    let written = back.drafts.text(&meanwhile);
+                    let words = match written.trim().is_empty() {
+                        true => back_words,
+                        false => with_queued(&back_words, &written),
+                    };
+                    back.drafts.sent(&meanwhile);
                     back.drafts
-                        .set_text(draft_key::HOME, |now| with_queued(now, &back_words));
+                        .set_text(draft_key::HOME, |now| with_queued(now, &words));
                     if open.as_deref() == Some(back_id.as_str()) {
                         (back.ways.on_back)();
                     }

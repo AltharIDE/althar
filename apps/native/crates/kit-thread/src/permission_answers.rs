@@ -8,6 +8,7 @@
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
+use althar_kit::half_written::half_written;
 use althar_kit::{
     css::{Module, el},
     foundations::{
@@ -193,8 +194,13 @@ impl RenderOnce for PermissionAnswers {
         } = self;
         let child =
             |what: &str| ElementId::NamedChild(Arc::new(id.clone()), what.to_owned().into());
-        let kept = window.use_keyed_state(child("kept"), cx, |_, _| Kept::default());
         let request = Rc::new(props.request);
+        let unsent = request.unsent.clone();
+        let kept = window.use_keyed_state(child("kept"), cx, |_, _| Kept {
+            noting: unsent.is_some()
+                || half_written::<SharedString>(request.memory.as_ref()).is_some(),
+            ..Kept::default()
+        });
         let answer = move |answer: PermissionAnswer, window: &mut Window, cx: &mut App| {
             if let Some(on) = &on_answer {
                 on(answer, window, cx);
@@ -221,6 +227,10 @@ impl RenderOnce for PermissionAnswers {
                 submit: Some(t.note.submit.into()),
                 ..NoteFormText::default()
             });
+            if let Some(unsent) = unsent {
+                note = note.unsent(unsent);
+            }
+            note = note.memory(request.memory.clone());
             // `.noting > form`: the form takes the row
             note.style().flex_grow = Some(1.);
             note.style().flex_shrink = Some(1.);
@@ -506,6 +516,24 @@ mod tests {
                 *log.borrow(),
                 [format!(
                     r#"{{"decision":"deny_always","cmd":"{CMD}","scope":"exact"}}"#
+                )]
+            );
+        }
+
+        #[test]
+        fn a_note_that_did_not_go_through_is_there_again() {
+            let log = Log::default();
+            let mut app = app();
+            let again = PermissionRequest {
+                unsent: Some("Use the snapshot".into()),
+                ..staging("")
+            };
+            let cx = open(&mut app, shown(again, &log));
+            press(Role::Button, "Deny", cx);
+            assert_eq!(
+                *log.borrow(),
+                [format!(
+                    r#"{{"decision":"deny","cmd":"{CMD}","note":"Use the snapshot"}}"#
                 )]
             );
         }

@@ -114,6 +114,8 @@ fn a_change_refused_comes_back_and_says_why() {
     opened.runtime.run();
     assert_eq!(names(&model), ["main", "work"]);
     assert_eq!(model.error().as_deref(), Some("Not that name."));
+    assert_eq!(model.name_unsent("acc_work").as_deref(), Some("x"));
+    assert_eq!(model.name_unsent("acc_main"), None);
 }
 
 #[test]

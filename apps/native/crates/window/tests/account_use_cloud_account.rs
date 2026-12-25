@@ -187,6 +187,39 @@ fn shows_a_new_name_at_once_then_as_the_cloud_kept_it() {
 }
 
 #[test]
+fn an_answer_to_an_earlier_change_puts_nothing_back_over_a_later_one() {
+    let m = mount(|opened| {
+        opened.calls.hold("ChangeCloudProfile");
+        opened.calls.answer("ChangeCloudProfile", |_| {
+            Ok(
+                serde_json::to_value(person(Some("act_1"), "Mara O.", "mara@kestrel.dev", "mara"))
+                    .unwrap(),
+            )
+        });
+    });
+    m.model.set_name("Mara O.");
+    m.model.set_handle("mara-o");
+    m.run();
+    assert!(m.opened.calls.let_go("ChangeCloudProfile"));
+    m.run();
+    assert_eq!(m.kept().handle.as_deref(), Some("mara-o"));
+    // Refused, the first name says nothing of the second.
+    refuse_with(&m.opened, "ChangeCloudProfile", "unreachable");
+    m.model.set_name("Mara");
+    m.model.set_name("Mara Jr");
+    m.run();
+    assert!(m.opened.calls.let_go("ChangeCloudProfile"));
+    assert!(m.opened.calls.let_go("ChangeCloudProfile"));
+    m.run();
+    assert_eq!(m.kept().name, "Mara Jr");
+    assert_eq!(m.model.problems().name, None);
+    // The last of them, refused, says why.
+    assert!(m.opened.calls.let_go("ChangeCloudProfile"));
+    m.run();
+    assert!(m.model.problems().name.is_some());
+}
+
+#[test]
 fn refuses_a_picture_it_cant_send_and_sends_nothing() {
     let m = mount(|_| ());
     let file = |media_type: &str, size: usize| Picture {
@@ -565,4 +598,15 @@ fn names_a_place_by_what_it_is_where_its_device_isnt_said_and_how_it_signed_in_o
 #[test]
 fn says_no_day_for_one_it_cant_read() {
     assert_eq!(day_of("not a day", false, now()), "");
+}
+
+#[test]
+fn a_name_and_a_handle_refused_are_there_again_to_send() {
+    let m = mount(|opened| refuse_with(opened, "ChangeCloudProfile", "unreachable"));
+    m.model.set_name("Mara O.");
+    m.run();
+    m.model.set_handle("taken");
+    m.run();
+    assert_eq!(m.model.profile_unsent("name").as_deref(), Some("Mara O."));
+    assert_eq!(m.model.profile_unsent("handle").as_deref(), Some("taken"));
 }

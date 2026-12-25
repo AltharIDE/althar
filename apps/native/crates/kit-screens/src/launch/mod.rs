@@ -78,6 +78,8 @@ struct Playing {
     /// When it opened: in the opening's own time, or, opening at once, in ms since it began.
     opened: Option<f64>,
     done: bool,
+    /// Its pictures were let go.
+    gone: bool,
 }
 
 /// What a frame of it shows.
@@ -132,23 +134,32 @@ impl RenderOnce for Launch {
             ready: None,
             opened: None,
             done: false,
+            gone: false,
         });
         let (frame, at_once) = playing.update(cx, |playing, _| {
             // Known to have something to come back to only once it is ready, it opens at once from there.
             playing.quick |= at_once && playing.opened.is_none();
             (playing.frame(self.ready, now), playing.quick)
         });
-        let Some(frame) = frame else {
-            return div().absolute().into_any_element();
-        };
-        window.request_animation_frame();
-        if frame.opens {
-            arrive::opens(window, cx);
-        }
         let theme = cx.theme().tokens;
         let (paper, live) = (colour(theme.n_2), colour(theme.live));
         let viewport = window.viewport_size();
         let size = (f32::from(viewport.width), f32::from(viewport.height));
+        let Some(frame) = frame else {
+            // Over: what it drew is let go, as it isn't drawn again.
+            if !playing.update(cx, |playing, _| std::mem::replace(&mut playing.gone, true)) {
+                LightFrame::let_go(cx);
+                Picture::let_go([drawing(SETTLED, None, size, live).0.as_str()], cx);
+            }
+            return div().absolute().into_any_element();
+        };
+        // At once, the mark is set and nothing moves until what is behind it is ready, which draws it again.
+        if !at_once || self.ready || frame.opened.is_some() {
+            window.request_animation_frame();
+        }
+        if frame.opens {
+            arrive::opens(window, cx);
+        }
         let veil = div().absolute().inset_0().overflow_hidden();
         if at_once {
             let shown = (frame.opened).map_or(1., |opened| quick_at(frame.t - opened));
@@ -204,6 +215,29 @@ impl RenderOnce for Launch {
 /// The mark as it is at `t`, a little above the middle of a window of `size`: its dots, the point's particles, and the
 /// point.
 fn mark(t: f64, opened: Option<f64>, size: (f32, f32), live: Hsla) -> AnyElement {
+    let (svg, (left, top, wide, high)) = drawing(t, opened, size, live);
+    // Set, it is one picture, kept; coming up and falling back, each frame's is its own.
+    let picture = match t >= SETTLED && opened.is_none() {
+        true => Picture::new(svg),
+        false => Picture::moving(svg),
+    };
+    div()
+        .absolute()
+        .left(px(left as f32))
+        .top(px(top as f32))
+        .w(px(wide as f32))
+        .h(px(high as f32))
+        .child(picture)
+        .into_any_element()
+}
+
+/// [`mark`]'s document, and where it goes in the window: its left, top, width and height.
+fn drawing(
+    t: f64,
+    opened: Option<f64>,
+    size: (f32, f32),
+    live: Hsla,
+) -> (String, (f64, f64, f64, f64)) {
     let (width, height) = (f64::from(size.0), f64::from(size.1));
     // Px per grid unit.
     let k = (width.min(height) * 0.0088).clamp(4.5, 8.5);
@@ -233,19 +267,9 @@ fn mark(t: f64, opened: Option<f64>, size: (f32, f32), live: Hsla) -> AnyElement
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x} {y} {wide} {high}" width="{w}" height="{h}"><g fill="{}">{body}</g></svg>"#,
         css(live)
     );
-    // Set, it is one picture, kept; coming up, each frame's is its own.
-    let picture = match t >= SETTLED {
-        true => Picture::new(svg),
-        false => Picture::moving(svg),
-    };
-    div()
-        .absolute()
-        .left(px((width / 2. + (x - BORE.x) * k) as f32))
-        .top(px((height * 0.43 + (y - BORE.y) * k) as f32))
-        .w(px(w as f32))
-        .h(px(h as f32))
-        .child(picture)
-        .into_any_element()
+    let left = width / 2. + (x - BORE.x) * k;
+    let top = height * 0.43 + (y - BORE.y) * k;
+    (svg, (left, top, w, h))
 }
 
 #[cfg(test)]
@@ -253,6 +277,37 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn at_once_it_asks_for_no_frame_until_what_it_opens_onto_is_ready() {
+        use std::{cell::Cell, rc::Rc};
+
+        let (ready, drawn) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
+        let (now, draws) = (ready.clone(), drawn.clone());
+        let mut app = althar_kit::harness::app();
+        let cx = althar_kit::harness::open(&mut app, move |_, _| {
+            draws.set(draws.get() + 1);
+            Launch::new("launch")
+                .quick(true)
+                .ready(now.get())
+                .into_any_element()
+        });
+        // The frames it asks for, as the screen shows them.
+        let asked = |frames: usize, cx: &mut gpui_kit::VisualTestContext| {
+            let before = drawn.get();
+            for _ in 0..frames {
+                cx.executor().advance_clock(Duration::from_millis(16));
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                cx.run_until_parked();
+            }
+            drawn.get() - before
+        };
+        asked(3, cx);
+        assert_eq!(asked(5, cx), 0, "nothing in it moves");
+        ready.set(true);
+        cx.update(|window, _| window.refresh());
+        assert!(asked(5, cx) >= 5, "it opens");
+    }
 
     fn playing(quick: bool) -> (Playing, impl Fn(u64) -> Instant) {
         let began = Instant::now();
@@ -264,6 +319,7 @@ mod tests {
             ready: None,
             opened: None,
             done: false,
+            gone: false,
         };
         (playing, move |ms| began + Duration::from_millis(ms))
     }

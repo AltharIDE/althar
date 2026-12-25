@@ -57,6 +57,7 @@ fn with_error(id: &str, card: impl gpui_kit::IntoElement, error: Option<String>)
 pub fn draft(id: &str, draft: &IssueDraftCard, cards: &Cards, now: Timestamp) -> Held {
     let model = cards.draft(id, draft);
     let props = IssueDraftProps {
+        memory: Some(format!("issue:{}", draft.draft_id).into()),
         mark: mark(model.mark()),
         source: draft.tracker.clone().into(),
         container: draft.container.clone().into(),
@@ -75,6 +76,7 @@ pub fn draft(id: &str, draft: &IssueDraftCard, cards: &Cards, now: Timestamp) ->
             href: issue.url.clone().into(),
         }),
         saving: model.saving(),
+        refused: model.refused(),
     };
     let (files, changes, discards, at_once, asks) = (
         model.clone(),
@@ -378,6 +380,7 @@ pub fn review(id: &str, review: &ReviewDraftCard, cards: &Cards) -> Held {
         '#'
     };
     let props = ReviewDraftProps {
+        memory: Some(format!("review:{}", review.draft_id).into()),
         mark: mark(product_brand(review.product)),
         source: product_name(review.product).into(),
         repository: review.repository.clone().into(),
@@ -418,6 +421,7 @@ pub fn review(id: &str, review: &ReviewDraftCard, cards: &Cards) -> Held {
             href: posted.url.clone().into(),
         }),
         saving: chosen.saving,
+        refused: chosen.refused,
     };
     let mut card = ReviewDraft::new(id_of("review-draft", id), props)
         .summary_view(Markdown::new(

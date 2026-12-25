@@ -2,6 +2,7 @@ import { type PointerEvent, useId, useState } from 'react'
 
 import { words } from '@althar/words'
 
+import { type Went, whereRefused } from '../../lib/dom/unsent'
 import type { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import { cssVars } from '../../lib/dom/cssVars'
@@ -66,7 +67,7 @@ export type ProjectPulseProps = RootProps<
     /** The other projects' names, by the ink each has. */
     taken?: Partial<Record<ProjectInk, string>>
     /** A new name, trimmed, and different from the one it has. */
-    onRename: (name: string) => void
+    onRename: (name: string) => Went
     /** An ink chosen: at once, a roll's as it starts. */
     onInk: (ink: ProjectInk) => void
     /** How many of its tasks merged each day they did, over the grid's weeks; null until read, or where it couldn't be. */
@@ -130,7 +131,9 @@ export function ProjectPulse({
     }
     setDraft(null)
     setProblem(null)
-    if (trimmed !== name) onRename(trimmed)
+    if (trimmed === name) return
+    // One that didn't go through is there again, to keep or put back.
+    whereRefused(onRename(trimmed), () => setDraft((now) => now ?? trimmed))
   }
 
   const point = (event: PointerEvent<HTMLDivElement>) => {

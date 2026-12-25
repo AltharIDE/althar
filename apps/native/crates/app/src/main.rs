@@ -157,7 +157,12 @@ fn main() {
             activation::of_this_launch().as_deref(),
         ),
     ) {
-        Ok(instance::Claimed::First(launches)) => Some(launches),
+        Ok(instance::Claimed::First(launches)) => {
+            if instance::took_over() && unpacked::starts_over() {
+                return;
+            }
+            Some(launches)
+        }
         Ok(instance::Claimed::Second) => {
             unpacked::leaves_the_files();
             return;
@@ -903,7 +908,6 @@ impl Shell {
         let Some(owner) = self.elsewhere.owner_of(on) else {
             return;
         };
-        self.report_projects(cx);
         let host = Rc::new(elsewhere::AppWorkspaces {
             elsewhere: self.elsewhere.clone(),
             owner,
@@ -1060,17 +1064,6 @@ impl Shell {
         frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
     }
 
-    /// What every window reads on its workspace, told again: as Manage workspaces opens, for where this computer's
-    /// projects are on their code hosts, which is read by then.
-    fn report_projects(&self, cx: &App) {
-        let windows: Vec<_> = (self.os_windows().iter())
-            .flat_map(|window| window.views(cx))
-            .collect();
-        for (id, window) in windows {
-            self.report_of(&id, &window, cx);
-        }
-    }
-
     /// What a window reads on its workspace, told as it changes, so every window draws each workspace by its projects
     /// and what waits there (`WorkspaceReport`).
     fn report_of(&self, id: &str, window: &Entity<WindowView>, cx: &App) {
@@ -1078,13 +1071,9 @@ impl Shell {
             return;
         };
         let window = window.read(cx);
-        let Some(projects) = window.projects_of(id, cx) else {
+        let Some(projects) = window.projects_of(id) else {
             return;
         };
-        // Only this computer's projects say where their code is: another workspace's are cloned there already.
-        let reads = (id == HERE)
-            .then(|| Some(window.live()?.read(cx).workspace().reads().clone()))
-            .flatten();
         let told: Vec<serde_json::Value> = projects
             .iter()
             .map(|project| {
@@ -1093,19 +1082,11 @@ impl Shell {
                     "name": project.name,
                     "ink": project.ink,
                     "working": project.working.0.max(0.0) as u64,
-                    "yours": project.yours.0.max(0.0) as u64,
+                    "yours": window.yours_in(project),
                 });
-                if let Some(reads) = &reads {
-                    // As read so far, and read for the next time it's told.
-                    let read = althar_client::reads::keys::repositories(&project.id);
-                    reads.read_ahead(&read);
-                    let remotes = reads
-                        .get::<Vec<althar_contract::ProjectRepository>>(&read.key)
-                        .map(|repositories| {
-                            althar_window::features::workspaces::report::remotes_of(&repositories)
-                        })
-                        .unwrap_or_default();
-                    told["remotes"] = serde_json::json!(remotes);
+                // Only this computer's say where their code is: another workspace's are cloned there already.
+                if id == HERE {
+                    told["remotes"] = serde_json::json!(window.places_of(&project.id));
                 }
                 told
             })

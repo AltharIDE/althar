@@ -530,18 +530,19 @@ impl ChoiceWord {
     /// A note that names commands, each drawn in the code's type; its words are what `note` says.
     pub fn note_parts(mut self, parts: Vec<althar_words::Part<String>>) -> ChoiceWord {
         let mut said = String::new();
-        let drawn = parts
-            .into_iter()
-            .fold(El::new().tag("span"), |drawn, part| match part {
-                althar_words::Part::Words(words) => {
-                    said.push_str(&words);
-                    drawn.text(words.into_owned())
-                }
-                althar_words::Part::Item(code) => {
-                    said.push_str(&code);
-                    drawn.child(El::new().tag("code").text(code))
-                }
-            });
+        let drawn =
+            parts
+                .into_iter()
+                .fold(el(&STYLES, "note").tag("span"), |drawn, part| match part {
+                    althar_words::Part::Words(words) => {
+                        said.push_str(&words);
+                        drawn.text(words.into_owned())
+                    }
+                    althar_words::Part::Item(code) => {
+                        said.push_str(&code);
+                        drawn.child(El::new().tag("code").text(code))
+                    }
+                });
         self.props.note = Some(said.into());
         self.note_drawn = Some(drawn.into_any_element());
         self

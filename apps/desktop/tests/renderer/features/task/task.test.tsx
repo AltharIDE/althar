@@ -452,6 +452,21 @@ describe('a task', () => {
     expect(client.discardReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1' })
   })
 
+  it('keeps the form of a review draft on what the person wrote where it didn’t take the save', async () => {
+    const { client } = fakeClient({ getThread: vi.fn(async () => thread({ items: [items.says('It needs a test.'), items.review()] })) })
+    vi.mocked(client.changeReviewDraft).mockRejectedValueOnce(new ApiError({ reason: 'SqlError', message: 'Althar couldn’t record that.' }))
+    withServices(<Task />, client)
+    const card = await screen.findByRole('article', { name: /Review draft/ })
+    await userEvent.click(within(card).getByRole('button', { name: 'Edit' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Summary' }), ' Soon.')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Althar couldn’t record that.')).toBeTruthy()
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Summary' }).value).toMatch(/ Soon\.$/)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Summary' })).toBeNull())
+    expect(client.changeReviewDraft).toHaveBeenCalledTimes(2)
+  })
+
   it('says a team’s review reads with the network, and posts once drafted where the person’s setting says so', () => {
     const team = {
       product: 'github' as const,
@@ -1400,6 +1415,10 @@ describe('a task', () => {
       }),
     )
     withServices(<Task />, client)
+    // A message half written meanwhile is the person's, and stays.
+    await userEvent.click(await screen.findByRole('radio', { name: /Conversation/ }))
+    await userEvent.type(await screen.findByRole('textbox', { name: /^Tell / }), 'And then')
+    await userEvent.click(screen.getByRole('radio', { name: /Outputs/ }))
     const outputs = within(await screen.findByRole('article', { name: 'Add a retry' }))
     await userEvent.click(outputs.getByRole('button', { name: 'Merge into main on this Mac' }))
     expect(await outputs.findByText(/It conflicts with main in README\.md\./)).toBeTruthy()
@@ -1412,6 +1431,8 @@ describe('a task', () => {
       ),
     )
     expect(outputs.queryByRole('button', { name: 'Ask the lead to resolve it' })).toBeNull()
+    await userEvent.click(screen.getByRole('radio', { name: /Conversation/ }))
+    expect(await screen.findByRole('textbox', { name: /^Tell / })).toHaveProperty('value', 'And then')
   })
 
   it('says what merged in each of several repositories, pushes them all, and names the branch a conflict is with', async () => {
@@ -1722,6 +1743,25 @@ describe('a task', () => {
     await waitFor(() =>
       expect(client.send).toHaveBeenCalledWith({ threadId: 'th1', body: 'Stop, use the helper', disposition: 'interrupt_and_continue' }),
     )
+  })
+
+  it('has what the person changed a goal to there again where that didn’t hold', async () => {
+    const goal = nextGoal(null, { action: 'set', objective: 'Verify staging' })
+    const now = { ...thread(), task: { ...thread().task, goal } }
+    const setThreadGoal = vi.fn<Client['setThreadGoal']>(async () => {
+      throw new ApiError({ reason: 'SqlError', message: 'Althar couldn’t record that.' })
+    })
+    const { client } = fakeClient({ getThread: vi.fn(async () => now), setThreadGoal })
+    withServices(<Task />, client)
+    const line = within(await screen.findByRole('region', { name: 'Goal' }))
+    await userEvent.click(line.getByRole('button', { expanded: false }))
+    await userEvent.click(line.getByRole('button', { name: 'Edit' }))
+    await userEvent.type(line.getByRole('textbox', { name: 'Objective' }), ' and production')
+    await userEvent.click(line.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Althar couldn’t record that.')).toBeTruthy()
+    expect(line.getByRole('textbox', { name: 'Objective' })).toHaveProperty('value', 'Verify staging and production')
+    await userEvent.click(line.getByRole('button', { name: 'Cancel' }))
+    expect(line.getByText('Verify staging')).toBeTruthy()
   })
 
   it('keeps the goal visible across a stale read and routes its controls through the goal command', async () => {
@@ -2906,6 +2946,16 @@ describe('a task', () => {
     await waitFor(() => expect(client.renameTask).toHaveBeenCalledTimes(1))
     expect(client.renameTask).toHaveBeenCalledWith({ taskId: 't1', title: 'Retry the checkout' })
     expect(screen.queryByRole('textbox', { name: 'Rename' })).toBeNull()
+    // One that didn't go through is what the next opens on.
+    vi.mocked(client.renameTask).mockRejectedValueOnce(new ApiError({ reason: 'SqlError', message: 'Althar couldn’t record that.' }))
+    await userEvent.click(screen.getByRole('button', { name: `Rename: ${title}` }))
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Rename' }))
+    await userEvent.keyboard('Retry it all{Enter}')
+    expect(await screen.findByText('Althar couldn’t record that.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: `Rename: ${title}` }))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Rename' }).value).toBe('Retry it all')
+    await userEvent.keyboard('{Escape}')
+    vi.mocked(client.renameTask).mockClear()
     // From the menu too.
     await userEvent.click(await screen.findByRole('button', { name: 'More for this task' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: /Rename/ }))
@@ -3505,6 +3555,25 @@ describe('a task', () => {
     expect(await screen.findByRole('button', { name: 'Allow all 2' })).toBeTruthy()
   })
 
+  it('has what the person wrote with a no that didn’t go through in its card again', async () => {
+    const call = {
+      id: 'a1',
+      kind: 'permission' as const,
+      stuck: null,
+      title: 'Run a1',
+      reason: 'It asks.',
+      command: 'a1',
+      createdAt: '2026-09-29T12:00:00.000Z',
+    }
+    const { client } = fakeClient({ getThread: vi.fn(async () => thread({ attention: [call] })) })
+    vi.mocked(client.answer).mockRejectedValueOnce(new ApiError({ reason: 'SqlError', message: 'Althar couldn’t record that.' }))
+    withServices(<Task />, client)
+    await userEvent.click(await screen.findByRole('radio', { name: /No, and say/ }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'What to do instead' }), 'Use the snapshot{Enter}')
+    expect(await screen.findByText('Althar couldn’t record that.')).toBeTruthy()
+    expect(await screen.findByRole('textbox', { name: 'What to do instead' })).toHaveProperty('value', 'Use the snapshot')
+  })
+
   it('says in a line under a turn what the project’s rules let through, and which rule', async () => {
     const { client } = fakeClient({
       getThread: vi.fn(async () =>
@@ -3905,6 +3974,20 @@ describe('a task', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Pick another model' }))
     await userEvent.click(await screen.findByRole('button', { name: /^Continue with/ }))
     await waitFor(() => expect(client.handOverHeld).toHaveBeenCalledTimes(2))
+  })
+
+  it('has a step held to move on again where moving it on didn’t go through', async () => {
+    const waits = { agentId: 'claude-code', until: isoAfter(3_600_000), accountId: 'acc_claude', why: 'waits' as const, choices: [] }
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => thread({ task: { ...thread().task, step: 'review', waits } })),
+      skipReview: vi.fn(async () => {
+        throw new Error('Not now.')
+      }),
+    })
+    withServices(<Task />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Skip the review' }))
+    await waitFor(() => expect(client.skipReview).toHaveBeenCalledOnce())
+    expect(await screen.findByRole('button', { name: 'Skip the review' })).toBeTruthy()
   })
 
   it('reads the accounts again at the reset of one out of usage, so it can be picked then', async () => {

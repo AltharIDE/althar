@@ -50,8 +50,8 @@ impl TaskScreen {
         cx: &mut Context<TaskScreen>,
     ) -> Rc<Rounds> {
         let made_of = MadeOf {
-            head: Rc::as_ptr(head),
-            items: Rc::as_ptr(items),
+            head: Rc::downgrade(head),
+            items: Rc::downgrade(items),
             heard: (self.heard, self.streams.read(cx).moves()),
             pending: self.conversation().pending(),
             tick: self.tick(head, now),
@@ -231,18 +231,21 @@ impl TaskScreen {
         Some(rounds)
     }
 
-    /// Its conversation: what opens its thread, its rounds, and what closes it, over its composer.
-    /// Starts a call's card afresh where its answer didn't go through, to be answered again.
+    /// Starts a call's card afresh where its answer didn't go through, to be answered again, with the `note` that went
+    /// with it.
     pub(super) fn afresh_where_refused(
         &self,
         id: String,
+        note: Option<String>,
         answering: BoxedLocal<bool>,
         cx: &mut Context<TaskScreen>,
     ) {
         cx.spawn(async move |this, cx| {
             if !answering.await {
                 let _ = this.update(cx, |this, cx| {
-                    *this.refused.entry(id).or_default() += 1;
+                    let refused = this.refused.entry(id).or_default();
+                    refused.times += 1;
+                    refused.note = note;
                     cx.notify();
                 });
             }

@@ -84,6 +84,7 @@ export interface AutomationCardOfProps extends Pick<
   | 'onOpen'
   | 'busy'
   | 'className'
+  | 'memory'
 > {
   definition: HeardAutomationDefinition
   /** What the coordinator changed it from. */

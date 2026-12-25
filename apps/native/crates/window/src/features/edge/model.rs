@@ -222,7 +222,7 @@ impl EdgeModel {
     /// The place of the person's chats on no project, among the projects a call is listed under.
     pub fn places(&self) -> HashMap<String, ProjectRef> {
         let machine = self.machine.as_ref().and_then(Watch::data);
-        place_refs(chat_place(&self.workspace.id, machine.as_deref()).as_ref())
+        place_refs(chat_place(&self.workspace, machine.as_deref()).as_ref())
     }
 
     /// The models by their names, for who asks.

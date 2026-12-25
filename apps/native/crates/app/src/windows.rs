@@ -213,6 +213,8 @@ impl Shell {
         let (titlebar, decorations) =
             chrome::dress(&dressed, words().kit.chrome.project_tabs.althar.to_owned());
         let framed = decorations == gpui_kit::WindowDecorations::Server;
+        // Beside no other, it stands where its system centres a window.
+        let centred = bounds == WindowBounds::centered(None, bounds.get_bounds().size, cx);
         let options = WindowOptions {
             window_bounds: Some(bounds),
             window_min_size: Some(size(px(SMALLEST.0), px(SMALLEST.1))),
@@ -232,6 +234,9 @@ impl Shell {
             let made = window.window_handle().window_id().as_u64();
             launch.mark("renderer-entry", None, Some(made));
             quiet::clear(window);
+            if centred {
+                chrome::centre(window);
+            }
             slow_frames::watch(log, window, cx);
             window.on_next_frame(|_, _| println!("first frame"));
             if !framed {
@@ -440,10 +445,7 @@ impl Shell {
             view.on_tools_here(move |id| shell.tools_here(id, &async_cx));
             view.go(Place::on(id.to_owned(), At::Home { chat: None }), cx);
         });
-        // What it reads of its workspace's projects is told as it changes.
-        let (shell, on) = (self.clone(), id.to_owned());
-        cx.observe(&view, move |view, cx| shell.report_of(&on, &view, cx))
-            .detach();
+        // What it reads of its workspace's projects is told as it changes, drawn or not.
         let (shell, on) = (self.clone(), id.to_owned());
         cx.subscribe(&view, move |view, _: &ProjectsMoved, cx| {
             shell.report_of(&on, &view, cx);

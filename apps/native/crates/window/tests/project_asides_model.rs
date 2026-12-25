@@ -333,3 +333,20 @@ fn starts_one_again_with_its_words_where_plus_could_not_and_says_so_where_that_f
     assert_eq!(made[1]["description"], json!("Which file?"));
     assert!(matches!(view.asides.open(), AsideOpen::New { .. }));
 }
+
+#[test]
+fn starts_one_again_with_its_words_and_leaves_the_person_where_they_went_meanwhile() {
+    let view = view();
+    view.opened.calls.refuse("StartTask", refused());
+    view.asides.begin(None);
+    idle(&view.opened);
+    // Its start again is on its way as they go to another.
+    view.opened
+        .calls
+        .answer("StartTask", |_| Ok(started("task_again", "thread_again")));
+    let said = view.say("Which file?");
+    view.asides.pick(Some(&view.task));
+    idle(&view.opened);
+    assert!(matches!(&*said.borrow(), Some(Ok(()))));
+    assert_eq!(view.asides.open(), view.aside());
+}

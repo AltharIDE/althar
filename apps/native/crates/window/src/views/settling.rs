@@ -5,6 +5,10 @@
 //! frame, one is drawn with nothing taken from the last. What was missed is then late rather than wrong. The specs' build says
 //! what it was where `ALTHAR_STALE` is set (`stale in the window: …`, in its log), for its cause to be fixed: a change to
 //! say, or a key to add.
+//!
+//! Each thing drawn is compared by where it is cut as far as that reaches it: a box around it that ends elsewhere, away from it,
+//! hides and shows the same. It follows a press or a key, so what another client changes with nobody at the window isn't looked
+//! at here: `movedByOthers.spec.ts` asks for that itself.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -53,6 +57,13 @@ impl Hand {
 pub fn once_at_rest<V: 'static>(hand: &Hand, window: &Window, cx: &mut Context<V>) -> Task<()> {
     let hand = hand.clone();
     cx.spawn_in(window, async move |_, cx| {
+        // The specs that look for what is stale press again sooner than a person rests.
+        #[cfg(feature = "test-hooks")]
+        if checked() {
+            cx.background_executor().timer(MOMENT).await;
+            let _ = cx.update(whole);
+            return;
+        }
         let mut wait = RESTS;
         loop {
             cx.background_executor().timer(wait).await;

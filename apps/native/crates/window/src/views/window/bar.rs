@@ -326,7 +326,7 @@ impl WindowView {
     }
 
     /// How many wait on the person in a project: its board's count from the press of a merge on, else the runtime's.
-    fn yours_in(&self, project: &ProjectSummary) -> u32 {
+    pub fn yours_in(&self, project: &ProjectSummary) -> u32 {
         match self.waiting.get(&project.id) {
             Some(count) => *count as u32,
             None => project.yours.get() as u32,
@@ -345,7 +345,7 @@ impl WindowView {
     pub(super) fn tabs(&self, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
         let asked = self.navigator.asked();
         let workspace = asked.workspace.clone();
-        let projects = self.projects_of(&workspace, cx).unwrap_or_default();
+        let projects = self.projects_of(&workspace).unwrap_or_default();
         // One not read yet has its tab, nameless until it is.
         let tab_of = |id: &str| {
             let project = projects.iter().find(|project| project.id == id);
@@ -504,7 +504,7 @@ impl WindowView {
         let mut menu = self.workspaces_menu.as_ref()?(workspace, cx)?;
         let goes = self.goes.clone();
         // A phone pairs only where the workspace takes that from this window.
-        if self.pairs_phones(cx) {
+        if self.pairs_phones() {
             let goes = goes.clone();
             menu.pair = Some(Rc::new(move |_, cx| goes.tell(Going::PairPhone, cx)));
         }
