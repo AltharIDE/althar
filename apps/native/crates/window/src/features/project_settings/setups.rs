@@ -119,7 +119,8 @@ impl SetupsModel {
                 return;
             }
             let read = keys::repositories(&project_id);
-            let _ = workspace.reads().fetch(&read, Lane::Immediate).await;
+            // One under way may have begun before the last was kept, and would show the setup without it.
+            let _ = (workspace.reads().fetch_since(&read, Lane::Immediate)).await;
             if last() {
                 held.update(|held| held.pending.remove(&id));
             }

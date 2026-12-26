@@ -151,8 +151,8 @@ impl RepositoriesModel {
         let reads = self.workspace.reads();
         let (repositories, projects) = (keys::repositories(&self.project_id), keys::projects());
         let _ = futures_lite::future::zip(
-            reads.fetch(&repositories, Lane::Immediate),
-            reads.fetch(&projects, Lane::Immediate),
+            reads.fetch_since(&repositories, Lane::Immediate),
+            reads.fetch_since(&projects, Lane::Immediate),
         )
         .await;
     }

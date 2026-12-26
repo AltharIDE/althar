@@ -1070,7 +1070,11 @@ impl Drafting {
         }
         // The projects read again, so the project is in them as its tab opens.
         let read = keys::projects();
-        let _ = self.workspace.reads().fetch(&read, Lane::Immediate).await;
+        let _ = self
+            .workspace
+            .reads()
+            .fetch_since(&read, Lane::Immediate)
+            .await;
         // Made after its tab closed, it is a project like any other: nothing opens on it.
         Ok(self.draft.update(|draft| {
             draft.made = true;

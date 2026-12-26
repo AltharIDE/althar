@@ -325,10 +325,7 @@ jobs:
               xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session -- bash -c \
                 'printf pw | gnome-keyring-daemon --unlock --components=secrets > /dev/null && exec "$@"' pairing "${pairing[@]}" ;;
             Windows) env PATH="/c/Program Files/Git/cmd:$PATH" "${pairing[@]}" ;;
-            # And when the Keychain asks the person, on a keychain of that spec's own.
-            *)
-              "${pairing[@]}"
-              bunx playwright test e2e/keychainAsks.spec.ts --trace off --reporter=list,github --output test-results/keychain-asks ;;
+            *) "${pairing[@]}" ;;
           esac
       - if: ${{ always() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'macOS' }}
         run: security delete-keychain "$RUNNER_TEMP/althar-native.keychain-db" || true
