@@ -1,11 +1,84 @@
 //! What a thread's items wait for: its head, read again for the change that moved both (the renderer's `awaits`). The store
 //! has the items as they come and the head is a read beside it, so shown as they came, new work would stand a moment under
-//! an idle head: "Worked", then "Working", then "Worked".
+//! an idle head: "Worked", then "Working", then "Worked". And what the head waits for ([`caught_up`]): the store, as far on
+//! as it was read, or a turn would run while what it took still waits in the queue.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
+use althar_client::Workspace;
+use althar_store::store::ListenerId;
+use althar_store::wire::CollectionKey;
+use futures_lite::future::FutureExt;
+
 use crate::model::Scope;
+
+/// How long a head waits for the store at most, in milliseconds: past it, each shows as it is.
+const CATCH_UP: u64 = 2_000;
+
+/// Whether the store has a thread's items as current as the changes it heard, and has heard as far as `cursor`, or can't
+/// read them; one with none to show yet waits for nothing.
+fn stands_at(workspace: &Workspace, items: &str, cursor: i64) -> bool {
+    let synced = workspace.synced();
+    let snapshot = synced.snapshot();
+    let Some(held) = snapshot.collections.get(items) else {
+        return true;
+    };
+    held.members.is_empty()
+        || held.failed
+        || held.missing
+        || (held.read && !held.stale && synced.store().cursor() >= cursor)
+}
+
+/// Hears the store go on, until it is dropped.
+struct Hears {
+    workspace: Rc<Workspace>,
+    shown: ListenerId,
+    heard: ListenerId,
+}
+
+impl Drop for Hears {
+    fn drop(&mut self) {
+        self.workspace.synced().unsubscribe(self.shown);
+        self.workspace.synced().stop_hearing(self.heard);
+    }
+}
+
+/// Done once the store has the thread's items as of `cursor`, where its head was read in the workspace's order, so the two
+/// show as of one moment (the renderer's `caughtUp`); after a while all the same.
+pub(super) async fn caught_up(
+    workspace: Rc<Workspace>,
+    clock: Scope,
+    thread_id: String,
+    cursor: i64,
+) {
+    let items = CollectionKey::Items { thread_id }.name();
+    if stands_at(&workspace, &items, cursor) {
+        return;
+    }
+    let (moved, moves) = async_channel::unbounded::<()>();
+    let hears = Hears {
+        shown: workspace.synced().subscribe(Box::new({
+            let moved = moved.clone();
+            move |_| {
+                let _ = moved.try_send(());
+            }
+        })),
+        heard: workspace.synced().on_heard(Box::new(move || {
+            let _ = moved.try_send(());
+        })),
+        workspace,
+    };
+    async {
+        while !stands_at(&hears.workspace, &items, cursor) {
+            if moves.recv().await.is_err() {
+                return;
+            }
+        }
+    }
+    .or(clock.sleep(CATCH_UP))
+    .await;
+}
 
 /// The reads of a thread's head under way, or gathered for, which its items wait for. Clones are the same.
 #[derive(Clone)]

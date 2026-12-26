@@ -145,6 +145,15 @@ impl<W: Workspace> Driver<W> {
         self.inner.store.borrow_mut().unsubscribe(id);
     }
 
+    /// Hears each batch of the feed the store took in, though nothing it shows moved.
+    pub fn on_heard(&self, listener: impl FnMut() + Send + 'static) -> ListenerId {
+        self.inner.store.borrow_mut().on_heard(listener)
+    }
+
+    pub fn stop_hearing(&self, id: ListenerId) {
+        self.inner.store.borrow_mut().stop_hearing(id);
+    }
+
     /// Whether reads are gathered or under way: what a test waits out.
     pub fn busy(&self) -> Busy {
         self.inner.loader.busy()

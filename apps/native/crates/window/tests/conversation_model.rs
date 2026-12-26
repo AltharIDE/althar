@@ -12,6 +12,7 @@ use althar_client::{CallPort, Failed};
 use althar_contract::{
     ApiError, CoordinatorSnapshotAccepting, ErrorCode, ErrorCodeNotFound, SessionSummary,
 };
+use althar_store::wire::CollectionKey;
 use althar_window::shared::composer::attachments::Outgoing;
 use althar_window::shared::conversation::model::{Conversation, ConversationOf, Head, SEND};
 use althar_window::shared::items::images::sent_of;
@@ -27,6 +28,8 @@ use support::{Opened, opened};
 struct Talk {
     thread_id: String,
     session: Option<SessionSummary>,
+    #[serde(default)]
+    cursor: i64,
 }
 
 impl Head for Talk {
@@ -38,6 +41,9 @@ impl Head for Talk {
     }
     fn accepting(&self) -> Option<&CoordinatorSnapshotAccepting> {
         None
+    }
+    fn cursor(&self) -> i64 {
+        self.cursor
     }
 }
 
@@ -414,4 +420,60 @@ fn takes_back_what_was_said_to_an_agent_that_couldnt_start() {
         assert!(opened.calls.made_of("Send").is_empty());
         assert!(conversation.error().is_some_and(|why| !why.is_empty()));
     }
+}
+
+/// A conversation on `t1`, whose items the store holds, and its head read again as of the workspace's next moment, which
+/// the store hasn't heard of yet.
+fn ahead_of_its_items() -> (Opened, Conversation<Talk>) {
+    let opened = opened();
+    let project = opened.fake.add_project("kestrel", Default::default());
+    let task = opened
+        .fake
+        .add_task(&project, "Checkout", Default::default());
+    let thread = opened.fake.thread_of(&task);
+    opened
+        .fake
+        .say(&thread, "Why is it slow?", Default::default());
+    let items = CollectionKey::Items {
+        thread_id: thread.clone(),
+    };
+    opened.scope.detach(opened.workspace.synced().hold(items));
+    opened.runtime.run();
+    opened.fake.deliver();
+    opened.runtime.run();
+    let head = |held: bool, cursor: i64| json!({ "threadId": thread, "session": session(held), "cursor": cursor });
+    let now = opened.fake.cursor();
+    let conversation = talking(&opened, head(false, now), true);
+    assert!(!on(&conversation), "the first shows at once");
+    opened.fake.say(&thread, "And refunds?", Default::default());
+    let next = head(true, opened.fake.cursor());
+    opened.calls.answer("GetThread", move |_| Ok(next.clone()));
+    opened.scope.detach(conversation.read_head());
+    opened.runtime.run();
+    (opened, conversation)
+}
+
+/// Whether the head shown has a session held.
+fn on(conversation: &Conversation<Talk>) -> bool {
+    conversation.session().is_some_and(|session| session.held)
+}
+
+#[test]
+fn a_head_read_again_shows_once_the_store_has_its_items_as_of_then() {
+    let (opened, conversation) = ahead_of_its_items();
+    assert!(!on(&conversation), "it waits for the items");
+    let told = opened.told.get();
+    opened.fake.deliver();
+    opened.runtime.run();
+    assert!(on(&conversation));
+    assert!(opened.told.get() > told, "it is drawn again");
+}
+
+#[test]
+fn a_head_whose_items_never_come_shows_after_a_while() {
+    let (opened, conversation) = ahead_of_its_items();
+    assert!(!on(&conversation));
+    opened.runtime.advance(2_000);
+    opened.runtime.run();
+    assert!(on(&conversation));
 }
