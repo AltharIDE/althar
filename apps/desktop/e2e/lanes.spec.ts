@@ -14,6 +14,15 @@ const within = async (board: Loc) => {
   return whole !== null && last !== null && last.x + last.width <= whole.x + whole.width + 1
 }
 
+/** What a PNG shows, without what its file says beside it: when it was taken. */
+const drawnIn = (path: string) => {
+  const png = readFileSync(path)
+  const drawn: Array<Buffer> = []
+  for (let at = 8; at < png.length; at += png.readUInt32BE(at) + 12)
+    if (png.toString('latin1', at + 4, at + 8) === 'IDAT') drawn.push(png.subarray(at + 8, at + 8 + png.readUInt32BE(at)))
+  return Buffer.concat(drawn)
+}
+
 /*
  * The board's lanes in a real window, as it narrows: those that don't fit
  * collapse to rails by themselves, Settled first; beside the conversation,
@@ -49,16 +58,16 @@ test('collapses the lanes that don’t fit, and opens Needs you when something a
     const pictured = async (name: string) => {
       await page.still()
       await chevron.screenshot({ path: `test-results/lanes-chevron-${name}.png` })
-      return readFileSync(`test-results/lanes-chevron-${name}.png`)
+      return drawnIn(`test-results/lanes-chevron-${name}.png`)
     }
     const [head, at] = [await work.getByRole('heading', { name: 'Needs you' }).boundingBox(), await chevron.boundingBox()]
     if (head === null || at === null) throw new Error('No lane to point at')
     await page.mouse.move(head.x + 4, head.y + head.height + 200)
     const away = await pictured('away')
     await page.mouse.move(head.x + 4, head.y + head.height / 2)
-    expect((await pictured('shown')).equals(away)).toBe(false)
+    await expect.poll(async () => (await pictured('shown')).equals(away)).toBe(false)
     await page.mouse.move(head.x + 4, head.y + head.height + 200)
-    expect((await pictured('gone')).equals(away)).toBe(true)
+    await expect.poll(async () => (await pictured('gone')).equals(away)).toBe(true)
 
     // At the window's narrowest, Settled collapses, rather than the board scrolling sideways.
     await sized(880)
