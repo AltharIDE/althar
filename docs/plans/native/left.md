@@ -7,7 +7,6 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 ## Home, the board, the edge and the finder
 
-- The words of the idea over Home's composer fade as they change; Electron's blur too, which GPUI has none of for a part. [window-home]
 
 ## Settings and setting up
 
@@ -23,8 +22,6 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
   accents on one letter (n̂̃) stand beside it. Read by its hard words on a Server 2025 runner; nothing of it looked for yet. [to do]
 - On a Mac, a project's Arabic name in its tab is lighter and 12 px narrower than Electron's, though the same inside the window,
   and each emoji 1 to 1.5 px wider. [to do]
-- On Linux, an Arabic title cut inside a word can run 3 px past its box, so its "…" shows two dots (`bun run windows --words right
-  --screens 'project--board*'`, the first card). Not so with the fonts the kit's tests have. [to find]
 
 ## When something fails, or is unusual
 

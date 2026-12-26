@@ -959,6 +959,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
      and the last was measured as kerned to the one it is cut from, so it could be cut a letter later than Chromium cuts it,
      which shapes the end of such a line again. The kit's own paragraphs do the same (`kit/src/text/inline.rs`), and both are
      held to Chromium's fixtures.
+228. **A part's letters are given as one shape** (`gpui`). `Window::paint_letters` paints a part as ever and says how much of
+    each pixel its letters cover, which GPUI kept to itself, for what draws them another way than each by itself: a blur
+    spreads a word's letters into one another, and the kit makes one of the shape (`foundations/blurred.rs`, Home's ideas as
+    they change). It is made where it is asked for, and costs nothing elsewhere. `Window::paint_faded` paints as faint as is
+    said, as an element's own opacity does.
 
 ### What the patches don't do yet
 

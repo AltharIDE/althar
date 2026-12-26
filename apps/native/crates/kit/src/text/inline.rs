@@ -2204,10 +2204,17 @@ impl Core {
                 Part::Atom(_) => None,
             };
             match (cut, &frag.part) {
-                (Some(range), Part::Text { style, .. }) => {
+                (
+                    Some(range),
+                    Part::Text {
+                        style, line: whole, ..
+                    },
+                ) => {
                     let style = *style;
-                    let first_piece = self.words_at(range.start);
-                    let words = self.shape_words(first_piece, range.clone(), window);
+                    // What is kept is as it was shaped whole, as Chromium keeps it: an Arabic letter goes on joining the
+                    // one cut away after it, where shaped by itself it would end the word, some pixels wider than it was
+                    // measured, and push the "…" past the room.
+                    let words = whole.split_at(range.len()).0;
                     let frag = &mut line.frags[index];
                     frag.width = words.width;
                     frag.part = Part::Text {
@@ -4244,6 +4251,39 @@ mod tests {
         let under = (whole * 64.).floor() / 64.;
         assert!(!draw(Some(under)).1);
         assert!(draw(Some(under - 2. / 64.)).1);
+    }
+
+    /// What is kept of a word cut short is no wider than it was in it, whatever its last letter is where a word ends: here an
+    /// A drawn under the V after it, and in Arabic a letter that joins the next.
+    #[test]
+    fn a_word_cut_short_is_as_it_was_shaped_whole() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        let whole = "VAVAVAVAVAVAVAVAVAVAVAVA";
+        for room in 60..90 {
+            let inline = Inline::new()
+                .text(whole)
+                .white_space(WhiteSpace::Nowrap)
+                .ellipsis(true);
+            let layout = inline.layout();
+            let mut inline = Some(inline);
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(px(900.), px(900.)).map(AvailableSpace::Definite),
+                |_, cx| {
+                    let block = div().root_type(cx.theme()).w(px(room as f32));
+                    block.child(inline.take().unwrap())
+                },
+            );
+            let core = layout.0.borrow();
+            let line = &core.as_ref().unwrap().drawn().unwrap().lines[0];
+            let (at, _, dots) = line.ellipsis.as_ref().expect("it is cut");
+            assert!(
+                *at + dots.width <= px(room as f32 + 0.02),
+                "in {room}: {at}"
+            );
+        }
     }
 
     /// A line that starts at its right and is cut short ends in its "…" at the left of what is kept, against the
